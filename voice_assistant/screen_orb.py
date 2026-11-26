@@ -421,8 +421,8 @@ _CLOSE = object()
 
 class ScreenOrb:
     """
-    Nova's orb on the PC's screen, in a window owned by one thread of its own for as long
-    as the satellite runs.
+    Nova's orb on the computer's screen, in a window owned by one thread of its own for as
+    long as the satellite runs.
 
     The satellite tells it what to show and how, from whichever thread it is on, and each
     call only leaves a note for the orb's thread: nothing the satellite does ever waits on
@@ -474,7 +474,7 @@ class ScreenOrb:
         if made.wait(SET_UP_WAIT):
             self._available = not self._quiet
         else:
-            self._go_quiet("Windows took too long to make the window for Nova's orb, so it isn't shown")
+            self._go_quiet("The computer took too long to make the window for Nova's orb, so it isn't shown")
             self._notes.put(_CLOSE)
 
     @property

@@ -14,6 +14,7 @@ import time
 
 import pytest
 
+from voice_assistant import screen_orb
 from voice_assistant.orb_drawing import window_side
 from voice_assistant.screen_orb import (
     FADE,
@@ -768,3 +769,19 @@ def test_the_mac_gets_its_own_window(monkeypatch):
         assert orb.available
     finally:
         orb.close()
+
+
+def test_a_window_too_slow_to_make_is_said_of_the_computer(monkeypatch, caplog):
+    # Said of "the computer", as the orb is on a Mac's screen as well as a PC's.
+    monkeypatch.setattr(screen_orb, "SET_UP_WAIT", 0.1)
+    held = threading.Event()
+
+    def slow():
+        held.wait(5)
+        raise OSError("given up on")
+
+    with caplog.at_level(logging.WARNING, logger=screen_orb.__name__):
+        orb = ScreenOrb(backend=slow)
+    held.set()
+    assert not orb.available
+    assert "The computer took too long" in caplog.text
