@@ -913,11 +913,13 @@ class Brain:
 
         Returns:
             True only for a connected satellite which said it is away; False for one at home,
-            one which never says (a Pi, the PC), or one not connected.
+            one which never says (a Pi, the PC), or one not connected - whose session may
+            outlast its connection for a moment.
         """
         session = self.sessions.get(name)
         # A session a test puts in by hand may have no such satellite.
-        return getattr(getattr(session, "satellite", None), "away", False) is True
+        satellite = getattr(session, "satellite", None)
+        return getattr(satellite, "connected", False) is True and getattr(satellite, "away", False) is True
 
     def _named_satellites(self) -> Dict[str, Tuple[Optional[str], List[str]]]:
         """

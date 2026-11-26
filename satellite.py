@@ -1849,8 +1849,9 @@ class Satellite:
         """
         Tells the brain whether this Mac is on the home network: once on each connection, as soon
         as the home network is known, and again whenever a look every WHEREABOUTS_EVERY seconds
-        finds it has changed. Nothing is said while no home network is known, so the brain takes
-        the Mac for at home, as it always has.
+        finds it has changed. Nothing is said while no home network has ever been known, so the
+        brain takes the Mac for at home, as it always has; one which stops being known after it
+        was is said as at home, so the brain isn't left thinking the Mac is away.
         """
         # The connection last told, and what it was told.
         told: Tuple[int, Optional[bool]] = (0, None)
@@ -1860,16 +1861,20 @@ class Satellite:
             try:
                 home = whereabouts.at_home(self._home_networks, whereabouts.source_address)
             except Exception as e:
-                # Never the end of the thread: the next look tries again.
+                # Never the end of the thread, nor a change: the next look tries again.
                 logger.warning(f"Couldn't tell whether this computer is at home ({type(e).__name__})")
-                home = None
-            link = self.link
-            if home is not None and told != (connection, home) and link is not None:
-                # Not noted as told if it wasn't sent, so the next look, or connection, tries again.
-                if link.send("at_home", home=home):
-                    if told[1] is not None and told[1] != home:
-                        logger.info("This computer is at home again" if home else "This computer is away from home")
-                    told = (connection, home)
+            else:
+                if home is None and told[1] is not None:
+                    # No home network any more, after one was known: what the brain takes on its own.
+                    home = True
+                link = self.link
+                if home is not None and told != (connection, home) and link is not None:
+                    # Not noted as told if it wasn't sent, so the next look, or connection, tries again.
+                    if link.send("at_home", home=home):
+                        if told[1] is not None and told[1] != home:
+                            logger.info("This computer is at home again" if home
+                                        else "This computer is away from home")
+                        told = (connection, home)
             self._whereabouts_wanted.wait(WHEREABOUTS_EVERY)
 
     def _keep_windows(self):

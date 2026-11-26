@@ -4854,6 +4854,12 @@ def test_a_satellite_not_connected_or_put_in_by_hand_is_at_home(named):
     assert named.away("mac") is False
     put_in_session(named, "pc")
     assert named.away("pc") is False
+    # One which said it was away, and whose connection has gone, is at home again.
+    named.sessions["mac"] = SimpleNamespace(satellite=SimpleNamespace(connected=False, away=True))
+    assert named.away("mac") is False and named.ring_on("mac") != "mac"
+    named.sessions["mac"].satellite.connected = True
+    assert named.away("mac") is True
+    del named.sessions["mac"]
 
 
 def test_the_app_gets_the_brains_own_network_when_none_is_set(make_brain, monkeypatch, passwords):

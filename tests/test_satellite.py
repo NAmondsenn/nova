@@ -5746,3 +5746,30 @@ def test_a_pc_never_tells_its_whereabouts(brain, make, pc, where):
     assert wait_for(lambda: len(brain.hellos) == 2 and connected(made))
     time.sleep(0.2)
     assert brain.messages("at_home") == [] and where.asked == []
+
+
+def test_a_home_network_no_longer_known_is_told_as_home(brain, make, mac, where, monkeypatch):
+    monkeypatch.setattr(satellite, "machine_kind", lambda: "mac")
+    pressable(brain, make)
+    brain.say("state", volumes={}, muted=False, app={"home_network": "192.0.2.0/24"})
+    where.source = "198.51.100.7"
+    assert wait_for(lambda: told_home(brain) == [False])
+    # The brain now knows no home network: the Mac mustn't be left away until it next connects.
+    brain.say("state", volumes={}, muted=False, app={"home_network": ""})
+    assert wait_for(lambda: told_home(brain) == [False, True])
+
+
+def test_no_route_on_every_look_is_told_once_and_the_thread_lives(brain, make, mac, where, monkeypatch):
+    monkeypatch.setattr(satellite, "machine_kind", lambda: "mac")
+    monkeypatch.setattr(satellite, "WHEREABOUTS_EVERY", 0.05)
+    pressable(brain, make)
+    where.source = None
+    brain.say("state", volumes={}, muted=False, app={"home_network": "192.0.2.0/24"})
+    # No route toward home is away (see whereabouts.at_home) - said once, not at every look.
+    assert wait_for(lambda: told_home(brain) == [False])
+    looks = len(where.asked)
+    assert wait_for(lambda: len(where.asked) >= looks + 3)
+    assert told_home(brain) == [False]
+    # Still looking: home again is heard.
+    where.source = "192.0.2.20"
+    assert wait_for(lambda: told_home(brain) == [False, True])

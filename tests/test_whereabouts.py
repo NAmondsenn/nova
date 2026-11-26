@@ -10,8 +10,8 @@ import pytest
 
 from voice_assistant import whereabouts
 
-# Test values only - documentation and private ranges, never anyone's real network.
-HOME = [ipaddress.ip_network("10.10.0.0/24")]
+# Test values only - documentation ranges, never anyone's real network.
+HOME = [ipaddress.ip_network("203.0.113.0/24")]
 
 
 def source_of(address):
@@ -27,10 +27,10 @@ def source_of(address):
 
 
 def test_a_source_inside_the_home_network_is_home():
-    source = source_of("10.10.0.57")
+    source = source_of("203.0.113.57")
     assert whereabouts.at_home(HOME, source=source) is True
     # Asked toward the network's first host.
-    assert source.asked == ["10.10.0.1"]
+    assert source.asked == ["203.0.113.1"]
 
 
 def test_a_tailscale_source_is_away():
@@ -45,12 +45,12 @@ def test_a_source_elsewhere_is_away():
 
 
 def test_any_of_several_networks_is_home():
-    networks = whereabouts.parse("192.0.2.0/24, 10.10.0.0/24")
-    assert whereabouts.at_home(networks, source=lambda host: "10.10.0.9" if host == "10.10.0.1" else None) is True
+    networks = whereabouts.parse("192.0.2.0/24, 203.0.113.0/24")
+    assert whereabouts.at_home(networks, source=lambda host: "203.0.113.9" if host == "203.0.113.1" else None) is True
 
 
 def test_no_networks_is_unknown():
-    assert whereabouts.at_home([], source=source_of("10.10.0.57")) is None
+    assert whereabouts.at_home([], source=source_of("203.0.113.57")) is None
 
 
 def test_no_route_is_away():
