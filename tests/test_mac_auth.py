@@ -160,9 +160,13 @@ def test_a_withdrawn_prompt_answered_anyway_gives_no_answer():
     answers = []
     thread = asked_in_thread(touch_id, "approval-1", "Remove 'Dentist'", answers)
     assert wait_for(lambda: len(backend.prompts) == 1)
+    ask = touch_id._asks["approval-1"]
     touch_id.cancel("approval-1")
     thread.join(5)
     backend.prompts[0].answer(True, None)
+    # The owning thread has taken the late answer once the ask is gone, and left it unset.
+    assert wait_for(lambda: "approval-1" not in touch_id._asks)
+    assert ask.answer is None
     assert answers == [("approval-1", None)]
     touch_id.close()
 
