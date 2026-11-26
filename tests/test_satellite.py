@@ -29,6 +29,7 @@ from voice_assistant.notes import NoteRefused
 from voice_assistant.press import PressListener
 from voice_assistant.screen_orb import LINGER
 from voice_assistant.shortcut import Shortcut
+from voice_assistant.tray import MAC_ICON_FILES
 from voice_assistant.wake_clips import WakeClips
 from voice_assistant.windows_media import UNCHANGED
 
@@ -2874,10 +2875,9 @@ def test_both_lists_are_sent_again_to_a_brain_reached_again(brain, make, pc):
 def test_open_unknown_id_refused(brain, make, pc):
     pressable(brain, make)
     assert ask_computer(brain, "computer-1", action="open", item="cccccccccccc") == {
-        "type": "computer_done", "id": "computer-1", "error": "That's not on this PC any more."}
+        "type": "computer_done", "id": "computer-1", "error": satellite.NOT_HERE}
     # Not even what launches one, given as its id.
-    assert ask_computer(brain, "computer-2", action="open", item=PC_APPS[1]["target"])["error"] == \
-        "That's not on this PC any more."
+    assert ask_computer(brain, "computer-2", action="open", item=PC_APPS[1]["target"])["error"] == satellite.NOT_HERE
     assert pc.started == []
 
 
@@ -3981,12 +3981,13 @@ class FakeTray:
     available = True
     made = []
 
-    def __init__(self, read_state, on_choice, on_shortcut, on_taken, icons):
+    def __init__(self, read_state, on_choice, on_shortcut, on_taken, icons, icon_files=None):
         self.read_state = read_state
         self.on_choice = on_choice
         self.on_shortcut = on_shortcut
         self.on_taken = on_taken
         self.icons = icons
+        self.icon_files = icon_files
         self.shortcuts = []
         self.changes = []
         self.closes = 0
@@ -4020,8 +4021,9 @@ def app_warnings(caplog, field):
 
 def test_the_tray_is_made_with_the_icons_and_reads_the_state_as_it_is_made(brain, make):
     made = tray_pressable(brain, make)
-    assert made.tray.icons == satellite.ICONS_FOLDER
+    assert made.tray.icons == satellite.ICONS_FOLDER and made.tray.icon_files is None
     assert os.path.isfile(os.path.join(made.tray.icons, "nova.ico"))
+    assert made.tray.first_state.mac is False
     assert made.tray.on_shortcut == made._pressed and made.tray.on_choice == made._menu_chosen
     # Read before the brain was reached, with nothing known yet.
     assert made.tray.first_state.connected is False and made.tray.first_state.playing is None
@@ -5373,3 +5375,171 @@ def test_an_open_listen_while_one_is_going_carries_it_on_and_sends_nothing_twice
     sent = len(brain.recordings())
     time.sleep(0.3)
     assert len(brain.recordings()) == sent and made._recording is None
+
+
+# The Mac's own parts - see docs/superpowers/specs/2026-11-26-mac-app-design.md
+
+MAC_APPS = [{"id": "cccccccccccc", "name": "Safari", "kind": "app", "target": "com.apple.Safari"},
+            {"id": "dddddddddddd", "name": "Visual Studio Code", "kind": "app", "target": "com.microsoft.VSCode"}]
+
+
+class FakeMacWindows(FakePcWindows):
+    """Stands in for mac_windows, as FakePcWindows does for pc_windows - and can refuse "close this" as macOS does without Accessibility."""
+
+    def __init__(self, loads=True):
+        super().__init__(loads)
+        self.open = ["Safari", "Visual Studio Code"]
+        self.front = "Safari"
+        self.allowed = True
+
+    def close_front(self):
+        if not self.allowed:
+            raise PermissionError("Nova isn't allowed to use the Accessibility API")
+        return super().close_front()
+
+
+class FakeMacApps:
+    """Stands in for mac_apps, counting how often its catalogue is built."""
+
+    def __init__(self):
+        self.built = 0
+
+    def catalogue(self):
+        self.built += 1
+        return [dict(app) for app in MAC_APPS]
+
+
+class FakeMacMedia(FakeWindowsMedia):
+    made = []
+
+    def __init__(self, on_button):
+        super().__init__(on_button)
+        FakeMacMedia.made.append(self)
+
+
+class FakeTouchID(FakeWindowsHello):
+    made = []
+
+    def __init__(self):
+        super().__init__()
+        FakeTouchID.made.append(self)
+
+
+class NoTouchID(FakeTouchID):
+    available = False
+
+
+@pytest.fixture
+def mac(monkeypatch, downloads):
+    """
+    Has satellites take this for a Mac, with fakes of its windows, apps, volume, media and
+    Touch ID - and of the PC's, so a test sees nothing of Windows' is used there.
+    """
+    fake = types.SimpleNamespace(windows=FakeMacWindows(), apps=FakeMacApps(), pc_windows=FakePcWindows(),
+                                 pc_apps=FakeMacApps())
+    FakeMacMedia.made, FakeTouchID.made, FakeWindowsMedia.made, FakeWindowsHello.made = [], [], [], []
+    monkeypatch.setattr(satellite, "_on_windows", lambda: False)
+    monkeypatch.setattr(satellite, "_on_mac", lambda: True)
+    monkeypatch.setattr(satellite, "mac_windows", fake.windows)
+    monkeypatch.setattr(satellite, "mac_apps", fake.apps)
+    monkeypatch.setattr(satellite, "pc_windows", fake.pc_windows)
+    monkeypatch.setattr(satellite, "pc_apps", fake.pc_apps)
+    monkeypatch.setattr(satellite, "SystemVolume", FakeSystemVolume)
+    monkeypatch.setattr(satellite, "MacMedia", FakeMacMedia)
+    monkeypatch.setattr(satellite, "WindowsMedia", FakeWindowsMedia)
+    monkeypatch.setattr(satellite, "TouchID", FakeTouchID)
+    monkeypatch.setattr(satellite, "WindowsHello", FakeWindowsHello)
+    return fake
+
+
+def test_hello_flags_on_a_mac(brain, make, mac):
+    made = pressable(brain, make)
+    hello = brain.hellos[-1]
+    assert hello["opens"] is True and hello["system_volume"] is True
+    assert hello["media_controls"] is True and hello["approves"] is True
+    assert made.media is FakeMacMedia.made[0] and made.hello is FakeTouchID.made[0]
+    assert wait_for(lambda: sent_lists(brain, "apps"))
+    assert sent_lists(brain, "apps")[0] == [{"id": "cccccccccccc", "name": "Safari", "kind": "app"},
+                                            {"id": "dddddddddddd", "name": "Visual Studio Code", "kind": "app"}]
+    assert wait_for(lambda: sent_lists(brain, "windows"))
+    assert sent_lists(brain, "windows")[0] == ["Safari", "Visual Studio Code"]
+    # Nothing of Windows' is made or asked.
+    assert FakeWindowsMedia.made == FakeMacMedia.made and FakeWindowsHello.made == FakeTouchID.made
+    assert mac.pc_apps.built == 0 and mac.pc_windows.installed is None
+
+
+def test_the_mac_opens_and_closes_through_its_own_module(brain, make, mac):
+    made = pressable(brain, make)
+    assert wait_for(lambda: made._apps)
+    assert ask_computer(brain, "computer-1", action="open", item="cccccccccccc") == {
+        "type": "computer_done", "id": "computer-1", "said": "Opening Safari."}
+    assert mac.windows.started == ["com.apple.Safari"]
+    assert wait_for(lambda: mac.windows.fronted == [(frozenset({1}), False)])
+    assert ask_computer(brain, "computer-2", action="close", name="safari")["said"] == "Closing Safari."
+    assert mac.windows.closed == ["Safari"]
+    assert ask_computer(brain, "computer-3", action="hide_front")["said"] == "Hiding Safari."
+    assert mac.windows.fronts_hidden == 1
+    assert mac.pc_windows.started == [] and mac.pc_windows.closed == [] and mac.pc_windows.fronts_hidden == 0
+    # The catalogue is built as the satellite starts, not for each request.
+    assert mac.apps.built == 1
+
+
+def test_close_this_without_accessibility_says_so(brain, make, mac):
+    pressable(brain, make)
+    mac.windows.allowed = False
+    assert ask_computer(brain, "computer-1", action="close_front")["error"] == satellite.NEEDS_ACCESS
+    assert satellite.NEEDS_ACCESS == "Nova needs Accessibility, in System Settings, to close a window."
+
+
+def test_the_mac_tray_has_its_icons_and_start_at_login(brain, make, mac):
+    made = tray_pressable(brain, make)
+    assert made.tray.icons == satellite.MAC_ICONS_FOLDER
+    assert made.tray.icons.endswith(os.path.join("scripts", "mac", "icons"))
+    assert made.tray.icon_files == MAC_ICON_FILES
+    assert all(os.path.isfile(os.path.join(made.tray.icons, name)) for name in MAC_ICON_FILES.values())
+    state = made.tray.first_state
+    assert state.mac is True and state.shortcut == "\u2303\u2325N"
+
+
+def test_an_unavailable_touch_id_is_closed_and_not_offered(brain, make, mac, monkeypatch):
+    monkeypatch.setattr(satellite, "TouchID", NoTouchID)
+    made = pressable(brain, make)
+    assert brain.hellos[-1]["approves"] is False and made.hello is None
+    assert FakeTouchID.made[-1].closed
+
+
+def test_a_touch_id_answer_to_a_withdrawn_approval_is_not_sent(brain, make, mac):
+    made = pressable(brain, make)
+    touch_id = made.hello
+    touch_id.withdrawn = lambda id: True
+    brain.say("approval", id="approval-1", description="Remove 'Gym'")
+    assert wait_for(lambda: touch_id.asked)
+    time.sleep(0.2)
+    assert brain.messages("approval_answer") == []
+
+
+def test_no_mac_parts_on_a_wake_word_satellite(brain, make, mac, monkeypatch):
+    FakeTray.made, FakeScreenOrb.made = [], []
+    monkeypatch.setattr(satellite, "ScreenOrb", FakeScreenOrb)
+    made = make(tray=FakeTray)
+    assert wait_for(lambda: connected(made))
+    # Only a pressed satellite has an icon, an orb and Now Playing - as on Windows.
+    assert made.tray is None and made.orb is None and made.media is None
+    assert FakeTray.made == [] and FakeScreenOrb.made == [] and FakeMacMedia.made == []
+
+
+def test_no_mac_parts_on_linux(brain, make, mac, monkeypatch):
+    monkeypatch.setattr(satellite, "_on_mac", lambda: False)
+    FakeScreenOrb.made = []
+    monkeypatch.setattr(satellite, "ScreenOrb", FakeScreenOrb)
+    made = pressable(brain, make)
+    hello = brain.hellos[-1]
+    assert hello["opens"] is False and hello["system_volume"] is False and hello["approves"] is False
+    assert made.tray is None and made.orb is None and made.system_volume is None and made.hello is None
+    assert FakeMacMedia.made == [] and FakeTouchID.made == [] and FakeScreenOrb.made == []
+    assert made._windows_api is None and made._apps_api is None
+    assert mac.apps.built == 0 and brain.messages("apps") == []
+
+
+def test_not_here_says_computer():
+    assert satellite.NOT_HERE == "That's not on this computer any more."

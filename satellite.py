@@ -28,13 +28,16 @@ from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 import numpy as np
 
-from voice_assistant import paths, pc_apps, pc_windows, protocol, shortcut, storage, watchdog
+from voice_assistant import (mac_apps, mac_main, mac_windows, paths, pc_apps, pc_windows, protocol, shortcut,
+                             storage, watchdog)
 from voice_assistant.app_menu import AppState
 from voice_assistant.computers import MIC_MUTE_MINUTES, NOT_A_WEB_ADDRESS, safe_url, url_host
 from voice_assistant.config import Config, ConfigError
 from voice_assistant.echo import make_echo_canceller
 from voice_assistant.fallback import AlarmCopy, FallbackRinger, Phrase, StateCopy
 from voice_assistant.logging_setup import setup_logging
+from voice_assistant.mac_auth import TouchID
+from voice_assistant.mac_media import MacMedia
 from voice_assistant.machine import downloads_folder, machine_kind
 from voice_assistant.microphone import RATE, Microphone
 from voice_assistant.notes import NoteRefused, save_note
@@ -45,7 +48,7 @@ from voice_assistant.satellite_link import SILENT_FOR, SatelliteLink
 from voice_assistant.screen_orb import PLACES, OrbStates, ScreenOrb
 from voice_assistant.speaker import BLOCK_SECONDS, Playback, Speaker
 from voice_assistant.timeline import Timeline
-from voice_assistant.tray import Tray
+from voice_assistant.tray import MAC_ICON_FILES, Tray
 from voice_assistant.wake_clips import WakeClips, clip_start
 from voice_assistant.wake_word import WakeWordDetector
 from voice_assistant.windows_hello import WindowsHello
@@ -71,8 +74,10 @@ NO_LOGON_MARK = os.path.join(paths.DATA_DIR, "no_logon_start")
 # reaches its icon. A constant so the tests can shorten it.
 MIC_WATCH = 2.0
 
-# Where the tray's icons are: next to this file, as the app is installed from the repository.
+# Where the tray's icons are: next to this file, as the app is installed from the repository -
+# the PC's .ico files, and the Mac's PNGs for its menu bar.
 ICONS_FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scripts", "windows", "icons")
+MAC_ICONS_FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scripts", "mac", "icons")
 
 # The seconds in each of the minutes a mute of the PC's microphone lasts - computer.mic_mute_minutes,
 # or computers.MIC_MUTE_MINUTES when the brain doesn't say - a constant so the tests can shorten it.
@@ -182,9 +187,12 @@ MOST_WINDOWS = 200
 APPROVALS_KEPT = 50
 
 # Said back when something asked of the computer can't be done.
-NOT_HERE = "That's not on this PC any more."
+NOT_HERE = "That's not on this computer any more."
 COULDNT_OPEN = "That couldn't be opened."
 NOTHING_TO_CLOSE = "There's nothing to close."
+# "Close this" on a Mac, which presses the window's close button only once Nova is allowed
+# the Accessibility API - see mac_windows.
+NEEDS_ACCESS = "Nova needs Accessibility, in System Settings, to close a window."
 NOTHING_TO_HIDE = "There's nothing to hide."
 NO_VOLUME = "This computer's volume can't be changed."
 NO_MICROPHONE = "This computer's microphone can't be changed."
@@ -283,8 +291,18 @@ def _speaker(device_name) -> Optional[str]:
 
 
 def _on_windows() -> bool:
-    """Whether the satellite runs on Windows, the one system it opens things and sets the volume on."""
+    """Whether the satellite runs on Windows, one of the two systems it opens things and sets the volume on."""
     return sys.platform == "win32"
+
+
+def _on_mac() -> bool:
+    """Whether the satellite runs on a Mac, the other system it opens things and sets the volume on."""
+    return sys.platform == "darwin"
+
+
+def _on_a_computer() -> bool:
+    """Whether the satellite runs on a computer - Windows or a Mac - rather than a Pi."""
+    return _on_windows() or _on_mac()
 
 
 def _whole(value) -> bool:
@@ -329,8 +347,9 @@ class Satellite:
             config: The settings.
             tray: Makes the tray icon, given Tray's own arguments - read_state, on_choice,
                 on_shortcut, on_taken and icons. Left out, it's Tray, and only a push-to-talk
-                satellite on Windows makes one; given, a push-to-talk satellite makes one on
-                any system, which is how the tests give a fake. A wake word satellite never does.
+                satellite on Windows or a Mac makes one; given, a push-to-talk satellite makes
+                one on any system, which is how the tests give a fake. A wake word satellite
+                never does.
 
         Raises:
             ConfigError: There's no brain to connect to, as backend.address or the
@@ -407,29 +426,34 @@ class Satellite:
             self.wake.set_muted(self.state.muted)
         self._check_voice_at(self.state.voice_check)
 
-        # Nova's music in Windows' media controls, whose buttons go to the brain - only on
-        # a push-to-talk satellite, which only the PC is, and only where winrt can be had,
-        # else None and the hello says there are none. See docs/decisions/0031.
+        # Nova's music in Windows' media controls, or the Mac's Now Playing, whose buttons go
+        # to the brain - only on a push-to-talk satellite, which only a computer is, and only
+        # where winrt (or PyObjC's MediaPlayer) can be had, else None and the hello says there
+        # are none. See docs/decisions/0031. On a Mac this is the satellite's own thread,
+        # never the main one, which MacMedia hands its work to.
         self.media: Optional[WindowsMedia] = None
         if self.push_to_talk:
-            media = WindowsMedia(self._media_pressed)
+            media = (MacMedia if _on_mac() else WindowsMedia)(self._media_pressed)
             self.media = media if media.available else None
 
-        # Opening and closing things, and Windows' own volume - only on Windows, and only
-        # where the Windows parts of each can be had, else the hello says neither.
+        # Opening and closing things, and the computer's own volume - only on Windows or a Mac,
+        # and only where the parts of each can be had, else the hello says neither. The
+        # windows and apps modules are the PC's or the Mac's, which have the same functions.
+        self._windows_api = pc_windows if _on_windows() else mac_windows if _on_mac() else None
+        self._apps_api = pc_apps if _on_windows() else mac_apps if _on_mac() else None
         self.opens = False
         self.system_volume: Optional[SystemVolume] = None
-        if _on_windows():
-            self.opens = pc_windows.load()
+        if self._windows_api is not None:
+            self.opens = self._windows_api.load()
             volume = SystemVolume()
             self.system_volume = volume if volume.available else None
-        # Windows Hello, for the user's OK to a big action - only on Windows, and only where
-        # winrt's Hello can be had and is set up, else None and the hello says it doesn't
-        # approve. The ids of the approvals asked, so one the brain sends twice is never
-        # asked or answered twice.
+        # Windows Hello or Touch ID, for the user's OK to a big action - only on Windows or a
+        # Mac, and only where it can be had and is set up, else None and the hello says it
+        # doesn't approve. The ids of the approvals asked, so one the brain sends twice is
+        # never asked or answered twice.
         self.hello: Optional[WindowsHello] = None
-        if _on_windows():
-            hello = WindowsHello()
+        if _on_a_computer():
+            hello = TouchID() if _on_mac() else WindowsHello()
             if hello.available:
                 self.hello = hello
             else:
@@ -459,13 +483,14 @@ class Satellite:
         # _mic_held_open without it, as the lock is held while Windows is asked.
         self._mic_seen: Optional[bool] = None
         self._mic_told: Optional[bool] = None
-        # Nova's orb on the PC's screen, while it listens, thinks and speaks there - only
-        # on a push-to-talk satellite on Windows, which is the PC, and only where its
-        # window can be made, else None and nothing is shown. What it shows is worked out
+        # Nova's orb on the computer's screen, while it listens, thinks and speaks there -
+        # only on a push-to-talk satellite on Windows or a Mac, and only where its window
+        # can be made, else None and nothing is shown. On a Mac it's made here, on the
+        # satellite's own thread, and hands its window's work to the main one. What it shows is worked out
         # by _orb_states from what the satellite tells it as each thing happens, and
         # nothing the satellite does waits on the orb or fails because of it.
         self.orb: Optional[ScreenOrb] = None
-        if self.push_to_talk and _on_windows():
+        if self.push_to_talk and _on_a_computer():
             orb = ScreenOrb()
             self.orb = orb if orb.available else None
         self._orb_states = OrbStates(self._show_orb)
@@ -583,18 +608,24 @@ class Satellite:
         self._music_playing: Optional[bool] = None
         # What of the brain's app settings made no sense, by field, as it was logged.
         self._refused_app: Dict[str, str] = {}
-        # Nova's icon in the PC's tray, with its menu and shortcut - only on a push-to-talk
-        # satellite (on Windows, unless a test gives one), and only where the icon can be
-        # made, else None and nothing is shown. Made last, as it reads the state above from
-        # its own thread as soon as it exists; and nothing the satellite does waits on it.
+        # Nova's icon in the PC's tray or the Mac's menu bar, with its menu and shortcut - only
+        # on a push-to-talk satellite (on a computer, unless a test gives one), and only where
+        # the icon can be made, else None and nothing is shown. Made last, as it reads the
+        # state above from its own thread as soon as it exists; and nothing the satellite
+        # does waits on it.
         self.tray: Optional[Tray] = None
-        if self.push_to_talk and (tray is not None or _on_windows()):
+        if self.push_to_talk and (tray is not None or _on_a_computer()):
             if self.system_volume is not None:
                 with self._mic_lock:
                     self._mic_seen = self._look_at_microphone()
                     self._mic_told = self._mic_shown()
-            made = (tray if tray is not None else Tray)(self._app_state, self._menu_chosen, self._pressed,
-                                                          self._shortcut_is_taken, ICONS_FOLDER)
+            make_tray = tray if tray is not None else Tray
+            if _on_mac():
+                made = make_tray(self._app_state, self._menu_chosen, self._pressed, self._shortcut_is_taken,
+                                 MAC_ICONS_FOLDER, icon_files=MAC_ICON_FILES)
+            else:
+                made = make_tray(self._app_state, self._menu_chosen, self._pressed, self._shortcut_is_taken,
+                                 ICONS_FOLDER)
             self.tray = made if made.available else None
         if self.tray is not None:
             # At the start, so the shortcut works before the brain has said a word.
@@ -1439,15 +1470,18 @@ class Satellite:
             there are media controls.
         """
         shortcut_now = self._shortcut
+        mac = _on_mac()
         return AppState(
             connected=self.link is not None and self.link.connected,
             mic_muted=self._mic_for_the_tray(opening),
             playing=self._music_playing,
-            shortcut=None if shortcut_now is None or self._shortcut_taken else shortcut.shown(shortcut_now),
+            shortcut=None if shortcut_now is None or self._shortcut_taken else shortcut.shown(shortcut_now, mac=mac),
             # Only where a page can be opened: without Windows' parts Settings could only fail.
             page=self._page is not None and self.opens,
             at_logon=not os.path.exists(NO_LOGON_MARK),
             music=self.media is not None,
+            # So the menu says "Start at login", and shows the shortcut as macOS does.
+            mac=mac,
         )
 
     def _mic_for_the_tray(self, opening: bool) -> Optional[bool]:
@@ -1765,14 +1799,14 @@ class Satellite:
             self._apps_wanted.clear()
             if time.monotonic() >= build_at:
                 try:
-                    items = pc_apps.catalogue()
+                    items = self._apps_api.catalogue()
                 except Exception as e:
                     logger.warning(f"Couldn't list what this computer can open ({type(e).__name__})")
                 else:
                     with self._apps_lock:
                         self._apps = {item["id"]: item for item in items}
                     # So a game's window is known by its name here, as "close Fortnite" says it.
-                    pc_windows.set_installed(items)
+                    self._windows_api.set_installed(items)
                     logger.info(f"Found {len(items)} things this computer can open")
                 build_at = time.monotonic() + APPS_EVERY
             with self._apps_lock:
@@ -1786,7 +1820,7 @@ class Satellite:
         while not self._finished.is_set():
             self._windows_wanted.clear()
             try:
-                names = pc_windows.open_windows()
+                names = self._windows_api.open_windows()
             except Exception as e:
                 # Once until it works again, as it's looked at every few seconds.
                 if not failing:
@@ -1903,13 +1937,18 @@ class Satellite:
             name = message.get("name")
             if not isinstance(name, str) or not name.strip():
                 return {"error": CANT_DO}, None
-            closed = pc_windows.close(name)
+            closed = self._windows_api.close(name)
             if closed is None:
                 return {"error": f"{name.strip()} isn't open."}, None
             logger.info(f"Closing {closed}")
             return {"said": f"Closing {closed}."}, None
         if action == "close_front":
-            closed = pc_windows.close_front()
+            try:
+                closed = self._windows_api.close_front()
+            except PermissionError:
+                # On a Mac, until Nova is allowed the Accessibility API: said, so he knows why.
+                logger.info("Couldn't close the window in front, as Nova isn't allowed Accessibility")
+                return {"error": NEEDS_ACCESS}, None
             if closed is None:
                 return {"error": NOTHING_TO_CLOSE}, None
             logger.info(f"Closing {closed}, which was in front")
@@ -1918,13 +1957,13 @@ class Satellite:
             name = message.get("name")
             if not isinstance(name, str) or not name.strip():
                 return {"error": CANT_DO}, None
-            hidden = pc_windows.hide(name)
+            hidden = self._windows_api.hide(name)
             if hidden is None:
                 return {"error": f"{name.strip()} isn't open."}, None
             logger.info(f"Hiding {hidden}")
             return {"said": f"Hiding {hidden}."}, None
         if action == "hide_front":
-            hidden = pc_windows.hide_front()
+            hidden = self._windows_api.hide_front()
             if hidden is None:
                 return {"error": NOTHING_TO_HIDE}, None
             logger.info(f"Hiding {hidden}, which was in front")
@@ -1934,13 +1973,14 @@ class Satellite:
 
     def _open(self, target: str, said: str, browser: bool) -> Tuple[Dict, Optional[Callable[[], object]]]:
         """Opens an app's target or a web address, then has it brought to the front once the brain has its answer."""
-        before = pc_windows.ready_to_open()
+        windows = self._windows_api
+        before = windows.ready_to_open()
         try:
-            pc_windows.start(target)
+            windows.start(target)
         except OSError as e:
-            logger.warning(f"Windows couldn't open it ({type(e).__name__})")
+            logger.warning(f"{'Windows' if _on_windows() else 'The Mac'} couldn't open it ({type(e).__name__})")
             return {"error": COULDNT_OPEN}, None
-        return {"said": said}, lambda: pc_windows.bring_to_front(before, browser=browser)
+        return {"said": said}, lambda: windows.bring_to_front(before, browser=browser)
 
     def _change_volume(self, message: Dict) -> Dict:
         """Changes Windows' own volume as the brain asked, and says what it is now."""
@@ -2501,6 +2541,11 @@ if __name__ == "__main__":
     setup_logging(os.path.join(paths.LOGS_DIR, "smart_assistant.log"))
     # The satellite's password, the one secret it keeps - see paths.py.
     paths.load_secrets()
+    if sys.platform == "darwin":
+        # AppKit's loop has the main thread - for the menu bar, the shortcut, the orb and Now
+        # Playing - and the satellite is made, runs and closes down on a thread of its own.
+        # mac_main.run stops it on SIGINT and SIGTERM, and opening the app again opens the page.
+        sys.exit(mac_main.run(lambda: Satellite(Config()), on_reopen=lambda made: made._open_page()))
     satellite = Satellite(Config())
     # Ctrl+C and systemd's stop both end the main loop - see Satellite.shutdown.
     signal.signal(signal.SIGINT, satellite.shutdown)
