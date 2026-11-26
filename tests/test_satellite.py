@@ -5563,7 +5563,8 @@ def test_a_touch_id_answer_to_a_withdrawn_approval_is_not_sent(brain, make, mac)
     touch_id.withdrawn = lambda id: True
     brain.say("approval", id="approval-1", description="Remove 'Gym'")
     assert wait_for(lambda: touch_id.asked)
-    time.sleep(0.2)
+    # Once the approval's thread has finished, so nothing could still be on its way.
+    assert wait_for(lambda: not [each for each in threading.enumerate() if each.name == "approval"])
     assert brain.messages("approval_answer") == []
 
 
@@ -5592,3 +5593,39 @@ def test_no_mac_parts_on_linux(brain, make, mac, monkeypatch):
 
 def test_not_here_says_computer():
     assert satellite.NOT_HERE == "That's not on this computer any more."
+
+
+def test_on_a_mac_the_satellite_runs_beside_appkit(monkeypatch):
+    calls = []
+
+    def run(make, on_reopen):
+        calls.append((make, on_reopen))
+        return 10
+
+    made = object()
+    monkeypatch.setattr(satellite.mac_main, "run", run)
+    monkeypatch.setattr(satellite, "Config", lambda: "config")
+    monkeypatch.setattr(satellite, "Satellite", lambda config: (made, config))
+    assert satellite._run_on_mac() == 10
+    assert calls[0][0]() == (made, "config")
+
+
+def test_opening_the_app_again_opens_the_page_off_the_main_thread(monkeypatch):
+    calls = []
+    monkeypatch.setattr(satellite.mac_main, "run", lambda make, on_reopen: calls.append(on_reopen) or 0)
+    satellite._run_on_mac()
+    let_go = threading.Event()
+    opened = []
+
+    class Made:
+        def _open_page(self):
+            opened.append(threading.current_thread())
+            # As slow as an open which waits for the Mac: the reopen mustn't wait for it.
+            let_go.wait(5)
+
+    started = time.monotonic()
+    calls[0](Made())
+    assert time.monotonic() - started < 1
+    assert wait_for(lambda: opened)
+    let_go.set()
+    assert opened[0] is not threading.current_thread() and opened[0].name == "reopen" and opened[0].daemon

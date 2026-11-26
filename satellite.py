@@ -24,7 +24,7 @@ import socket
 import sys
 import threading
 import time
-from typing import Callable, Dict, Iterator, List, Optional, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Tuple, Union
 
 import numpy as np
 
@@ -431,7 +431,7 @@ class Satellite:
         # where winrt (or PyObjC's MediaPlayer) can be had, else None and the hello says there
         # are none. See docs/decisions/0031. On a Mac this is the satellite's own thread,
         # never the main one, which MacMedia hands its work to.
-        self.media: Optional[WindowsMedia] = None
+        self.media: Optional[Union[WindowsMedia, MacMedia]] = None
         if self.push_to_talk:
             media = (MacMedia if _on_mac() else WindowsMedia)(self._media_pressed)
             self.media = media if media.available else None
@@ -451,7 +451,7 @@ class Satellite:
         # Mac, and only where it can be had and is set up, else None and the hello says it
         # doesn't approve. The ids of the approvals asked, so one the brain sends twice is
         # never asked or answered twice.
-        self.hello: Optional[WindowsHello] = None
+        self.hello: Optional[Union[WindowsHello, TouchID]] = None
         if _on_a_computer():
             hello = TouchID() if _on_mac() else WindowsHello()
             if hello.available:
@@ -486,9 +486,9 @@ class Satellite:
         # Nova's orb on the computer's screen, while it listens, thinks and speaks there -
         # only on a push-to-talk satellite on Windows or a Mac, and only where its window
         # can be made, else None and nothing is shown. On a Mac it's made here, on the
-        # satellite's own thread, and hands its window's work to the main one. What it shows is worked out
-        # by _orb_states from what the satellite tells it as each thing happens, and
-        # nothing the satellite does waits on the orb or fails because of it.
+        # satellite's own thread, and hands its window's work to the main one. What it
+        # shows is worked out by _orb_states from what the satellite tells it as each thing
+        # happens, and nothing the satellite does waits on the orb or fails because of it.
         self.orb: Optional[ScreenOrb] = None
         if self.push_to_talk and _on_a_computer():
             orb = ScreenOrb()
@@ -1458,16 +1458,17 @@ class Satellite:
         Gives what the tray shows, from whichever thread it asks on - the tray's own.
 
         Args:
-            opening: Whether the menu is about to be drawn, so Windows' microphone is looked at
-                there and then rather than taken from the last look (the watch, or a change
-                made here).
+            opening: Whether the menu is about to be drawn, so the computer's microphone is
+                looked at there and then rather than taken from the last look (the watch, or a
+                change made here).
 
         Returns:
             Whether the brain is connected, whether the microphone is muted - None when it
-            can't be told, or there's no Windows volume to ask - whether music plays, the
+            can't be told, or there's no computer's volume to ask - whether music plays, the
             shortcut as shown (None for none, or while another program has it), whether
             there's a page which can be opened, whether Nova starts at logon, and whether
-            there are media controls.
+            there are media controls - and whether it's the Mac's menu, which words and shows
+            its shortcut as macOS does.
         """
         shortcut_now = self._shortcut
         mac = _on_mac()
@@ -1476,7 +1477,7 @@ class Satellite:
             mic_muted=self._mic_for_the_tray(opening),
             playing=self._music_playing,
             shortcut=None if shortcut_now is None or self._shortcut_taken else shortcut.shown(shortcut_now, mac=mac),
-            # Only where a page can be opened: without Windows' parts Settings could only fail.
+            # Only where a page can be opened: without the computer's parts Settings could only fail.
             page=self._page is not None and self.opens,
             at_logon=not os.path.exists(NO_LOGON_MARK),
             music=self.media is not None,
@@ -2558,6 +2559,23 @@ class Satellite:
         logger.info("Shut down cleanly")
 
 
+def _run_on_mac() -> int:
+    """
+    Runs the satellite on a Mac. AppKit's loop has the main thread - for the menu bar, the
+    shortcut, the orb and Now Playing - and the satellite is made, runs and closes down on a
+    thread of its own; mac_main.run stops it on SIGINT and SIGTERM. Opening the app again
+    opens the settings page, on a thread of its own too, as opening waits for the Mac and
+    the main thread mustn't.
+
+    Returns:
+        What the process exits with - see mac_main.run.
+    """
+    def reopen(made: "Satellite"):
+        threading.Thread(target=made._open_page, daemon=True, name="reopen").start()
+
+    return mac_main.run(lambda: Satellite(Config()), on_reopen=reopen)
+
+
 if __name__ == "__main__":
     paths.make_folders()
     # The log the README and the soak monitor point to.
@@ -2565,10 +2583,7 @@ if __name__ == "__main__":
     # The satellite's password, the one secret it keeps - see paths.py.
     paths.load_secrets()
     if sys.platform == "darwin":
-        # AppKit's loop has the main thread - for the menu bar, the shortcut, the orb and Now
-        # Playing - and the satellite is made, runs and closes down on a thread of its own.
-        # mac_main.run stops it on SIGINT and SIGTERM, and opening the app again opens the page.
-        sys.exit(mac_main.run(lambda: Satellite(Config()), on_reopen=lambda made: made._open_page()))
+        sys.exit(_run_on_mac())
     satellite = Satellite(Config())
     # Ctrl+C and systemd's stop both end the main loop - see Satellite.shutdown.
     signal.signal(signal.SIGINT, satellite.shutdown)
