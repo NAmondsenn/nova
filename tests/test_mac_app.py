@@ -7,12 +7,15 @@ away and lets the shortcut go. None of it needs a Mac: AppKit's side and Carbon'
 are fakes here.
 """
 
+import logging
+import sys
 import threading
 import time
+import types
 
 import pytest
 
-from voice_assistant import mac_app
+from voice_assistant import mac_app, mac_main
 from voice_assistant.app_menu import AppState, items
 from voice_assistant.mac_app import StatusItem, key_equivalent
 
@@ -231,3 +234,60 @@ def test_key_equivalent_for_function_keys_and_space():
     assert key_equivalent((), "f24") is None
     with pytest.raises(ValueError):
         key_equivalent(("hyper",), "n")
+
+
+def test_a_refused_modifier_leaves_no_hotkey_registered(made):
+    item, appkit, hotkey = made
+    with pytest.raises(ValueError):
+        item.register(("hyper",), "n")
+    assert hotkey.held is None
+
+
+def test_a_start_which_finishes_after_its_wait_takes_its_icon_away(monkeypatch):
+    # The main thread busy as the satellite starts, so the start is given up on while it
+    # runs: when it does finish, the icon it put up goes again rather than being left.
+    monkeypatch.setattr(mac_main, "_is_main", lambda: False)
+    monkeypatch.setattr(mac_main, "_post", lambda work: threading.Thread(target=work, daemon=True).start())
+    monkeypatch.setattr(mac_main, "MAIN_WAIT", 0.2)
+    appkit = FakeAppKit()
+    held = threading.Event()
+    started = appkit.start
+
+    def slow_start(on_click):
+        held.wait(5)
+        started(on_click)
+
+    appkit.start = slow_start
+    with pytest.raises(TimeoutError):
+        StatusItem(appkit=appkit, hotkey=FakeHotkey)
+    held.set()
+    deadline = time.monotonic() + 5
+    while appkit.log != ["start", "remove"] and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert appkit.log == ["start", "remove"]
+
+
+class _Anything:
+    """A stand-in for an AppKit object whose calls don't matter here."""
+
+    def __getattr__(self, name):
+        return lambda *args: self
+
+
+def test_a_choice_said_but_never_arrived_is_warned_of_once(monkeypatch, caplog):
+    menu = _Anything()
+    menu.popUpMenuPositioningItem_atLocation_inView_ = lambda *args: True
+    appkit = types.SimpleNamespace(
+        NSMenu=types.SimpleNamespace(alloc=lambda: types.SimpleNamespace(initWithTitle_=lambda title: menu)),
+        NSMenuItem=_Anything(), NSControlStateValueOn=1, NSControlStateValueOff=0)
+    monkeypatch.setitem(sys.modules, "AppKit", appkit)
+    button = _Anything()
+    button.bounds = lambda: types.SimpleNamespace(size=types.SimpleNamespace(height=22))
+    status = mac_app._AppKitStatus()
+    status._item = types.SimpleNamespace(button=lambda: button)
+    status._target = types.SimpleNamespace(chosen=None)
+
+    with caplog.at_level(logging.WARNING, logger=mac_app.__name__):
+        assert status.menu([("Listen", None, False, True)]) is None
+        assert status.menu([("Listen", None, False, True)]) is None
+    assert len([record for record in caplog.records if record.levelno == logging.WARNING]) == 1

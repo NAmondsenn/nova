@@ -16,6 +16,7 @@ module imports anywhere and is tested with fakes in its place and the hotkey's.
 
 import logging
 import queue
+import threading
 from typing import Any, Callable, List, Optional, Tuple
 
 from voice_assistant import mac_hotkey, mac_main
@@ -101,7 +102,22 @@ class StatusItem:
         self._events: "queue.Queue" = queue.Queue()
         # The registered shortcut's key equivalent, shown beside Listen, or None.
         self._equivalent: Optional[Tuple[str, int]] = None
-        mac_main.on_main(lambda: self._appkit.start(self._clicked))
+        # Whether the icon was put in the menu bar, and whether this gave up waiting for it:
+        # a start which finishes late then takes its icon away again.
+        self._lock = threading.Lock()
+        self._started = False
+        self._given_up = False
+        try:
+            mac_main.on_main(self._start, wait=mac_main.MAIN_WAIT)
+        except TimeoutError:
+            with self._lock:
+                self._given_up = True
+                started = self._started
+            if started:
+                # It finished just as the wait ended, so the main thread takes it away again
+                # once it can.
+                mac_main.later(self._appkit.remove, "Couldn't take away an icon given up on")
+            raise
         make_hotkey = hotkey if hotkey is not None else mac_hotkey.Hotkey
         try:
             self._hotkey = make_hotkey(self._pressed)
@@ -109,6 +125,15 @@ class StatusItem:
             self._hotkey = None
             logger.warning(f"Couldn't listen for Nova's shortcut on this Mac, so it has none ({type(e).__name__})",
                            exc_info=True)
+
+    def _start(self) -> None:
+        """Puts the icon in the menu bar, on the main thread, unless it has been given up on by then."""
+        self._appkit.start(self._clicked)
+        with self._lock:
+            if not self._given_up:
+                self._started = True
+                return
+        self._appkit.remove()
 
     def _clicked(self) -> None:
         """A click on the icon, on the main thread: only noted, so AppKit isn't kept waiting."""
@@ -180,9 +205,11 @@ class StatusItem:
         self._equivalent = None
         if self._hotkey is None:
             return False
+        # Worked out first, so a modifier it refuses leaves no hotkey registered.
+        equivalent = key_equivalent(modifiers, key)
         if not self._hotkey.register(modifiers, key):
             return False
-        self._equivalent = key_equivalent(modifiers, key)
+        self._equivalent = equivalent
         return True
 
     def unregister(self) -> None:
@@ -268,6 +295,8 @@ class _AppKitStatus:
         self._target = None
         # The images loaded, by their file, so each is read once.
         self._images = {}
+        # Whether a menu said an item was chosen without its choice arriving, logged once.
+        self._choice_lost = False
 
     def start(self, on_click: Callable[[], None]) -> None:
         """
@@ -339,10 +368,15 @@ class _AppKitStatus:
         button.highlight_(True)
         try:
             # Just under the button, which is flipped, so its height is its bottom edge.
-            menu.popUpMenuPositioningItem_atLocation_inView_(None, (0, button.bounds().size.height + 5), button)
+            picked = menu.popUpMenuPositioningItem_atLocation_inView_(
+                None, (0, button.bounds().size.height + 5), button)
         finally:
             button.highlight_(False)
         chosen, self._target.chosen = self._target.chosen, None
+        if picked and chosen is None and not self._choice_lost:
+            # AppKit says an item was chosen but its action never came: taken as closed.
+            logger.warning("Nova's menu said an item was chosen, but which never arrived")
+            self._choice_lost = True
         return chosen
 
     def remove(self) -> None:
