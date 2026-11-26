@@ -94,7 +94,7 @@ def on_main(work: Callable[[], T], wait: Optional[float] = MAIN_WAIT) -> T:
             if not finished:
                 state["given_up"] = True
         if not finished:
-                raise TimeoutError(f"the main thread didn't finish the work within {wait} seconds")
+            raise TimeoutError(f"the main thread didn't finish the work within {wait} seconds")
     if "error" in state:
         raise state["error"]
     return state["result"]
@@ -109,8 +109,10 @@ class _AppKitLoop:
     def __init__(self):
         self._app = None
         # Set once macOS has asked the app to end (logging out, a Quit from the system), and
-        # is waiting to be told it may.
+        # is waiting to be told it may; and whether it has been told, which is only ever done
+        # once, though tick goes on calling stop until AppKit ends the process.
         self._terminating = False
+        self._replied = False
 
     def start(self, tick: Callable[[], None], reopen: Callable[[], None]) -> None:
         """
@@ -162,7 +164,9 @@ class _AppKitLoop:
         if app is None:
             return
         if self._terminating:
-            app.replyToApplicationShouldTerminate_(True)
+            if not self._replied:
+                self._replied = True
+                app.replyToApplicationShouldTerminate_(True)
             return
         import AppKit
 

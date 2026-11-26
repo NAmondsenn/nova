@@ -212,3 +212,15 @@ def test_a_request_to_terminate_is_answered_once_the_satellite_stops():
     assert mac_main.run(lambda: satellite, loop=TerminatingLoop()) == 0
     assert satellite.stop_codes == [0]
     assert app.calls == [("reply", True)]
+
+
+def test_a_request_to_terminate_is_answered_only_once():
+    # tick goes on calling stop until AppKit ends the process: macOS is told only once.
+    loop = mac_main._AppKitLoop()
+    app = FakeApp()
+    loop._app = app
+    loop._terminating = True
+    loop.stop()
+    loop.stop()
+    loop.stop()
+    assert app.calls == [("reply", True)]
