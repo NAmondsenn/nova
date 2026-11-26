@@ -72,11 +72,13 @@ def test_another_kind_is_refused():
 def test_may_control_asks_system_events_something_harmless():
     run = FakeRun()
     assert mac_power.may_control(run=run) is True
-    assert run.commands == [(["osascript", "-e", 'tell application "System Events" to get name'],
-                             {"check": True, "timeout": 5, "capture_output": True})]
+    # A question System Events itself answers, so macOS checks the permission - "get name" is answered without it.
+    assert run.commands == [(["osascript", "-e", 'tell application "System Events" to count processes'],
+                             {"check": True, "timeout": 3, "capture_output": True})]
+    assert mac_power.CHECK_WAIT < 5
     # Refused Automation, osascript missing, or macOS's own prompt still up: not allowed.
     for fails in (subprocess.CalledProcessError(1, ["osascript"]), FileNotFoundError("osascript"),
-                  subprocess.TimeoutExpired(["osascript"], 5)):
+                  subprocess.TimeoutExpired(["osascript"], 3)):
         assert mac_power.may_control(run=FakeRun(fails=fails)) is False
 
 

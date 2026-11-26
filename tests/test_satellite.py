@@ -5530,25 +5530,33 @@ def test_power_at_a_mac_answers_then_acts(brain, make, mac, monkeypatch, caplog)
 
 
 def test_a_refused_shut_down_is_said_and_not_done(brain, make, mac, monkeypatch):
-    acted, allowed = [], [False]
+    acted, allowed, looked = [], [False], []
+
+    def may_control():
+        looked.append(True)
+        return allowed[0]
+
     monkeypatch.setattr(satellite.mac_power, "act", acted.append)
-    monkeypatch.setattr(satellite.mac_power, "may_control", lambda: allowed[0])
+    monkeypatch.setattr(satellite.mac_power, "may_control", may_control)
     made = pressable(brain, make)
-    # Without Automation of System Events: said why, before any chime, and nothing is done.
+    # Without Automation of System Events: the check says why, before any chime, and nothing is done.
     for kind in ("off", "restart"):
-        assert made._on_computer("power", {"kind": kind}) == ({"error": satellite.NEEDS_AUTOMATION}, None)
         assert made._on_computer("power", {"kind": kind, "check": True}) == (
             {"error": satellite.NEEDS_AUTOMATION}, None)
     assert satellite.NEEDS_AUTOMATION == ("I need permission to control System Events for that. It's in "
                                           "System Settings, Privacy and Security, Automation.")
+    assert len(looked) == 2
     # The rest don't go through System Events, so aren't asked about it.
+    assert made._on_computer("power", {"kind": "sleep", "check": True}) == ({"said": "Done."}, None)
     answer, then = made._on_computer("power", {"kind": "sleep"})
-    assert answer == {"said": "Done."} and then is not None
-    # Allowed, the check alone does nothing; the real one does it once answered.
+    assert answer == {"said": "Done."} and then is not None and len(looked) == 2
+    # Allowed, the check alone does nothing; the real one, after the chime, isn't checked again
+    # and does it once answered.
     allowed[0] = True
     assert made._on_computer("power", {"kind": "off", "check": True}) == ({"said": "Done."}, None)
+    assert len(looked) == 3
     answer, then = made._on_computer("power", {"kind": "off"})
-    assert answer == {"said": "Done."} and acted == []
+    assert answer == {"said": "Done."} and acted == [] and len(looked) == 3
     then()
     assert acted == ["off"]
 

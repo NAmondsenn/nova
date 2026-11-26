@@ -2035,15 +2035,17 @@ class Satellite:
         """
         One of the Mac's power words, done by the Mac itself once the brain has its answer - so
         the brain can play the chime before a shut down. Anywhere but a Mac it's refused, as the
-        PC's power is HASS.Agent's. Shut down and restart are first checked to be allowed, so a
-        refusal is said rather than chimed; with check, that is all that's done.
+        PC's power is HASS.Agent's. With check, it's only asked whether it may - which for shut
+        down and restart is whether System Events will take it, so a refusal is said rather than
+        chimed. The brain checks first, so the real one isn't checked again: that would only hold
+        it up after the chime.
         """
         kind = message.get("kind")
         if not _on_mac() or kind not in protocol.POWER_KINDS:
             return {"error": CANT_DO}, None
-        if kind in mac_power.NEEDS_AUTOMATION and not mac_power.may_control():
-            return {"error": NEEDS_AUTOMATION}, None
         if message.get("check") is True:
+            if kind in mac_power.NEEDS_AUTOMATION and not mac_power.may_control():
+                return {"error": NEEDS_AUTOMATION}, None
             return {"said": "Done."}, None
         logger.info(f"Doing the Mac's power word {kind}")
 

@@ -26,12 +26,15 @@ logger = logging.getLogger(__name__)
 COMMAND_WAIT = 10
 
 # The most seconds the look at whether System Events may be told is waited for - short, as it's
-# made before the brain answers. While macOS's own prompt for the permission is up, the look
-# runs out and he is told where to allow it; once he has, the next shut down works.
-CHECK_WAIT = 5
+# made before the brain answers, and under the brain's own wait for that answer (COMPUTER_WAIT,
+# 5), so the reason is what he hears. While macOS's own prompt for the permission is up, the
+# look runs out and he is told where to allow it; once he has, the next shut down works.
+CHECK_WAIT = 3
 
-# A harmless question for System Events, which fails just as a shut down would without Automation.
-CHECK_SCRIPT = 'tell application "System Events" to get name'
+# A harmless question which System Events itself has to answer, so it fails just as a shut down
+# would without Automation. Not "get name": AppleScript answers an app's name, version, id and
+# whether it's running itself, without an Apple Event, so the permission would never be checked.
+CHECK_SCRIPT = 'tell application "System Events" to count processes'
 
 # The power words which go through System Events, so need Nova allowed Automation of it.
 NEEDS_AUTOMATION = ("off", "restart")
