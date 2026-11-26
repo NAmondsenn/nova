@@ -289,7 +289,7 @@ def brain(tmp_path, monkeypatch, make_config):
                            downloads=None, football=None, listening=None, wrapped_store=None, usage=None, new_music_playlist=None,
                            approvals=None,
                            playlist_changes=None, journeys=None, last_change=LastChange(), find_my_rang=RangLately(),
-                           open_conversation=None,
+                           open_conversation=None, own_networks="192.0.2.0/24",
                            tts=FakePiper(), stt=FakeSpeechToText(), sounds_folder=Path(paths.SOUNDS_DIR))
 
 
@@ -1637,8 +1637,9 @@ def test_a_push_to_talk_satellite_is_sent_its_app(brain, connect, make_session):
     session.send_state()
     assert wait_for(lambda: pc_link.messages("state"))
     # The shortcut is the default until he saves another.
+    # Home is the brain's own network until he sets one.
     assert pc_link.messages("state")[-1]["app"] == {"shortcut": "ctrl+alt+n", "page": "https://nova.example",
-                                                    "mic_mute_minutes": 45}
+                                                    "mic_mute_minutes": 45, "home_network": "192.0.2.0/24"}
 
     # Each read as it is sent, so a save reaches the PC with no restart.
     brain.rooms.set_shortcut("pc", "ctrl+shift+f5")
@@ -1650,7 +1651,8 @@ def test_a_push_to_talk_satellite_is_sent_its_app(brain, connect, make_session):
     brain.config.apply({("wrapped", "link"): ""})
     session.send_state()
     assert wait_for(lambda: len(pc_link.messages("state")) == 3)
-    assert pc_link.messages("state")[-1]["app"] == {"shortcut": "", "page": "", "mic_mute_minutes": 45}
+    assert pc_link.messages("state")[-1]["app"] == {"shortcut": "", "page": "", "mic_mute_minutes": 45,
+                                                    "home_network": "192.0.2.0/24"}
 
 
 def test_a_wake_word_satellite_is_sent_no_app(brain, connect, make_session):
@@ -1758,6 +1760,8 @@ def pi_and_pc(brain, connect, make_session):
     _brain_choosing_notes(brain, sessions)
     brain.default_satellite = lambda: "bedroom"
     brain.ring_on = MethodType(Brain.ring_on, brain)
+    brain.sessions = sessions
+    brain.away = MethodType(Brain.away, brain)
     return SimpleNamespace(pi=pi, pc=pc, sessions=sessions)
 
 

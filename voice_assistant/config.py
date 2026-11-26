@@ -23,7 +23,7 @@ from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 import yaml
 
-from voice_assistant import paths
+from voice_assistant import paths, whereabouts
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +55,7 @@ POSITIVE = {("batteries", "check_every"), ("batteries", "stale_after"),
 
 class Limit(NamedTuple):
     """What a setting may be: its form, and for a number, its range."""
-    form: str  # "number", "time", "day", "address", "topic", "topics", "playlist", "host" or "path".
+    form: str  # "number", "time", "day", "address", "topic", "topics", "playlist", "host", "path" or "networks".
     low: Optional[float] = None
     high: Optional[float] = None
     whole: bool = False
@@ -122,6 +122,9 @@ LIMITS: Dict[Tuple[str, str], Limit] = {
     # The PC's own microphone, muted by Nova, comes back on by itself after this - at least a
     # minute, and at most a day, past which it's a microphone forgotten about.
     ("computer", "mic_mute_minutes"): Limit("number", 1, 1440, True),
+    # The home network the Mac is told, to say whether it's away: networks such as 192.168.1.0/24,
+    # or blank for the brain's own. A word, or a length past 32, would leave it always away.
+    ("computer", "home_network"): Limit("networks"),
     # Approvals. One approval may cover what he asks for up to an hour after it, and 0 asks every time; a
     # longer window is a door left open. A wait under a minute is too short to find the phone, and one over
     # ten minutes leaves the action hanging long after he has moved on. A download of 1 album needing
@@ -332,6 +335,15 @@ def limit_problem(section: str, name: str, value: Any) -> Optional[str]:
             isinstance(topic, str) and (_TOPIC.fullmatch(topic) or (limit.form == "topic" and topic == ""))
             for topic in topics)
         return None if ok else "should be an ntfy topic: letters, digits, hyphens and underscores"
+    if limit.form == "networks":
+        message = "should be networks such as 192.168.1.0/24, separated by commas, or blank"
+        if not isinstance(value, str):
+            return message
+        try:
+            whereabouts.parse(value)
+        except ValueError:
+            return message
+        return None
     if limit.form == "path":
         ok = isinstance(value, str) and (value == "" or (os.path.isabs(value) and "\0" not in value))
         return None if ok else "should be a folder's full path, starting /"

@@ -37,6 +37,9 @@ After the handshake, what a satellite sends the brain:
         changes; false where it has none, or while a conversation isn't holding its devices open)
     cut_in  {"recording": ...}  (a press over a reply while an open recording was being sent, which
         stopped the reply at once and left the recording going - see listen's open)
+    at_home  {"home": true|false}  (whether a computer which goes out of the house - the Mac - is on
+        the home network the brain sent it, as it connects and each time that changes; one which never
+        says is at home - see whereabouts.py)
 
 and what the brain sends a satellite:
 
@@ -61,9 +64,10 @@ and what the brain sends a satellite:
             "wake_confidence"?: 0-1, "voice_check"?: 0-0.99,
             "screen_orb"?: {"on": ..., "place": ..., "size": ...}  (a push-to-talk satellite only: whether
             and where on its screen to show Nova's orb, and how big),
-            "app"?: {"shortcut": ..., "page": ..., "mic_mute_minutes": ...}  (a push-to-talk satellite
-            only: the keys its app listens on as "ctrl+alt+n", "" for none; the settings page's address,
-            "" for none; and how long its microphone stays muted)}
+            "app"?: {"shortcut": ..., "page": ..., "mic_mute_minutes": ..., "home_network": ...}  (a
+            push-to-talk satellite only: the keys its app listens on as "ctrl+alt+n", "" for none; the
+            settings page's address, "" for none; how long its microphone stays muted; and the home
+            network as whereabouts.parse reads it, "192.168.1.0/24,10.0.0.0/8", "" for none known)}
     alarms  {"entries": [{"id": ..., "due": ..., "kind": ..., "sound": ...}]}
     phrase  {"rate": ...}  (payload)
     away_settled  (once the brain has saved what away said)

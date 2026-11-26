@@ -150,6 +150,8 @@ EDITABLE = [
     ("computer", "search_site", "Search site for 'search for' on a computer", "now"),
     # Sent with each "mute the mic" at the PC.
     ("computer", "mic_mute_minutes", "Minutes the PC's microphone stays muted", "now"),
+    # Sent to a computer with its state, which tells the brain whenever it's away - see whereabouts.py.
+    ("computer", "home_network", "Home network, for telling when a computer is away (blank for the brain's own)", "now"),
     # Sent to a push-to-talk satellite with its state, so a save reaches it at once - see Session.send_state.
     ("computer", "screen_orb", "Show Nova on the computer's screen while it listens and speaks", "now"),
     ("computer", "screen_orb_place", "Where on the screen", "now"),

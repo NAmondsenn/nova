@@ -38,3 +38,19 @@ def test_without_a_routing_table_to_read_requests_are_tried(monkeypatch, tmp_pat
     # Anywhere but Linux, as always.
     monkeypatch.setattr(network, "ROUTE_FILE", str(tmp_path / "missing"))
     assert network.online()
+
+
+def test_home_networks_are_the_directly_connected_routes():
+    # The network the brain is on, not the way out, Tailscale's or loopback's - nor one gone down.
+    table = (HEADER
+             + "eth0\t00000000\t0105A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\n"
+             + "eth0\t0005A8C0\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\t0\t0\n"
+             + "tailscale0\t64646464\t00000000\t0001\t0\t0\t0\tFFFFFFFF\t0\t0\t0\n"
+             + "lo\t0000007F\t00000000\t0001\t0\t0\t0\t000000FF\t0\t0\t0\n"
+             + "eth1\t000010AC\t00000000\t0000\t0\t0\t0\t0000FFFF\t0\t0\t0\n")
+    assert network.home_networks(table) == ["192.168.5.0/24"]
+
+
+def test_home_networks_without_a_routing_table_are_none(monkeypatch, tmp_path):
+    monkeypatch.setattr(network, "ROUTE_FILE", str(tmp_path / "missing"))
+    assert network.home_networks() == []

@@ -59,6 +59,7 @@ from voice_assistant.media_watch import MediaWatcher
 from voice_assistant.memory import Memory
 from voice_assistant.music_device import MusicDevice
 from voice_assistant.music_folder import MusicFolder
+from voice_assistant.network import home_networks
 from voice_assistant.new_music import NewMusicPlaylist
 from voice_assistant.notes import NO_NOTES
 from voice_assistant.ntfy import RETOPIC, Ntfy
@@ -165,7 +166,7 @@ MOVING_NEEDS_NAVIDROME = "Moving music only works with Navidrome."
 SENT_IN_STATE = (("thresholds", "recording_timeout"), ("thresholds", "wake_word_confidence"),
                  ("thresholds", "media_wake_word_confidence"), ("thresholds", "voice_check"),
                  ("computer", "screen_orb"), ("computer", "screen_orb_place"), ("computer", "screen_orb_size"),
-                 ("computer", "mic_mute_minutes"), ("wrapped", "link"))
+                 ("computer", "mic_mute_minutes"), ("computer", "home_network"), ("wrapped", "link"))
 
 
 def _speech_to_text(config, tts: TextToSpeech):
@@ -336,6 +337,10 @@ class Brain:
         self.computers = Computers()
         # Each satellite's session, by its name, for as long as it's connected.
         self.sessions: Dict[str, Session] = {}
+        # The networks the brain is on itself, comma-separated - what a computer is told is home
+        # while computer.home_network is blank, so it can say when it's away. Read once: the
+        # brain doesn't move.
+        self.own_networks = ",".join(home_networks())
         # Guards sessions and the other notes below. Only ever held for a moment, and
         # never while calling out, so anything may take it.
         self._lock = threading.Lock()
@@ -882,15 +887,37 @@ class Brain:
 
         Returns:
             Every satellite which may connect that's in the same room as it, itself
-            first - connected or not - or just itself if its room isn't known, or the
-            satellites can't be read just now: a wake, a timer and a "stop" all ask, and
-            none of them should fail for it.
+            first - connected or not - but none away from home; or just itself if its room
+            isn't known, it is away itself, or the satellites can't be read just now: a
+            wake, a timer and a "stop" all ask, and none of them should fail for it.
         """
+        if self.away(name):
+            return [name]
         try:
-            return self.rooms.room_of(name, self.satellites())
+            room = self.rooms.room_of(name, self.satellites())
         except (OSError, ValueError) as e:
             logger.warning(f"Couldn't read the satellites for the {name} satellite's room, so it's on its own: {e}")
             return [name]
+        # A computer away from home is in its room only by its device in Home Assistant, so the
+        # house's "stop" doesn't silence a timer ringing on it in a café.
+        return [each for each in room if each == name or not self.away(each)]
+
+    def away(self, name: str) -> bool:
+        """
+        Whether a satellite is away from home, as it last said on this connection - see
+        whereabouts.py. Away, what's set at it rings on it, and its room is itself alone.
+        Read without _lock, as callers may hold it: a dict's get is safe as it is.
+
+        Args:
+            name: A satellite's name.
+
+        Returns:
+            True only for a connected satellite which said it is away; False for one at home,
+            one which never says (a Pi, the PC), or one not connected.
+        """
+        session = self.sessions.get(name)
+        # A session a test puts in by hand may have no such satellite.
+        return getattr(getattr(session, "satellite", None), "away", False) is True
 
     def _named_satellites(self) -> Dict[str, Tuple[Optional[str], List[str]]]:
         """
@@ -1144,11 +1171,12 @@ class Brain:
             name: The satellite it was set at.
 
         Returns:
-            name, if it listens for a wake word. Otherwise the always-on satellite in its
-            room, or if there isn't one the default satellite, or if that's name itself
-            (or there is none) name.
+            name, if it listens for a wake word or is away from home, where the house's
+            satellites are no use. Otherwise the always-on satellite in its room, or if
+            there isn't one the default satellite, or if that's name itself (or there is
+            none) name.
         """
-        if not self.rooms.push_to_talk(name):
+        if self.away(name) or not self.rooms.push_to_talk(name):
             return name
         in_room = self.rooms.always_on_in_room(name, self.satellites())
         if in_room is not None:

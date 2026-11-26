@@ -5656,3 +5656,85 @@ def test_opening_the_app_again_opens_the_page_off_the_main_thread(monkeypatch):
     assert wait_for(lambda: opened)
     let_go.set()
     assert opened[0] is not threading.current_thread() and opened[0].name == "reopen" and opened[0].daemon
+
+
+# Away from home - see the design's "Away from home"
+
+@pytest.fixture
+def where(monkeypatch):
+    """
+    Where the computer would send from toward its home network - at home, on the documentation
+    range the tests take for it, until a test moves it.
+    """
+    place = types.SimpleNamespace(source="192.0.2.20", asked=[])
+
+    def source_address(host):
+        place.asked.append(host)
+        return place.source
+
+    monkeypatch.setattr(satellite.whereabouts, "source_address", source_address)
+    return place
+
+
+def told_home(brain):
+    return [message["home"] for message in brain.messages("at_home")]
+
+
+def test_at_home_is_told_on_each_connection(brain, make, mac, where, monkeypatch):
+    monkeypatch.setattr(satellite, "machine_kind", lambda: "mac")
+    made = pressable(brain, make)
+    # Nothing is known, so nothing is said, until the brain says what home is.
+    brain.say("state", volumes={}, muted=False, app={"home_network": "192.0.2.0/24"})
+    assert wait_for(lambda: told_home(brain) == [True])
+    assert where.asked[0] == "192.0.2.1"
+    # The brain goes, and comes back as a new one which has heard nothing: it is told at once, though
+    # nothing has changed - and long before the next look.
+    brain.received.clear()
+    brain.sockets[-1].shutdown(socket.SHUT_RDWR)
+    assert wait_for(lambda: len(brain.hellos) == 2 and connected(made))
+    assert wait_for(lambda: told_home(brain) == [True])
+    # Moved off the home network, with the next connection, it's told it is away.
+    where.source = "100.101.1.2"
+    brain.sockets[-1].shutdown(socket.SHUT_RDWR)
+    assert wait_for(lambda: len(brain.hellos) == 3 and connected(made))
+    assert wait_for(lambda: told_home(brain) == [True, False])
+
+
+def test_a_change_of_network_is_told_within_one_look(brain, make, mac, where, monkeypatch):
+    monkeypatch.setattr(satellite, "machine_kind", lambda: "mac")
+    monkeypatch.setattr(satellite, "WHEREABOUTS_EVERY", 0.05)
+    pressable(brain, make)
+    brain.say("state", volumes={}, muted=False, app={"home_network": "192.0.2.0/24"})
+    assert wait_for(lambda: told_home(brain) == [True])
+    # Each look which finds it as it was says nothing more.
+    looks = len(where.asked)
+    assert wait_for(lambda: len(where.asked) >= looks + 3)
+    assert told_home(brain) == [True]
+    # The Mac goes to a café, with no new connection to the brain - Tailscale keeps it.
+    where.source = "198.51.100.7"
+    assert wait_for(lambda: told_home(brain) == [True, False])
+    where.source = "192.0.2.20"
+    assert wait_for(lambda: told_home(brain) == [True, False, True])
+
+
+def test_a_bad_home_network_is_logged_once_and_the_last_kept(brain, make, mac, where, monkeypatch, caplog):
+    monkeypatch.setattr(satellite, "machine_kind", lambda: "mac")
+    made = pressable(brain, make)
+    brain.say("state", volumes={}, muted=False, app={"home_network": "192.0.2.0/24"})
+    assert wait_for(lambda: told_home(brain) == [True])
+    with caplog.at_level(logging.WARNING):
+        for _ in range(3):
+            brain.say("state", volumes={}, muted=False, app={"home_network": "home", "mic_mute_minutes": 7})
+        assert wait_for(lambda: made._mic_minutes == 7)
+    assert len(app_warnings(caplog, "home_network")) == 1
+    assert [str(network) for network in made._home_networks] == ["192.0.2.0/24"]
+
+
+def test_a_pc_never_tells_its_whereabouts(brain, make, pc, where):
+    made = pressable(brain, make)
+    brain.say("state", volumes={}, muted=False, app={"home_network": "192.0.2.0/24", "mic_mute_minutes": 7})
+    assert wait_for(lambda: made._mic_minutes == 7)
+    brain.sockets[-1].shutdown(socket.SHUT_RDWR)
+    assert wait_for(lambda: len(brain.hellos) == 2 and connected(made))
+    time.sleep(0.2)
+    assert brain.messages("at_home") == [] and where.asked == []

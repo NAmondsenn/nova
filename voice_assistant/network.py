@@ -9,10 +9,14 @@ Claude, Spotify or the weather sat waiting out its timeouts first - over half a
 minute for one request to Claude, with its retry - so the assistant seemed to have
 stopped working, when the timers and alarms it handles itself could have carried
 on straight away.
+
+The same table says which networks the brain is on itself, which the Mac is told as its
+home network.
 """
 
+import ipaddress
 import os
-from typing import Callable
+from typing import Callable, List, Optional
 
 ROUTE_FILE = "/proc/net/route"
 IPV6_ROUTE_FILE = "/proc/net/ipv6_route"
@@ -84,3 +88,43 @@ def online() -> bool:
         except OSError:
             pass
     return has_default_route(ipv4, ipv6)
+
+
+def home_networks(route_text: Optional[str] = None) -> List[str]:
+    """
+    The networks this machine is on directly - the brain's own home network, which the Mac
+    is told so it can tell when it is away (see whereabouts.py).
+
+    Args:
+        route_text: The text of /proc/net/route - read from there when not given.
+
+    Returns:
+        Each route which is up, has no gateway and isn't the default one, on an interface
+        other than loopback and Tailscale's, as "a.b.c.d/n" - in the table's order, once
+        each. Empty where the table can't be read, anywhere but Linux.
+    """
+    if route_text is None:
+        try:
+            with open(ROUTE_FILE) as f:
+                route_text = f.read()
+        except OSError:
+            return []
+    found: List[str] = []
+    for line in route_text.splitlines()[1:]:
+        fields = line.split()
+        if len(fields) < 8 or fields[0] == "lo" or fields[0].startswith("tailscale"):
+            continue
+        try:
+            destination, gateway, flags, mask = (int(fields[i], 16) for i in (1, 2, 3, 7))
+        except ValueError:
+            continue
+        if destination == 0 or gateway != 0 or not flags & RTF_UP:
+            continue
+        # The kernel writes each address in the machine's own byte order, which on the Pi and
+        # the brain alike is little-endian.
+        address = ipaddress.IPv4Address(destination.to_bytes(4, "little"))
+        length = bin(mask).count("1")
+        network = str(ipaddress.ip_network(f"{address}/{length}", strict=False))
+        if network not in found:
+            found.append(network)
+    return found

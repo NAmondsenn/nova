@@ -13,6 +13,7 @@ and answers the wake word with the recorded "I can't reach the server".
 """
 
 import collections
+import ipaddress
 import itertools
 import json
 import logging
@@ -29,7 +30,7 @@ from typing import Callable, Dict, Iterator, List, Optional, Tuple, Union
 import numpy as np
 
 from voice_assistant import (mac_apps, mac_main, mac_power, mac_windows, paths, pc_apps, pc_windows, protocol,
-                             shortcut, storage, watchdog)
+                             shortcut, storage, watchdog, whereabouts)
 from voice_assistant.app_menu import AppState
 from voice_assistant.computers import MIC_MUTE_MINUTES, NOT_A_WEB_ADDRESS, safe_url, url_host
 from voice_assistant.config import Config, ConfigError
@@ -177,6 +178,11 @@ OWN_SOUND_LINGERS = 2.5
 # only when it has changed, or the brain is new.
 APPS_EVERY = 600
 WINDOWS_EVERY = 3
+
+# How often, in seconds, the Mac looks at whether it is on the home network - and at once on each
+# connection - so the brain hears it has gone to a café within one look, though Tailscale keeps the
+# connection up throughout. See whereabouts.py.
+WHEREABOUTS_EVERY = 30
 
 # The most apps and window names sent, as many as the brain takes (remote.MOST_APPS and
 # MOST_WINDOWS): more than a person has, so only a guard.
@@ -510,6 +516,11 @@ class Satellite:
         self._sent: Dict[str, Tuple[int, bytes]] = {}
         self._apps_wanted = threading.Event()
         self._windows_wanted = threading.Event()
+        # The home network the brain sent - only a Mac takes it, the computer which goes out of the
+        # house - empty until it does, which says nothing of where it is. Set wakes the thread which
+        # tells the brain whether it's away, at once.
+        self._home_networks: List[ipaddress.IPv4Network] = []
+        self._whereabouts_wanted = threading.Event()
 
         # Made in run(), once it's known whether the last run stopped properly.
         self.link: Optional[SatelliteLink] = None
@@ -673,6 +684,8 @@ class Satellite:
             if self.opens:
                 threading.Thread(target=self._keep_apps, daemon=True, name="apps").start()
                 threading.Thread(target=self._keep_windows, daemon=True, name="windows").start()
+            if self.machine == "mac":
+                threading.Thread(target=self._keep_whereabouts, daemon=True, name="whereabouts").start()
             logger.info(f"Satellite '{self.name}' ready, for its brain at {self.address}")
             self._listen_forever()
         finally:
@@ -1438,6 +1451,20 @@ class Satellite:
                 self._mic_minutes = minutes
             else:
                 self._refuse_app("mic_mute_minutes", minutes, "a mute of the microphone lasts as long as it did")
+        home = app.get("home_network")
+        # Only the Mac goes out of the house; the PC never says where it is.
+        if home is not None and self.machine == "mac":
+            try:
+                networks = whereabouts.parse(home) if isinstance(home, str) else None
+            except ValueError:
+                networks = None
+            if networks is None:
+                self._refuse_app("home_network", home, "the home network stays as it was")
+            else:
+                self._refused_app.pop("home_network", None)
+                if networks != self._home_networks:
+                    self._home_networks = networks
+                    self._whereabouts_wanted.set()
         if changed:
             self._tray_changed()
 
@@ -1817,6 +1844,33 @@ class Satellite:
                 apps = list(self._apps.values())
             self._send_list("apps", [{key: app[key] for key in ("id", "name", "kind")} for app in apps[:MOST_APPS]])
             self._apps_wanted.wait(max(0.0, build_at - time.monotonic()))
+
+    def _keep_whereabouts(self):
+        """
+        Tells the brain whether this Mac is on the home network: once on each connection, as soon
+        as the home network is known, and again whenever a look every WHEREABOUTS_EVERY seconds
+        finds it has changed. Nothing is said while no home network is known, so the brain takes
+        the Mac for at home, as it always has.
+        """
+        # The connection last told, and what it was told.
+        told: Tuple[int, Optional[bool]] = (0, None)
+        while not self._finished.is_set():
+            self._whereabouts_wanted.clear()
+            connection = self._connection
+            try:
+                home = whereabouts.at_home(self._home_networks, whereabouts.source_address)
+            except Exception as e:
+                # Never the end of the thread: the next look tries again.
+                logger.warning(f"Couldn't tell whether this computer is at home ({type(e).__name__})")
+                home = None
+            link = self.link
+            if home is not None and told != (connection, home) and link is not None:
+                # Not noted as told if it wasn't sent, so the next look, or connection, tries again.
+                if link.send("at_home", home=home):
+                    if told[1] is not None and told[1] != home:
+                        logger.info("This computer is at home again" if home else "This computer is away from home")
+                    told = (connection, home)
+            self._whereabouts_wanted.wait(WHEREABOUTS_EVERY)
 
     def _keep_windows(self):
         """Looks at which programs have a window open every WINDOWS_EVERY seconds, and sends the brain their names."""
@@ -2306,6 +2360,7 @@ class Satellite:
         self._connection += 1
         self._apps_wanted.set()
         self._windows_wanted.set()
+        self._whereabouts_wanted.set()
         self._tray_changed()
         # Whether another program has the shortcut, taken or not, so a brain which has just
         # started hears it too. Not under _lock: the tray's own thread tells it as well.
@@ -2535,6 +2590,7 @@ class Satellite:
         # So the list threads see it now, not at their next look.
         self._apps_wanted.set()
         self._windows_wanted.set()
+        self._whereabouts_wanted.set()
         if self.press_listener is not None:
             # First, so no press arrives to start a recording of a satellite shutting down.
             self.press_listener.close()

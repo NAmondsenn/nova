@@ -694,10 +694,12 @@ class Session:
     def _app(self) -> Optional[Dict]:
         """
         Returns:
-            What the satellite's app needs - {"shortcut", "page", "mic_mute_minutes"} - as the
-            settings are now so a save reaches it with no restart, or None for a satellite
-            which listens for a wake word, which has no app. The shortcut is as shortcut.written
-            gives it, "" for none, and the page is "" while no address is set.
+            What the satellite's app needs - {"shortcut", "page", "mic_mute_minutes",
+            "home_network"} - as the settings are now so a save reaches it with no restart, or
+            None for a satellite which listens for a wake word, which has no app. The shortcut
+            is as shortcut.written gives it, "" for none, and the page is "" while no address is
+            set. The home network is computer.home_network, or while that's blank the brain's
+            own networks: only the Mac reads it, to say when it's away.
         """
         if not self.satellite.push_to_talk:
             return None
@@ -706,8 +708,11 @@ class Session:
         # config.yaml takes a whole number from 1 up, but one written by hand or left empty is the default.
         if isinstance(minutes, bool) or not isinstance(minutes, int) or minutes < 1:
             minutes = MIC_MUTE_MINUTES
+        home = self.brain.config.section("computer").get("home_network")
+        home = home.strip() if isinstance(home, str) else ""
         return {"shortcut": self.brain.rooms.shortcut(self.satellite.name),
-                "page": page.strip() if isinstance(page, str) else "", "mic_mute_minutes": minutes}
+                "page": page.strip() if isinstance(page, str) else "", "mic_mute_minutes": minutes,
+                "home_network": home or self.brain.own_networks}
 
     @property
     def shortcut_taken(self) -> bool:
