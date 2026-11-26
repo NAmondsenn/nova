@@ -4442,7 +4442,7 @@ def test_without_an_mqtt_host_there_is_no_usage_device(make_brain):
 
 
 def test_with_an_mqtt_host_the_usage_device_shows_the_brains_log(make_brain):
-    brain = make_brain(usage=USAGE, mqtt={"host": "10.10.0.50", "port": 1883, "username": "nova"})
+    brain = make_brain(usage=USAGE, mqtt={"host": "192.0.2.50", "port": 1883, "username": "nova"})
     assert isinstance(brain.usage_device, UsageDevice) and brain.usage_device.usage is brain.usage
 
 
@@ -4451,7 +4451,7 @@ def test_without_an_mqtt_host_there_is_no_music_device(make_brain):
 
 
 def test_with_an_mqtt_host_the_music_device_shows_the_listening_stats(make_brain):
-    brain = make_brain(usage=USAGE, mqtt={"host": "10.10.0.50", "port": 1883, "username": "nova"})
+    brain = make_brain(usage=USAGE, mqtt={"host": "192.0.2.50", "port": 1883, "username": "nova"})
     assert isinstance(brain.music_device, MusicDevice) and brain.music_device.listening is brain.listening
 
 
