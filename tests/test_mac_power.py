@@ -69,6 +69,17 @@ def test_another_kind_is_refused():
     assert run.commands == []
 
 
+def test_may_control_asks_system_events_something_harmless():
+    run = FakeRun()
+    assert mac_power.may_control(run=run) is True
+    assert run.commands == [(["osascript", "-e", 'tell application "System Events" to get name'],
+                             {"check": True, "timeout": 5, "capture_output": True})]
+    # Refused Automation, osascript missing, or macOS's own prompt still up: not allowed.
+    for fails in (subprocess.CalledProcessError(1, ["osascript"]), FileNotFoundError("osascript"),
+                  subprocess.TimeoutExpired(["osascript"], 5)):
+        assert mac_power.may_control(run=FakeRun(fails=fails)) is False
+
+
 def test_the_kinds_are_the_protocols():
     from voice_assistant.protocol import POWER_KINDS
     assert POWER_KINDS == ("sleep", "lock", "screen_off", "off", "restart")

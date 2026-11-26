@@ -28,7 +28,7 @@ from voice_assistant import network
 from voice_assistant.approvals import NO_WAY
 from voice_assistant.batteries import HOME_FAILURES, find, said
 from voice_assistant.clock_ringing import heard_in
-from voice_assistant.computers import safe_url, url_host
+from voice_assistant.computers import ONLY_AT_THE_MAC, safe_url, url_host
 from voice_assistant.devices import AppDevice, FindMyDevice, RangLately, find_my_for, ring_call, said_as, where
 from voice_assistant.football import NO_TEAM
 from voice_assistant.football_words import describe as describe_football
@@ -71,6 +71,7 @@ UNAVAILABLE = {
     "computer": "There's no computer here to open things on.",
     "microphone": "The microphone can't be muted from here.",
     "computer_mic": "This device's own microphone can't be muted by Nova.",
+    "mac": ONLY_AT_THE_MAC,
     # Switched off on the settings page - or, for the end, none on here - which only a race can
     # reach, as neither tool is offered then.
     "conversation": "Conversations are switched off.",
@@ -731,10 +732,10 @@ class ActionExecutor:
         """
         Whether the part of the assistant a tool needs is there - for the computer, one which opens things,
         and for notes, a satellite which saves them, whichever one the user is talking to - and for the
-        computer's own microphone, being at one which can mute it - and for conversations, their being
-        switched on and the user being at a satellite which knows them, and for ending one, its being on
-        at this satellite, and for thinking harder, its being allowed to move up by itself and not already
-        being up.
+        computer's own microphone, being at one which can mute it - and for the Mac's power, being at a Mac -
+        and for conversations, their being switched on and the user being at a satellite which knows them,
+        and for ending one, its being on at this satellite, and for thinking harder, its being allowed to
+        move up by itself and not already being up.
         """
         if name == "conversation_open":
             return self.conversation is not None and self.conversation.on_at(self.satellite)
@@ -743,6 +744,9 @@ class ActionExecutor:
             # His words move it whatever the setting says, by use_bigger_model.
             return (self.conversation is not None and self.conversation.on_at(self.satellite)
                     and self.conversation.switch_itself and not self.conversation.bigger)
+        if name == "mac":
+            # At a Mac, whether or not he lets it open things.
+            return self.computer is not None and self.computer.is_mac()
         if name == "computer_mic":
             # Only at a computer which said it can reach Windows' volume, whatever it opens.
             return self.computer is not None and self.computer.has_microphone()
@@ -3126,7 +3130,7 @@ class ActionExecutor:
     # rules, said at the Mac, and the yes to its question: Claude, which isn't offered it, can't shut the Mac down.
     @tool(
         "Put the Mac the user is talking at to sleep, lock it, turn its screen off, shut it down or restart it.",
-        needs="computer",
+        needs="mac",
         required=["action"],
         for_model=False,
         action={"type": "string", "enum": ["on", "off", "restart", "sleep", "screen_off", "lock"]},

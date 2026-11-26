@@ -79,10 +79,10 @@ and what the brain sends a satellite:
     computer  {"id": ..., "action": "open"|"open_url"|"close"|"close_front"|"hide"|"hide_front"|"volume"|
         "mic"|"power",
         "item"?: ..., "url"?: ..., "name"?: ..., "direction"?: ..., "step"?: ..., "level"?: ...,
-        "mute"?: ..., "kind"?: ...}  (something to do on the computer itself, answered by
-        computer_done; "mic" mutes or unmutes Windows' own microphone, sent only to a satellite
+        "mute"?: ..., "kind"?: ..., "check"?: ...}  (something to do on the computer itself, answered
+        by computer_done; "mic" mutes or unmutes Windows' own microphone, sent only to a satellite
         which said system_volume; "power" does one of POWER_KINDS, only on a Mac, once it has
-        answered - the PC's power is HASS.Agent's)
+        answered - the PC's power is HASS.Agent's - or with check: true only says whether it may)
     approval  {"id": ..., "description": ...}  (ask for the user's OK to a big action, from
         a satellite which said it approves)
     approval_withdraw  {"id": ...}  (the request is settled or given up, so stop asking)

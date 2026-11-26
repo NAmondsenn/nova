@@ -623,7 +623,7 @@ class ComputerControl:
         target = self.satellite
         if action not in ("on", *MAC_PRESSED):
             return {"success": False, "message": "I didn't catch what to do with the Mac."}
-        if self.brain.rooms.machine(target) != "mac":
+        if not self.is_mac():
             return {"success": False, "message": ONLY_AT_THE_MAC}
         session = self.brain.session_for(target)
         if session is None:
@@ -638,9 +638,19 @@ class ComputerControl:
                     "ask_first": Action("mac_power", {"action": action, "confirmed": True})}
         said = MAC_PRESSED[action].format(spoken)
         computer = session.satellite
+        if action in MAC_ASKED:
+            # Asked first whether it may, so a refusal - Nova not allowed Automation of System
+            # Events - is said now, rather than chimed and then not done.
+            allowed = self._ask(target, computer, said, "power", kind=action, check=True)
+            if not allowed["success"]:
+                return allowed
         logger.info(f"The {target} satellite's power word {action}, once the chime has played")
         return {"success": True, "message": said, "chime": True,
                 "after_said": lambda: self._ask(target, computer, said, "power", kind=action)}
+
+    def is_mac(self) -> bool:
+        """Whether the satellite the user is talking to is a Mac, whose power words it does itself."""
+        return self.brain.rooms.machine(self.satellite) == "mac"
 
     def has_microphone(self) -> bool:
         """

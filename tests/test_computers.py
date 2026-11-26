@@ -428,10 +428,12 @@ def test_power_at_the_mac_chimes_then_asks_it():
         brain = mac_brain()
         reply = at(brain, "mac").power(action)
         assert _now(reply) == {"success": True, "message": said, "chime": True}
-        # Nothing is asked of the Mac until the chime has been played.
-        assert brain.computer.asked == []
+        # Nothing is done on the Mac until the chime has been played - shutting down and restarting
+        # only asked first whether it may.
+        checked = [("power", {"kind": action, "check": True})] if action in ("off", "restart") else []
+        assert brain.computer.asked == checked
         assert reply["after_said"]() == {"success": True, "message": said}
-        assert brain.computer.asked == [("power", {"kind": action})]
+        assert brain.computer.asked == checked + [("power", {"kind": action})]
     # Only at the Mac itself, and only a power word.
     brain = mac_brain()
     assert at(brain, "pi").power("lock") == {"success": False, "message": "I can only do that at the Mac."}
@@ -450,7 +452,9 @@ def test_shutting_down_in_a_conversation_asks_first():
         assert _now(at(brain, "mac").power(action, confirmed=True, talking=True))["chime"] is True
     # The rest, which are easily undone, don't ask.
     assert _now(at(brain, "mac").power("sleep", talking=True))["chime"] is True
-    assert brain.computer.asked == []
+    # The question did nothing on the Mac; the yes only asked whether it may, before the chime.
+    assert brain.computer.asked == [("power", {"kind": "off", "check": True}),
+                                    ("power", {"kind": "restart", "check": True})]
 
 
 def test_a_power_command_that_fails_is_said():
@@ -461,6 +465,17 @@ def test_a_power_command_that_fails_is_said():
     brain.computer.answer = None
     assert at(brain, "mac").power("lock")["after_said"]() == {"success": False,
                                                              "message": "I couldn't do that on the Mac."}
+
+
+def test_a_refused_shut_down_is_said_before_the_chime():
+    brain = mac_brain()
+    refused = "I need permission to control System Events for that."
+    brain.computer.answer = {"error": refused}
+    for action in ("off", "restart"):
+        # Said, with no chime and nothing left to do.
+        assert at(brain, "mac").power(action) == {"success": False, "message": refused}
+    assert brain.computer.asked == [("power", {"kind": "off", "check": True}),
+                                    ("power", {"kind": "restart", "check": True})]
 
 
 def test_the_mac_is_already_on():

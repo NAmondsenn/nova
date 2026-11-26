@@ -193,6 +193,9 @@ NOTHING_TO_CLOSE = "There's nothing to close."
 # "Close this" on a Mac, which presses the window's close button only once Nova is allowed
 # the Accessibility API - see mac_windows.
 NEEDS_ACCESS = "Nova needs Accessibility, in System Settings, to close a window."
+# Shutting down or restarting a Mac which hasn't let Nova tell System Events what to do - see mac_power.
+NEEDS_AUTOMATION = ("I need permission to control System Events for that. It's in System Settings, "
+                    "Privacy and Security, Automation.")
 NOTHING_TO_HIDE = "There's nothing to hide."
 NO_VOLUME = "This computer's volume can't be changed."
 NO_MICROPHONE = "This computer's microphone can't be changed."
@@ -1978,11 +1981,16 @@ class Satellite:
         """
         One of the Mac's power words, done by the Mac itself once the brain has its answer - so
         the brain can play the chime before a shut down. Anywhere but a Mac it's refused, as the
-        PC's power is HASS.Agent's.
+        PC's power is HASS.Agent's. Shut down and restart are first checked to be allowed, so a
+        refusal is said rather than chimed; with check, that is all that's done.
         """
         kind = message.get("kind")
         if not _on_mac() or kind not in protocol.POWER_KINDS:
             return {"error": CANT_DO}, None
+        if kind in mac_power.NEEDS_AUTOMATION and not mac_power.may_control():
+            return {"error": NEEDS_AUTOMATION}, None
+        if message.get("check") is True:
+            return {"said": "Done."}, None
         logger.info(f"Doing the Mac's power word {kind}")
 
         def act():

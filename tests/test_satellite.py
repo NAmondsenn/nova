@@ -5502,6 +5502,7 @@ def test_power_at_a_mac_answers_then_acts(brain, make, mac, monkeypatch, caplog)
             raise subprocess.CalledProcessError(1, ["osascript"], output="private")
 
     monkeypatch.setattr(satellite.mac_power, "act", act)
+    monkeypatch.setattr(satellite.mac_power, "may_control", lambda: True)
     made = pressable(brain, make)
     send = made.link.send
 
@@ -5521,22 +5522,48 @@ def test_power_at_a_mac_answers_then_acts(brain, make, mac, monkeypatch, caplog)
         assert wait_for(lambda: len(acted) == 2)
         assert wait_for(lambda: "CalledProcessError" in caplog.text)
     assert "private" not in caplog.text
-    # A kind which isn't one is refused, and nothing is done.
+    # A kind which isn't one is refused, with nothing left to do.
     for id, kind in (("computer-3", "on"), ("computer-4", None), ("computer-5", "status")):
         assert ask_computer(brain, id, action="power", kind=kind)["error"] == satellite.CANT_DO
-    time.sleep(0.2)
+        assert made._on_computer("power", {"kind": kind}) == ({"error": satellite.CANT_DO}, None)
     assert len(acted) == 2
+
+
+def test_a_refused_shut_down_is_said_and_not_done(brain, make, mac, monkeypatch):
+    acted, allowed = [], [False]
+    monkeypatch.setattr(satellite.mac_power, "act", acted.append)
+    monkeypatch.setattr(satellite.mac_power, "may_control", lambda: allowed[0])
+    made = pressable(brain, make)
+    # Without Automation of System Events: said why, before any chime, and nothing is done.
+    for kind in ("off", "restart"):
+        assert made._on_computer("power", {"kind": kind}) == ({"error": satellite.NEEDS_AUTOMATION}, None)
+        assert made._on_computer("power", {"kind": kind, "check": True}) == (
+            {"error": satellite.NEEDS_AUTOMATION}, None)
+    assert satellite.NEEDS_AUTOMATION == ("I need permission to control System Events for that. It's in "
+                                          "System Settings, Privacy and Security, Automation.")
+    # The rest don't go through System Events, so aren't asked about it.
+    answer, then = made._on_computer("power", {"kind": "sleep"})
+    assert answer == {"said": "Done."} and then is not None
+    # Allowed, the check alone does nothing; the real one does it once answered.
+    allowed[0] = True
+    assert made._on_computer("power", {"kind": "off", "check": True}) == ({"said": "Done."}, None)
+    answer, then = made._on_computer("power", {"kind": "off"})
+    assert answer == {"said": "Done."} and acted == []
+    then()
+    assert acted == ["off"]
 
 
 def test_power_off_a_mac_cant_be_done(brain, make, pc, monkeypatch):
     # Not on a Mac - on Windows, whose power is HASS.Agent's, or the Pi - nothing is done.
     acted = []
     monkeypatch.setattr(satellite.mac_power, "act", acted.append)
-    pressable(brain, make)
+    made = pressable(brain, make)
     assert ask_computer(brain, "computer-1", action="power", kind="off")["error"] == satellite.CANT_DO
+    assert made._on_computer("power", {"kind": "off"}) == ({"error": satellite.CANT_DO}, None)
     monkeypatch.setattr(satellite, "_on_windows", lambda: False)
     assert ask_computer(brain, "computer-2", action="power", kind="lock")["error"] == satellite.CANT_DO
-    time.sleep(0.2)
+    # Refused with nothing left to do after the answer.
+    assert made._on_computer("power", {"kind": "lock"}) == ({"error": satellite.CANT_DO}, None)
     assert acted == []
 
 

@@ -4045,6 +4045,7 @@ def test_computer_tools_pass_what_was_said():
 
 def test_mac_power_is_not_offered_to_claude():
     computer = FakeComputerControl()
+    computer.is_mac = lambda: True
     powered = []
     computer.power = lambda action, confirmed=False, talking=False: (
         powered.append((action, confirmed, talking)) or {"success": True, "message": "Locking the Mac.", "chime": True})
@@ -4059,9 +4060,13 @@ def test_mac_power_is_not_offered_to_claude():
     executor.execute(Action("mac_power", {"action": "off"}))
     executor.execute(Action("mac_power", {"action": "off", "confirmed": True}))
     assert powered == [("lock", False, False), ("off", False, True), ("off", True, True)]
-    # Without a computer which opens things, it says so.
+    # A Mac he doesn't let open things still has its power words.
     computer.is_offered = False
-    assert executor.execute(Action("mac_power", {"action": "lock"})).say == "There's no computer here to open things on."
+    assert executor.execute(Action("mac_power", {"action": "lock"})).confirm == "chime"
+    # Anywhere but a Mac, it says so.
+    computer.is_mac = lambda: False
+    assert executor.execute(Action("mac_power", {"action": "lock"})).say == "I can only do that at the Mac."
+    assert len(powered) == 4
 
 
 def test_a_failed_mute_of_the_sound_still_speaks(pc_and_pi):

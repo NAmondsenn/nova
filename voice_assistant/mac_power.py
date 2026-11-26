@@ -25,6 +25,17 @@ logger = logging.getLogger(__name__)
 # carries on after osascript has.
 COMMAND_WAIT = 10
 
+# The most seconds the look at whether System Events may be told is waited for - short, as it's
+# made before the brain answers. While macOS's own prompt for the permission is up, the look
+# runs out and he is told where to allow it; once he has, the next shut down works.
+CHECK_WAIT = 5
+
+# A harmless question for System Events, which fails just as a shut down would without Automation.
+CHECK_SCRIPT = 'tell application "System Events" to get name'
+
+# The power words which go through System Events, so need Nova allowed Automation of it.
+NEEDS_AUTOMATION = ("off", "restart")
+
 # Where SACLockScreenImmediate is - a private framework, as macOS has no public call to lock.
 LOGIN_FRAMEWORK = "/System/Library/PrivateFrameworks/login.framework/Versions/Current/login"
 
@@ -53,6 +64,25 @@ def _lock_screen() -> None:
     failed = lock()
     if failed:
         raise OSError(f"SACLockScreenImmediate failed ({failed})")
+
+
+def may_control(run: Callable[..., Any] = subprocess.run) -> bool:
+    """
+    Whether Nova may tell System Events what to do - so a shut down or restart it refuses is
+    said, before the chime, rather than silently not done.
+
+    Args:
+        run: Runs a command, as subprocess.run does - replaced by the tests.
+
+    Returns:
+        True if System Events answered a harmless question within CHECK_WAIT seconds.
+    """
+    try:
+        run(["osascript", "-e", CHECK_SCRIPT], check=True, timeout=CHECK_WAIT, capture_output=True)
+    except (OSError, subprocess.SubprocessError) as e:
+        logger.warning(f"Nova may not tell System Events what to do ({type(e).__name__})")
+        return False
+    return True
 
 
 def act(kind: str, run: Callable[..., Any] = subprocess.run, lock: Optional[Callable[[], None]] = None) -> None:

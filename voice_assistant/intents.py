@@ -1148,7 +1148,7 @@ class LocalIntents:
         return self._window_of("hide_on_computer", found)
 
     def _window_in_front(self, tool: str, found) -> Optional[Dict]:
-        """The action on the window in front, as the PC's when said at it, or a computer's when it's named."""
+        """The action on the window in front, as the computer's - a PC's or a Mac's - when said at it, or a named one's."""
         if self.computer is None:
             return None
         where = found["where"]
