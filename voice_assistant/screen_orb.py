@@ -10,7 +10,8 @@ See docs/superpowers/specs/2026-11-20-pc-screen-indicator-design.md.
 Nothing the satellite does ever waits on the orb or fails because of it, so everything
 here is told what has happened and returns at once. What is drawn is in orb_drawing.py.
 The window itself (_Win32Window) is the only part which needs Windows, and is made only
-there: the rest is plain Python, tested anywhere with a fake window.
+there; on a Mac it is mac_orb.OrbWindow instead. The rest is plain Python, tested anywhere
+with a fake window.
 """
 
 import itertools
@@ -403,6 +404,17 @@ class Fade:
             self._fade_out_at = now + THINKING_MOST + LINGER
 
 
+def _default_backend() -> Optional[Callable[[], object]]:
+    """What makes the orb's window here: Win32's on Windows, AppKit's on a Mac, else none."""
+    if sys.platform == "win32":
+        return _Win32Window
+    if sys.platform == "darwin":
+        from voice_assistant import mac_orb
+
+        return mac_orb.OrbWindow
+    return None
+
+
 # The note which tells the orb's thread to destroy the window and finish.
 _CLOSE = object()
 
@@ -427,10 +439,11 @@ class ScreenOrb:
         """
         Args:
             backend: Makes the window, on the orb's own thread - _Win32Window, which is
-                used when this is left out on Windows. Off Windows, left out, there's
-                none, and every call does nothing. Tests give a fake.
+                used when this is left out on Windows, or mac_orb.OrbWindow on a Mac.
+                Anywhere else, left out, there's none, and every call does nothing. Tests
+                give a fake.
         """
-        self._make = backend if backend is not None else (_Win32Window if sys.platform == "win32" else None)
+        self._make = backend if backend is not None else _default_backend()
         self._notes: "queue.Queue" = queue.Queue()
         self._thread: Optional[threading.Thread] = None
         self._available = False

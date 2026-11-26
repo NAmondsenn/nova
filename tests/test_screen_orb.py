@@ -753,3 +753,18 @@ def test_close_destroys_the_window_and_ends_the_thread():
     orb.configure(False, "top left", "small")
     orb.close()
     assert window.events.count("destroy") == 1
+
+
+def test_the_mac_gets_its_own_window(monkeypatch):
+    from voice_assistant import mac_orb
+
+    # A fake in its place, so nothing reaches for AppKit here.
+    made = []
+    monkeypatch.setattr(mac_orb, "OrbWindow", lambda: made.append(1) or FakeBackend())
+    monkeypatch.setattr("sys.platform", "darwin")
+    orb = ScreenOrb()
+    try:
+        assert orb._make is mac_orb.OrbWindow
+        assert orb.available
+    finally:
+        orb.close()
