@@ -5,6 +5,7 @@ a fake of the few Cocoa calls it makes - the Mac itself is never asked.
 """
 
 import logging
+from types import SimpleNamespace
 
 import pytest
 
@@ -17,8 +18,10 @@ class FakeCocoa:
     """Stands in for mac_windows._Cocoa: some running apps, which own a window, and which is in front."""
 
     def __init__(self, apps, windowed=None, front=None):
-        # (pid, name, bundle id), as apps() gives them.
+        # (pid, own name, bundle id), with each .app's name in files and the hidden ones in hidden.
         self.running = list(apps)
+        self.files = {}
+        self.hidden = set()
         self.windowed = set(windowed if windowed is not None else (pid for pid, _, _ in apps))
         self.in_front = front
         self.calls = []
@@ -35,7 +38,7 @@ class FakeCocoa:
                 self.running.append(app)
                 self.windowed.add(app[0])
                 self.later.remove((after, app))
-        return list(self.running)
+        return [(pid, name, bundle, self.files.get(pid, ""), pid in self.hidden) for pid, name, bundle in self.running]
 
     def with_windows(self):
         return set(self.windowed)
@@ -114,6 +117,27 @@ def test_close_quits_the_app_politely(cocoa):
     assert all(call[0] == "terminate" for call in fake.calls) and len(fake.calls) == 2
 
 
+def test_a_hidden_app_is_listed_and_closed(cocoa):
+    # Hidden, it has no window to list, on screen or off.
+    fake = cocoa([SAFARI, CODE], windowed={300})
+    fake.hidden.add(400)
+    assert mac_windows.open_windows() == ["Code", "Safari"]
+    assert mac_windows.close("Code") == "Code"
+    assert fake.calls == [("terminate", 400)]
+
+
+def test_an_app_is_named_by_its_app_as_the_catalogue_names_it(cocoa):
+    fake = cocoa([NOTES, CODE], front=400)
+    fake.files[400] = "Visual Studio Code"
+    assert mac_windows.open_windows() == ["Notes", "Visual Studio Code"]
+    # By the .app's name, its own, and its bundle id's last part.
+    assert mac_windows.close("visual studio code") == "Visual Studio Code"
+    assert mac_windows.close("Code") == "Visual Studio Code"
+    assert mac_windows.hide("vscode") == "Visual Studio Code"
+    assert mac_windows.close_front() == "Visual Studio Code"
+    assert fake.calls == [("terminate", 400), ("terminate", 400), ("hide", 400), ("close_front_window", 400)]
+
+
 def test_close_of_something_not_open_is_none(cocoa):
     fake = cocoa([SAFARI])
     assert mac_windows.close("Steam") is None
@@ -167,7 +191,9 @@ def test_a_web_address_opens_as_a_url_and_an_app_by_its_bundle(cocoa):
     fake = cocoa([])
     mac_windows.start("https://example.com/page")
     mac_windows.start("com.apple.Safari")
-    assert fake.calls == [("open_url", "https://example.com/page"), ("open_bundle", "com.apple.Safari")]
+    mac_windows.start("HTTPS://example.com")
+    assert fake.calls == [("open_url", "https://example.com/page"), ("open_bundle", "com.apple.Safari"),
+                          ("open_url", "HTTPS://example.com")]
 
 
 def test_a_start_which_fails_raises_os_error(cocoa):
@@ -242,3 +268,29 @@ def test_load_is_false_off_a_mac(monkeypatch):
     monkeypatch.setattr(mac_windows.sys, "platform", "linux")
     assert mac_windows.load() is False
     assert mac_windows._api is None
+
+
+def test_a_minimised_window_counts_and_a_tiny_one_doesnt():
+    # _Cocoa's own window list, against a fake of Quartz's.
+    asked = []
+
+    def window_list(options, relative_to):
+        asked.append(options)
+        return [
+            # A minimised window, which an on-screen-only list would miss.
+            {"pid": 300, "layer": 0, "bounds": {"Width": 800, "Height": 600}},
+            # A menu bar extra, above the normal level, and an app's empty, unseen window.
+            {"pid": 400, "layer": 25, "bounds": {"Width": 800, "Height": 600}},
+            {"pid": 500, "layer": 0, "bounds": {"Width": 0, "Height": 0}},
+            {"pid": 600, "layer": 0, "bounds": {"Width": 1, "Height": 1}},
+        ]
+
+    quartz = SimpleNamespace(kCGWindowListOptionAll=0, kCGWindowListOptionOnScreenOnly=1,
+                             kCGWindowListExcludeDesktopElements=16, kCGNullWindowID=0,
+                             kCGWindowOwnerPID="pid", kCGWindowLayer="layer", kCGWindowBounds="bounds",
+                             CGWindowListCopyWindowInfo=window_list)
+    api = mac_windows._Cocoa.__new__(mac_windows._Cocoa)
+    api._quartz = quartz
+    assert api.with_windows() == {300}
+    # Every window, not only those on screen.
+    assert asked == [16]

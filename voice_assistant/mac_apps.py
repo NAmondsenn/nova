@@ -80,9 +80,18 @@ def _bundle(app: str) -> Optional[str]:
     bundle = info.get("CFBundleIdentifier")
     if not isinstance(bundle, str) or not bundle.strip() or bundle == OWN_BUNDLE:
         return None
-    if info.get("LSUIElement") in (True, "1", "YES") or info.get("LSBackgroundOnly") in (True, "1", "YES"):
+    if _set(info.get("LSUIElement")) or _set(info.get("LSBackgroundOnly")):
         return None
     return bundle
+
+
+def _set(flag) -> bool:
+    """Whether an Info.plist flag is on, written as a bool, a number or a string ("1", "YES", "true")."""
+    if isinstance(flag, bool):
+        return flag
+    if isinstance(flag, int):
+        return flag == 1
+    return isinstance(flag, str) and flag.strip().lower() in ("1", "yes", "true")
 
 
 def build(folders: Sequence[str]) -> List[Dict]:
@@ -95,10 +104,10 @@ def build(folders: Sequence[str]) -> List[Dict]:
     Returns:
         Each app, as {"id", "name", "kind", "target"}: the name is the .app's own without
         ".app", as Finder shows it, and the target its bundle id. Never an Uninstall one, and
-        only the first of those with the same name. A folder or an Info.plist which can't be
+        only the first of those with the same name or the same bundle id. A folder or an Info.plist which can't be
         read adds nothing, and is logged by its type only.
     """
-    items, seen = [], set()
+    items, seen, bundles = [], set(), set()
     for folder in folders:
         try:
             apps = list(_apps_in(folder))
@@ -118,9 +127,10 @@ def build(folders: Sequence[str]) -> List[Dict]:
             except Exception as e:
                 logger.warning(f"Skipped an app whose Info.plist couldn't be read ({type(e).__name__})")
                 continue
-            if bundle is None:
+            if bundle is None or bundle in bundles:
                 continue
             seen.add(key)
+            bundles.add(bundle)
             items.append({"id": hashlib.sha1(("app" + bundle).encode("utf-8")).hexdigest()[:12], "name": name,
                           "kind": "app", "target": bundle})
     return items

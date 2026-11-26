@@ -52,6 +52,11 @@ def test_background_and_nova_itself_are_left_out(tmp_path):
     make_app(tmp_path, "Nova", mac_apps.OWN_BUNDLE)
     make_app(tmp_path, "Agent", "com.example.agent", LSUIElement=True)
     make_app(tmp_path, "Daemon", "com.example.daemon", LSBackgroundOnly=True)
+    # Flags written as a string or a number count too.
+    make_app(tmp_path, "Agent Text", "com.example.agent2", LSUIElement="yes")
+    make_app(tmp_path, "Agent True", "com.example.agent3", LSUIElement="True")
+    make_app(tmp_path, "Agent Number", "com.example.agent4", LSUIElement=1)
+    make_app(tmp_path, "Daemon Text", "com.example.daemon2", LSBackgroundOnly="1")
     make_app(tmp_path, "Uninstall Thing", "com.example.uninstall")
     make_app(tmp_path, "No Id")
     # LSUIElement false is an ordinary app.
@@ -65,6 +70,13 @@ def test_the_first_of_a_name_wins(tmp_path):
     make_app(second, "chess", "com.example.chess")
     items = mac_apps.build([str(first), str(second)])
     assert [(item["name"], item["target"]) for item in items] == [("Chess", "com.apple.Chess")]
+
+
+def test_the_first_of_a_bundle_id_wins(tmp_path):
+    first, second = tmp_path / "first", tmp_path / "second"
+    make_app(first, "Safari", "com.apple.Safari")
+    make_app(second, "Safari Copy", "com.apple.Safari")
+    assert names(mac_apps.build([str(first), str(second)])) == ["Safari"]
 
 
 def test_an_unreadable_plist_is_skipped(tmp_path, caplog):

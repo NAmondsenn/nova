@@ -22,7 +22,7 @@ import os
 import subprocess
 import sys
 import time
-from typing import Dict, FrozenSet, List, Optional, Set, Tuple
+from typing import Dict, FrozenSet, List, NamedTuple, Optional, Set, Tuple
 
 from voice_assistant import pc_windows
 from voice_assistant.computers import plain
@@ -47,6 +47,9 @@ BROWSER_SETTLE = pc_windows.BROWSER_SETTLE
 # The most seconds `open` is waited for. It returns once Launch Services has the app
 # starting, well within this; one which hangs is an OSError rather than a stuck reply.
 OPEN_WAIT = 3.0
+
+# The smallest window, in points each way, which counts as one a person has open.
+MIN_WINDOW = 50
 
 # The Mac's own calls, once load() has made them - None until then, and off a Mac.
 _api = None
@@ -82,27 +85,42 @@ def set_installed(items: List[Dict]):
     """
 
 
-def _apps() -> Dict[int, Tuple[str, str]]:
+class _App(NamedTuple):
+    """A running app as this module names it."""
+    # Its .app's name, as mac_apps names it in the list of things to open - else its own.
+    name: str
+    # Its own name, as its menu bar shows it ("Code" for Visual Studio Code).
+    own: str
+    bundle: str
+    hidden: bool
+
+
+def _apps() -> Dict[int, _App]:
     """
     The regular running apps which may be listed and closed, by pid: never Nova, nor
-    Finder, nor one with no name.
+    Finder, nor one with no name. macOS keeps this list up to date through the main
+    thread's run loop, so while that's busy (the menu held open) it can be a moment stale.
 
     Returns:
-        {pid: (name, bundle id)}.
+        {pid: _App}.
     """
-    own = _api.own_pid()
+    own_pid = _api.own_pid()
     found = {}
-    for pid, name, bundle in _api.apps():
-        name = (name or "").strip()
-        if not pid or pid == own or not name or bundle in (FINDER, OWN_BUNDLE):
+    for pid, own, bundle, file_name, hidden in _api.apps():
+        own, file_name, bundle = (own or "").strip(), (file_name or "").strip(), bundle or ""
+        name = file_name or own
+        if not pid or pid == own_pid or not name or bundle in (FINDER, OWN_BUNDLE):
             continue
-        found[pid] = (name, bundle or "")
+        found[pid] = _App(name, own or name, bundle, bool(hidden))
     return found
 
 
-def _matches(wanted: str, name: str, bundle: str) -> bool:
-    """Whether a name asked for is an app's: its name, or the last part of its bundle id ("vscode")."""
-    return bool(wanted) and wanted in (plain(name), plain(bundle.rsplit(".", 1)[-1]))
+def _matches(wanted: str, app: _App) -> bool:
+    """
+    Whether a name asked for is an app's: its .app's name ("Visual Studio Code"), its own
+    ("Code"), or the last part of its bundle id ("vscode").
+    """
+    return bool(wanted) and wanted in (plain(app.name), plain(app.own), plain(app.bundle.rsplit(".", 1)[-1]))
 
 
 def _front() -> Optional[Tuple[int, str]]:
@@ -111,13 +129,17 @@ def _front() -> Optional[Tuple[int, str]]:
     if not pid:
         return None
     app = _apps().get(pid)
-    return (pid, app[0]) if app is not None else None
+    return (pid, app.name) if app is not None else None
 
 
 def open_windows() -> List[str]:
-    """The names of the apps with a window on screen, each once, in order of name."""
+    """
+    The names of the apps with a window open, each once, in order of name: one minimised,
+    on another Space or full screen counts, and so does a hidden app, as on the PC a
+    minimised window does - so it can still be closed or hidden by name.
+    """
     windowed = _api.with_windows()
-    return sorted({name for pid, (name, _) in _apps().items() if pid in windowed}, key=str.lower)
+    return sorted({app.name for pid, app in _apps().items() if pid in windowed or app.hidden}, key=str.lower)
 
 
 def close(name: str) -> Optional[str]:
@@ -125,15 +147,15 @@ def close(name: str) -> Optional[str]:
     Quits an app, as its own Quit would, so it can ask about unsaved work.
 
     Args:
-        name: The app, as open_windows names it - or the last part of its bundle id.
+        name: The app, as open_windows names it - or its own name, or the last part of its bundle id.
 
     Returns:
         The app's name, or None if it isn't running.
     """
     wanted, closed = plain(name), None
-    for pid, (own, bundle) in _apps().items():
-        if _matches(wanted, own, bundle) and _api.terminate(pid):
-            closed = own
+    for pid, app in _apps().items():
+        if _matches(wanted, app) and _api.terminate(pid):
+            closed = app.name
     return closed
 
 
@@ -160,15 +182,15 @@ def hide(name: str) -> Optional[str]:
     asking twice answers the same.
 
     Args:
-        name: The app, as open_windows names it - or the last part of its bundle id.
+        name: The app, as open_windows names it - or its own name, or the last part of its bundle id.
 
     Returns:
         The app's name, or None if it isn't running.
     """
     wanted, hidden = plain(name), None
-    for pid, (own, bundle) in _apps().items():
-        if _matches(wanted, own, bundle) and _api.hide(pid):
-            hidden = own
+    for pid, app in _apps().items():
+        if _matches(wanted, app) and _api.hide(pid):
+            hidden = app.name
     return hidden
 
 
@@ -187,14 +209,15 @@ def hide_front() -> Optional[str]:
 
 def ready_to_open() -> FrozenSet[int]:
     """
-    Gets ready to open something: notes the apps running now, for bring_to_front to tell
-    which is new. Never raises.
+    Gets ready to open something: notes the apps running now, Nova and Finder among them,
+    for bring_to_front to tell which is new. Unlike the PC's, it has no foreground lock to
+    lift. Never raises.
 
     Returns:
-        The pids of the regular apps running now.
+        The pids of the regular apps running now, or none if they can't be listed.
     """
     try:
-        return frozenset(pid for pid, _, _ in _api.apps())
+        return frozenset(app[0] for app in _api.apps())
     except Exception as e:
         logger.warning(f"Couldn't list the apps before opening something ({type(e).__name__})")
         return frozenset()
@@ -207,7 +230,7 @@ def start(target: str):
     Raises:
         OSError: The Mac couldn't open it.
     """
-    if target.startswith("https://"):
+    if target[:8].lower() == "https://":
         _api.open_url(target)
     else:
         _api.open_bundle(target)
@@ -236,7 +259,7 @@ def bring_to_front(before: FrozenSet[int], browser: bool = False, wait: float = 
             windowed = _api.with_windows()
             target = next((pid for pid in apps if pid not in before and pid in windowed), None)
             if target is None and browser_id and time.monotonic() - started >= BROWSER_SETTLE:
-                target = next((pid for pid, (_, bundle) in apps.items() if bundle == browser_id), None)
+                target = next((pid for pid, app in apps.items() if app.bundle == browser_id), None)
             if target is not None:
                 if _api.activate(target):
                     return True
@@ -269,19 +292,37 @@ class _Cocoa:
     def _app(self, pid: int):
         return self._appkit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
 
-    def apps(self) -> List[Tuple[int, str, str]]:
-        """The running apps with a Dock icon, as (pid, name, bundle id)."""
+    def apps(self) -> List[Tuple[int, str, str, str, bool]]:
+        """The running apps with a Dock icon, as (pid, own name, bundle id, .app name, hidden)."""
         regular = self._appkit.NSApplicationActivationPolicyRegular
-        return [(int(app.processIdentifier()), str(app.localizedName() or ""), str(app.bundleIdentifier() or ""))
-                for app in self._workspace.runningApplications() if app.activationPolicy() == regular]
+        found = []
+        for app in self._workspace.runningApplications():
+            if app.activationPolicy() != regular:
+                continue
+            url = app.bundleURL()
+            file_name = str(url.lastPathComponent() or "") if url is not None else ""
+            if file_name.endswith(".app"):
+                file_name = file_name[:-len(".app")]
+            found.append((int(app.processIdentifier()), str(app.localizedName() or ""),
+                          str(app.bundleIdentifier() or ""), file_name, bool(app.isHidden())))
+        return found
 
     def with_windows(self) -> Set[int]:
-        """The pids owning a window on screen at the normal level - not a menu, the Dock or the desktop."""
+        """
+        The pids owning a window at the normal level - not a menu, the Dock or the desktop -
+        on screen or not, so one minimised, on another Space or full screen counts. Windows
+        smaller than MIN_WINDOW each way are left out: apps keep tiny or empty ones unseen.
+        """
         quartz = self._quartz
         listed = quartz.CGWindowListCopyWindowInfo(
-            quartz.kCGWindowListOptionOnScreenOnly | quartz.kCGWindowListExcludeDesktopElements, quartz.kCGNullWindowID)
-        return {int(window[quartz.kCGWindowOwnerPID]) for window in listed or []
-                if window.get(quartz.kCGWindowLayer) == 0 and window.get(quartz.kCGWindowOwnerPID)}
+            quartz.kCGWindowListOptionAll | quartz.kCGWindowListExcludeDesktopElements, quartz.kCGNullWindowID)
+        found = set()
+        for window in listed or []:
+            pid, bounds = window.get(quartz.kCGWindowOwnerPID), window.get(quartz.kCGWindowBounds) or {}
+            if (pid and window.get(quartz.kCGWindowLayer) == 0 and bounds.get("Width", 0) >= MIN_WINDOW
+                    and bounds.get("Height", 0) >= MIN_WINDOW):
+                found.add(int(pid))
+        return found
 
     def front(self) -> Optional[int]:
         app = self._workspace.frontmostApplication()
