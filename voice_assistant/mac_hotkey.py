@@ -72,6 +72,10 @@ class Hotkey:
     """
     The one shortcut Nova holds on a Mac. A press of it calls on_press on the main thread,
     which must return quickly, as AppKit waits on it.
+
+    Its lock is held while Carbon is asked, which waits on the main thread (up to
+    mac_main.MAIN_WAIT), so a second register, unregister or close waits behind it; none of
+    them may be called with the main thread itself waiting on that lock.
     """
 
     def __init__(self, on_press: Callable[[], None], carbon: Optional[Any] = None):
@@ -82,7 +86,8 @@ class Hotkey:
                 _Carbon when None, which only a Mac can make.
 
         Raises:
-            OSError: When Carbon can't be loaded or its handler installed (not a Mac).
+            OSError: When Carbon can't be loaded or its handler installed (not a Mac), or the
+                main thread was too busy to install it (TimeoutError, an OSError).
         """
         self._on_press = on_press
         self._carbon = carbon if carbon is not None else _Carbon()
@@ -137,8 +142,9 @@ class Hotkey:
 
     def _unregister(self) -> None:
         if self._ref is not None:
-            ref, self._ref = self._ref, None
-            self._carbon.unregister(ref)
+            # Forgotten only once let go, so one which couldn't be is tried again next time.
+            self._carbon.unregister(self._ref)
+            self._ref = None
 
     def close(self) -> None:
         """Lets the shortcut go and stops listening for it, for good."""
@@ -196,6 +202,9 @@ class _Carbon:
         # only a bare pointer to it; and the handler's reference, to remove it.
         self._callback = None
         self._handler = None
+        # Every hotkey Carbon has registered and not yet let go, by address, so remove() can
+        # let go of one whose register() was given up on after Carbon had made it.
+        self._refs = {}
 
     def install(self, on_press: Callable[[], None]) -> None:
         """
@@ -237,16 +246,29 @@ class _Carbon:
             hotkey_id = self._EventHotKeyID(_four(self.SIGNATURE), self.HOTKEY_ID)
             status = self._lib.RegisterEventHotKey(code, flags, hotkey_id, self._lib.GetApplicationEventTarget(),
                                                    0, ctypes.byref(ref))
+            if status == 0:
+                self._refs[ref.value] = ref
             return status, ref
 
         return mac_main.on_main(work)
 
     def unregister(self, ref: Any) -> None:
         """Lets one registered hotkey go."""
-        mac_main.on_main(lambda: self._lib.UnregisterEventHotKey(ref))
+        def work():
+            self._lib.UnregisterEventHotKey(ref)
+            self._refs.pop(ref.value, None)
+
+        mac_main.on_main(work)
 
     def remove(self) -> None:
-        """Removes the handler install() put in."""
+        """Lets go of any hotkey still registered, and removes the handler install() put in."""
         handler, self._handler = self._handler, None
-        if handler is not None:
-            mac_main.on_main(lambda: self._lib.RemoveEventHandler(handler))
+
+        def work():
+            for ref in list(self._refs.values()):
+                self._lib.UnregisterEventHotKey(ref)
+            self._refs.clear()
+            if handler is not None:
+                self._lib.RemoveEventHandler(handler)
+
+        mac_main.on_main(work)

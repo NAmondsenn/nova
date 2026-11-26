@@ -149,3 +149,66 @@ def test_reopen_reaches_the_satellite():
 
     assert mac_main.run(lambda: satellite, on_reopen=reopened.append, loop=FakeLoop(first)) == 0
     assert reopened == [satellite]
+
+
+def test_on_main_takes_work_finished_just_as_its_wait_ends(monkeypatch):
+    monkeypatch.setattr(mac_main, "_is_main", lambda: False)
+    posted = []
+    monkeypatch.setattr(mac_main, "_post", posted.append)
+
+    class LateEvent(threading.Event):
+        """An event whose wait times out, but only once the work has in fact finished."""
+
+        def wait(self, timeout=None):
+            posted[0]()
+            return False
+
+    monkeypatch.setattr(mac_main.threading, "Event", LateEvent)
+    assert mac_main.on_main(lambda: "made it", wait=0.1) == "made it"
+
+
+def test_run_gives_one_when_the_loop_fails():
+    satellite = FakeSatellite()
+
+    class BrokenLoop(FakeLoop):
+        def start(self, tick, reopen):
+            assert satellite.running.wait(5)
+            raise RuntimeError("no window server")
+
+    assert mac_main.run(lambda: satellite, loop=BrokenLoop()) == 1
+    # The satellite is asked to stop rather than left running behind the error.
+    assert satellite.stop_codes == [1]
+
+
+class FakeApp:
+    """NSApplication's stop: and replyToApplicationShouldTerminate:."""
+
+    def __init__(self):
+        self.calls = []
+
+    def stop_(self, sender):
+        self.calls.append("stop")
+
+    def replyToApplicationShouldTerminate_(self, answer):
+        self.calls.append(("reply", answer))
+
+
+def test_a_request_to_terminate_is_answered_once_the_satellite_stops():
+    satellite = FakeSatellite()
+    app = FakeApp()
+
+    class TerminatingLoop(mac_main._AppKitLoop):
+        """AppKit's loop with its app a fake, asked to terminate as logging out does."""
+
+        def start(self, tick, reopen):
+            self._app = app
+            assert satellite.running.wait(5)
+            self._should_terminate()
+            deadline = time.monotonic() + 5
+            while not app.calls and time.monotonic() < deadline:
+                tick()
+                time.sleep(0.01)
+
+    assert mac_main.run(lambda: satellite, loop=TerminatingLoop()) == 0
+    assert satellite.stop_codes == [0]
+    assert app.calls == [("reply", True)]

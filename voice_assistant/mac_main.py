@@ -88,8 +88,13 @@ def on_main(work: Callable[[], T], wait: Optional[float] = MAIN_WAIT) -> T:
     _post(task)
     if not done.wait(wait):
         with lock:
-            state["given_up"] = True
-        raise TimeoutError(f"the main thread didn't finish the work within {wait} seconds")
+            # Looked at again under the lock, so work which finished just as the wait ended
+            # is taken rather than thrown away, and work not yet started can't then start.
+            finished = done.is_set()
+            if not finished:
+                state["given_up"] = True
+        if not finished:
+                raise TimeoutError(f"the main thread didn't finish the work within {wait} seconds")
     if "error" in state:
         raise state["error"]
     return state["result"]
@@ -103,6 +108,9 @@ class _AppKitLoop:
 
     def __init__(self):
         self._app = None
+        # Set once macOS has asked the app to end (logging out, a Quit from the system), and
+        # is waiting to be told it may.
+        self._terminating = False
 
     def start(self, tick: Callable[[], None], reopen: Callable[[], None]) -> None:
         """
@@ -119,7 +127,7 @@ class _AppKitLoop:
         app = AppKit.NSApplication.sharedApplication()
         app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory)
         delegate = _delegate_class().alloc().init()
-        delegate.calls = (tick, reopen)
+        delegate.calls = (tick, reopen, self._should_terminate)
         # The app holds its delegate weakly, so this keeps it.
         self._delegate = delegate
         app.setDelegate_(delegate)
@@ -133,13 +141,31 @@ class _AppKitLoop:
         finally:
             timer.invalidate()
 
-    def stop(self) -> None:
-        """Ends start()'s loop. Only called on the main thread, from tick."""
-        import AppKit
+    def _should_terminate(self) -> None:
+        """
+        macOS has asked the app to end, and has been told to wait (NSTerminateLater). It's
+        taken the way launchd's stop is, so the satellite stops cleanly first, and stop() then
+        tells macOS it may go ahead.
+        """
+        self._terminating = True
+        os.kill(os.getpid(), signal.SIGTERM)
 
+    def stop(self) -> None:
+        """
+        Ends start()'s loop. Only called on the main thread, from tick.
+
+        While macOS is waiting to end the app, it's told it may instead (never told no, which
+        would cancel a log out): AppKit then exits the process itself, as the satellite has
+        already stopped.
+        """
         app = self._app
         if app is None:
             return
+        if self._terminating:
+            app.replyToApplicationShouldTerminate_(True)
+            return
+        import AppKit
+
         app.stop_(None)
         # stop: takes effect only once the loop has handled an event, so one is posted.
         event = AppKit.NSEvent.otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2_(
@@ -147,7 +173,7 @@ class _AppKitLoop:
         app.postEvent_atStart_(event, True)
 
 
-_delegate = None
+_delegate_cls = None
 
 
 def _delegate_class():
@@ -155,9 +181,9 @@ def _delegate_class():
     The app delegate's class, made once: an Objective-C class can't be defined twice in one
     process.
     """
-    global _delegate
-    if _delegate is not None:
-        return _delegate
+    global _delegate_cls
+    if _delegate_cls is not None:
+        return _delegate_cls
     import AppKit
     import Foundation
 
@@ -170,14 +196,13 @@ def _delegate_class():
             return False
 
         def applicationShouldTerminate_(self, app):
-            # Logging out, or a Quit from the system, asks the app to end: it's taken the
-            # way launchd's stop is, so the satellite stops cleanly first, and the process
-            # then exits once run() returns.
-            os.kill(os.getpid(), signal.SIGTERM)
+            # Asked to end (logging out, a Quit from the system): the satellite is stopped
+            # first, and the loop answers once it has - see _AppKitLoop.stop.
+            _call_safely(self.calls[2], "Couldn't stop the satellite to end the app")
             return AppKit.NSTerminateLater
 
-    _delegate = NovaAppDelegate
-    return _delegate
+    _delegate_cls = NovaAppDelegate
+    return _delegate_cls
 
 
 def _call_safely(call: Callable[[], None], failed: str) -> None:
@@ -250,7 +275,19 @@ def run(make: Callable[[], Any], on_reopen: Callable[[Any], None] = lambda made:
     thread = threading.Thread(target=satellite, daemon=True, name="satellite")
     try:
         thread.start()
-        loop.start(tick, reopen)
+        try:
+            loop.start(tick, reopen)
+        except Exception:
+            # Without the main thread's loop there's no icon, menu or shortcut, so the
+            # satellite is stopped rather than left running unseen.
+            logger.exception("AppKit's loop couldn't run")
+            with lock:
+                state["stopping"] = True
+                made = state["made"]
+            if made is not None:
+                made.stop(1)
+            thread.join(MAIN_WAIT)
+            return 1
         thread.join()
     finally:
         for number, handler in before.items():

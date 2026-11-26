@@ -92,3 +92,19 @@ def test_a_press_calls_on_press():
 
     carbon.callback()
     assert presses == [1]
+
+
+def test_a_shortcut_whose_letting_go_fails_is_still_held():
+    class StuckCarbon(FakeCarbon):
+        def unregister(self, ref):
+            super().unregister(ref)
+            if len(self.calls) == 3:
+                raise TimeoutError("busy")
+
+    carbon = StuckCarbon()
+    hotkey = Hotkey(lambda: None, carbon=carbon)
+    hotkey.register(("ctrl",), "n")
+    with pytest.raises(TimeoutError):
+        hotkey.unregister()
+    hotkey.unregister()
+    assert [call for call in carbon.calls if call[0] == "unregister"] == [("unregister", "ref2")] * 2
