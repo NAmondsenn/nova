@@ -22,9 +22,10 @@ from voice_assistant import paths, storage
 
 logger = logging.getLogger(__name__)
 
-# The most seconds osascript is waited for - shorter than pc_volume's JOB_WAIT, so a hung
-# one is an error of its own rather than a timeout of the volume's thread.
-SCRIPT_WAIT = 3
+# The most seconds each osascript is waited for. A change is a read and a write, so two of
+# them have to fit in pc_volume's JOB_WAIT (3): a hung one is then an OSError of its own
+# rather than a timeout of the volume's thread.
+SCRIPT_WAIT = 1.2
 
 # The input volume, in percent, an unmute gives when none was saved from before the mute
 # (it was muted by hand, or the file was lost).
@@ -86,10 +87,25 @@ class _Output:
     """The output's volume as 0 to 1, and its mute, in the shape pc_volume's _Endpoint has."""
 
     def __init__(self, run: Callable[[str], str]):
-        self._run = run
+        # Read by the first thing asked of this object and kept until a change (which clears it), so a
+        # job which asks several things reads once.
+        self._read: Optional[Dict[str, Any]] = None
+        self._run = self._clearing(run)
+
+    def _clearing(self, run):
+        def go(script: str) -> str:
+            if script != "get volume settings":
+                self._read = None
+            return run(script)
+        return go
+
+    def _settings(self) -> Dict[str, Any]:
+        if self._read is None:
+            self._read = parse_settings(self._run("get volume settings"))
+        return self._read
 
     def _volume(self) -> int:
-        value = parse_settings(self._run("get volume settings")).get("output volume")
+        value = self._settings().get("output volume")
         if value is None:
             raise OSError("The output has no volume to set")
         return value
@@ -101,7 +117,7 @@ class _Output:
         self._run(f"set volume output volume {round(max(0.0, min(1.0, level)) * 100)}")
 
     def muted(self) -> bool:
-        return bool(parse_settings(self._run("get volume settings")).get("output muted"))
+        return bool(self._settings().get("output muted"))
 
     def set_mute(self, mute: bool):
         self._run("set volume with output muted" if mute else "set volume without output muted")
@@ -113,9 +129,14 @@ class _Input:
     def __init__(self, run: Callable[[str], str], level_file: str):
         self._run = run
         self._level_file = level_file
+        # Kept as _Output's is.
+        self._read: Optional[Dict[str, Any]] = None
+        self._run = _Output._clearing(self, run)
 
     def _volume(self) -> int:
-        value = parse_settings(self._run("get volume settings")).get("input volume")
+        if self._read is None:
+            self._read = parse_settings(self._run("get volume settings"))
+        value = self._read.get("input volume")
         if value is None:
             raise OSError("The input has no volume to set")
         return value
@@ -137,14 +158,22 @@ class _Input:
         if mute:
             now = self._volume()
             if now > 0:
-                storage.save_json(self._level_file, {"level": now})
+                try:
+                    storage.save_json(self._level_file, {"level": now})
+                except OSError as e:
+                    # Muted all the same: an unmute then gives RESTORE_INPUT.
+                    logger.warning(f"Couldn't keep the microphone's level before its mute ({type(e).__name__})")
             self._run("set volume input volume 0")
             return
-        self._run(f"set volume input volume {self._saved_level()}")
+        # An unmute of a microphone which isn't muted leaves its level alone.
+        if self._volume() == 0:
+            self._run(f"set volume input volume {self._saved_level()}")
         try:
             os.remove(self._level_file)
         except FileNotFoundError:
             pass
+        except OSError as e:
+            logger.warning(f"Couldn't remove the microphone's saved level ({type(e).__name__})")
 
     def _saved_level(self) -> int:
         """The level from before the mute, or RESTORE_INPUT if none was kept or it can't be read."""

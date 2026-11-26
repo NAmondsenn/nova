@@ -442,10 +442,13 @@ class Satellite:
         # the brain and the time running out never cross. _mic_changed wakes the thread
         # which waits for the time.
         self._mic_lock = threading.Lock()
-        self._mic_until: Optional[float] = self._load_mic_mute() if self.system_volume is not None else None
-        # Whether the satellite stopped in the middle of a press's turn, which had the microphone
-        # open: read once here, and acted on as the thread for the hour starts.
-        self._mic_left_open = self._mic_until is not None and self._load_mic_held_open()
+        self._mic_until: Optional[float] = None
+        self._mic_left_open = False
+        if self.system_volume is not None:
+            self._mic_until, held_open = self._load_mic_mute()
+            self._mic_left_open = self._mic_until is not None and held_open
+        # _mic_left_open: whether the satellite stopped in the middle of a press's turn, which had
+        # the microphone open - read with the hour, and acted on before the link starts.
         self._mic_held_open = False
         self._mic_changed = threading.Event()
         # Whether looking at Windows' microphone has failed, so it's only logged the once.
@@ -624,6 +627,9 @@ class Satellite:
                                       media_controls=self.media is not None, opens=self.opens,
                                       system_volume=self.system_volume is not None,
                                       approves=self.hello is not None, conversations=True)
+            # Before the link, so a press can't have opened the microphone for a turn first.
+            if self.system_volume is not None:
+                self._mute_mic_left_open()
             self.link.start()
             threading.Thread(target=self._ring_when_due, daemon=True, name="fallback").start()
             if self.system_volume is not None:
@@ -2001,23 +2007,24 @@ class Satellite:
         logger.info(f"Windows' microphone is {f'muted for {minutes} minutes' if muted else 'on'}")
         return {"said": "Microphone off." if muted else "Microphone on.", "muted": muted}
 
-    def _load_mic_mute(self) -> Optional[float]:
-        """When a mute of Windows' microphone by Nova from before a restart ends - or None for none."""
+    def _load_mic_mute(self) -> Tuple[Optional[float], bool]:
+        """
+        Reads MIC_MUTE_FILE once.
+
+        Returns:
+            When a mute of Windows' microphone by Nova from before a restart ends - or None for
+            none - and whether a press's turn had the microphone open when the satellite stopped.
+        """
         try:
             kept = storage.load_json(MIC_MUTE_FILE)
         except (OSError, ValueError) as e:
             logger.warning(f"Couldn't read when Windows' microphone comes back on ({type(e).__name__})")
-            return None
-        until = kept.get("until") if isinstance(kept, dict) else None
-        return float(until) if isinstance(until, (int, float)) and not isinstance(until, bool) else None
-
-    def _load_mic_held_open(self) -> bool:
-        """Whether MIC_MUTE_FILE says a press's turn had the microphone open when the satellite stopped."""
-        try:
-            kept = storage.load_json(MIC_MUTE_FILE)
-        except (OSError, ValueError):
-            return False
-        return isinstance(kept, dict) and kept.get("held_open") is True
+            return None, False
+        if not isinstance(kept, dict):
+            return None, False
+        until = kept.get("until")
+        until = float(until) if isinstance(until, (int, float)) and not isinstance(until, bool) else None
+        return until, kept.get("held_open") is True
 
     def _keep_mic_held_open(self, held: bool):
         """
@@ -2041,7 +2048,7 @@ class Satellite:
             return
         self._mic_left_open = False
         with self._mic_lock:
-            if self._mic_until is None or time.time() >= self._mic_until:
+            if self._mic_until is None or time.time() >= self._mic_until or self._mic_held_open:
                 return
             try:
                 muted = self.system_volume.mute_microphone(True)
@@ -2069,7 +2076,6 @@ class Satellite:
 
     def _unmute_mic_when_due(self):
         """Waits for a mute of Windows' microphone by Nova to run out, and turns it back on, until the satellite stops."""
-        self._mute_mic_left_open()
         while not self._finished.is_set():
             # Cleared before looking, so a change made while looking isn't missed.
             self._mic_changed.clear()

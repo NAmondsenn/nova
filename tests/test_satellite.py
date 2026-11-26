@@ -3174,6 +3174,33 @@ def test_a_microphone_left_open_by_a_turn_which_didnt_finish_is_muted_again(brai
     assert mic_on_sounds(made) == []
 
 
+def test_a_voice_mute_or_unmute_during_a_held_turn_clears_the_flag_in_the_file(brain, make, pc):
+    made = pressable(brain, make)
+    ask_computer(brain, "computer-1", action="mic", mute=True, minutes=1)
+    made.longest_request = 30
+    made._pressed()
+    assert wait_for(lambda: made._mic_held_open)
+    ask_computer(brain, "computer-2", action="mic", mute=True, minutes=1)
+    assert "held_open" not in storage.load_json(satellite.MIC_MUTE_FILE)
+
+
+def test_a_voice_unmute_during_a_held_turn_ends_the_hour_in_the_file(brain, make, pc):
+    made = pressable(brain, make)
+    ask_computer(brain, "computer-1", action="mic", mute=True, minutes=1)
+    made.longest_request = 30
+    made._pressed()
+    assert wait_for(lambda: storage.load_json(satellite.MIC_MUTE_FILE).get("held_open") is True)
+    ask_computer(brain, "computer-3", action="mic", mute=False, minutes=1)
+    assert not os.path.exists(satellite.MIC_MUTE_FILE)
+
+
+def test_an_hour_which_ran_out_with_a_turn_open_is_not_muted_again(brain, make, pc, monkeypatch):
+    storage.save_json(satellite.MIC_MUTE_FILE, {"until": time.time() - 5, "held_open": True})
+    made = pressable(brain, make)
+    assert wait_for(lambda: not os.path.exists(satellite.MIC_MUTE_FILE))
+    assert made.system_volume.mic_muted is False
+
+
 def test_a_mute_which_ran_out_while_the_satellite_was_off_ends_as_it_starts(brain, make, pc, monkeypatch):
     storage.save_json(satellite.MIC_MUTE_FILE, {"until": time.time() - 5})
     monkeypatch.setattr(satellite, "SystemVolume", MutedMicVolume)

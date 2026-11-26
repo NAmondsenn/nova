@@ -39,6 +39,11 @@ class FakeOsascript:
         return ""
 
 
+def _read(path):
+    with open(path) as f:
+        return json.load(f)
+
+
 def volume(fake, tmp_path):
     return SystemVolume(backend=lambda: MacAudio(run=fake, level_file=str(tmp_path / "level.json")))
 
@@ -78,7 +83,7 @@ def test_the_level_before_a_mute_survives_a_restart(tmp_path):
     fake = FakeOsascript(input=60)
     path = str(tmp_path / "level.json")
     MacAudio(run=fake, level_file=path).microphone().set_mute(True)
-    assert json.load(open(path)) == {"level": 60}
+    assert _read(path) == {"level": 60}
     MacAudio(run=fake, level_file=path).microphone().set_mute(False)
     assert fake.settings["input volume"] == 60 and not os.path.exists(path)
 
@@ -144,3 +149,39 @@ def test_run_script_gives_osascripts_output(monkeypatch):
     monkeypatch.setattr(mac_volume.subprocess, "run", fake)
     assert mac_volume.run_script("get volume settings") == "output volume:1"
     assert seen == {"command": ["osascript", "-e", "get volume settings"], "timeout": mac_volume.SCRIPT_WAIT}
+
+
+def test_an_unmute_of_a_microphone_which_is_on_leaves_its_level(tmp_path):
+    fake = FakeOsascript(input=40)
+    path = tmp_path / "level.json"
+    path.write_text('{"level": 90}')
+    system = volume(fake, tmp_path)
+    assert system.mute_microphone(False) is False
+    assert fake.settings["input volume"] == 40 and not path.exists()
+    assert not any(script.startswith("set volume input") for script in fake.scripts)
+
+
+def test_a_level_which_cant_be_saved_still_mutes(tmp_path, monkeypatch):
+    fake = FakeOsascript(input=60)
+
+    def refuse(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(mac_volume.storage, "save_json", refuse)
+    system = volume(fake, tmp_path)
+    assert system.mute_microphone(True) is True and fake.settings["input volume"] == 0
+    system.mute_microphone(False)
+    assert fake.settings["input volume"] == mac_volume.RESTORE_INPUT
+
+
+def test_a_change_reads_the_settings_once_before_it_writes(tmp_path):
+    fake = FakeOsascript()
+    volume(fake, tmp_path).change(level=30)
+    # Once as the backend is made, once for the job's read of the result; none for the set.
+    assert fake.scripts.count("get volume settings") <= 3
+
+
+def test_a_script_is_given_less_time_than_a_job():
+    from voice_assistant import pc_volume
+
+    assert 2 * mac_volume.SCRIPT_WAIT < pc_volume.JOB_WAIT
