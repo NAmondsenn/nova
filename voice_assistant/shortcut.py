@@ -2,9 +2,9 @@
 Shortcut Module.
 
 A keyboard shortcut as text: reading what's typed on the settings page ("ctrl+alt+n"), writing
-it back in one fixed form, and showing it the way a menu does ("Ctrl+Alt+N"). Nothing here knows
-which system will listen for the keys or whether it can, so the same text serves the PC and the
-Mac; whoever registers the shortcut says if it's taken.
+it back in one fixed form, and showing it the way a menu does ("Ctrl+Alt+N", or "⌃⌥N" on a
+Mac). Nothing here knows which system will listen for the keys or whether it can, so the same
+text serves the PC and the Mac; whoever registers the shortcut says if it's taken.
 """
 
 from typing import NamedTuple, Optional, Tuple
@@ -121,15 +121,25 @@ def written(shortcut: Optional[Shortcut]) -> str:
     return "+".join(shortcut.modifiers + (shortcut.key,))
 
 
-def shown(shortcut: Shortcut) -> str:
+# How a Mac's menus show each modifier: Control, Option, Shift and Command, which macOS
+# always lists in MODIFIERS' order ("win" is Command, the key in that place).
+_MAC_SYMBOLS = {"ctrl": "\u2303", "alt": "\u2325", "shift": "\u21e7", "win": "\u2318"}
+
+
+def shown(shortcut: Shortcut, mac: bool = False) -> str:
     """
     Writes a shortcut the way a menu shows it.
 
     Args:
         shortcut: The shortcut.
+        mac: Whether it's for a Mac, whose menus show the modifiers as macOS's own symbols
+            with nothing between them.
 
     Returns:
-        The text, e.g. "Ctrl+Alt+N", "Ctrl+F5" or "Win+Space".
+        The text, e.g. "Ctrl+Alt+N", "Ctrl+F5" or "Win+Space"; on a Mac "⌃⌥N",
+        "⌃F5" or "⌘Space".
     """
     key = "Space" if shortcut.key == "space" else shortcut.key.upper()
+    if mac:
+        return "".join(_MAC_SYMBOLS[name] for name in shortcut.modifiers) + key
     return "+".join([name.capitalize() for name in shortcut.modifiers] + [key])

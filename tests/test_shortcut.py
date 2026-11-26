@@ -95,6 +95,16 @@ def test_shown():
     assert shown(read("win+space")) == "Win+Space"
 
 
+def test_shown_on_a_mac_uses_the_macs_own_symbols():
+    # A Mac's menus show Control, Option, Shift and Command as symbols, in that order, and
+    # "win" is Command there; Windows' text is unchanged.
+    assert shown(read("ctrl+alt+n"), mac=True) == "\u2303\u2325N"
+    assert shown(read("shift+cmd+f5"), mac=True) == "\u21e7\u2318F5"
+    assert shown(read("cmd+space"), mac=True) == "\u2318Space"
+    assert shown(read("f9"), mac=True) == "F9"
+    assert shown(read("cmd+space")) == "Win+Space"
+
+
 def test_cmd_and_command_are_the_mac_names_for_win():
     assert read("cmd+alt+n") == read("command+alt+n") == Shortcut(("alt", "win"), "n")
     assert written(read("cmd+f5")) == "win+f5"

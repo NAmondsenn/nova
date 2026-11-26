@@ -11,7 +11,8 @@ Nothing the satellite does ever waits on the tray or fails because of it, so eve
 here is told what has happened and returns at once, as the screen's orb is. What the menu
 holds and which icon shows are worked out in app_menu.py, and the shortcut's text is read
 in shortcut.py. The icon itself (_Win32Tray) is the only part which needs Windows, and is
-made only there: the rest is plain Python, tested anywhere with a fake icon.
+made only there: the rest is plain Python, tested anywhere with a fake icon. On a Mac the same
+Tray puts Nova's icon in the menu bar, through mac_app.StatusItem in _Win32Tray's place.
 """
 
 import itertools
@@ -21,7 +22,7 @@ import queue
 import sys
 import threading
 import time
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from voice_assistant import app_menu
 from voice_assistant.app_menu import AppState, Item
@@ -34,6 +35,13 @@ ICON_FILES = {
     "ready": "nova.ico",
     "muted": "nova-muted.ico",
     "offline": "nova-offline.ico",
+}
+
+# The same on a Mac, whose menu bar takes PNGs (scripts/mac/icons).
+MAC_ICON_FILES = {
+    "ready": "nova.png",
+    "muted": "nova-muted.png",
+    "offline": "nova-offline.png",
 }
 
 # The most seconds the satellite waits for the icon's window to be made as it starts, and
@@ -77,7 +85,7 @@ class Tray:
 
     def __init__(self, read_state: Callable[[bool], AppState], on_choice: Callable[[str], None],
                  on_shortcut: Callable[[], None], on_taken: Callable[[bool], None], icons: str,
-                 backend: Optional[Callable[[], object]] = None):
+                 backend: Optional[Callable[[], object]] = None, icon_files: Optional[Dict[str, str]] = None):
         """
         Args:
             read_state: Gives the state the icon and the menu are worked out from. Called on
@@ -87,17 +95,20 @@ class Tray:
             on_shortcut: Called on the tray's thread when the shortcut is pressed.
             on_taken: Called on the tray's thread with True when Windows refuses the
                 shortcut, and False once one is registered or there is none.
-            icons: The folder which holds the icon files in ICON_FILES.
+            icons: The folder which holds the icon files in icon_files.
             backend: Makes the icon, on the tray's own thread - _Win32Tray, which is used
-                when this is left out on Windows. Off Windows, left out, there's none, and
-                every call does nothing. Tests give a fake.
+                when this is left out on Windows, and mac_app.StatusItem on a Mac. Anywhere
+                else, left out, there's none, and every call does nothing. Tests give a fake.
+            icon_files: The file in icons for each of app_menu.icon()'s answers: ICON_FILES
+                when left out; a Mac's app gives MAC_ICON_FILES.
         """
         self._read_state = read_state
         self._on_choice = on_choice
         self._on_shortcut = on_shortcut
         self._on_taken = on_taken
         self._icons = icons
-        self._make = backend if backend is not None else (_Win32Tray if sys.platform == "win32" else None)
+        self._icon_files = icon_files if icon_files is not None else ICON_FILES
+        self._make = backend if backend is not None else _default_backend()
         self._notes: "queue.Queue" = queue.Queue()
         self._thread: Optional[threading.Thread] = None
         self._available = False
@@ -267,7 +278,7 @@ class Tray:
         """
         try:
             state = self._read_state(opening)
-            look = (os.path.join(self._icons, ICON_FILES[app_menu.icon(state)]), app_menu.hover(state))
+            look = (os.path.join(self._icons, self._icon_files[app_menu.icon(state)]), app_menu.hover(state))
             return look, app_menu.items(state)
         except Exception as e:
             self._failed("read_state", "Couldn't read the state for Nova's tray icon", e)
@@ -338,6 +349,20 @@ class Tray:
         if held:
             self._held = shortcut
         self._call("on_taken", "Couldn't pass on whether Nova's shortcut is taken", self._on_taken, not held)
+
+
+def _default_backend() -> Optional[Callable[[], object]]:
+    """
+    What makes the icon on this system: _Win32Tray on Windows, mac_app.StatusItem on a Mac
+    (imported only there), and None anywhere else.
+    """
+    if sys.platform == "win32":
+        return _Win32Tray
+    if sys.platform == "darwin":
+        from voice_assistant import mac_app
+
+        return mac_app.StatusItem
+    return None
 
 
 # Windows' numbers for the modifiers a shortcut can hold (winuser.h, RegisterHotKey).
