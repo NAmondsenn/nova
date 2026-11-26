@@ -3146,6 +3146,34 @@ def test_a_mute_by_nova_outlives_a_restart_of_the_satellite(brain, make, pc, mon
     assert again.system_volume.mic_muted is False and not os.path.exists(satellite.MIC_MUTE_FILE)
 
 
+def test_a_press_holding_the_microphone_open_is_kept_with_the_hour(brain, make, pc):
+    made = pressable(brain, make)
+    ask_computer(brain, "computer-1", action="mic", mute=True, minutes=1)
+    until = made._mic_until
+    assert storage.load_json(satellite.MIC_MUTE_FILE) == {"until": until}
+    made.longest_request = 30
+    made._pressed()
+    assert wait_for(lambda: made._mic_held_open)
+    assert storage.load_json(satellite.MIC_MUTE_FILE) == {"until": until, "held_open": True}
+    brain.say("stop_listening")
+    end_turn(brain)
+    assert wait_for(lambda: not made._mic_held_open)
+    assert storage.load_json(satellite.MIC_MUTE_FILE) == {"until": until}
+
+
+def test_a_microphone_left_open_by_a_turn_which_didnt_finish_is_muted_again(brain, make, pc, monkeypatch, caplog):
+    # The satellite restarted in the middle of a press's turn: the microphone is on, but not by hand.
+    caplog.set_level("INFO")
+    until = time.time() + 600
+    storage.save_json(satellite.MIC_MUTE_FILE, {"until": until, "held_open": True})
+    made = pressable(brain, make)
+    assert wait_for(lambda: made.system_volume.mic_muted is True)
+    assert made._mic_until == until
+    assert storage.load_json(satellite.MIC_MUTE_FILE) == {"until": until}
+    assert "left open by a turn that didn't finish, so it's muted again" in caplog.text
+    assert mic_on_sounds(made) == []
+
+
 def test_a_mute_which_ran_out_while_the_satellite_was_off_ends_as_it_starts(brain, make, pc, monkeypatch):
     storage.save_json(satellite.MIC_MUTE_FILE, {"until": time.time() - 5})
     monkeypatch.setattr(satellite, "SystemVolume", MutedMicVolume)
