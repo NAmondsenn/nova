@@ -1,0 +1,74 @@
+"""Tests for the Mac's power words, done by the Mac itself - nothing here runs pmset or osascript."""
+
+import subprocess
+
+import pytest
+
+from voice_assistant import mac_power
+
+
+class FakeRun:
+    """Stands in for subprocess.run, keeping each command and how it was run - or raising as told."""
+
+    def __init__(self, fails=None):
+        self.commands = []
+        self.fails = fails
+
+    def __call__(self, command, **how):
+        self.commands.append((command, how))
+        if self.fails is not None:
+            raise self.fails
+        return subprocess.CompletedProcess(command, 0)
+
+
+def _never_lock():
+    raise AssertionError("the screen was locked")
+
+
+@pytest.mark.parametrize("kind, command", [
+    ("sleep", ["pmset", "sleepnow"]),
+    ("screen_off", ["pmset", "displaysleepnow"]),
+    ("off", ["osascript", "-e", 'tell application "System Events" to shut down']),
+    ("restart", ["osascript", "-e", 'tell application "System Events" to restart']),
+])
+def test_each_kind_runs_its_command(kind, command):
+    run = FakeRun()
+    mac_power.act(kind, run=run, lock=_never_lock)
+    assert run.commands == [(command, {"check": True, "timeout": 10})]
+
+
+def test_lock_locks_the_screen_and_runs_nothing():
+    run, locked = FakeRun(), []
+    mac_power.act("lock", run=run, lock=lambda: locked.append(True))
+    assert locked == [True] and run.commands == []
+
+
+def test_lock_falls_back_to_display_sleep():
+    def refused():
+        raise OSError("login.framework isn't there")
+
+    run = FakeRun()
+    mac_power.act("lock", run=run, lock=refused)
+    assert run.commands == [(["pmset", "displaysleepnow"], {"check": True, "timeout": 10})]
+
+
+def test_a_refused_shut_down_raises():
+    # macOS refusing Nova the Automation of System Events: osascript fails, and that's passed on.
+    refused = subprocess.CalledProcessError(1, ["osascript"])
+    with pytest.raises(subprocess.CalledProcessError):
+        mac_power.act("off", run=FakeRun(fails=refused))
+    with pytest.raises(subprocess.TimeoutExpired):
+        mac_power.act("sleep", run=FakeRun(fails=subprocess.TimeoutExpired(["pmset"], 10)))
+
+
+def test_another_kind_is_refused():
+    run = FakeRun()
+    for kind in ("on", "status", "", None):
+        with pytest.raises(ValueError):
+            mac_power.act(kind, run=run, lock=_never_lock)
+    assert run.commands == []
+
+
+def test_the_kinds_are_the_protocols():
+    from voice_assistant.protocol import POWER_KINDS
+    assert POWER_KINDS == ("sleep", "lock", "screen_off", "off", "restart")

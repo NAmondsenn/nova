@@ -1,0 +1,86 @@
+"""
+Mac Power Module.
+
+The Mac's power words - sleep, lock, screen off, shut down and restart - done by the Mac
+itself, as nothing in Home Assistant reaches it the way HASS.Agent reaches the PC. See
+docs/superpowers/specs/2026-11-26-mac-app-design.md and docs/decisions/0037 (shutting down
+and restarting don't ask for an approval; the chime confirms each).
+
+Sleep and screen off are pmset's, which needs no permission. Shut down and restart are
+asked of System Events through osascript, so open documents are offered to be saved as
+the Apple menu's do - which needs Nova to be allowed Automation of System Events. Locking
+is login.framework's SACLockScreenImmediate, loaded by ctypes, with the display put to sleep
+instead if it can't be. Every call to the Mac goes through the run and lock given to act,
+which the tests replace, so this imports and is tested on any system.
+"""
+
+import ctypes
+import logging
+import subprocess
+from typing import Any, Callable, Optional
+
+logger = logging.getLogger(__name__)
+
+# The most seconds each command is waited for: each returns at once, and a shut down
+# carries on after osascript has.
+COMMAND_WAIT = 10
+
+# Where SACLockScreenImmediate is - a private framework, as macOS has no public call to lock.
+LOGIN_FRAMEWORK = "/System/Library/PrivateFrameworks/login.framework/Versions/Current/login"
+
+# Each power word but lock, as the command which does it.
+COMMANDS = {
+    "sleep": ["pmset", "sleepnow"],
+    "screen_off": ["pmset", "displaysleepnow"],
+    "off": ["osascript", "-e", 'tell application "System Events" to shut down'],
+    "restart": ["osascript", "-e", 'tell application "System Events" to restart'],
+}
+
+
+def _lock_screen() -> None:
+    """
+    Locks the screen at once, as Ctrl+Cmd+Q does.
+
+    Raises:
+        OSError: login.framework or its call isn't there, or the call said it failed.
+    """
+    try:
+        login = ctypes.CDLL(LOGIN_FRAMEWORK)
+        lock = login.SACLockScreenImmediate
+    except AttributeError as e:
+        raise OSError("SACLockScreenImmediate isn't in login.framework") from e
+    lock.restype = ctypes.c_int
+    failed = lock()
+    if failed:
+        raise OSError(f"SACLockScreenImmediate failed ({failed})")
+
+
+def act(kind: str, run: Callable[..., Any] = subprocess.run, lock: Optional[Callable[[], None]] = None) -> None:
+    """
+    Does one of the Mac's power words.
+
+    Args:
+        kind: One of protocol.POWER_KINDS.
+        run: Runs a command, as subprocess.run does - replaced by the tests.
+        lock: Locks the screen - _lock_screen unless given. If it raises OSError, the display
+            is put to sleep instead, which locks it too when a password is asked on waking.
+
+    Raises:
+        ValueError: kind isn't one of them.
+        subprocess.CalledProcessError: The command failed - for shut down or restart, most
+            likely Nova not being allowed Automation of System Events.
+        subprocess.TimeoutExpired: It took longer than COMMAND_WAIT seconds.
+        OSError: The command isn't there.
+    """
+    if kind == "lock":
+        try:
+            (lock or _lock_screen)()
+            return
+        except OSError as e:
+            logger.warning(f"Couldn't lock the Mac, so its display is put to sleep instead ({type(e).__name__})")
+            command = COMMANDS["screen_off"]
+    elif isinstance(kind, str) and kind in COMMANDS:
+        command = COMMANDS[kind]
+    else:
+        raise ValueError("Not one of the Mac's power words")
+    run(command, check=True, timeout=COMMAND_WAIT)

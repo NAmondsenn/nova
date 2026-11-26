@@ -392,3 +392,79 @@ def test_hooks_without_a_computer_fall_through():
     # The Pi itself doesn't open things.
     assert not found.opens_here()
     assert at(asleep, "pi").open("fortnite") == {"success": False, "message": "Your PC's off."}
+
+
+def test_close_this_at_a_mac_is_a_computers():
+    brain = FakeBrain(target="mac")
+    brain.computer.system_volume = True
+    found = hooks(brain, spoken_at="mac", machine="mac")
+    # The window in front, the bare power words and the microphone at a Mac are a computer's, as at a PC.
+    assert found.at_pc() and found.at_mac() and found.mic_here()
+    at_the_pc = hooks(FakeBrain(), spoken_at="pc", machine="pc")
+    assert at_the_pc.at_pc() and not at_the_pc.at_mac()
+    at_the_pi = hooks(brain, spoken_at="pi", machine="pi")
+    assert not at_the_pi.at_pc() and not at_the_pi.at_mac() and not at_the_pi.mic_here()
+
+
+# The Mac's power, done by the Mac itself
+
+def mac_brain(connected=True):
+    """A brain whose computer is the Mac, connected or not."""
+    brain = FakeBrain(target="mac" if connected else None)
+    brain.rooms.machine = lambda name: "mac" if name == "mac" else "pi"
+    brain.not_connected = lambda name: "Nova isn't running on the Mac."
+    return brain
+
+
+def _now(reply):
+    """A reply without what it leaves until it has been said."""
+    return {key: value for key, value in reply.items() if key != "after_said"}
+
+
+def test_power_at_the_mac_chimes_then_asks_it():
+    for action, said in (("sleep", "Putting the Mac to sleep."), ("lock", "Locking the Mac."),
+                         ("screen_off", "Turning the Mac's screen off."), ("off", "Shutting down the Mac."),
+                         ("restart", "Restarting the Mac.")):
+        brain = mac_brain()
+        reply = at(brain, "mac").power(action)
+        assert _now(reply) == {"success": True, "message": said, "chime": True}
+        # Nothing is asked of the Mac until the chime has been played.
+        assert brain.computer.asked == []
+        assert reply["after_said"]() == {"success": True, "message": said}
+        assert brain.computer.asked == [("power", {"kind": action})]
+    # Only at the Mac itself, and only a power word.
+    brain = mac_brain()
+    assert at(brain, "pi").power("lock") == {"success": False, "message": "I can only do that at the Mac."}
+    assert at(brain, "mac").power("status")["success"] is False
+    assert brain.computer.asked == []
+
+
+def test_shutting_down_in_a_conversation_asks_first():
+    from voice_assistant.actions import Action
+    brain = mac_brain()
+    for action, asked in (("off", "Shut down the Mac?"), ("restart", "Restart the Mac?")):
+        reply = at(brain, "mac").power(action, talking=True)
+        assert reply == {"success": True, "message": asked,
+                         "ask_first": Action("mac_power", {"action": action, "confirmed": True})}
+        # The yes does it, chimed.
+        assert _now(at(brain, "mac").power(action, confirmed=True, talking=True))["chime"] is True
+    # The rest, which are easily undone, don't ask.
+    assert _now(at(brain, "mac").power("sleep", talking=True))["chime"] is True
+    assert brain.computer.asked == []
+
+
+def test_a_power_command_that_fails_is_said():
+    brain = mac_brain()
+    brain.computer.answer = {"error": "I can't do that on this computer."}
+    reply = at(brain, "mac").power("lock")
+    assert reply["after_said"]() == {"success": False, "message": "I can't do that on this computer."}
+    brain.computer.answer = None
+    assert at(brain, "mac").power("lock")["after_said"]() == {"success": False,
+                                                             "message": "I couldn't do that on the Mac."}
+
+
+def test_the_mac_is_already_on():
+    assert at(mac_brain(), "mac").power("on") == {"success": True, "message": "The Mac's already on."}
+    brain = mac_brain(connected=False)
+    for action in ("on", "sleep", "off"):
+        assert at(brain, "mac").power(action) == {"success": False, "message": "Nova isn't running on the Mac."}

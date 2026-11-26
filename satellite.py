@@ -28,8 +28,8 @@ from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 import numpy as np
 
-from voice_assistant import (mac_apps, mac_main, mac_windows, paths, pc_apps, pc_windows, protocol, shortcut,
-                             storage, watchdog)
+from voice_assistant import (mac_apps, mac_main, mac_power, mac_windows, paths, pc_apps, pc_windows, protocol,
+                             shortcut, storage, watchdog)
 from voice_assistant.app_menu import AppState
 from voice_assistant.computers import MIC_MUTE_MINUTES, NOT_A_WEB_ADDRESS, safe_url, url_host
 from voice_assistant.config import Config, ConfigError
@@ -1911,6 +1911,8 @@ class Satellite:
             return self._change_volume(message), None
         if action == "mic":
             return self._mute_microphone(message), None
+        if action == "power":
+            return self._power(message)
         if not self.opens or action not in protocol.COMPUTER_ACTIONS:
             return {"error": CANT_DO}, None
         if action == "open":
@@ -1970,6 +1972,27 @@ class Satellite:
             return {"said": f"Hiding {hidden}."}, None
         # One added to the protocol which this satellite doesn't know yet.
         return {"error": CANT_DO}, None
+
+    def _power(self, message: Dict) -> Tuple[Dict, Optional[Callable[[], object]]]:
+        """
+        One of the Mac's power words, done by the Mac itself once the brain has its answer - so
+        the brain can play the chime before a shut down. Anywhere but a Mac it's refused, as the
+        PC's power is HASS.Agent's.
+        """
+        kind = message.get("kind")
+        if not _on_mac() or kind not in protocol.POWER_KINDS:
+            return {"error": CANT_DO}, None
+        logger.info(f"Doing the Mac's power word {kind}")
+
+        def act():
+            try:
+                mac_power.act(kind)
+            except Exception as e:
+                # Only its type: a failed command's output could hold what's his. Already answered,
+                # and the chime played, so it's only logged.
+                logger.warning(f"The Mac couldn't do its power word {kind} ({type(e).__name__})")
+
+        return {"said": "Done."}, act
 
     def _open(self, target: str, said: str, browser: bool) -> Tuple[Dict, Optional[Callable[[], object]]]:
         """Opens an app's target or a web address, then has it brought to the front once the brain has its answer."""

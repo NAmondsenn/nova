@@ -77,10 +77,12 @@ and what the brain sends a satellite:
         cover: true with the new cover as the payload, false for none now, left out
         when the cover is as it was - see docs/decisions/0031)
     computer  {"id": ..., "action": "open"|"open_url"|"close"|"close_front"|"hide"|"hide_front"|"volume"|
-        "mic",
+        "mic"|"power",
         "item"?: ..., "url"?: ..., "name"?: ..., "direction"?: ..., "step"?: ..., "level"?: ...,
-        "mute"?: ...}  (something to do on the computer itself, answered by computer_done; "mic"
-        mutes or unmutes Windows' own microphone, sent only to a satellite which said system_volume)
+        "mute"?: ..., "kind"?: ...}  (something to do on the computer itself, answered by
+        computer_done; "mic" mutes or unmutes Windows' own microphone, sent only to a satellite
+        which said system_volume; "power" does one of POWER_KINDS, only on a Mac, once it has
+        answered - the PC's power is HASS.Agent's)
     approval  {"id": ..., "description": ...}  (ask for the user's OK to a big action, from
         a satellite which said it approves)
     approval_withdraw  {"id": ...}  (the request is settled or given up, so stop asking)
@@ -122,7 +124,10 @@ MAX_SPEAKER = 64
 MEDIA_ACTIONS = ("play", "pause", "next", "previous")
 
 # The things a satellite can be told to do on its computer, as computer's action.
-COMPUTER_ACTIONS = ("open", "open_url", "close", "close_front", "hide", "hide_front", "volume", "mic")
+COMPUTER_ACTIONS = ("open", "open_url", "close", "close_front", "hide", "hide_front", "volume", "mic", "power")
+
+# The power words a Mac does itself, as computer's kind with the action "power".
+POWER_KINDS = ("sleep", "lock", "screen_off", "off", "restart")
 
 # The kinds of thing a satellite can open, as the kind of each entry in its apps.
 APP_KINDS = ("app", "epic", "steam")

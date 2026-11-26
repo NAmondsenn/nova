@@ -24,7 +24,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from voice_assistant.actions import Action
 from voice_assistant.clock import spoken_clock_time
-from voice_assistant.computers import ComputerHooks
+from voice_assistant.computers import ONLY_AT_THE_MAC, ComputerHooks
 from voice_assistant.lists import names_list
 from voice_assistant.logging_setup import TRANSCRIPT
 from voice_assistant.open_conversation import OpenConversation
@@ -87,6 +87,10 @@ FOUND_DEVICE = "phone|tablet|mac|laptop"
 NAMED_DEVICE = r"(?P<device>[a-z0-9']+(?: [a-z0-9']+){0,3}?)"
 # The PC, as ha_guard.PC_LOCK has it - see pc.py.
 PC = r"(?:my |the )?(?:pc|computer)"
+# The Mac, whose power words it does itself, only when said at it - see computers.py.
+MAC = r"(?:my |the |this )?(?:mac|macbook)"
+# Said of turning the Mac on, which nothing can do: it has no Wake-on-LAN over Wi-Fi.
+MAC_CANT_WAKE = "I can't turn the Mac on: it can't be woken over Wi-Fi."
 
 # Moving the music to another satellite - "play it on my Pi", "move this to the PC", "switch to the
 # Mac". The thing moved is optional, and "on" is only a way to say where after "play": "switch on my
@@ -390,7 +394,7 @@ class LocalIntents:
                 Without it, "play it on my Pi" and the like are left to Claude, as there's no
                 telling "the PC" from "the next song".
             computer: Says which requests are a computer's to open, close, hide or search, and whether
-                this is a PC, whose bare power words are its own - see ComputerHooks. Without
+                this is a PC or a Mac, whose bare power words are its own - see ComputerHooks. Without
                 it, those are left to the rules after, or Claude.
             find_my_names: Gives the names of Google Find My's devices, e.g. ["Sam's Wallet"] -
                 HomeAssistant.find_my_names. Asked at each match, so a tag added in Google is
@@ -586,8 +590,17 @@ class LocalIntents:
             (rf"turn off {PC}(?:'s)? (?:screen|monitor)", self._pc("screen_off")),
             (rf"lock {PC}", self._pc("lock")),
             (rf"is {PC} on", self._pc("status")),
-            # Bare power words, said at the PC itself and only as the whole request - so "restart
-            # the song" and "I'm going to sleep after this" never are. At the Pi, as they were.
+            # The Mac, the same way - but done by the Mac itself, so only at it. "My PC" and "my computer"
+            # stay the PC's, wherever said.
+            (rf"(?:turn|switch) on {MAC}|(?:turn|switch) {MAC} on|wake(?: up)? {MAC}", self._mac("on")),
+            (rf"(?:turn|switch) off {MAC}|(?:turn|switch) {MAC} off|shut down {MAC}|shut {MAC} down",
+             self._mac("off")),
+            (rf"(?:restart|reboot) {MAC}", self._mac("restart")),
+            (rf"put {MAC} to sleep", self._mac("sleep")),
+            (rf"turn off {MAC}(?:'s)? (?:screen|monitor|display)", self._mac("screen_off")),
+            (rf"lock {MAC}", self._mac("lock")),
+            # Bare power words, said at the PC or the Mac itself and only as the whole request - so
+            # "restart the song" and "I'm going to sleep after this" never are. At the Pi, as they were.
             (r"(?:go to )?sleep", self._at_pc("sleep")),
             (r"lock(?: it| the pc| the computer| my pc| my computer)?", self._at_pc("lock")),
             (r"(?:turn )?(?:off )?the screen off|screen off|turn off the screen", self._at_pc("screen_off")),
@@ -1052,11 +1065,25 @@ class LocalIntents:
         return lambda found: self._result("Okay.", [Action("pc_power", {"action": action})])
 
     def _at_pc(self, action: str):
-        """The handler for a bare power word, which is the PC's only when said at it."""
+        """The handler for a bare power word, which is the computer's - the Mac's or the PC's - only when said at it."""
         def handle(found) -> Optional[Dict]:
-            if self.computer is None or not self.computer.at_pc():
+            if self.computer is None:
+                return None
+            if self.computer.at_mac():
+                return self._result("Okay.", [Action("mac_power", {"action": action})])
+            if not self.computer.at_pc():
                 return None
             return self._result("Okay.", [Action("pc_power", {"action": action})])
+        return handle
+
+    def _mac(self, action: str):
+        """The handler for the Mac's power named, which only the Mac can do - and nothing can turn it on."""
+        def handle(found) -> Optional[Dict]:
+            if self.computer is None:
+                return None
+            if self.computer.at_mac():
+                return self._result("Okay.", [Action("mac_power", {"action": action})])
+            return self._result(MAC_CANT_WAKE if action == "on" else ONLY_AT_THE_MAC)
         return handle
 
     def _computer_words(self, found, name: str) -> Tuple[str, Optional[str]]:

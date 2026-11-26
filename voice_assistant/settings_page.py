@@ -59,7 +59,7 @@ from voice_assistant import paths, satellite_names, shortcut, storage, timeline
 from voice_assistant.approvals import CANT_ASK, DIDNT_CHECK, NO_SUCH
 from voice_assistant.batteries import HOME_FAILURES
 from voice_assistant.clock import format_duration
-from voice_assistant.computers import match_app, plain as plain_app
+from voice_assistant.computers import COMPUTER_MACHINES, match_app, plain as plain_app
 from voice_assistant.config import CHOICES, LIMITS, Config, ConfigError, check, clashes, limit_problem
 from voice_assistant.devices import AppDevice
 from voice_assistant.football import FootballUnavailable
@@ -772,8 +772,8 @@ class SettingsPage:
                           "travels": journeys is not None and journeys.travels(name),
                           "machine": rooms.machine(name), "called": rooms.called(name),
                           "saves_notes": rooms.saves_notes(name),
-                          # A PC keeps its switch and names after the brain restarts, before it's heard from.
-                          "opens": name in opening or rooms.machine(name) == "pc",
+                          # A PC or a Mac keeps its switch and names after the brain restarts, before it's heard from.
+                          "opens": name in opening or rooms.machine(name) in COMPUTER_MACHINES,
                           "opens_on": rooms.opens_things(name),
                           "apps_found": len(computers.apps(name)), "app_names": rooms.app_names(name),
                           # As saved: the PCs it is one of come from home_choices_state, as Home Assistant is slow to ask.

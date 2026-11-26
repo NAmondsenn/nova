@@ -4043,6 +4043,27 @@ def test_computer_tools_pass_what_was_said():
     assert len(computer.asked) == 5
 
 
+def test_mac_power_is_not_offered_to_claude():
+    computer = FakeComputerControl()
+    powered = []
+    computer.power = lambda action, confirmed=False, talking=False: (
+        powered.append((action, confirmed, talking)) or {"success": True, "message": "Locking the Mac.", "chime": True})
+    conversation = OpenConversation(lambda: {"enabled": True})
+    executor = ActionExecutor(computer=computer, satellite="mac", conversation=conversation)
+    assert "mac_power" not in {schema["name"] for schema in executor.tool_schemas()}
+    result = executor.execute(Action("mac_power", {"action": "off"}, from_model=True))
+    assert (result.ok, result.say) == (False, "Sorry, I can't do that.") and powered == []
+    # The local rules' and the yes to its question - asking first only in a conversation at the Mac.
+    assert executor.execute(Action("mac_power", {"action": "lock"})).confirm == "chime"
+    conversation.start("mac")
+    executor.execute(Action("mac_power", {"action": "off"}))
+    executor.execute(Action("mac_power", {"action": "off", "confirmed": True}))
+    assert powered == [("lock", False, False), ("off", False, True), ("off", True, True)]
+    # Without a computer which opens things, it says so.
+    computer.is_offered = False
+    assert executor.execute(Action("mac_power", {"action": "lock"})).say == "There's no computer here to open things on."
+
+
 def test_a_failed_mute_of_the_sound_still_speaks(pc_and_pi):
     # Nothing to mute at the Pi without its music player.
     pc_and_pi.pi.actions.music = None

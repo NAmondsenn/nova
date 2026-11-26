@@ -46,6 +46,15 @@ NOT_A_WEB_ADDRESS = "That isn't a web address I can open."
 NO_COMPUTER = "There's no computer here to open things on."
 # How long the PC's own microphone stays muted, in minutes, unless computer.mic_mute_minutes says.
 MIC_MUTE_MINUTES = 60
+# The machines whose window in front, bare power words and own microphone are the computer's.
+COMPUTER_MACHINES = ("pc", "mac")
+# What's said as the Mac does each power word, with its name - kept for the log, and said if the chime's off.
+MAC_PRESSED = {"sleep": "Putting {} to sleep.", "lock": "Locking {}.", "screen_off": "Turning {}'s screen off.",
+               "off": "Shutting down {}.", "restart": "Restarting {}."}
+# What's asked before the Mac shuts down or restarts in a conversation, with its name.
+MAC_ASKED = {"off": "Shut down {}?", "restart": "Restart {}?"}
+# Said of a Mac's power word anywhere but at the Mac, which alone does them.
+ONLY_AT_THE_MAC = "I can only do that at the Mac."
 
 
 def plain(name: str) -> str:
@@ -271,7 +280,8 @@ class ComputerHooks:
     whether a request is a computer's, so one which isn't ("open the garage") falls through
     to the rules after unchanged.
     """
-    # Whether the satellite spoken at is a PC, whose bare power words ("go to sleep") are its own.
+    # Whether the satellite spoken at is a computer - a PC or a Mac - whose window in front ("close
+    # this") and bare power words ("go to sleep") are its own.
     at_pc: Callable[[], bool]
     # Whether some words, with the words for where or None, name an app on the computer meant - and
     # whether the one name with every word said counts, at the computer itself (not after "start").
@@ -285,9 +295,12 @@ class ComputerHooks:
     # Whether some words, with no computer named, are an app's whole name or his own name for one -
     # so "go to google.com" isn't taken for Google Chrome.
     app_called: Callable[[str], bool]
-    # Whether the satellite spoken at is a PC whose own microphone and sound Nova can mute - one
+    # Whether the satellite spoken at is a computer whose own microphone and sound Nova can mute - one
     # which said system_volume - so "mute the mic" there is its own, and a plain "mute" asks which.
     mic_here: Callable[[], bool] = lambda: False
+    # Whether the satellite spoken at is a Mac, whose bare power words it does itself, rather than
+    # through Home Assistant as the PC's are.
+    at_mac: Callable[[], bool] = lambda: False
 
     @classmethod
     def for_satellite(cls, brain: Any, satellite: str) -> "ComputerHooks":
@@ -348,12 +361,12 @@ class ComputerHooks:
                 said, [item["name"] for item in brain.computers.apps(name)], brain.rooms.app_names(name))
 
         def mic_here() -> bool:
-            session = brain.session_for(satellite) if brain.rooms.machine(satellite) == "pc" else None
+            session = brain.session_for(satellite) if brain.rooms.machine(satellite) in COMPUTER_MACHINES else None
             return session is not None and bool(getattr(session.satellite, "system_volume", False))
 
-        return cls(at_pc=lambda: brain.rooms.machine(satellite) == "pc", names_app=names_app,
+        return cls(at_pc=lambda: brain.rooms.machine(satellite) in COMPUTER_MACHINES, names_app=names_app,
                    names_window=names_window, opens_somewhere=opens_somewhere, opens_here=opens_here,
-                   app_called=app_called, mic_here=mic_here)
+                   app_called=app_called, mic_here=mic_here, at_mac=lambda: brain.rooms.machine(satellite) == "mac")
 
 
 class ComputerControl:
@@ -589,6 +602,45 @@ class ComputerControl:
                                 else "Unmuted." if change.get("mute") is False
                                 else f"Volume {reply['level']} percent." if "level" in reply else reply["message"])
         return reply
+
+    def power(self, action: str, confirmed: bool = False, talking: bool = False) -> Dict:
+        """
+        Does one of the power words of the Mac the user is talking to, which the Mac does itself
+        once the chime has played - as the PC's are pressed in Home Assistant (see pc.py). Shutting
+        down and restarting need no approval (0037), but in a conversation they ask first, as the
+        PC's do, since a remark not meant for Nova could otherwise shut it down.
+
+        Args:
+            action: "on" or one of protocol.POWER_KINDS.
+            confirmed: Whether the user has already said yes to shutting down or restarting.
+            talking: Whether a conversation is on at the Mac.
+
+        Returns:
+            {"success", "message"}, with "chime" and "after_said" - which has the Mac do it and
+            gives {"success", "message"}, its own error if it refused - for one to do; or the
+            question, with "ask_first", the Action a yes runs; or why not.
+        """
+        target = self.satellite
+        if action not in ("on", *MAC_PRESSED):
+            return {"success": False, "message": "I didn't catch what to do with the Mac."}
+        if self.brain.rooms.machine(target) != "mac":
+            return {"success": False, "message": ONLY_AT_THE_MAC}
+        session = self.brain.session_for(target)
+        if session is None:
+            return {"success": False, "message": self.brain.not_connected(target)}
+        spoken = self.brain.spoken_name(target)
+        if action == "on":
+            return {"success": True, "message": f"{_capital(spoken)}'s already on."}
+        if talking and not confirmed and action in MAC_ASKED:
+            # Imported here, as actions imports this module.
+            from voice_assistant.actions import Action
+            return {"success": True, "message": MAC_ASKED[action].format(spoken),
+                    "ask_first": Action("mac_power", {"action": action, "confirmed": True})}
+        said = MAC_PRESSED[action].format(spoken)
+        computer = session.satellite
+        logger.info(f"The {target} satellite's power word {action}, once the chime has played")
+        return {"success": True, "message": said, "chime": True,
+                "after_said": lambda: self._ask(target, computer, said, "power", kind=action)}
 
     def has_microphone(self) -> bool:
         """

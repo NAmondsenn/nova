@@ -3122,6 +3122,21 @@ class ActionExecutor:
             return {"success": False, "message": "I didn't catch what to do with your PC."}
         return self.pc.act(action, name or None, defer=self.at_pc())
 
+    # The Mac's power, done by the Mac itself - see computers.py and mac_power.py. Only ever run by the local
+    # rules, said at the Mac, and the yes to its question: Claude, which isn't offered it, can't shut the Mac down.
+    @tool(
+        "Put the Mac the user is talking at to sleep, lock it, turn its screen off, shut it down or restart it.",
+        needs="computer",
+        required=["action"],
+        for_model=False,
+        action={"type": "string", "enum": ["on", "off", "restart", "sleep", "screen_off", "lock"]},
+        confirmed={"type": "boolean", "description": "Whether the user has said yes to shutting down or restarting."},
+    )
+    def mac_power(self, action: Optional[str] = None, confirmed: bool = False):
+        # As pc_power: in a conversation here a remark not meant for Nova could shut it down, so that asks first.
+        talking = self.conversation is not None and self.conversation.on_at(self.satellite)
+        return self.computer.power(action or "", confirmed=confirmed is True, talking=talking)
+
     # Journeys - see journeys.py
 
     @tool(

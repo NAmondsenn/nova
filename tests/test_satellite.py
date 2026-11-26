@@ -12,6 +12,7 @@ import logging
 import os
 import queue
 import socket
+import subprocess
 import threading
 import time
 import types
@@ -5489,6 +5490,54 @@ def test_close_this_without_accessibility_says_so(brain, make, mac):
     mac.windows.allowed = False
     assert ask_computer(brain, "computer-1", action="close_front")["error"] == satellite.NEEDS_ACCESS
     assert satellite.NEEDS_ACCESS == "Nova needs Accessibility, in System Settings, to close a window."
+
+
+def test_power_at_a_mac_answers_then_acts(brain, make, mac, monkeypatch, caplog):
+    acted, sent = [], []
+
+    def act(kind):
+        # What the satellite had sent by then: the chime has to be able to play before a shut down.
+        acted.append((kind, list(sent)))
+        if kind == "off":
+            raise subprocess.CalledProcessError(1, ["osascript"], output="private")
+
+    monkeypatch.setattr(satellite.mac_power, "act", act)
+    made = pressable(brain, make)
+    send = made.link.send
+
+    def sending(kind, *payload, **fields):
+        if kind == "computer_done":
+            sent.append(fields["id"])
+        return send(kind, *payload, **fields)
+
+    made.link.send = sending
+    assert ask_computer(brain, "computer-1", action="power", kind="sleep") == {
+        "type": "computer_done", "id": "computer-1", "said": "Done."}
+    assert wait_for(lambda: acted)
+    assert acted == [("sleep", ["computer-1"])]
+    # A failure once it has answered is logged by its type alone.
+    with caplog.at_level(logging.WARNING):
+        assert ask_computer(brain, "computer-2", action="power", kind="off")["said"] == "Done."
+        assert wait_for(lambda: len(acted) == 2)
+        assert wait_for(lambda: "CalledProcessError" in caplog.text)
+    assert "private" not in caplog.text
+    # A kind which isn't one is refused, and nothing is done.
+    for id, kind in (("computer-3", "on"), ("computer-4", None), ("computer-5", "status")):
+        assert ask_computer(brain, id, action="power", kind=kind)["error"] == satellite.CANT_DO
+    time.sleep(0.2)
+    assert len(acted) == 2
+
+
+def test_power_off_a_mac_cant_be_done(brain, make, pc, monkeypatch):
+    # Not on a Mac - on Windows, whose power is HASS.Agent's, or the Pi - nothing is done.
+    acted = []
+    monkeypatch.setattr(satellite.mac_power, "act", acted.append)
+    pressable(brain, make)
+    assert ask_computer(brain, "computer-1", action="power", kind="off")["error"] == satellite.CANT_DO
+    monkeypatch.setattr(satellite, "_on_windows", lambda: False)
+    assert ask_computer(brain, "computer-2", action="power", kind="lock")["error"] == satellite.CANT_DO
+    time.sleep(0.2)
+    assert acted == []
 
 
 def test_the_mac_tray_has_its_icons_and_start_at_login(brain, make, mac):
