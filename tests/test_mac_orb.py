@@ -6,8 +6,10 @@ as the BGRA bytes orb_drawing made, and a frame the main thread doesn't take in 
 up on rather than waited for. None of it needs a Mac: AppKit's side is a fake here.
 """
 
+import sys
 import threading
 import time
+import types
 
 import numpy as np
 import pytest
@@ -95,3 +97,88 @@ def test_a_frame_the_main_thread_doesnt_take_raises_timeout(off_main, monkeypatc
         window.put(frame, 0, 0)
     assert time.monotonic() - started < 1.5
     assert mac_orb.PUT_WAIT == 1.0
+
+
+def test_a_frame_which_isnt_square_is_refused(off_main):
+    appkit = FakeAppKit()
+    window = OrbWindow(appkit=appkit)
+    with pytest.raises(ValueError):
+        window.put(np.zeros((4, 6, 4), dtype=np.uint8), 0, 0)
+    assert appkit.log == ["make"]
+
+
+def test_destroy_waits_no_longer_than_a_frame(off_main, monkeypatch):
+    window = OrbWindow(appkit=FakeAppKit())
+    monkeypatch.setattr(mac_main, "_post", lambda work: None)
+    monkeypatch.setattr(mac_orb, "PUT_WAIT", 0.2)
+
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        window.destroy()
+    assert time.monotonic() - started < 1
+
+
+class _Noted:
+    """A stand-in for an AppKit or Quartz object: notes every call made of it in a shared journal."""
+
+    def __init__(self, name, journal):
+        self._name, self._journal = name, journal
+
+    def __getattr__(self, method):
+        def call(*args):
+            self._journal.append((self._name, method))
+        return call
+
+
+@pytest.fixture
+def appkit_modules(monkeypatch):
+    """Fake AppKit, Quartz and Foundation modules for _AppKitOrb, and the journal of what was asked of them."""
+    journal = []
+    view = _Noted("view", journal)
+    view.contentView = None
+    layer = _Noted("layer", journal)
+
+    class NSWindow(_Noted):
+        @classmethod
+        def alloc(cls):
+            return cls("window", journal)
+
+        def initWithContentRect_styleMask_backing_defer_(self, *args):
+            return self
+
+        def contentView(self):
+            return view
+
+    appkit = types.SimpleNamespace(
+        NSWindow=NSWindow, NSWindowStyleMaskBorderless=0, NSBackingStoreBuffered=2,
+        NSColor=types.SimpleNamespace(clearColor=lambda: "clear"))
+    quartz = types.SimpleNamespace(
+        CALayer=types.SimpleNamespace(layer=lambda: layer),
+        CGColorSpaceCreateWithName=lambda name: "srgb", kCGColorSpaceSRGB="sRGB",
+        CGDataProviderCreateWithCFData=lambda data: "provider",
+        CGImageCreate=lambda *args: "image", kCGRenderingIntentDefault=0,
+        CATransaction=_Noted("transaction", journal))
+    foundation = types.SimpleNamespace(NSData=types.SimpleNamespace(dataWithBytes_length_=lambda data, size: data))
+    monkeypatch.setitem(sys.modules, "AppKit", appkit)
+    monkeypatch.setitem(sys.modules, "Quartz", quartz)
+    monkeypatch.setitem(sys.modules, "Foundation", foundation)
+    monkeypatch.setattr(mac_orb, "_window_cls", None)
+    return journal
+
+
+def test_the_view_hosts_a_layer_of_the_orbs_own(appkit_modules):
+    orb = mac_orb._AppKitOrb()
+    orb.make()
+    # Layer-hosting: the layer is given to the view before the view is told to want one,
+    # so AppKit leaves its contents to the orb.
+    assert appkit_modules.index(("view", "setLayer_")) < appkit_modules.index(("view", "setWantsLayer_"))
+    assert orb._layer is not None and orb._layer._name == "layer"
+
+
+def test_a_frame_moves_the_window_before_its_contents_change(appkit_modules):
+    orb = mac_orb._AppKitOrb()
+    orb.make()
+    appkit_modules.clear()
+    orb.put(b"\0" * 16, 2, 2, BITMAP_INFO, (0.0, 0.0, 1.0, 1.0))
+    assert appkit_modules.index(("window", "setFrame_display_")) < appkit_modules.index(("layer", "setContents_"))
+    assert appkit_modules[-1] == ("window", "orderFrontRegardless")

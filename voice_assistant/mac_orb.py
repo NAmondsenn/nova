@@ -130,17 +130,20 @@ class OrbWindow:
             y: Where its top edge goes.
 
         Raises:
+            ValueError: The frame isn't square, as window_rect takes one side.
             TimeoutError: The main thread didn't take it within PUT_WAIT.
         """
         pixels = np.ascontiguousarray(frame, dtype=np.uint8)
         height, width = pixels.shape[0], pixels.shape[1]
-        if pixels.shape != (height, width, 4):
-            raise ValueError(f"a frame should be (height, width, 4), not {frame.shape}")
+        if pixels.shape != (width, width, 4):
+            raise ValueError(f"a frame should be square, (side, side, 4), not {frame.shape}")
         data = pixels.tobytes()
 
         def work():
-            # The screen is looked at with the frame, in one trip to the main thread, so a
-            # frame is never placed by a screen which has since changed.
+            # The screen is looked at afresh for every frame, in the same trip to the main
+            # thread, so the orb follows a screen which changes (a display plugged in, the
+            # resolution changed) by the next frame. NSScreen.screens is cheap enough to ask
+            # thirty times a second.
             screen, _, scale = self._appkit.screen()
             rect = window_rect(screen[1] + screen[3], scale, x, y, width)
             self._appkit.put(data, width, height, BITMAP_INFO, rect)
@@ -155,8 +158,14 @@ class OrbWindow:
         """Nothing: AppKit's loop on the main thread hands the window its events."""
 
     def destroy(self) -> None:
-        """Closes the window."""
-        mac_main.on_main(self._appkit.close)
+        """
+        Closes the window, waiting at most PUT_WAIT, so the satellite's Quit isn't held by a
+        busy main thread.
+
+        Raises:
+            TimeoutError: The main thread didn't take it within PUT_WAIT.
+        """
+        mac_main.on_main(self._appkit.close, wait=PUT_WAIT)
 
 
 _window_cls = None
@@ -187,8 +196,8 @@ def _window_class():
 class _AppKitOrb:
     """
     The window itself, through AppKit and Quartz: borderless, see-through and shadowless,
-    above everything and click-through. Each frame becomes a CGImage set as its content
-    view's layer's contents. Only ever called on the main thread, by OrbWindow through
+    above everything and click-through. Each frame becomes a CGImage set as the contents of
+    a layer of the orb's own, which the content view hosts. Only ever called on the main thread, by OrbWindow through
     mac_main.on_main.
     """
 
@@ -215,9 +224,13 @@ class _AppKitOrb:
         # Left up when another app is in front or Nova's own app is hidden.
         window.setHidesOnDeactivate_(False)
         window.setCanHide_(False)
+        # Layer-hosting: the view is given a layer of the orb's own before it's told to want
+        # one, so AppKit never draws into it and its contents are only ever the orb's frames.
+        layer = Quartz.CALayer.layer()
         view = window.contentView()
+        view.setLayer_(layer)
         view.setWantsLayer_(True)
-        self._layer = view.layer()
+        self._layer = layer
         self._space = Quartz.CGColorSpaceCreateWithName(Quartz.kCGColorSpaceSRGB)
         self._window = window
 
@@ -256,6 +269,9 @@ class _AppKitOrb:
                                      False, Quartz.kCGRenderingIntentDefault)
         if image is None:
             raise OSError("Quartz couldn't make an image of the orb's frame")
+        # Moved first, so a frame of a new size is never drawn stretched to the old one.
+        x, y, w, h = rect
+        self._window.setFrame_display_(((x, y), (w, h)), True)
         # Without animation, or Core Animation would fade between frames on its own.
         Quartz.CATransaction.begin()
         Quartz.CATransaction.setDisableActions_(True)
@@ -263,8 +279,6 @@ class _AppKitOrb:
             self._layer.setContents_(image)
         finally:
             Quartz.CATransaction.commit()
-        x, y, w, h = rect
-        self._window.setFrame_display_(((x, y), (w, h)), True)
         if not self._shown:
             # Shown only once its frame is in, so it never flashes what it last showed, and
             # put back in front each time: orderFrontRegardless shows it without making
