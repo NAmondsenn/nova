@@ -63,3 +63,10 @@ def test_the_icon_and_hover():
     assert (icon(muted), hover(muted)) == ("muted", "Nova: microphone muted")
     for state in (ready._replace(connected=False), muted._replace(connected=False)):
         assert (icon(state), hover(state)) == ("offline", "Nova: not connected")
+
+
+def test_the_mac_menu_says_start_at_login():
+    mac = items(ready._replace(mac=True))
+    assert any(item.id == "at_logon" and item.label == "Start at login" for item in mac)
+    plain = items(ready)
+    assert any(item.id == "at_logon" and item.label == "Start with Windows" for item in plain)

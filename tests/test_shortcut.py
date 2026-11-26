@@ -93,3 +93,8 @@ def test_shown():
     assert shown(read("shift+f5")) == "Shift+F5"
     assert shown(read("ctrl+shift+space")) == "Ctrl+Shift+Space"
     assert shown(read("win+space")) == "Win+Space"
+
+
+def test_cmd_and_command_are_the_mac_names_for_win():
+    assert read("cmd+alt+n") == read("command+alt+n") == Shortcut(("alt", "win"), "n")
+    assert written(read("cmd+f5")) == "win+f5"

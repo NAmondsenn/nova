@@ -39,6 +39,7 @@ import ctypes
 import ctypes.util
 import logging
 import os
+import sys
 import threading
 from collections import deque
 from typing import Optional, Tuple
@@ -91,6 +92,7 @@ CLOCK_JUMP_SECONDS = 0.05
 
 # What the PC's install calls the library it ships, in the lib folder of the data folder.
 WINDOWS_LIBRARIES = ("speexdsp.dll", "libspeexdsp-1.dll")
+MAC_LIBRARY = "libspeexdsp.1.dylib"
 
 # From speexdsp's speex_echo.h and speex_preprocess.h.
 SPEEX_ECHO_SET_SAMPLING_RATE = 24
@@ -106,11 +108,15 @@ def _on_windows() -> bool:
 def library_path() -> Optional[str]:
     """
     Where speexdsp is: on Windows, the one the install shipped, since the system has
-    none to find; elsewhere, wherever the system keeps it.
+    none to find; on a Mac, the one the install put in the data folder, else wherever
+    the system keeps it; elsewhere, wherever the system keeps it.
 
     Returns:
         The path, or None if it isn't there.
     """
+    if sys.platform == "darwin":
+        path = os.path.join(paths.DATA_DIR, "lib", MAC_LIBRARY)
+        return path if os.path.isfile(path) else ctypes.util.find_library("speexdsp")
     if not _on_windows():
         return ctypes.util.find_library("speexdsp")
     for name in WINDOWS_LIBRARIES:

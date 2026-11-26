@@ -379,3 +379,14 @@ def test_the_whole_canceller_finds_the_gap_and_cancels(monkeypatch):
     before = np.sqrt(np.mean(heard[last].astype(np.float64) ** 2))
     after = np.sqrt(np.mean(out[-len(heard[last]):].astype(np.float64) ** 2))
     assert canceller.delay is not None and 20 * np.log10(before / after) > 15
+
+
+def test_the_mac_finds_speexdsp_in_its_data_folder(monkeypatch, tmp_path):
+    monkeypatch.setattr(echo_module.sys, "platform", "darwin")
+    monkeypatch.setattr(echo_module.os, "name", "posix")
+    monkeypatch.setattr(echo_module.paths, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(echo_module.ctypes.util, "find_library", lambda name: "/system/libspeexdsp.dylib")
+    assert library_path() == "/system/libspeexdsp.dylib"
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / echo_module.MAC_LIBRARY).write_bytes(b"")
+    assert library_path() == str(tmp_path / "lib" / "libspeexdsp.1.dylib")

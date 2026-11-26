@@ -15,11 +15,13 @@ DEFAULT = "ctrl+alt+n"
 # The modifiers, in the order a shortcut is always written and shown.
 MODIFIERS = ("ctrl", "alt", "shift", "win")
 
-# Other names people type for a modifier, so "option+n" on a Mac's keyboard still reads.
+# Other names people type for a modifier, so "option+n" or "cmd+n" on a Mac's keyboard still reads (Command is "win", as the key in that place).
 _MODIFIER_NAMES = {
     "control": "ctrl",
     "windows": "win",
     "option": "alt",
+    "cmd": "win",
+    "command": "win",
 }
 
 # The keys a shortcut can have: letters, digits, F1 to F24 and the space bar.
