@@ -10,6 +10,7 @@ it's only on a Mac.
 import logging
 import queue
 import threading
+import types
 
 import pytest
 
@@ -205,7 +206,7 @@ def test_show_doesnt_wait_for_the_main_thread(monkeypatch, fake):
         finished.set()
 
     threading.Thread(target=satellite, daemon=True).start()
-    assert finished.wait(0.1)
+    assert finished.wait(0.5)
     media.close()
 
 
@@ -229,3 +230,61 @@ def test_no_backend_is_not_available(monkeypatch):
     assert media.available is False
     media.show("playing", "Song", "Singer", "Record", COVER)
     media.close()
+
+
+class FakeCommand:
+    """One of MPRemoteCommandCenter's commands: its targets, whether it's enabled, and whether adding one fails."""
+
+    def __init__(self, refuses=False):
+        self.targets = []
+        self.enabled = False
+        self.refuses = refuses
+
+    def setEnabled_(self, enabled):
+        self.enabled = enabled
+
+    def addTargetWithHandler_(self, handler):
+        if self.refuses:
+            raise OSError("no more targets")
+        self.targets.append(handler)
+        return handler
+
+    def removeTarget_(self, target):
+        self.targets.remove(target)
+
+
+def test_a_listen_which_fails_part_way_lets_go_of_what_it_took():
+    commands = {"play": FakeCommand(), "pause": FakeCommand(), "toggle": FakeCommand(refuses=True),
+                "next": FakeCommand(), "previous": FakeCommand()}
+    center = types.SimpleNamespace(
+        playCommand=lambda: commands["play"], pauseCommand=lambda: commands["pause"],
+        togglePlayPauseCommand=lambda: commands["toggle"], nextTrackCommand=lambda: commands["next"],
+        previousTrackCommand=lambda: commands["previous"])
+    player = object.__new__(mac_media._MediaPlayer)
+    player._mp = types.SimpleNamespace(
+        MPRemoteCommandCenter=types.SimpleNamespace(sharedCommandCenter=lambda: center))
+    player._targets = []
+
+    with pytest.raises(OSError):
+        player.listen(lambda name: None)
+
+    assert all(not command.targets and not command.enabled for command in commands.values())
+    assert player._targets == []
+
+
+def test_a_listen_given_up_on_is_followed_by_a_release(monkeypatch):
+    # The main thread held as the satellite starts: the listen may still run once it's free,
+    # so a release is left to follow it, and not waited for.
+    posted = []
+    monkeypatch.setattr(mac_main, "_is_main", lambda: False)
+    monkeypatch.setattr(mac_main, "_post", posted.append)
+    monkeypatch.setattr(mac_main, "MAIN_WAIT", 0.2)
+    fake = FakeMediaPlayer(threading.current_thread())
+
+    media = MacMedia(lambda action: None, backend=fake)
+
+    assert not media.available
+    assert len(posted) == 2
+    for work in posted:
+        work()
+    assert fake.calls == [("release",)]

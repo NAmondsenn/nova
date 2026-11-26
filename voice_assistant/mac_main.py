@@ -100,6 +100,17 @@ def on_main(work: Callable[[], T], wait: Optional[float] = MAIN_WAIT) -> T:
     return state["result"]
 
 
+def later(work: Callable[[], None], failed: str) -> None:
+    """
+    Has the main thread do work once it can, and returns at once, without waiting for it.
+
+    Args:
+        work: What to do.
+        failed: What's logged if work raises: an exception mustn't escape into AppKit.
+    """
+    _post(lambda: _call_safely(work, failed))
+
+
 class _AppKitLoop:
     """
     AppKit's loop on the main thread: an app with no Dock icon and no menu bar of its own (the

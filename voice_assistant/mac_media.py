@@ -127,15 +127,34 @@ class _MediaPlayer:
         Args:
             on_command: Called on the main thread with the command's name ("play", "pause",
                 "togglePlayPause", "nextTrack" or "previousTrack"), so it mustn't wait long.
+
+        Raises:
+            Exception: Whatever MediaPlayer raised, once the commands already taken are let
+                go again, so a listen which fails part-way leaves none taken.
         """
         center = self._mp.MPRemoteCommandCenter.sharedCommandCenter()
         commands = {"play": center.playCommand(), "pause": center.pauseCommand(),
                     TOGGLE: center.togglePlayPauseCommand(), "nextTrack": center.nextTrackCommand(),
                     "previousTrack": center.previousTrackCommand()}
-        for name, command in commands.items():
-            command.setEnabled_(True)
-            target = command.addTargetWithHandler_(self._handler(name, on_command))
-            self._targets.append((command, target))
+        added = []
+        try:
+            for name, command in commands.items():
+                command.setEnabled_(True)
+                added.append((command, command.addTargetWithHandler_(self._handler(name, on_command))))
+        except Exception:
+            for command, target in added:
+                try:
+                    command.removeTarget_(target)
+                except Exception:
+                    logger.debug("Couldn't let go of a media key after a failed listen", exc_info=True)
+            # Every one, as the one which failed may have been enabled already.
+            for command in commands.values():
+                try:
+                    command.setEnabled_(False)
+                except Exception:
+                    logger.debug("Couldn't disable a media key after a failed listen", exc_info=True)
+            raise
+        self._targets.extend(added)
 
     @staticmethod
     def _handler(name: str, on_command: Callable[[str], None]):
@@ -201,9 +220,14 @@ class MacMedia:
         if self._backend is None:
             return
         try:
-            mac_main.on_main(lambda: self._backend.listen(self._command))
+            mac_main.on_main(lambda: self._backend.listen(self._command), wait=mac_main.MAIN_WAIT)
         except Exception as e:
             logger.warning(f"The Mac's media keys couldn't be taken, so Nova's music isn't shown in Now Playing: {e}")
+            if isinstance(e, TimeoutError):
+                # The listen may be under way still, and finish once the main thread is free:
+                # a release is left to follow it there, not waited for, so the media keys
+                # aren't left taken by a MacMedia which has given up.
+                mac_main.later(self._backend.release, "Couldn't let go of the Mac's media keys")
             return
         self._ready = True
         self._worker = threading.Thread(target=self._serve, daemon=True, name="mac-media")
@@ -300,6 +324,7 @@ class MacMedia:
     def _command(self, name: str):
         """A media key or Now Playing button, on the main thread: the ones Nova acts on are passed on."""
         try:
+            # The toggle follows the brain's state as last shown, not what macOS thinks is playing.
             action = ("pause" if self._playing else "play") if name == TOGGLE else ACTIONS.get(name)
             if action is not None:
                 self._on_button(action)
