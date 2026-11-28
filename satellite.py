@@ -764,9 +764,12 @@ class Satellite:
 
         Args:
             code: What the program exits with. 1 has systemd start it again - see
-                voice-assistant.service.
+                voice-assistant.service. Only the first stop's code counts, so a SIGTERM
+                after a Quit (mac_main.run stops with 0) leaves the Quit's code, which has
+                the launcher end, rather than one which has it start the satellite again.
         """
-        self._exit_code = code
+        if self._exit_code is None:
+            self._exit_code = code
         self._nudged.set()
 
     def shutdown(self, *args):

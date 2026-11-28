@@ -4711,6 +4711,16 @@ def test_restart_and_quit_stop_with_their_codes(brain, make, choice, code):
     assert tray.closes == 2 and made.speaker.closed
 
 
+def test_a_stop_after_quit_keeps_the_quit_code(brain, make):
+    # On a Mac a SIGTERM stops the satellite with 0 (mac_main.run): arriving after a Quit, it
+    # mustn't turn the Quit into a plain exit, which the launcher starts again.
+    made = tray_pressable(brain, make)
+    made.tray.on_choice("quit")
+    made.stop(0)
+    assert wait_for(lambda: made.exited)
+    assert made.exited == [satellite.QUIT_CODE]
+
+
 def test_quit_while_recording_cleans_up_and_exits_with_quit_code(brain, make, pc, tmp_path):
     made = tray_pressable(brain, make)
     made.system_volume.mic_muted = True
