@@ -16,7 +16,7 @@ from voice_assistant.actions import Action, ActionExecutor, ActionResult
 from voice_assistant.approvals import pending_said
 from voice_assistant.choices import ChoiceStore
 from voice_assistant.clock import Clock
-from voice_assistant.conversation import LIGHTS_TIMEOUT, TALKED_OVER_NOTE, Conversation, Reply
+from voice_assistant.conversation import CONVERSATION_TOOLS, LIGHTS_TIMEOUT, TALKED_OVER_NOTE, Conversation, Reply
 from voice_assistant.downloads import NOT_SET_UP, ON_ITS_WAY, Downloads
 from voice_assistant.google_calendar import Removal
 from voice_assistant.ha_registry import Entry, Snapshot
@@ -1800,3 +1800,21 @@ def test_think_harder_alone_after_an_answer_which_only_read_something_asks_it_ag
     assert llm.history[-1]["plain"] is True
     reply = conversation.handle("think harder")
     assert reply.say == "Sunset's at 5:52 PM, so leave by five." and llm.asked == ["when's sunset?"] * 2
+
+
+# Asking for a plan to be written up
+
+def test_write_up_plan_is_taken_locally_in_a_conversation_even_as_an_answer():
+    # In an open conversation it's one of the tools matched whatever Nova has just asked.
+    talk = OpenConversation(lambda: {"enabled": True})
+    talk.start("pc")
+    llm = FakeLLM()
+    actions = FakeActions()
+    conversation = _conversation(intents=LocalIntents(conversation=talk, satellite="pc"), llm=llm, actions=actions,
+                                 conversing=lambda: True)
+    conversation.handle("Write that up.", follow_up=True)
+    assert actions.run == ["write_up_plan"] and llm.asked == []
+
+
+def test_write_up_plan_is_one_of_the_conversation_tools():
+    assert "write_up_plan" in CONVERSATION_TOOLS

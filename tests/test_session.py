@@ -289,7 +289,7 @@ def brain(tmp_path, monkeypatch, make_config):
                            downloads=None, football=None, listening=None, wrapped_store=None, usage=None, new_music_playlist=None,
                            approvals=None,
                            playlist_changes=None, journeys=None, last_change=LastChange(), find_my_rang=RangLately(),
-                           open_conversation=None,
+                           open_conversation=None, plans=None,
                            tts=FakePiper(), stt=FakeSpeechToText(), sounds_folder=Path(paths.SOUNDS_DIR))
 
 

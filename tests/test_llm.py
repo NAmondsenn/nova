@@ -1897,3 +1897,9 @@ def test_an_exchange_says_whether_claude_answered_it_without_running_anything(ma
     handler.client = FakeClient(_reply("Okay."))
     handler.process_query("and then?")
     assert "plain" not in json.dumps(handler.client.requests[0]["messages"])
+
+
+def test_the_prompt_offers_to_write_up_a_plan_once():
+    prompt = llm_module.CONVERSATION_PROMPT
+    assert prompt.endswith("If the write_up_plan tool is offered and a plan has taken shape in the talk, offer "
+                           "once to write it up; if they say no, don't offer again.")

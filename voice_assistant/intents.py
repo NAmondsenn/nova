@@ -109,6 +109,10 @@ END_CONVERSATION = (r"end conversation|end the conversation|end conversation mod
 # one, "pause" does. Not "stop listening", which is the microphone's, as outside one.
 _STOP = r"(?:stop(?: it| talking| speaking)?|be quiet|shut up)"
 STOP_CONVERSATION = rf"(?:(?:okay|ok|alright|no|just|nova) )*{_STOP}(?: (?:{_STOP}|now|man|mate|nova))*"
+# Asking for the plan being talked through to be written up, only in a conversation, and for the latest plans
+# to be read out.
+WRITE_UP_PLAN = r"(?:write (?:that|it|this) up|save (?:this|that|it) as a plan|make a note of this plan)"
+LIST_PLANS = r"(?:what plans (?:do i have|have i got)|what are my plans|list my plans|read me my plans)"
 # What moves an open conversation up to the bigger model, which may have more said after it - "think
 # harder about the route to Leeds" - and what takes it back to the usual one, which is the whole of it.
 BIGGER_MODEL = r"think harder|use the bigger model|use the big model"
@@ -456,6 +460,8 @@ class LocalIntents:
             (START_CONVERSATION, self._conversation_started),
             (END_CONVERSATION, self._conversation_ended),
             (STOP_CONVERSATION, self._conversation_ended),
+            (WRITE_UP_PLAN, self._write_up_plan),
+            (LIST_PLANS, self._list_plans),
             # Which model answers, said only in one. The bigger one may have more said after it, which
             # is then what's asked of it.
             (rf"(?:{BIGGER_MODEL})(?P<rest> .+)?", self._use_bigger_model),
@@ -720,6 +726,15 @@ class LocalIntents:
         if self.conversation is None or not self.conversation.on_at(self.satellite):
             return None
         return self._result("Okay.", [Action("end_conversation")])
+
+    def _write_up_plan(self, found) -> Optional[Dict]:
+        # Only in one, here: said otherwise it's just words, which are Claude's.
+        if self.conversation is None or not self.conversation.on_at(self.satellite):
+            return None
+        return self._result("Okay.", [Action("write_up_plan")])
+
+    def _list_plans(self, found) -> Optional[Dict]:
+        return self._result("Okay.", [Action("list_plans")])
 
     def _use_bigger_model(self, found) -> Optional[Dict]:
         # Only in one, here: said otherwise it's just words, which are Claude's.

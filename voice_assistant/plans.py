@@ -126,6 +126,11 @@ class Plans:
         """Whether plans are turned on and the vault is set up."""
         return bool(self._settings().get("enabled")) and self._vault.set_up
 
+    @property
+    def read_out(self) -> int:
+        """How many of the latest plans are read out when he asks what plans he has."""
+        return int(self._settings().get("read_out", 3))
+
     def mark(self, satellite: str) -> str:
         """
         Marks the conversation now on as one to write up; the write follows its next turn.

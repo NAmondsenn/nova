@@ -641,3 +641,9 @@ def test_start_after_a_slow_stop_keeps_one_writer(rig, monkeypatch):
     plans.answered(turns(2))
     assert plans.wait_idle(WAIT)
     assert len(rig.write_up.calls) == 2
+
+
+def test_read_out_is_three_unless_set(rig):
+    assert rig.plans.read_out == 3
+    rig.config["read_out"] = 5
+    assert rig.plans.read_out == 5

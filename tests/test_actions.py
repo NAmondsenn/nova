@@ -4292,3 +4292,128 @@ def test_without_an_updater_the_tool_isnt_offered():
     assert "update_nova" in offered(ActionExecutor(updater=_updater([]), approvals=FakeApprovals()))
     result = ActionExecutor(approvals=FakeApprovals()).execute(Action("update_nova"))
     assert (result.ok, result.say) == (False, "Updating isn't available right now.")
+
+
+# Plans
+
+class FakePlans:
+    """The members of Plans that the tools use."""
+
+    def __init__(self, ready=True, marks="started", entries=(), read_out=3):
+        self.ready = ready
+        self.marks = marks
+        self.entries = list(entries)
+        self.read_out = read_out
+        self.marked = []
+
+    def mark(self, satellite):
+        self.marked.append(satellite)
+        return self.marks
+
+    def latest(self, count):
+        return self.entries[:count]
+
+
+def _planning(on_at="pc", **plans):
+    conversation = OpenConversation(lambda: {"enabled": True})
+    if on_at:
+        conversation.start(on_at)
+    fake = FakePlans(**plans)
+    return ActionExecutor(satellite="pc", conversation=conversation, plans=fake), fake
+
+
+def _offered_plans(executor):
+    return {tool["name"] for tool in executor.tool_schemas()} & {"write_up_plan", "list_plans"}
+
+
+def test_write_up_plan_is_offered_only_in_a_conversation_here_with_plans_ready():
+    assert _offered_plans(_planning()[0]) == {"write_up_plan"}
+    assert _offered_plans(_planning(on_at=None)[0]) == set()
+    assert _offered_plans(_planning(on_at="bedroom")[0]) == set()
+    assert _offered_plans(_planning(ready=False)[0]) == set()
+    assert _offered_plans(ActionExecutor(satellite="pc")) == set()
+
+
+@pytest.mark.parametrize("marked, ok, say", [
+    ("started", True, "I'll write it up as we go."),
+    ("already", True, "I'm already writing it up."),
+    ("off", False, "Plans aren't set up yet."),
+])
+def test_write_up_plan_says_what_mark_answered(marked, ok, say):
+    executor, plans = _planning(marks=marked)
+    result = executor.execute(Action("write_up_plan"))
+    assert (result.ok, result.say) == (ok, say)
+    assert plans.marked == ["pc"]
+
+
+def test_write_up_plan_without_plans_says_they_arent_set_up():
+    result = ActionExecutor(satellite="pc").execute(Action("write_up_plan"))
+    assert (result.ok, result.say) == (False, "Plans aren't set up yet.")
+
+
+def test_list_plans_is_never_offered_to_the_model():
+    executor, _ = _planning()
+    assert "list_plans" not in _offered_plans(executor)
+    assert executor.execute(Action("list_plans", from_model=True)).ok is False
+
+
+def _entry(day, title):
+    from voice_assistant.plan_notes import PlanEntry
+    return PlanEntry(f"{day.isoformat()}-x.md", title, day)
+
+
+@pytest.fixture(params=["Europe/London", "UTC"])
+def today_is_28_november(request, monkeypatch):
+    # Dates are local dates: the same words in either zone.
+    from voice_assistant import actions as actions_module
+    monkeypatch.setenv("TZ", request.param)
+    time.tzset()
+    monkeypatch.setattr(actions_module, "_today", lambda: date(2026, 11, 28))
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def test_list_plans_reads_out_three_with_their_days(today_is_28_november):
+    executor, _ = _planning(on_at=None, entries=[
+        _entry(date(2026, 11, 28), "Garage shelving"), _entry(date(2026, 11, 27), "Revision timetable"),
+        _entry(date(2026, 11, 24), "Trip to Leeds")])
+    result = executor.execute(Action("list_plans"))
+    assert (result.ok, result.say) == (
+        True, "Your latest plans are Garage shelving, from today, Revision timetable, from yesterday and "
+              "Trip to Leeds, from the 24th.")
+
+
+def test_list_plans_names_other_months_and_years(today_is_28_november):
+    executor, _ = _planning(on_at=None, entries=[
+        _entry(date(2026, 10, 24), "Garden"), _entry(date(2025, 12, 1), "Loft")])
+    assert executor.execute(Action("list_plans")).say == (
+        "Your latest plans are Garden, from 24th October and Loft, from 1st December 2025.")
+
+
+def test_list_plans_with_one_or_none(today_is_28_november):
+    executor, plans = _planning(on_at=None, entries=[_entry(date(2026, 11, 28), "Garage shelving")])
+    assert executor.execute(Action("list_plans")).say == "Your latest plan is Garage shelving, from today."
+    plans.entries = []
+    assert executor.execute(Action("list_plans")).say == "You haven't got any plans yet."
+
+
+def test_list_plans_reads_out_as_many_as_settings_say(today_is_28_november):
+    executor, _ = _planning(on_at=None, read_out=1, entries=[
+        _entry(date(2026, 11, 28), "One"), _entry(date(2026, 11, 27), "Two")])
+    assert executor.execute(Action("list_plans")).say == "Your latest plan is One, from today."
+
+
+def test_list_plans_when_plans_arent_ready(today_is_28_november):
+    executor, _ = _planning(on_at=None, ready=False)
+    result = executor.execute(Action("list_plans"))
+    assert (result.ok, result.say) == (False, "Plans aren't set up yet.")
+
+
+@pytest.mark.parametrize("day, said", [(1, "1st"), (2, "2nd"), (3, "3rd"), (4, "4th"), (11, "11th"),
+                                       (12, "12th"), (13, "13th"), (21, "21st"), (22, "22nd"),
+                                       (23, "23rd"), (31, "31st")])
+def test_plan_days_are_said_with_the_right_ordinal(day, said):
+    from voice_assistant.actions import _plan_day
+    assert _plan_day(date(2026, 8, day), date(2026, 8, 31)) == ("today" if day == 31 else f"the {said}")
+    assert _plan_day(date(2025, 8, day), date(2026, 8, 31)) == f"{said} August 2025"
