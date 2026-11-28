@@ -35,7 +35,8 @@ class OpenConversation:
 
     def __init__(self, settings: Callable[[], Dict], now: Callable[[], float] = time.monotonic,
                  ended: Optional[Callable[[List[Dict]], None]] = None,
-                 changed: Optional[Callable[[], None]] = None):
+                 changed: Optional[Callable[[], None]] = None,
+                 answered: Optional[Callable[[List[Dict]], None]] = None):
         """
         Args:
             settings: Returns the `conversation` section of the config as it is now. Read
@@ -46,11 +47,14 @@ class OpenConversation:
             changed: Called, with no arguments, just after a conversation starts or ends - the
                 hook which has the brain's quiet-others thread look again at once, not at its
                 next round. None means nothing is called.
+            answered: Called with a copy of the exchanges so far after each turn Nova
+                answers - the hook a plan is kept up to date from. None means nothing is called.
         """
         self._settings = settings
         self._now = now
         self._ended = ended
         self._changed = changed
+        self._answered = answered
         # When the last conversation at each satellite ended, by `now` - see ended_at.
         self._ended_at: Dict[str, float] = {}
         # Sessions, the brain's threads and Home Assistant's switch all come here.
@@ -230,6 +234,14 @@ class OpenConversation:
             del self._exchanges[:-cap]
             self._not_for_me = 0
             self._last_answered = self._now()
+            exchanges = list(self._exchanges)
+        # Outside the lock, as the step may take a while or come back here.
+        if self._answered is not None:
+            try:
+                self._answered(exchanges)
+            except Exception as e:
+                # A plan which couldn't be kept up to date must not stop the turn.
+                logger.error(f"The step for a conversation's turn failed: {type(e).__name__}")
 
     def not_for_nova(self, satellite: Optional[str] = None) -> bool:
         """

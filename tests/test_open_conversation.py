@@ -21,11 +21,11 @@ class Clock:
         return self.now
 
 
-def make(settings=None, ended=None):
+def make(settings=None, ended=None, answered=None):
     """Returns a conversation on a clock of its own, with the clock and the settings it reads."""
     clock = Clock()
     settings = dict(SETTINGS) if settings is None else settings
-    return OpenConversation(lambda: settings, now=clock, ended=ended), clock, settings
+    return OpenConversation(lambda: settings, now=clock, ended=ended, answered=answered), clock, settings
 
 
 def test_start_and_end():
@@ -276,3 +276,50 @@ def test_a_move_for_another_satellite_than_the_one_its_on_at_does_nothing():
     assert conversation.move_up("pc") and conversation.bigger
     assert not conversation.move_down("pi") and conversation.bigger
     assert conversation.move_down("pc") and not conversation.bigger
+
+
+def test_answered_hook_gets_exchanges_so_far():
+    given = []
+    conversation, _, _ = make(answered=given.append)
+    conversation.start("pc")
+    conversation.answered("one", "reply one", "claude-haiku-5-5")
+    conversation.answered("two", "reply two", "claude-sonnet-5-5")
+    assert [len(g) for g in given] == [1, 2]
+    assert [e["user"] for e in given[1]] == ["one", "two"]
+    assert set(given[1][1]) == {"user", "assistant", "at", "model"}
+    assert given[1][1]["model"] == "claude-sonnet-5-5"
+    # A copy: what the hook keeps isn't changed by the next turn.
+    assert len(given[0]) == 1
+
+
+def test_answered_hook_failure_does_not_stop_the_turn(caplog):
+    def fail(exchanges):
+        # Asking again from inside would wait for ever if the lock were still held.
+        assert conversation.idle_in() >= 0
+        raise RuntimeError("secret detail")
+
+    conversation, clock, _ = make(answered=fail)
+    conversation.start("pc")
+    before = conversation.idle_in()
+    clock.now += 100
+    assert conversation.idle_in() == before - 100
+    conversation.answered("one", "reply", "claude-haiku-5-5")
+    # Reset by the turn, though the hook failed.
+    assert conversation.idle_in() == before
+    given = []
+    conversation._ended = given.append
+    conversation.end("said")
+    assert [e["user"] for e in given[0]] == ["one"]
+    # Logged by its type, as what it says may be what was said.
+    assert "RuntimeError" in caplog.text
+    assert "secret detail" not in caplog.text
+
+
+def test_answered_hook_not_called_for_another_satellite():
+    given = []
+    conversation, _, _ = make(answered=given.append)
+    # None on.
+    conversation.answered("early", "reply", "claude-haiku-5-5")
+    conversation.start("pc")
+    conversation.answered("late", "reply", "claude-haiku-5-5", satellite="pi")
+    assert given == []
