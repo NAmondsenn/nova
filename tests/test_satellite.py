@@ -5665,8 +5665,8 @@ def test_not_here_says_computer():
 def test_on_a_mac_the_satellite_runs_beside_appkit(monkeypatch):
     calls = []
 
-    def run(make, on_reopen):
-        calls.append((make, on_reopen))
+    def run(make, on_reopen, terminate_code):
+        calls.append((make, on_reopen, terminate_code))
         return 10
 
     made = object()
@@ -5675,11 +5675,13 @@ def test_on_a_mac_the_satellite_runs_beside_appkit(monkeypatch):
     monkeypatch.setattr(satellite, "Satellite", lambda config: (made, config))
     assert satellite._run_on_mac() == 10
     assert calls[0][0]() == (made, "config")
+    # macOS ending the app is a Quit, so the launcher ends rather than starting it again.
+    assert calls[0][2] == satellite.QUIT_CODE
 
 
 def test_opening_the_app_again_opens_the_page_off_the_main_thread(monkeypatch):
     calls = []
-    monkeypatch.setattr(satellite.mac_main, "run", lambda make, on_reopen: calls.append(on_reopen) or 0)
+    monkeypatch.setattr(satellite.mac_main, "run", lambda make, on_reopen, **kwargs: calls.append(on_reopen) or 0)
     satellite._run_on_mac()
     let_go = threading.Event()
     opened = []

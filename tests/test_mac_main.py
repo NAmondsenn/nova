@@ -224,3 +224,26 @@ def test_a_request_to_terminate_is_answered_only_once():
     loop.stop()
     loop.stop()
     assert app.calls == [("reply", True)]
+
+
+def test_macos_ending_the_app_exits_with_the_terminate_code(monkeypatch):
+    # AppKit's own exit is 0, which the launcher takes for a satellite to start again: a log
+    # out or Activity Monitor's Quit would have Nova back two seconds later.
+    exits = []
+    monkeypatch.setattr(mac_main, "_exit", exits.append)
+    mac_main._AppKitLoop(terminate_code=10)._will_terminate()
+    assert exits == [10]
+
+
+def test_run_gives_appkits_loop_the_terminate_code(monkeypatch):
+    made = []
+
+    class Loop(FakeLoop):
+        def __init__(self, terminate_code=0):
+            super().__init__()
+            made.append(terminate_code)
+            self.stop()
+
+    monkeypatch.setattr(mac_main, "_AppKitLoop", Loop)
+    assert mac_main.run(lambda: FakeSatellite(code=0), terminate_code=10) == 0
+    assert made == [10]

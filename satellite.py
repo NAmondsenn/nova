@@ -3063,7 +3063,9 @@ def _run_on_mac() -> int:
     def reopen(made: "Satellite"):
         threading.Thread(target=made._open_page, daemon=True, name="reopen").start()
 
-    return mac_main.run(lambda: Satellite(Config()), on_reopen=reopen)
+    # macOS ending the app (a log out, a restart, a Quit from Activity Monitor) is a Quit, so
+    # the launcher ends rather than starting the satellite again.
+    return mac_main.run(lambda: Satellite(Config()), on_reopen=reopen, terminate_code=QUIT_CODE)
 
 
 if __name__ == "__main__":

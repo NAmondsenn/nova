@@ -117,8 +117,14 @@ class _AppKitLoop:
     accessory policy), a timer calling tick, and a delegate passing on a reopen.
     """
 
-    def __init__(self):
+    def __init__(self, terminate_code: int = 0):
+        """
+        Args:
+            terminate_code: What the process exits with once macOS has ended the app - see
+                _will_terminate.
+        """
         self._app = None
+        self._terminate_code = terminate_code
         # Set once macOS has asked the app to end (logging out, a Quit from the system), and
         # is waiting to be told it may; and whether it has been told, which is only ever done
         # once, though tick goes on calling stop until AppKit ends the process.
@@ -140,7 +146,7 @@ class _AppKitLoop:
         app = AppKit.NSApplication.sharedApplication()
         app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory)
         delegate = _delegate_class().alloc().init()
-        delegate.calls = (tick, reopen, self._should_terminate)
+        delegate.calls = (tick, reopen, self._should_terminate, self._will_terminate)
         # The app holds its delegate weakly, so this keeps it.
         self._delegate = delegate
         app.setDelegate_(delegate)
@@ -163,13 +169,25 @@ class _AppKitLoop:
         self._terminating = True
         os.kill(os.getpid(), signal.SIGTERM)
 
+    def _will_terminate(self) -> None:
+        """
+        macOS is ending the app, the satellite having stopped and cleaned up. AppKit would
+        exit 0 itself, which the launcher takes for a satellite to start again, so a log out,
+        a restart or a Quit from Activity Monitor would start Nova again two seconds later:
+        the process exits with terminate_code (the satellite's QUIT_CODE) instead, so the
+        launcher ends too.
+        """
+        logger.info(f"macOS is ending Nova, so it exits with {self._terminate_code}")
+        logging.shutdown()
+        _exit(self._terminate_code)
+
     def stop(self) -> None:
         """
         Ends start()'s loop. Only called on the main thread, from tick.
 
         While macOS is waiting to end the app, it's told it may instead (never told no, which
-        would cancel a log out): AppKit then exits the process itself, as the satellite has
-        already stopped.
+        would cancel a log out): AppKit then ends the process, through _will_terminate, as the
+        satellite has already stopped.
         """
         app = self._app
         if app is None:
@@ -216,8 +234,16 @@ def _delegate_class():
             _call_safely(self.calls[2], "Couldn't stop the satellite to end the app")
             return AppKit.NSTerminateLater
 
+        def applicationWillTerminate_(self, notification):
+            _call_safely(self.calls[3], "Couldn't end the app with the satellite's code")
+
     _delegate_cls = NovaAppDelegate
     return _delegate_cls
+
+
+def _exit(code: int) -> None:
+    """Ends the process at once with code, as AppKit's own exit would end it with 0."""
+    os._exit(code)
 
 
 def _call_safely(call: Callable[[], None], failed: str) -> None:
@@ -229,7 +255,7 @@ def _call_safely(call: Callable[[], None], failed: str) -> None:
 
 
 def run(make: Callable[[], Any], on_reopen: Callable[[Any], None] = lambda made: None,
-        loop: Optional[Any] = None) -> int:
+        loop: Optional[Any] = None, terminate_code: int = 0) -> int:
     """
     Makes and runs the satellite on a thread of its own while the main thread runs AppKit's
     loop, until the satellite has finished. Called on the main thread.
@@ -242,12 +268,15 @@ def run(make: Callable[[], Any], on_reopen: Callable[[Any], None] = lambda made:
         on_reopen: Given the satellite when the app is opened again while it's running; not
             called before the satellite is made.
         loop: The main thread's loop (start(tick, reopen) and stop()); AppKit's when None.
+        terminate_code: What the process exits with when macOS ends the app (a log out, a
+            restart, a Quit from Activity Monitor), for AppKit's loop: the satellite's
+            QUIT_CODE, so the launcher doesn't start it again.
 
     Returns:
         What the process exits with: the code the satellite exited with (0 for none), or 1
         when it couldn't be made or ended in an error.
     """
-    loop = loop if loop is not None else _AppKitLoop()
+    loop = loop if loop is not None else _AppKitLoop(terminate_code)
     lock = threading.Lock()
     state = {"made": None, "stopping": False, "code": 1}
 
