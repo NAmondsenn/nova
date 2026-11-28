@@ -609,7 +609,7 @@ function commitDate(text) {
 // The brain's state, from whether an update runs and how the last one went: its own code is
 // the newest there is, so it is never "behind".
 function brainUpdateState(updates) {
-  if (updates.running) return { state: "updating", reason: null, commands: [] };
+  if (updates.running) return { state: "updating", reason: null, commands: [], waiting: updateWaiting(updates.waiting) };
   const last = updates.last || {};
   const needs = Array.isArray(last.needs_you) ? last.needs_you : [];
   // Anything left for him is his to do, even after an update which worked and restarted Nova.
@@ -619,6 +619,14 @@ function brainUpdateState(updates) {
   }
   if (last.state === "busy") return { state: "busy", reason: last.reason, commands: [] };
   return { state: "current", reason: null, commands: [] };
+}
+
+// What a running brain update waits for, in words - "Waiting for Nova to be free: talking at the
+// Pi" - or null if it isn't waiting. A satellite is named as the rest of the section names one.
+function updateWaiting(waiting) {
+  if (!waiting || typeof waiting.what !== "string" || !waiting.what) return null;
+  const where = typeof waiting.satellite === "string" && waiting.satellite ? ` at ${updateSpoken(waiting.satellite)}` : "";
+  return `Waiting for Nova to be free: ${waiting.what}${where}`;
 }
 
 // Every machine's update state, the brain first, as the list reads it.
@@ -693,6 +701,8 @@ function updateRow(machine) {
   if (["failed", "busy", "needs_you"].includes(machine.state) && machine.reason) {
     what.append(element("span", machine.reason, "detail"));
   }
+  // What an update waits for, beneath "Updating", so a long wait isn't taken for stuck.
+  if (machine.state === "updating" && machine.waiting) what.append(element("span", machine.waiting, "detail"));
   for (const command of machine.commands) what.append(commandLine(command));
   row.append(what);
   return row;
@@ -731,7 +741,7 @@ function showUpdates(updates) {
     return;
   }
   const brain = brainUpdateState(updates);
-  const machines = [{ name: "Brain", state: brain.state, reason: brain.reason, commands: brain.commands,
+  const machines = [{ name: "Brain", state: brain.state, reason: brain.reason, commands: brain.commands, waiting: brain.waiting,
                       version: updates.versions.brain.version, short: updates.versions.brain.short, date: updates.versions.brain.date, away: false }];
   for (const one of updates.versions.satellites || []) {
     machines.push({ name: updateName(one.name), state: one.state, reason: one.reason, commands: one.command ? [one.command] : [],

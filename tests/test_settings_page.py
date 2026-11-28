@@ -3781,6 +3781,7 @@ class FakeBrainUpdate:
 
     def __init__(self, running=False):
         self.running = running
+        self.waiting = None
         self.started = []
 
     def outcome(self):
@@ -3798,11 +3799,15 @@ def test_the_updates_section_lists_every_machine_and_its_state(files):
     names = page.brain.satellites
     page.brain.satellites = lambda: reads.append(1) or names()
     shown = page.state()["updates"]
-    assert shown == {"versions": FakeUpdates.VERSIONS, "last": FakeBrainUpdate.OUTCOME, "running": True}
+    assert shown == {"versions": FakeUpdates.VERSIONS, "last": FakeBrainUpdate.OUTCOME, "running": True,
+                     "waiting": None}
     # Every satellite he has, in the order the brain lists them.
     # The names the page read once for the whole state, not read again.
     assert updates.asked == [["pi", "pc"]] and len(reads) == 1
     assert _page().state()["updates"] is None
+    update.waiting = {"what": "talking", "satellite": "pi"}
+    assert _page(known=["pi"], updates=FakeUpdates(), update=update).state()["updates"]["waiting"] == {
+        "what": "talking", "satellite": "pi"}
 
 
 def test_update_nova_starts_one_and_says_who(files, caplog):

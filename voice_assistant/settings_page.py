@@ -2068,16 +2068,16 @@ class SettingsPage:
             names: The satellites, as state() read them, or None if their file can't be read.
 
         Returns:
-            {"versions": ..., "last": ..., "running": ...} as Updates.versions,
-            BrainUpdate.outcome and BrainUpdate.running give them, or None while the brain
-            has neither.
+            {"versions": ..., "last": ..., "running": ..., "waiting": ...} as
+            Updates.versions, BrainUpdate.outcome, BrainUpdate.running and
+            BrainUpdate.waiting give them, or None while the brain has neither.
         """
         updates, update = self.brain.updates, self.brain.update
         if updates is None or update is None:
             return None
         # An unreadable satellites file is said elsewhere on the page, and here as none to list.
         return {"versions": updates.versions(names or []), "last": update.outcome(),
-                "running": update.running}
+                "running": update.running, "waiting": update.waiting}
 
     def start_update(self, who: str) -> Dict:
         """

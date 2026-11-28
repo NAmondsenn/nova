@@ -62,6 +62,8 @@ NOT_RESTARTED = "The new code is in place, but Nova hasn't been free for {} to r
 RESTART_BROKE = "The new code is in place, and will start the next time Nova restarts."
 BROKE = "Something went wrong in the brain while it updated."
 
+# How busy_reason starts when Nova is talking at a satellite, which the page names its own way.
+TALKING_AT = "talking at "
 # How often it looks whether Nova is free, in seconds.
 IDLE_LOOK = 2.0
 # How many looks in a row must find Nova free. Two, so a moment free between a turn's
@@ -144,6 +146,8 @@ class BrainUpdate:
         # What is said, and where, once the satellite he asked at is caught up after a
         # restart - see after_start and caught_up.
         self._to_say: Optional[Tuple[str, str]] = None
+        # What the update is waiting for Nova to be done with, while it waits - see waiting.
+        self._waiting: Optional[Dict] = None
 
     def _path(self, name: str) -> str:
         return os.path.join(self.folder, name)
@@ -153,6 +157,29 @@ class BrainUpdate:
         """Whether an update is going on, from start until it ends - or the brain restarts."""
         with self._lock:
             return self._running
+
+    @property
+    def waiting(self) -> Optional[Dict]:
+        """What the update waits for Nova to finish, for the settings page, or None if it isn't waiting.
+
+        Returns:
+            {"what", "satellite"}: what is "talking" (with the satellite it is at),
+            "a conversation", "something ringing" or "an approval" (satellite None) -
+            the words of Brain.busy_reason, taken apart so the page can name the satellite.
+        """
+        with self._lock:
+            return dict(self._waiting) if self._waiting else None
+
+    def _wait_for(self, reason: Optional[str]) -> None:
+        """Notes what the update waits for, from a busy_reason, or None once Nova is free."""
+        if reason is None:
+            waiting = None
+        elif reason.startswith(TALKING_AT):
+            waiting = {"what": "talking", "satellite": reason[len(TALKING_AT):]}
+        else:
+            waiting = {"what": reason, "satellite": None}
+        with self._lock:
+            self._waiting = waiting
 
     # Starting.
 
@@ -220,6 +247,14 @@ class BrainUpdate:
         Returns:
             Whether Nova is free; False if it was still busy once the limit passed.
         """
+        try:
+            return self._look_until_free(longest, overdue)
+        finally:
+            # Whichever way the wait ends, the page mustn't go on saying it waits.
+            self._wait_for(None)
+
+    def _look_until_free(self, longest: Optional[float], overdue: Optional[Callable[[], None]]) -> bool:
+        """The looking of _wait_free, noting what it waits for as it goes."""
         give_up = None if longest is None else time.monotonic() + longest
         free = 0
         last = None
@@ -235,6 +270,7 @@ class BrainUpdate:
                     logger.exception("Couldn't tell whether Nova is busy, so taking it for busy")
                 failure = repr(e)
                 reason = "something unknown"
+            self._wait_for(reason)
             if reason is None:
                 free += 1
                 if free >= FREE_LOOKS:

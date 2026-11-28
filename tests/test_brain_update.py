@@ -442,6 +442,39 @@ def test_a_busy_reason_which_keeps_failing_is_logged_once(folder, caplog):
     assert brain.said == [("kitchen", "Already up to date.")]
 
 
+def test_it_says_what_it_waits_for_while_it_waits_and_clears_it_after(folder):
+    brain = FakeBrain()
+    update = make(brain, folder)
+    updater(folder, "checking", "current", to=OLD)
+    free = threading.Event()
+    brain.busy = lambda: None if free.is_set() else "talking at home-assistant"
+    assert update.waiting is None
+    update.start("kitchen")
+    assert wait_for(lambda: update.waiting is not None)
+    assert update.waiting == {"what": "talking", "satellite": "home-assistant"}
+    brain.busy = lambda: "a conversation" if not free.is_set() else None
+    assert wait_for(lambda: update.waiting == {"what": "a conversation", "satellite": None})
+    free.set()
+    assert wait_for(lambda: not update.running)
+    assert update.waiting is None
+
+
+def test_it_says_what_it_waits_for_after_ready_too(folder):
+    brain = FakeBrain()
+    update = make(brain, folder)
+    updater(folder, "checking", "ready")
+    seen = threading.Event()
+    free = threading.Event()
+    brain.busy = lambda: None if free.is_set() or not seen.is_set() else "something ringing"
+    update.start("kitchen")
+    assert wait_for(lambda: update.running and brain.looked >= 2)
+    seen.set()
+    assert wait_for(lambda: update.waiting == {"what": "something ringing", "satellite": None})
+    free.set()
+    assert wait_for(lambda: brain.restarts == 1)
+    assert update.waiting is None
+
+
 def test_new_code_waiting_too_long_to_restart_needs_him_but_still_waits(folder):
     brain = FakeBrain()
     update = make(brain, folder, minutes=1)

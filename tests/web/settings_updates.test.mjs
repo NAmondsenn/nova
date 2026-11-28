@@ -431,3 +431,18 @@ test("the message is shown as text", () => {
   assert.equal(shown.node("toast").textContent, "<b>x</b>");
   assert.equal(all(shown.node("toast"), "b").length, 0);
 });
+
+test("a brain waiting for Nova to be free says for what, beneath Updating, and clears it after", () => {
+  const shown = page();
+  const brainRow = () => rows(shown)[0];
+  vm.runInContext('satellites = [{ name: "home-assistant", machine: "pi", spoken: "the Pi" }]', shown.context);
+  shown.context.showUpdates(updates({ running: true, waiting: { what: "talking", satellite: "home-assistant" } }));
+  assert.match(brainRow().textContent, /Updating/);
+  assert.match(brainRow().textContent, /Waiting for Nova to be free: talking at the Pi/);
+  shown.context.showUpdates(updates({ running: true, waiting: { what: "a conversation", satellite: null } }));
+  assert.match(brainRow().textContent, /Waiting for Nova to be free: a conversation/);
+  shown.context.showUpdates(updates({ running: true, waiting: null }));
+  assert.doesNotMatch(brainRow().textContent, /Waiting for Nova/);
+  shown.context.showUpdates(updates({ waiting: { what: "an approval", satellite: null } }));
+  assert.doesNotMatch(brainRow().textContent, /Waiting for Nova/);
+});
