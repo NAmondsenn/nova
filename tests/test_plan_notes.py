@@ -1,0 +1,72 @@
+"""
+Plan Notes Test
+Naming plan files and laying out plan notes, whatever the title says.
+"""
+
+from datetime import date, datetime
+
+from voice_assistant.plan_notes import MOST_SLUG, free_name, list_plans, read_plan, render, slug
+
+
+def test_slug_folds_and_cuts():
+    assert slug("Garage shelving") == "garage-shelving"
+    assert slug("Café: plans & ideas!") == "cafe-plans-ideas"
+    assert slug("../../etc/passwd") == "etc-passwd"
+    assert slug("!!!") == "plan"
+    assert slug("") == "plan"
+    long = slug("word " * 100)
+    assert len(long) <= MOST_SLUG and not long.endswith("-")
+
+
+def test_free_name_counts_up(tmp_path):
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    (a / "2026-11-28-garage.md").write_text("x")
+    (b / "2026-11-28-garage-2.md").write_text("x")
+    assert free_name([str(a), str(b)], date(2026, 11, 28), "Garage") == "2026-11-28-garage-3.md"
+
+
+def test_render_shape():
+    text = render(
+        "Garage shelving",
+        "## Goal\nShelves.\n",
+        date(2026, 11, 28),
+        datetime(2026, 11, 28, 14, 5),
+        datetime(2026, 11, 28, 14, 31),
+    )
+    assert text.startswith(
+        "---\nupdated: 2026-11-28\nstatus: plan\nfrom: Nova conversation, 14:05-14:31\n---\n# Garage shelving\n\n## Goal"
+    )
+    assert text.endswith("Shelves.\n")
+
+
+def test_list_plans_titles_and_dates(tmp_path):
+    (tmp_path / "2026-11-24-revision.md").write_text("# Revision timetable\n")
+    (tmp_path / "mine.md").write_text("no heading")
+    (tmp_path / "x.md").write_text("---\nupdated: 2026-11-28\n---\n# Garage\n")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "deep.md").write_text("# Deep")
+    names = [(p.name, p.title) for p in list_plans([str(tmp_path)])]
+    assert names[0] == ("x.md", "Garage")
+    assert ("2026-11-24-revision.md", "Revision timetable") in names
+    assert ("mine.md", "mine") in names
+    assert all(n != "deep.md" for n, _ in names)
+
+
+def test_list_plans_day_sources_and_duplicates(tmp_path):
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    (a / "2026-11-24-revision.md").write_text("# First\n")
+    (b / "2026-11-24-revision.md").write_text("# Second\n")
+    plans = list_plans([str(a), str(b)])
+    assert [(p.title, p.day) for p in plans] == [("First", date(2026, 11, 24))]
+
+
+def test_read_plan_refuses_anything_not_listed(tmp_path):
+    (tmp_path / "a.md").write_text("# A")
+    (tmp_path.parent / "secret.md").write_text("no")
+    assert read_plan([str(tmp_path)], "a.md") == "# A"
+    for bad in ("../secret.md", "/etc/passwd", "a", "", "sub/a.md"):
+        assert read_plan([str(tmp_path)], bad) is None
