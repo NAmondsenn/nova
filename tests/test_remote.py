@@ -732,6 +732,24 @@ def test_a_microphone_which_doesnt_hear_its_speaker_is_only_one_which_says_so(ta
     assert satellite.echo_unheard is False
 
 
+def test_what_a_satellite_says_of_its_echo_canceller_is_logged_as_it_changes(talker, caplog):
+    # On 28 November nothing said what the brain had been told, as a computer's headphones came and went.
+    satellite, fake, serving = talker
+    with caplog.at_level(logging.INFO, logger="voice_assistant.remote"):
+        fake.say("echo_ready", ready=False)
+        fake.say("echo_ready", ready=True, unheard=True)
+        fake.say("echo_ready", ready=True, unheard=True)
+        fake.say("echo_ready", ready=True)
+        fake.say("echo_ready", ready=False)
+        fake.say("ping")
+        assert wait_for(lambda: fake.messages("pong"))
+    said = [record.getMessage() for record in caplog.records if "own sound" in record.getMessage()]
+    assert said == [f"The {satellite.name} satellite's microphone doesn't hear its speaker, so none of Nova's own "
+                    f"sound is in what it hears",
+                    f"The {satellite.name} satellite is taking Nova's own sound out of what it hears",
+                    f"The {satellite.name} satellite isn't taking Nova's own sound out of what it hears"]
+
+
 def test_an_echo_ready_which_isnt_true_or_false_is_left_alone(talker, caplog):
     satellite, fake, serving = talker
     fake.say("echo_ready", ready=True)
