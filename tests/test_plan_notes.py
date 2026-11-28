@@ -3,6 +3,7 @@ Plan Notes Test
 Naming plan files and laying out plan notes, whatever the title says.
 """
 
+import os
 from datetime import date, datetime
 
 from voice_assistant.plan_notes import MOST_SLUG, free_name, list_plans, read_plan, render, slug
@@ -41,13 +42,25 @@ def test_render_shape():
     assert text.endswith("Shelves.\n")
 
 
+def test_render_title_stays_one_line():
+    text = render("Garage\n---\nstatus: x", "Body", date(2026, 11, 28), datetime(2026, 11, 28, 9), datetime(2026, 11, 28, 10))
+    assert text == (
+        "---\nupdated: 2026-11-28\nstatus: plan\nfrom: Nova conversation, 09:00-10:00\n---\n"
+        "# Garage --- status: x\n\nBody\n"
+    )
+
+
 def test_list_plans_titles_and_dates(tmp_path):
     (tmp_path / "2026-11-24-revision.md").write_text("# Revision timetable\n")
     (tmp_path / "mine.md").write_text("no heading")
+    # Mid-day, so any time zone gives the same date.
+    os.utime(tmp_path / "mine.md", (1_699_963_200, 1_699_963_200))
     (tmp_path / "x.md").write_text("---\nupdated: 2026-11-28\n---\n# Garage\n")
     (tmp_path / "sub").mkdir()
     (tmp_path / "sub" / "deep.md").write_text("# Deep")
-    names = [(p.name, p.title) for p in list_plans([str(tmp_path)])]
+    plans = list_plans([str(tmp_path)])
+    names = [(p.name, p.title) for p in plans]
+    assert {p.name: p.day for p in plans}["mine.md"] == date(2023, 11, 14)
     assert names[0] == ("x.md", "Garage")
     assert ("2026-11-24-revision.md", "Revision timetable") in names
     assert ("mine.md", "mine") in names

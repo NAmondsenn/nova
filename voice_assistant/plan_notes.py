@@ -94,6 +94,8 @@ def render(title: str, body: str, day: date, first: datetime, latest: datetime) 
         Front matter (updated, status, where it came from and when), the title as a heading, a
         blank line, then the body, ending in one newline.
     """
+    # One line, so a title can't break the heading or add front matter lines.
+    title = " ".join(title.split())
     span = f"{first:%H:%M}-{latest:%H:%M}"
     head = f"---\nupdated: {day.isoformat()}\nstatus: plan\nfrom: Nova conversation, {span}\n---\n"
     return f"{head}# {title}\n\n{body.rstrip(chr(10))}\n"
