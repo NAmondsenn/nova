@@ -546,7 +546,7 @@ class BrainUpdate:
         first = needs[0] if needs else {}
         outcome = {"state": state, "at": _now_iso(), "from": source or self.version, "to": target,
                    "reason": reason or first.get("why"), "command": first.get("command"), "message": message,
-               "needs_you": needs}
+                   "needs_you": needs}
         moved = f"{code_version.short(outcome['from'])} to {code_version.short(target)}"
         if state in ("current", "done") and not needs:
             logger.info(f"The brain's update: {state} ({moved})")

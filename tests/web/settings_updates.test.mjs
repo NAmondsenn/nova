@@ -369,6 +369,16 @@ test("an update which began from the button says how it ended even if it was nev
   assert.equal(shown.node("toast").textContent, "Already up to date.");
 });
 
+test("a press which didn't work doesn't arm the end being told", async () => {
+  const shown = page();
+  shown.context.change = async () => ({ success: false, message: "Couldn't reach Nova." });
+  shown.context.setUpUpdates();
+  shown.context.showUpdates(updates({ last: ended("2026-11-26T09:00:00+00:00", "Old.", "done") }));
+  await shown.node("updates-button").click();
+  shown.context.showUpdates(updates({ last: ended("2026-11-27T09:00:00+00:00", "Already up to date.") }));
+  assert.equal(shown.node("toast").textContent, "");
+});
+
 test("an update the brain restarted for is told once the page reaches the brain again", () => {
   const shown = page();
   shown.context.showUpdates(updates({ last: ended("2026-11-26T09:00:00+00:00", "Old.", "done") }));

@@ -753,10 +753,12 @@ function showUpdates(updates) {
 
 // Update Nova: sent, said as the other buttons say theirs, and the page looked at again.
 function setUpUpdates() {
-  document.getElementById("updates-button").addEventListener("click", () => {
-    // Begun here, so its end is told even if the page never sees it running.
-    updateUnsaid = true;
-    return change("/api/update", {});
+  document.getElementById("updates-button").addEventListener("click", async () => {
+    const result = await change("/api/update", {});
+    // Begun here, so its end is told even if the page never sees it running - but not
+    // if the press didn't work, as nothing then ends.
+    if (result && result.success) updateUnsaid = true;
+    return result;
   });
 }
 
