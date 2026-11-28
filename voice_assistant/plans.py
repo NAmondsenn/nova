@@ -444,6 +444,8 @@ class Plans:
                 logger.warning(f"Plan to save is gone: {saving.name}")
                 with self._cond:
                     self._retry.remove(saving)
+                self._once(saving, "gone", f"Plan '{saving.title}' couldn't be sent to the "
+                                           "vault: its file has gone.")
                 continue
             if not self._save(saving):
                 continue

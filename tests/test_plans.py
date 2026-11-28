@@ -599,6 +599,9 @@ def test_plan_gone_from_retries_is_dropped(rig):
     rig.later()
     assert len(rig.vault.saves()) == 1
     assert plans.status()["waiting"] == []
+    # He is told once that it won't reach the vault, not left thinking it's still being tried.
+    assert rig.told[1:] == ["Plan 'Garage shelving' couldn't be sent to the vault: "
+                            "its file has gone."]
 
 
 def test_recovery_skips_a_plan_already_retrying(rig):
