@@ -196,12 +196,26 @@ def before(code: str, first: str, second: str):
     assert code.index(first) < code.index(second)
 
 
+def test_update_task_runs_elevated_and_the_others_do_not():
+    """The install the update runs re-registers Nova's tasks, which Windows allows only elevated."""
+    lines = statements(read(INSTALL))
+    update = registration("Nova update")
+    name = re.search(r"-Principal (\$\w+)", update).group(1)
+    assert name != "$principal"
+    made = [line for line in lines if line.strip().startswith(f"{name} = ")]
+    assert len(made) == 1 and "New-ScheduledTaskPrincipal" in made[0]
+    assert "-RunLevel Highest" in made[0] and "-LogonType Interactive" in made[0]
+    for task in ("Nova start", "Nova satellite"):
+        assert "-Principal $principal " in registration(task)
+    assert "-RunLevel Limited" in assigned("$principal")
+
+
 def test_install_registers_the_update_task_except_from_an_update():
     code = "\n".join(statements(read(INSTALL)))
     assert "[switch]$FromUpdate" in code
     update = registration("Nova update")
     assert "-Trigger" not in update
-    assert "-Principal $principal" in update and "-Settings $taskSettings" in update
+    assert "-Principal $updatePrincipal" in update and "-Settings $taskSettings" in update
     action = re.search(r"-Action (\$\w+)", update).group(1)
     assert "-Execute 'powershell.exe'" in assigned(action)
     for text in ("-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File",
