@@ -328,8 +328,13 @@ Register-ScheduledTask -TaskName 'Nova start' -Action $startAction -Principal $p
     -Settings $taskSettings -Description "Nova's satellite, started by a deploy" -Force | Out-Null
 
 # The task "Nova update", which runs the helper from the update folder, where voice_assistant/
-# update_install.py puts it for each update. It has no trigger and the same principal and
-# settings as "Nova start": it is only ever started by the satellite, on his word. The helper's
+# update_install.py puts it for each update. It has no trigger and the same settings as
+# "Nova start": it is only ever started by the satellite, on his word. Its principal is the
+# same user and Interactive logon but RunLevel Highest, unlike the other two tasks: the
+# install it runs re-registers "Nova satellite" and "Nova start", and Windows allows
+# Register-ScheduledTask only from an elevated token (the user is an administrator, as
+# deploy_pc.sh already assumes). The helper's later Start-ScheduledTask 'Nova start' is
+# unaffected: a task runs under its own principal, so Nova still starts Limited. The helper's
 # files are put there too, so the task works the first time too. Not from an update, as the
 # helper is running as this task, and registering it again would end the run.
 if (-not $FromUpdate) {
@@ -340,8 +345,9 @@ if (-not $FromUpdate) {
     }
     $updateAction = New-ScheduledTaskAction -Execute 'powershell.exe' -WorkingDirectory $updateFolder `
         -Argument ('-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + (Join-Path $updateFolder 'update_pc.ps1') + '"')
+    $updatePrincipal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
     Write-Host "Registering the task 'Nova update' for $user"
-    Register-ScheduledTask -TaskName 'Nova update' -Action $updateAction -Principal $principal `
+    Register-ScheduledTask -TaskName 'Nova update' -Action $updateAction -Principal $updatePrincipal `
         -Settings $taskSettings -Description "Installs the update Nova's brain sent" -Force | Out-Null
 }
 

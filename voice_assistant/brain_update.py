@@ -62,6 +62,8 @@ NOT_RESTARTED = "The new code is in place, but Nova hasn't been free for {} to r
 RESTART_BROKE = "The new code is in place, and will start the next time Nova restarts."
 BROKE = "Something went wrong in the brain while it updated."
 
+# How busy_reason starts when Nova is talking at a satellite, which the page names its own way.
+TALKING_AT = "talking at "
 # How often it looks whether Nova is free, in seconds.
 IDLE_LOOK = 2.0
 # How many looks in a row must find Nova free. Two, so a moment free between a turn's
@@ -93,7 +95,7 @@ ASKED_KEPT = 3600
 
 # The states outcome() gives.
 STATES = ("current", "done", "failed", "needs_you", "busy")
-FIELDS = ("state", "at", "from", "to", "reason", "command", "message")
+FIELDS = ("state", "at", "from", "to", "reason", "command", "message", "updating")
 
 
 def _now_iso() -> str:
@@ -144,6 +146,8 @@ class BrainUpdate:
         # What is said, and where, once the satellite he asked at is caught up after a
         # restart - see after_start and caught_up.
         self._to_say: Optional[Tuple[str, str]] = None
+        # What the update is waiting for Nova to be done with, while it waits - see waiting.
+        self._waiting: Optional[Dict] = None
 
     def _path(self, name: str) -> str:
         return os.path.join(self.folder, name)
@@ -153,6 +157,29 @@ class BrainUpdate:
         """Whether an update is going on, from start until it ends - or the brain restarts."""
         with self._lock:
             return self._running
+
+    @property
+    def waiting(self) -> Optional[Dict]:
+        """What the update waits for Nova to finish, for the settings page, or None if it isn't waiting.
+
+        Returns:
+            {"what", "satellite"}: what is "talking" (with the satellite it is at),
+            "a conversation", "something ringing" or "an approval" (satellite None) -
+            the words of Brain.busy_reason, taken apart so the page can name the satellite.
+        """
+        with self._lock:
+            return dict(self._waiting) if self._waiting else None
+
+    def _wait_for(self, reason: Optional[str]) -> None:
+        """Notes what the update waits for, from a busy_reason, or None once Nova is free."""
+        if reason is None:
+            waiting = None
+        elif reason.startswith(TALKING_AT):
+            waiting = {"what": "talking", "satellite": reason[len(TALKING_AT):]}
+        else:
+            waiting = {"what": reason, "satellite": None}
+        with self._lock:
+            self._waiting = waiting
 
     # Starting.
 
@@ -220,6 +247,14 @@ class BrainUpdate:
         Returns:
             Whether Nova is free; False if it was still busy once the limit passed.
         """
+        try:
+            return self._look_until_free(longest, overdue)
+        finally:
+            # Whichever way the wait ends, the page mustn't go on saying it waits.
+            self._wait_for(None)
+
+    def _look_until_free(self, longest: Optional[float], overdue: Optional[Callable[[], None]]) -> bool:
+        """The looking of _wait_free, noting what it waits for as it goes."""
         give_up = None if longest is None else time.monotonic() + longest
         free = 0
         last = None
@@ -235,6 +270,7 @@ class BrainUpdate:
                     logger.exception("Couldn't tell whether Nova is busy, so taking it for busy")
                 failure = repr(e)
                 reason = "something unknown"
+            self._wait_for(reason)
             if reason is None:
                 free += 1
                 if free >= FREE_LOOKS:
@@ -270,12 +306,14 @@ class BrainUpdate:
         source, target = _commit(status.get("from")), _commit(status.get("to"))
         needs = _needs(status.get("needs_you"))
         if state == "current":
+            # What was offered, not whether the brain was behind, decides what is said and shown: a
+            # satellite behind or retried is updated even when the brain is current.
             names = self.brain.offer_all()
             if names:
                 message = CURRENT_UPDATING.format(joined([self.brain.spoken_name(name) for name in names]))
             else:
                 message = CURRENT
-            self._keep("current", None, source=source, target=target, message=message)
+            self._keep("current", None, source=source, target=target, message=message, updating=names)
             self._say(asked_at, message)
             return False
         if state == "needs_you":
@@ -515,7 +553,7 @@ class BrainUpdate:
         How the last update went, for the settings page.
 
         Returns:
-            {"state", "at", "from", "to", "reason", "command", "message", "needs_you"}:
+            {"state", "at", "from", "to", "reason", "command", "message", "updating", "needs_you"}:
             state is one of STATES, or None (with everything else None) if there has been
             none, or its file can't be read. needs_you lists each {why, command}; reason
             and command are the first's, or why it failed. message is the sentence Nova
@@ -533,20 +571,24 @@ class BrainUpdate:
         if not isinstance(kept["message"], str):
             kept["message"] = None
         kept["needs_you"] = _needs(loaded.get("needs_you"))
+        names = loaded.get("updating")
+        kept["updating"] = [name for name in names if isinstance(name, str)] if isinstance(names, list) else []
         return kept
 
     def _keep(self, state: str, reason: Optional[str], needs: Optional[List[Dict]] = None,
-              source: Optional[str] = None, target: Optional[str] = None, message: Optional[str] = None):
+              source: Optional[str] = None, target: Optional[str] = None, message: Optional[str] = None,
+              updating: Optional[List[str]] = None):
         """Keeps an outcome in outcome.json, and logs it with why. Never raises.
 
         The message is kept with it as the page isn't there to hear it said, and has
-        no other way to know how a press of its button ended.
+        no other way to know how a press of its button ended. A current brain keeps the
+        names of the satellites it offered the update to as "updating".
         """
         needs = needs or []
         first = needs[0] if needs else {}
         outcome = {"state": state, "at": _now_iso(), "from": source or self.version, "to": target,
                    "reason": reason or first.get("why"), "command": first.get("command"), "message": message,
-                   "needs_you": needs}
+                   "updating": list(updating or []), "needs_you": needs}
         moved = f"{code_version.short(outcome['from'])} to {code_version.short(target)}"
         if state in ("current", "done") and not needs:
             logger.info(f"The brain's update: {state} ({moved})")

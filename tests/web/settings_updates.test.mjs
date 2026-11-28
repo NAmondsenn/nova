@@ -333,6 +333,31 @@ test("satellites are named as the rest of the page names them, or capitalised wi
   assert.equal(machines[0].spoken, "the brain");
 });
 
+test("a satellite named by its hostname is written by its machine: Pi in a row, the Pi in a sentence", () => {
+  const shown = page();
+  vm.runInContext('satellites = [{ name: "home-assistant", machine: "pi", spoken: "the Pi" }]', shown.context);
+  assert.equal(shown.context.updateName("home-assistant"), "Pi");
+  assert.equal(shown.context.updateSpoken("home-assistant"), "the Pi");
+  shown.context.showUpdates(updates({ versions: { brain: BRAIN, satellites: [{ ...PI, name: "home-assistant", state: "failed", reason: "x" }] } }));
+  assert.match(said(rows(shown)[1]), /^Pi/);
+  // A name he gave it stays as he gave it.
+  vm.runInContext('satellites = [{ name: "home-assistant", machine: "pi", spoken: "the den" }]', shown.context);
+  assert.equal(shown.context.updateName("home-assistant"), "The den");
+});
+
+test("a check which found the brain current but offered satellites says it is updating them", () => {
+  const shown = page();
+  vm.runInContext('satellites = [{ name: "pc", machine: "pc", spoken: "the PC" }, { name: "pi", machine: "pi", spoken: "the Pi" }]', shown.context);
+  const line = (last) => {
+    shown.context.showUpdates(updates({ last: { ...DONE, state: "current", ...last } }));
+    return shown.node("updates-last").textContent;
+  };
+  assert.match(line({ updating: ["pc"] }), /^Last checked .*, updating the PC$/);
+  assert.match(line({ updating: ["pc", "pi"] }), /, updating the PC and the Pi$/);
+  assert.match(line({ updating: [] }), /, already up to date$/);
+  assert.match(line({}), /, already up to date$/);
+});
+
 test("a satellite whose spoken name is just its raw machine name is written as PC, Pi or Mac", () => {
   const shown = page();
   vm.runInContext('satellites = [{ name: "pc", spoken: "pc" }, { name: "pi", spoken: "pi" }, { name: "den", spoken: "the den" }]', shown.context);
@@ -410,4 +435,19 @@ test("the message is shown as text", () => {
   shown.context.showUpdates(updates({ last: ended("2026-11-27T09:00:00+00:00", "<b>x</b>") }));
   assert.equal(shown.node("toast").textContent, "<b>x</b>");
   assert.equal(all(shown.node("toast"), "b").length, 0);
+});
+
+test("a brain waiting for Nova to be free says for what, beneath Updating, and clears it after", () => {
+  const shown = page();
+  const brainRow = () => rows(shown)[0];
+  vm.runInContext('satellites = [{ name: "home-assistant", machine: "pi", spoken: "the Pi" }]', shown.context);
+  shown.context.showUpdates(updates({ running: true, waiting: { what: "talking", satellite: "home-assistant" } }));
+  assert.match(brainRow().textContent, /Updating/);
+  assert.match(brainRow().textContent, /Waiting for Nova to be free: talking at the Pi/);
+  shown.context.showUpdates(updates({ running: true, waiting: { what: "a conversation", satellite: null } }));
+  assert.match(brainRow().textContent, /Waiting for Nova to be free: a conversation/);
+  shown.context.showUpdates(updates({ running: true, waiting: null }));
+  assert.doesNotMatch(brainRow().textContent, /Waiting for Nova/);
+  shown.context.showUpdates(updates({ waiting: { what: "an approval", satellite: null } }));
+  assert.doesNotMatch(brainRow().textContent, /Waiting for Nova/);
 });

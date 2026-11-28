@@ -104,6 +104,13 @@ def test_nothing_in_common_isnt_measured():
     assert measure_delay(_music(1.0, seed=5), _music(1.4, seed=6), most) is None
 
 
+def test_a_microphone_giving_no_sound_at_all_isnt_measured():
+    # Muted by its own button, it gives nothing but zeros - which nothing stood out in, and which
+    # were taken for the speaker heard 400ms later.
+    most = int(0.4 * RATE)
+    assert measure_delay(np.zeros(int(1.5 * RATE), dtype=np.int16), _music(1.9), most) is None
+
+
 class FakeSpeex:
     """Stands in for speexdsp, taking out exactly what it's given, so lining up shows."""
 
@@ -254,6 +261,93 @@ def test_a_speaker_heard_after_all_is_lined_up_before_its_ready_again(monkeypatc
     canceller.measure()
     canceller.measure()
     assert canceller.ready and canceller.delay is not None
+
+
+def _measuring(monkeypatch, canceller, found):
+    """
+    Has the canceller's next measurements, of something loud, find these gaps in turn - None for no match -
+    in a microphone which hears the room's hiss.
+    """
+    canceller.heard.add(np.random.default_rng(3).normal(0, 20, 2 * RATE).astype(np.int16), None)
+    found = iter(found)
+    monkeypatch.setattr(echo_module, "measure_delay", lambda *args: next(found))
+    monkeypatch.setattr(echo_module, "QUIETEST_TO_MEASURE", 0)
+    monkeypatch.setattr(canceller, "_played_positions", lambda *args: np.zeros(10))
+
+
+def test_one_match_doesnt_make_a_loudspeaker_of_headphones_found_since_the_devices_opened(monkeypatch, caplog):
+    # At the PC on 28 November, with headphones on: one measurement in a few found a match between
+    # Nova's voice and the user's talking over it, and each took the voice's cutting in away.
+    canceller = _canceller(monkeypatch, FakeSpeex())
+    _play_unheard(canceller, _music(16.0))
+    assert canceller.unheard and canceller.ready
+    _measuring(monkeypatch, canceller, [1650, None, 5000, None])
+    with caplog.at_level(logging.INFO, logger="voice_assistant.echo"):
+        for _ in range(4):
+            canceller.measure()
+            assert canceller.unheard and canceller.ready and canceller.delay is None
+    assert "doesn't hear" not in caplog.text
+
+
+def test_stray_matches_are_dropped_by_three_measurements_with_none(monkeypatch):
+    canceller = _canceller(monkeypatch, FakeSpeex())
+    _play_unheard(canceller, _music(16.0))
+    # The same gap three times - but never twice without three which found nothing between them.
+    _measuring(monkeypatch, canceller, [1650, None, None, None, 1650, None, None, None, 1650])
+    for _ in range(9):
+        canceller.measure()
+    assert canceller.unheard and canceller.delay is None and list(canceller._measured) == [1650]
+
+
+def test_a_gap_agreed_makes_a_loudspeaker_of_headphones(monkeypatch):
+    canceller = _canceller(monkeypatch, FakeSpeex())
+    _play_unheard(canceller, _music(16.0))
+    # Headphones swapped for a loudspeaker part way through: it's lined up as ever, and heard from then.
+    _measuring(monkeypatch, canceller, [1650, None, 1660, 1640])
+    for _ in range(3):
+        canceller.measure()
+    assert canceller.unheard and canceller.delay is None
+    canceller.measure()
+    assert not canceller.unheard and canceller.ready and canceller.delay is not None
+
+
+def test_headphones_only_remembered_are_found_again_before_one_match_is_ignored(monkeypatch):
+    canceller = _canceller(monkeypatch, FakeSpeex())
+    _play_unheard(canceller, _music(16.0))
+    canceller.reset()
+    # Still headphones: found again, after which the user's voice over Nova's changes nothing.
+    _measuring(monkeypatch, canceller, [None, None, None, 1650])
+    for _ in range(4):
+        canceller.measure()
+    assert canceller.unheard and canceller.ready
+
+
+def test_headphones_found_are_only_remembered_once_the_speaker_is_opened_again(monkeypatch, caplog):
+    canceller = _canceller(monkeypatch, FakeSpeex())
+    _play_unheard(canceller, _music(16.0))
+    # Switched off part way through a conversation, and the sound gone to a loudspeaker: the first match says so.
+    canceller.played.opened()
+    _measuring(monkeypatch, canceller, [1650])
+    with caplog.at_level(logging.INFO, logger="voice_assistant.echo"):
+        canceller.measure()
+    assert not canceller.unheard and not canceller.ready
+    assert "hears what's played after all" in caplog.text
+
+
+def test_a_microphone_giving_no_sound_isnt_taken_for_one_which_doesnt_hear_the_speaker(monkeypatch):
+    # Muted by its own button while a reply plays aloud: it says nothing either way. Taken for headphones, the
+    # voice would cut in on the loudspeaker's own sound once it was unmuted.
+    canceller = _canceller(monkeypatch, FakeSpeex())
+    played = _music(16.0)
+    for start in range(0, len(played), 2000):
+        canceller.played.played(played[start:start + 2000].astype(np.float32) / 32767, 100.0 + start / RATE)
+        canceller.process(np.zeros(2000, dtype=np.int16), 100.0 + start / RATE)
+        if start and start % (RATE // 2) == 0:
+            canceller.played.fit_clock()
+            canceller.heard.fit_clock()
+            if start % (2 * RATE) == 0:
+                canceller.measure()
+    assert not canceller.unheard and not canceller.ready and not canceller._unmatched
 
 
 def test_a_clock_fitted_from_before_the_stream_was_forgotten_isnt_kept(monkeypatch):

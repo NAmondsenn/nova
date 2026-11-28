@@ -186,6 +186,9 @@ def test_already_current_updates_the_satellites_behind(folder):
     assert brain.offers == 1
     assert brain.said == [("kitchen", "Already up to date; updating the Pi.")]
     assert update.outcome()["state"] == "current"
+    # The page's line and toast read what was offered, not only that the brain was current.
+    assert update.outcome()["message"] == "Already up to date; updating the Pi."
+    assert update.outcome()["updating"] == ["pi"]
     brain.behind, brain.said = ["pi", "pc"], []
     updater(folder, "checking", "current", to=OLD)
     update.start("kitchen")
@@ -200,6 +203,7 @@ def test_already_current_with_none_behind(folder):
     update.start(None)
     assert wait_for(lambda: not update.running)
     assert brain.offers == 1 and brain.said == [(None, "Already up to date.")]
+    assert update.outcome()["message"] == "Already up to date." and update.outcome()["updating"] == []
     assert brain.restarts == 0
 
 
@@ -319,6 +323,7 @@ def test_a_second_start_while_updating_doesnt_start_another(folder):
     assert wait_for(lambda: not update.running)
     # One run, said where the first start asked (the page: nowhere).
     assert brain.offers == 1 and brain.said == [(None, "Already up to date.")]
+    assert update.outcome()["message"] == "Already up to date." and update.outcome()["updating"] == []
 
 
 def back_from(folder, needs=None, satellite="kitchen"):
@@ -410,7 +415,7 @@ def test_a_broken_outcome_reads_as_nothing(folder):
     (folder / "outcome.json").write_text("{not json")
     update = make(FakeBrain(), folder)
     assert update.outcome() == {"state": None, "at": None, "from": None, "to": None, "reason": None,
-                                "command": None, "message": None, "needs_you": []}
+                                "command": None, "message": None, "updating": None, "needs_you": []}
     (folder / "outcome.json").write_text("[1, 2]")
     assert update.outcome()["state"] is None
 
@@ -435,6 +440,39 @@ def test_a_busy_reason_which_keeps_failing_is_logged_once(folder, caplog):
         assert wait_for(lambda: not update.running)
     assert sum("Couldn't tell whether Nova is busy" in record.getMessage() for record in caplog.records) == 1
     assert brain.said == [("kitchen", "Already up to date.")]
+
+
+def test_it_says_what_it_waits_for_while_it_waits_and_clears_it_after(folder):
+    brain = FakeBrain()
+    update = make(brain, folder)
+    updater(folder, "checking", "current", to=OLD)
+    free = threading.Event()
+    brain.busy = lambda: None if free.is_set() else "talking at home-assistant"
+    assert update.waiting is None
+    update.start("kitchen")
+    assert wait_for(lambda: update.waiting is not None)
+    assert update.waiting == {"what": "talking", "satellite": "home-assistant"}
+    brain.busy = lambda: "a conversation" if not free.is_set() else None
+    assert wait_for(lambda: update.waiting == {"what": "a conversation", "satellite": None})
+    free.set()
+    assert wait_for(lambda: not update.running)
+    assert update.waiting is None
+
+
+def test_it_says_what_it_waits_for_after_ready_too(folder):
+    brain = FakeBrain()
+    update = make(brain, folder)
+    updater(folder, "checking", "ready")
+    seen = threading.Event()
+    free = threading.Event()
+    brain.busy = lambda: None if free.is_set() or not seen.is_set() else "something ringing"
+    update.start("kitchen")
+    assert wait_for(lambda: update.running and brain.looked >= 2)
+    seen.set()
+    assert wait_for(lambda: update.waiting == {"what": "something ringing", "satellite": None})
+    free.set()
+    assert wait_for(lambda: brain.restarts == 1)
+    assert update.waiting is None
 
 
 def test_new_code_waiting_too_long_to_restart_needs_him_but_still_waits(folder):

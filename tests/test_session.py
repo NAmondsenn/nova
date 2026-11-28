@@ -6040,7 +6040,8 @@ def test_hey_nova_over_a_reply_stops_it_and_is_taken_off_the_turn(brain, connect
 def _only_the_wake_word_cuts_in(session, pi, then):
     """
     Checks nothing is listened to while the second reply plays, and that the wake word said over it still
-    stops it - and that once `then` has been called, as it plays, the reply after is listened over.
+    stops it - and that once `then` has been called, as it plays, the reply after is listened over (as the
+    rest of the second is, from then until the wake word).
     """
     reply = pi.messages("play_stream")[1]["id"]
     time.sleep(0.3)
@@ -6148,6 +6149,52 @@ def test_a_microphone_found_to_hear_the_speaker_part_way_through_a_reply_is_list
     pi.say("played", id=reply)
     # The conversation goes on: the next turn is listened for once the reply has ended.
     assert wait_for(lambda: len(pi.messages("listen")) >= 3, seconds=TURNS)
+    _ended(session)
+
+
+def test_a_reply_begun_before_the_voice_could_cut_in_is_listened_over_once_it_can(brain, connect, make_session):
+    # Headphones are found some seconds into the first reply played through them. On 28 November the rest of a
+    # reply which had started before then couldn't be talked over, however long it went on.
+    brain.config.data["conversation"] = {}
+    session, pi = _over_a_reply(brain, connect, make_session, "Hang on, what about Tuesday?",
+                                "Hang on, what about Tuesday?", setup=_a_computers(unheard=False))
+    reply = pi.messages("play_stream")[1]["id"]
+    time.sleep(0.3)
+    assert len(pi.messages("listen")) == 1
+    session.satellite.echo_unheard = True
+    # Listened over from then, in a listen of its own, which his turn goes on in.
+    heard = _open_microphone(pi)
+    heard.put(said(seconds=1.0, before=0.96, after=0))
+    assert wait_for(lambda: len(pi.messages("play_stream")) >= 3, seconds=TURNS)
+    assert _fades(pi, reply) == [(0.21, 0.05)] and _stopped(pi, reply)
+    assert session.conversation.heard[2] == ("Hang on, what about Tuesday?", False)
+    assert session.conversation.started == [False, False, True]
+    assert _listens_and_replies(pi)[:6] == ["play_stream", "listen", "play_stream", "listen", "listen",
+                                            "play_stream"]
+    assert wait_for(lambda: any(turn.get("cut_in") == "voice" for turn in _turns_logged()))
+    _ended(session)
+
+
+def test_a_reply_no_longer_listened_over_is_again_once_the_voice_cuts_in_again(brain, connect, make_session):
+    # Headphones only remembered, and a match between his voice and Nova's took them for a loudspeaker: found
+    # again a few seconds later, the rest of the same reply is listened over as before.
+    brain.config.data["conversation"] = {}
+    session, pi = _over_a_reply(brain, connect, make_session, "Hang on, what about Tuesday?",
+                                "Hang on, what about Tuesday?", setup=_a_computers(unheard=True))
+    heard = _open_microphone(pi)
+    reply = pi.messages("play_stream")[1]["id"]
+    assert wait_for(lambda: len(pi.messages("listen")) >= 2, seconds=TURNS)
+    session.satellite.echo_unheard = False
+    recording = pi.messages("listen")[1]["recording"]
+    assert wait_for(lambda: any(message.get("recording") == recording for message in pi.messages("stop_listening")))
+    time.sleep(0.2)
+    assert len(pi.messages("listen")) == 2
+    session.satellite.echo_unheard = True
+    assert wait_for(lambda: len(pi.messages("listen")) >= 3)
+    heard.put(said(seconds=1.0, before=0.96, after=0))
+    assert wait_for(lambda: len(pi.messages("play_stream")) >= 3, seconds=TURNS)
+    assert _fades(pi, reply) == [(0.21, 0.05)] and _stopped(pi, reply)
+    assert session.conversation.heard[2] == ("Hang on, what about Tuesday?", False)
     _ended(session)
 
 

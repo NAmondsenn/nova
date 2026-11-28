@@ -355,6 +355,9 @@ class Speaker:
         self._stream = stream
         self._latency = stream.latency
         self._last_callback = time.monotonic()
+        if self.echo_reference is not None:
+            # On whatever is the output now, which may not be what the last stream played through.
+            self.echo_reference.opened()
         logger.info(f"Speaker open: {self.sample_rate}Hz, {self._latency * 1000:.0f}ms ahead")
         return True
 

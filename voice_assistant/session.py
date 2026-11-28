@@ -2479,7 +2479,7 @@ class Session:
         elif feed is not None:
             heard_over = self._cut_in_over(playback, feed, message, timeline)
         else:
-            heard_over = self._heard_over(playback)
+            heard_over = self._heard_over(playback, saying=message, timeline=timeline)
         # Only a wake word heard while a reply was playing on the satellite stops it as
         # talking over it - one it heard just before the reply reached it still stops
         # it, so it isn't said over the user, but starts the next request afresh.
@@ -2513,24 +2513,37 @@ class Session:
         # The answer is still being waited for.
         self.activity = "thinking"
 
-    def _heard_over(self, playback) -> Optional[Dict]:
+    def _heard_over(self, playback, saying: Optional[str] = None, timeline: Optional[Timeline] = None,
+                    started: Optional[float] = None) -> Optional[Dict]:
         """
         Waits for a reply to finish, or for the wake word to be heard over it.
 
         Args:
             playback: The reply, playing on the satellite.
+            saying: The reply's text, for one the user's voice may yet cut in on: it couldn't as
+                the reply started, but is listened over from the moment it can (see _cut_in_over).
+                A computer's headphones are only found some seconds into the first reply played
+                through them, and on 28 November the rest of that reply couldn't be talked over.
+                None for a reply nothing is to be heard over again.
+            timeline: The turn's Timeline, for _cut_in_over, or None.
+            started: When the reply started, by time.monotonic(), if that was before now.
 
         Returns:
             The wake word, as the satellite's wakes have it - or None once the reply
-            has finished, as it does when the satellite goes.
+            has finished, as it does when the satellite goes. Or, for a reply listened over
+            part way, whatever _cut_in_over gives.
         """
-        started = time.monotonic()
+        started = time.monotonic() if started is None else started
         while not playback.done:
             # A reply can rightly play for minutes, so this is getting on - for as long
             # as it could still be playing, after which it's stopped.
             self._moved()
             if self._overdue(playback, started):
                 break
+            if saying is not None and self._voice_may_cut_in():
+                feed = self._open_listen()
+                if feed is not None:
+                    return self._cut_in_over(playback, feed, saying, timeline, started)
             try:
                 return self.satellite.wakes.get(timeout=TALKED_OVER_CHECK)
             except queue.Empty:
@@ -2543,7 +2556,8 @@ class Session:
         except queue.Empty:
             return None
 
-    def _cut_in_over(self, playback, feed: AudioFeed, saying: str, timeline: Optional[Timeline]) -> Optional[Dict]:
+    def _cut_in_over(self, playback, feed: AudioFeed, saying: str, timeline: Optional[Timeline],
+                     started: Optional[float] = None) -> Optional[Dict]:
         """
         Waits for a reply in a conversation to finish, hearing what's said over it as it plays,
         for the user cutting in (see CutIn): a voice dips the reply at once; real words stop it,
@@ -2558,10 +2572,12 @@ class Session:
 
         Args:
             playback: The reply, playing on the satellite.
-            feed: What the satellite hears, from as the reply started - noted as _open_feed.
+            feed: What the satellite hears, from as the reply started - or from part way through
+                it, when the voice couldn't cut in before (see _heard_over) - noted as _open_feed.
             saying: The reply's text, which heard back is only Nova's own voice.
             timeline: The turn's Timeline, which notes a cut-in and how many dips came back up,
                 or None.
+            started: When the reply started, by time.monotonic(), if that was before now.
 
         Returns:
             A wake word, as _heard_over gives it - or the user cutting in, as _cut_in gives it.
@@ -2569,7 +2585,7 @@ class Session:
             starts in it where the reply ended - or before a voice which still had it dipped,
             if that voice's words are the user's own (see _carried).
         """
-        started = time.monotonic()
+        started = time.monotonic() if started is None else started
         # What the reply comes back up to, read before anything dips it.
         full = playback.volume
         dip_level = _number(self.brain.config.section("conversation").get("dip_level"), DEFAULT_DIP_LEVEL)
@@ -2598,14 +2614,22 @@ class Session:
                         cut = (feed.position, "press")
                         break
                     wake = self._wake_waiting()
-                    hearing = wake is None and self._conversation_here() and self._voice_cuts_in_here()
+                    conversing = wake is None and self._conversation_here()
+                    hearing = conversing and self._voice_cuts_in_here()
                     frame = reader.read(FRAME) if hearing else None
                     if frame is None or len(frame) < FRAME:
                         # A wake word, the conversation ended from elsewhere, the voice no longer
                         # cutting in here - the microphone found to hear the speaker after all - or the
                         # listen ended or stalled - the satellite gone, say - so there's nothing more to
-                        # hear over it.
-                        return self._stop_hearing_over(playback, feed, wake, full if began is not None else None)
+                        # hear over it. Only the voice no longer cutting in leaves the rest of the reply
+                        # to be listened over again, should it come to cut in once more - with a
+                        # speech-to-text of its own, so this one is let go of first.
+                        if listening is not None:
+                            listening.cancel()
+                            listening = None
+                        return self._stop_hearing_over(playback, feed, wake, full if began is not None else None,
+                                                       saying=saying if conversing and not hearing else None,
+                                                       timeline=timeline, started=started)
                     if listening is not None:
                         listening.add(frame.astype(np.float32) / 32768.0)
                     heard = voice.hear(frame, listening.words() if listening is not None else "")
@@ -2659,8 +2683,9 @@ class Session:
             if listening is not None:
                 listening.cancel()
             if timeline:
-                # So the timings show how often a reply is dipped for nothing.
-                timeline.note(dips_back=came_back)
+                # So the timings show how often a reply is dipped for nothing - added to what an
+                # earlier listen over the same reply counted.
+                timeline.note(dips_back=timeline.notes.get("dips_back", 0) + came_back)
 
     def _wake_waiting(self, wait: float = 0.0) -> Optional[Dict]:
         """
@@ -2675,8 +2700,9 @@ class Session:
         except queue.Empty:
             return None
 
-    def _stop_hearing_over(self, playback, feed: AudioFeed, wake: Optional[Dict],
-                           full: Optional[float]) -> Optional[Dict]:
+    def _stop_hearing_over(self, playback, feed: AudioFeed, wake: Optional[Dict], full: Optional[float],
+                           saying: Optional[str] = None, timeline: Optional[Timeline] = None,
+                           started: Optional[float] = None) -> Optional[Dict]:
         """
         Stops hearing what's said over a reply, and lets go of its listen - so the reply is
         finished as _heard_over finishes one, if there's no wake word to stop it.
@@ -2687,6 +2713,10 @@ class Session:
             wake: A wake word already taken from the satellite's wakes, or None.
             full: The reply's own volume, to bring it back up to while it's dipped - None if it
                 isn't.
+            saying: The reply's text, if the rest of it is listened over again once the voice may
+                cut in again, as _heard_over has it - or None.
+            timeline: The turn's Timeline, for that, or None.
+            started: When the reply started, for that, or None.
 
         Returns:
             As _heard_over.
@@ -2699,7 +2729,8 @@ class Session:
         if full is not None and wake is None:
             playback.fade_to(full, DIP_FADE)
         self._let_go_of_open_feed(feed)
-        return wake if wake is not None else self._heard_over(playback)
+        return wake if wake is not None else self._heard_over(playback, saying=saying, timeline=timeline,
+                                                              started=started)
 
     def _cut_in(self, playback, feed: AudioFeed, cut: Tuple[int, str], saying: str,
                 timeline: Optional[Timeline]) -> Dict:

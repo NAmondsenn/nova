@@ -1305,8 +1305,17 @@ class RemoteSatellite:
         """Whether the satellite's echo canceller is taking Nova's own sound out, as it says each time that changes."""
         ready = message.get("ready")
         if isinstance(ready, bool):
+            unheard = ready and message.get("unheard") is True
+            if (ready, unheard) != (self.echo_ready, self.echo_unheard):
+                # Said as it changes: it decides whether a voice may cut in on a reply there.
+                if unheard:
+                    logger.info(f"The {self.name} satellite's microphone doesn't hear its speaker, so none of "
+                                f"Nova's own sound is in what it hears")
+                else:
+                    taking = "is" if ready else "isn't"
+                    logger.info(f"The {self.name} satellite {taking} taking Nova's own sound out of what it hears")
             self.echo_ready = ready
-            self.echo_unheard = ready and message.get("unheard") is True
+            self.echo_unheard = unheard
         else:
             logger.warning(f"The {self.name} satellite sent echo_ready without true or false: {ascii(ready)[:40]}")
 
