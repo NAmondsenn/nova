@@ -61,6 +61,8 @@ class Vault:
         # when the name had been taken.
         self.last_name = ""
         self._last_stdout = self._last_stderr = ""
+        # The address the clone's origin was last seen to match, so it's checked only on a change.
+        self._origin = ""
 
     @property
     def set_up(self) -> bool:
@@ -87,12 +89,15 @@ class Vault:
             if not self.set_up:
                 return False
             if os.path.isdir(os.path.join(self.folder, ".git")):
-                return True
+                return self._same_origin()
             if os.path.lexists(self.folder):
                 shutil.rmtree(self.folder, ignore_errors=True)
-            result = self._call(["clone", "--quiet", "--", self._settings()["repository"],
-                                 self.folder], inside=False)
-            return result is not None
+            repository = self._settings()["repository"]
+            result = self._call(["clone", "--quiet", "--", repository, self.folder], inside=False)
+            if result is None:
+                return False
+            self._origin = repository
+            return True
         except Exception:
             logger.exception("Vault clone failed")
             self.last_error = "couldn't make the vault copy"
@@ -330,8 +335,22 @@ class Vault:
         return True
 
     def _ready(self) -> bool:
-        """Whether the vault is set up and its clone is there."""
-        return self.set_up and os.path.isdir(os.path.join(self.folder, ".git"))
+        """Whether the vault is set up and its clone is there, pointing at the address saved."""
+        return self.set_up and os.path.isdir(os.path.join(self.folder, ".git")) \
+            and self._same_origin()
+
+    def _same_origin(self) -> bool:
+        """Points the clone's origin at the address in the settings, if that was changed."""
+        repository = str(self._settings().get("repository"))
+        if repository == self._origin:
+            return True
+        result = self._call(["remote", "get-url", "origin"], record=False)
+        if result is None or result.stdout.strip() != repository:
+            if self._call(["remote", "set-url", "origin", repository]) is None:
+                return False
+            logger.info("Vault copy pointed at the repository now saved")
+        self._origin = repository
+        return True
 
     def _call(self, args: List[str], inside: bool = True,
               record: bool = True) -> Optional[subprocess.CompletedProcess]:

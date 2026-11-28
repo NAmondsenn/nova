@@ -328,3 +328,16 @@ def test_a_failed_git_call_logs_no_commit_subject(tmp_path, vault_settings, capl
     assert "git pull failed" in caplog.text and "pull conflict" in caplog.text
     assert "Shed roof" not in caplog.text and "could not apply" not in caplog.text
     assert "shed-roof" not in caplog.text
+
+
+def test_a_changed_repository_setting_is_used_by_an_existing_clone(tmp_path, vault_settings,
+                                                                    vault, origin):
+    assert vault.ensure_clone()
+    moved = str(tmp_path / "moved.git")
+    git("clone", "--bare", "-q", origin, moved)
+    vault_settings["repository"] = moved
+    # Saved straight away, with no new ensure_clone() first.
+    write(vault.plans_folder, "2026-11-28-garage.md", "# Garage")
+    assert vault.save("2026-11-28-garage.md", "Add plan: Garage")
+    assert "2026-11-28-garage.md" in files_in(moved, "plans")
+    assert "2026-11-28-garage.md" not in files_in(origin, "plans")
