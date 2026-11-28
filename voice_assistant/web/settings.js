@@ -594,6 +594,8 @@ const UPDATE_STATES = {
   failed: ["Failed", "bad"],
   needs_you: ["Needs you", "bad"],
   old: ["Old: update by hand once", "off"],
+  // The Mac, which its own deploy updates until it has an installer, so Update Nova passes it by.
+  own_deploy: ["Updated by its own deploy", "off"],
   // The brain's last update, which never began as Nova was busy.
   busy: ["Didn't start", "warning"],
 };

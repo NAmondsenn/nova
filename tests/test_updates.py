@@ -40,8 +40,9 @@ def repo(tmp_path):
 class FakeSatellite:
     """A satellite which keeps what it is sent."""
 
-    def __init__(self, name="pi", version=None, updates=True, format="bundle", nonces=NONCES, sends=True):
-        self.name, self.version, self.updates = name, version, updates
+    def __init__(self, name="pi", version=None, updates=True, format="bundle", nonces=NONCES, sends=True,
+                 machine=None):
+        self.name, self.version, self.updates, self.machine = name, version, updates, machine
         self.update_format, self.nonces = format, nonces
         self.sent = []
         self.sends = sends
@@ -82,6 +83,22 @@ def test_an_old_satellite_isnt_offered_and_shows_as_old(repo, tmp_path):
     assert satellite.sent == []
     only, = updates.versions(["pi"])["satellites"]
     assert (only["state"], only["reason"]) == ("old", "Update by hand once")
+
+
+def test_a_mac_which_takes_no_update_is_updated_by_its_own_deploy(repo, tmp_path):
+    updates, commits = make(repo, tmp_path)
+    mac = FakeSatellite(name="mac", version=None, updates=False, format=None, machine="mac")
+    updates.seen(mac)
+    assert updates.offer(mac) is False
+    assert mac.sent == []
+    # Not "old": its deploy is how it is updated until it has an installer, so nothing is out of date.
+    only, = updates.versions(["mac"])["satellites"]
+    assert (only["state"], only["reason"], only["command"]) == ("own_deploy", None, None)
+    # Update Nova passes it by.
+    assert updates.behind() == []
+    # Kept across a restart of the brain, as the page lists a Mac which is away.
+    again = Updates(str(repo[0]), commits[2], lambda name: "secret", str(tmp_path / "update"))
+    assert again.versions(["mac"])["satellites"][0]["state"] == "own_deploy"
 
 
 def test_a_commits_date_is_looked_up_once_however_often_the_page_asks(repo, tmp_path, monkeypatch):

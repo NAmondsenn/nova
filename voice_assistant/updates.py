@@ -29,6 +29,10 @@ BUNDLES_KEPT = 4
 # its code is replaced by hand once.
 OLD_REASON = "Update by hand once"
 
+# The kinds of machine updated only by a deploy of their own (deploy_mac.sh) until they have an
+# installer: one which takes no update is then as it should be, not old.
+OWN_DEPLOY = ("mac",)
+
 
 class Updates:
     """Offers satellites the brain's commit, and knows how each one's update is going."""
@@ -90,7 +94,8 @@ class Updates:
         """Notes a satellite which has connected - what it runs and how it updates."""
         with self._lock:
             self._known[satellite.name] = {"version": satellite.version, "updates": satellite.updates,
-                                           "format": satellite.update_format, "connected": True}
+                                           "format": satellite.update_format,
+                                           "machine": satellite.machine, "connected": True}
             # It has come back, so an update which was going on has ended one way or another.
             if self._states.get(satellite.name, {}).get("state") == "updating":
                 del self._states[satellite.name]
@@ -264,7 +269,8 @@ class Updates:
         Returns:
             {"brain": {"version", "short", "date"}, "satellites": [{"name", "version",
             "short", "date", "connected", "state", "reason", "command"}]}. State is
-            "current", "behind", "updating", "failed", "needs_you" or "old".
+            "current", "behind", "updating", "failed", "needs_you", "old", or "own_deploy" for
+            a Mac, which its own deploy updates until it has an installer.
         """
         with self._lock:
             known_entries = {name: dict(entry) for name, entry in self._known.items()}
@@ -275,7 +281,9 @@ class Updates:
             version = entry.get("version")
             reason = command = None
             kept = states.get(name)
-            if entry.get("updates") is False:
+            if entry.get("updates") is False and entry.get("machine") in OWN_DEPLOY:
+                state = "own_deploy"
+            elif entry.get("updates") is False:
                 state, reason = "old", OLD_REASON
             elif kept is not None and not (kept["state"] == "failed" and version == self.version):
                 state, reason, command = kept["state"], kept["reason"], kept["command"]
