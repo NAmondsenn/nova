@@ -155,19 +155,38 @@ class Vault:
                 self.last_name = name
                 if not self._commit(name, message) or not self.pull():
                     return False
-            if self._call(["push", "--quiet"]) is not None:
-                self.last_ok = datetime.now()
-                return True
-            # The remote moved between the pull and the push: once more.
-            if self._moved(self._last_stderr):
-                if self.pull() and self._call(["push", "--quiet"]) is not None:
-                    self.last_ok = datetime.now()
-                    return True
-            return False
+            return self._push()
         except Exception:
             logger.exception("Vault save failed")
             self.last_error = "save failed"
             return False
+
+    def push(self) -> bool:
+        """
+        Pulls and pushes commits already made, with no file to commit.
+
+        Returns:
+            Whether origin has them. On a failure the commits stay, to be tried again.
+        """
+        try:
+            if not self._ready() or not self.pull():
+                return False
+            return self._push()
+        except Exception:
+            logger.exception("Vault push failed")
+            self.last_error = "push failed"
+            return False
+
+    def _push(self) -> bool:
+        """Pushes after a pull, once more if the remote moved in between."""
+        if self._call(["push", "--quiet"]) is not None:
+            self.last_ok = datetime.now()
+            return True
+        if self._moved(self._last_stderr):
+            if self.pull() and self._call(["push", "--quiet"]) is not None:
+                self.last_ok = datetime.now()
+                return True
+        return False
 
     def leftovers(self) -> List[str]:
         """
@@ -205,6 +224,33 @@ class Vault:
         except Exception:
             logger.exception("Vault ahead check failed")
             return False
+
+    def ahead_names(self) -> List[str]:
+        """
+        Finds the plans in commits origin doesn't have yet.
+
+        Returns:
+            Names of .md files directly in the plans folder, still there, that commits ahead
+            of origin touched.
+        """
+        try:
+            if not self._ready():
+                return []
+            rel = os.path.relpath(self.plans_folder, self.folder)
+            result = self._call(["log", "-z", "--name-only", "--format=", "@{u}..HEAD", "--",
+                                 rel], record=False)
+            if result is None:
+                return []
+            names = set()
+            for path in result.stdout.replace("\n", "\0").split("\0"):
+                folder, _, base = path.rpartition("/")
+                if path and folder == rel and base.endswith(".md") \
+                        and os.path.isfile(os.path.join(self.plans_folder, base)):
+                    names.add(base)
+            return sorted(names)
+        except Exception:
+            logger.exception("Vault ahead names failed")
+            return []
 
     def rename_on_conflict(self, name: str) -> str:
         """

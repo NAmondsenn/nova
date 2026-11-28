@@ -283,3 +283,30 @@ def test_plan_is_put_back_if_the_rename_breaks(vault, monkeypatch):
     assert vault.rename_on_conflict("2026-11-28-garage.md") == ""
     assert os.listdir(vault.plans_folder).count("2026-11-28-garage.md") == 1
     assert not [n for n in os.listdir(vault.plans_folder) if n.endswith(".moving")]
+
+
+def test_ahead_names_and_push(vault, origin):
+    assert vault.ensure_clone()
+    hook = os.path.join(origin, "hooks", "pre-receive")
+    write(origin, "hooks/pre-receive", "#!/bin/sh\nexit 1\n")
+    os.chmod(hook, 0o755)
+    write(vault.plans_folder, "2026-11-28-garage.md", "# Garage")
+    assert not vault.save("2026-11-28-garage.md", "Add plan: Garage")
+    # A commit of something else ahead too, which isn't a plan.
+    write(vault.folder, "notes/other.md", "changed")
+    git("add", "notes/other.md", cwd=vault.folder)
+    git("commit", "-q", "-m", "Other", cwd=vault.folder)
+    assert vault.ahead_names() == ["2026-11-28-garage.md"]
+    assert not vault.push()
+    assert vault.last_error
+    os.remove(hook)
+    assert vault.push()
+    assert vault.last_ok is not None
+    assert not vault.ahead() and vault.ahead_names() == []
+    assert "2026-11-28-garage.md" in files_in(origin, "plans")
+
+
+def test_push_and_ahead_names_not_set_up(tmp_path):
+    vault = Vault(str(tmp_path / "vault"), lambda: {})
+    assert not vault.push()
+    assert vault.ahead_names() == []
