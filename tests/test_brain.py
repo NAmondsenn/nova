@@ -4463,8 +4463,10 @@ def test_plans_words_go_to_the_phone_topic_or_the_log_with_no_ntfy(make_brain, c
     assert wait_for(lambda: brain.ntfy.sent)
     assert brain.ntfy.sent == [("phone", "Nova plans", "It's saved.")]
     brain.ntfy = None
-    brain._tell_plans("Again.")
+    brain._tell_plans("Plan 'Shed roof' is in the vault now.")
     assert "nowhere to go" in caplog.text
+    # The log never carries a plan's title or the message's words.
+    assert "Shed roof" not in caplog.text and "in the vault now" not in caplog.text
 
 
 def test_the_satellite_going_ends_the_conversation(brain, connect):

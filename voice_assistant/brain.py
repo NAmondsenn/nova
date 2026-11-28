@@ -2140,7 +2140,7 @@ class Brain:
         """Sends Plans' word on a plan to his phone."""
         phone = self.ntfy.phone if self.ntfy else ""
         if not phone:
-            logger.warning("A plan's message had nowhere to go, with no phone topic for ntfy: %s", message)
+            logger.warning("A plan's message had nowhere to go, with no phone topic for ntfy")
             return
         self.ntfy.send_soon(phone, message, title="Nova plans", waits=(60, 300))
 
