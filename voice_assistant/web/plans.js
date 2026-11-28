@@ -14,6 +14,9 @@
 "use strict";
 
 (() => {
+  // Which view was asked for last, so a slow answer to an earlier one doesn't draw over it.
+  let current = 0;
+
   // Where the list and a note are asked for.
   const LIST = "/api/plans";
   const NOTE = "/api/plans/note";
@@ -33,7 +36,7 @@
 
   // A note without its front matter: the --- lines at the very start and what's between them.
   function stripFrontMatter(text) {
-    const match = /^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
+    const match = /^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/.exec(text);
     return match ? text.slice(match[0].length) : text;
   }
 
@@ -101,14 +104,17 @@
   }
 
   // The answer to a request, or what to say if it isn't one: null when it's been said.
-  async function asked(address) {
+  async function asked(address, mine) {
     let response;
     try {
       response = await fetch(address, { cache: "no-store", credentials: "same-origin" });
     } catch {
+      if (mine !== current) return null;
       say("Nova can't be reached just now. Try again in a moment.");
       return null;
     }
+    // A newer view has been asked for since: this answer is out of date, and says nothing.
+    if (mine !== current) return null;
     // 401 through NPM without a login, 403 on the tailnet for a login not let in.
     if (response.status === 401 || response.status === 403) {
       say("Log in to Nova's page first, then open your plans again.", "/", "Log in");
@@ -119,16 +125,20 @@
       return null;
     }
     try {
-      if (response.ok) return await response.json();
+      if (response.ok) {
+        const json = await response.json();
+        return mine === current ? json : null;
+      }
     } catch {
       // Said below.
     }
+    if (mine !== current) return null;
     say("Nova couldn't open your plans just now. Try again in a moment.");
     return null;
   }
 
-  async function showList() {
-    const found = await asked(LIST);
+  async function showList(mine) {
+    const found = await asked(LIST, mine);
     if (!found) return;
     const plans = Array.isArray(found.plans) ? found.plans : [];
     if (!plans.length) {
@@ -157,8 +167,8 @@
     list.hidden = false;
   }
 
-  async function showNote(name) {
-    const found = await asked(`${NOTE}?name=${encodeURIComponent(name)}`);
+  async function showNote(name, mine) {
+    const found = await asked(`${NOTE}?name=${encodeURIComponent(name)}`, mine);
     if (!found) return;
     const body = document.getElementById("body");
     const parsed = new DOMParser().parseFromString(drawNote(String(found.text)), "text/html");
@@ -178,11 +188,12 @@
     } catch {
       name = "";
     }
-    return name ? showNote(name) : showList();
+    current += 1;
+    return name ? showNote(name, current) : showList(current);
   }
 
   // Only in a browser's page - the tests also run this with no page at all.
   const ready = typeof document === "undefined" || !document ? Promise.resolve() : show();
   if (typeof document !== "undefined" && document) window.addEventListener("hashchange", show);
-  globalThis.NovaPlans = { drawNote, stripFrontMatter, ready };
+  globalThis.NovaPlans = { drawNote, stripFrontMatter, show, ready };
 })();

@@ -83,3 +83,18 @@ def test_read_plan_refuses_anything_not_listed(tmp_path):
     assert read_plan([str(tmp_path)], "a.md") == "# A"
     for bad in ("../secret.md", "/etc/passwd", "a", "", "sub/a.md"):
         assert read_plan([str(tmp_path)], bad) is None
+
+
+def test_a_link_out_of_the_folder_is_neither_listed_nor_read(tmp_path):
+    folder, outside = tmp_path / "plans", tmp_path / "outside"
+    folder.mkdir()
+    outside.mkdir()
+    (outside / "secret.md").write_text("# Secret\n")
+    (folder / "2026-11-20-real.md").write_text("# Real\n")
+    os.symlink(outside / "secret.md", folder / "2026-11-21-link.md")
+    os.symlink(outside, folder / "sub")
+    os.symlink(folder / "2026-11-20-real.md", folder / "2026-11-22-inside.md")
+    assert [e.name for e in list_plans([str(folder)])] == ["2026-11-20-real.md"]
+    assert read_plan([str(folder)], "2026-11-21-link.md") is None
+    assert read_plan([str(folder)], "2026-11-22-inside.md") is None
+    assert read_plan([str(folder)], "2026-11-20-real.md") == "# Real\n"

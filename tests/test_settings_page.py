@@ -4795,6 +4795,13 @@ def test_plans_api_lists_newest_first(plans_served):
         {"name": "2026-11-20-garage-shelving.md", "title": "Garage shelving", "day": "2026-11-20"}]}
 
 
+def test_plans_api_does_not_follow_a_link_out(plans_served, files):
+    os.symlink(files / "secret.md", files / "plans" / "2026-11-26-link.md")
+    assert "2026-11-26-link.md" not in [one["name"] for one in json.loads(_ask(plans_served, "/api/plans")[2])["plans"]]
+    status, _, body = _ask(plans_served, "/api/plans/note?name=2026-11-26-link.md")
+    assert (status, json.loads(body)) == (404, {"success": False, "message": "There's no plan by that name."})
+
+
 def test_plans_api_with_none_set_up(served):
     served.brain.plans = None
     assert json.loads(_ask(served, "/api/plans")[2]) == {"plans": []}

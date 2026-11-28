@@ -111,6 +111,13 @@ def _split(text: str) -> tuple:
     return [], lines
 
 
+def _plain_file(path: str, folder: str) -> bool:
+    """Whether a path is a real file directly in its folder: not a link out of it, and not a link at all."""
+    if os.path.islink(path) or not os.path.isfile(path):
+        return False
+    return os.path.dirname(os.path.realpath(path)) == os.path.realpath(folder)
+
+
 def _entry(path: str, name: str) -> Optional[PlanEntry]:
     """Makes the entry for one file, or None if it can't be read."""
     try:
@@ -160,7 +167,7 @@ def list_plans(folders: Sequence[str]) -> List[PlanEntry]:
             continue
         for name in names:
             path = os.path.join(folder, name)
-            if name in seen or not name.endswith(".md") or not os.path.isfile(path):
+            if name in seen or not name.endswith(".md") or not _plain_file(path, folder):
                 continue
             entry = _entry(path, name)
             if entry:
@@ -183,7 +190,7 @@ def read_plan(folders: Sequence[str], name: str) -> Optional[str]:
         return None
     for folder in folders:
         path = os.path.join(folder, name)
-        if os.path.isfile(path):
+        if _plain_file(path, folder):
             try:
                 with open(path, encoding="utf-8", errors="replace") as f:
                     return f.read()

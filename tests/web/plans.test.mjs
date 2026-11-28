@@ -80,3 +80,58 @@ test("front matter is stripped, and only at the very start", () => {
 test("drawNote does not draw front matter", () => {
   assert.ok(!drawNote("---\nupdated: 2026-11-20\n---\n# Title").includes("updated"));
 });
+
+test("empty front matter is stripped too", () => {
+  assert.equal(stripFrontMatter("---\n---\n# T"), "# T");
+  assert.equal(drawNote("---\n---\n# T"), "<h1>T</h1>");
+});
+
+test("a note with Windows line endings is drawn as with Unix ones", () => {
+  const text = "---\r\nupdated: 2026-11-20\r\n---\r\n# T\r\n\r\n- a\r\n- [x] b\r\n\r\nEnd";
+  assert.equal(drawNote(text), drawNote(text.replaceAll("\r\n", "\n")));
+  assert.ok(!drawNote(text).includes("\r") && !drawNote(text).includes("updated"));
+});
+
+test("a note with no headings is paragraphs", () => {
+  assert.equal(drawNote("Just words.\n\nMore words."), "<p>Just words.</p><p>More words.</p>");
+});
+
+test("a note of only front matter draws nothing", () => {
+  assert.equal(drawNote("---\nupdated: 2026-11-20\n---\n"), "");
+});
+
+test("a very long line is drawn whole, and escaped", () => {
+  const long = "<b>".repeat(20000);
+  const html = drawNote(long);
+  assert.equal(html, `<p>${"&lt;b&gt;".repeat(20000)}</p>`);
+  const bold = drawNote("**" + "a".repeat(100000) + "**");
+  assert.equal(bold.length, "<p><strong></strong></p>".length + 100000);
+});
+
+// The page's script over a small stand-in for the page, to see what a slow answer does.
+test("a slow answer to an earlier view doesn't draw over a newer one", async () => {
+  const nodes = {};
+  const node = () => ({ hidden: true, textContent: "", children: [], replaceChildren(...c) { this.children = c; }, append(...c) { this.children.push(...c); } });
+  for (const id of ["list", "note", "body", "message", "message-link"]) nodes[id] = node();
+  const waiting = [];
+  const location = { hash: "#a.md" };
+  const sandbox = {
+    document: { getElementById: (id) => nodes[id], createElement: node, importNode: (n) => n },
+    window: { addEventListener() {}, scrollTo() {}, location },
+    DOMParser: class { parseFromString(html) { return { body: { childNodes: [{ html }] } }; } },
+    fetch: (address) => new Promise((resolve) => waiting.push({ address, resolve })),
+    encodeURIComponent, decodeURIComponent, Array, String, Date, Promise,
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(SCRIPT, sandbox);
+  const reply = (index, body) => waiting[index].resolve({ ok: true, status: 200, json: async () => body });
+  assert.ok(waiting[0].address.includes("name=a.md"));
+  location.hash = "#b.md";
+  sandbox.NovaPlans.show();
+  reply(1, { name: "b.md", text: "# B" });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  reply(0, { name: "a.md", text: "# A" });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(nodes.body.children.length, 1);
+  assert.equal(nodes.body.children[0].html, "<h1>B</h1>");
+});
