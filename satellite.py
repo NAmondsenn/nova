@@ -930,9 +930,9 @@ class Satellite:
             return
         try:
             if self.system_volume.unmute_if_muted():
-                logger.info("Windows was muted, so it's unmuted for the press")
+                logger.info("The computer was muted, so it's unmuted for the press")
         except Exception as e:
-            logger.warning(f"Couldn't check whether Windows is muted ({type(e).__name__})")
+            logger.warning(f"Couldn't check whether the computer is muted ({type(e).__name__})")
             if isinstance(e, TimeoutError):
                 # Its thread is stuck, so the microphone would only wait as long again.
                 return
@@ -943,14 +943,14 @@ class Satellite:
             try:
                 opened = self.system_volume.unmute_microphone_if_muted()
             except Exception as e:
-                logger.warning(f"Couldn't check whether Windows' microphone is muted ({type(e).__name__})")
+                logger.warning(f"Couldn't check whether the computer's microphone is muted ({type(e).__name__})")
                 return
             if opened:
                 self._mic_held_open = True
                 self._keep_mic_held_open(True)
                 changed = self._note_mic(False)
         if opened:
-            logger.info("Windows' microphone was muted, so it's unmuted for this turn")
+            logger.info("The computer's microphone was muted, so it's unmuted for this turn")
             if changed:
                 self._tray_changed()
 
@@ -973,14 +973,14 @@ class Satellite:
                 self.system_volume.mute_microphone(True)
                 muted = True
             except Exception as e:
-                logger.warning(f"Couldn't mute Windows' microphone again after the recording ({type(e).__name__})")
+                logger.warning(f"Couldn't mute the computer's microphone again after the recording ({type(e).__name__})")
                 muted = False
             self._mic_held_open = False
             self._keep_mic_held_open(False)
             # One which failed is left on, as last seen, and the tray is told it isn't muted.
             changed = self._note_mic(True if muted else self._mic_seen)
         if muted:
-            logger.info("Windows' microphone is muted again, as it was before the press")
+            logger.info("The computer's microphone is muted again, as it was before the press")
         if changed:
             self._tray_changed()
 
@@ -1641,7 +1641,7 @@ class Satellite:
             return bool(self.system_volume.microphone_muted())
         except Exception as e:
             if not self._mic_look_failed:
-                logger.warning(f"Couldn't look at whether Windows' microphone is muted ({type(e).__name__})")
+                logger.warning(f"Couldn't look at whether the computer's microphone is muted ({type(e).__name__})")
                 self._mic_look_failed = True
             return None
 
@@ -1733,7 +1733,7 @@ class Satellite:
         # With nothing held: this takes _mic_lock, and the speaker is used after it lets go.
         answer = self._mute_microphone({"mute": not muted, "minutes": self._mic_minutes})
         if "muted" not in answer:
-            logger.info("Windows' microphone couldn't be changed from the menu, so no sound is played")
+            logger.info("The computer's microphone couldn't be changed from the menu, so no sound is played")
             return
         sound = MIC_OFF_SOUND if answer["muted"] else MIC_ON_SOUND
         self.speaker.play_file(os.path.join(self.sounds_folder, sound), volume=self.state.volume("general"))
@@ -1743,13 +1743,13 @@ class Satellite:
         try:
             if os.path.exists(NO_LOGON_MARK):
                 os.remove(NO_LOGON_MARK)
-                logger.info("Nova will start when he signs in to Windows")
+                logger.info("Nova will start when he signs in")
             else:
                 with open(NO_LOGON_MARK, "w"):
                     pass
-                logger.info("Nova won't start when he signs in to Windows")
+                logger.info("Nova won't start when he signs in")
         except OSError as e:
-            logger.warning(f"Couldn't change whether Nova starts with Windows ({type(e).__name__})")
+            logger.warning(f"Couldn't change whether Nova starts at sign-in ({type(e).__name__})")
         self._tray_changed()
 
     def _leave(self, code: int, why: str):
@@ -2173,9 +2173,9 @@ class Satellite:
         try:
             now = self.system_volume.change(**change)
         except Exception as e:
-            logger.warning(f"Couldn't change Windows' volume ({type(e).__name__})")
+            logger.warning(f"Couldn't change the computer's volume ({type(e).__name__})")
             return {"error": NO_VOLUME}
-        logger.info(f"Windows' volume is at {now['level']} percent{', muted' if now['muted'] else ''}")
+        logger.info(f"The computer's volume is at {now['level']} percent{', muted' if now['muted'] else ''}")
         return {"said": "Muted." if now["muted"] else f"Volume {now['level']} percent.", **now}
 
     def _play_before_muting(self):
@@ -2190,7 +2190,7 @@ class Satellite:
             if playback is not None:
                 playback.wait(MUTE_SOUND_WAIT)
         except Exception as e:
-            logger.warning(f"Couldn't play the sound before muting Windows ({type(e).__name__})")
+            logger.warning(f"Couldn't play the sound before muting the computer ({type(e).__name__})")
 
     def _mute_microphone(self, message: Dict) -> Dict:
         """
@@ -2207,7 +2207,7 @@ class Satellite:
             try:
                 muted = self.system_volume.mute_microphone(mute)
             except Exception as e:
-                logger.warning(f"Couldn't change Windows' microphone ({type(e).__name__})")
+                logger.warning(f"Couldn't change the computer's microphone ({type(e).__name__})")
                 return {"error": NO_MICROPHONE}
             # Said by voice, so a press's recording ending doesn't change it back.
             self._mic_held_open = False
@@ -2216,7 +2216,7 @@ class Satellite:
         self._mic_changed.set()
         if changed:
             self._tray_changed()
-        logger.info(f"Windows' microphone is {f'muted for {minutes} minutes' if muted else 'on'}")
+        logger.info(f"The computer's microphone is {f'muted for {minutes} minutes' if muted else 'on'}")
         return {"said": "Microphone off." if muted else "Microphone on.", "muted": muted}
 
     def _load_mic_mute(self) -> Tuple[Optional[float], bool]:
@@ -2230,7 +2230,7 @@ class Satellite:
         try:
             kept = storage.load_json(MIC_MUTE_FILE)
         except (OSError, ValueError) as e:
-            logger.warning(f"Couldn't read when Windows' microphone comes back on ({type(e).__name__})")
+            logger.warning(f"Couldn't read when the computer's microphone comes back on ({type(e).__name__})")
             return None, False
         if not isinstance(kept, dict):
             return None, False
@@ -2284,7 +2284,7 @@ class Satellite:
                 storage.save_json(MIC_MUTE_FILE, {"until": until})
         except OSError as e:
             # Kept here all the same: only a restart before it's due would lose it.
-            logger.warning(f"Couldn't keep when Windows' microphone comes back on ({type(e).__name__})")
+            logger.warning(f"Couldn't keep when the computer's microphone comes back on ({type(e).__name__})")
 
     def _unmute_mic_when_due(self):
         """Waits for a mute of Windows' microphone by Nova to run out, and turns it back on, until the satellite stops."""
@@ -2330,7 +2330,7 @@ class Satellite:
         if changed:
             self._tray_changed()
         if ended:
-            logger.info("Windows' microphone was turned back on by hand, so Nova's mute of it is over")
+            logger.info("The computer's microphone was turned back on by hand, so Nova's mute of it is over")
         return ended
 
     def _mic_mute_ran_out(self, until: float):
@@ -2351,15 +2351,15 @@ class Satellite:
                 # Asked whatever the press did: he may have muted it by hand during the turn.
                 back_on = self.system_volume.unmute_microphone_if_muted() or held
             except Exception as e:
-                logger.warning(f"Couldn't turn Windows' microphone back on ({type(e).__name__})")
+                logger.warning(f"Couldn't turn the computer's microphone back on ({type(e).__name__})")
                 return
             changed = self._note_mic(False)
         if changed:
             self._tray_changed()
         if not back_on:
-            logger.info("Nova's mute of Windows' microphone ran out, but it was already on")
+            logger.info("Nova's mute of the computer's microphone ran out, but it was already on")
             return
-        logger.info("Nova's mute of Windows' microphone ran out, so it's back on")
+        logger.info("Nova's mute of the computer's microphone ran out, so it's back on")
         self.speaker.play_file(os.path.join(self.sounds_folder, MIC_ON_SOUND), volume=self.state.volume("general"))
 
     def _restart(self, message: Dict, payload: bytes):

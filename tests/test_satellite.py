@@ -3016,7 +3016,7 @@ def test_a_press_unmutes_a_muted_windows_before_the_chime(brain, make, pc, caplo
     made, order = press_on_pc(brain, make, muted=True)
     assert order == ["unmute", "chime"]
     assert made.system_volume.changes == []
-    assert "Windows was muted, so it's unmuted for the press" in caplog.text
+    assert "The computer was muted, so it's unmuted for the press" in caplog.text
 
 
 def test_a_press_leaves_windows_alone_when_it_is_not_muted(brain, make, pc):
@@ -3049,7 +3049,7 @@ def test_a_press_works_without_a_system_volume(brain, make, monkeypatch, downloa
 def test_a_press_still_chimes_when_windows_does_not_answer(brain, make, pc, caplog):
     made, order = press_on_pc(brain, make, muted=True, fail=True)
     assert order == ["chime"]
-    assert "Couldn't check whether Windows is muted (TimeoutError)" in caplog.text
+    assert "Couldn't check whether the computer is muted (TimeoutError)" in caplog.text
 
 
 def test_mic_mutes_and_unmutes_windows_microphone(brain, make, pc):
@@ -3101,7 +3101,7 @@ def test_a_mute_by_nova_runs_out_and_the_microphone_comes_back_on_with_a_sound(b
     assert made.system_volume.mic_muted is False and made.system_volume.mic_unmutes == 1
     assert mic_on_sounds(made) == [os.path.join(made.sounds_folder, "mic_on.wav")]
     assert not os.path.exists(satellite.MIC_MUTE_FILE)
-    assert "Nova's mute of Windows' microphone ran out, so it's back on" in caplog.text
+    assert "Nova's mute of the computer's microphone ran out, so it's back on" in caplog.text
 
 
 def test_a_mute_run_out_after_a_hand_unmute_does_nothing(brain, make, pc, monkeypatch, caplog):
@@ -3234,14 +3234,14 @@ def test_a_press_unmutes_a_muted_microphone_for_the_turn_only(brain, make, pc, c
     # On before the press sound, which comes before any of the recording is sent.
     assert order == ["mic unmute", "chime"]
     assert made.system_volume.audio_before_mic_unmute == 0
-    assert "Windows' microphone was muted, so it's unmuted for this turn" in caplog.text
+    assert "The computer's microphone was muted, so it's unmuted for this turn" in caplog.text
     # Still on once the recording has ended: the turn isn't over until the brain says.
     time.sleep(0.2)
     assert made.system_volume.mic_muted is False
     end_turn(brain)
     assert wait_for(lambda: "mic mute" in order)
     assert order == ["mic unmute", "chime", "mic mute"] and made.system_volume.mic_muted is True
-    assert "Windows' microphone is muted again, as it was before the press" in caplog.text
+    assert "The computer's microphone is muted again, as it was before the press" in caplog.text
 
 
 def test_the_microphone_stays_on_for_the_answer_to_a_question(brain, make, pc):
@@ -3394,7 +3394,7 @@ def test_a_microphone_which_cant_be_looked_at_is_logged_once(brain, make, pc, mo
     until = made._mic_until
     made.system_volume.mic_fail = True
     time.sleep(0.2)
-    assert caplog.text.count("Couldn't look at whether Windows' microphone is muted (OSError)") == 1
+    assert caplog.text.count("Couldn't look at whether the computer's microphone is muted (OSError)") == 1
     assert made._mic_until == until
 
 
@@ -3464,7 +3464,7 @@ def test_a_press_leaves_the_microphone_alone_when_it_is_not_muted(brain, make, p
 def test_a_press_goes_on_when_the_microphone_cant_be_reached(brain, make, pc, caplog):
     made, order = press_on_pc(brain, make, muted=True, mic_fail=True)
     assert order == ["unmute", "chime"]
-    assert "Couldn't check whether Windows' microphone is muted (OSError)" in caplog.text
+    assert "Couldn't check whether the computer's microphone is muted (OSError)" in caplog.text
 
 
 def test_the_system_volume_is_closed_with_the_satellite(brain, make, pc):
@@ -4579,7 +4579,7 @@ def test_mute_from_the_menu_which_fails_plays_nothing(brain, make, pc, caplog):
     with caplog.at_level(logging.INFO):
         made.tray.on_choice("mute")
     assert made.speaker.files() == [] and made._mic_until is None
-    assert "Couldn't change Windows' microphone" in caplog.text
+    assert "Couldn't change the computer's microphone" in caplog.text
 
 
 def test_mute_from_the_menu_does_nothing_with_no_microphone_to_reach(brain, make, pc):
@@ -4707,7 +4707,7 @@ def test_start_with_windows_which_cant_be_saved_is_logged(brain, make, tmp_path,
     made = tray_pressable(brain, make)
     with caplog.at_level(logging.WARNING):
         made.tray.on_choice("at_logon")
-    assert "Couldn't change whether Nova starts with Windows" in caplog.text
+    assert "Couldn't change whether Nova starts at sign-in" in caplog.text
     assert made._app_state().at_logon is True
 
 
@@ -5085,7 +5085,7 @@ def test_starting_a_conversation_unmutes_windows(brain, make, pc, caplog):
     conversation(brain)
     assert wait_for(lambda: volume.mic_muted is False and volume.muted is False)
     assert volume.mic_unmutes == 1 and volume.unmutes == 1
-    assert "Windows' microphone was muted, so it's unmuted for this turn" in caplog.text
+    assert "The computer's microphone was muted, so it's unmuted for this turn" in caplog.text
 
     # A turn's end doesn't mute it again, as it would after a press: it stays on for the
     # whole conversation...

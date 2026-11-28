@@ -695,7 +695,7 @@ class ComputerControl:
         if not reply["success"]:
             return reply
         state = "off" if reply.get("muted", muted) else "on"
-        logger.info(f"Windows' microphone on the {target} satellite is {state}")
+        logger.info(f"The microphone on the {target} satellite is {state}")
         if state == "off":
             # Nothing on the computer can hear him now, so a conversation there ends - with the falling
             # sound and nothing said, as it was his doing.
