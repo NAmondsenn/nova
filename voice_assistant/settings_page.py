@@ -783,6 +783,7 @@ class SettingsPage:
                           # A PC or a Mac keeps its switch and names after the brain restarts, before it's heard from.
                           "opens": name in opening or rooms.machine(name) in COMPUTER_MACHINES,
                           "opens_on": rooms.opens_things(name),
+                          "ready_sound": rooms.ready_sound(name),
                           "apps_found": len(computers.apps(name)), "app_names": rooms.app_names(name),
                           # As saved: the PCs it is one of come from home_choices_state, as Home Assistant is slow to ask.
                           "pc_device": rooms.pc_device(name),
@@ -2441,6 +2442,35 @@ class SettingsPage:
                     f"{'open' if on else 'opening'} things")
         return {"success": True, "message": f"{name} opens things now." if on else f"{name} won't open things now."}
 
+    def set_ready_sound(self, name, on, who: str) -> Dict:
+        """
+        Has a satellite play a sound when it has started and is ready to listen, or stops it. See
+        SatelliteRooms.set_ready_sound. The types are checked here, as bool("false") would be True.
+
+        Args:
+            name: The satellite, as the page sent it.
+            on: Whether it plays it.
+            who: The Tailscale login asking, for the log.
+
+        Returns:
+            Dict with 'success' and a 'message'.
+        """
+        if not (isinstance(name, str) and isinstance(on, bool)):
+            return {"success": False, "message": "That didn't make sense."}
+        names = self._satellite_names()
+        if names is None:
+            return {"success": False, "message": SATELLITES_UNREADABLE}
+        if name not in names:
+            return {"success": False, "message": f"There's no satellite called {name}."}
+        try:
+            self.brain.rooms.set_ready_sound(name, on)
+        except OSError as e:
+            logger.error(f"Settings page: couldn't save whether the {name} satellite plays a sound when it's ready: {e}")
+            return {"success": False, "message": "That couldn't be saved."}
+        logger.info(f"Settings page: {who} switched {'on' if on else 'off'} the sound when the {name} satellite is ready")
+        return {"success": True,
+                "message": f"{name} plays a sound when it's ready." if on else f"{name} won't play a sound when it's ready."}
+
     def set_shortcut(self, name, text, who: str) -> Dict:
         """
         Sets the keys a computer listens on to start Nova listening, and sends it them at once.
@@ -3160,6 +3190,7 @@ ACTIONS: Dict[str, Callable[[SettingsPage, Dict, str], Dict]] = {
     "/api/satellites/travels": lambda page, body, who: page.set_travels(body["name"], body["on"], who),
     "/api/satellites/called": lambda page, body, who: page.set_called(body["name"], body["called"], who),
     "/api/satellites/opens": lambda page, body, who: page.set_opens(body["name"], body["on"], who),
+    "/api/satellites/ready-sound": lambda page, body, who: page.set_ready_sound(body["name"], body["on"], who),
     "/api/satellites/shortcut": lambda page, body, who: page.set_shortcut(body["name"], body["text"], who),
     "/api/satellites/app-names": lambda page, body, who: page.set_app_names(body["name"], body["text"], who),
     "/api/satellites/pc": lambda page, body, who: page.set_pc(body["name"], body["device"], who),

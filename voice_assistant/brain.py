@@ -136,6 +136,13 @@ ALARMS_RESENT = 3600
 # ringing it, so nothing took the ringing over when the report came again.
 AWAY_WAIT = 2.0
 
+# The sound a satellite is played, from the sounds folder, once it has started and is ready to listen.
+READY_SOUND = "ready.wav"
+
+# How long after it connects a satellite can still be played its ready sound, in seconds - see
+# Brain._announce_ready.
+READY_SOUND_WITHIN = 30
+
 # How often listening for satellites checks whether it's been stopped, in seconds - and
 # so how often it tells the watchdog the brain is still working.
 #
@@ -1839,6 +1846,8 @@ class Brain:
         # starting its session, which that leaves out - so it's logged, to be watched.
         logger.info(f"The {satellite.name} satellite was caught up {time.monotonic() - hello_at:.2f} seconds "
                     f"after its hello")
+        # Before it counts as caught up, so what it decided is settled by then.
+        self._play_ready_sound(session)
         with self._lock:
             if self.sessions.get(satellite.name) is session:
                 self._caught_up.add(satellite.name)
@@ -1847,6 +1856,47 @@ class Brain:
         self.update.caught_up(satellite.name)
         self._resume_music(session)
         return True
+
+    def _play_ready_sound(self, session: Session) -> None:
+        """
+        Plays sounds/ready.wav on a satellite which says this is its first connection since it
+        started - a boot, a hand restart or the restart after an update, but never a reconnect
+        after the brain restarted or the link dropped, which don't say so. Not in the quiet
+        hours which ntfy keeps (the same function as the battery watcher's, so there is one
+        night) nor if he switched it off for that satellite on the settings page. It is played
+        as an announcement without words, which waits for any turn the satellite is in, on a
+        thread of its own so catching the satellite up isn't held for it, at the general volume
+        as the success chime is. A satellite whose catch-up fails is let go and connects again
+        as no longer fresh, so that start has no sound - accepted, as it is rare and harmless.
+
+        Args:
+            session: The satellite's session, just caught up.
+        """
+        satellite = session.satellite
+        if not getattr(satellite, "fresh", False):
+            return
+        name = satellite.name
+        if not self.rooms.ready_sound(name):
+            logger.info(f"The {name} satellite is ready, but its sound is switched off")
+            return
+        if (self.ntfy or self._night).quiet():
+            logger.info(f"The {name} satellite is ready, but it's quiet hours, so no sound is played")
+            return
+        logger.info(f"The {name} satellite is ready, so its sound is played")
+        # ringing, as that is what keeps the reminder sound's switch from silencing it.
+        threading.Thread(target=self._announce_ready, args=(session,), daemon=True,
+                         name=f"ready-{name}").start()
+
+    def _announce_ready(self, session: Session) -> None:
+        """Plays the ready sound on a satellite, logging why not if it can't be. Never raises."""
+        # Dropped if it would come late, held up behind a turn or an alarm: a chime a minute
+        # after the start would only be a puzzle.
+        connected_at = time.monotonic()
+        try:
+            session.announce(None, READY_SOUND, ringing=True, volume_kind="general",
+                             still_wanted=lambda: time.monotonic() - connected_at < READY_SOUND_WITHIN)
+        except Exception:
+            logger.exception(f"The {session.satellite.name} satellite's ready sound couldn't be played")
 
     def _resume_music(self, session: Session) -> None:
         """

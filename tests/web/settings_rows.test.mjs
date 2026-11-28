@@ -1196,6 +1196,29 @@ test("the opening switch and the app names are sent as they are changed", async 
     { path: "/api/satellites/app-names", name: "pc", text: "GTA = Grand Theft Auto V Enhanced " }]));
 });
 
+// The sound when a satellite is ready: a switch on every satellite's row, whatever it can do.
+const readySwitch = (row) => row.querySelectorAll("label").find((one) => one.textContent.startsWith("Sound when it's ready"));
+
+test("every satellite has the ready sound switch, as the brain says it is", async () => {
+  const shown = page({ state: { ...STATE, satellites: [
+    { ...OPENING[1], ready_sound: true }, { ...OPENING[1], name: "pi", ready_sound: false }], satellite: null } });
+  await shown.context.load();
+  const mac = readySwitch(satelliteRow(shown, "mac")).querySelector("input");
+  assert.equal(mac.checked, true);
+  assert.equal(mac.getAttribute("role"), "switch");
+  assert.equal(readySwitch(satelliteRow(shown, "pi")).querySelector("input").checked, false);
+});
+
+test("the ready sound switch is sent as it is changed", async () => {
+  const shown = page({ state: { ...STATE, satellites: [{ ...OPENING[1], ready_sound: true }], satellite: null } });
+  await shown.context.load();
+  const posts = posting(shown);
+  const box = readySwitch(satelliteRow(shown, "mac")).querySelector("input");
+  box.checked = false;
+  for (const listener of box.listeners.change || []) await listener({});
+  assert.equal(JSON.stringify(posts), JSON.stringify([{ path: "/api/satellites/ready-sound", name: "mac", on: false }]));
+});
+
 // The shortcut a push-to-talk satellite listens on: its box, by its words, and the line which says another program has it.
 const SHORTCUTS = [
   { name: "pc", connected: true, default: false, travels: false, machine: "pc", called: [], saves_notes: true,

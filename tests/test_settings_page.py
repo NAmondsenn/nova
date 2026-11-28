@@ -64,7 +64,7 @@ LOGIN = "you@example.com"
 
 # What the page says of a satellite nothing is known of: not what machine it is, what else it's called, whether it
 # saves notes or opens things, or which PC it is.
-UNKNOWN = {"machine": None, "called": [], "saves_notes": False, "opens": False, "opens_on": True, "apps_found": 0,
+UNKNOWN = {"machine": None, "called": [], "saves_notes": False, "opens": False, "opens_on": True, "ready_sound": True, "apps_found": 0,
            "app_names": {}, "pc_device": None, "shortcut": "ctrl+alt+n", "shortcut_taken": False}
 
 
@@ -276,6 +276,9 @@ class FakeRooms:
         return []
 
     def opens_things(self, name):
+        return True
+
+    def ready_sound(self, name):
         return True
 
     def app_names(self, name):
@@ -2707,6 +2710,21 @@ def test_a_pc_keeps_its_switch_after_the_brain_restarts(files, tmp_path):
     shown = {each["name"]: each for each in page.state()["satellites"]}
     assert (shown["pc"]["opens"], shown["pc"]["apps_found"]) == (True, 0)
     assert shown["mac"]["opens"] is True and shown["pi"]["opens"] is False
+
+
+def test_the_page_shows_and_saves_the_sound_when_a_satellite_is_ready(files, tmp_path, caplog):
+    page = _opening(tmp_path)
+    # On until he says otherwise, for every satellite whatever it can do.
+    assert page.state()["satellites"][0]["ready_sound"] is True
+    with caplog.at_level(logging.INFO):
+        assert page.set_ready_sound("pc", False, LOGIN) == {"success": True, "message": "pc won't play a sound when it's ready."}
+    assert page.brain.rooms.ready_sound("pc") is False
+    assert page.state()["satellites"][0]["ready_sound"] is False
+    assert f"Settings page: {LOGIN} switched off the sound when the pc satellite is ready" in caplog.text
+    assert page.set_ready_sound("pc", True, LOGIN)["message"] == "pc plays a sound when it's ready."
+    assert page.brain.rooms.ready_sound("pc") is True
+    assert page.set_ready_sound("ghost", True, LOGIN)["success"] is False
+    assert page.set_ready_sound("pc", "false", LOGIN) == {"success": False, "message": "That didn't make sense."}
 
 
 def test_set_opens_saves_the_switch(files, tmp_path, caplog):

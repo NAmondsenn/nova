@@ -278,6 +278,21 @@ def test_opens_things_default_on_and_saved(tmp_path):
     assert _rooms(tmp_path).opens_things("pc") is True
 
 
+def test_the_ready_sound_defaults_on_and_is_saved(tmp_path):
+    rooms = _rooms(tmp_path)
+    rooms.seen("pi", False, "pi", False)
+    # On until he says otherwise, for one nobody has seen too.
+    assert rooms.ready_sound("pi") is True and rooms.ready_sound("ghost") is True
+    rooms.set_ready_sound("pi", False)
+    for kept in (rooms, _rooms(tmp_path)):
+        assert kept.ready_sound("pi") is False
+    # The next hello keeps it.
+    rooms.seen("pi", False, "pi", False)
+    assert _rooms(tmp_path).ready_sound("pi") is False
+    rooms.set_ready_sound("pi", True)
+    assert _rooms(tmp_path).ready_sound("pi") is True
+
+
 def test_app_names_and_the_pc_are_saved_and_default_to_none(tmp_path):
     rooms = _rooms(tmp_path)
     rooms.seen("pc", True, "pc", True)
