@@ -1831,7 +1831,9 @@ class Brain:
         hours which ntfy keeps (the same function as the battery watcher's, so there is one
         night) nor if he switched it off for that satellite on the settings page. It is played
         as an announcement without words, which waits for any turn the satellite is in, on a
-        thread of its own so catching the satellite up isn't held for it.
+        thread of its own so catching the satellite up isn't held for it, at the general volume
+        as the success chime is. A satellite whose catch-up fails is let go and connects again
+        as no longer fresh, so that start has no sound - accepted, as it is rare and harmless.
 
         Args:
             session: The satellite's session, just caught up.
@@ -1854,7 +1856,7 @@ class Brain:
     def _announce_ready(self, session: Session) -> None:
         """Plays the ready sound on a satellite, logging why not if it can't be. Never raises."""
         try:
-            session.announce(None, READY_SOUND, ringing=True)
+            session.announce(None, READY_SOUND, ringing=True, volume_kind="general")
         except Exception:
             logger.exception(f"The {session.satellite.name} satellite's ready sound couldn't be played")
 

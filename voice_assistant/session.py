@@ -2848,7 +2848,7 @@ class Session:
     # What goes off by itself
 
     def announce(self, message, sound="announcement_sound.wav", boost=False, still_wanted=None,
-                 start=0.0, length=None, level=1.0, ringing=False):
+                 start=0.0, length=None, level=1.0, ringing=False, volume_kind="alarm"):
         """
         Speaks a message which the user has scheduled, e.g. a timer, on the satellite -
         what the brain's clock calls for the timers and alarms set from it, and what
@@ -2881,6 +2881,8 @@ class Session:
                      Stop during that sound stops its words too, as still_wanted does for
                      what the clock rings - the wake word leaves them for after the
                      conversation, as it does a reminder's.
+            volume_kind: Which of the satellite's volumes it plays at - "alarm" unless it is
+                         something which isn't one, like the sound when a satellite is ready.
 
         Returns:
             Whether it was said - not if still_wanted turned False first, or it failed, or
@@ -2904,7 +2906,7 @@ class Session:
             with self._announcing:
                 try:
                     return self._announce_in_turn(message, sound, boost, still_wanted, start, length, level,
-                                                  ringing)
+                                                  ringing, volume_kind)
                 finally:
                     # However it ended, a gap of a conversation it took is let go of, so the conversation
                     # carries on.
@@ -2915,7 +2917,8 @@ class Session:
             for session in room:
                 session.music.release(after=5)
 
-    def _announce_in_turn(self, message, sound, boost, still_wanted, start, length, level, ringing):
+    def _announce_in_turn(self, message, sound, boost, still_wanted, start, length, level, ringing,
+                          volume_kind="alarm"):
         """The body of announce, run once any other announcement has finished. Returns what it does."""
         # Waits for any conversation to finish before making any announcements - or for a gap in an
         # open one here.
@@ -2930,7 +2933,7 @@ class Session:
         # Anything which goes off by itself uses the alarm volume, so it can stay
         # loud even when the assistant's voice is turned down - and once boosted,
         # it jumps straight to full regardless of that level.
-        volume = 1.0 if boost else self.volume.get("alarm")
+        volume = 1.0 if boost else self.volume.get(volume_kind)
 
         try:
             # An alarm's later bursts aren't printed, since there's one every few seconds.

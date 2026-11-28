@@ -181,8 +181,9 @@ class FakeSession:
             self.happened.append(("closed", self.satellite.name, self.number))
 
     def announce(self, message, sound="announcement_sound.wav", boost=False, still_wanted=None,
-                 start=0.0, length=None, level=1.0, ringing=False):
+                 start=0.0, length=None, level=1.0, ringing=False, volume_kind="alarm"):
         self.announced.append(message)
+        self.kinds = getattr(self, "kinds", []) + [volume_kind]
         self.rung = getattr(self, "rung", []) + [ringing]
         self.sounds = getattr(self, "sounds", []) + [sound]
         return self.said
@@ -2473,6 +2474,8 @@ def test_a_satellite_which_has_just_started_is_played_the_ready_sound_once(brain
         assert wait_for(lambda: _ready_sounds(session))
     # Just the sound, with no words - and a ringing one, which the reminder sound's switch never silences.
     assert _ready_sounds(session) == [("ready.wav", None, True)]
+    # At the general volume, as the success chime is, not an alarm's.
+    assert session.kinds == ["general"]
     assert any(record.levelno == logging.INFO and "bedroom satellite is ready" in record.message
                for record in caplog.records)
 
