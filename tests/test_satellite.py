@@ -5977,6 +5977,17 @@ def test_an_offer_to_a_satellite_which_cant_update_is_answered(brain, make, upda
     assert updates == []
 
 
+def test_a_mac_takes_no_update_until_it_has_an_installer(brain, make, mac, updates):
+    # Even from a git checkout, which elsewhere would take a bundle (decision 0040).
+    pressable(brain, make)
+    hello = brain.hellos[-1]
+    assert (hello["version"], hello["updates"], hello["update_format"]) == (None, False, None)
+    send_update(brain, NEW, archive_of(100))
+    assert wait_for(lambda: results(brain))
+    assert results(brain) == [{"version": NEW, "ok": False, "error": WRONG_FORMAT}]
+    assert updates == []
+
+
 def failed_before(tmp_path, needs_you=True):
     """Writes failed.json for NEW as the installers' scripts do: the whole result."""
     result = {"version": NEW, "ok": False, "error": "There are changes on the Pi that aren't in git."}
