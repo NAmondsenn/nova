@@ -48,10 +48,11 @@ scp -q "$work/nova.tar" mac:/tmp/nova-deploy.tar
 # running is stopped first, so pip doesn't replace packages a running satellite has loaded.
 # The launchers are sent SIGTERM, which they pass to the satellite and then end with 0, so
 # launchd doesn't start them again; anything of Nova's still there after 15 s (a satellite
-# whose launcher was gone) is sent SIGTERM too and given 12 s more, and if even that stays, the
-# deploy stops before installing. An install which fails says whether Nova was stopped for it. Whether anything was running, and whether satellite.py was
-# there yet, is noted before anything is stopped. Then it installs, and starts the deploy's
-# LaunchAgent (never the logon one, whose start the launcher takes for a login) as above.
+# whose launcher was gone) is sent SIGTERM too and given 12 s more, and if even that stays,
+# the deploy stops before installing. An install which fails says whether Nova was stopped
+# for it. Whether anything was running, and whether satellite.py was there yet, is noted
+# before anything is stopped. Then it installs, and starts the deploy's LaunchAgent (never
+# the logon one, whose start the launcher takes for a login) as above.
 ssh mac bash -s -- "$commit" <<'MAC'
 set -euo pipefail
 commit="$1"
