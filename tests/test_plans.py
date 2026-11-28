@@ -650,3 +650,17 @@ def test_read_out_is_three_unless_set(rig):
     assert rig.plans.read_out == 3
     rig.config["read_out"] = 5
     assert rig.plans.read_out == 5
+
+
+def test_vault_no_longer_set_up_at_the_end_still_gives_a_reason(rig):
+    plans = started(rig)
+    plans.mark("kitchen")
+    plans.answered(turns(1))
+    assert plans.wait_idle(WAIT)
+    # Unset between mark and end: Vault.save then fails with no error of its own.
+    rig.vault.set_up = False
+    rig.vault.save = lambda name, message: False
+    plans.ended(turns(1))
+    assert plans.wait_idle(WAIT)
+    assert rig.told == ["Plan 'Garage shelving' is saved on Nova but not in the vault yet: "
+                        "the vault isn't set up. I'll keep trying."]
