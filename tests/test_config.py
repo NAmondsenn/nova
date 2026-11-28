@@ -418,6 +418,7 @@ IN_AND_OUT = {
     # 0 is no following.
     ("new_music", "follow_top_artists"): ([0, 25, 50], [-1, 51, 2.5, True]),
     ("new_music", "days"): ([1, 14, 60], [0, 61, 2.5, True]),
+    ("updates", "idle_wait_minutes"): ([1, 10, 60], [0, 61, 2.5, True]),
     ("new_music", "playlist"): (["New Music", "", "  ", "Mix 2"], ["!!!", "\U0001F3B5", 5]),
 }
 
@@ -444,6 +445,13 @@ def test_satellite_trigger_is_one_of_two(config_with):
     with pytest.raises(ConfigError) as caught:
         config_with("satellite:\n  trigger: button\n")
     assert "'satellite.trigger' should be one of wake_word, push_to_talk, not 'button'" in str(caught.value)
+
+
+def test_the_idle_wait_is_held_to_one_to_sixty():
+    assert limit_problem("updates", "idle_wait_minutes", 0) == "should be a whole number from 1 to 60"
+    assert limit_problem("updates", "idle_wait_minutes", 61) == "should be a whole number from 1 to 60"
+    assert limit_problem("updates", "idle_wait_minutes", 2.5)
+    assert limit_problem("updates", "idle_wait_minutes", 10) is None
 
 
 def test_the_download_settings_have_their_limits():
@@ -843,6 +851,46 @@ def test_update_says_what_it_updated_from_when_it_starts_again_on_the_new_code()
     assert text.index('export NOVA_UPDATED_FROM="$before"') < text.index('exec bash "${PROJECT_DIRECTORY}/update.sh"')
 
 
+def _run_hold(tmp_path, remove_after=None, hold=True):
+    """
+    Runs update.sh's hold block with sleep stood in for, so nothing really waits: each
+    sleep is counted, and the hold file goes after remove_after of them, if given.
+    """
+    marker = tmp_path / "hold"
+    marker.write_text("speaking")
+    block = _update_block((Path(__file__).parent.parent / "update.sh").read_text(), "update hold")
+    script = ('slept=0\nsleep() { slept=$((slept + 1)); echo "sleep $1" >> "$LOG"; '
+              'if [ -n "$REMOVE_AFTER" ] && [ "$slept" -ge "$REMOVE_AFTER" ]; then rm -f "$MARKER"; fi; }\n'
+              + block + 'wait_for_hold\necho "status $?"\n')
+    env = {**os.environ, "LOG": str(tmp_path / "sleeps"), "MARKER": str(marker),
+           "REMOVE_AFTER": str(remove_after or "")}
+    env.pop("NOVA_UPDATE_HOLD", None)
+    if hold:
+        env["NOVA_UPDATE_HOLD"] = str(marker)
+    done = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+    sleeps = (tmp_path / "sleeps").read_text().splitlines() if (tmp_path / "sleeps").exists() else []
+    return done, sleeps
+
+
+def test_update_waits_for_a_busy_satellite_before_stopping_it(tmp_path):
+    text = (Path(__file__).parent.parent / "update.sh").read_text()
+    assert "\nwait_for_hold\nstop_service\n" in text
+    done, sleeps = _run_hold(tmp_path, remove_after=3)
+    assert "status 0" in done.stdout and sleeps == ["sleep 2"] * 3
+    assert "stopped anyway" not in done.stderr
+
+
+def test_update_stops_a_satellite_busy_for_ten_minutes_anyway(tmp_path):
+    done, sleeps = _run_hold(tmp_path)
+    assert "status 0" in done.stdout and len(sleeps) == 300
+    assert "still busy after 600 seconds, so it is stopped anyway" in done.stderr
+
+
+def test_update_waits_for_nothing_unless_told_where_to_look(tmp_path):
+    done, sleeps = _run_hold(tmp_path, hold=False)
+    assert "status 0" in done.stdout and sleeps == []
+
+
 @pytest.mark.parametrize("role, shown", [
     ("brain", "root_do journalctl -u nova-backend -n 12 --no-pager -o cat"),
     ("satellite", "journalctl --user-unit voice-assistant -n 12 --no-pager -o cat"),
@@ -972,3 +1020,17 @@ def test_home_network_takes_cidrs_or_nothing():
         assert limit_problem("computer", "home_network", fine) is None
     for refused in ("home", "10.0.0.0/33", 24):
         assert limit_problem("computer", "home_network", refused).startswith("should be")
+
+
+def test_no_restart_stops_after_the_settings_check(tmp_path):
+    # The block between the settings check and "Restarting" is run on its own: with
+    # --no-restart it says it's ready and exits 0, never reaching the wait or the stop.
+    text = (Path(__file__).parent.parent / "update.sh").read_text()
+    between = text[text.index("\nsteps_finished\n") + len("\nsteps_finished\n"):text.index('\nstep "Restarting"')]
+    script = ('done_() { echo "DONE $*"; }\nwait_for_hold() { echo WAITED; }\nstop_service() { echo STOPPED; }\n'
+              f"{between}\necho reached\n")
+    held = subprocess.run(["bash", "-c", "NO_RESTART=true\n" + script], capture_output=True, text=True)
+    assert held.returncode == 0 and held.stdout.strip() == "DONE Ready, for Nova to restart into"
+    carried_on = subprocess.run(["bash", "-c", "NO_RESTART=false\n" + script], capture_output=True, text=True)
+    assert carried_on.stdout.strip() == "reached"
+    assert "--no-restart) NO_RESTART=true" in text

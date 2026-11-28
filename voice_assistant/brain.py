@@ -24,13 +24,14 @@ import socketserver
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 import numpy as np
 
-from voice_assistant import logging_setup, paths, protocol, satellite_names, storage, watchdog
+from voice_assistant import code_version, logging_setup, paths, protocol, satellite_names, storage, watchdog
 from voice_assistant.approvals import Approvals
 from voice_assistant.batteries import HOME_FAILURES, BatteryChoices, BatteryWatcher
+from voice_assistant.brain_update import BrainUpdate
 from voice_assistant.choices import ChoiceStore
 from voice_assistant.clean_check import CleanCheck
 from voice_assistant.clean_schedule import CleanSchedule
@@ -59,6 +60,7 @@ from voice_assistant.media_watch import MediaWatcher
 from voice_assistant.memory import Memory
 from voice_assistant.music_device import MusicDevice
 from voice_assistant.music_folder import MusicFolder
+from voice_assistant.music_resume import MusicResume
 from voice_assistant.network import home_networks
 from voice_assistant.new_music import NewMusicPlaylist
 from voice_assistant.notes import NO_NOTES
@@ -80,6 +82,7 @@ from voice_assistant.settings_page import SettingsPage
 from voice_assistant.soulsync import SoulSync, SoulSyncAdmin
 from voice_assistant.text_to_speech import TextToSpeech
 from voice_assistant.undo import LastChange
+from voice_assistant.updates import Updates
 from voice_assistant.usage import UsageLog
 from voice_assistant.usage_device import UsageDevice
 from voice_assistant.weather import Weather
@@ -317,6 +320,18 @@ class Brain:
         except Exception as e:
             logger.error(f"Couldn't read the satellites' passwords: {e}")
             self._names_seen = []
+
+        # Which commit each satellite runs against the brain's own, and the update each is offered
+        # as it connects - see Updates. The brain's commit is read once, as it starts.
+        self.updates = Updates(paths.PROJECT_DIRECTORY, code_version.running_version(), self.passwords.get,
+                               os.path.join(paths.DATA_DIR, "update"))
+        # The brain's own update, from "Update Nova" to "I'm updated." - see brain_update.py. The
+        # same folder as the updater's, and the commit Updates read, so both agree on what runs.
+        self.update = BrainUpdate(self, self.updates.version, os.path.join(paths.DATA_DIR, "update"),
+                                  lambda: self.config.section("updates"))
+        # The music each satellite was playing as an update restarted it or the brain, to carry on
+        # where it was - in the update folder, as it must outlast the brain's own restart.
+        self.music_resume = MusicResume(os.path.join(paths.DATA_DIR, "update", "music.json"))
 
         # What's known of each satellite - whether it records on a press, and its room in
         # Home Assistant - which outlasts its connection. Made before any session, as
@@ -1400,6 +1415,8 @@ class Brain:
         # Before it's read, so no list it sends is missed.
         satellite.on_apps = self.computers.set_apps
         satellite.on_windows = self.computers.set_windows
+        satellite.on_update_result = self._update_result
+        satellite.on_update_installing = self._update_installing
         # Read from the start, so the satellite's pings are answered while its session is made.
         reading = threading.Thread(target=satellite.serve, daemon=True, name=f"satellite-{name}")
         reading.start()
@@ -1408,6 +1425,11 @@ class Brain:
             session = self._start_session(satellite, password)
             if session is not None and self._catch_up(session, hello_at):
                 self._satellites_changed(but=session)
+                self.updates.seen(satellite)
+                # On a thread of its own, as making and sending an archive takes a while and
+                # the session mustn't wait for it.
+                threading.Thread(target=self.updates.offer, args=(satellite,), daemon=True,
+                                 name=f"update-{name}").start()
                 session.run()
         except Exception:
             logger.exception(f"The {name} satellite's session failed")
@@ -1820,7 +1842,76 @@ class Brain:
         with self._lock:
             if self.sessions.get(satellite.name) is session:
                 self._caught_up.add(satellite.name)
+        # "I'm updated." at the satellite he asked at, if the brain has just restarted into
+        # an update - said on a thread of its own, so this session isn't held up.
+        self.update.caught_up(satellite.name)
+        self._resume_music(session)
         return True
+
+    def _resume_music(self, session: Session) -> None:
+        """
+        Has a satellite's player carry on with the music kept for it before an update, if
+        any was kept within MusicResume's RESUME_WITHIN. What was kept is taken out
+        whatever happens, so it is resumed once at most. A failure is logged, with why,
+        and the music dropped: it was only ever a convenience.
+
+        Args:
+            session: The satellite's session, settled.
+        """
+        name = session.satellite.name
+        try:
+            state = self.music_resume.take(name)
+            if state is None:
+                return
+            player = session.music_player
+            if not hasattr(player, "take_over"):
+                logger.warning(f"The {name} satellite can't carry on the music kept for it: its player can't take over")
+                return
+            taken = player.take_over(state)
+            if isinstance(taken, dict) and not taken.get("success"):
+                logger.warning(f"The {name} satellite couldn't carry on its music after the update: "
+                               f"{taken.get('message')}")
+            else:
+                logger.info(f"The {name} satellite carried on its music after the update")
+        except Exception as e:
+            logger.warning(f"The {name} satellite couldn't carry on its music after the update: {e}")
+
+    def _update_result(self, name: str, message: Dict) -> None:
+        """
+        Called when a satellite says how its update went: if it failed, the satellite keeps its
+        session and never restarts, so the music kept for its return is played on now; then
+        the result is noted. A good result leaves the music for its return, after the restart.
+
+        Args:
+            name: The satellite's name.
+            message: Its update_result.
+        """
+        if not message.get("ok"):
+            with self._lock:
+                session = self.sessions.get(name)
+            if session is not None and session.satellite.connected:
+                self._resume_music(session)
+        self.updates.result(name, message)
+
+    def resume_kept_music(self) -> None:
+        """Plays on the music kept for every connected satellite, for an update's restart which didn't happen."""
+        with self._lock:
+            sessions = list(self.sessions.values())
+        for session in sessions:
+            self._resume_music(session)
+
+    def _update_installing(self, name: str, version: str) -> None:
+        """
+        Called when a satellite says it is installing an update: keeps its music, to carry on
+        once it is back, then notes the install. The music is kept first, as the satellite is
+        about to restart and its session end.
+
+        Args:
+            name: The satellite's name.
+            version: The commit it is installing.
+        """
+        self.keep_music_for_update([name])
+        self.updates.installing(name, version)
 
     def _forget(self, session: Session):
         """Takes a session which has ended off the brain - unless another has already taken its place."""
@@ -1834,8 +1925,23 @@ class Brain:
         # and may have a conversation of its own.
         self._conversation_gone(name)
         self.computers.gone(name)
+        self.updates.gone(name)
         self._satellites_changed()
         self._quiet_nudge.set()
+
+    def offer_all(self, retry: bool = True) -> List[str]:
+        """
+        Offers the brain's commit to each connected satellite which is behind.
+
+        Args:
+            retry: Whether this is the second go at the same version.
+
+        Returns:
+            The names of the satellites it was sent to.
+        """
+        with self._lock:
+            satellites = [session.satellite for session in self.sessions.values()]
+        return [satellite.name for satellite in satellites if self.updates.offer(satellite, retry)]
 
     def _give_out_orphans(self):
         """
@@ -2081,6 +2187,101 @@ class Brain:
             # Its thread couldn't be started, most likely. Raised, it would end the
             # download's watch with a traceback instead.
             logger.exception(f"A download message couldn't be sent to the phone: {message}")
+
+    def _say_update(self, satellite: Optional[str], message: str) -> None:
+        """
+        Says how the brain's update went on the satellite he asked at, as _say_download
+        has a download said - at any hour, as he asked for it. With that satellite away, or
+        the message not said, it goes to his phone. Nothing is said for None - an update
+        started on the settings page, which shows how it went instead. Never raises.
+
+        Args:
+            satellite: The satellite he asked at, or None for the settings page.
+            message: What to say, e.g. "I'm updated."
+        """
+        if satellite is None:
+            logger.info("An update's message isn't said, as it was started on the settings page")
+            return
+        where = f"the {satellite} satellite"
+        try:
+            session = self.session_for(satellite)
+            if session is None:
+                logger.warning(f"An update's message wasn't said, as {where} isn't connected")
+            elif session.announce(message):
+                return
+            else:
+                logger.warning(f"An update's message wasn't said on {where}")
+        except Exception:
+            # The satellite going away mid-sentence, most likely.
+            logger.exception(f"An update's message couldn't be said on {where}")
+        # Read once, so a topic cleared on the settings page meanwhile is never sent to as "".
+        phone = self.ntfy.phone if self.ntfy else ""
+        if not phone:
+            logger.warning(f"An update's message had nowhere to go, with no phone topic for ntfy: {message}")
+            return
+        try:
+            self.ntfy.send_soon(phone, message, title="Nova update")
+        except Exception:
+            logger.exception(f"An update's message couldn't be sent to the phone: {message}")
+
+    def busy_reason(self) -> Optional[str]:
+        """
+        What holds up a restart for an update, as nothing restarts during a recording, a
+        reply, a conversation, something ringing or an approval waiting for an answer.
+        Music isn't counted: it is kept and carries on after - see keep_music_for_update.
+
+        Returns:
+            Why Nova is busy, for the log - "talking at kitchen", "a conversation",
+            "something ringing" or "an approval" - or None if it's free.
+        """
+        with self._lock:
+            sessions = list(self.sessions.items())
+        for name, session in sessions:
+            if session.activity != "idle":
+                return f"talking at {name}"
+        if self.open_conversation.satellite is not None:
+            return "a conversation"
+        if self.clock.is_ringing():
+            return "something ringing"
+        if self.approvals.waiting():
+            return "an approval"
+        return None
+
+    def keep_music_for_update(self, names: Optional[Iterable[str]] = None) -> None:
+        """
+        Keeps the music playing on each satellite, to carry on where it was once that
+        satellite is back from an update's restart - see _resume_music. Only Navidrome music
+        which is playing is kept, handed over after any pause on its way lands; paused music
+        isn't, and Spotify's plays on its own speaker and isn't stopped by a restart. A
+        failure is logged and that satellite skipped.
+
+        Args:
+            names: The satellites to keep it for - the one which is installing - or None for
+                every connected one, as the brain's own restart has.
+        """
+        wanted = None if names is None else set(names)
+        with self._lock:
+            sessions = [(name, session) for name, session in self.sessions.items()
+                        if wanted is None or name in wanted]
+        for name, session in sessions:
+            player = session.music_player
+            if not hasattr(player, "hand_over"):
+                continue
+            try:
+                session.music.wait()
+                if not player.is_playing():
+                    continue
+                state = player.hand_over()
+                if state is not None:
+                    try:
+                        self.music_resume.keep(name, state)
+                    except Exception:
+                        # Not kept, so nothing would carry it on: it plays on where it is.
+                        player.take_over(state)
+                        raise
+                    logger.info(f"Kept the {name} satellite's music, to carry on after the update")
+            except Exception as e:
+                logger.warning(f"Couldn't keep the {name} satellite's music for the update: {e}")
 
     def _approvers(self) -> List[RemoteSatellite]:
         """
@@ -2419,6 +2620,8 @@ class Brain:
         if self.calendar:
             threading.Thread(target=self._read_calendars, daemon=True, name="calendars").start()
         logger.info(f"{self.name}'s brain is ready")
+        # How an update which restarted the brain went, before any satellite is caught up to hear it.
+        self.update.after_start()
 
         # However listening ends - a stop signal, stop() or something unexpected -
         # everything is closed down here, once, on the main thread.
@@ -2456,6 +2659,52 @@ class Brain:
         timer.daemon = True
         timer.start()
         return "Restarting - give it half a minute."
+
+    def restart_for_update(self) -> bool:
+        """
+        Stops the brain cleanly, a moment from now, for systemd to start the new code the
+        updater has put in place - as restart does for the settings page, exiting 75.
+
+        Returns:
+            Whether it is restarting: False when it isn't running under systemd, which
+            wouldn't start it again.
+        """
+        if not os.getenv("INVOCATION_ID"):
+            return False
+        self.restarting = True
+        logger.info("Restarting into the brain's updated code")
+        self._restart_when_free()
+        return True
+
+    def _restart_when_free(self, told: bool = False):
+        """
+        Stops the brain RESTART_DELAY from now - unless Nova has become busy in that moment,
+        say woken just then, when it looks again after the same delay, so a restart for an
+        update never cuts off a recording or a reply. Not being able to tell is taken for
+        busy, for the same reason.
+
+        Args:
+            told: Whether the log has already said it couldn't tell, so it says so once
+                rather than every RESTART_DELAY.
+        """
+        def stop_or_wait():
+            nonlocal told
+            try:
+                reason = self.busy_reason()
+            except Exception:
+                if not told:
+                    logger.exception("Couldn't tell whether Nova is busy, so the restart waits and looks again")
+                    told = True
+                reason = "unknown"
+            if reason is None:
+                # Stopping listening ends run(), which then cleans up as for any stop.
+                self.stop()
+            else:
+                self._restart_when_free(told)
+
+        timer = threading.Timer(RESTART_DELAY, stop_or_wait)
+        timer.daemon = True
+        timer.start()
 
     def shutdown(self, *args):
         """

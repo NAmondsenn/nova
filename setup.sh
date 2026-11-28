@@ -110,6 +110,16 @@ skipped() { echo "  – $*"; }
 problem() { echo "  ✗ $*" >&2; }
 step() { echo ""; echo "$*"; }
 
+# A problem only he can put right: said as a problem, and, when an update is running (see
+# scripts/update_satellite.sh), kept in NOVA_UPDATE_NOTES as "why TAB command" for the
+# settings page to show beside the one command to run.
+needs_you() {
+    problem "$1 (To put it right, run: $2)"
+    if [ -n "${NOVA_UPDATE_NOTES:-}" ]; then
+        printf '%s\t%s\n' "$1" "$2" >> "$NOVA_UPDATE_NOTES"
+    fi
+}
+
 # Runs a command as root - through sudo, unless that's who's running this already, as
 # in the brain's container, which may not have sudo at all.
 root_do() {
@@ -735,13 +745,24 @@ install_service() {
         # Root's: a system service, which runs as the service user - the clone's owner,
         # never root. It's passed their home folder too, as the only places it may write
         # besides its own are its settings and data.
-        sed -e "s|__PROJECT_DIRECTORY__|${PROJECT_DIRECTORY}|g" -e "s|__USER__|${SERVICE_USER}|g" \
-            -e "s|__HOME__|${SERVICE_HOME}|g" "$BRAIN_SERVICE_TEMPLATE" | root_do tee "$BRAIN_SERVICE_FILE" > /dev/null
-        # Both folders must be there for the service's sandbox to start.
+        local unit_directory template
+        unit_directory="$(dirname "$BRAIN_SERVICE_FILE")"
+        # The brain's own unit, and the three that update it and take an update back (see
+        # scripts/update_brain.sh), all root's so the brain can't change them.
+        for template in "$BRAIN_SERVICE_TEMPLATE" "${PROJECT_DIRECTORY}/nova-update.service" \
+            "${PROJECT_DIRECTORY}/nova-update.path" "${PROJECT_DIRECTORY}/nova-takeback.service"; do
+            sed -e "s|__PROJECT_DIRECTORY__|${PROJECT_DIRECTORY}|g" -e "s|__USER__|${SERVICE_USER}|g" \
+                -e "s|__HOME__|${SERVICE_HOME}|g" "$template" \
+                | root_do tee "${unit_directory}/$(basename "$template")" > /dev/null
+        done
+        # The folders must be there for the service's sandbox to start, and the update
+        # folder for the updater's path unit to watch.
         as_user mkdir -p -m 700 "$CONFIG_DIRECTORY" "${NOVA_DATA:-${SERVICE_HOME}/.local/share/nova}"
+        as_user mkdir -p -m 700 "${NOVA_DATA:-${SERVICE_HOME}/.local/share/nova}/update"
         root_do systemctl daemon-reload
         root_do systemctl enable -q "$BRAIN_SERVICE_NAME"
-        done_ "Installed as the ${BRAIN_SERVICE_NAME} service"
+        root_do systemctl enable -q --now nova-update.path
+        done_ "Installed as the ${BRAIN_SERVICE_NAME} service, with its updater"
         return
     fi
     mkdir -p "$(dirname "$SERVICE_FILE")"

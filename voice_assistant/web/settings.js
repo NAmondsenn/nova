@@ -553,6 +553,7 @@ async function load() {
   drawIfChanged("displays", [state.displays.list, satellites.map((satellite) => [satellite.name, satellite.default])],
     () => showDisplays(state.displays.list));
   drawIfChanged("keys", state.keys, showKeys);
+  drawIfChanged("updates", state.updates, showUpdates);
   drawIfChanged("settings", state.settings, showSettings);
   showSettingsProblem(state.settings_problem);
   document.getElementById("restart").hidden = !state.restart_needed;
@@ -563,6 +564,202 @@ async function load() {
   }
   noticeVersion(state.page);
   drawList();
+}
+
+// Updates
+
+// How often the state is asked for, in milliseconds: soon again while an update runs, so the
+// button and the rows follow it, and otherwise as STATE_EVERY says.
+const UPDATING_EVERY = 3000;
+
+// Whether an update is thought to be going on that the page hasn't yet told him the end of: it
+// saw one run, or started one. Kept across failed looks, as a brain which restarts for an
+// update isn't there for a while, so the end is told once it is.
+let updateUnsaid = false;
+// When the outcome the page last saw was kept, to tell a newer one from it.
+let updateSeenAt = null;
+
+// Whether the last look found an update going on.
+let updatesRunning = false;
+
+function stateEvery() {
+  return updatesRunning ? UPDATING_EVERY : STATE_EVERY;
+}
+
+// What each state of a machine's update is called, and the colour of the dot beside it.
+const UPDATE_STATES = {
+  current: ["Up to date", "good"],
+  behind: ["Behind", "warning"],
+  updating: ["Updating", "warning"],
+  failed: ["Failed", "bad"],
+  needs_you: ["Needs you", "bad"],
+  old: ["Old: update by hand once", "off"],
+  // The brain's last update, which never began as Nova was busy.
+  busy: ["Didn't start", "warning"],
+};
+
+// A commit's date, "2026-11-20", as "20 Nov", or "" if it isn't one.
+function commitDate(text) {
+  const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(text || ""));
+  if (!parts) return "";
+  const date = new Date(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3]));
+  return date.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+}
+
+// The brain's state, from whether an update runs and how the last one went: its own code is
+// the newest there is, so it is never "behind".
+function brainUpdateState(updates) {
+  if (updates.running) return { state: "updating", reason: null, commands: [] };
+  const last = updates.last || {};
+  const needs = Array.isArray(last.needs_you) ? last.needs_you : [];
+  // Anything left for him is his to do, even after an update which worked and restarted Nova.
+  if (needs.length || last.state === "failed" || last.state === "needs_you") {
+    const commands = needs.length ? needs.map((one) => one.command) : [last.command];
+    return { state: needs.length ? "needs_you" : last.state, reason: last.reason || (needs[0] && needs[0].why) || null, commands: commands.filter(Boolean) };
+  }
+  if (last.state === "busy") return { state: "busy", reason: last.reason, commands: [] };
+  return { state: "current", reason: null, commands: [] };
+}
+
+// Every machine's update state, the brain first, as the list reads it.
+function updateMachines(updates) {
+  const brain = brainUpdateState(updates);
+  return [{ name: "brain", spoken: "the brain", state: brain.state },
+          ...(updates.versions.satellites || []).map((one) => ({
+            name: one.name, spoken: updateSpoken(one.name), state: one.state }))];
+}
+
+// How the page says a satellite mid-sentence, "the PC" or the name he gave it, from what the state
+// says of the satellites - or, for one it hasn't, its own name with PC and Pi in their usual case.
+const UPDATE_MACHINE_WORDS = { pc: "PC", pi: "Pi", mac: "Mac" };
+
+function updateSpoken(name) {
+  const known = satellites.find((one) => one.name === name);
+  const spoken = known ? spokenOf(known) : name;
+  // Only the raw machine name is written as the machine is; a name he gave it stays as he gave it.
+  return spoken === name && UPDATE_MACHINE_WORDS[name] ? UPDATE_MACHINE_WORDS[name] : spoken;
+}
+
+// The same to start a sentence or a row.
+function updateName(name) {
+  return capitalised(updateSpoken(name));
+}
+
+// A command to run, in a line of its own with a Copy button. Copied from the line's own text, as
+// the password is - and where the browser gives no clipboard, which it only does over HTTPS, it is
+// selected, to be copied from there.
+function commandLine(command) {
+  const line = element("div", undefined, "command");
+  const code = element("code", command);
+  const copy = element("button", "Copy", "button quiet");
+  copy.type = "button";
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(code.textContent);
+      copy.textContent = "Copied";
+    } catch (error) {
+      const range = document.createRange();
+      range.selectNodeContents(code);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      toast("Couldn't copy it, so it's selected - copy it from there.", false);
+    }
+  });
+  line.append(code, copy);
+  return line;
+}
+
+// One machine's row: its name, its commit and date, and its state in words - with, for one which
+// needs him, why and each command to run. Everything a satellite sent goes in as text.
+function updateRow(machine) {
+  const [word, mood] = UPDATE_STATES[machine.state] || ["Unknown", "off"];
+  const row = element("li");
+  const what = element("span", undefined, "what");
+  what.append(machine.name);
+  if (machine.away) what.append(element("span", "Away", "badge"));
+  const version = machine.version ? [machine.short, commitDate(machine.date)].filter(Boolean).join(", ") : "Version not known";
+  what.append(element("span", version, "detail version"));
+  const state = element("span", undefined, "detail state");
+  state.append(dot(mood));
+  state.append(word);
+  what.append(state);
+  // Why, on the line beneath the state - not run on after it.
+  if (["failed", "busy", "needs_you"].includes(machine.state) && machine.reason) {
+    what.append(element("span", machine.reason, "detail"));
+  }
+  for (const command of machine.commands) what.append(commandLine(command));
+  row.append(what);
+  return row;
+}
+
+// Says how an update ended, once, when the page has seen one run (or begun one) and an outcome
+// newer than the one it knew is there. The page can't hear what Nova says, so the outcome
+// carries it.
+function sayUpdateEnd(updates) {
+  if (!updates) return;
+  if (updates.running) {
+    updateUnsaid = true;
+    return;
+  }
+  const last = updates.last || {};
+  const at = last.at || null;
+  if (updateUnsaid && at && at !== updateSeenAt) {
+    updateUnsaid = false;
+    if (typeof last.message === "string" && last.message) toast(last.message, last.state === "done" || last.state === "current");
+  }
+  updateSeenAt = at;
+}
+
+// The Updates section, from what the state says of it: each machine, when the last update was and
+// the button, which is off while one runs. Nothing is shown of a brain which has not said.
+function showUpdates(updates) {
+  updatesRunning = Boolean(updates && updates.running);
+  sayUpdateEnd(updates);
+  const button = document.getElementById("updates-button");
+  const last = document.getElementById("updates-last");
+  if (!updates) {
+    document.getElementById("updates-machines").replaceChildren();
+    button.disabled = true;
+    last.hidden = true;
+    last.textContent = "";
+    return;
+  }
+  const brain = brainUpdateState(updates);
+  const machines = [{ name: "Brain", state: brain.state, reason: brain.reason, commands: brain.commands,
+                      version: updates.versions.brain.version, short: updates.versions.brain.short, date: updates.versions.brain.date, away: false }];
+  for (const one of updates.versions.satellites || []) {
+    machines.push({ name: updateName(one.name), state: one.state, reason: one.reason, commands: one.command ? [one.command] : [],
+                    version: one.version, short: one.short, date: one.date, away: !one.connected });
+  }
+  document.getElementById("updates-machines").replaceChildren(...machines.map(updateRow));
+  button.disabled = Boolean(updates.running);
+  button.textContent = updates.running ? "Updating..." : "Update Nova";
+  const at = updates.last && updates.last.at ? new Date(updates.last.at) : null;
+  const known = at && !Number.isNaN(at.getTime());
+  last.hidden = !known;
+  if (known) {
+    const day = dayOf(at);
+    // Only an update which went through is "updated"; one which failed, didn't start or waits for him was tried.
+    const went = updates.last.state === "done";
+    const when = `${day === "Today" || day === "Yesterday" ? day.toLowerCase() : day} at ${clockTime(at)}`;
+    // A check which found nothing to install is not an update, so it isn't called one.
+    if (updates.last.state === "current") last.textContent = `Last checked ${when}, already up to date`;
+    else last.textContent = `Last ${went ? "updated" : "tried"} ${when}`;
+  } else {
+    last.textContent = "";
+  }
+}
+
+// Update Nova: sent, said as the other buttons say theirs, and the page looked at again.
+function setUpUpdates() {
+  document.getElementById("updates-button").addEventListener("click", async () => {
+    const result = await change("/api/update", {});
+    // Begun here, so its end is told even if the page never sees it running - but not
+    // if the press didn't work, as nothing then ends.
+    if (result && result.success) updateUnsaid = true;
+    return result;
+  });
 }
 
 // Whether Stop's been pressed and the brain's not yet answered. The quick check can
@@ -3441,6 +3638,7 @@ function currentView() {
     google: worked.calendars && calendars ? (!calendars.available ? "off" : calendars.signed_in ? "in" : "out") : null,
     spotify: worked.music && music ? (!music.spotify ? "off" : music.spotify.signed_in ? "in" : "out") : null,
     routines: state ? state.routines.length : null,
+    updates: state && state.updates ? { machines: updateMachines(state.updates) } : null,
     satellites: readable ? state.satellites.map((one) => ({ name: one.name, connected: Boolean(one.connected),
                                                             isDefault: Boolean(one.default) })) : null,
     voice: Number.isFinite(volume) ? Math.round(volume) : null,
@@ -4043,7 +4241,8 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  every(STATE_EVERY, load);
+  setUpUpdates();
+  every(stateEvery, load);
   every(LIVE_EVERY, live);
   every(MUSIC_EVERY, loadMusic);
   every(HOME_EVERY, loadHome);

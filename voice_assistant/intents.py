@@ -106,7 +106,13 @@ MOVE_WHERE = r"(?P<where>[a-z0-9']+(?: [a-z0-9']+){0,3})"
 START_CONVERSATION = (r"let's talk|let's have a conversation|conversation mode|start conversation mode|"
                       r"start a conversation")
 END_CONVERSATION = (r"end conversation|end the conversation|end conversation mode|stop the conversation|that's all|"
-                    r"that's everything|goodbye")
+                    r"that's everything|goodbye|go away")
+# Said with nothing else, in one, what means he's had enough of it - so it ends, rather than Claude answering
+# "Okay, I'll stop." and listening on. Over a reply they only stop the reply, before any rule is asked (see
+# told_to_stop and Conversation.handle); a timer ringing takes a bare "stop" first too. To stop the music in
+# one, "pause" does. Not "stop listening", which is the microphone's, as outside one.
+_STOP = r"(?:stop(?: it| talking| speaking)?|be quiet|shut up)"
+STOP_CONVERSATION = rf"(?:(?:okay|ok|alright|no|just|nova) )*{_STOP}(?: (?:{_STOP}|now|man|mate|nova))*"
 # What moves an open conversation up to the bigger model, which may have more said after it - "think
 # harder about the route to Leeds" - and what takes it back to the usual one, which is the whole of it.
 BIGGER_MODEL = r"think harder|use the bigger model|use the big model"
@@ -329,6 +335,19 @@ def _tidied(text: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9' ]", " ", text.lower())).strip()
 
 
+def told_to_stop(text: str) -> bool:
+    """
+    Args:
+        text: What the user said.
+
+    Returns:
+        Whether it is only being told to stop - STOP_CONVERSATION, as the rules see it - which in
+        a conversation ends it, and said over a reply only stops the reply.
+    """
+    request = re.sub(POLITE_END, "", re.sub(POLITE_START, "", _tidied(text))).strip()
+    return re.fullmatch(STOP_CONVERSATION, request) is not None
+
+
 # The letters which Unicode doesn't decompose into a plain letter and an accent, as they are written plain.
 _UNACCENTED = str.maketrans({"ø": "o", "æ": "ae", "œ": "oe", "ß": "ss", "ł": "l", "đ": "d"})
 
@@ -440,10 +459,15 @@ class LocalIntents:
             # start a longer request.
             (START_CONVERSATION, self._conversation_started),
             (END_CONVERSATION, self._conversation_ended),
+            (STOP_CONVERSATION, self._conversation_ended),
             # Which model answers, said only in one. The bigger one may have more said after it, which
             # is then what's asked of it.
             (rf"(?:{BIGGER_MODEL})(?P<rest> .+)?", self._use_bigger_model),
             (QUICK_MODEL, self._use_quick_model),
+            # Nova's own update, on his word and then his approval. The whole of what's said only, so
+            # "update my shopping list" and "update me on the football" are still Assist's and Claude's.
+            (r"(?:update|upgrade) (?:yourself|nova|everything)|update all (?:of )?your (?:devices|satellites)",
+             self._update_nova),
             # "Set of one minute timer" is how Moonshine heard "set a one minute timer"
             # with the network cable out - so it went to Claude, who couldn't be asked.
             (r"(?:(?:set|start) (?:me )?(?:a |an |of )?)?timer for (?P<amount>[a-z0-9 ]+?) (?P<unit>second|minute|hour)s?",
@@ -717,6 +741,10 @@ class LocalIntents:
         # What came after is Conversation's to ask the bigger model, which says nothing of its own first.
         params = {"rest": found["rest"].strip()} if found["rest"] else {}
         return self._result("Okay.", [Action("use_bigger_model", params)])
+
+    def _update_nova(self, found) -> Optional[Dict]:
+        # Only the action: the tool asks his OK and says what the update says in place of this "Okay.".
+        return self._result("Okay.", [Action("update_nova")])
 
     def _use_quick_model(self, found) -> Optional[Dict]:
         if self.conversation is None or not self.conversation.on_at(self.satellite):

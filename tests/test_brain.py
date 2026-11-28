@@ -295,7 +295,8 @@ class Satellite:
     """
 
     def __init__(self, brain, name="bedroom", password=BEDROOM, unclean=False, away=NOTHING_AWAY, push_to_talk=False,
-                 machine=None, saves_notes=False, media_controls=False, opens=False, approves=False):
+                 machine=None, saves_notes=False, media_controls=False, opens=False, approves=False,
+                 version=None, update_format=None):
         self.socket = socket.create_connection(("127.0.0.1", brain.port), timeout=5)
         self.stream = self.socket.makefile("rwb")
         self.lock = threading.Lock()
@@ -303,9 +304,11 @@ class Satellite:
         # Set once the brain has let it go.
         self.gone = threading.Event()
         try:
-            protocol.greet(self.stream, name, f"{name}-pi", password, 48000, unclean, push_to_talk=push_to_talk,
-                           machine=machine, saves_notes=saves_notes, media_controls=media_controls, opens=opens,
-                           approves=approves)
+            # Kept, as an update's proof is bound to them.
+            self.nonces = protocol.greet(self.stream, name, f"{name}-pi", password, 48000, unclean,
+                                         push_to_talk=push_to_talk, machine=machine, saves_notes=saves_notes,
+                                         media_controls=media_controls, opens=opens, approves=approves,
+                                         version=version, update_format=update_format)
         except BaseException:
             # As satellite_link does, so the brain sees it hang up.
             self.socket.close()
@@ -4878,3 +4881,283 @@ def test_the_app_gets_the_brains_own_network_when_none_is_set(make_brain, monkey
     # Read once, at start.
     assert read == [True]
     assert ("computer", "home_network") in brain_module.SENT_IN_STATE
+
+
+def test_a_satellite_behind_is_sent_the_brains_commit_as_it_connects(make_brain, tmp_path, monkeypatch, passwords):
+    import subprocess
+    from voice_assistant import update_archive
+    from voice_assistant.updates import Updates
+    repo = tmp_path / "brain-code"
+    repo.mkdir()
+    commits = []
+    for number in range(2):
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(git + ["init", "-q"], cwd=repo, check=True) if number == 0 else None
+        (repo / "file.txt").write_text(f"version {number}\n" * 50)
+        subprocess.run(git + ["add", "."], cwd=repo, check=True)
+        subprocess.run(git + ["commit", "-q", "-m", str(number)], cwd=repo, check=True)
+        commits.append(subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True,
+                                      text=True).stdout.strip())
+    monkeypatch.setattr(brain_module, "Updates", lambda project, version, password_for, folder:
+                        Updates(str(repo), commits[1], password_for, folder))
+    brain = make_brain()
+    serving(brain)
+    satellite = Satellite(brain, version=commits[0], update_format="zip")
+    try:
+        assert wait_for(lambda: satellite.messages("update_end"))
+        offer, = satellite.messages("update_offer")
+        archive = b"".join(payload for message, payload in satellite.received if message["type"] == "update_chunk")
+        assert (offer["version"], offer["format"], offer["size"]) == (commits[1], "zip", len(archive))
+        assert update_archive.zip_commit(archive) == commits[1]
+        assert offer["proof"] == protocol.update_proof(BEDROOM, *satellite.nonces, commits[1], "zip", archive)
+    finally:
+        satellite.go()
+
+
+# The brain's own update - see brain_update.py
+
+def test_busy_reason_names_what_holds_an_update(brain, monkeypatch):
+    assert brain.busy_reason() is None
+    put_in_session(brain, "kitchen")
+    assert brain.busy_reason() is None
+    brain.sessions["kitchen"].activity = "speaking"
+    assert brain.busy_reason() == "talking at kitchen"
+    brain.sessions["kitchen"].activity = "idle"
+    monkeypatch.setattr(brain.clock, "is_ringing", lambda *args, **kwargs: True)
+    assert brain.busy_reason() == "something ringing"
+    monkeypatch.setattr(brain.clock, "is_ringing", lambda *args, **kwargs: False)
+    assert brain.open_conversation.start("kitchen") == "started"
+    assert brain.busy_reason() == "a conversation"
+    brain.open_conversation.end("asked", satellite="kitchen")
+    assert brain.busy_reason() is None
+    monkeypatch.setattr(brain.approvals, "waiting", lambda: True)
+    assert brain.busy_reason() == "an approval"
+
+
+def test_a_restart_for_an_update_exits_for_systemd_to_start_the_new_code(brain, monkeypatch):
+    monkeypatch.setenv("INVOCATION_ID", "abc")
+    monkeypatch.setattr(brain_module, "RESTART_DELAY", 0)
+    done = threading.Event()
+    threading.Thread(target=lambda: (brain.run(), done.set()), daemon=True).start()
+    assert wait_for(lambda: brain.port)
+    assert brain.restart_for_update() is True
+    assert done.wait(5) and brain.restarting
+
+
+def test_a_restart_for_an_update_outside_systemd_is_refused(brain, monkeypatch):
+    monkeypatch.delenv("INVOCATION_ID", raising=False)
+    assert brain.restart_for_update() is False
+    assert not brain.restarting
+
+
+def test_an_updates_outcome_is_said_where_he_asked_and_nowhere_for_the_page(brain):
+    put_in_session(brain, "kitchen")
+    brain.ntfy = FakeNtfy()
+    brain._say_update(None, "Already up to date.")
+    assert brain.sessions["kitchen"].announced == [] and brain.ntfy.sent == []
+    brain._say_update("kitchen", "Already up to date.")
+    assert brain.sessions["kitchen"].announced == ["Already up to date."]
+
+
+def test_a_restart_for_an_update_waits_for_a_wake_in_its_moment(brain, monkeypatch):
+    # Woken in the moment before it stops: it waits for that to be over.
+    monkeypatch.setenv("INVOCATION_ID", "abc")
+    monkeypatch.setattr(brain_module, "RESTART_DELAY", 0.05)
+    busy = threading.Event()
+    busy.set()
+    monkeypatch.setattr(brain, "busy_reason", lambda: "talking at kitchen" if busy.is_set() else None)
+    done = threading.Event()
+    threading.Thread(target=lambda: (brain.run(), done.set()), daemon=True).start()
+    assert wait_for(lambda: brain.port)
+    assert brain.restart_for_update() is True
+    assert not done.wait(0.5)
+    busy.clear()
+    assert done.wait(5) and brain.restarting
+
+
+def test_a_restart_for_an_update_waits_while_busy_cant_be_told(brain, monkeypatch, caplog):
+    # Not knowing whether Nova is busy is taken for busy, as a restart mustn't cut off a
+    # reply; it looks again, and says so in the log only once.
+    monkeypatch.setenv("INVOCATION_ID", "abc")
+    monkeypatch.setattr(brain_module, "RESTART_DELAY", 0.05)
+    broken = threading.Event()
+    broken.set()
+
+    def busy_reason():
+        if broken.is_set():
+            raise RuntimeError("the clock is wedged")
+        return None
+
+    monkeypatch.setattr(brain, "busy_reason", busy_reason)
+    done = threading.Event()
+    threading.Thread(target=lambda: (brain.run(), done.set()), daemon=True).start()
+    assert wait_for(lambda: brain.port)
+    assert brain.restart_for_update() is True
+    assert not done.wait(0.5)
+    assert caplog.text.count("Couldn't tell whether Nova is busy") == 1
+    broken.clear()
+    assert done.wait(5) and brain.restarting
+
+
+# Music carrying on after an update
+
+def _with_player(monkeypatch, player):
+    """Has every session made from now on play through `player`, as a satellite's Navidrome player does."""
+    made = brain_module.Session
+
+    def session(brain, satellite):
+        fake = made(brain, satellite)
+        fake.music_player = player
+        fake.music = SimpleNamespace(wait=lambda: None)
+        return fake
+
+    monkeypatch.setattr(brain_module, "Session", session)
+
+
+def test_music_playing_before_an_update_plays_on_where_it_was(moving, connect, monkeypatch):
+    # Playing on the Pi, paused on the PC and nothing on the Mac.
+    moving.add("bedroom", music=True, playing=True)
+    moving.add("pc", music=True, playing=False)
+    moving.add("mac")
+    brain = moving.brain
+
+    brain.keep_music_for_update()
+
+    # Only what was playing is handed over, after its pause on the way lands.
+    assert [event for event in moving.happened if event[1] == "bedroom"] == [("wait", "bedroom"),
+                                                                           ("hand_over", "bedroom")]
+    assert moving.moved() == [("hand_over", "bedroom")]
+
+    # The brain is back and the Pi connects: its music carries on once it's settled, and only once.
+    brain.sessions.clear()
+    player = MovingPlayer("bedroom", moving.happened)
+    _with_player(monkeypatch, player)
+    serving(brain)
+    connect(brain)
+    assert wait_for(lambda: brain.session_for("bedroom") is not None and "bedroom" in brain._caught_up)
+    assert wait_for(lambda: [event for event in moving.happened if event[0] == "take_over"])
+    assert moving.moved()[-1] == ("take_over", "bedroom", {"queue": ["a song from bedroom"]})
+    assert brain.music_resume.take("bedroom") is None
+
+
+def test_only_the_named_satellites_music_is_kept(moving):
+    moving.add("bedroom", music=True, playing=True)
+    moving.add("pc", music=True, playing=True)
+
+    moving.brain.keep_music_for_update(["pc"])
+
+    assert moving.moved() == [("hand_over", "pc")]
+
+
+def test_music_which_cant_be_handed_over_is_skipped_and_logged(moving, caplog):
+    class Failing(MovingPlayer):
+        def hand_over(self):
+            raise RuntimeError("the queue broke")
+
+    moving.add("bedroom", player=Failing("bedroom", moving.happened, True, True))
+    moving.add("pc", music=True, playing=True)
+    # Spotify's controller has no hand_over, so it's left to play on.
+    moving.add("mac", player=Spotify())
+
+    with caplog.at_level(logging.WARNING, logger="voice_assistant.brain"):
+        moving.brain.keep_music_for_update()
+
+    assert moving.brain.music_resume.take("bedroom") is None
+    assert moving.brain.music_resume.take("pc") == {"queue": ["a song from pc"]}
+    assert any("bedroom" in record.message and "the queue broke" in record.message for record in caplog.records)
+
+
+def test_a_satellite_that_cant_take_its_music_back_is_logged_and_drops_it(moving, connect, monkeypatch, caplog):
+    class Failing(MovingPlayer):
+        def take_over(self, state):
+            raise RuntimeError("no song")
+
+    brain = moving.brain
+    brain.music_resume.keep("bedroom", {"queue": ["a song"]})
+    _with_player(monkeypatch, Failing("bedroom", moving.happened))
+    serving(brain)
+    with caplog.at_level(logging.WARNING, logger="voice_assistant.brain"):
+        connect(brain)
+        assert wait_for(lambda: any("no song" in record.message for record in caplog.records))
+    assert brain.music_resume.take("bedroom") is None
+
+
+def test_a_satellite_installing_keeps_its_music_for_its_return(moving, connect, monkeypatch):
+    brain = moving.brain
+    noted = []
+    brain.updates.installing = lambda name, version: noted.append((name, version))
+    player = MovingPlayer("bedroom", moving.happened, True, True)
+    _with_player(monkeypatch, player)
+    serving(brain)
+    satellite = connect(brain)
+    connected(brain)
+    moving.happened.clear()
+
+    satellite.say("update_installing", version="a" * 40)
+
+    assert wait_for(lambda: noted)
+    # Kept before the installing is noted, and the other satellites' music is left alone.
+    assert noted == [("bedroom", "a" * 40)]
+    assert moving.moved() == [("hand_over", "bedroom")]
+    assert brain.music_resume.take("pc") is None
+    assert brain.music_resume.take("bedroom") == {"queue": ["a song from bedroom"]}
+
+
+def test_an_install_refused_after_it_began_plays_the_music_on(moving, connect, monkeypatch):
+    brain = moving.brain
+    player = MovingPlayer("bedroom", moving.happened, True, True)
+    _with_player(monkeypatch, player)
+    serving(brain)
+    satellite = connect(brain)
+    connected(brain)
+    moving.happened.clear()
+    satellite.say("update_installing", version="a" * 40)
+    assert wait_for(lambda: moving.moved() == [("hand_over", "bedroom")])
+
+    # The satellite kept its session: its install failed, so it never restarts and
+    # nothing else would carry the music on.
+    satellite.say("update_result", version="a" * 40, ok=False, error="It was refused")
+
+    assert wait_for(lambda: [event for event in moving.moved() if event[0] == "take_over"])
+    assert brain.music_resume.take("bedroom") is None
+
+
+def test_a_successful_install_leaves_the_music_for_the_return(moving, connect, monkeypatch):
+    brain = moving.brain
+    player = MovingPlayer("bedroom", moving.happened, True, True)
+    _with_player(monkeypatch, player)
+    serving(brain)
+    satellite = connect(brain)
+    connected(brain)
+    satellite.say("update_installing", version="a" * 40)
+    assert wait_for(lambda: moving.moved() == [("hand_over", "bedroom")])
+
+    satellite.say("update_result", version="a" * 40, ok=True)
+    time.sleep(0.2)
+
+    assert moving.moved() == [("hand_over", "bedroom")]
+    assert brain.music_resume.take("bedroom") == {"queue": ["a song from bedroom"]}
+
+
+def test_music_is_handed_back_if_it_cant_be_kept(moving, monkeypatch):
+    moving.add("bedroom", music=True, playing=True)
+
+    def full(name, state):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(moving.brain.music_resume, "keep", full)
+    moving.brain.keep_music_for_update()
+
+    assert [event[:2] for event in moving.moved()] == [("hand_over", "bedroom"), ("take_over", "bedroom")]
+
+
+def test_music_kept_for_a_restart_which_doesnt_happen_plays_on(moving, monkeypatch):
+    player = moving.add("bedroom", music=True, playing=True)
+    brain = moving.brain
+    brain.keep_music_for_update()
+    assert player.playing is False
+
+    brain.resume_kept_music()
+
+    assert player.playing is True
+    assert brain.music_resume.take("bedroom") is None
