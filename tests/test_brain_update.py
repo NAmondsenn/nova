@@ -410,7 +410,7 @@ def test_a_broken_outcome_reads_as_nothing(folder):
     (folder / "outcome.json").write_text("{not json")
     update = make(FakeBrain(), folder)
     assert update.outcome() == {"state": None, "at": None, "from": None, "to": None, "reason": None,
-                                "command": None, "needs_you": []}
+                                "command": None, "message": None, "needs_you": []}
     (folder / "outcome.json").write_text("[1, 2]")
     assert update.outcome()["state"] is None
 
@@ -590,3 +590,55 @@ def test_a_restarting_brain_leaves_its_kept_music_for_after(folder):
     assert wait_for(lambda: brain.restarts == 1)
     time.sleep(0.1)
     assert brain.kept == 1 and brain.resumed == 0
+
+
+# What the settings page is told of how it ended - the sentence Nova would say.
+
+def test_the_outcome_carries_the_sentence_nova_would_say(folder):
+    brain = FakeBrain()
+    update = make(brain, folder)
+    updater(folder, "checking", "current", to=OLD)
+    update.start(None)
+    assert wait_for(lambda: not update.running)
+    assert update.outcome()["message"] == "Already up to date."
+    brain.behind = ["pi", "pc"]
+    updater(folder, "checking", "current", to=OLD)
+    update.start(None)
+    assert wait_for(lambda: not update.running)
+    assert update.outcome()["message"] == "Already up to date; updating the Pi and the PC."
+    updater(folder, "checking", "failed", error="Couldn't fetch.", to="")
+    update.start(None)
+    assert wait_for(lambda: not update.running)
+    assert update.outcome()["message"] == ("The update didn't work, so I'm still on the old version. "
+                                           "The settings page says why.")
+    updater(folder, "checking", "needs_you", error="Missing", to=NEW,
+            needs_you=[{"why": "Missing", "command": "pip install x"}])
+    update.start(None)
+    assert wait_for(lambda: not update.running)
+    assert update.outcome()["message"] == "The update needs you: the settings page says what to run."
+
+
+def test_a_busy_outcome_carries_its_sentence(folder):
+    brain = FakeBrain()
+    brain.busy = "a conversation"
+    update = make(brain, folder, minutes=1)
+    update.start(None)
+    assert wait_for(lambda: not update.running)
+    assert update.outcome()["message"] == "I couldn't update, as I was busy for 1 minute. Ask again when I'm free."
+
+
+def test_a_done_outcome_says_nova_is_updated(folder):
+    back_from(folder)
+    update = make(FakeBrain(), folder, version=NEW)
+    update.after_start()
+    assert update.outcome()["message"] == "Nova is updated."
+    back_from(folder, needs=[{"why": "New unit", "command": "sudo systemctl enable y"}])
+    update = make(FakeBrain(), folder, version=NEW)
+    update.after_start()
+    assert update.outcome()["message"] == "Nova is updated. One thing needs you on the settings page."
+
+
+def test_an_old_outcome_without_a_message_still_reads(folder):
+    (folder / "outcome.json").write_text('{"state": "done", "at": "2026-11-26T09:30:00+00:00", "needs_you": []}')
+    outcome = make(FakeBrain(), folder).outcome()
+    assert outcome["state"] == "done" and outcome["message"] is None

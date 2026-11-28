@@ -290,8 +290,9 @@ test("an update which didn't start says so with its reason, and the time is Last
   shown.context.showUpdates(updates({ last: { ...DONE, state: "needs_you", reason: "x", command: "c",
                                               needs_you: [{ why: "x", command: "c" }] } }));
   assert.match(shown.node("updates-last").textContent, /^Last tried /);
+  // A check which installed nothing is not an update.
   shown.context.showUpdates(updates({ last: { ...DONE, state: "current" } }));
-  assert.match(shown.node("updates-last").textContent, /^Last updated /);
+  assert.match(shown.node("updates-last").textContent, /^Last checked .*, already up to date$/);
 });
 
 test("the list reads the brain as needing him when its update left things for him, whatever the state", () => {
@@ -336,4 +337,62 @@ test("a satellite whose spoken name is just its raw machine name is written as P
   assert.equal(shown.context.updateSpoken("den"), "the den");
   vm.runInContext('satellites = [{ name: "pc", spoken: "Pc" }]', shown.context);
   assert.equal(shown.context.updateName("pc"), "Pc");
+});
+
+
+// How an update ended, as the page tells him: the outcome's message, once, in the toast.
+
+const ended = (at, message, state = "current") => ({ ...DONE, state, at, message });
+
+test("an update the page saw run says how it ended, once", () => {
+  const shown = page();
+  shown.context.showUpdates(updates({ last: ended("2026-11-26T09:00:00+00:00", "Nova is updated.", "done") }));
+  assert.equal(shown.node("toast").textContent, "");
+  shown.context.showUpdates(updates({ running: true }));
+  shown.context.showUpdates(updates({ last: ended("2026-11-27T09:00:00+00:00", "Already up to date.") }));
+  assert.equal(shown.node("toast").textContent, "Already up to date.");
+  shown.node("toast").textContent = "";
+  shown.context.showUpdates(updates({ last: ended("2026-11-27T09:00:00+00:00", "Already up to date.") }));
+  assert.equal(shown.node("toast").textContent, "");
+});
+
+test("an update which began from the button says how it ended even if it was never seen running", async () => {
+  const shown = page();
+  shown.context.load = async () => {};
+  shown.context.setUpUpdates();
+  shown.context.showUpdates(updates({ last: ended("2026-11-26T09:00:00+00:00", "Nova is updated.", "done") }));
+  await shown.node("updates-button").click();
+  assert.equal(shown.node("toast").textContent, "Updating. I'll be back in a minute.");
+  shown.context.showUpdates(updates({ last: ended("2026-11-26T09:00:00+00:00", "Nova is updated.", "done") }));
+  assert.equal(shown.node("toast").textContent, "Updating. I'll be back in a minute.");
+  shown.context.showUpdates(updates({ last: ended("2026-11-27T09:00:00+00:00", "Already up to date.") }));
+  assert.equal(shown.node("toast").textContent, "Already up to date.");
+});
+
+test("an update the brain restarted for is told once the page reaches the brain again", () => {
+  const shown = page();
+  shown.context.showUpdates(updates({ last: ended("2026-11-26T09:00:00+00:00", "Old.", "done") }));
+  shown.context.showUpdates(updates({ running: true }));
+  // The state couldn't be had meanwhile, so showUpdates wasn't called; then the brain is back.
+  shown.context.showUpdates(updates({ last: ended("2026-11-27T09:00:00+00:00", "Nova is updated.", "done") }));
+  assert.equal(shown.node("toast").textContent, "Nova is updated.");
+});
+
+test("an outcome with no message, or one which isn't newer, tells nothing", () => {
+  const shown = page();
+  shown.context.showUpdates(updates({ last: ended("2026-11-26T09:00:00+00:00", "Old.", "done") }));
+  shown.context.showUpdates(updates({ running: true }));
+  shown.context.showUpdates(updates({ last: ended("2026-11-26T09:00:00+00:00", "Old.", "done") }));
+  assert.equal(shown.node("toast").textContent, "");
+  shown.context.showUpdates(updates({ running: true }));
+  shown.context.showUpdates(updates({ last: { ...DONE, at: "2026-11-28T09:00:00+00:00" } }));
+  assert.equal(shown.node("toast").textContent, "");
+});
+
+test("the message is shown as text", () => {
+  const shown = page();
+  shown.context.showUpdates(updates({ running: true }));
+  shown.context.showUpdates(updates({ last: ended("2026-11-27T09:00:00+00:00", "<b>x</b>") }));
+  assert.equal(shown.node("toast").textContent, "<b>x</b>");
+  assert.equal(all(shown.node("toast"), "b").length, 0);
 });

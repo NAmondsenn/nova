@@ -46,6 +46,8 @@ FAILED = "The update didn't work, so I'm still on the old version. The settings 
 NEEDS_YOU = "The update needs you: the settings page says what to run."
 UPDATED = "I'm updated."
 UPDATED_NEEDS_YOU = " One thing needs you on the settings page."
+# The page's word for a finished update, as there is no satellite to say "I'm updated." at.
+PAGE_UPDATED = "Nova is updated."
 
 # Why, as the settings page and the log show it.
 TAKEN_BACK = "The new code didn't start, so it was taken back."
@@ -91,7 +93,7 @@ ASKED_KEPT = 3600
 
 # The states outcome() gives.
 STATES = ("current", "done", "failed", "needs_you", "busy")
-FIELDS = ("state", "at", "from", "to", "reason", "command")
+FIELDS = ("state", "at", "from", "to", "reason", "command", "message")
 
 
 def _now_iso() -> str:
@@ -186,7 +188,7 @@ class BrainUpdate:
             restarting = self._run(asked_at)
         except Exception:
             logger.exception("The brain's update went wrong")
-            self._keep("failed", BROKE)
+            self._keep("failed", BROKE, message=FAILED)
             self._say(asked_at, FAILED)
         finally:
             # Still running while the brain restarts, so a press meanwhile starts nothing.
@@ -259,7 +261,7 @@ class BrainUpdate:
         minutes = self._idle_minutes()
         said = "1 minute" if minutes == 1 else f"{minutes} minutes"
         if not self._wait_free(minutes * MINUTE):
-            self._keep("busy", f"Nova was busy for {said}, so the update didn't start.")
+            self._keep("busy", f"Nova was busy for {said}, so the update didn't start.", message=BUSY.format(said))
             self._say(asked_at, BUSY.format(said))
             return False
 
@@ -269,18 +271,19 @@ class BrainUpdate:
         needs = _needs(status.get("needs_you"))
         if state == "current":
             names = self.brain.offer_all()
-            self._keep("current", None, source=source, target=target)
             if names:
-                self._say(asked_at, CURRENT_UPDATING.format(joined([self.brain.spoken_name(name) for name in names])))
+                message = CURRENT_UPDATING.format(joined([self.brain.spoken_name(name) for name in names]))
             else:
-                self._say(asked_at, CURRENT)
+                message = CURRENT
+            self._keep("current", None, source=source, target=target, message=message)
+            self._say(asked_at, message)
             return False
         if state == "needs_you":
-            self._keep("needs_you", status.get("error"), needs, source, target)
+            self._keep("needs_you", status.get("error"), needs, source, target, NEEDS_YOU)
             self._say(asked_at, NEEDS_YOU)
             return False
         if state != "ready":
-            self._keep("failed", status.get("error") or UPDATER_FAILED, needs, source, target)
+            self._keep("failed", status.get("error") or UPDATER_FAILED, needs, source, target, FAILED)
             self._say(asked_at, FAILED)
             return False
 
@@ -293,7 +296,7 @@ class BrainUpdate:
 
         def overdue():
             why = NOT_RESTARTED.format(said)
-            self._keep("needs_you", why, [{"why": why, "command": RESTART_COMMAND}], source, target)
+            self._keep("needs_you", why, [{"why": why, "command": RESTART_COMMAND}], source, target, NEEDS_YOU)
 
         self._wait_free(minutes * MINUTE, overdue)
         try:
@@ -313,7 +316,7 @@ class BrainUpdate:
             self._resume_music()
             self._remove("asked.json")
             self._keep("needs_you", RESTART_BROKE, [{"why": RESTART_BROKE, "command": RESTART_COMMAND}], source,
-                       target)
+                       target, NEEDS_YOU)
             self._say(asked_at, NEEDS_YOU)
             return False
         if restarting:
@@ -321,7 +324,8 @@ class BrainUpdate:
             return True
         self._resume_music()
         self._remove("asked.json")
-        self._keep("needs_you", NOT_A_SERVICE, [{"why": NOT_A_SERVICE, "command": RESTART_COMMAND}], source, target)
+        self._keep("needs_you", NOT_A_SERVICE, [{"why": NOT_A_SERVICE, "command": RESTART_COMMAND}], source, target,
+                   NEEDS_YOU)
         self._say(asked_at, NEEDS_YOU)
         return False
 
@@ -421,12 +425,13 @@ class BrainUpdate:
         if taken_back is not None or (previous is not None and previous == self.version):
             # The take-back moved the code back - noted, or not, if its note never came. The
             # failure is said where he asked even if "I'm updated." was, as that was wrong.
-            self._keep("failed", TAKEN_BACK, source=source, target=target)
+            self._keep("failed", TAKEN_BACK, source=source, target=target, message=FAILED)
             self._remove("taken_back")
             said = FAILED
             said_already = False
         elif previous is not None:
-            self._keep("done", needs[0]["why"] if needs else None, needs, previous, self.version)
+            self._keep("done", needs[0]["why"] if needs else None, needs, previous, self.version,
+                       PAGE_UPDATED + (UPDATED_NEEDS_YOU if needs else ""))
             said = UPDATED + (UPDATED_NEEDS_YOU if needs else "")
         else:
             # An ordinary start, so there's nothing to say - and a note of where an update
@@ -510,10 +515,11 @@ class BrainUpdate:
         How the last update went, for the settings page.
 
         Returns:
-            {"state", "at", "from", "to", "reason", "command", "needs_you"}: state is one
-            of STATES, or None (with everything else None) if there has been none, or its
-            file can't be read. needs_you lists each {why, command}; reason and command
-            are the first's, or why it failed.
+            {"state", "at", "from", "to", "reason", "command", "message", "needs_you"}:
+            state is one of STATES, or None (with everything else None) if there has been
+            none, or its file can't be read. needs_you lists each {why, command}; reason
+            and command are the first's, or why it failed. message is the sentence Nova
+            says for it, for the page to show - None from an outcome kept before it was.
         """
         empty = {field: None for field in FIELDS}
         empty["needs_you"] = []
@@ -524,16 +530,23 @@ class BrainUpdate:
         if not isinstance(loaded, dict) or loaded.get("state") not in STATES:
             return empty
         kept = {field: loaded.get(field) for field in FIELDS}
+        if not isinstance(kept["message"], str):
+            kept["message"] = None
         kept["needs_you"] = _needs(loaded.get("needs_you"))
         return kept
 
     def _keep(self, state: str, reason: Optional[str], needs: Optional[List[Dict]] = None,
-              source: Optional[str] = None, target: Optional[str] = None):
-        """Keeps an outcome in outcome.json, and logs it with why. Never raises."""
+              source: Optional[str] = None, target: Optional[str] = None, message: Optional[str] = None):
+        """Keeps an outcome in outcome.json, and logs it with why. Never raises.
+
+        The message is kept with it as the page isn't there to hear it said, and has
+        no other way to know how a press of its button ended.
+        """
         needs = needs or []
         first = needs[0] if needs else {}
         outcome = {"state": state, "at": _now_iso(), "from": source or self.version, "to": target,
-                   "reason": reason or first.get("why"), "command": first.get("command"), "needs_you": needs}
+                   "reason": reason or first.get("why"), "command": first.get("command"), "message": message,
+               "needs_you": needs}
         moved = f"{code_version.short(outcome['from'])} to {code_version.short(target)}"
         if state in ("current", "done") and not needs:
             logger.info(f"The brain's update: {state} ({moved})")

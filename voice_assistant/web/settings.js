@@ -572,6 +572,13 @@ async function load() {
 // button and the rows follow it, and otherwise as STATE_EVERY says.
 const UPDATING_EVERY = 3000;
 
+// Whether an update is thought to be going on that the page hasn't yet told him the end of: it
+// saw one run, or started one. Kept across failed looks, as a brain which restarts for an
+// update isn't there for a while, so the end is told once it is.
+let updateUnsaid = false;
+// When the outcome the page last saw was kept, to tell a newer one from it.
+let updateSeenAt = null;
+
 // Whether the last look found an update going on.
 let updatesRunning = false;
 
@@ -686,10 +693,29 @@ function updateRow(machine) {
   return row;
 }
 
+// Says how an update ended, once, when the page has seen one run (or begun one) and an outcome
+// newer than the one it knew is there. The page can't hear what Nova says, so the outcome
+// carries it.
+function sayUpdateEnd(updates) {
+  if (!updates) return;
+  if (updates.running) {
+    updateUnsaid = true;
+    return;
+  }
+  const last = updates.last || {};
+  const at = last.at || null;
+  if (updateUnsaid && at && at !== updateSeenAt) {
+    updateUnsaid = false;
+    if (typeof last.message === "string" && last.message) toast(last.message, last.state === "done" || last.state === "current");
+  }
+  updateSeenAt = at;
+}
+
 // The Updates section, from what the state says of it: each machine, when the last update was and
 // the button, which is off while one runs. Nothing is shown of a brain which has not said.
 function showUpdates(updates) {
   updatesRunning = Boolean(updates && updates.running);
+  sayUpdateEnd(updates);
   const button = document.getElementById("updates-button");
   const last = document.getElementById("updates-last");
   if (!updates) {
@@ -715,8 +741,11 @@ function showUpdates(updates) {
   if (known) {
     const day = dayOf(at);
     // Only an update which went through is "updated"; one which failed, didn't start or waits for him was tried.
-    const went = updates.last.state === "done" || updates.last.state === "current";
-    last.textContent = `Last ${went ? "updated" : "tried"} ${day === "Today" || day === "Yesterday" ? day.toLowerCase() : day} at ${clockTime(at)}`;
+    const went = updates.last.state === "done";
+    const when = `${day === "Today" || day === "Yesterday" ? day.toLowerCase() : day} at ${clockTime(at)}`;
+    // A check which found nothing to install is not an update, so it isn't called one.
+    if (updates.last.state === "current") last.textContent = `Last checked ${when}, already up to date`;
+    else last.textContent = `Last ${went ? "updated" : "tried"} ${when}`;
   } else {
     last.textContent = "";
   }
@@ -724,7 +753,11 @@ function showUpdates(updates) {
 
 // Update Nova: sent, said as the other buttons say theirs, and the page looked at again.
 function setUpUpdates() {
-  document.getElementById("updates-button").addEventListener("click", () => change("/api/update", {}));
+  document.getElementById("updates-button").addEventListener("click", () => {
+    // Begun here, so its end is told even if the page never sees it running.
+    updateUnsaid = true;
+    return change("/api/update", {});
+  });
 }
 
 // Whether Stop's been pressed and the brain's not yet answered. The quick check can
