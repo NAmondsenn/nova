@@ -318,6 +318,18 @@ def test_headphones_only_remembered_are_found_again_before_one_match_is_ignored(
     assert canceller.unheard and canceller.ready
 
 
+def test_headphones_found_are_only_remembered_once_the_speaker_is_opened_again(monkeypatch, caplog):
+    canceller = _canceller(monkeypatch, FakeSpeex())
+    _play_unheard(canceller, _music(16.0))
+    # Switched off part way through a conversation, and the sound gone to a loudspeaker: the first match says so.
+    canceller.played.opened()
+    _measuring(monkeypatch, canceller, [1650])
+    with caplog.at_level(logging.INFO, logger="voice_assistant.echo"):
+        canceller.measure()
+    assert not canceller.unheard and not canceller.ready
+    assert "hears what's played after all" in caplog.text
+
+
 def test_a_clock_fitted_from_before_the_stream_was_forgotten_isnt_kept(monkeypatch):
     samples = Samples()
     for block in range(60):

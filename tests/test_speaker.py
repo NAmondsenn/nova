@@ -15,6 +15,7 @@ np = pytest.importorskip("numpy")
 pytest.importorskip("soxr")
 
 from voice_assistant import speaker as speaker_module
+from voice_assistant.echo import PlayedAudio
 from voice_assistant.speaker import Speaker
 
 RATE = 48000
@@ -159,6 +160,9 @@ def test_a_fade_is_heard_by_the_echo_canceller_as_it_is_played(streams):
         def played(self, samples, when):
             self.heard.append(samples.copy())
 
+        def opened(self):
+            pass
+
     reference = Reference()
     speaker = Speaker(sample_rate=RATE, echo_reference=reference)
     playback = speaker.play(np.ones(RATE))
@@ -231,6 +235,17 @@ def test_a_speaker_which_stopped_taking_audio_is_reopened(streams, monkeypatch):
     speaker.play(np.full(480, 0.5))
     assert len(streams) == 2
     assert np.allclose(streams[1].pull(), 0.5)
+
+
+def test_the_echo_canceller_is_told_each_time_the_speaker_is_opened(streams):
+    # Headphones switched off part way through a conversation: the sound goes to a loudspeaker as the stream is
+    # reopened, and what the canceller found of the headphones no longer holds.
+    played = PlayedAudio(speaker_rate=RATE)
+    speaker = Speaker(sample_rate=RATE, echo_reference=played)
+    assert played.opens == 1
+    speaker._last_callback -= speaker_module.STALL_SECONDS + 1
+    speaker.play(np.full(480, 0.5))
+    assert len(streams) == 2 and played.opens == 2
 
 
 def test_without_a_speaker_a_sound_finishes_straight_away(streams):

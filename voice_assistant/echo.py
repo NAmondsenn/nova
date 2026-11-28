@@ -248,6 +248,16 @@ class PlayedAudio(Samples):
         # Whether what's played is kept. The echo canceller switches it off while it
         # isn't taking anything out, so a speaker which plays all day costs nothing.
         self.keeping = True
+        # How many times the speaker's stream has been opened - see opened.
+        self.opens = 0
+
+    def opened(self):
+        """
+        Notes that the speaker's stream has been opened, or opened again - on another device,
+        perhaps: headphones switched off part way through a conversation, and the sound gone to
+        a loudspeaker. The echo canceller then only remembers what it found of the last one.
+        """
+        self.opens += 1
 
     def played(self, audio: np.ndarray, dac_time: Optional[float]):
         """
@@ -374,6 +384,9 @@ class EchoCanceller:
         self.unheard = False
         self._unmatched = 0
         self._unheard_found: Optional[int] = None
+        # How many times the speaker had been opened when it was last looked at: opened again
+        # since, on whatever device, headphones found are only remembered too.
+        self._opens = played.opens
         self._pending = np.zeros(0, dtype=np.int16)
         self._done = 0
         # Bumped by every reset, so a measurement which began before one isn't kept.
@@ -495,7 +508,13 @@ class EchoCanceller:
 
     def measure(self):
         """Measures the gap between playing and hearing again, adopting it once it's seen twice."""
-        generation = self._generation
+        with self._lock:
+            generation = self._generation
+            if self.played.opens != self._opens:
+                # The speaker has been opened again - on a loudspeaker now, perhaps - so
+                # headphones found before it was are only remembered: see unheard.
+                self._opens = self.played.opens
+                self._unheard_found = None
         most = int(MOST_DELAY_SECONDS * RATE)
         count = int(MEASURE_OVER_SECONDS * RATE)
         end = self.heard.total
