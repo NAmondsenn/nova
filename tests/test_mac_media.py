@@ -10,6 +10,7 @@ it's only on a Mac.
 import logging
 import queue
 import threading
+import time
 import types
 
 import pytest
@@ -75,6 +76,14 @@ class FakeMediaPlayer:
 @pytest.fixture
 def fake(main_thread):
     return FakeMediaPlayer(main_thread)
+
+
+def until(check):
+    """Waits up to two seconds for check to be true; whether it was."""
+    deadline = time.monotonic() + 2
+    while not check() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return check()
 
 
 def shown(media):
@@ -144,6 +153,7 @@ def test_the_buttons_reach_the_brain(fake):
     media = MacMedia(pressed.append, backend=fake)
     for command in ("play", "pause", "nextTrack", "previousTrack", "seekForward"):
         fake.on_command(command)
+    assert until(lambda: len(pressed) == 4)
     assert pressed == ["play", "pause", "next", "previous"]
     media.close()
 
@@ -157,6 +167,7 @@ def test_toggle_follows_what_is_shown(fake):
     fake.on_command("togglePlayPause")
     media.show("stopped", "", "", "")
     fake.on_command("togglePlayPause")
+    assert until(lambda: len(pressed) == 3)
     assert pressed == ["pause", "play", "play"]
     media.close()
 
@@ -168,7 +179,26 @@ def test_a_button_which_fails_doesnt_reach_the_main_thread(fake, caplog):
     media = MacMedia(broken, backend=fake)
     with caplog.at_level(logging.ERROR, logger=mac_media.__name__):
         fake.on_command("play")
-    assert "media key" in caplog.text
+        assert until(lambda: "media key" in caplog.text)
+    media.close()
+
+
+def test_a_button_is_passed_on_off_the_main_thread(fake):
+    # Sending it to the brain can wait on a bad network: the menu and the orb mustn't.
+    let_go = threading.Event()
+    on = []
+
+    def slow(action):
+        on.append(threading.current_thread())
+        let_go.wait(5)
+
+    media = MacMedia(slow, backend=fake)
+    started = time.monotonic()
+    fake.on_command("play")
+    assert time.monotonic() - started < 1
+    assert until(lambda: on)
+    let_go.set()
+    assert on[0] is not threading.current_thread() and on[0].name == "mac-media-keys"
     media.close()
 
 

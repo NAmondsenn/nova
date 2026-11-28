@@ -20,6 +20,7 @@ held, only the newest of what's asked is kept, and shown once it's free.
 """
 
 import logging
+import queue
 import sys
 import threading
 from typing import Any, Callable, Optional, Tuple
@@ -197,7 +198,9 @@ class MacMedia:
         """
         Args:
             on_button: Called with "play", "pause", "next" or "previous" for each of those
-                pressed - on the main thread, so it mustn't wait long.
+                pressed, in the order pressed - on a thread of MacMedia's own, never the main
+                thread, so sending it to the brain over a bad network never holds the menu
+                or the orb.
             backend: MediaPlayer's parts, as _MediaPlayer has them - left out, they're loaded,
                 on a Mac with PyObjC's MediaPlayer installed. Tests give a fake.
         """
@@ -217,6 +220,9 @@ class MacMedia:
         self._busy = False
         self._closing = False
         self._worker: Optional[threading.Thread] = None
+        # The buttons pressed, passed on by a thread of their own; None at close ends it.
+        self._presses: "queue.Queue[Optional[str]]" = queue.Queue()
+        self._passer: Optional[threading.Thread] = None
         if self._backend is None:
             return
         try:
@@ -232,6 +238,8 @@ class MacMedia:
         self._ready = True
         self._worker = threading.Thread(target=self._serve, daemon=True, name="mac-media")
         self._worker.start()
+        self._passer = threading.Thread(target=self._pass_on, daemon=True, name="mac-media-keys")
+        self._passer.start()
 
     @property
     def available(self) -> bool:
@@ -273,6 +281,7 @@ class MacMedia:
         with self._changed:
             self._closing = True
             self._changed.notify_all()
+        self._presses.put(None)
         self._worker.join(CLOSE_WAIT)
 
     def _settle(self, timeout: float) -> bool:
@@ -322,11 +331,22 @@ class MacMedia:
             return False
 
     def _command(self, name: str):
-        """A media key or Now Playing button, on the main thread: the ones Nova acts on are passed on."""
-        try:
-            # The toggle follows the brain's state as last shown, not what macOS thinks is playing.
-            action = ("pause" if self._playing else "play") if name == TOGGLE else ACTIONS.get(name)
-            if action is not None:
+        """
+        A media key or Now Playing button, on the main thread: the ones Nova acts on are handed
+        to _pass_on's thread, so the main thread never waits on the brain.
+        """
+        # The toggle follows the brain's state as last shown, not what macOS thinks is playing.
+        action = ("pause" if self._playing else "play") if name == TOGGLE else ACTIONS.get(name)
+        if action is not None:
+            self._presses.put(action)
+
+    def _pass_on(self):
+        """MacMedia's keys thread: passes on each button pressed, in turn, until close."""
+        while True:
+            action = self._presses.get()
+            if action is None:
+                return
+            try:
                 self._on_button(action)
-        except Exception:
-            logger.exception("Couldn't pass on a media key")
+            except Exception:
+                logger.exception("Couldn't pass on a media key")
