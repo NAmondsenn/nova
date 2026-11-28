@@ -11,8 +11,6 @@ import json
 import logging
 from typing import Callable, Dict, List, Optional, Tuple
 
-import anthropic
-
 logger = logging.getLogger(__name__)
 
 INSTRUCTIONS = """You turn a conversation between a man and his voice assistant, Nova, into a plan note for his notes.
@@ -62,25 +60,25 @@ def write_up(client, model: str, exchanges: List[Dict], previous: Optional[str],
         The title and the body, or None if the request failed, was refused or cut short, or
         the answer was not a title and a body.
     """
-    lines = []
+    # One block per exchange, the last marked: a cache hit needs the request to match up to a block's end.
+    blocks = []
     for exchange in exchanges:
-        lines.append(f"He said: {exchange.get('user', '')}")
-        lines.append(f"Nova said: {exchange.get('assistant', '')}")
+        text = f"He said: {exchange.get('user', '')}"
+        if exchange.get("assistant"):
+            text += f"\nNova said: {exchange['assistant']}"
+        blocks.append({"type": "text", "text": text})
+    if blocks:
+        blocks[-1]["cache_control"] = {"type": "ephemeral"}
     note = previous if previous else "There is no note yet."
-    messages = [{"role": "user", "content": [
-        {"type": "text", "text": "\n".join(lines), "cache_control": {"type": "ephemeral"}},
-        {"type": "text", "text": f"The note so far:\n{note}\n\nWrite the whole note again."},
-    ]}]
+    blocks.append({"type": "text", "text": f"The note so far:\n{note}\n\nWrite the whole note again."})
+    messages = [{"role": "user", "content": blocks}]
     try:
         response = client.messages.create(
             model=model, max_tokens=MAX_TOKENS,
             system=[{"type": "text", "text": INSTRUCTIONS, "cache_control": {"type": "ephemeral"}}],
             messages=messages,
             output_config={"effort": "medium", "format": {"type": "json_schema", "schema": SCHEMA}})
-    except anthropic.APIError as e:
-        logger.warning(f"The plan write-up request failed: {type(e).__name__}")
-        return None
-    except Exception as e:
+    except Exception as e:  # APIError and anything else: a failed write-up must never raise
         logger.warning(f"The plan write-up request failed: {type(e).__name__}")
         return None
     try:

@@ -50,17 +50,25 @@ def test_request_shape():
                                  "cache_control": {"type": "ephemeral"}}]
     blocks = kwargs["messages"][0]["content"]
     assert len(kwargs["messages"]) == 1 and kwargs["messages"][0]["role"] == "user"
-    assert blocks[0]["cache_control"] == {"type": "ephemeral"}
-    assert blocks[0]["text"].splitlines()[:2] == ["He said: I want shelves in the garage",
-                                                  "Nova said: How wide is the wall?"]
-    assert "Old note text" in blocks[1]["text"]
-    assert "Write the whole note again." in blocks[1]["text"]
+    assert len(blocks) == 3
+    assert blocks[0]["text"] == "He said: I want shelves in the garage\nNova said: How wide is the wall?"
+    assert "cache_control" not in blocks[0]
+    assert blocks[1]["cache_control"] == {"type": "ephemeral"}
+    assert "cache_control" not in blocks[2]
+    assert "Old note text" in blocks[2]["text"]
+    assert "Write the whole note again." in blocks[2]["text"]
 
 
 def test_no_previous_note():
     client = FakeClient(_response(GOOD))
     plan_writing.write_up(client, "m", EXCHANGES, None, lambda r, m: None)
-    assert "There is no note yet." in client.calls[0]["messages"][0]["content"][1]["text"]
+    assert "There is no note yet." in client.calls[0]["messages"][0]["content"][-1]["text"]
+
+
+def test_empty_reply_leaves_out_nova_line():
+    client = FakeClient(_response(GOOD))
+    plan_writing.write_up(client, "m", [{"user": "Hello", "assistant": ""}], None, lambda r, m: None)
+    assert client.calls[0]["messages"][0]["content"][0]["text"] == "He said: Hello"
 
 
 def test_returns_title_and_body():
@@ -94,3 +102,15 @@ def test_usage_recorded():
     seen = []
     plan_writing.write_up(FakeClient(response), "sonnet-x", EXCHANGES, None, lambda r, m: seen.append((r, m)))
     assert seen == [(response, "sonnet-x")]
+
+
+def test_none_on_generic_error():
+    client = FakeClient(error=RuntimeError("boom"))
+    assert plan_writing.write_up(client, "m", EXCHANGES, None, lambda r, m: None) is None
+
+
+def test_record_failure_still_returns_note():
+    def record(response, model):
+        raise RuntimeError("log broke")
+    assert plan_writing.write_up(FakeClient(_response(GOOD)), "m", EXCHANGES, None, record) == (
+        "Garage shelving", "## Goal\nShelves.")
