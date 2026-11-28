@@ -84,6 +84,7 @@ from voice_assistant.soulsync import SoulSync, SoulSyncAdmin
 from voice_assistant.text_to_speech import TextToSpeech
 from voice_assistant.undo import LastChange
 from voice_assistant.updates import Updates
+from voice_assistant import usage as usage_module
 from voice_assistant.usage import UsageLog
 from voice_assistant.vault import Vault
 from voice_assistant.usage_device import UsageDevice
@@ -2115,8 +2116,8 @@ class Brain:
         if not key:
             logger.info("No API key found (ANTHROPIC_API_KEY), so plans can't be written up")
             return None
-        # A whole note takes longer than a spoken reply, so longer is allowed than llm.timeout.
-        return anthropic.Anthropic(api_key=key, timeout=anthropic.Timeout(60.0, connect=5.0), max_retries=1)
+        # A whole note, up to 8000 tokens, takes far longer than a spoken reply; no retries, as the next turn writes it again.
+        return anthropic.Anthropic(api_key=key, timeout=anthropic.Timeout(300.0, connect=5.0), max_retries=0)
 
     def _write_up_plan(self, exchanges, previous):
         """
@@ -2133,7 +2134,7 @@ class Brain:
             return None
         model = self.config.section("conversation").get("bigger_model", "claude-sonnet-5-5")
         return plan_writing.write_up(self._plans_client, model, exchanges, previous,
-                                     lambda response, used: self.usage.record_later(response, used, kind="plan"))
+                                     lambda response, used: self.usage.record_later(response, used, kind=usage_module.PLANS))
 
     def _tell_plans(self, message: str) -> None:
         """Sends Plans' word on a plan to his phone."""

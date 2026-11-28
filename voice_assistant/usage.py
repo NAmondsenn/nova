@@ -67,6 +67,7 @@ CALENDAR = "Calendar and lists"
 OTHER = "Other"
 CHAT = "Chat and questions"
 SEARCH = "Web search"
+PLANS = "Plans"
 
 # Which kind each of Claude's tools belongs to. A tool not listed here is "Other", so a
 # newly added tool still shows up, just not under a heading of its own until it's added.

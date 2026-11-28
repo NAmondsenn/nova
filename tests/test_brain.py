@@ -4429,7 +4429,24 @@ def test_a_plan_is_written_with_the_bigger_model_as_set_now_and_its_usage_record
     brain.apply_settings({("conversation", "bigger_model"): "claude-opus-5-5"})
     assert brain._write_up_plan([{"user": "a"}], "old") == ("A title", "A body")
     assert asked == [("the client", "claude-opus-5-5", [{"user": "a"}], "old")]
-    assert recorded == [("response", "claude-opus-5-5", "plan")]
+    assert recorded == [("response", "claude-opus-5-5", "Plans")]
+
+
+def test_the_plans_client_has_a_long_read_timeout_and_no_retries(monkeypatch):
+    made = {}
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setattr(brain_module.anthropic, "Anthropic", lambda **kwargs: made.update(kwargs) or "client")
+    assert brain_module.Brain._plans_client_made() == "client"
+    assert made["timeout"].read >= 180 and made["max_retries"] == 0
+
+
+def test_plans_start_and_stop_with_nothing_set_up(make_brain):
+    brain = make_brain()
+    brain.plans.start()
+    assert any(thread.name == "plans" for thread in threading.enumerate())
+    brain.plans.stop()
+    assert wait_for(lambda: not any(thread.name == "plans" for thread in threading.enumerate()))
+    assert brain.plans.status()["set_up"] is False
 
 
 def test_with_no_api_key_a_plan_cannot_be_written(make_brain, monkeypatch):

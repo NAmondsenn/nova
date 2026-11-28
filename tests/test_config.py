@@ -492,7 +492,7 @@ def test_the_repositorys_config_has_the_clean_check_settings(tmp_path):
     for name, value in clean_check.items():
         assert limit_problem("clean_check", name, value) is None, name
     assert limit_problem("clean_check", "music_folder", "/anywhere") is None
-    assert limit_problem("clean_check", "music_folder", "music") == "should be a folder's full path, starting /"
+    assert limit_problem("clean_check", "music_folder", "music") == "should be a full path, starting /"
     assert limit_problem("clean_check", "soulsync_admin", "any name") is None
     assert limit_problem("clean_check", "weekly_day", "Mon") == "should be a day of the week, from Monday to Sunday"
     assert limit_problem("clean_check", "nightly_time", "5am") == "should be a time of day, from 00:00 to 23:59"

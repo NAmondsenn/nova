@@ -340,7 +340,7 @@ def limit_problem(section: str, name: str, value: Any) -> Optional[str]:
         return None if ok else "should be an ntfy topic: letters, digits, hyphens and underscores"
     if limit.form == "path":
         ok = isinstance(value, str) and (value == "" or (os.path.isabs(value) and "\0" not in value))
-        return None if ok else "should be a folder's full path, starting /"
+        return None if ok else "should be a full path, starting /"
     ok = isinstance(value, str) and _HOST.fullmatch(value)
     return None if ok else "should be a host name or address, without http://"
 
