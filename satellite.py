@@ -1589,7 +1589,9 @@ class Satellite:
         """Whether the tray shows the microphone as muted (see _mic_shown), looking first if the menu is opening."""
         if self.system_volume is None:
             return None
-        if not opening:
+        # On a Mac the menu opens on the main thread, which a look (osascript) would hold for
+        # as long as it takes: the microphone watch's last look is used instead.
+        if not opening or _on_mac():
             # Without _mic_lock, which is held across Windows calls that can take seconds if
             # its thread is stuck, and the tray's thread must stay free for a press or a click.
             # Two plain reads: a pair caught half way through a change is put right by the

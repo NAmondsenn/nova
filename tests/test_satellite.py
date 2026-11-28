@@ -4242,6 +4242,17 @@ def test_opening_the_menu_looks_at_the_microphone_afresh(brain, make, pc, monkey
     assert len(made.tray.changes) > told
 
 
+def test_opening_the_menu_on_a_mac_takes_the_last_look(brain, make, mac, monkeypatch):
+    # The Mac's menu opens on the main thread, which a look at the microphone would hold.
+    monkeypatch.setattr(satellite, "MIC_WATCH", 1000)
+    made = tray_pressable(brain, make)
+    looks = []
+    volume = made.system_volume
+    volume.microphone_muted = lambda: looks.append(1) or volume.mic_muted
+    volume.mic_muted = True
+    assert made._app_state(True).mic_muted is False and looks == []
+
+
 def test_the_state_never_waits_on_the_microphone_lock(brain, make, pc, monkeypatch):
     # The lock is held across Windows calls, which can take seconds when its thread is stuck;
     # the tray's thread reads the state, and must stay free to act on a press or a click.
