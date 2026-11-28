@@ -2782,7 +2782,7 @@ class ActionExecutor:
             return ActionResult(True, "You haven't got any plans yet.")
         today = _today()
         told = [f"{entry.title}, from {_plan_day(entry.day, today)}" for entry in found]
-        names = told[0] if len(told) == 1 else ", ".join(told[:-1]) + " and " + told[-1]
+        names = told[0] if len(told) == 1 else ", ".join(told[:-1]) + ", and " + told[-1]
         return ActionResult(True, f"Your latest {'plan is' if len(told) == 1 else 'plans are'} {names}.")
 
     # The bigger model, by his words - see Conversation, which asks again once this has moved up.

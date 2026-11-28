@@ -69,7 +69,8 @@ TALKED_OVER_NOTE = ("The user began speaking before your last reply had finished
 # The tools of an open conversation's own phrases, whose local rules are matched even in the
 # answer to a question while one is on - as at any other turn of it, where "that's all" ends it,
 # and "think harder" moves it up to the bigger model.
-CONVERSATION_TOOLS = ["end_conversation", "use_bigger_model", "use_quick_model", "write_up_plan"]
+CONVERSATION_TOOLS = ["end_conversation", "use_bigger_model", "use_quick_model", "write_up_plan",
+                      "list_plans"]
 
 
 @dataclass

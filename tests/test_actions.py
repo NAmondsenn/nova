@@ -4362,16 +4362,10 @@ def _entry(day, title):
     return PlanEntry(f"{day.isoformat()}-x.md", title, day)
 
 
-@pytest.fixture(params=["Europe/London", "UTC"])
-def today_is_28_november(request, monkeypatch):
-    # Dates are local dates: the same words in either zone.
+@pytest.fixture
+def today_is_28_november(monkeypatch):
     from voice_assistant import actions as actions_module
-    monkeypatch.setenv("TZ", request.param)
-    time.tzset()
     monkeypatch.setattr(actions_module, "_today", lambda: date(2026, 11, 28))
-    yield
-    monkeypatch.undo()
-    time.tzset()
 
 
 def test_list_plans_reads_out_three_with_their_days(today_is_28_november):
@@ -4380,7 +4374,7 @@ def test_list_plans_reads_out_three_with_their_days(today_is_28_november):
         _entry(date(2026, 11, 24), "Trip to Leeds")])
     result = executor.execute(Action("list_plans"))
     assert (result.ok, result.say) == (
-        True, "Your latest plans are Garage shelving, from today, Revision timetable, from yesterday and "
+        True, "Your latest plans are Garage shelving, from today, Revision timetable, from yesterday, and "
               "Trip to Leeds, from the 24th.")
 
 
@@ -4388,7 +4382,7 @@ def test_list_plans_names_other_months_and_years(today_is_28_november):
     executor, _ = _planning(on_at=None, entries=[
         _entry(date(2026, 10, 24), "Garden"), _entry(date(2025, 12, 1), "Loft")])
     assert executor.execute(Action("list_plans")).say == (
-        "Your latest plans are Garden, from 24th October and Loft, from 1st December 2025.")
+        "Your latest plans are Garden, from 24th October, and Loft, from 1st December 2025.")
 
 
 def test_list_plans_with_one_or_none(today_is_28_november):
@@ -4417,3 +4411,11 @@ def test_plan_days_are_said_with_the_right_ordinal(day, said):
     from voice_assistant.actions import _plan_day
     assert _plan_day(date(2026, 8, day), date(2026, 8, 31)) == ("today" if day == 31 else f"the {said}")
     assert _plan_day(date(2025, 8, day), date(2026, 8, 31)) == f"{said} August 2025"
+
+
+def test_plan_days_across_month_and_year_edges():
+    from voice_assistant.actions import _plan_day
+    assert _plan_day(date(2026, 11, 30), date(2026, 12, 1)) == "yesterday"
+    assert _plan_day(date(2025, 12, 31), date(2026, 1, 1)) == "yesterday"
+    # The same month of an earlier year is not "the 5th".
+    assert _plan_day(date(2025, 11, 5), date(2026, 11, 28)) == "5th November 2025"

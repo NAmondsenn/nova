@@ -1816,5 +1816,16 @@ def test_write_up_plan_is_taken_locally_in_a_conversation_even_as_an_answer():
     assert actions.run == ["write_up_plan"] and llm.asked == []
 
 
+def test_list_plans_is_taken_locally_as_the_answer_to_a_question_in_a_conversation():
+    talk = OpenConversation(lambda: {"enabled": True})
+    talk.start("pc")
+    llm = FakeLLM()
+    actions = FakeActions()
+    conversation = _conversation(intents=LocalIntents(conversation=talk, satellite="pc"), llm=llm, actions=actions,
+                                 conversing=lambda: True)
+    conversation.handle("What plans do I have?", follow_up=True)
+    assert actions.run == ["list_plans"] and llm.asked == []
+
+
 def test_write_up_plan_is_one_of_the_conversation_tools():
     assert "write_up_plan" in CONVERSATION_TOOLS
