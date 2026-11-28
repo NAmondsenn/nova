@@ -12,7 +12,8 @@ from datetime import date, datetime
 import pytest
 
 from voice_assistant import plan_notes
-from voice_assistant.plans import RETRY_EVERY, Plans
+from voice_assistant import plans as plans_module
+from voice_assistant.plans import NOT_WRITTEN, RETRY_EVERY, Plans
 
 # How long any test waits on the writer thread before it counts as stuck.
 WAIT = 5
@@ -25,7 +26,9 @@ class FakeVault:
         self.folder = os.path.join(root, "vault")
         self.plans_folder = os.path.join(self.folder, "plans")
         os.makedirs(self.plans_folder)
-        self.set_up = True
+        self.set_up_flag = True
+        # Whether the writer thread sees it set up, for putting off its recovery.
+        self.writer_sees_set_up = True
         self.last_error = ""
         self.last_ok = None
         self.last_name = ""
@@ -33,12 +36,23 @@ class FakeVault:
         self.pull_ok = True
         self.save_ok = True
         self.leftover_names = []
-        self.is_ahead = False
+        self.ahead_list = []
+        self.push_ok = True
         # Set to block save until released.
         self.save_gate = None
         self.save_entered = threading.Event()
         self.calls = []
         self.threads = set()
+
+    @property
+    def set_up(self):
+        if threading.current_thread().name == "plans" and not self.writer_sees_set_up:
+            return False
+        return self.set_up_flag
+
+    @set_up.setter
+    def set_up(self, value):
+        self.set_up_flag = value
 
     def _note(self, *call):
         self.calls.append(call)
@@ -72,9 +86,17 @@ class FakeVault:
         self._note("leftovers")
         return list(self.leftover_names)
 
-    def ahead(self):
-        self._note("ahead")
-        return self.is_ahead
+    def ahead_names(self):
+        self._note("ahead_names")
+        return list(self.ahead_list)
+
+    def push(self):
+        self._note("push")
+        if not self.push_ok:
+            self.last_error = "couldn't reach GitHub"
+            return False
+        self.last_ok = datetime(2026, 11, 28, 15, 0)
+        return True
 
     def saves(self):
         return [call for call in self.calls if call[0] == "save"]
@@ -296,7 +318,10 @@ def test_retry_uses_the_name_save_moved_it_to(rig):
 
     def renaming(name, message):
         result = original(name, message)
-        rig.vault.last_name = "2026-11-28-garage-shelving-2.md"
+        moved = "2026-11-28-garage-shelving-2.md"
+        os.replace(os.path.join(rig.vault.plans_folder, name),
+                   os.path.join(rig.vault.plans_folder, moved))
+        rig.vault.last_name = moved
         return result
 
     rig.vault.save = renaming
@@ -408,13 +433,36 @@ def test_start_leftover_failing_joins_retries(rig):
 
 
 def test_start_pushes_a_commit_left_ahead(rig):
-    with open(os.path.join(rig.vault.plans_folder, "2026-11-27-garage-shelving.md"), "w") as f:
-        f.write("# Garage shelving\n")
-    rig.vault.is_ahead = True
+    for name, title in (("2026-11-27-garage-shelving.md", "Garage shelving"),
+                        ("2026-11-28-his-own.md", "His own")):
+        with open(os.path.join(rig.vault.plans_folder, name), "w") as f:
+            f.write(f"# {title}\n")
+    rig.vault.ahead_list = ["2026-11-27-garage-shelving.md"]
+    rig.vault.push_ok = False
     rig.plans.start()
     assert rig.plans.wait_idle(WAIT)
-    assert rig.vault.saves() == [("save", "2026-11-27-garage-shelving.md",
-                                  "Add plan: Garage shelving")]
+    # Only pushed, never saved again, and his file is never picked.
+    assert rig.vault.saves() == []
+    assert [call for call in rig.vault.calls if call[0] == "push"] == [("push",)]
+    assert rig.told == ["Plan 'Garage shelving' is saved on Nova but not in the vault yet: "
+                        "couldn't reach GitHub. I'll keep trying."]
+    assert rig.plans.status()["waiting"] == ["2026-11-27-garage-shelving.md"]
+    rig.vault.push_ok = True
+    rig.later()
+    assert rig.told[1:] == ["Plan 'Garage shelving' is in the vault now."]
+    assert rig.plans.status()["waiting"] == []
+    rig.later()
+    assert len([call for call in rig.vault.calls if call[0] == "push"]) == 2
+    assert len(rig.told) == 2
+
+
+def test_start_ahead_plan_lands_late(rig):
+    with open(os.path.join(rig.vault.plans_folder, "2026-11-27-garage-shelving.md"), "w") as f:
+        f.write("# Garage shelving\n")
+    rig.vault.ahead_list = ["2026-11-27-garage-shelving.md"]
+    rig.plans.start()
+    assert rig.plans.wait_idle(WAIT)
+    assert rig.told == ["Plan 'Garage shelving' reached the vault late (the brain was down)."]
 
 
 def test_pulls_every_ten_minutes_while_idle(rig):
@@ -507,3 +555,89 @@ def test_writer_survives_a_vault_error(rig):
     plans.ended(turns(1, first_minute=40))
     assert plans.wait_idle(WAIT)
     assert rig.vault.saves()[-1][0] == "save"
+
+
+def test_every_write_up_failing_tells_once(rig):
+    rig.write_up.fail_on = {1, 2, 3}
+    plans = started(rig)
+    plans.mark("kitchen")
+    plans.answered(turns(1))
+    assert plans.wait_idle(WAIT)
+    plans.answered(turns(2))
+    plans.ended(turns(3))
+    assert plans.wait_idle(WAIT)
+    assert rig.told == [NOT_WRITTEN]
+    assert rig.vault.saves() == []
+    rig.later()
+    assert rig.told == [NOT_WRITTEN]
+
+
+def test_failed_first_write_saves_nothing(rig):
+    rig.vault.clone_ok = False
+    # The holding folder can't be made, so the first write fails.
+    with open(rig.waiting, "w") as f:
+        f.write("not a folder")
+    plans = started(rig)
+    plans.mark("kitchen")
+    plans.answered(turns(1))
+    plans.ended(turns(1))
+    assert plans.wait_idle(WAIT)
+    assert rig.told == [NOT_WRITTEN]
+    assert rig.vault.saves() == []
+    assert plans.status()["waiting"] == []
+
+
+def test_plan_gone_from_retries_is_dropped(rig):
+    rig.vault.save_ok = False
+    plans = started(rig)
+    plans.mark("kitchen")
+    plans.answered(turns(1))
+    plans.ended(turns(1))
+    assert plans.wait_idle(WAIT)
+    os.remove(os.path.join(rig.vault.plans_folder, "2026-11-28-garage-shelving.md"))
+    rig.later()
+    rig.later()
+    assert len(rig.vault.saves()) == 1
+    assert plans.status()["waiting"] == []
+
+
+def test_recovery_skips_a_plan_already_retrying(rig):
+    name = "2026-11-28-garage-shelving.md"
+    rig.vault.writer_sees_set_up = False
+    rig.vault.save_ok = False
+    rig.vault.leftover_names = [name]
+    plans = rig.plans
+    plans.start()
+    # The plan is finished, and its save failed, before the recovery put off until the
+    # vault was set up.
+    plans.mark("kitchen")
+    plans.answered(turns(1))
+    plans.ended(turns(1))
+    give_up = time.monotonic() + WAIT
+    while not rig.told and time.monotonic() < give_up:
+        time.sleep(0.01)
+    assert len(rig.told) == 1
+    rig.vault.writer_sees_set_up = True
+    assert plans.wait_idle(WAIT)
+    assert "leftovers" in [call[0] for call in rig.vault.calls]
+    assert len(rig.vault.saves()) == 1
+    assert len(rig.told) == 1
+
+
+def test_start_after_a_slow_stop_keeps_one_writer(rig, monkeypatch):
+    monkeypatch.setattr(plans_module, "STOP_WAIT", 0.05)
+    plans = started(rig)
+    rig.write_up.gate.clear()
+    plans.mark("kitchen")
+    plans.answered(turns(1))
+    assert rig.write_up.entered.wait(WAIT)
+    plans.stop()
+    plans.start()
+    rig.write_up.gate.set()
+    assert plans.wait_idle(WAIT)
+    writers = [t for t in threading.enumerate() if t.name == "plans"]
+    assert len(writers) == 1
+    # And the one left still works.
+    plans.answered(turns(2))
+    assert plans.wait_idle(WAIT)
+    assert len(rig.write_up.calls) == 2

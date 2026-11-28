@@ -33,6 +33,12 @@ RETRY_EVERY = 600
 # The longest the writer sleeps between looks at the clock, in seconds.
 LOOK_EVERY = 60
 
+# The longest stop() waits for the writer's current step, in seconds.
+STOP_WAIT = 5
+
+# Told when a marked conversation ends with no note ever written.
+NOT_WRITTEN = "I couldn't write up the plan from that conversation, so nothing was saved."
+
 
 @dataclass
 class _Plan:
@@ -64,8 +70,8 @@ class _Saving:
     waiting: bool
     day: Optional[date] = None
     named_from: str = ""
-    # A commit left ahead with no file known: pushed, but told nothing.
-    quiet: bool = False
+    # Already committed, in a commit origin lacks: only pushed.
+    committed: bool = False
     told: Set[str] = field(default_factory=set)
 
 
@@ -111,6 +117,8 @@ class Plans:
         self._busy = False
         self._stopping = False
         self._thread: Optional[threading.Thread] = None
+        # Whether a writer thread is running its loop, set and cleared under the lock.
+        self._running = False
         self._logged_error = ""
 
     @property
@@ -179,9 +187,12 @@ class Plans:
     def start(self) -> None:
         """Starts the writer thread, which first saves what was left from before."""
         with self._cond:
-            if self._thread is not None:
-                return
             self._stopping = False
+            if self._running:
+                # A writer a stop() didn't wait out is still there: it carries on, as the only one.
+                self._cond.notify_all()
+                return
+            self._running = True
             self._next_tick = self._clock() + RETRY_EVERY
             self._thread = threading.Thread(target=self._run, name="plans", daemon=True)
             self._thread.start()
@@ -191,9 +202,9 @@ class Plans:
         with self._cond:
             self._stopping = True
             self._cond.notify_all()
-            thread, self._thread = self._thread, None
+            thread = self._thread
         if thread is not None and thread is not threading.current_thread():
-            thread.join(timeout=5)
+            thread.join(timeout=STOP_WAIT)
 
     def latest(self, count: int) -> List[PlanEntry]:
         """The newest plans, in the vault or waiting to reach it."""
@@ -213,7 +224,7 @@ class Plans:
         """
         last_ok = self._vault.last_ok
         with self._cond:
-            names = {saving.name for saving in self._retry if not saving.quiet}
+            names = {saving.name for saving in self._retry}
         try:
             names.update(name for name in os.listdir(self._waiting) if name.endswith(".md"))
         except OSError:
@@ -260,6 +271,7 @@ class Plans:
                     while not self._stopping and not self._due():
                         self._cond.wait(min(LOOK_EVERY, max(0.0, self._next_tick - self._clock())))
                     if self._stopping:
+                        self._running = False
                         return
                     self._busy = True
                     plan = next((plan for plan in self._plans if plan.dirty), None)
@@ -319,19 +331,22 @@ class Plans:
         title, body = result
         if plan.first is None:
             plan.first = self._at(exchanges[0])
-        if plan.name is None:
+        name, folder = plan.name, plan.folder
+        if name is None:
             reached = self._vault.ensure_clone() and self._vault.pull()
-            plan.folder = self._vault.plans_folder if reached else self._waiting
-            os.makedirs(plan.folder, exist_ok=True)
-            plan.name = plan_notes.free_name(self.folders(), plan.first.date(), title)
-            plan.named_from = title
+            folder = self._vault.plans_folder if reached else self._waiting
+            name = plan_notes.free_name(self.folders(), plan.first.date(), title)
         text = plan_notes.render(title, body, plan.first.date(), plan.first,
                                  self._at(exchanges[-1]))
         try:
-            self._put(plan.folder, plan.name, text)
+            os.makedirs(folder, exist_ok=True)
+            self._put(folder, name, text)
         except OSError as e:
-            logger.error(f"Plan couldn't be written: {plan.name} ({type(e).__name__})")
+            logger.error(f"Plan couldn't be written: {name} ({type(e).__name__})")
             return
+        # Named only once a file is there, so a failed first write leaves nothing to save.
+        if plan.name is None:
+            plan.name, plan.folder, plan.named_from = name, folder, title
         plan.note = text
         plan.title = " ".join(title.split())
         plan.written = exchanges
@@ -339,8 +354,10 @@ class Plans:
 
     def _finish(self, plan: _Plan) -> None:
         """Gets a plan which has ended into the vault, or onto the list to try again."""
-        if plan.name is None:
-            logger.warning("Plan ended with nothing written, so nothing to save")
+        if plan.name is None or not os.path.isfile(os.path.join(plan.folder, plan.name)):
+            logger.warning(f"Plan ended with no note on disk: {plan.name or 'never named'}")
+            if plan.exchanges:
+                self._say(NOT_WRITTEN)
             return
         saving = _Saving(plan.name, plan.title, plan.folder == self._waiting,
                          plan.first.date() if plan.first else None, plan.named_from)
@@ -352,11 +369,14 @@ class Plans:
     def _save(self, saving: _Saving) -> bool:
         """Moves a waiting plan into the clone if it can, then commits and pushes it."""
         try:
-            if saving.waiting and not self._move_in(saving):
-                return False
-            ok = self._vault.save(saving.name, f"Add plan: {saving.title}")
-            # The file may have moved to another name over a conflict.
-            saving.name = self._vault.last_name or saving.name
+            if saving.committed:
+                ok = self._vault.push()
+            else:
+                if saving.waiting and not self._move_in(saving):
+                    return False
+                ok = self._vault.save(saving.name, f"Add plan: {saving.title}")
+                # The file may have moved to another name over a conflict.
+                saving.name = self._vault.last_name or saving.name
         except Exception as e:
             # Kept to try again, whatever went wrong.
             logger.error(f"Plan save failed: {saving.name} ({type(e).__name__})")
@@ -370,6 +390,9 @@ class Plans:
 
     def _move_in(self, saving: _Saving) -> bool:
         """Moves a plan from the holding folder into the clone, under a free name."""
+        if not os.path.isfile(os.path.join(self._waiting, saving.name)):
+            logger.warning(f"Plan to move in is gone: {saving.name}")
+            return False
         if not self._vault.ensure_clone():
             self._log_failure(saving.name)
             return False
@@ -411,12 +434,22 @@ class Plans:
         with self._cond:
             waiting = [saving for saving in self._retry if saving is not but]
         for saving in waiting:
+            if not saving.committed and not os.path.isfile(self._path(saving)):
+                # Gone from under it: nothing left to save, so it's dropped, not retried for ever.
+                logger.warning(f"Plan to save is gone: {saving.name}")
+                with self._cond:
+                    self._retry.remove(saving)
+                continue
             if not self._save(saving):
                 continue
             with self._cond:
                 self._retry.remove(saving)
-            if not saving.quiet:
-                self._once(saving, "landed", f"Plan '{saving.title}' is in the vault now.")
+            self._once(saving, "landed", f"Plan '{saving.title}' is in the vault now.")
+
+    def _path(self, saving: _Saving) -> str:
+        """Where a plan to be saved is on disk."""
+        folder = self._waiting if saving.waiting else self._vault.plans_folder
+        return os.path.join(folder, saving.name)
 
     def _recover(self) -> None:
         """Saves what was left from before: plans waiting, files never committed, commits never pushed."""
@@ -432,21 +465,16 @@ class Plans:
         for name in self._vault.leftovers():
             if name not in busy:
                 found.append(_Saving(name, titles.get(name, name[:-len(".md")]), False))
-        if not found and self._vault.ahead():
-            # A commit made but not pushed: saving any committed plan pushes it.
-            known = [name for name in titles if name not in busy]
-            if known:
-                found.append(_Saving(known[0], titles[known[0]], False, quiet=True))
+        for name in self._vault.ahead_names():
+            if name not in busy and name not in {saving.name for saving in found}:
+                found.append(_Saving(name, titles.get(name, name[:-len(".md")]), False,
+                                     committed=True))
         if found:
             logger.info(f"Plans left from before: {len(found)}")
         for saving in found:
             if self._save(saving):
-                if not saving.quiet:
-                    self._once(saving, "late", f"Plan '{saving.title}' reached the vault late "
-                                               "(the brain was down).")
-            elif saving.quiet:
-                with self._cond:
-                    self._retry.append(saving)
+                self._once(saving, "late", f"Plan '{saving.title}' reached the vault late "
+                                           "(the brain was down).")
             else:
                 self._failed(saving)
 
@@ -458,15 +486,20 @@ class Plans:
             self._log_failure("the vault copy")
 
     def _busy_names(self) -> Set[str]:
-        """The files of plans still being written, which aren't leftovers."""
+        """The files of plans still being written or already on the list, which aren't leftovers."""
         with self._cond:
-            return {plan.name for plan in self._plans if plan.name}
+            return {plan.name for plan in self._plans if plan.name} \
+                | {saving.name for saving in self._retry}
 
     def _once(self, saving: _Saving, kind: str, message: str) -> None:
         """Tells him a message about a plan, if that kind wasn't told about it already."""
         if kind in saving.told:
             return
         saving.told.add(kind)
+        self._say(message)
+
+    def _say(self, message: str) -> None:
+        """Sends a message to his phone; a failure is only logged."""
         try:
             self._tell(message)
         except Exception as e:
