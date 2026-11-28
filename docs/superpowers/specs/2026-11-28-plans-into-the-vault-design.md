@@ -117,7 +117,7 @@ One or two lines.
 - The end of a conversation is never held up by a plan: the `ended` step only hands the exchanges to the writer thread and returns, so "Okay.", the closing sound and the session's lock are as today. The writer then does the last rewrite and the push.
 - If that push fails, a phone notification goes at once through ntfy's phone topic, as the Wrapped's does: "Plan 'Garage shelving' is saved on Nova but not in the vault yet: <reason>. I'll keep trying." When it later lands: "Plan 'Garage shelving' is in the vault now." This covers every kind of end, the silent ones (switch, mute, satellite gone) included. Spoken words at the end were dropped: they would have waited 15 to 75 s for the rewrite and push.
 - When the brain starts and pushes a plan left from before it went down: "Plan 'Garage shelving' reached the vault late (the brain was down)."
-- Each message once per plan. Nothing at night if ntfy's quiet hours say so; sent when they end.
+- Each message once per plan.
 
 ### The plans page (settings_page.py, web/)
 
