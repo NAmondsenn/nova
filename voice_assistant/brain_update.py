@@ -93,7 +93,7 @@ ASKED_KEPT = 3600
 
 # The states outcome() gives.
 STATES = ("current", "done", "failed", "needs_you", "busy")
-FIELDS = ("state", "at", "from", "to", "reason", "command", "message")
+FIELDS = ("state", "at", "from", "to", "reason", "command", "message", "updating")
 
 
 def _now_iso() -> str:
@@ -270,12 +270,14 @@ class BrainUpdate:
         source, target = _commit(status.get("from")), _commit(status.get("to"))
         needs = _needs(status.get("needs_you"))
         if state == "current":
+            # What was offered, not whether the brain was behind, decides what is said and shown: a
+            # satellite behind or retried is updated even when the brain is current.
             names = self.brain.offer_all()
             if names:
                 message = CURRENT_UPDATING.format(joined([self.brain.spoken_name(name) for name in names]))
             else:
                 message = CURRENT
-            self._keep("current", None, source=source, target=target, message=message)
+            self._keep("current", None, source=source, target=target, message=message, updating=names)
             self._say(asked_at, message)
             return False
         if state == "needs_you":
@@ -515,7 +517,7 @@ class BrainUpdate:
         How the last update went, for the settings page.
 
         Returns:
-            {"state", "at", "from", "to", "reason", "command", "message", "needs_you"}:
+            {"state", "at", "from", "to", "reason", "command", "message", "updating", "needs_you"}:
             state is one of STATES, or None (with everything else None) if there has been
             none, or its file can't be read. needs_you lists each {why, command}; reason
             and command are the first's, or why it failed. message is the sentence Nova
@@ -533,20 +535,24 @@ class BrainUpdate:
         if not isinstance(kept["message"], str):
             kept["message"] = None
         kept["needs_you"] = _needs(loaded.get("needs_you"))
+        names = loaded.get("updating")
+        kept["updating"] = [name for name in names if isinstance(name, str)] if isinstance(names, list) else []
         return kept
 
     def _keep(self, state: str, reason: Optional[str], needs: Optional[List[Dict]] = None,
-              source: Optional[str] = None, target: Optional[str] = None, message: Optional[str] = None):
+              source: Optional[str] = None, target: Optional[str] = None, message: Optional[str] = None,
+              updating: Optional[List[str]] = None):
         """Keeps an outcome in outcome.json, and logs it with why. Never raises.
 
         The message is kept with it as the page isn't there to hear it said, and has
-        no other way to know how a press of its button ended.
+        no other way to know how a press of its button ended. A current brain keeps the
+        names of the satellites it offered the update to as "updating".
         """
         needs = needs or []
         first = needs[0] if needs else {}
         outcome = {"state": state, "at": _now_iso(), "from": source or self.version, "to": target,
                    "reason": reason or first.get("why"), "command": first.get("command"), "message": message,
-                   "needs_you": needs}
+                   "updating": list(updating or []), "needs_you": needs}
         moved = f"{code_version.short(outcome['from'])} to {code_version.short(target)}"
         if state in ("current", "done") and not needs:
             logger.info(f"The brain's update: {state} ({moved})")

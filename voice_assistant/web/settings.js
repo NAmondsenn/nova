@@ -749,7 +749,13 @@ function showUpdates(updates) {
     const went = updates.last.state === "done";
     const when = `${day === "Today" || day === "Yesterday" ? day.toLowerCase() : day} at ${clockTime(at)}`;
     // A check which found nothing to install is not an update, so it isn't called one.
-    if (updates.last.state === "current") last.textContent = `Last checked ${when}, already up to date`;
+    // Unless satellites were offered it: the brain was current but they were not.
+    const offered = Array.isArray(updates.last.updating) ? updates.last.updating : [];
+    if (updates.last.state === "current" && offered.length) {
+      const names = offered.map(updateSpoken);
+      const said = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
+      last.textContent = `Last checked ${when}, updating ${said}`;
+    } else if (updates.last.state === "current") last.textContent = `Last checked ${when}, already up to date`;
     else last.textContent = `Last ${went ? "updated" : "tried"} ${when}`;
   } else {
     last.textContent = "";

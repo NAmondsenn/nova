@@ -186,6 +186,9 @@ def test_already_current_updates_the_satellites_behind(folder):
     assert brain.offers == 1
     assert brain.said == [("kitchen", "Already up to date; updating the Pi.")]
     assert update.outcome()["state"] == "current"
+    # The page's line and toast read what was offered, not only that the brain was current.
+    assert update.outcome()["message"] == "Already up to date; updating the Pi."
+    assert update.outcome()["updating"] == ["pi"]
     brain.behind, brain.said = ["pi", "pc"], []
     updater(folder, "checking", "current", to=OLD)
     update.start("kitchen")
@@ -200,6 +203,7 @@ def test_already_current_with_none_behind(folder):
     update.start(None)
     assert wait_for(lambda: not update.running)
     assert brain.offers == 1 and brain.said == [(None, "Already up to date.")]
+    assert update.outcome()["message"] == "Already up to date." and update.outcome()["updating"] == []
     assert brain.restarts == 0
 
 
@@ -319,6 +323,7 @@ def test_a_second_start_while_updating_doesnt_start_another(folder):
     assert wait_for(lambda: not update.running)
     # One run, said where the first start asked (the page: nowhere).
     assert brain.offers == 1 and brain.said == [(None, "Already up to date.")]
+    assert update.outcome()["message"] == "Already up to date." and update.outcome()["updating"] == []
 
 
 def back_from(folder, needs=None, satellite="kitchen"):
@@ -410,7 +415,7 @@ def test_a_broken_outcome_reads_as_nothing(folder):
     (folder / "outcome.json").write_text("{not json")
     update = make(FakeBrain(), folder)
     assert update.outcome() == {"state": None, "at": None, "from": None, "to": None, "reason": None,
-                                "command": None, "message": None, "needs_you": []}
+                                "command": None, "message": None, "updating": None, "needs_you": []}
     (folder / "outcome.json").write_text("[1, 2]")
     assert update.outcome()["state"] is None
 

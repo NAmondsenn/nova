@@ -340,6 +340,19 @@ test("a satellite named by its hostname is written by its machine: Pi in a row, 
   assert.equal(shown.context.updateName("home-assistant"), "The den");
 });
 
+test("a check which found the brain current but offered satellites says it is updating them", () => {
+  const shown = page();
+  vm.runInContext('satellites = [{ name: "pc", machine: "pc", spoken: "the PC" }, { name: "pi", machine: "pi", spoken: "the Pi" }]', shown.context);
+  const line = (last) => {
+    shown.context.showUpdates(updates({ last: { ...DONE, state: "current", ...last } }));
+    return shown.node("updates-last").textContent;
+  };
+  assert.match(line({ updating: ["pc"] }), /^Last checked .*, updating the PC$/);
+  assert.match(line({ updating: ["pc", "pi"] }), /, updating the PC and the Pi$/);
+  assert.match(line({ updating: [] }), /, already up to date$/);
+  assert.match(line({}), /, already up to date$/);
+});
+
 test("a satellite whose spoken name is just its raw machine name is written as PC, Pi or Mac", () => {
   const shown = page();
   vm.runInContext('satellites = [{ name: "pc", spoken: "pc" }, { name: "pi", spoken: "pi" }, { name: "den", spoken: "the den" }]', shown.context);
