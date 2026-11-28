@@ -26,6 +26,9 @@ logger = logging.getLogger(__name__)
 # How long any one git call may take, in seconds.
 GIT_TIMEOUT = 60
 
+# How long the first clone may take, in seconds: it fetches the whole vault.
+CLONE_TIMEOUT = 300
+
 # Who commits are made by. Set per call so no global git config is needed.
 AUTHOR = "Nova <nova@localhost>"
 
@@ -93,7 +96,8 @@ class Vault:
             if os.path.lexists(self.folder):
                 shutil.rmtree(self.folder, ignore_errors=True)
             repository = self._settings()["repository"]
-            result = self._call(["clone", "--quiet", "--", repository, self.folder], inside=False)
+            result = self._call(["clone", "--quiet", "--", repository, self.folder], inside=False,
+                                timeout=CLONE_TIMEOUT)
             if result is None:
                 return False
             self._origin = repository
@@ -352,8 +356,8 @@ class Vault:
         self._origin = repository
         return True
 
-    def _call(self, args: List[str], inside: bool = True,
-              record: bool = True) -> Optional[subprocess.CompletedProcess]:
+    def _call(self, args: List[str], inside: bool = True, record: bool = True,
+              timeout: int = GIT_TIMEOUT) -> Optional[subprocess.CompletedProcess]:
         """
         Runs one git command with the vault's key, a timeout and its own identity.
 
@@ -361,6 +365,7 @@ class Vault:
             args: The git arguments after the options.
             inside: Whether to run in the clone (False for the clone itself).
             record: Whether a failure sets last_error.
+            timeout: The most seconds it may take.
 
         Returns:
             The finished process, or None if git failed or timed out.
@@ -378,7 +383,7 @@ class Vault:
         env["GIT_TERMINAL_PROMPT"] = "0"
         self._last_stdout = self._last_stderr = ""
         try:
-            result = self._run(command, timeout=GIT_TIMEOUT, capture_output=True, text=True,
+            result = self._run(command, timeout=timeout, capture_output=True, text=True,
                                env=env)
         except subprocess.TimeoutExpired:
             logger.warning("git %s took too long", args[0])

@@ -189,7 +189,11 @@ def test_every_git_call_has_the_key_and_a_timeout(tmp_path, vault_settings):
     vault = Vault(str(tmp_path / "vault"), lambda: vault_settings, run=run)
     vault.ensure_clone()
     args, kwargs = seen[0]
-    assert kwargs["timeout"] == 60 and "shell" not in kwargs
+    # The clone alone may take longer: a whole vault can be slow to fetch.
+    assert "clone" in args and kwargs["timeout"] == 300 and "shell" not in kwargs
+    os.makedirs(os.path.join(vault.folder, ".git"))
+    vault.pull()
+    assert len(seen) > 1 and all(kwargs["timeout"] == 60 for _, kwargs in seen[1:])
     assert "-i /nonexistent/key" in kwargs["env"]["GIT_SSH_COMMAND"]
     assert "IdentitiesOnly=yes" in kwargs["env"]["GIT_SSH_COMMAND"]
     assert kwargs["env"]["GIT_TERMINAL_PROMPT"] == "0"
