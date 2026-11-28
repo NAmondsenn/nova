@@ -6,7 +6,7 @@
 
 **What he decided.**
 
-1. **Nova offers once, and writes on a yes or his own word** (the second of three: his word only, Nova offers, or every planning conversation). Once a plan has taken shape Nova asks "Want me to write that up?" once; after a no it doesn't ask again, but "write that up" still works.
+1. **Nova offers once, and writes on a yes or his own word** (the second of three: his word only, Nova offers, or every planning conversation). Once a plan has taken shape Nova offers once, in its own words (something like "Want me to write that up?"), as the conversation prompt asks it to rather than with a fixed sentence; after a no it doesn't ask again, but "write that up" still works.
 2. **Written as it goes, after each turn, by the bigger model.** My proposal was to write at the end; he changed it so that a cut-off loses nothing. The note is rewritten whole after each turn Nova answers, on the conversation's bigger model (Sonnet 5.5 by default).
 3. **One commit per plan, pushed at the end of the conversation.**
 4. **A failed push tells his phone at once, and again when it lands** (the first of two). Spoken words at the end were dropped: they would have waited 15 to 75 s for the last rewrite and the push.
