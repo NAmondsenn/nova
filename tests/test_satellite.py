@@ -4732,6 +4732,16 @@ def test_a_stop_after_quit_keeps_the_quit_code(brain, make):
     assert made.exited == [satellite.QUIT_CODE]
 
 
+def test_a_quit_after_the_brains_restart_still_quits(brain, make):
+    # The brain's restart stops the satellite with 1 between turns; a Quit chosen before then
+    # must still end Nova rather than have the launcher start it again.
+    made = tray_pressable(brain, make)
+    made.stop(1)
+    made.tray.on_choice("quit")
+    assert wait_for(lambda: made.exited)
+    assert made.exited == [satellite.QUIT_CODE]
+
+
 def test_quit_while_recording_cleans_up_and_exits_with_quit_code(brain, make, pc, tmp_path):
     made = tray_pressable(brain, make)
     made.system_volume.mic_muted = True
