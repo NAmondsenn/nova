@@ -320,3 +320,36 @@ def test_the_satellite_is_run_through_nova_app_with_the_folders_set(mac):
 def test_without_nova_app_the_venvs_python_runs_it(mac):
     mac.nova.unlink()
     assert mac.launcher.program(str(mac.app)) == str(mac.app / "venv" / "bin" / "python3")
+
+
+def test_sigterm_while_starting_up_ends_the_launcher(mac, monkeypatch):
+    # The handler is the launcher's from the start: a SIGTERM before the first satellite (here,
+    # while the lock is taken) never reaches the handler before it, and no satellite starts.
+    before = []
+    signal.signal(signal.SIGTERM, lambda signum, frame: before.append(signum))
+    taken = mac.launcher.only_launcher
+
+    def only_launcher(data):
+        signal.pthread_kill(threading.main_thread().ident, signal.SIGTERM)
+        return taken(data)
+
+    monkeypatch.setattr(mac.launcher, "only_launcher", only_launcher)
+    assert mac.launch() == 0
+    assert before == []
+    assert mac.runs() == []
+
+
+def test_helper_threads_never_take_sigterm(mac, monkeypatch):
+    masks = []
+    copy = mac.launcher.copy_lines
+
+    def copy_lines(stream, log):
+        masks.append(signal.pthread_sigmask(signal.SIG_BLOCK, []))
+        copy(stream, log)
+
+    monkeypatch.setattr(mac.launcher, "copy_lines", copy_lines)
+    assert mac.launch() == "stopped"
+    assert len(masks) == 2
+    assert all(signal.SIGTERM in mask for mask in masks)
+    # And the main thread takes it again once they're started.
+    assert signal.SIGTERM not in signal.pthread_sigmask(signal.SIG_BLOCK, [])

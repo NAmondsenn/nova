@@ -48,8 +48,8 @@ scp -q "$work/nova.tar" mac:/tmp/nova-deploy.tar
 # running is stopped first, so pip doesn't replace packages a running satellite has loaded.
 # The launchers are sent SIGTERM, which they pass to the satellite and then end with 0, so
 # launchd doesn't start them again; anything of Nova's still there after 15 s (a satellite
-# whose launcher was gone) is sent SIGTERM too and given 5 s more, and if even that stays, the
-# deploy stops before installing. Whether anything was running, and whether satellite.py was
+# whose launcher was gone) is sent SIGTERM too and given 12 s more, and if even that stays, the
+# deploy stops before installing. An install which fails says whether Nova was stopped for it. Whether anything was running, and whether satellite.py was
 # there yet, is noted before anything is stopped. Then it installs, and starts the deploy's
 # LaunchAgent (never the logon one, whose start the launcher takes for a login) as above.
 ssh mac bash -s -- "$commit" <<'MAC'
@@ -63,7 +63,9 @@ uid=$(id -u)
 # launcher or the satellite (as when Nova.app is a script, whose python3 macOS's framework
 # Python runs under another name).
 pattern="^$nova( |$)| $app/(satellite\.py|scripts/mac/launcher\.py)( |$)"
-launchers="$app/scripts/mac/launcher\.py"
+# The launchers: launcher.py, and Nova.app's executable with no arguments (or an older
+# macOS's -psn_ one), as when Nova.app is opened by hand, which runs the launcher itself.
+launchers="^$nova( -psn_[^ ]*)?$| $app/scripts/mac/launcher\.py( |$)"
 running() {
     pgrep -f "$pattern" > /dev/null
 }
@@ -81,7 +83,8 @@ if [ "$was_running" = yes ]; then
         echo "Something of Nova's is still running, so it is sent SIGTERM too"
         pkill -TERM -f "$pattern" || true
         tries=0
-        while running && [ "$tries" -lt 10 ]; do sleep 0.5; tries=$((tries + 1)); done
+        # Longer than the launcher's own 10 s for its satellite's clean-up, as one may be in it.
+        while running && [ "$tries" -lt 24 ]; do sleep 0.5; tries=$((tries + 1)); done
     fi
     if running; then
         echo "Nova is still running, so nothing was installed" >&2
@@ -93,12 +96,22 @@ src=/tmp/nova-deploy
 rm -rf "$src"
 mkdir "$src"
 tar -xf /tmp/nova-deploy.tar -C "$src"
-bash "$src/scripts/mac/install.sh" --source "$src"
+if ! bash "$src/scripts/mac/install.sh" --source "$src"; then
+    if [ "$was_running" = yes ]; then
+        echo "The install failed, and Nova was stopped for it, so Nova is stopped now: fix it and deploy again, or open Nova.app" >&2
+    else
+        echo "The install failed; Nova wasn't running, so nothing was stopped" >&2
+    fi
+    exit 1
+fi
 printf '%s\n' "$commit" > "$app/COMMIT"
 if [ "$was_running" = yes ] || [ "$first_install" = yes ]; then
     if [ -f "$base/config/.env" ]; then
         echo "Starting Nova"
-        launchctl kickstart "gui/$uid/uk.amondsen.nova.start"
+        if ! launchctl kickstart "gui/$uid/uk.amondsen.nova.start"; then
+            echo "launchd couldn't start uk.amondsen.nova.start, so Nova.app is opened instead"
+            open "$HOME/Applications/Nova.app"
+        fi
     else
         echo "No config/.env yet, so Nova is not started: add NOVA_BACKEND_TOKEN, then open Nova.app"
     fi

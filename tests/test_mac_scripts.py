@@ -10,9 +10,12 @@ packages are pinned; and that install.sh is written for the Mac's bash 3.2. The 
 is the first deploy on the Mac.
 """
 
+import importlib.machinery
+import importlib.util
 import os
 import plistlib
 import re
+import subprocess
 
 import pytest
 
@@ -22,6 +25,15 @@ INSTALL = os.path.join(MAC, "install.sh")
 CHECK_APP = os.path.join(MAC, "check_app.sh")
 DEPLOY = os.path.join(ROOT, "scripts", "deploy_mac.sh")
 REQUIREMENTS = os.path.join(ROOT, "requirements-mac.txt")
+
+
+def load_launcher():
+    """Imports scripts/mac/launcher.py by its path."""
+    loader = importlib.machinery.SourceFileLoader("mac_launcher", os.path.join(MAC, "launcher.py"))
+    spec = importlib.util.spec_from_loader("mac_launcher", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
 
 
 def read(path: str) -> str:
@@ -76,12 +88,53 @@ def test_install_rebuilds_nova_app_only_when_its_sources_change():
                      script)
     assert script.count('> "$app_mark"') == 1
     assert "swiftc -O" in function(script, "compile_nova")
+    # Built in Swift 5's language mode, as Task 0's draft was proven, whatever swiftc's default.
+    assert "-swift-version 5" in function(script, "compile_nova")
     placed = function(script, "place_bundle")
     assert placed.index('mv "$bundle" "$bundle.old"') < placed.index('mv "$build/Nova.app" "$bundle"')
     assert "iconutil -c icns" in script
     # Without the Command Line Tools: an earlier Nova is kept, else a shell-script Nova.
     assert "xcode-select -p" in script
     assert 'exec "$venv/bin/python3"' in read(INSTALL)
+
+
+def test_a_failed_swift_build_on_a_first_install_leaves_the_script_nova():
+    script = code(INSTALL)
+    failed = re.search(r"if make_bundle compile_nova && place_bundle; then\n.*?\n    else\n(.*?)\n    fi\n", script,
+                       re.DOTALL).group(1)
+    assert 'if [ ! -x "$nova" ]' in failed
+    assert failed.index('build=$(mktemp -d') < failed.index("make_bundle script_nova && place_bundle")
+    # No mark, so the next install tries Swift again.
+    assert "app_mark" not in failed
+
+
+def test_a_bundle_which_cant_be_moved_into_place_puts_the_old_one_back():
+    placed = function(code(INSTALL), "place_bundle")
+    back = re.search(r'if ! mv "\$build/Nova.app" "\$bundle"; then\n(.*?)\n    fi', placed, re.DOTALL).group(1)
+    assert 'mv "$bundle.old" "$bundle"' in back and "return 1" in back
+
+
+def test_the_swift_launcher_keeps_to_task_0s_draft():
+    swift = read(os.path.join(MAC, "nova_launcher.swift"))
+    # No mutable top-level state read from a function, and no stderr global.
+    assert not re.search(r"^var arguments", swift, re.MULTILINE)
+    assert "func fallback(_ arguments: [String])" in swift
+    assert "stderr" not in swift and "fputs" not in swift
+    assert 'perror("execv")' in swift
+
+
+def test_no_grep_q_under_pipefail():
+    # grep -q ends at its first match, which can kill what writes to it with SIGPIPE.
+    for path in (INSTALL, DEPLOY, CHECK_APP):
+        assert "grep -q" not in code(path)
+
+
+def test_the_agents_are_written_without_heredocs_in_command_substitution():
+    # bash 3.2 misparses some heredocs inside $(...).
+    script = read(INSTALL)
+    assert "$(cat <<" not in script
+    for name in ("write_logon_plist", "write_start_plist"):
+        assert 'cat > "$1" <<PLIST' in function(code(INSTALL), name)
 
 
 def test_install_signs_the_app_ad_hoc():
@@ -162,9 +215,50 @@ def test_deploy_starts_only_what_was_running():
     env_check = script.index('-f "$base/config/.env"')
     assert script.index('"$was_running" = yes') < env_check < started
     assert script.count("kickstart") == 1
+    # A kickstart which fails opens Nova.app instead.
+    assert started < script.index('open "$HOME/Applications/Nova.app"')
     assert "Nova wasn't running, so it is left stopped" in script
-    # Up to 15 seconds for every Nova process to end.
+    # Up to 15 seconds for the launchers to end, then, for anything left, more than the
+    # launcher's own wait for its satellite.
     assert re.search(r"-lt 30", script) and "sleep 0.5" in script
+    second = int(re.findall(r'-lt (\d+) \]; do sleep 0\.5', script)[1])
+    assert second * 0.5 > load_launcher().STOP_WAIT
+
+
+def test_an_install_which_fails_says_nova_was_stopped():
+    script = deploy_remote()
+    failed = re.search(r'if ! bash "\$src/scripts/mac/install.sh" --source "\$src"; then\n(.*?)\n\s*exit 1\n\s*fi',
+                       script, re.DOTALL)
+    assert failed and "stopped" in failed.group(1)
+
+
+def deploy_patterns(nova: str, app: str) -> tuple:
+    """The deploy's patterns for all of Nova's processes and for its launchers, as bash makes them."""
+    script = deploy_remote()
+    lines = [line for line in script.splitlines() if line.startswith(("pattern=", "launchers="))]
+    assert len(lines) == 2
+    made = subprocess.run(["bash", "-c", "\n".join(lines) + '\nprintf "%s\\n" "$pattern" "$launchers"'],
+                          env={"nova": nova, "app": app, "PATH": os.environ["PATH"]},
+                          capture_output=True, text=True, check=True).stdout.splitlines()
+    return made[0], made[1]
+
+
+def test_the_deploy_stops_a_nova_opened_by_hand():
+    # Opened from Finder, Nova.app's executable runs with no arguments (or an older macOS's
+    # -psn_ one) and is the launcher itself.
+    nova = "/Users/u/Applications/Nova.app/Contents/MacOS/Nova"
+    app = "/Users/u/Library/Application Support/Nova/app"
+    everything, launchers = deploy_patterns(nova, app)
+    for line in (nova, nova + " -psn_0_12345", f"{nova} {app}/scripts/mac/launcher.py --logon",
+                 f"{nova} {app}/scripts/mac/launcher.py"):
+        assert re.search(launchers, line), line
+        assert re.search(everything, line), line
+    for line in (f"{nova} {app}/satellite.py",
+                 f"/Library/Frameworks/Python.framework/Versions/3.13/Resources/Python.app/Contents/MacOS/Python {app}/satellite.py"):
+        assert not re.search(launchers, line), line
+        assert re.search(everything, line), line
+    for line in ("bash -s -- 0123", f"{nova}-other", "/usr/bin/vim notes.txt"):
+        assert not re.search(everything, line), line
 
 
 def test_deploy_sends_only_the_brains_commit():

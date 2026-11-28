@@ -141,14 +141,21 @@ def only_launcher(data: str) -> bool:
     return True
 
 
-def _without_sigterm(target, *args):
+def _start_without_sigterm(thread: threading.Thread) -> None:
     """
-    Runs a helper thread's work with SIGTERM blocked in that thread, so SIGTERM is always
-    taken by the main thread: one taken by a helper would leave the main thread waiting on
-    the satellite, which then never hears of it.
+    Starts a helper thread with SIGTERM blocked in it from its first instruction, so SIGTERM
+    is always taken by the main thread: one taken by a helper would leave the main thread
+    waiting on the satellite, which then never hears of it. A thread takes the mask of the
+    thread which starts it, so it is blocked here for the start and unblocked after.
+
+    Args:
+        thread: The thread, not yet started.
     """
-    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
-    target(*args)
+    blocked = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+    try:
+        thread.start()
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
 
 
 class _Stopping(Exception):
@@ -189,9 +196,9 @@ class _Stop:
             except OSError:
                 pass
 
-        self._timer = threading.Timer(STOP_WAIT, _without_sigterm, (kill,))
+        self._timer = threading.Timer(STOP_WAIT, kill)
         self._timer.daemon = True
-        self._timer.start()
+        _start_without_sigterm(self._timer)
 
     def ended(self) -> None:
         """The satellite has ended: its SIGKILL, if one is waiting, is called off."""
@@ -221,9 +228,8 @@ def _run_satellite(command: List[str], app: str, environment: dict, stderr_log: 
         stop.end_satellite()
     # What it writes to stderr, a failure before its own log is set up included, is copied
     # to a log of its own, on a thread, so the main thread is free to wait and take SIGTERM.
-    copier = threading.Thread(target=_without_sigterm, args=(copy_lines, satellite.stderr, stderr_log),
-                              daemon=True, name="stderr")
-    copier.start()
+    copier = threading.Thread(target=copy_lines, args=(satellite.stderr, stderr_log), daemon=True, name="stderr")
+    _start_without_sigterm(copier)
     code = satellite.wait()
     stop.ended()
     copier.join(COPY_WAIT)
@@ -242,6 +248,30 @@ def main(argv: Optional[List[str]] = None) -> int:
     """
     if argv is None:
         argv = sys.argv[1:]
+    # First, so SIGTERM from the very start (a deploy, or a logout as Nova starts) ends the
+    # launcher with 0 rather than as a failure, which launchd would start again.
+    stop = _Stop()
+    previous = signal.signal(signal.SIGTERM, stop)
+    try:
+        return _launch(argv, stop)
+    except _Stopping:
+        logger.info("The launcher was stopped, so it ends")
+        return 0
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
+def _launch(argv: List[str], stop: _Stop) -> int:
+    """
+    The launcher's work, once SIGTERM's handler is in place.
+
+    Args:
+        argv: The arguments after the program's name.
+        stop: SIGTERM's handler.
+
+    Returns:
+        What the launcher exits with: 0 whenever it ends by itself.
+    """
     base, _ = folders()
     app = os.path.join(base, "app")
     data = os.path.join(base, "data")
@@ -273,39 +303,32 @@ def main(argv: Optional[List[str]] = None) -> int:
     command = [program(app), os.path.join(app, "satellite.py")]
     stderr_log = open_stderr_log(os.path.join(logs, "satellite-stderr.log"))
     backoff = Backoff()
-    stop = _Stop()
-    previous = signal.signal(signal.SIGTERM, stop)
     logger.info("Launcher started")
-    try:
-        while not stop.asked:
-            started = time.monotonic()
-            code = _run_satellite(command, app, environment, stderr_log, stop)
+    while not stop.asked:
+        started = time.monotonic()
+        code = _run_satellite(command, app, environment, stderr_log, stop)
+        if stop.asked:
+            break
+        ran_for = time.monotonic() - started
+        if code == QUIT_CODE:
+            logger.info("The satellite was quit, so the launcher ends")
+            return 0
+        if code == RESTART_CODE:
+            # Chosen on purpose, so not a failure whatever came before: the shortest wait,
+            # and the next failure starts its climb from the bottom.
+            backoff.reset()
+            wait = FIRST_WAIT
+        else:
+            wait = backoff.next_wait(ran_for)
+        logger.warning(f"The satellite exited (code {code}) after {ran_for:.0f} s; starting it again in {wait:.0f} s")
+        # Marked before the last look, so SIGTERM either is seen here or ends the wait.
+        stop.sleeping = True
+        try:
             if stop.asked:
                 break
-            ran_for = time.monotonic() - started
-            if code == QUIT_CODE:
-                logger.info("The satellite was quit, so the launcher ends")
-                return 0
-            if code == RESTART_CODE:
-                # Chosen on purpose, so not a failure whatever came before: the shortest wait,
-                # and the next failure starts its climb from the bottom.
-                backoff.reset()
-                wait = FIRST_WAIT
-            else:
-                wait = backoff.next_wait(ran_for)
-            logger.warning(f"The satellite exited (code {code}) after {ran_for:.0f} s; starting it again in {wait:.0f} s")
-            # Marked before the last look, so SIGTERM either is seen here or ends the wait.
-            stop.sleeping = True
-            try:
-                if stop.asked:
-                    break
-                time.sleep(wait)
-            finally:
-                stop.sleeping = False
-    except _Stopping:
-        pass
-    finally:
-        signal.signal(signal.SIGTERM, previous)
+            time.sleep(wait)
+        finally:
+            stop.sleeping = False
     logger.info("The launcher was stopped, so it ends")
     return 0
 

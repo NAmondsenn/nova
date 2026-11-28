@@ -165,8 +165,10 @@ make_bundle() {
     codesign --force --sign - "$build/Nova.app" || return 1
 }
 
+# In Swift 5's language mode, which Task 0's draft was proven in, whatever a newer swiftc's
+# default is.
 compile_nova() {
-    swiftc -O -o "$1" "$mac/nova_launcher.swift"
+    swiftc -O -swift-version 5 -o "$1" "$mac/nova_launcher.swift"
 }
 
 # Task 0's fallback B: no Python in the process, but Nova runs.
@@ -182,11 +184,15 @@ NOVA
     chmod 755 "$1"
 }
 
-# Moves the bundle built into place, the old one aside first and gone after.
+# Moves the bundle built into place, the old one aside first and gone after - or put back,
+# if the new one can't be moved in.
 place_bundle() {
     rm -rf "$bundle.old"
     if [ -d "$bundle" ]; then mv "$bundle" "$bundle.old" || return 1; fi
-    mv "$build/Nova.app" "$bundle" || return 1
+    if ! mv "$build/Nova.app" "$bundle"; then
+        if [ -d "$bundle.old" ]; then mv "$bundle.old" "$bundle"; fi
+        return 1
+    fi
     rm -rf "$bundle.old"
 }
 
@@ -201,6 +207,14 @@ elif xcode-select -p > /dev/null 2>&1; then
         echo "Built $bundle"
     else
         echo "Warning: couldn't build Nova.app, so the one before is kept if there is one" >&2
+        # A first install has none, so Nova.app runs Python by a script, with no mark written,
+        # so the next install tries Swift again.
+        if [ ! -x "$nova" ]; then
+            echo "Warning: there's no Nova.app before it, so Nova.app runs Python by a script, and macOS names it Python" >&2
+            rm -rf "$build"
+            build=$(mktemp -d "$base/nova-app-build.XXXXXX")
+            make_bundle script_nova && place_bundle || echo "Warning: couldn't make Nova.app either way" >&2
+        fi
     fi
 elif [ -x "$nova" ]; then
     echo "Warning: there's no swiftc (the Command Line Tools: xcode-select --install), so Nova.app is left as it is" >&2
@@ -222,7 +236,8 @@ if [ -n "$build" ]; then rm -rf "$build"; fi
 # (loading it runs nothing), and reloaded if its file changed while nothing runs from it; the
 # logon agent is left for launchd to load at the next login, since loading it now would start
 # Nova, and an install starts nothing.
-logon_plist=$(cat <<PLIST
+write_logon_plist() {
+    cat > "$1" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -249,8 +264,10 @@ logon_plist=$(cat <<PLIST
 </dict>
 </plist>
 PLIST
-)
-start_plist=$(cat <<PLIST
+}
+
+write_start_plist() {
+    cat > "$1" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -269,12 +286,12 @@ start_plist=$(cat <<PLIST
 </dict>
 </plist>
 PLIST
-)
+}
 
-# Writes one agent's file if it differs. Says "changed" if it did.
+# Writes one agent's file, by the function given, if it differs. Says "changed" if it did.
 write_agent() {
-    local label="$1" text="$2" file="$agents/$1.plist"
-    printf '%s\n' "$text" > "$file.new"
+    local label="$1" writer="$2" file="$agents/$1.plist"
+    "$writer" "$file.new"
     if [ -f "$file" ] && cmp -s "$file.new" "$file"; then
         rm -f "$file.new"
         echo "same"
@@ -285,17 +302,17 @@ write_agent() {
 }
 
 label=uk.amondsen.nova
-if [ "$(write_agent "$label" "$logon_plist")" = changed ]; then
+if [ "$(write_agent "$label" write_logon_plist)" = changed ]; then
     echo "Wrote $agents/$label.plist, which launchd loads at the next login"
 fi
 label=uk.amondsen.nova.start
-start_changed=$(write_agent "$label" "$start_plist")
+start_changed=$(write_agent "$label" write_start_plist)
 if ! launchctl print "gui/$uid/$label" > /dev/null 2>&1; then
     echo "Loading $label"
     launchctl bootstrap "gui/$uid" "$agents/$label.plist" \
         || echo "Warning: couldn't load $label (is he logged in at the Mac?); it loads at the next login" >&2
 elif [ "$start_changed" = changed ]; then
-    if launchctl print "gui/$uid/$label" 2>/dev/null | grep -q 'state = running'; then
+    if launchctl print "gui/$uid/$label" 2>/dev/null | grep 'state = running' > /dev/null; then
         echo "Nova runs from $label, so its new file is loaded at the next login"
     else
         echo "Reloading $label"
