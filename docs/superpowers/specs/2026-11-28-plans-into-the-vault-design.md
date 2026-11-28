@@ -10,7 +10,7 @@ He uses conversation mode to talk a plan through by voice, hands busy. Today wha
 
 - In a conversation, once a plan has taken shape, Nova asks once: "Want me to write that up?" A yes, or his own "write that up" / "save this as a plan" at any point, starts the note.
 - From then on the note is rewritten after each turn Nova answers, so it always covers the conversation so far. Nova says "I'll write it up as we go." when it starts.
-- When the conversation ends the note is pushed to the vault. If that fails, Nova says so before it closes, and keeps trying.
+- When the conversation ends the note is pushed to the vault. If that fails, his phone is told at once, Nova keeps trying, and the phone is told again when it lands.
 - The plans are on a page of Nova's, `/plans`, reached from a "Your plans" button on the Nova view in Home Assistant.
 - "Hey Nova, what plans do I have?" reads out the latest few titles.
 
@@ -37,7 +37,7 @@ He uses conversation mode to talk a plan through by voice, hands busy. Today wha
 - Any file outside `plans/` changed, or a push that rewrites anyone else's history.
 - Secrets in a plan: passwords, keys, codes and the like are left out even if said.
 - Plan content in the public Nova repo or in the brain's log. The log names a plan's file only; tests use made-up plans.
-- A failed save holding up the conversation, the microphone or the next reply.
+- A failed or slow save holding up the conversation, its end, the microphone or the next reply.
 - A plan lost silently.
 
 ## What may go in (his call, 28 Nov)
@@ -105,20 +105,25 @@ One or two lines.
 ### The vault copy and git (plans.py)
 
 - A clone of the vault in the brain's data folder (`~/.local/share/nova/vault`, so `paths.DATA_DIR`), made on first use from `plans.repository` with the key `plans.key_file`. `GIT_SSH_COMMAND` gives the key with `IdentitiesOnly=yes` and the host key pinned in a known_hosts file of its own beside it, so nothing of the nova user's other SSH settings is used.
+- Set up means the address and key path are saved; whether the clone exists yet is a separate matter (my call). If the clone can't be made yet (key not on GitHub, GitHub unreachable), the plan is still offered and written, to a holding folder beside the clone (`~/.local/share/nova/vault-waiting`), and the retry below makes the clone and moves the file in, choosing a free name then. The settings page says "waiting to reach the vault".
+- The clone is pulled every 10 minutes while no plan is being written, and before a plan's first write, so the page and the read-out follow what he edits, renames or deletes in Obsidian (my call).
 - Writes during a conversation go to the clone's working tree only. At the end: `git pull --rebase` (fast, only `plans/` is ever changed here), the file staged by name, one commit authored "Nova" with "Add plan: <title>", `git push`. Never a force, never `add -A`.
 - A failed pull or push leaves the file and any local commit as they are. Pushing is retried every 10 minutes by the writer thread; when the brain starts it does the same for anything unpushed (a commit ahead of origin, or a plan file not yet committed).
 - A rebase conflict can only come from someone else adding the same file name in `plans/`, which nobody else does; if it happens anyway, the rebase is aborted, the plan is moved to the next free name and committed again.
 - Git runs with a timeout (60 s) and its output is logged without the file's content.
 
-### Telling him
+### Telling him (his call, 28 Nov: the phone, option 1 of two)
 
-- At the end, if the push fails, Nova adds to its closing words: "I've saved the plan but couldn't send it to the vault yet. I'll keep trying." The conversation ends as it would have; the push doesn't delay the closing sound beyond the 60 s timeout. (Builder: if waiting for the push is noticeable at the end, say the closing words first and only the failure after.)
-- When the brain starts and pushes a plan it couldn't before, or still can't an hour after the conversation ended, a phone notification goes through ntfy's phone topic, as the Wrapped's does: "Plan 'Garage shelving' reached the vault late (the brain was down)." / "Plan 'Garage shelving' still hasn't reached the vault: <reason>." Once per plan for each.
+- The end of a conversation is never held up by a plan: the `ended` step only hands the exchanges to the writer thread and returns, so "Okay.", the closing sound and the session's lock are as today. The writer then does the last rewrite and the push.
+- If that push fails, a phone notification goes at once through ntfy's phone topic, as the Wrapped's does: "Plan 'Garage shelving' is saved on Nova but not in the vault yet: <reason>. I'll keep trying." When it later lands: "Plan 'Garage shelving' is in the vault now." This covers every kind of end, the silent ones (switch, mute, satellite gone) included. Spoken words at the end were dropped: they would have waited 15 to 75 s for the rewrite and push.
+- When the brain starts and pushes a plan left from before it went down: "Plan 'Garage shelving' reached the vault late (the brain was down)."
+- Each message once per plan. Nothing at night if ntfy's quiet hours say so; sent when they end.
 
 ### The plans page (settings_page.py, web/)
 
 - `/plans`, `/plans.js`, `/plans.css`, served as `/wrapped` is, behind the page's own sign-in. `/api/plans` gives the list (title, date, file name), newest first; `/api/plans/<file name>` gives one note's text, the name checked against the list so nothing outside `plans/` can be read.
-- It reads the brain's clone, so a plan still being written shows. Read only.
+- It reads the brain's clone (and the holding folder), so a plan still being written shows. Read only.
+- Every `.md` in `plans/` is listed, his own included (my call): the title is the first `# ` heading, else the file name; the date is the front matter's `updated`, else the date at the start of the name, else the file's modified time.
 - Markdown drawn on the page: headings, lists, checkboxes (not ticked from the page), bold, links as text. No raw HTML from a note is ever put into the page.
 - The look matches Nova's other pages (dark, the green accent). Screenshots go to him before anything goes live (page-preview on the Pi).
 - Home Assistant: a "Your plans" button on the Nova view in ha-dashboard, the same bubble-card as "Your Wrapped", opening `https://nova.home.amondsen.uk/plans`. In both config.yaml and phone.yaml if the Nova view is in both.
