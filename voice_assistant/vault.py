@@ -7,8 +7,8 @@ file by name and pushes, with a key of its own, so nothing else of the machine's
 setup is used and nothing but a plan is ever staged.
 
 Vault never raises: every git failure (no network, key refused, a timeout, a conflict) comes
-back as a False result with a short reason in last_error. What git prints is logged without
-the content of any file.
+back as a False result with a short reason in last_error. Nothing git prints is logged, as it
+can quote a commit's subject (a plan's title); only the command and a short reason are.
 """
 
 import logging
@@ -34,10 +34,6 @@ DEFAULT_FOLDER = "plans"
 
 # The ending of a plan file parked while its name is changed.
 MOVING = ".moving"
-
-# The most of git's own words kept in a log line.
-LOG_CHARS = 200
-
 
 def _plain(name: str) -> bool:
     """Whether name is one plain file name: no folder part, nothing hidden or relative."""
@@ -379,10 +375,10 @@ class Vault:
         self._last_stderr = result.stderr or ""
         if result.returncode == 0:
             return result
-        logger.warning("git %s failed (%s): %s", args[0], result.returncode,
-                       " ".join(self._last_stderr.split())[:LOG_CHARS])
+        reason = self._reason(self._last_stdout + self._last_stderr)
+        logger.warning("git %s failed (%s): %s", args[0], result.returncode, reason)
         if record:
-            self.last_error = self._reason(self._last_stdout + self._last_stderr)
+            self.last_error = reason
         return None
 
     @staticmethod

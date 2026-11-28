@@ -310,3 +310,21 @@ def test_push_and_ahead_names_not_set_up(tmp_path):
     vault = Vault(str(tmp_path / "vault"), lambda: {})
     assert not vault.push()
     assert vault.ahead_names() == []
+
+
+def test_a_failed_git_call_logs_no_commit_subject(tmp_path, vault_settings, caplog):
+    # On a rebase conflict git names the commit it couldn't apply, title and all.
+    def fail(word, count):
+        if word == "pull":
+            return subprocess.CompletedProcess(
+                [], 1, "", "error: could not apply 1a2b3c4... Add plan: Shed roof\n"
+                           "CONFLICT (add/add): Merge conflict in plans/2026-11-28-shed-roof.md")
+
+    run, _ = failing(fail)
+    vault = Vault(str(tmp_path / "vault"), lambda: vault_settings, run=run)
+    assert vault.ensure_clone()
+    caplog.set_level("DEBUG")
+    assert not vault.pull()
+    assert "git pull failed" in caplog.text and "pull conflict" in caplog.text
+    assert "Shed roof" not in caplog.text and "could not apply" not in caplog.text
+    assert "shed-roof" not in caplog.text
