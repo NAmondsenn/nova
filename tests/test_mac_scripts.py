@@ -118,9 +118,21 @@ def test_the_swift_launcher_keeps_to_task_0s_draft():
     swift = read(os.path.join(MAC, "nova_launcher.swift"))
     # No mutable top-level state read from a function, and no stderr global.
     assert not re.search(r"^var arguments", swift, re.MULTILINE)
-    assert "func fallback(_ arguments: [String])" in swift
+    assert "func fallback(_ arguments: [String], _ why: String)" in swift
     assert "stderr" not in swift and "fputs" not in swift
     assert 'perror("execv")' in swift
+
+
+def test_the_swift_fallback_says_why_before_it_runs_python3():
+    swift = read(os.path.join(MAC, "nova_launcher.swift"))
+    body = swift[swift.index("func fallback("):]
+    body = body[:body.index("\n}\n")]
+    # One line on stderr, unbuffered, so it reaches satellite-stderr.log even though execv
+    # replaces the process (print's buffer would be lost with it).
+    assert body.index("FileHandle.standardError.write") < body.index("execv(")
+    # Every way to the fallback says which step failed.
+    calls = re.findall(r"fallback\(arguments(.*?)\)\s*}", swift)
+    assert len(calls) == 4 and all(call.startswith(", ") for call in calls), calls
 
 
 def test_no_grep_q_under_pipefail():

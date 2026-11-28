@@ -9,8 +9,10 @@
 // to Py_BytesMain, exiting with what that returns. Given no arguments, or only the -psn_ one
 // an older macOS adds when an app is opened, Nova.app is being opened by hand, so it runs the
 // launcher with --open. If Python can't be loaded it runs the venv's python3 instead, with
-// the same arguments: macOS then names the process Python, but Nova still runs. Kept as close
-// as it can be to the draft Task 0 proved on the Mac.
+// the same arguments, first writing one line to standard error saying why (for the
+// satellite, the launcher copies that into its log of what the satellite writes there):
+// macOS then names the process Python, but Nova still runs. Kept as close as it can be to
+// the draft Task 0 proved on the Mac.
 import Foundation
 
 let app = NSHomeDirectory() + "/Library/Application Support/Nova/app"
@@ -25,7 +27,10 @@ func pythonArguments(_ given: [String]) -> [String] {
     return given
 }
 
-func fallback(_ arguments: [String]) -> Never {
+func fallback(_ arguments: [String], _ why: String) -> Never {
+    // Unbuffered, as execv replaces the process and would lose print's buffer.
+    let line = "Nova couldn't load Python (\(why)), so the venv's python3 runs it instead\n"
+    FileHandle.standardError.write(line.data(using: .utf8)!)
     var args = arguments
     args[0] = python3
     let cargs = args.map { strdup($0) } + [nil]
@@ -35,16 +40,19 @@ func fallback(_ arguments: [String]) -> Never {
 }
 
 let arguments = pythonArguments(CommandLine.arguments)
-guard let cfg = try? String(contentsOfFile: venv + "/pyvenv.cfg", encoding: .utf8) else { fallback(arguments) }
+guard let cfg = try? String(contentsOfFile: venv + "/pyvenv.cfg", encoding: .utf8) else { fallback(arguments, "no pyvenv.cfg in the venv") }
 var home: String? = nil
 for line in cfg.split(separator: "\n") {
     let parts = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
     if parts.count == 2 && parts[0] == "home" { home = parts[1] }
 }
-guard let home = home else { fallback(arguments) }
+guard let home = home else { fallback(arguments, "no home in pyvenv.cfg") }
 let library = (home as NSString).deletingLastPathComponent + "/Python"
-guard let handle = dlopen(library, RTLD_NOW | RTLD_GLOBAL) else { fallback(arguments) }
-guard let symbol = dlsym(handle, "Py_BytesMain") else { fallback(arguments) }
+guard let handle = dlopen(library, RTLD_NOW | RTLD_GLOBAL) else {
+    let why = dlerror().map { String(cString: $0) } ?? "no reason given"
+    fallback(arguments, "couldn't open " + library + ": " + why)
+}
+guard let symbol = dlsym(handle, "Py_BytesMain") else { fallback(arguments, "no Py_BytesMain in " + library) }
 typealias BytesMain = @convention(c) (Int32, UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?) -> Int32
 let bytesMain = unsafeBitCast(symbol, to: BytesMain.self)
 setenv("PYTHONEXECUTABLE", python3, 1)
