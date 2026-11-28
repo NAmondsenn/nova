@@ -741,7 +741,7 @@ class SettingsPage:
         Each satellite the brain lets in, whether it's the default, and whether it's
         connected - with what it's doing, its mute, whether it records on a press of a
         key, whether it travels with the user, what machine it is (None if it hasn't said),
-        whether it saves notes, the other names he has given it and, if Spotify is the
+        whether it saves notes, the other names he has given it, what the brain calls it in a reply and, if Spotify is the
         player, the speaker it plays on. Never its password. Its shortcut, as written, and whether another
         program has it, which only a connected computer can say.
 
@@ -761,12 +761,16 @@ class SettingsPage:
         spotify = self.brain.config is None or _chosen(self.brain.config) == "spotify"
         computers = self.brain.computers
         opening = set(computers.known())
+        spoken = {name: satellite_names.spoken(name, rooms.machine(name), rooms.called(name)) for name in names}
+        # Two called the same would be one word for both, so each is then its own name.
+        spoken = {name: name if list(spoken.values()).count(said) > 1 else said for name, said in spoken.items()}
         for name in names:
             session = self.brain.session_for(name)
             # One which doesn't say plays on the brain's own - see SpotifyController.
             speaker = (session.satellite.speaker_name or brains_speaker(self.brain.config)
                        if session is not None and spotify else None)
-            found.append({"name": name, "connected": session is not None,
+            # "spoken" is what the brain calls it (as Brain.spoken_name, from the names already read), so the Updates section names it as the Satellites do.
+            found.append({"name": name, "spoken": spoken[name], "connected": session is not None,
                           "activity": session.activity if session is not None else "idle",
                           "muted": session is not None and session.muted, "default": name == default,
                           "spotify_speaker": speaker, "push_to_talk": rooms.push_to_talk(name),

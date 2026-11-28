@@ -2280,11 +2280,11 @@ def test_the_page_lists_each_satellite(files):
     state = page.state()
 
     assert state["satellites"] == [
-        {"name": "bedroom", "connected": True, "activity": "speaking", "muted": False, "default": True,
+        {"name": "bedroom", "spoken": "bedroom", "connected": True, "activity": "speaking", "muted": False, "default": True,
          "spotify_speaker": "Voice-Assistant", "push_to_talk": False, "travels": False, **UNKNOWN},
-        {"name": "kitchen", "connected": True, "activity": "idle", "muted": True, "default": False,
+        {"name": "kitchen", "spoken": "kitchen", "connected": True, "activity": "idle", "muted": True, "default": False,
          "spotify_speaker": "Voice-Assistant", "push_to_talk": False, "travels": False, **UNKNOWN},
-        {"name": "garage", "connected": False, "activity": "idle", "muted": False, "default": False,
+        {"name": "garage", "spoken": "garage", "connected": False, "activity": "idle", "muted": False, "default": False,
          "spotify_speaker": None, "push_to_talk": False, "travels": False, **UNKNOWN}]
     # What's shown below is the default's, unless another is asked for.
     assert state["muted"] is False and page.state("kitchen")["muted"] is True
@@ -2382,7 +2382,7 @@ def test_alarms_and_routines_work_with_no_satellite(files):
     assert state["clock"]["timers"] and state["memories"] == [] and state["routines"][0]["name"] == "Good morning"
     assert state["volumes"] == {} and state["muted"] is False
     assert state["satellites"] == [
-        {"name": "bedroom", "connected": False, "activity": "idle", "muted": False, "default": True,
+        {"name": "bedroom", "spoken": "bedroom", "connected": False, "activity": "idle", "muted": False, "default": True,
          "spotify_speaker": None, "push_to_talk": False, "travels": False, **UNKNOWN}]
     # Without any satellite added at all, too.
     assert _page(sessions={}, known=[]).state()["satellites"] == []
@@ -2653,6 +2653,15 @@ def test_satellites_say_machine_called_and_notes(files, tmp_path):
         "bedroom": ("pi", [], False), "pc": ("pc", ["Desk", "computer"], True), "lab": ("linux", [], False),
         # One the brain has never seen says nothing of itself.
         "garage": (None, [], False)}
+
+
+def test_satellites_say_what_the_brain_calls_them(files, tmp_path):
+    # The Updates section names a satellite as the brain does: its machine's word, or the name he gave it, not its hostname.
+    rooms = _rooms(tmp_path, ("home-assistant", "pi", False), ("pc", "pc", True))
+    rooms.set_called("pc", ["Desk"])
+    page = _page(sessions={"home-assistant": FakeSession(), "pc": FakeSession()}, rooms=rooms)
+    assert {each["name"]: each["spoken"] for each in page.state()["satellites"]} == {
+        "home-assistant": "the Pi", "pc": "Desk"}
 
 
 APPS = [{"id": "a1", "name": "Grand Theft Auto V Enhanced", "kind": "game"},

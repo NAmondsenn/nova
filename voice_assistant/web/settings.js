@@ -640,9 +640,14 @@ function updateSpoken(name) {
   return spoken === name && UPDATE_MACHINE_WORDS[name] ? UPDATE_MACHINE_WORDS[name] : spoken;
 }
 
-// The same to start a sentence or a row.
+// The same to start a sentence, or to head a row.
 function updateName(name) {
-  return capitalised(updateSpoken(name));
+  const known = satellites.find((one) => one.name === name);
+  const word = known && UPDATE_MACHINE_WORDS[known.machine];
+  const spoken = updateSpoken(name);
+  // A row names a machine by its word ("Pi") rather than "The Pi", as a satellite is only named
+  // by its hostname; a name he gave it is capitalised as it was given.
+  return word && spoken === `the ${word}` ? word : capitalised(spoken);
 }
 
 // A command to run, in a line of its own with a Copy button. Copied from the line's own text, as

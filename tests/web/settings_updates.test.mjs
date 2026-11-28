@@ -328,6 +328,18 @@ test("satellites are named as the rest of the page names them, or capitalised wi
   assert.equal(machines[0].spoken, "the brain");
 });
 
+test("a satellite named by its hostname is written by its machine: Pi in a row, the Pi in a sentence", () => {
+  const shown = page();
+  vm.runInContext('satellites = [{ name: "home-assistant", machine: "pi", spoken: "the Pi" }]', shown.context);
+  assert.equal(shown.context.updateName("home-assistant"), "Pi");
+  assert.equal(shown.context.updateSpoken("home-assistant"), "the Pi");
+  shown.context.showUpdates(updates({ versions: { brain: BRAIN, satellites: [{ ...PI, name: "home-assistant", state: "failed", reason: "x" }] } }));
+  assert.match(said(rows(shown)[1]), /^Pi/);
+  // A name he gave it stays as he gave it.
+  vm.runInContext('satellites = [{ name: "home-assistant", machine: "pi", spoken: "the den" }]', shown.context);
+  assert.equal(shown.context.updateName("home-assistant"), "The den");
+});
+
 test("a satellite whose spoken name is just its raw machine name is written as PC, Pi or Mac", () => {
   const shown = page();
   vm.runInContext('satellites = [{ name: "pc", spoken: "pc" }, { name: "pi", spoken: "pi" }, { name: "den", spoken: "the den" }]', shown.context);
