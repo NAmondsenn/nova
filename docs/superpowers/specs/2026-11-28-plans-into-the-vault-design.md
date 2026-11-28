@@ -1,5 +1,7 @@
 # Plans into the vault
 
+Status: built on the branch plans-into-vault, 28 November 2026; his key, settings, named deploy and hand checks to come. Decision: [0041](../../decisions/0041-plans-into-the-vault.md).
+
 28 November 2026. Piece 2 of conversation mode (piece 1: [the spec](2026-11-21-conversation-mode-design.md), decision 0039). The last Nova feature before the polish pass and v1.
 
 ## Why
