@@ -337,7 +337,9 @@ def measure_delay(heard: np.ndarray, played: np.ndarray, most: int) -> Optional[
     # even for music, whose loudest notes would otherwise smear it out.
     correlation = np.abs(np.fft.irfft(spectrum / (np.abs(spectrum) + 1e-9), size))[:most + 1]
     best = int(np.argmax(correlation))
-    if correlation[best] < CLEAR_MATCH * np.median(correlation):
+    # Not even when it's equal: a microphone which gives nothing but zeros - muted by its own
+    # button - leaves nothing to stand out, and none of it is a match.
+    if correlation[best] <= CLEAR_MATCH * np.median(correlation):
         return None
     return most - best
 

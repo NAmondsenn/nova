@@ -104,6 +104,13 @@ def test_nothing_in_common_isnt_measured():
     assert measure_delay(_music(1.0, seed=5), _music(1.4, seed=6), most) is None
 
 
+def test_a_microphone_giving_no_sound_at_all_isnt_measured():
+    # Muted by its own button, it gives nothing but zeros - which nothing stood out in, and which
+    # were taken for the speaker heard 400ms later.
+    most = int(0.4 * RATE)
+    assert measure_delay(np.zeros(int(1.5 * RATE), dtype=np.int16), _music(1.9), most) is None
+
+
 class FakeSpeex:
     """Stands in for speexdsp, taking out exactly what it's given, so lining up shows."""
 
