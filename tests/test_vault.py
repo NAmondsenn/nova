@@ -4,6 +4,7 @@ The brain's own clone of the vault, against real local bare repos (no network).
 """
 
 import os
+import shlex
 import subprocess
 
 import pytest
@@ -192,3 +193,93 @@ def test_every_git_call_has_the_key_and_a_timeout(tmp_path, vault_settings):
     assert "-i /nonexistent/key" in kwargs["env"]["GIT_SSH_COMMAND"]
     assert "IdentitiesOnly=yes" in kwargs["env"]["GIT_SSH_COMMAND"]
     assert kwargs["env"]["GIT_TERMINAL_PROMPT"] == "0"
+
+
+def test_key_and_known_hosts_paths_are_quoted(tmp_path, vault_settings):
+    seen = []
+
+    def run(args, **kwargs):
+        seen.append(kwargs["env"]["GIT_SSH_COMMAND"])
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    settings = {**vault_settings, "key_file": "/my keys/key; touch x"}
+    Vault(str(tmp_path / "a vault"), lambda: settings, run=run).ensure_clone()
+    assert f"-i {shlex.quote('/my keys/key; touch x')} " in seen[0]
+    assert shlex.quote(str(tmp_path / "a vault") + "-known_hosts") in seen[0]
+
+
+def failing(fail, wrapped=subprocess.run):
+    """A run which gives fail(count of this git command, command) a chance to fake a result."""
+    counts = {}
+
+    def run(command, **kwargs):
+        word = next((a for a in command if a in ("pull", "push")), "")
+        counts[word] = counts.get(word, 0) + 1
+        fake = fail(word, counts[word])
+        return fake or wrapped(command, **kwargs)
+
+    return run, counts
+
+
+def test_failed_retry_after_rename_still_names_the_new_file(tmp_path, vault_settings, origin,
+                                                            other_clone):
+    def fail(word, count):
+        if word == "pull" and count == 3:
+            return subprocess.CompletedProcess([], 1, "", "fatal: unable to access")
+
+    run, _ = failing(fail)
+    vault = Vault(str(tmp_path / "vault"), lambda: vault_settings, run=run)
+    assert vault.ensure_clone()
+    write(other_clone, "plans/2026-11-28-garage.md", "# His garage")
+    git("add", "plans/2026-11-28-garage.md", cwd=other_clone)
+    git("commit", "-q", "-m", "His plan", cwd=other_clone)
+    git("push", "-q", cwd=other_clone)
+    write(vault.plans_folder, "2026-11-28-garage.md", "# Our garage")
+    assert not vault.save("2026-11-28-garage.md", "Add plan: Garage")
+    assert vault.last_name == "2026-11-28-garage-2.md"
+
+
+def test_push_retried_only_when_the_remote_moved(tmp_path, vault_settings, origin):
+    def refuse(text):
+        def fail(word, count):
+            if word == "push" and count == 1:
+                return subprocess.CompletedProcess([], 1, "", text)
+        return fail
+
+    run, counts = failing(refuse("! [rejected] main -> main (fetch first)"))
+    vault = Vault(str(tmp_path / "v1"), lambda: vault_settings, run=run)
+    assert vault.ensure_clone()
+    write(vault.plans_folder, "2026-11-28-a.md", "# A")
+    assert vault.save("2026-11-28-a.md", "Add plan: A")
+    assert counts["push"] == 2
+
+    run, counts = failing(refuse("! [remote rejected] main -> main (pre-receive hook declined)"))
+    vault = Vault(str(tmp_path / "v2"), lambda: vault_settings, run=run)
+    assert vault.ensure_clone()
+    write(vault.plans_folder, "2026-11-28-b.md", "# B")
+    assert not vault.save("2026-11-28-b.md", "Add plan: B")
+    assert counts["push"] == 1
+    assert vault.last_error == "git failed"
+
+
+def test_parked_plan_comes_back_as_a_leftover(vault):
+    assert vault.ensure_clone()
+    write(vault.plans_folder, "2026-11-28-garage.md.moving", "# Garage")
+    assert vault.leftovers() == ["2026-11-28-garage.md"]
+    assert os.path.exists(os.path.join(vault.plans_folder, "2026-11-28-garage.md"))
+    write(vault.plans_folder, "2026-11-28-garage.md.moving", "# Another")
+    assert vault.leftovers() == ["2026-11-28-garage-2.md", "2026-11-28-garage.md"]
+
+
+def test_plan_is_put_back_if_the_rename_breaks(vault, monkeypatch):
+    assert vault.ensure_clone()
+    write(vault.plans_folder, "2026-11-28-garage.md", "# Garage")
+    assert vault._commit("2026-11-28-garage.md", "Add plan: Garage")
+
+    def boom(name):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(vault, "_free", boom)
+    assert vault.rename_on_conflict("2026-11-28-garage.md") == ""
+    assert os.listdir(vault.plans_folder).count("2026-11-28-garage.md") == 1
+    assert not [n for n in os.listdir(vault.plans_folder) if n.endswith(".moving")]

@@ -13,6 +13,7 @@ the content of any file.
 
 import logging
 import os
+import shlex
 import shutil
 import subprocess
 from datetime import date, datetime
@@ -30,6 +31,9 @@ AUTHOR = "Nova <nova@localhost>"
 
 # The folder name used when the setting isn't one plain name.
 DEFAULT_FOLDER = "plans"
+
+# The ending of a plan file parked while its name is changed.
+MOVING = ".moving"
 
 # The most of git's own words kept in a log line.
 LOG_CHARS = 200
@@ -145,14 +149,17 @@ class Vault:
                 if self.last_error != "pull conflict":
                     return False
                 name = self.rename_on_conflict(name)
-                if not name or not self._commit(name, message) or not self.pull():
+                if not name:
                     return False
+                # Set at once, so a caller retrying never touches his file.
                 self.last_name = name
+                if not self._commit(name, message) or not self.pull():
+                    return False
             if self._call(["push", "--quiet"]) is not None:
                 self.last_ok = datetime.now()
                 return True
             # The remote moved between the pull and the push: once more.
-            if "rejected" in self._last_stderr or "fetch first" in self._last_stderr:
+            if self._moved(self._last_stderr):
                 if self.pull() and self._call(["push", "--quiet"]) is not None:
                     self.last_ok = datetime.now()
                     return True
@@ -172,6 +179,7 @@ class Vault:
         try:
             if not self._ready():
                 return []
+            self._unpark()
             rel = os.path.relpath(self.plans_folder, self.folder)
             result = self._call(["ls-files", "-z", "--others", "--exclude-standard", "--", rel],
                                 record=False)
@@ -221,25 +229,47 @@ class Vault:
                 self.last_error = "pull conflict"
                 return ""
             path = os.path.join(self.plans_folder, name)
-            held = path + ".moving"
+            held = path + MOVING
             os.replace(path, held)
-            if self._call(["reset", "--mixed", "--quiet", "HEAD~1"]) is None:
-                os.replace(held, path)
-                return ""
-            self.pull()
-            stem = name[:-3] if name.endswith(".md") else name
             try:
-                day = date.fromisoformat(stem[:10])
-                title = stem[11:]
-            except ValueError:
-                day, title = date.today(), stem
-            new = plan_notes.free_name([self.plans_folder], day, title)
-            os.replace(held, os.path.join(self.plans_folder, new))
-            return new
+                if self._call(["reset", "--mixed", "--quiet", "HEAD~1"]) is None:
+                    os.replace(held, path)
+                    return ""
+                self.pull()
+                new = self._free(name)
+                os.replace(held, os.path.join(self.plans_folder, new))
+                return new
+            except Exception:
+                # Never leave the plan parked: put it back under its own name.
+                if os.path.exists(held) and not os.path.exists(path):
+                    os.replace(held, path)
+                raise
         except Exception:
             logger.exception("Vault rename failed")
             self.last_error = "pull conflict"
             return ""
+
+    def _free(self, name: str) -> str:
+        """The next free name for a plan, keeping the day and slug at the start of name."""
+        stem = name[:-3] if name.endswith(".md") else name
+        try:
+            day = date.fromisoformat(stem[:10])
+            title = stem[11:]
+        except ValueError:
+            day, title = date.today(), stem
+        return plan_notes.free_name([self.plans_folder], day, title)
+
+    def _unpark(self) -> None:
+        """Puts back any plan left parked by an interrupted rename, so it shows as a leftover."""
+        if not os.path.isdir(self.plans_folder):
+            return
+        for held in os.listdir(self.plans_folder):
+            if held.endswith(".md" + MOVING):
+                name = held[:-len(MOVING)]
+                if os.path.exists(os.path.join(self.plans_folder, name)):
+                    name = self._free(name)
+                os.replace(os.path.join(self.plans_folder, held),
+                           os.path.join(self.plans_folder, name))
 
     def _commit(self, name: str, message: str) -> bool:
         """Stages and commits just the one plan file; nothing to commit counts as done."""
@@ -281,8 +311,8 @@ class Vault:
         command += ["-c", "user.name=Nova", "-c", "user.email=nova@localhost"] + args
         env = dict(os.environ)
         env["GIT_SSH_COMMAND"] = (
-            f"ssh -i {config.get('key_file')} -o IdentitiesOnly=yes "
-            f"-o UserKnownHostsFile={self.folder}-known_hosts "
+            f"ssh -i {shlex.quote(str(config.get('key_file')))} -o IdentitiesOnly=yes "
+            f"-o UserKnownHostsFile={shlex.quote(self.folder + '-known_hosts')} "
             "-o StrictHostKeyChecking=accept-new -o BatchMode=yes")
         env["GIT_TERMINAL_PROMPT"] = "0"
         self._last_stdout = self._last_stderr = ""
@@ -310,6 +340,12 @@ class Vault:
         return None
 
     @staticmethod
+    def _moved(text: str) -> bool:
+        """Whether git's output says the remote has commits the clone lacks."""
+        low = text.lower()
+        return "fetch first" in low or "non-fast-forward" in low
+
+    @staticmethod
     def _reason(text: str) -> str:
         """A short reason for a git failure, from its output, with none of it quoted."""
         low = text.lower()
@@ -320,6 +356,6 @@ class Vault:
         if "could not resolve" in low or "could not read from remote" in low \
                 or "unable to access" in low or "connection" in low or "timed out" in low:
             return "couldn't reach GitHub"
-        if "rejected" in low or "fetch first" in low:
+        if Vault._moved(low):
             return "the vault moved on"
         return "git failed"
