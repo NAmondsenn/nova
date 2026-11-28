@@ -31,7 +31,7 @@ APPROVING_MACHINES = ("pc", "mac")
 def _blank() -> Dict:
     """Returns the entry of a satellite nothing is known of, with every field the file keeps."""
     return {"push_to_talk": False, "area": None, "machine": None, "saves_notes": False, "called": [],
-            "opens_things": True, "app_names": {}, "pc_device": None,
+            "opens_things": True, "ready_sound": True, "app_names": {}, "pc_device": None,
             "approves": False, "can_approve": None, "shortcut": shortcut.DEFAULT}
 
 
@@ -96,6 +96,8 @@ class SatelliteRooms:
                               "called": _names(each.get("called")),
                               # On unless he turned it off, so a file from before has it on.
                               "opens_things": each.get("opens_things") is not False,
+                              # On unless he turned it off, so a file from before has it on.
+                              "ready_sound": each.get("ready_sound") is not False,
                               "app_names": _aliases(each.get("app_names")),
                               "pc_device": each.get("pc_device") if isinstance(each.get("pc_device"), str) else None,
                               "approves": each.get("approves") is True,
@@ -213,6 +215,20 @@ class SatelliteRooms:
         """
         self._set_field(name, "opens_things", on)
 
+    def set_ready_sound(self, name: str, on: bool):
+        """
+        Notes whether a satellite plays a sound when it has started and is ready to listen, as the
+        settings page saves it.
+
+        Args:
+            name: The satellite's name.
+            on: Whether it does.
+
+        Raises:
+            OSError: If it couldn't be saved.
+        """
+        self._set_field(name, "ready_sound", on)
+
     def set_can_approve(self, name: str, on: bool):
         """
         Notes whether he lets a satellite ask for his approval, as the settings page saves it.
@@ -325,6 +341,11 @@ class SatelliteRooms:
         """Returns whether he lets a satellite open apps and pages - True unless he turned it off, and for one not known."""
         with self._lock:
             return self._known.get(name, {}).get("opens_things", True)
+
+    def ready_sound(self, name: str) -> bool:
+        """Returns whether a satellite plays a sound when it is ready - True unless he turned it off, and for one not known."""
+        with self._lock:
+            return self._known.get(name, {}).get("ready_sound", True)
 
     def approves(self, name: str) -> bool:
         """Returns whether a satellite said it can ask for approval - False for one not known."""

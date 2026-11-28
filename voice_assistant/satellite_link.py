@@ -234,6 +234,9 @@ class SatelliteLink:
         self.update_format = update_format
         self._nonces: Optional[Tuple[str, str]] = None
         self._unclean = unclean
+        # Whether the next hello is the first since this process started, which the brain plays
+        # the ready sound for. Cleared by the first connection which is let in, like _unclean.
+        self._fresh = True
         self._on_message = on_message
         self._on_connected = on_connected
         self._connected = False
@@ -374,11 +377,12 @@ class SatelliteLink:
                   self.speaker, self.push_to_talk, self.machine, self.saves_notes, self.media_controls,
                   opens=self.opens, system_volume=self.system_volume, approves=self.approves,
                   conversations=self.conversations, version=self.version,
-                  update_format=self.update_format)
+                  update_format=self.update_format, fresh=self._fresh)
         except BaseException:
             sock.close()
             raise
         self._unclean = False
+        self._fresh = False
         with self._lock:
             if self._stopping.is_set():
                 sock.close()

@@ -1400,8 +1400,17 @@ def test_the_away_report_is_sent_on_connecting(brain, make, tmp_path):
                              "unclean": True, "speaker": None,
                              "push_to_talk": False, "machine": "pi", "saves_notes": False,
                              "media_controls": False, "opens": False, "system_volume": False,
-                             "approves": False, "conversations": True,
+                             "approves": False, "conversations": True, "fresh": True,
                              "version": None, "updates": False, "update_format": None}]
+
+
+def test_the_satellite_says_fresh_only_in_its_first_connection_since_it_started(brain, make):
+    # So a brain restarting, or a dropped link, doesn't have every speaker chime again.
+    made = make()
+    assert wait_for(lambda: len(brain.hellos) == 1 and connected(made))
+    brain.sockets[-1].shutdown(socket.SHUT_RDWR)
+    assert wait_for(lambda: len(brain.hellos) == 2 and connected(made))
+    assert [hello["fresh"] for hello in brain.hellos] == [True, False]
 
 
 def test_the_satellite_tells_the_brain_its_spotify_speaker(brain, make):

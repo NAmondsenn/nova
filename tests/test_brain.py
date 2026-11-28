@@ -296,7 +296,7 @@ class Satellite:
 
     def __init__(self, brain, name="bedroom", password=BEDROOM, unclean=False, away=NOTHING_AWAY, push_to_talk=False,
                  machine=None, saves_notes=False, media_controls=False, opens=False, approves=False,
-                 version=None, update_format=None):
+                 version=None, update_format=None, fresh=False):
         self.socket = socket.create_connection(("127.0.0.1", brain.port), timeout=5)
         self.stream = self.socket.makefile("rwb")
         self.lock = threading.Lock()
@@ -308,7 +308,7 @@ class Satellite:
             self.nonces = protocol.greet(self.stream, name, f"{name}-pi", password, 48000, unclean,
                                          push_to_talk=push_to_talk, machine=machine, saves_notes=saves_notes,
                                          media_controls=media_controls, opens=opens, approves=approves,
-                                         version=version, update_format=update_format)
+                                         version=version, update_format=update_format, fresh=fresh)
         except BaseException:
             # As satellite_link does, so the brain sees it hang up.
             self.socket.close()
@@ -2458,6 +2458,54 @@ def test_a_stop_for_what_nova_says_alone_leaves_the_defaults_missed_timers(brain
     assert brain.stop_everywhere() == ["bedroom"]
     assert bedroom.stopped == 1
     assert brain.clock.missed()["message"].startswith("You missed 10 minute timer")
+
+
+def _ready_sounds(session):
+    """The sounds the brain had a session's satellite play by announcement, as (sound, message, ringing) each."""
+    return list(zip(getattr(session, "sounds", []), session.announced, getattr(session, "rung", [])))
+
+
+def test_a_satellite_which_has_just_started_is_played_the_ready_sound_once(brain, connect, caplog):
+    serving(brain)
+    with caplog.at_level(logging.INFO, logger="voice_assistant.brain"):
+        connect(brain, fresh=True)
+        session = connected(brain)
+        assert wait_for(lambda: _ready_sounds(session))
+    # Just the sound, with no words - and a ringing one, which the reminder sound's switch never silences.
+    assert _ready_sounds(session) == [("ready.wav", None, True)]
+    assert any(record.levelno == logging.INFO and "bedroom satellite is ready" in record.message
+               for record in caplog.records)
+
+
+def test_a_satellite_which_only_reconnects_isnt_played_the_ready_sound(brain, connect):
+    # The brain restarting or the link dropping, which isn't a start.
+    serving(brain)
+    connect(brain, fresh=False)
+    session = connected(brain)
+    assert _ready_sounds(session) == []
+
+
+def test_the_ready_sound_isnt_played_in_quiet_hours(brain, connect, monkeypatch, caplog):
+    # Whatever ntfy's quiet hours say, as the one function which decides it.
+    monkeypatch.setattr(brain._night, "quiet", lambda: True)
+    serving(brain)
+    with caplog.at_level(logging.INFO, logger="voice_assistant.brain"):
+        connect(brain, fresh=True)
+        session = connected(brain)
+    assert _ready_sounds(session) == []
+    assert any(record.levelno == logging.INFO and "quiet hours" in record.message for record in caplog.records)
+
+
+def test_the_ready_sound_isnt_played_to_a_satellite_it_is_switched_off_for(brain, connect, caplog):
+    brain.rooms.set_ready_sound("bedroom", False)
+    serving(brain)
+    with caplog.at_level(logging.INFO, logger="voice_assistant.brain"):
+        connect(brain, fresh=True)
+        session = connected(brain)
+    assert _ready_sounds(session) == []
+    assert any(record.levelno == logging.INFO and "switched off" in record.message for record in caplog.records)
+    # Another satellite is left as it was.
+    assert brain.rooms.ready_sound("kitchen") is True
 
 
 def test_an_unclean_satellite_is_told_to_the_phone(brain, connect):

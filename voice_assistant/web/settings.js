@@ -1191,6 +1191,19 @@ function showSatellites(state) {
     });
     called.append(element("span", "Also called"), calledBox);
     actions.append(called);
+    // Whether it plays a sound once it has started and is ready, on every satellite as any can. On unless he
+    // turned it off. Sent as it's changed, and the rows drawn again whatever the brain says.
+    const readySound = element("label", undefined, "choice");
+    const readySoundBox = element("input");
+    Object.assign(readySoundBox, { type: "checkbox", checked: satellite.ready_sound !== false });
+    readySoundBox.setAttribute("role", "switch");
+    readySoundBox.addEventListener("change", () =>
+      change("/api/satellites/ready-sound", { name: satellite.name, on: readySoundBox.checked }, () => {
+        delete drawn.satellites;
+        return load();
+      }));
+    readySound.append(element("span", "Sound when it's ready"), readySoundBox);
+    actions.append(readySound);
     // The keys a push-to-talk computer listens on, typed as "Ctrl+Alt+N" and sent as it's left, as the
     // names are: the brain says why if it isn't one, and the rows are drawn again whatever it says. An
     // empty box is none. A wake-word satellite has no keys to press, so none is drawn for it.

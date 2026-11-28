@@ -93,7 +93,7 @@ brain's to the satellite, without the password itself ever being sent:
 
     hello  {name, hostname, sample_rate, unclean, nonce, speaker?, push_to_talk?, machine?,
             saves_notes?, media_controls?, opens?, system_volume?, approves?,
-            conversations?, version?, updates?, update_format?}    (satellite; version: the
+            conversations?, fresh?, version?, updates?, update_format?}    (satellite; version: the
             40-digit commit its code is, updates: true and update_format: "zip" or "bundle", said
             only together with a version)
     challenge  {nonce, proof}    (brain; or refused, and the connection is closed)
@@ -303,7 +303,8 @@ def greet(stream: BinaryIO, name: str, hostname: str, password: str, sample_rate
           speaker: Optional[str] = None, push_to_talk: bool = False, machine: Optional[str] = None,
           saves_notes: bool = False, media_controls: bool = False, opens: bool = False,
           system_volume: bool = False, approves: bool = False, conversations: bool = False,
-          version: Optional[str] = None, update_format: Optional[str] = None) -> Tuple[str, str]:
+          version: Optional[str] = None, update_format: Optional[str] = None,
+          fresh: bool = False) -> Tuple[str, str]:
     """
     The satellite's side of the handshake.
 
@@ -335,6 +336,8 @@ def greet(stream: BinaryIO, name: str, hostname: str, password: str, sample_rate
         version: The commit its code is - left out of the hello, with updates and
             update_format, unless update_format is given too.
         update_format: How it can be updated, one of UPDATE_FORMATS - see version.
+        fresh: Whether this is its first connection to the brain since its process started,
+            which is what has the brain play it the ready sound - left out of the hello if False.
 
     Returns:
         The satellite's nonce and the brain's, in that order: this connection's, which an
@@ -366,6 +369,9 @@ def greet(stream: BinaryIO, name: str, hostname: str, password: str, sample_rate
         extra["approves"] = True
     if conversations:
         extra["conversations"] = True
+    # Only when it is, so the hello of a satellite which has been connected before is as it was.
+    if fresh:
+        extra["fresh"] = True
     # Only both together, as a version with no way to update is no use to the brain.
     if version is not None and update_format is not None:
         extra["version"] = version
@@ -398,7 +404,8 @@ def admit(stream: BinaryIO, password_for: Callable[[str], Optional[str]]) -> Dic
         notes. The last two are None and False if the hello leaves them out or says what
         makes no sense, which never keeps a satellite out: they are extras. So are whether
         it opens things, whether it has system volume, whether it approves and whether it
-        knows conversations, each False in the same cases. Also its version (None unless it
+        knows conversations, and whether this is its first connection since it started (fresh),
+        each False in the same cases. Also its version (None unless it
         is a commit id), whether it updates (False unless it has a version and an
         update_format), its update_format (one of UPDATE_FORMATS, else None) and the
         handshake's nonces, (satellite's, brain's).
@@ -451,6 +458,7 @@ def admit(stream: BinaryIO, password_for: Callable[[str], Optional[str]]) -> Dic
     system_volume = _flag(name, hello, "system_volume", "has system volume")
     approves = _flag(name, hello, "approves", "approves")
     conversations = _flag(name, hello, "conversations", "knows conversations")
+    fresh = _flag(name, hello, "fresh", "has only just started")
     version = hello.get("version")
     if version is not None and not (isinstance(version, str) and COMMIT.fullmatch(version)):
         logger.warning(f"{name} said a version which isn't a commit, so it's taken as unknown: "
@@ -467,7 +475,7 @@ def admit(stream: BinaryIO, password_for: Callable[[str], Optional[str]]) -> Dic
     return {"name": name, "hostname": hostname, "sample_rate": sample_rate, "unclean": unclean,
             "speaker": speaker, "push_to_talk": push_to_talk, "machine": machine, "saves_notes": saves_notes,
             "media_controls": media_controls, "opens": opens, "system_volume": system_volume,
-            "approves": approves, "conversations": conversations, "version": version,
+            "approves": approves, "conversations": conversations, "fresh": fresh, "version": version,
             "updates": updates, "update_format": update_format, "nonces": (nonce, brain_nonce)}
 
 

@@ -597,6 +597,9 @@ class RemoteSatellite:
         # Whether it knows a conversation's messages (open recordings, conversation on and
         # off) - False from a satellite which doesn't say, which is never sent them.
         self.can_converse: bool = bool(hello.get("conversations", False))
+        # Whether this is its first connection since it started, which it is played the ready
+        # sound for - False from a satellite which doesn't say.
+        self.fresh: bool = bool(hello.get("fresh", False))
         # Whether its echo canceller is taking Nova's own sound out, as it last said - False
         # until it does, so each connection starts as if nothing had been said.
         self.echo_ready: bool = False

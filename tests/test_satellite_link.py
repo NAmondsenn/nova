@@ -215,7 +215,7 @@ def test_the_link_connects_and_reports_it(brain, make):
                              "speaker": None, "push_to_talk": False, "machine": None,
                              "saves_notes": False, "media_controls": False, "opens": False,
                              "system_volume": False, "approves": False, "conversations": False,
-                             "version": None, "updates": False, "update_format": None}]
+                             "fresh": True, "version": None, "updates": False, "update_format": None}]
 
     brain.say("listen")
     brain.say("phrase", rate=22050)
@@ -239,6 +239,8 @@ def test_the_link_reconnects_after_the_brain_goes(brain, make):
     assert link.connected
     # The brain has heard the first hello's word on it already.
     assert [h["unclean"] for h in brain.hellos] == [True, False]
+    # And the brain is told only the first is its satellite's first since it started.
+    assert [h["fresh"] for h in brain.hellos] == [True, False]
 
 
 def test_a_stop_just_as_the_brain_accepts_tells_nothing(brain, make):
