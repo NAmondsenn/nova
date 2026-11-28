@@ -2508,8 +2508,8 @@ class Session:
         # The answer is still being waited for.
         self.activity = "thinking"
 
-    def _heard_over(self, playback, saying: Optional[str] = None,
-                    timeline: Optional[Timeline] = None) -> Optional[Dict]:
+    def _heard_over(self, playback, saying: Optional[str] = None, timeline: Optional[Timeline] = None,
+                    started: Optional[float] = None) -> Optional[Dict]:
         """
         Waits for a reply to finish, or for the wake word to be heard over it.
 
@@ -2521,13 +2521,14 @@ class Session:
                 through them, and on 28 November the rest of that reply couldn't be talked over.
                 None for a reply nothing is to be heard over again.
             timeline: The turn's Timeline, for _cut_in_over, or None.
+            started: When the reply started, by time.monotonic(), if that was before now.
 
         Returns:
             The wake word, as the satellite's wakes have it - or None once the reply
             has finished, as it does when the satellite goes. Or, for a reply listened over
             part way, whatever _cut_in_over gives.
         """
-        started = time.monotonic()
+        started = time.monotonic() if started is None else started
         while not playback.done:
             # A reply can rightly play for minutes, so this is getting on - for as long
             # as it could still be playing, after which it's stopped.
@@ -2616,10 +2617,14 @@ class Session:
                         # cutting in here - the microphone found to hear the speaker after all - or the
                         # listen ended or stalled - the satellite gone, say - so there's nothing more to
                         # hear over it. Only the voice no longer cutting in leaves the rest of the reply
-                        # to be listened over again, should it come to cut in once more.
+                        # to be listened over again, should it come to cut in once more - with a
+                        # speech-to-text of its own, so this one is let go of first.
+                        if listening is not None:
+                            listening.cancel()
+                            listening = None
                         return self._stop_hearing_over(playback, feed, wake, full if began is not None else None,
                                                        saying=saying if conversing and not hearing else None,
-                                                       timeline=timeline)
+                                                       timeline=timeline, started=started)
                     if listening is not None:
                         listening.add(frame.astype(np.float32) / 32768.0)
                     heard = voice.hear(frame, listening.words() if listening is not None else "")
@@ -2691,7 +2696,8 @@ class Session:
             return None
 
     def _stop_hearing_over(self, playback, feed: AudioFeed, wake: Optional[Dict], full: Optional[float],
-                           saying: Optional[str] = None, timeline: Optional[Timeline] = None) -> Optional[Dict]:
+                           saying: Optional[str] = None, timeline: Optional[Timeline] = None,
+                           started: Optional[float] = None) -> Optional[Dict]:
         """
         Stops hearing what's said over a reply, and lets go of its listen - so the reply is
         finished as _heard_over finishes one, if there's no wake word to stop it.
@@ -2705,6 +2711,7 @@ class Session:
             saying: The reply's text, if the rest of it is listened over again once the voice may
                 cut in again, as _heard_over has it - or None.
             timeline: The turn's Timeline, for that, or None.
+            started: When the reply started, for that, or None.
 
         Returns:
             As _heard_over.
@@ -2717,7 +2724,8 @@ class Session:
         if full is not None and wake is None:
             playback.fade_to(full, DIP_FADE)
         self._let_go_of_open_feed(feed)
-        return wake if wake is not None else self._heard_over(playback, saying=saying, timeline=timeline)
+        return wake if wake is not None else self._heard_over(playback, saying=saying, timeline=timeline,
+                                                              started=started)
 
     def _cut_in(self, playback, feed: AudioFeed, cut: Tuple[int, str], saying: str,
                 timeline: Optional[Timeline]) -> Dict:

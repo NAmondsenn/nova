@@ -6036,7 +6036,8 @@ def test_hey_nova_over_a_reply_stops_it_and_is_taken_off_the_turn(brain, connect
 def _only_the_wake_word_cuts_in(session, pi, then):
     """
     Checks nothing is listened to while the second reply plays, and that the wake word said over it still
-    stops it - and that once `then` has been called, as it plays, the reply after is listened over.
+    stops it - and that once `then` has been called, as it plays, the reply after is listened over (as the
+    rest of the second is, from then until the wake word).
     """
     reply = pi.messages("play_stream")[1]["id"]
     time.sleep(0.3)
