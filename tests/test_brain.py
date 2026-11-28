@@ -182,6 +182,7 @@ class FakeSession:
 
     def announce(self, message, sound="announcement_sound.wav", boost=False, still_wanted=None,
                  start=0.0, length=None, level=1.0, ringing=False, volume_kind="alarm"):
+        self.still_wanted = getattr(self, "still_wanted", []) + [still_wanted]
         self.announced.append(message)
         self.kinds = getattr(self, "kinds", []) + [volume_kind]
         self.rung = getattr(self, "rung", []) + [ringing]
@@ -2466,7 +2467,7 @@ def _ready_sounds(session):
     return list(zip(getattr(session, "sounds", []), session.announced, getattr(session, "rung", [])))
 
 
-def test_a_satellite_which_has_just_started_is_played_the_ready_sound_once(brain, connect, caplog):
+def test_a_satellite_which_has_just_started_is_played_the_ready_sound_once(brain, connect, caplog, monkeypatch):
     serving(brain)
     with caplog.at_level(logging.INFO, logger="voice_assistant.brain"):
         connect(brain, fresh=True)
@@ -2476,6 +2477,12 @@ def test_a_satellite_which_has_just_started_is_played_the_ready_sound_once(brain
     assert _ready_sounds(session) == [("ready.wav", None, True)]
     # At the general volume, as the success chime is, not an alarm's.
     assert session.kinds == ["general"]
+    # Wanted just after it connects, and no longer once it would come late.
+    wanted = session.still_wanted[0]
+    assert wanted() is True
+    now = time.monotonic
+    monkeypatch.setattr(brain_module.time, "monotonic", lambda: now() + 31)
+    assert wanted() is False
     assert any(record.levelno == logging.INFO and "bedroom satellite is ready" in record.message
                for record in caplog.records)
 
@@ -2497,6 +2504,16 @@ def test_the_ready_sound_isnt_played_in_quiet_hours(brain, connect, monkeypatch,
         session = connected(brain)
     assert _ready_sounds(session) == []
     assert any(record.levelno == logging.INFO and "quiet hours" in record.message for record in caplog.records)
+
+
+def test_the_ready_sound_keeps_ntfys_quiet_hours_when_there_is_ntfy(brain, connect, monkeypatch):
+    # Ntfy's own, not the brain's fallback night, which would say it is not quiet here.
+    brain.ntfy = FakeNtfy()
+    brain.ntfy.quiet = lambda: True
+    monkeypatch.setattr(brain._night, "quiet", lambda: False)
+    serving(brain)
+    connect(brain, fresh=True)
+    assert _ready_sounds(connected(brain)) == []
 
 
 def test_the_ready_sound_isnt_played_to_a_satellite_it_is_switched_off_for(brain, connect, caplog):

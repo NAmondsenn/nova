@@ -2880,7 +2880,8 @@ class Session:
                      an alarm silenced by a sound switch would be a missed wake-up. And
                      Stop during that sound stops its words too, as still_wanted does for
                      what the clock rings - the wake word leaves them for after the
-                     conversation, as it does a reminder's.
+                     conversation, as it does a reminder's. The sound when a satellite is
+                     ready is played with it too, so that switch never silences it.
             volume_kind: Which of the satellite's volumes it plays at - "alarm" unless it is
                          something which isn't one, like the sound when a satellite is ready.
 

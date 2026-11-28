@@ -138,6 +138,10 @@ AWAY_WAIT = 2.0
 # The sound a satellite is played, from the sounds folder, once it has started and is ready to listen.
 READY_SOUND = "ready.wav"
 
+# How long after it connects a satellite can still be played its ready sound, in seconds - see
+# Brain._announce_ready.
+READY_SOUND_WITHIN = 30
+
 # How often listening for satellites checks whether it's been stopped, in seconds - and
 # so how often it tells the watchdog the brain is still working.
 #
@@ -1855,8 +1859,12 @@ class Brain:
 
     def _announce_ready(self, session: Session) -> None:
         """Plays the ready sound on a satellite, logging why not if it can't be. Never raises."""
+        # Dropped if it would come late, held up behind a turn or an alarm: a chime a minute
+        # after the start would only be a puzzle.
+        connected_at = time.monotonic()
         try:
-            session.announce(None, READY_SOUND, ringing=True, volume_kind="general")
+            session.announce(None, READY_SOUND, ringing=True, volume_kind="general",
+                             still_wanted=lambda: time.monotonic() - connected_at < READY_SOUND_WITHIN)
         except Exception:
             logger.exception(f"The {session.satellite.name} satellite's ready sound couldn't be played")
 

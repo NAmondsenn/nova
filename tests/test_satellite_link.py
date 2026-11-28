@@ -38,6 +38,8 @@ class FakeBrain:
         self.listener.listen()
         self.port = self.listener.getsockname()[1]
         self.refuse = refuse
+        # The hellos it refused.
+        self.refused = []
         self.answer_pings = answer_pings
         self.reading = reading
         self.hellos = []
@@ -67,7 +69,7 @@ class FakeBrain:
         self.streams.append((sock, stream))
         try:
             if self.refuse:
-                protocol.receive(stream)
+                self.refused.append(protocol.receive(stream)[0])
                 protocol.send(stream, "refused")
                 sock.close()
                 return
@@ -328,6 +330,21 @@ def test_refusals_are_logged_once_and_backed_off(make, caplog):
     assert len([r for r in caplog.records if "Can't connect" in r.message]) == 1
     assert waits[:4] == pytest.approx([0.02, 0.04, 0.08, 0.08])
     assert events == []
+
+
+def test_a_hello_the_brain_refused_doesnt_use_up_the_fresh_one(make):
+    # Only a connection which was let in is the first, so the one after a refusal still says so.
+    brain = FakeBrain(refuse=True)
+    try:
+        link, events, messages = make(brain.address)
+        link.start()
+        assert wait_for(lambda: brain.refused)
+        brain.refuse = False
+        assert wait_for(lambda: brain.hellos)
+        link.stop()
+    finally:
+        brain.close()
+    assert brain.refused[0]["fresh"] is True and brain.hellos[0]["fresh"] is True
 
 
 def test_an_unreachable_brain_is_logged_once(make, caplog):
