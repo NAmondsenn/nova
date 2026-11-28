@@ -1567,11 +1567,23 @@ def test_lock_my_mac_from_the_pi_says_only_at_the_mac(text):
 
 
 @pytest.mark.parametrize("text, action", [
-    ("Lock my PC.", "lock"), ("Lock the computer.", "lock"), ("Lock the PC.", "lock"),
-    ("Shut down my PC.", "off"), ("Turn on my computer.", "on"), ("Put my PC to sleep.", "sleep"),
+    ("Lock my PC.", "lock"), ("Lock the PC.", "lock"), ("Shut down my PC.", "off"),
+    ("Put my PC to sleep.", "sleep"), ("Is my PC on?", "status"), ("Is the computer on?", "status"),
 ])
 def test_lock_my_pc_at_the_mac_is_still_the_pcs(text, action):
     assert _at(text, "mac")["actions"] == [Action("pc_power", {"action": action})]
+
+
+@pytest.mark.parametrize("text, action", [
+    ("Lock the computer.", "lock"), ("Turn on my computer.", "on"), ("Shut down the computer.", "off"),
+    ("Restart my computer.", "restart"), ("Turn off the computer's screen.", "screen_off"),
+    ("Put the computer to sleep.", "sleep"), ("Lock my computer.", "lock"),
+])
+def test_the_computer_at_the_mac_is_the_macs(text, action):
+    # "The computer" is the one it's said at (0041, ruling M5); elsewhere it's the PC, as it was.
+    assert _at(text, "mac")["actions"] == [Action("mac_power", {"action": action})]
+    for spoken_at in ("pc", "pi"):
+        assert _at(text, spoken_at)["actions"] == [Action("pc_power", {"action": action})]
 
 
 UPDATE_PHRASES = ["update yourself", "update nova", "update everything", "upgrade yourself", "upgrade nova",

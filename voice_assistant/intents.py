@@ -614,8 +614,8 @@ class LocalIntents:
             (rf"turn off {PC}(?:'s)? (?:screen|monitor)", self._pc("screen_off")),
             (rf"lock {PC}", self._pc("lock")),
             (rf"is {PC} on", self._pc("status")),
-            # The Mac, the same way - but done by the Mac itself, so only at it. "My PC" and "my computer"
-            # stay the PC's, wherever said.
+            # The Mac, the same way - but done by the Mac itself, so only at it. "My PC" stays the PC's,
+            # wherever said; "my computer" said at the Mac is the Mac's (see _pc).
             (rf"(?:turn|switch) on {MAC}|(?:turn|switch) {MAC} on|wake(?: up)? {MAC}", self._mac("on")),
             (rf"(?:turn|switch) off {MAC}|(?:turn|switch) {MAC} off|shut down {MAC}|shut {MAC} down",
              self._mac("off")),
@@ -1090,7 +1090,17 @@ class LocalIntents:
         return self._result("Okay.", [Action("send_to_phone", {"device": found["device"]})]) if self.home else None
 
     def _pc(self, action: str):
-        return lambda found: self._result("Okay.", [Action("pc_power", {"action": action})])
+        """
+        The handler for the PC's power, named. "The computer" means the computer it's said at
+        (ruling M5 of 0041): at the Mac that's the Mac's own power, and "PC" is always the
+        Windows PC, wherever it's said. Elsewhere "the computer" is the PC, as it was.
+        """
+        def handle(found) -> Optional[Dict]:
+            if (action != "status" and self.computer is not None and self.computer.at_mac()
+                    and re.search(r"\bcomputer\b", found.group(0))):
+                return self._result("Okay.", [Action("mac_power", {"action": action})])
+            return self._result("Okay.", [Action("pc_power", {"action": action})])
+        return handle
 
     def _at_pc(self, action: str):
         """The handler for a bare power word, which is the computer's - the Mac's or the PC's - only when said at it."""
