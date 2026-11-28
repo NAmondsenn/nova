@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#04060e">
+  <title>Plans</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="preload" href="Outfit.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="plans.css">
+  <script src="plans.js" defer></script>
+</head>
+<!-- The plans Nova has written up from conversations, read only - see voice_assistant/plan_notes.py.
+     The list and each note are made by plans.js from /api/plans; until then, or instead, the message says why not. -->
+<body>
+  <main class="plans">
+    <header>
+      <p class="kicker">Nova</p>
+      <h1>Plans</h1>
+    </header>
+
+    <ul class="list" id="list" hidden></ul>
+
+    <article class="note" id="note" hidden>
+      <a class="back" href="#">All plans</a>
+      <div class="body" id="body"></div>
+    </article>
+
+    <p class="message" id="message">Opening your plans...</p>
+    <a class="link" id="message-link" href="/" hidden></a>
+  </main>
+</body>
+</html>

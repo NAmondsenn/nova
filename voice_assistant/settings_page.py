@@ -55,7 +55,7 @@ from urllib.parse import parse_qs, urlsplit
 import requests
 import yaml
 
-from voice_assistant import paths, satellite_names, shortcut, storage, timeline
+from voice_assistant import paths, plan_notes, satellite_names, shortcut, storage, timeline
 from voice_assistant.approvals import CANT_ASK, DIDNT_CHECK, NO_SUCH
 from voice_assistant.batteries import HOME_FAILURES
 from voice_assistant.clock import format_duration
@@ -91,6 +91,10 @@ FILES = {"/": ("settings.html", "text/html; charset=utf-8"),
          "/wrapped": ("wrapped.html", "text/html; charset=utf-8"),
          "/wrapped.js": ("wrapped.js", "text/javascript; charset=utf-8"),
          "/wrapped.css": ("wrapped.css", "text/css; charset=utf-8"),
+         # The plans page - see plan_notes.py - which asks /api/plans for what it shows.
+         "/plans": ("plans.html", "text/html; charset=utf-8"),
+         "/plans.js": ("plans.js", "text/javascript; charset=utf-8"),
+         "/plans.css": ("plans.css", "text/css; charset=utf-8"),
          # The phone's approval page's script - the page itself is at /approve/<request id>.
          "/approve.js": ("approve.js", "text/javascript; charset=utf-8"),
          # Outfit, by The Outfit Project Authors, under the SIL Open Font License -
@@ -98,9 +102,9 @@ FILES = {"/": ("settings.html", "text/html; charset=utf-8"),
          "/Outfit.woff2": ("Outfit.woff2", "font/woff2")}
 
 # The files the page itself is made of, whose hash tells a page left open across an
-# update that it's out of date - see page_version. Not the Wrapped's: it is read once, as
-# it's opened, and asks for nothing after, so a change to it would only reload a settings
-# page for nothing. The approval page's are, as it asks the brain for the request it shows.
+# update that it's out of date - see page_version. Not the Wrapped's or the plans': they are
+# read once, as they're opened, and ask for nothing after, so a change to one would only reload
+# a settings page for nothing. The approval page's are, as it asks the brain for the request it shows.
 PAGE_FILES = ("settings.html", "settings_list.js", "settings.js", "settings.css", "sky.js", "base64url.js",
               "approve.html", "approve.js")
 
@@ -949,6 +953,35 @@ class SettingsPage:
         if wrapped is not None:
             wrapped = {name: value for name, value in wrapped.items() if name != "told"}
         return {"keys": keys, "wrapped": wrapped}
+
+    def plans_list(self) -> List[Dict]:
+        """
+        The plans, for the plans page.
+
+        Returns:
+            Each plan's "name" (its file), "title" and "day" (YYYY-MM-DD), newest first; none
+            if plans aren't set up.
+        """
+        plans = getattr(self.brain, "plans", None)
+        if plans is None:
+            return []
+        return [{"name": each.name, "title": each.title, "day": each.day.isoformat()}
+                for each in plan_notes.list_plans(plans.folders())]
+
+    def plan_text(self, name: Optional[str]) -> Optional[str]:
+        """
+        One plan's text, for the plans page.
+
+        Args:
+            name: A plan's file name as plans_list gave it.
+
+        Returns:
+            Its text, or None if there's no plan by that name - which anything else is, a path included.
+        """
+        plans = getattr(self.brain, "plans", None)
+        if plans is None or not name:
+            return None
+        return plan_notes.read_plan(plans.folders(), name)
 
     def wrapped_picture(self, key: Optional[str], number: Optional[str]) -> Optional[Tuple[bytes, str]]:
         """
@@ -3323,6 +3356,15 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_json({"success": False, "message": "There's no Wrapped by that name."}, 404)
             else:
                 self._send_json(found)
+        elif path == "/api/plans":
+            self._send_json({"plans": page.plans_list()})
+        elif path == "/api/plans/note":
+            name = (parse_qs(url.query).get("name") or [None])[0]
+            text = page.plan_text(name)
+            if text is None:
+                self._send_json({"success": False, "message": "There's no plan by that name."}, 404)
+            else:
+                self._send_json({"name": name, "text": text})
         elif path == "/api/wrapped/picture":
             asked = parse_qs(url.query)
             picture = page.wrapped_picture((asked.get("key") or [None])[0], (asked.get("n") or [None])[0])

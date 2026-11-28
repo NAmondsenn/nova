@@ -292,7 +292,13 @@ class FakeRooms:
 
 
 class FakePlans:
-    """Stands in for the brain's Plans: how saving is going."""
+    """Stands in for the brain's Plans: how saving is going, and the folders its plans are in."""
+
+    def __init__(self, folders=()):
+        self._folders = list(folders)
+
+    def folders(self):
+        return list(self._folders)
 
     def status(self):
         return {"set_up": False, "last_ok": None, "last_error": "", "waiting": []}
@@ -4756,6 +4762,84 @@ def test_wrapped_files_served(wrapped_served):
     assert b'url("Outfit.woff2")' in style and b"prefers-reduced-motion" in style
     # Not one of the settings page's own files, so changing it never reloads a settings page left open.
     assert not any(name.startswith("wrapped") for name in page_module.PAGE_FILES)
+
+
+# The plans page
+
+def _plans_folder(files):
+    """A folder with two made-up plans, and a file outside it which must never be read."""
+    folder = files / "plans"
+    folder.mkdir()
+    (folder / "2026-11-20-garage-shelving.md").write_text(
+        "---\nupdated: 2026-11-20\n---\n# Garage shelving\n\n## Goal\n\nSomewhere for the tins.\n", encoding="utf-8")
+    (folder / "2026-11-25-revision-timetable.md").write_text(
+        "# Revision timetable\n\n- [ ] Pick the weeks\n", encoding="utf-8")
+    (files / "secret.md").write_text("# Not a plan\n", encoding="utf-8")
+    return folder
+
+
+@pytest.fixture
+def plans_served(files, monkeypatch):
+    monkeypatch.setattr(page_module, "STOP_CHECK", 0.02)
+    page = _page(plans=FakePlans([str(_plans_folder(files))]))
+    page.start()
+    yield page
+    page.stop()
+
+
+def test_plans_api_lists_newest_first(plans_served):
+    status, headers, body = _ask(plans_served, "/api/plans")
+    assert status == 200 and headers["Content-Type"] == "application/json"
+    assert json.loads(body) == {"plans": [
+        {"name": "2026-11-25-revision-timetable.md", "title": "Revision timetable", "day": "2026-11-25"},
+        {"name": "2026-11-20-garage-shelving.md", "title": "Garage shelving", "day": "2026-11-20"}]}
+
+
+def test_plans_api_with_none_set_up(served):
+    served.brain.plans = None
+    assert json.loads(_ask(served, "/api/plans")[2]) == {"plans": []}
+    assert _ask(served, "/api/plans/note?name=a.md")[0] == 404
+
+
+def test_plans_note_read_only_if_listed(plans_served):
+    status, _, body = _ask(plans_served, "/api/plans/note?name=2026-11-20-garage-shelving.md")
+    answer = json.loads(body)
+    assert status == 200 and answer["name"] == "2026-11-20-garage-shelving.md"
+    assert "Somewhere for the tins." in answer["text"]
+    for name in ("../secret.md", "..%2Fsecret.md", "secret.md", "nothing.md", "", "/etc/passwd"):
+        status, _, body = _ask(plans_served, f"/api/plans/note?name={name}")
+        assert (status, json.loads(body)) == (404, {"success": False, "message": "There's no plan by that name."}), name
+    assert _ask(plans_served, "/api/plans/note")[0] == 404
+
+
+def test_plans_needs_login(npm, files):
+    npm.brain.plans = FakePlans([str(_plans_folder(files))])
+    for path in ("/plans", "/plans.js", "/plans.css", "/Outfit.woff2"):
+        assert _through_npm(npm, path)[0] == 200, path
+    for path in ("/api/plans", "/api/plans/note?name=2026-11-20-garage-shelving.md"):
+        status, _, body = _through_npm(npm, path)
+        assert (status, json.loads(body)) == (401, {"success": False, "message": "Log in first."}), path
+    _, token = _log_in(npm)
+    status, _, body = _through_npm(npm, "/api/plans", cookie=token)
+    assert status == 200 and len(json.loads(body)["plans"]) == 2
+    assert _ask(npm, "/api/plans", login="someone@else.com")[0] == 403
+    assert _ask(npm, "/api/plans/note?name=2026-11-20-garage-shelving.md", login=None)[0] == 403
+
+
+def test_plans_files_served(plans_served):
+    status, headers, page = _ask(plans_served, "/plans")
+    assert status == 200 and headers["Content-Type"] == "text/html; charset=utf-8"
+    for name, value in page_module.SAFETY_HEADERS.items():
+        assert headers[name] == value
+    assert re.findall(rb"<script[^>]*>", page) == [b'<script src="plans.js" defer>']
+    assert b'href="plans.css"' in page and b"<style" not in page and b" style=" not in page and b"http" not in page
+    status, headers, script = _ask(plans_served, "/plans.js")
+    assert status == 200 and headers["Content-Type"] == "text/javascript; charset=utf-8"
+    assert b'"/api/plans' in script and b"innerHTML" not in script
+    status, headers, style = _ask(plans_served, "/plans.css")
+    assert status == 200 and headers["Content-Type"] == "text/css; charset=utf-8"
+    assert b'url("Outfit.woff2")' in style
+    assert not any(name.startswith("plans") for name in page_module.PAGE_FILES)
 
 
 # Approvals: passkeys, the phone's approval page and the gated settings - at the Tailscale address only
