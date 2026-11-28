@@ -10,7 +10,7 @@ He uses conversation mode to talk a plan through by voice, hands busy. Today wha
 
 ## What changes for him
 
-- In a conversation, once a plan has taken shape, Nova asks once: "Want me to write that up?" A yes, or his own "write that up" / "save this as a plan" at any point, starts the note.
+- In a conversation, once a plan has taken shape, Nova offers once, in its own words (something like "Want me to write that up?"). A yes, or his own "write that up" / "save this as a plan" at any point, starts the note.
 - From then on the note is rewritten after each turn Nova answers, so it always covers the conversation so far. Nova says "I'll write it up as we go." when it starts.
 - When the conversation ends the note is pushed to the vault. If that fails, his phone is told at once, Nova keeps trying, and the phone is told again when it lands.
 - The plans are on a page of Nova's, `/plans`, reached from a "Your plans" button on the Nova view in Home Assistant.
@@ -106,13 +106,13 @@ One or two lines.
 
 ### The vault copy and git (plans.py)
 
-- A clone of the vault in the brain's data folder (`~/.local/share/nova/vault`, so `paths.DATA_DIR`), made on first use from `plans.repository` with the key `plans.key_file`. `GIT_SSH_COMMAND` gives the key with `IdentitiesOnly=yes` and the host key pinned in a known_hosts file of its own beside it, so nothing of the nova user's other SSH settings is used.
+- A clone of the vault in the brain's data folder (`~/.local/share/nova/vault`, so `paths.DATA_DIR`), made on first use from `plans.repository` with the key `plans.key_file`. `GIT_SSH_COMMAND` gives the key with `IdentitiesOnly=yes` and the host key pinned in a known_hosts file of its own beside it, so nothing of the nova user's other SSH settings is used. If `plans.repository` is changed later, the clone's origin is pointed at the new address before its next pull or push.
 - Set up means the address and key path are saved; whether the clone exists yet is a separate matter (my call). If the clone can't be made yet (key not on GitHub, GitHub unreachable), the plan is still offered and written, to a holding folder beside the clone (`~/.local/share/nova/vault-waiting`), and the retry below makes the clone and moves the file in, choosing a free name then. The settings page says "waiting to reach the vault".
 - The clone is pulled every 10 minutes while no plan is being written, and before a plan's first write, so the page and the read-out follow what he edits, renames or deletes in Obsidian (my call).
 - Writes during a conversation go to the clone's working tree only. At the end: `git pull --rebase` (fast, only `plans/` is ever changed here), the file staged by name, one commit authored "Nova" with "Add plan: <title>", `git push`. Never a force, never `add -A`.
 - A failed pull or push leaves the file and any local commit as they are. Pushing is retried every 10 minutes by the writer thread; when the brain starts it does the same for anything unpushed (a commit ahead of origin, or a plan file not yet committed).
 - A rebase conflict can only come from someone else adding the same file name in `plans/`, which nobody else does; if it happens anyway, the rebase is aborted, the plan is moved to the next free name and committed again.
-- Git runs with a timeout (60 s) and its output is logged without the file's content.
+- Git runs with a timeout (60 s, or 300 s for the first clone). Nothing git prints is logged, as it can quote a commit's subject: only the command and a short reason.
 
 ### Telling him (his call, 28 Nov: the phone, option 1 of two)
 
