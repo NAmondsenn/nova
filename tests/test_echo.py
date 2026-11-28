@@ -264,7 +264,11 @@ def test_a_speaker_heard_after_all_is_lined_up_before_its_ready_again(monkeypatc
 
 
 def _measuring(monkeypatch, canceller, found):
-    """Has the canceller's next measurements, of something loud, find these gaps in turn - None for no match."""
+    """
+    Has the canceller's next measurements, of something loud, find these gaps in turn - None for no match -
+    in a microphone which hears the room's hiss.
+    """
+    canceller.heard.add(np.random.default_rng(3).normal(0, 20, 2 * RATE).astype(np.int16), None)
     found = iter(found)
     monkeypatch.setattr(echo_module, "measure_delay", lambda *args: next(found))
     monkeypatch.setattr(echo_module, "QUIETEST_TO_MEASURE", 0)
@@ -328,6 +332,22 @@ def test_headphones_found_are_only_remembered_once_the_speaker_is_opened_again(m
         canceller.measure()
     assert not canceller.unheard and not canceller.ready
     assert "hears what's played after all" in caplog.text
+
+
+def test_a_microphone_giving_no_sound_isnt_taken_for_one_which_doesnt_hear_the_speaker(monkeypatch):
+    # Muted by its own button while a reply plays aloud: it says nothing either way. Taken for headphones, the
+    # voice would cut in on the loudspeaker's own sound once it was unmuted.
+    canceller = _canceller(monkeypatch, FakeSpeex())
+    played = _music(16.0)
+    for start in range(0, len(played), 2000):
+        canceller.played.played(played[start:start + 2000].astype(np.float32) / 32767, 100.0 + start / RATE)
+        canceller.process(np.zeros(2000, dtype=np.int16), 100.0 + start / RATE)
+        if start and start % (RATE // 2) == 0:
+            canceller.played.fit_clock()
+            canceller.heard.fit_clock()
+            if start % (2 * RATE) == 0:
+                canceller.measure()
+    assert not canceller.unheard and not canceller.ready and not canceller._unmatched
 
 
 def test_a_clock_fitted_from_before_the_stream_was_forgotten_isnt_kept(monkeypatch):

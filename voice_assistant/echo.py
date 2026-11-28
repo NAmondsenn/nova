@@ -527,7 +527,10 @@ class EchoCanceller:
         played = self.played.read_at(played_positions)
         found = measure_delay(heard, played, most)
         if found is None:
-            if np.sqrt(np.mean(played.astype(np.float64) ** 2)) >= QUIETEST_TO_MEASURE:
+            # Not of a microphone which gave no sound at all - muted by its own button - which
+            # says nothing either way: taken for headphones, the voice would cut in on a
+            # loudspeaker's own sound once it was unmuted.
+            if heard.any() and np.sqrt(np.mean(played.astype(np.float64) ** 2)) >= QUIETEST_TO_MEASURE:
                 self._note_unmatched(generation)
             return
         # From the first note of it to the last, under the lock which reset() takes, so a
