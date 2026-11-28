@@ -291,6 +291,13 @@ class FakeRooms:
         return "ctrl+alt+n"
 
 
+class FakePlans:
+    """Stands in for the brain's Plans: how saving is going."""
+
+    def status(self):
+        return {"set_up": False, "last_ok": None, "last_error": "", "waiting": []}
+
+
 class FakeBrain:
     """Stands in for the brain: what every satellite shares, and the sessions of those connected."""
 
@@ -306,6 +313,7 @@ class FakeBrain:
         self.rooms = FakeRooms()
         self.computers = Computers()
         self._night = Ntfy("")
+        self.plans = FakePlans()
         self.ran = []
         for name, part in parts.items():
             setattr(self, name, part)
@@ -2222,6 +2230,27 @@ def test_a_computers_two_ends_for_a_recording_are_on_the_page_and_used_straight_
         low, high = rows[key][2:]
         assert page.save_settings({key: refused}, LOGIN) == {
             "success": False, "message": f"{rows[key][0]} should be from {low} to {high}."}
+
+
+def test_the_plans_settings_are_on_the_page_used_straight_away(files):
+    rows = {"plans.enabled": ("Write up plans from conversations when you ask", True),
+            "plans.repository": ("The vault's git address", ""),
+            "plans.key_file": ("The brain's key for the vault", ""),
+            "plans.folder": ("The vault's folder for plans", "plans"),
+            "plans.read_out": ("How many plans \"what plans do I have\" reads out", 3)}
+    page, running = _running(files)
+    state = page.state()
+    shown = {setting["key"]: setting for setting in state["settings"]}
+    for key, (label, value) in rows.items():
+        assert (shown[key]["label"], shown[key]["value"], shown[key]["used"]) == (label, value, NOW), key
+    assert (shown["plans.read_out"]["min"], shown["plans.read_out"]["max"]) == (1, 10)
+    assert shown["plans.key_file"]["form"] == "path"
+    # How saving is going, for the Plans section's line.
+    assert set(state["plans"]) == {"set_up", "last_ok", "last_error", "waiting"}
+    result = page.save_settings({"plans.read_out": 5, "plans.enabled": False}, LOGIN)
+    assert result == {"success": True, "message": "Saved. It's used straight away.", "restart_needed": False}
+    assert (running.section("plans")["read_out"], running.section("plans")["enabled"]) == (5, False)
+    assert page.save_settings({"plans.read_out": 11}, LOGIN)["success"] is False
 
 
 def test_the_conversation_settings_are_on_the_page_used_straight_away(files):

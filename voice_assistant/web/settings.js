@@ -3678,6 +3678,9 @@ function currentView() {
     voice: Number.isFinite(volume) ? Math.round(volume) : null,
     webSearch: typeof searching === "boolean" ? searching : null,
     conversation: typeof talking === "boolean" ? { on: talking, talkOver: typeof cutsIn === "string" ? cutsIn : null } : null,
+    plans: state && state.plans ? { setUp: Boolean(state.plans.set_up), waiting: (state.plans.waiting || []).length,
+                                    error: state.plans.last_error || "",
+                                    lastOk: state.plans.last_ok ? Date.parse(state.plans.last_ok) / 1000 : null } : null,
     quiet: from && until && typeof from === "string" && typeof until === "string"
       ? (from === until ? false : { from, until }) : null,
     memories: state ? state.memories.length : null,

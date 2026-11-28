@@ -40,6 +40,7 @@
     // Conversation section's, which comes after.
     { id: "claude", name: "Claude", group: "nova", icon: "i-reply", starts: ["web_search.", "conversation.history_length", "conversation.history_max_age", "usage."] },
     { id: "conversation", name: "Conversation", group: "nova", icon: "i-voice", starts: ["conversation."] },
+    { id: "plans", name: "Plans", group: "nova", icon: "i-note", starts: ["plans."] },
     { id: "notifications", name: "Notifications", group: "nova", icon: "i-bell", starts: ["ntfy."] },
     { id: "memory", name: "Memory", group: "nova", icon: "i-memory", starts: [] },
     { id: "keys", name: "Keys", group: "nova", icon: "i-key", starts: [] },
@@ -234,6 +235,16 @@
       if (conversation.talkOver === "voice") return { text: "Conversations on, your voice cuts in anywhere" };
       if (conversation.talkOver === "wake_word_or_press") return { text: "Conversations on, the wake word or a press cuts in" };
       return { text: "Conversations on" };
+    },
+    // Whether plans reach the vault: not set up, working, or some waiting with the last reason.
+    plans: (view) => {
+      const plans = view.plans;
+      if (!plans) return { text: "" };
+      if (!plans.setUp) return { text: "Not set up" };
+      if (plans.waiting > 0) {
+        return { text: `${plans.waiting} waiting to reach the vault${plans.error ? `: ${plans.error}` : ""}`, warn: true };
+      }
+      return { text: isNumber(plans.lastOk) ? `Working, last sent ${clockAt(plans.lastOk)}` : "Working" };
     },
     notifications: (view) => {
       const quiet = view.quiet;

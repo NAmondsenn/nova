@@ -207,7 +207,7 @@ class FakeNtfy:
         self.phone, self.reminders, self.restarts = "phone", "reminders", "homelab"
         self.sent = []
 
-    def send_soon(self, topic, message, title="", priority=0):
+    def send_soon(self, topic, message, title="", priority=0, waits=()):
         self.sent.append((topic, title, message))
 
     def start(self):
@@ -4407,6 +4407,47 @@ def test_the_brain_has_one_open_conversation_which_reads_the_settings_as_they_ar
     assert brain.open_conversation.idle_in() <= 60
     assert brain.apply_settings({("conversation", "enabled"): False}) == []
     assert brain.open_conversation.start("bedroom") == "off"
+
+
+def test_the_open_conversation_hands_its_turns_and_its_end_to_plans(make_brain):
+    brain = make_brain(plans={"enabled": True})
+    assert brain.open_conversation._answered == brain.plans.answered
+    assert brain.open_conversation._ended == brain.plans.ended
+    assert brain.plans.status()["set_up"] is False
+
+
+def test_a_plan_is_written_with_the_bigger_model_as_set_now_and_its_usage_recorded(make_brain, monkeypatch):
+    brain = make_brain(conversation={"bigger_model": "claude-sonnet-5-5"})
+    brain._plans_client = "the client"
+    asked, recorded = [], []
+    monkeypatch.setattr(brain_module.plan_writing, "write_up",
+                        lambda client, model, exchanges, previous, record: (
+                            asked.append((client, model, exchanges, previous)), record("response", model),
+                            ("A title", "A body"))[-1])
+    monkeypatch.setattr(brain.usage, "record_later",
+                        lambda response, model, kind=None: recorded.append((response, model, kind)))
+    brain.apply_settings({("conversation", "bigger_model"): "claude-opus-5-5"})
+    assert brain._write_up_plan([{"user": "a"}], "old") == ("A title", "A body")
+    assert asked == [("the client", "claude-opus-5-5", [{"user": "a"}], "old")]
+    assert recorded == [("response", "claude-opus-5-5", "plan")]
+
+
+def test_with_no_api_key_a_plan_cannot_be_written(make_brain, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("Claude_API_Key", raising=False)
+    brain = make_brain()
+    assert brain._write_up_plan([{"user": "a"}], None) is None
+
+
+def test_plans_words_go_to_the_phone_topic_or_the_log_with_no_ntfy(make_brain, caplog):
+    brain = make_brain()
+    brain.ntfy = FakeNtfy()
+    brain._tell_plans("It's saved.")
+    assert wait_for(lambda: brain.ntfy.sent)
+    assert brain.ntfy.sent == [("phone", "Nova plans", "It's saved.")]
+    brain.ntfy = None
+    brain._tell_plans("Again.")
+    assert "nowhere to go" in caplog.text
 
 
 def test_the_satellite_going_ends_the_conversation(brain, connect):

@@ -188,6 +188,12 @@ EDITABLE = [
     ("conversation", "bigger_model", "Model for planning", "now"),
     ("conversation", "switch_itself", "Nova may move up by itself", "now"),
     ("conversation", "history_exchanges", "Most exchanges remembered", "now"),
+    # Read as a plan is written or saved, so a save is used at once.
+    ("plans", "enabled", "Write up plans from conversations when you ask", "now"),
+    ("plans", "repository", "The vault's git address", "now"),
+    ("plans", "key_file", "The brain's key for the vault", "now"),
+    ("plans", "folder", "The vault's folder for plans", "now"),
+    ("plans", "read_out", "How many plans \"what plans do I have\" reads out", "now"),
     ("spotify", "pause_while_speaking", "Pause Spotify while Nova talks", "now"),
     ("voice", "speed", "Speaking speed", "now"),
     ("mqtt", "host", "Home Assistant's MQTT host", "restart"),
@@ -846,6 +852,8 @@ class SettingsPage:
                 "keys": keys,
                 # How many journeys Nova has asked Google for this month, or None without journeys.
                 "journeys": self.brain.journeys.used() if self.brain.journeys is not None else None,
+                # Whether plans reach the vault: set_up, last_ok, last_error and the names waiting.
+                "plans": self.brain.plans.status(),
                 "settings": settings,
                 "settings_problem": problem,
                 # Each machine's version, how the last update went, and whether one is going on.
