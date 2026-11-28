@@ -4847,6 +4847,9 @@ def test_plans_files_served(plans_served):
     assert status == 200 and headers["Content-Type"] == "text/css; charset=utf-8"
     assert b'url("Outfit.woff2")' in style
     assert not any(name.startswith("plans") for name in page_module.PAGE_FILES)
+    # The CSP allows no image but the page's own, and the stylesheet draws its ticks without one.
+    assert b"url(" not in style.replace(b'url("Outfit.woff2")', b"") and b"data:" not in style
+    assert style.count(b"\nbody {") == 1
 
 
 # Approvals: passkeys, the phone's approval page and the gated settings - at the Tailscale address only
