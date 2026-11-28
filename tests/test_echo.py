@@ -256,6 +256,61 @@ def test_a_speaker_heard_after_all_is_lined_up_before_its_ready_again(monkeypatc
     assert canceller.ready and canceller.delay is not None
 
 
+def _measuring(monkeypatch, canceller, found):
+    """Has the canceller's next measurements, of something loud, find these gaps in turn - None for no match."""
+    found = iter(found)
+    monkeypatch.setattr(echo_module, "measure_delay", lambda *args: next(found))
+    monkeypatch.setattr(echo_module, "QUIETEST_TO_MEASURE", 0)
+    monkeypatch.setattr(canceller, "_played_positions", lambda *args: np.zeros(10))
+
+
+def test_one_match_doesnt_make_a_loudspeaker_of_headphones_found_since_the_devices_opened(monkeypatch, caplog):
+    # At the PC on 28 November, with headphones on: one measurement in a few found a match between
+    # Nova's voice and the user's talking over it, and each took the voice's cutting in away.
+    canceller = _canceller(monkeypatch, FakeSpeex())
+    _play_unheard(canceller, _music(16.0))
+    assert canceller.unheard and canceller.ready
+    _measuring(monkeypatch, canceller, [1650, None, 5000, None])
+    with caplog.at_level(logging.INFO, logger="voice_assistant.echo"):
+        for _ in range(4):
+            canceller.measure()
+            assert canceller.unheard and canceller.ready and canceller.delay is None
+    assert "doesn't hear" not in caplog.text
+
+
+def test_stray_matches_are_dropped_by_three_measurements_with_none(monkeypatch):
+    canceller = _canceller(monkeypatch, FakeSpeex())
+    _play_unheard(canceller, _music(16.0))
+    # The same gap three times - but never twice without three which found nothing between them.
+    _measuring(monkeypatch, canceller, [1650, None, None, None, 1650, None, None, None, 1650])
+    for _ in range(9):
+        canceller.measure()
+    assert canceller.unheard and canceller.delay is None and list(canceller._measured) == [1650]
+
+
+def test_a_gap_agreed_makes_a_loudspeaker_of_headphones(monkeypatch):
+    canceller = _canceller(monkeypatch, FakeSpeex())
+    _play_unheard(canceller, _music(16.0))
+    # Headphones swapped for a loudspeaker part way through: it's lined up as ever, and heard from then.
+    _measuring(monkeypatch, canceller, [1650, None, 1660, 1640])
+    for _ in range(3):
+        canceller.measure()
+    assert canceller.unheard and canceller.delay is None
+    canceller.measure()
+    assert not canceller.unheard and canceller.ready and canceller.delay is not None
+
+
+def test_headphones_only_remembered_are_found_again_before_one_match_is_ignored(monkeypatch):
+    canceller = _canceller(monkeypatch, FakeSpeex())
+    _play_unheard(canceller, _music(16.0))
+    canceller.reset()
+    # Still headphones: found again, after which the user's voice over Nova's changes nothing.
+    _measuring(monkeypatch, canceller, [None, None, None, 1650])
+    for _ in range(4):
+        canceller.measure()
+    assert canceller.unheard and canceller.ready
+
+
 def test_a_clock_fitted_from_before_the_stream_was_forgotten_isnt_kept(monkeypatch):
     samples = Samples()
     for block in range(60):

@@ -364,9 +364,14 @@ class EchoCanceller:
         self._measured: deque = deque(maxlen=MEASUREMENTS_KEPT)
         # Whether the microphone doesn't hear what's played at all, and how many measurements
         # running have found no match in something loud. Kept through a reset, so headphones
-        # needn't be found again each time the devices are opened, and dropped by the first match.
+        # needn't be found again each time the devices are opened - but until they are, by the
+        # generation noted here, it's only remembered, and the first match is believed: they may
+        # have been swapped for a loudspeaker. Found again, only a gap agreed says otherwise, as
+        # one measurement in a few finds a match between Nova's voice and the user's talking
+        # over it.
         self.unheard = False
         self._unmatched = 0
+        self._unheard_found: Optional[int] = None
         self._pending = np.zeros(0, dtype=np.int16)
         self._done = 0
         # Bumped by every reset, so a measurement which began before one isn't kept.
@@ -511,18 +516,25 @@ class EchoCanceller:
             if generation != self._generation:
                 return
             self._measured.append(found)
-            # The speaker is heard after all - headphones swapped for a loudspeaker, say.
             self._unmatched = 0
-            self.unheard = False
+            # Headphones only remembered from before the devices were opened - see unheard.
+            remembered = self.unheard and self._unheard_found != generation
+            if remembered:
+                self.unheard = False
             middle = int(np.median(self._measured))
-            if sum(abs(measured - middle) <= AGREEMENT for measured in self._measured) < MEASUREMENTS_AGREEING:
-                return
-            delay = max(0, middle - MARGIN)
-            if self.delay is not None and abs(delay - self.delay) <= AGREEMENT:
-                return
-            self.delay = delay
-            self.speex.reset()
-        logger.info(f"Echo cancelling: what's played is heard {1000 * middle / RATE:.0f}ms later")
+            agreed = sum(abs(measured - middle) <= AGREEMENT for measured in self._measured) >= MEASUREMENTS_AGREEING
+            if agreed:
+                # The speaker is heard after all - headphones swapped for a loudspeaker.
+                self.unheard = False
+                delay = max(0, middle - MARGIN)
+                if self.delay is not None and abs(delay - self.delay) <= AGREEMENT:
+                    return
+                self.delay = delay
+                self.speex.reset()
+        if agreed:
+            logger.info(f"Echo cancelling: what's played is heard {1000 * middle / RATE:.0f}ms later")
+        elif remembered:
+            logger.info("Echo cancelling: the microphone hears what's played after all, so it's lined up afresh")
 
     def _note_unmatched(self, generation: int):
         """
@@ -536,10 +548,14 @@ class EchoCanceller:
             if generation != self._generation:
                 return
             self._unmatched += 1
-            if self.unheard or self.delay is not None or self._unmatched < UNHEARD_AFTER:
+            if self.delay is not None or self._unmatched < UNHEARD_AFTER:
                 return
             # A stray match from before these, which nothing agreed with, goes.
             self._measured.clear()
+            # Found, or found again, since the devices were opened - see unheard.
+            self._unheard_found = generation
+            if self.unheard:
+                return
             self.unheard = True
         logger.info("Echo cancelling: the microphone doesn't hear what's played - headphones, most likely - "
                     "so there's nothing to take out")
