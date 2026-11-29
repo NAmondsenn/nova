@@ -1048,3 +1048,33 @@ def test_no_restart_stops_after_the_settings_check(tmp_path):
     carried_on = subprocess.run(["bash", "-c", "NO_RESTART=false\n" + script], capture_output=True, text=True)
     assert carried_on.stdout.strip() == "reached"
     assert "--no-restart) NO_RESTART=true" in text
+
+
+def _run_note_rooted(tmp_path, role, root, *kinds):
+    """Runs setup.sh's note_rooted on a scratch clone, as root or not, with the user's commands stood in for."""
+    text = (Path(__file__).parent.parent / "setup.sh").read_text()
+    function = text[text.index("note_rooted() {"):]
+    function = function[:function.index("\n}\n") + 3]
+    project = tmp_path / "project"
+    project.mkdir(exist_ok=True)
+    subprocess.run(["git", "-C", str(project), "init", "-q", "-b", "main"], check=True)
+    subprocess.run(["git", "-C", str(project), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q",
+                    "--allow-empty", "-m", "one"], check=True)
+    commit = subprocess.run(["git", "-C", str(project), "rev-parse", "HEAD"], capture_output=True, text=True,
+                            check=True).stdout.strip()
+    script = (f'id() {{ echo {0 if root else 1000}; }}\nas_user() {{ "$@"; }}\n{function}\n'
+              + "".join(f"note_rooted {kind}\n" for kind in kinds))
+    env = dict(os.environ, ROLE=role, PROJECT_DIRECTORY=str(project), NOVA_DATA=str(tmp_path / "data"))
+    subprocess.run(["bash", "-c", script], env=env, check=True)
+    noted = tmp_path / "data" / "update" / "rooted"
+    return commit, noted.read_text().splitlines() if noted.exists() else None
+
+
+def test_a_root_run_on_the_brain_notes_what_it_installed_for_this_commit(tmp_path):
+    commit, lines = _run_note_rooted(tmp_path, "brain", True, "units", "packages", "units")
+    assert sorted(lines) == sorted([f"{commit} units", f"{commit} packages"])
+
+
+@pytest.mark.parametrize("role, root", [("satellite", True), ("brain", False)])
+def test_only_a_root_run_on_the_brain_notes_anything(tmp_path, role, root):
+    assert _run_note_rooted(tmp_path, role, root, "units")[1] is None

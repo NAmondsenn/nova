@@ -391,6 +391,114 @@ def test_back_on_the_previous_code_is_taken_for_taken_back(folder):
     assert not (folder / "previous").exists()
 
 
+def test_a_taken_back_outcome_reads_from_the_new_code_to_the_version_it_went_back_to(folder, caplog):
+    back_from(folder)
+    (folder / "taken_back").write_text(OLD + "\n")
+    update = make(FakeBrain(), folder, version=OLD)
+    with caplog.at_level("WARNING"):
+        update.after_start()
+    outcome = update.outcome()
+    assert (outcome["from"], outcome["to"]) == (NEW, OLD)
+    assert f"({NEW[:7]} to {OLD[:7]})" in caplog.text
+
+
+def test_a_restart_in_the_first_minute_doesnt_report_the_same_update_again(folder, caplog, monkeypatch):
+    monkeypatch.setattr(brain_update_module, "STARTED_AFTER", 0.3)
+    back_from(folder)
+    first = make(FakeBrain(), folder, version=NEW)
+    with caplog.at_level("INFO"):
+        first.after_start()
+    kept = first.outcome()
+    assert kept["state"] == "done"
+    # Stopped and started again, with previous still there.
+    (folder / "asked.json").write_text(json.dumps({"satellite": "kitchen", "at": time.time(), "said": True}))
+    time.sleep(1.1)
+    (folder / "previous").write_text(OLD + "\n")
+    caplog.clear()
+    brain = FakeBrain()
+    second = make(brain, folder, version=NEW)
+    with caplog.at_level("INFO"):
+        second.after_start()
+    assert second.outcome() == kept
+    assert "The brain's update" not in caplog.text
+    second.caught_up("kitchen")
+    time.sleep(0.1)
+    assert brain.said == []
+
+
+def test_a_repeated_start_still_removes_previous_after_the_minute(folder, monkeypatch):
+    monkeypatch.setattr(brain_update_module, "STARTED_AFTER", 0.3)
+    back_from(folder)
+    make(FakeBrain(), folder, version=NEW).after_start()
+    (folder / "previous").write_text(OLD + "\n")
+    make(FakeBrain(), folder, version=NEW).after_start()
+    assert wait_for(lambda: not (folder / "previous").exists())
+
+
+def test_an_im_updated_never_said_is_still_said_once_after_a_quick_restart(folder):
+    # The first start queued it, but the brain restarted before the satellite caught up.
+    back_from(folder)
+    make(FakeBrain(), folder, version=NEW).after_start()
+    assert json.loads((folder / "asked.json").read_text()).get("said") is not True
+    (folder / "previous").write_text(OLD + "\n")
+    brain = FakeBrain()
+    second = make(brain, folder, version=NEW)
+    second.after_start()
+    second.caught_up("kitchen")
+    assert wait_for(lambda: brain.said)
+    second.caught_up("kitchen")
+    time.sleep(0.1)
+    assert brain.said == [("kitchen", "I'm updated.")]
+
+
+def test_a_note_for_root_is_matched_by_its_script_not_a_substring(folder):
+    odd = {"why": "Look at the old file.", "command": "cat /home/nova/old/update.sh.bak"}
+    back_from(folder, needs=[odd])
+    (folder / "rooted").write_text(f"{NEW} units\n")
+    update = make(FakeBrain(), folder, version=NEW)
+    update.after_start()
+    assert update.outcome()["needs_you"] == [odd]
+
+
+UNITS = {"why": "The update changes the system's own service files.",
+         "command": "sudo bash /home/nova/Home-Assistant/update.sh --no-pull"}
+PACKAGES = {"why": "The update needs system packages installed.", "command": "sudo bash /home/nova/Home-Assistant/setup.sh"}
+
+
+def test_root_having_done_the_work_clears_its_note_after_the_restart(folder):
+    back_from(folder, needs=[UNITS, PACKAGES])
+    update = make(FakeBrain(), folder, version=NEW)
+    update.after_start()
+    assert update.outcome()["command"] == UNITS["command"]
+    # Root runs update.sh, which notes (as the service user) that it installed the units, then Nova restarts.
+    (folder / "rooted").write_text(f"{NEW} units\n")
+    again = make(FakeBrain(), folder, version=NEW)
+    again.after_start()
+    outcome = again.outcome()
+    assert outcome["state"] == "done" and outcome["needs_you"] == [PACKAGES]
+    assert outcome["command"] == PACKAGES["command"]
+
+
+def test_a_note_of_root_work_for_another_commit_clears_nothing(folder):
+    back_from(folder, needs=[UNITS])
+    (folder / "rooted").write_text(f"{OLD} units\n")
+    update = make(FakeBrain(), folder, version=NEW)
+    update.after_start()
+    assert update.outcome()["needs_you"] == [UNITS]
+
+
+def test_root_work_noted_after_an_ordinary_restart_still_clears_the_kept_note(folder):
+    # previous went after the first minute, so the restart root's run caused is an "ordinary" start.
+    back_from(folder, needs=[UNITS])
+    make(FakeBrain(), folder, version=NEW).after_start()
+    (folder / "previous").unlink()
+    (folder / "rooted").write_text(f"{NEW} units\n")
+    update = make(FakeBrain(), folder, version=NEW)
+    update.after_start()
+    outcome = update.outcome()
+    assert outcome["state"] == "done" and outcome["needs_you"] == [] and outcome["command"] is None
+
+
 def test_the_marker_stays_for_the_first_minute(folder, monkeypatch):
     monkeypatch.setattr(brain_update_module, "STARTED_AFTER", 0.5)
     back_from(folder)
@@ -670,6 +778,8 @@ def test_a_done_outcome_says_nova_is_updated(folder):
     update = make(FakeBrain(), folder, version=NEW)
     update.after_start()
     assert update.outcome()["message"] == "Nova is updated."
+    # A different update, not the same one again.
+    (folder / "outcome.json").unlink()
     back_from(folder, needs=[{"why": "New unit", "command": "sudo systemctl enable y"}])
     update = make(FakeBrain(), folder, version=NEW)
     update.after_start()

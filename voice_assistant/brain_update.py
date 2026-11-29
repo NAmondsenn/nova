@@ -18,7 +18,9 @@ after_start reads what the updater and the take-back left: `taken_back` (the new
 wouldn't start, so nova-takeback.service moved it back) is a failure; `previous` with
 the brain on a newer commit is done, and `previous` is removed once the new code has run
 for a minute, so the take-back can't revert it on some later, unrelated crash loop. The
-satellite he asked at hears "I'm updated." as it is caught up.
+satellite he asked at hears "I'm updated." as it is caught up. An update is reported once: a
+restart within its first minute keeps the outcome as it was. What root has run for it (setup.sh notes
+its units and packages in `rooted`) is taken off the "needs you" note once the brain runs that commit.
 
 Every outcome is kept in `outcome.json` for the settings page, and logged with why.
 See docs/decisions/0040.
@@ -114,6 +116,12 @@ def _needs(value) -> List[Dict]:
         return []
     return [{"why": str(entry.get("why") or ""), "command": str(entry.get("command") or "")}
             for entry in value if isinstance(entry, dict)]
+
+
+def _runs(command: str, script: str) -> bool:
+    """Whether a note's command is `sudo bash <path>/<script> ...`, as update_brain.sh writes it."""
+    words = command.split()
+    return len(words) >= 3 and words[0] == "sudo" and words[1] == "bash" and os.path.basename(words[2]) == script
 
 
 class BrainUpdate:
@@ -448,7 +456,7 @@ class BrainUpdate:
 
     def _after_start(self):
         _, status = self._status()
-        source, target = _commit(status.get("from")), _commit(status.get("to"))
+        target = _commit(status.get("to"))
         needs = _needs(status.get("needs_you"))
         previous = self._read("previous")
         taken_back = self._read("taken_back")
@@ -463,17 +471,36 @@ class BrainUpdate:
         if taken_back is not None or (previous is not None and previous == self.version):
             # The take-back moved the code back - noted, or not, if its note never came. The
             # failure is said where he asked even if "I'm updated." was, as that was wrong.
-            self._keep("failed", TAKEN_BACK, source=source, target=target, message=FAILED)
+            # From the new code, which wouldn't start, back to the version now running.
+            self._keep("failed", TAKEN_BACK, source=target, target=self.version, message=FAILED)
             self._remove("taken_back")
             said = FAILED
             said_already = False
         elif previous is not None:
-            self._keep("done", needs[0]["why"] if needs else None, needs, previous, self.version,
-                       PAGE_UPDATED + (UPDATED_NEEDS_YOU if needs else ""))
-            said = UPDATED + (UPDATED_NEEDS_YOU if needs else "")
+            needs = self._still_needed(needs)
+            kept = self.outcome()
+            if kept["state"] == "done" and kept["to"] == self.version and kept["from"] == previous:
+                # This update was reported by an earlier start (the brain was stopped and started
+                # again within its first minute), so it isn't logged, kept or said again: that
+                # would move "Last updated" on to the restart. Only what root has done since is
+                # taken off its note.
+                self._settle_done(kept)
+                # Unless that start's "I'm updated." was queued and never said, as the satellite
+                # hadn't caught up before this one: it is still owed, once.
+                left = self._still_needed(kept["needs_you"])
+                said = None if said_already else UPDATED + (UPDATED_NEEDS_YOU if left else "")
+            else:
+                self._keep("done", needs[0]["why"] if needs else None, needs, previous, self.version,
+                           PAGE_UPDATED + (UPDATED_NEEDS_YOU if needs else ""))
+                said = UPDATED + (UPDATED_NEEDS_YOU if needs else "")
         else:
             # An ordinary start, so there's nothing to say - and a note of where an update
-            # was asked for is from one which never restarted.
+            # was asked for is from one which never restarted. The kept note of what needs
+            # root may be settled since, though: root's own run restarts the brain, usually
+            # after previous has gone.
+            kept = self.outcome()
+            if kept["state"] == "done" and kept["to"] == self.version:
+                self._settle_done(kept)
             self._remove("asked.json")
             return
         if previous is not None and previous == self.version:
@@ -486,11 +513,53 @@ class BrainUpdate:
             timer = threading.Timer(STARTED_AFTER, self._started, args=(previous,))
             timer.daemon = True
             timer.start()
-        if asked is not None and not said_already:
+        if said is not None and asked is not None and not said_already:
             with self._lock:
                 self._to_say = (asked, said)
         elif asked is None:
             self._remove("asked.json")
+
+    def _rooted(self) -> List[str]:
+        """
+        What root has installed for the commit the brain runs now, from the `rooted` file.
+
+        setup.sh's install_service ("units") and install_system_packages ("packages") write
+        one line each, as the service user, when run as root on the brain: the commit and
+        what was done. The brain only reads it - it never clears its own note unprompted.
+        """
+        done = []
+        for line in (self._read("rooted") or "").splitlines():
+            commit, _, what = line.partition(" ")
+            if commit and commit == self.version and what:
+                done.append(what.strip())
+        return done
+
+    def _still_needed(self, needs: List[Dict]) -> List[Dict]:
+        """Leaves out what root has since done: update.sh is the units, setup.sh the system packages."""
+        done = self._rooted()
+        if not done:
+            return needs
+        settled = {"update.sh": "units", "setup.sh": "packages"}
+        return [entry for entry in needs
+                if not any(_runs(entry["command"], name) and what in done for name, what in settled.items())]
+
+    def _settle_done(self, kept: Dict) -> None:
+        """
+        Takes off a kept "done" outcome the notes root has since dealt with, leaving its
+        time as it was and logging nothing as an update.
+        """
+        needs = self._still_needed(kept["needs_you"])
+        if needs == kept["needs_you"]:
+            return
+        first = needs[0] if needs else {}
+        kept.update(needs_you=needs, reason=first.get("why"), command=first.get("command"),
+                    message=PAGE_UPDATED + (UPDATED_NEEDS_YOU if needs else ""))
+        logger.info("What the brain's update needed root for has been done" + (", apart from the rest" if needs
+                                                                              else ""))
+        try:
+            storage.save_json(self._path("outcome.json"), kept)
+        except (OSError, TypeError) as e:
+            logger.warning(f"Couldn't keep how the brain's update went: {e}")
 
     def _started(self, previous: str):
         """

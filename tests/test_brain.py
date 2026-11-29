@@ -2468,6 +2468,8 @@ def _ready_sounds(session):
 
 
 def test_a_satellite_which_has_just_started_is_played_the_ready_sound_once(brain, connect, caplog, monkeypatch):
+    # Pinned, so the real clock's quiet hours (23:00 to 07:00) can't silence it.
+    monkeypatch.setattr(brain._night, "quiet", lambda: False)
     serving(brain)
     with caplog.at_level(logging.INFO, logger="voice_assistant.brain"):
         connect(brain, fresh=True)
@@ -2516,7 +2518,9 @@ def test_the_ready_sound_keeps_ntfys_quiet_hours_when_there_is_ntfy(brain, conne
     assert _ready_sounds(connected(brain)) == []
 
 
-def test_the_ready_sound_isnt_played_to_a_satellite_it_is_switched_off_for(brain, connect, caplog):
+def test_the_ready_sound_isnt_played_to_a_satellite_it_is_switched_off_for(brain, connect, caplog, monkeypatch):
+    # Pinned to daytime, so it is the switch and not the clock which keeps it quiet.
+    monkeypatch.setattr(brain._night, "quiet", lambda: False)
     brain.rooms.set_ready_sound("bedroom", False)
     serving(brain)
     with caplog.at_level(logging.INFO, logger="voice_assistant.brain"):
