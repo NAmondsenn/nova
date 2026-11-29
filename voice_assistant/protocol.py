@@ -101,7 +101,7 @@ brain's to the satellite, without the password itself ever being sent:
             saves_notes?, media_controls?, opens?, system_volume?, approves?,
             conversations?, fresh?, version?, updates?, update_format?}    (satellite; version: the
             40-digit commit its code is, updates: true and update_format: "zip" or "bundle", said
-            only together with a version)
+            only together with a version; the version is said alone by a satellite which can't update)
     challenge  {nonce, proof}    (brain; or refused, and the connection is closed)
     proof  {proof}    (satellite, once the brain's proof is right)
     ready, or refused    (brain)
@@ -342,8 +342,8 @@ def greet(stream: BinaryIO, name: str, hostname: str, password: str, sample_rate
             answer - left out of the hello if False.
         conversations: Whether it knows a conversation's messages - open recordings, the
             conversation on and off, and cut_in and echo_ready - left out of the hello if False.
-        version: The commit its code is - left out of the hello, with updates and
-            update_format, unless update_format is given too.
+        version: The commit its code is - left out of the hello if None. updates and
+            update_format go with it only if update_format is given too.
         update_format: How it can be updated, one of UPDATE_FORMATS - see version.
         fresh: Whether this is its first connection to the brain since its process started,
             which is what has the brain play it the ready sound - left out of the hello if False.
@@ -381,9 +381,11 @@ def greet(stream: BinaryIO, name: str, hostname: str, password: str, sample_rate
     # Only when it is, so the hello of a satellite which has been connected before is as it was.
     if fresh:
         extra["fresh"] = True
-    # Only both together, as a version with no way to update is no use to the brain.
-    if version is not None and update_format is not None:
+    # The version whenever there is one, so the brain knows a satellite's commit even if it
+    # can't update itself; updates and update_format only when it can.
+    if version is not None:
         extra["version"] = version
+    if version is not None and update_format is not None:
         extra["updates"] = True
         extra["update_format"] = update_format
     send(stream, "hello", name=name, hostname=hostname, sample_rate=sample_rate,

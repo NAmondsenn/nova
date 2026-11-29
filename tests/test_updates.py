@@ -85,6 +85,16 @@ def test_an_old_satellite_isnt_offered_and_shows_as_old(repo, tmp_path):
     assert (only["state"], only["reason"]) == ("old", "Update by hand once")
 
 
+def test_a_satellite_with_a_version_but_no_format_is_listed_with_its_short_commit(repo, tmp_path):
+    updates, commits = make(repo, tmp_path)
+    mac = FakeSatellite(name="mac", version=commits[1], updates=False, format=None, machine="mac")
+    updates.seen(mac)
+    only, = updates.versions(["mac"])["satellites"]
+    assert only["version"] == commits[1] and only["short"] == code_version.short(commits[1])
+    assert only["date"] is not None
+    assert only["state"] == "own_deploy"
+
+
 def test_a_mac_which_takes_no_update_is_updated_by_its_own_deploy(repo, tmp_path):
     updates, commits = make(repo, tmp_path)
     mac = FakeSatellite(name="mac", version=None, updates=False, format=None, machine="mac")

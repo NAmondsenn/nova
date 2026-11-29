@@ -479,13 +479,20 @@ def test_a_proof_depends_on_who_gives_it():
     assert protocol.proof(PASSWORD, "brain", "a", "b") != protocol.proof(PASSWORD, "brain", "b", "a")
 
 
-def test_hello_says_the_version_and_updates_only_with_both():
+def test_hello_says_the_version_always_and_updates_only_with_a_format():
     hello = _hello_sent(version="a" * 40, update_format="bundle")
     assert hello["version"] == "a" * 40
     assert hello["updates"] is True
     assert hello["update_format"] == "bundle"
     # So a brain from before updates is sent the hello it always was.
-    for hello in (_hello_sent(version="a" * 40), _hello_sent(update_format="zip"), _hello_sent()):
+    # A satellite which can't update itself still says its commit.
+    hello = _hello_sent(version="a" * 40)
+    assert hello["version"] == "a" * 40
+    assert "updates" not in hello and "update_format" not in hello
+    admitted = _admitted(version="a" * 40)
+    assert admitted["version"] == "a" * 40
+    assert admitted["updates"] is False and admitted["update_format"] is None
+    for hello in (_hello_sent(update_format="zip"), _hello_sent()):
         assert "version" not in hello and "updates" not in hello and "update_format" not in hello
 
 

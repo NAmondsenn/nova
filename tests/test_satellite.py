@@ -6023,7 +6023,8 @@ def test_a_mac_takes_no_update_until_it_has_an_installer(brain, make, mac, updat
     # Even from a git checkout, which elsewhere would take a bundle (decision 0040).
     pressable(brain, make)
     hello = brain.hellos[-1]
-    assert (hello["version"], hello["updates"], hello["update_format"]) == (None, False, None)
+    # It says its commit all the same, so the settings page can show it.
+    assert (hello["version"], hello["updates"], hello["update_format"]) == (OLD, False, None)
     send_update(brain, NEW, archive_of(100))
     assert wait_for(lambda: results(brain))
     assert results(brain) == [{"version": NEW, "ok": False, "error": WRONG_FORMAT}]
