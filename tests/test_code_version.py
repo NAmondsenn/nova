@@ -73,3 +73,31 @@ def test_the_commit_date(tmp_path):
 def test_short_is_seven_characters_or_unknown():
     assert code_version.short(COMMIT) == "ccccccc"
     assert code_version.short(None) == "unknown"
+
+
+def _commit_version(folder, text):
+    """Commits a VERSION file with this text, returning the new HEAD."""
+    (folder / "VERSION").write_text(text)
+    _git(folder, "add", "VERSION")
+    _git(folder, "commit", "-q", "-m", "version")
+    return subprocess.run(["git", "-C", str(folder), "rev-parse", "HEAD"], check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+def test_the_release_is_the_version_file_at_that_commit(tmp_path):
+    before = _repository(tmp_path)
+    first = _commit_version(tmp_path, "0.9.0\n")
+    second = _commit_version(tmp_path, "0.10.2\n")
+    assert code_version.release(str(tmp_path), first) == "0.9.0"
+    assert code_version.release(str(tmp_path), second) == "0.10.2"
+    # Before VERSION existed, and a commit this checkout doesn't have, and none at all.
+    assert code_version.release(str(tmp_path), before) is None
+    assert code_version.release(str(tmp_path), COMMIT) is None
+    assert code_version.release(str(tmp_path), None) is None
+
+
+def test_a_version_file_which_is_not_a_plain_release_is_no_release(tmp_path):
+    _repository(tmp_path)
+    for junk in ("", "1.0\n", "v1.0.0\n", "1.0.0-beta\n", "1.0.0\n2.0.0\n", "hello\n"):
+        head = _commit_version(tmp_path, junk)
+        assert code_version.release(str(tmp_path), head) is None, junk

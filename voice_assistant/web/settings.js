@@ -693,7 +693,8 @@ function updateRow(machine) {
   const what = element("span", undefined, "what");
   what.append(machine.name);
   if (machine.away) what.append(element("span", "Away", "badge"));
-  const version = machine.version ? [machine.short, commitDate(machine.date)].filter(Boolean).join(", ") : "Version not known";
+  const commit = machine.version ? [machine.short, commitDate(machine.date)].filter(Boolean).join(", ") : "Version not known";
+  const version = machine.version && machine.release ? `Nova ${machine.release} \u00b7 ${commit}` : commit;
   what.append(element("span", version, "detail version"));
   const state = element("span", undefined, "detail state");
   state.append(dot(mood));
@@ -744,10 +745,11 @@ function showUpdates(updates) {
   }
   const brain = brainUpdateState(updates);
   const machines = [{ name: "Brain", state: brain.state, reason: brain.reason, commands: brain.commands, waiting: brain.waiting,
-                      version: updates.versions.brain.version, short: updates.versions.brain.short, date: updates.versions.brain.date, away: false }];
+                      version: updates.versions.brain.version, short: updates.versions.brain.short, date: updates.versions.brain.date,
+                      release: updates.versions.brain.release, away: false }];
   for (const one of updates.versions.satellites || []) {
     machines.push({ name: updateName(one.name), state: one.state, reason: one.reason, commands: one.command ? [one.command] : [],
-                    version: one.version, short: one.short, date: one.date, away: !one.connected });
+                    version: one.version, short: one.short, date: one.date, release: one.release, away: !one.connected });
   }
   document.getElementById("updates-machines").replaceChildren(...machines.map(updateRow));
   button.disabled = Boolean(updates.running);

@@ -451,3 +451,13 @@ test("a brain waiting for Nova to be free says for what, beneath Updating, and c
   shown.context.showUpdates(updates({ waiting: { what: "an approval", satellite: null } }));
   assert.doesNotMatch(brainRow().textContent, /Waiting for Nova/);
 });
+
+test("a row names Nova's release before the commit when it is known, and shows the commit alone when not", () => {
+  const shown = page();
+  shown.context.showUpdates(updates({ versions: { brain: { ...BRAIN, release: "0.9.0" }, satellites: [
+    { ...PI, release: "0.8.1" }, { ...PC, release: null }] } }));
+  const lines = rows(shown).map((row) => details(row)[0]);
+  assert.equal(lines[0], "Nova 0.9.0 \u00b7 bbbbbbb, 26 Nov");
+  assert.equal(lines[1], "Nova 0.8.1 \u00b7 aaaaaaa, 20 Nov");
+  assert.equal(lines[2], "ccccccc, 25 Nov");
+});

@@ -55,6 +55,7 @@ class Updates:
         self._lock = threading.Lock()
         # Each commit's date, found once: it never changes, and the page asks every few seconds.
         self._dates: Dict[str, Optional[str]] = {}
+        self._releases: Dict[str, str] = {}
         self._zip: Optional[Tuple[str, bytes]] = None
         self._bundles: "collections.OrderedDict[Tuple[str, Optional[str]], bytes]" = collections.OrderedDict()
         # How each satellite's update is going: {"state", "reason", "command"}.
@@ -265,6 +266,20 @@ class Updates:
                 self._dates[version] = date
         return date
 
+    def _release(self, version: Optional[str]) -> Optional[str]:
+        """A commit's release as code_version.release gives it, asked of git once for each commit."""
+        if version is None:
+            return None
+        with self._lock:
+            if version in self._releases:
+                return self._releases[version]
+        release = code_version.release(self.project, version)
+        # Not kept when there is none, as the commit may arrive later.
+        if release is not None:
+            with self._lock:
+                self._releases[version] = release
+        return release
+
     def versions(self, known: Iterable[str]) -> Dict:
         """
         What the settings page shows.
@@ -273,8 +288,8 @@ class Updates:
             known: The satellites' names, in the order to list them.
 
         Returns:
-            {"brain": {"version", "short", "date"}, "satellites": [{"name", "version",
-            "short", "date", "connected", "state", "reason", "command"}]}. State is
+            {"brain": {"version", "short", "date", "release"}, "satellites": [{"name",
+            "version", "short", "date", "release", "connected", "state", "reason", "command"}]}. State is
             "current", "behind", "updating", "failed", "needs_you", "old", or "own_deploy" for
             a Mac, which its own deploy updates until it has an installer.
         """
@@ -299,9 +314,9 @@ class Updates:
             else:
                 state = "current"
             satellites.append({"name": name, "version": version, "short": code_version.short(version),
-                               "date": self._date(version),
+                               "date": self._date(version), "release": self._release(version),
                                "connected": bool(entry.get("connected")), "state": state,
                                "reason": reason, "command": command})
         return {"brain": {"version": self.version, "short": code_version.short(self.version),
-                          "date": self._date(self.version)},
+                          "date": self._date(self.version), "release": self._release(self.version)},
                 "satellites": satellites}
