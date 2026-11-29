@@ -402,6 +402,39 @@ def test_a_taken_back_outcome_reads_from_the_new_code_to_the_version_it_went_bac
     assert f"({NEW[:7]} to {OLD[:7]})" in caplog.text
 
 
+def test_a_restart_in_the_first_minute_doesnt_report_the_same_update_again(folder, caplog, monkeypatch):
+    monkeypatch.setattr(brain_update_module, "STARTED_AFTER", 0.3)
+    back_from(folder)
+    first = make(FakeBrain(), folder, version=NEW)
+    with caplog.at_level("INFO"):
+        first.after_start()
+    kept = first.outcome()
+    assert kept["state"] == "done"
+    # Stopped and started again, with previous still there.
+    (folder / "asked.json").write_text(json.dumps({"satellite": "kitchen", "at": time.time(), "said": True}))
+    time.sleep(1.1)
+    (folder / "previous").write_text(OLD + "\n")
+    caplog.clear()
+    brain = FakeBrain()
+    second = make(brain, folder, version=NEW)
+    with caplog.at_level("INFO"):
+        second.after_start()
+    assert second.outcome() == kept
+    assert "The brain's update" not in caplog.text
+    second.caught_up("kitchen")
+    time.sleep(0.1)
+    assert brain.said == []
+
+
+def test_a_repeated_start_still_removes_previous_after_the_minute(folder, monkeypatch):
+    monkeypatch.setattr(brain_update_module, "STARTED_AFTER", 0.3)
+    back_from(folder)
+    make(FakeBrain(), folder, version=NEW).after_start()
+    (folder / "previous").write_text(OLD + "\n")
+    make(FakeBrain(), folder, version=NEW).after_start()
+    assert wait_for(lambda: not (folder / "previous").exists())
+
+
 def test_the_marker_stays_for_the_first_minute(folder, monkeypatch):
     monkeypatch.setattr(brain_update_module, "STARTED_AFTER", 0.5)
     back_from(folder)
@@ -681,6 +714,8 @@ def test_a_done_outcome_says_nova_is_updated(folder):
     update = make(FakeBrain(), folder, version=NEW)
     update.after_start()
     assert update.outcome()["message"] == "Nova is updated."
+    # A different update, not the same one again.
+    (folder / "outcome.json").unlink()
     back_from(folder, needs=[{"why": "New unit", "command": "sudo systemctl enable y"}])
     update = make(FakeBrain(), folder, version=NEW)
     update.after_start()

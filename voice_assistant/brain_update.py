@@ -469,9 +469,16 @@ class BrainUpdate:
             said = FAILED
             said_already = False
         elif previous is not None:
-            self._keep("done", needs[0]["why"] if needs else None, needs, previous, self.version,
-                       PAGE_UPDATED + (UPDATED_NEEDS_YOU if needs else ""))
-            said = UPDATED + (UPDATED_NEEDS_YOU if needs else "")
+            kept = self.outcome()
+            if kept["state"] == "done" and kept["to"] == self.version and kept["from"] == previous:
+                # This update was reported by an earlier start (the brain was stopped and started
+                # again within its first minute), so it isn't logged, kept or said again: that
+                # would move "Last updated" on to the restart.
+                said = None
+            else:
+                self._keep("done", needs[0]["why"] if needs else None, needs, previous, self.version,
+                           PAGE_UPDATED + (UPDATED_NEEDS_YOU if needs else ""))
+                said = UPDATED + (UPDATED_NEEDS_YOU if needs else "")
         else:
             # An ordinary start, so there's nothing to say - and a note of where an update
             # was asked for is from one which never restarted.
@@ -487,7 +494,7 @@ class BrainUpdate:
             timer = threading.Timer(STARTED_AFTER, self._started, args=(previous,))
             timer.daemon = True
             timer.start()
-        if asked is not None and not said_already:
+        if said is not None and asked is not None and not said_already:
             with self._lock:
                 self._to_say = (asked, said)
         elif asked is None:
