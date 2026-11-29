@@ -435,6 +435,45 @@ def test_a_repeated_start_still_removes_previous_after_the_minute(folder, monkey
     assert wait_for(lambda: not (folder / "previous").exists())
 
 
+UNITS = {"why": "The update changes the system's own service files.",
+         "command": "sudo bash /home/nova/Home-Assistant/update.sh --no-pull"}
+PACKAGES = {"why": "The update needs system packages installed.", "command": "sudo bash /home/nova/Home-Assistant/setup.sh"}
+
+
+def test_root_having_done_the_work_clears_its_note_after_the_restart(folder):
+    back_from(folder, needs=[UNITS, PACKAGES])
+    update = make(FakeBrain(), folder, version=NEW)
+    update.after_start()
+    assert update.outcome()["command"] == UNITS["command"]
+    # Root runs update.sh, which notes (as the service user) that it installed the units, then Nova restarts.
+    (folder / "rooted").write_text(f"{NEW} units\n")
+    again = make(FakeBrain(), folder, version=NEW)
+    again.after_start()
+    outcome = again.outcome()
+    assert outcome["state"] == "done" and outcome["needs_you"] == [PACKAGES]
+    assert outcome["command"] == PACKAGES["command"]
+
+
+def test_a_note_of_root_work_for_another_commit_clears_nothing(folder):
+    back_from(folder, needs=[UNITS])
+    (folder / "rooted").write_text(f"{OLD} units\n")
+    update = make(FakeBrain(), folder, version=NEW)
+    update.after_start()
+    assert update.outcome()["needs_you"] == [UNITS]
+
+
+def test_root_work_noted_after_an_ordinary_restart_still_clears_the_kept_note(folder):
+    # previous went after the first minute, so the restart root's run caused is an "ordinary" start.
+    back_from(folder, needs=[UNITS])
+    make(FakeBrain(), folder, version=NEW).after_start()
+    (folder / "previous").unlink()
+    (folder / "rooted").write_text(f"{NEW} units\n")
+    update = make(FakeBrain(), folder, version=NEW)
+    update.after_start()
+    outcome = update.outcome()
+    assert outcome["state"] == "done" and outcome["needs_you"] == [] and outcome["command"] is None
+
+
 def test_the_marker_stays_for_the_first_minute(folder, monkeypatch):
     monkeypatch.setattr(brain_update_module, "STARTED_AFTER", 0.5)
     back_from(folder)

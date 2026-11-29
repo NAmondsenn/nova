@@ -141,6 +141,22 @@ as_user() {
     fi
 }
 
+# Notes in the brain's update folder, as the service user, that root has just installed
+# something for the commit now checked out - "units" or "packages" - so the brain, once it
+# restarts, can take the matching "needs you" off its settings page (see _rooted in
+# voice_assistant/brain_update.py). Only a root run on the brain notes anything; the
+# brain itself cannot, as its sandbox leaves this folder to it and not to a note of root's.
+note_rooted() {
+    [ "$ROLE" = "brain" ] && [ "$(id -u)" = 0 ] || return 0
+    local folder="${NOVA_DATA:-${SERVICE_HOME}/.local/share/nova}/update" commit
+    commit="$(as_user git -C "$PROJECT_DIRECTORY" rev-parse HEAD)" || return 0
+    as_user mkdir -p -m 700 "$folder"
+    # Only this commit's lines are kept, so the file never grows.
+    { grep -v -e "^[0-9a-f]* $1\$" "${folder}/rooted" 2> /dev/null | grep "^${commit} " ; echo "${commit} $1"; } \
+        | as_user tee "${folder}/rooted.tmp" > /dev/null \
+        && as_user mv "${folder}/rooted.tmp" "${folder}/rooted"
+}
+
 # Runs the named steps of this file, in order, as the service user - in a shell of their
 # own when this is root's run, so every file they make is theirs. Otherwise, in this one.
 run_steps() {
@@ -762,6 +778,7 @@ install_service() {
         root_do systemctl daemon-reload
         root_do systemctl enable -q "$BRAIN_SERVICE_NAME"
         root_do systemctl enable -q --now nova-update.path
+        note_rooted units
         done_ "Installed as the ${BRAIN_SERVICE_NAME} service, with its updater"
         return
     fi
@@ -859,6 +876,7 @@ main() {
     echo "Installing Nova's ${ROLE} in ${PROJECT_DIRECTORY}"
     check_system
     install_system_packages
+    note_rooted packages
     run_steps install_python_packages save_role write_settings write_secrets download_models
     if [ "$ROLE" = "satellite" ]; then
         offer_to_disable_brain
