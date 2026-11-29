@@ -116,7 +116,7 @@ def test_read_plan_refuses_anything_not_listed(tmp_path):
   - `leftovers() -> List[str]`: names of untracked `*.md` directly in `plans_folder` (`git ls-files --others --exclude-standard -- <folder>`), plus whether the branch is ahead of origin as a separate `ahead() -> bool`.
   - `rename_on_conflict(name: str) -> str`: used by `save` when the rebase conflicts on that file: abort, move the file to `plan_notes.free_name([plans_folder], ...)` keeping its day and slug, return the new name (save then retries once with it).
   - `last_error: str` (short reason, no file content: "couldn't reach GitHub", "key refused", "pull conflict") and `last_ok: Optional[datetime]`.
-- Every git call: `run(["git", "-C", folder, ...], timeout=60, capture_output=True, text=True, env=...)` with `GIT_SSH_COMMAND=f"ssh -i {key_file} -o IdentitiesOnly=yes -o UserKnownHostsFile={folder}-known_hosts -o StrictHostKeyChecking=accept-new -o BatchMode=yes"` and `GIT_TERMINAL_PROMPT=0`. A timeout or non-zero exit is a False result with `last_error` set, never an exception out of Vault.
+- Every git call: `run(["git", "-C", folder, ...], timeout=60, capture_output=True, text=True, env=...)` with `GIT_SSH_COMMAND=f"ssh -i {key_file} -o IdentitiesOnly=yes -o UserKnownHostsFile={KNOWN_HOSTS} -o StrictHostKeyChecking=yes -o BatchMode=yes"` and `GIT_TERMINAL_PROMPT=0`. A timeout or non-zero exit is a False result with `last_error` set, never an exception out of Vault.
 - Consumes: `plan_notes.free_name`.
 
 - [ ] **Step 1: Write the failing tests**, each with a real bare repo `origin.git` in `tmp_path` holding one commit with `plans/old.md` and `notes/other.md`, `repository` set to its path and `key_file` to any path:

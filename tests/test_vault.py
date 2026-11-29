@@ -3,12 +3,15 @@ Vault Test
 The brain's own clone of the vault, against real local bare repos (no network).
 """
 
+import base64
+import hashlib
 import os
 import shlex
 import subprocess
 
 import pytest
 
+from voice_assistant import vault as vault_module
 from voice_assistant.vault import Vault
 
 IDENT = ["-c", "user.name=Him", "-c", "user.email=him@example.com"]
@@ -209,7 +212,39 @@ def test_key_and_known_hosts_paths_are_quoted(tmp_path, vault_settings):
     settings = {**vault_settings, "key_file": "/my keys/key; touch x"}
     Vault(str(tmp_path / "a vault"), lambda: settings, run=run).ensure_clone()
     assert f"-i {shlex.quote('/my keys/key; touch x')} " in seen[0]
-    assert shlex.quote(str(tmp_path / "a vault") + "-known_hosts") in seen[0]
+    assert f"-o UserKnownHostsFile={shlex.quote(vault_module.KNOWN_HOSTS)} " in seen[0]
+
+
+def test_githubs_host_key_is_pinned_from_the_shipped_file(tmp_path, vault_settings):
+    seen = []
+
+    def run(args, **kwargs):
+        seen.append(kwargs["env"]["GIT_SSH_COMMAND"])
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    Vault(str(tmp_path / "vault"), lambda: vault_settings, run=run).ensure_clone()
+    words = shlex.split(seen[0])
+    assert f"UserKnownHostsFile={vault_module.KNOWN_HOSTS}" in words
+    assert "StrictHostKeyChecking=yes" in words
+    assert not any("accept-new" in word for word in words)
+    # Nothing learnt on first use: no known_hosts of the clone's own is named.
+    assert not any("vault-known_hosts" in word for word in words)
+    assert os.path.isfile(vault_module.KNOWN_HOSTS)
+
+
+def test_the_shipped_host_keys_are_githubs_published_ones():
+    # GitHub's published fingerprints, as on api.github.com/meta and its docs.
+    published = {"ssh-ed25519": "+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU",
+                 "ecdsa-sha2-nistp256": "p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM",
+                 "ssh-rsa": "uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s"}
+    with open(vault_module.KNOWN_HOSTS) as f:
+        lines = [line.split() for line in f.read().splitlines() if line.strip()]
+    found = {}
+    for host, kind, key in lines:
+        assert host == "github.com"
+        digest = hashlib.sha256(base64.b64decode(key)).digest()
+        found[kind] = base64.b64encode(digest).decode().rstrip("=")
+    assert len(lines) == 3 and found == published
 
 
 def failing(fail, wrapped=subprocess.run):

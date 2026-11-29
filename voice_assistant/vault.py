@@ -29,6 +29,9 @@ GIT_TIMEOUT = 60
 # How long the first clone may take, in seconds: it fetches the whole vault.
 CLONE_TIMEOUT = 300
 
+# GitHub's published host keys, shipped with the code so the first connection is checked too.
+KNOWN_HOSTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "github_known_hosts")
+
 # Who commits are made by. Set per call so no global git config is needed.
 AUTHOR = "Nova <nova@localhost>"
 
@@ -378,8 +381,8 @@ class Vault:
         env = dict(os.environ)
         env["GIT_SSH_COMMAND"] = (
             f"ssh -i {shlex.quote(str(config.get('key_file')))} -o IdentitiesOnly=yes "
-            f"-o UserKnownHostsFile={shlex.quote(self.folder + '-known_hosts')} "
-            "-o StrictHostKeyChecking=accept-new -o BatchMode=yes")
+            f"-o UserKnownHostsFile={shlex.quote(KNOWN_HOSTS)} "
+            "-o StrictHostKeyChecking=yes -o BatchMode=yes")
         env["GIT_TERMINAL_PROMPT"] = "0"
         self._last_stdout = self._last_stderr = ""
         try:
