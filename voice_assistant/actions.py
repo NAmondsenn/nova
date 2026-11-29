@@ -76,6 +76,8 @@ UNAVAILABLE = {
     # reach, as neither tool is offered then.
     "conversation": "Conversations are switched off.",
     "conversation_open": "We're not in a conversation.",
+    "plans": "Plans aren't set up yet.",
+    "plans_list": "Plans aren't set up yet.",
     # Which only a race can reach too: the tool is offered only while it can move up.
     "think_harder": "I can't move up to the bigger model right now.",
     # Nothing to start an update with, as in a test or a brain without one.
@@ -450,6 +452,29 @@ def _playlist_names(playlists: Any) -> List[str]:
     return _things([playlists] if isinstance(playlists, str) else playlists)
 
 
+def _today() -> date:
+    """The brain's local date."""
+    return date.today()
+
+
+def _ordinal(number: int) -> str:
+    """A day of the month as said: 1st, 2nd, 3rd, 11th, 21st."""
+    suffix = "th" if 10 <= number % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
+    return f"{number}{suffix}"
+
+
+def _plan_day(day: date, today: date) -> str:
+    """A plan's day as said, by the brain's local date: today, yesterday, the 24th, 24 October."""
+    if day == today:
+        return "today"
+    if (today - day).days == 1:
+        return "yesterday"
+    if (day.year, day.month) == (today.year, today.month):
+        return f"the {_ordinal(day.day)}"
+    said = f"{_ordinal(day.day)} {day.strftime('%B')}"
+    return said if day.year == today.year else f"{said} {day.year}"
+
+
 class ActionExecutor:
     """Runs an Action against the part of the assistant it's for."""
 
@@ -472,7 +497,7 @@ class ActionExecutor:
                  rang: Optional[RangLately] = None, conversation: Optional[OpenConversation] = None,
                  muted: Callable[[], bool] = lambda: False, converses: Callable[[], bool] = lambda: True,
                  noted: Optional[Callable[[str], None]] = None,
-                 updater: Optional[Callable[[], Dict]] = None):
+                 updater: Optional[Callable[[], Dict]] = None, plans=None):
         """
         Args:
             music: The music player - SpotifyController - or None if there isn't one.
@@ -556,6 +581,8 @@ class ActionExecutor:
                 rung at one satellite is stopped at another - or None for one of its own.
             conversation: The brain's one OpenConversation, which these tools start and end, or None
                 for no conversations - then neither tool is offered, as when it's switched off.
+            plans: The brain's Plans, which write_up_plan marks the conversation for and list_plans reads, or
+                None for none - then neither tool is offered.
             muted: Whether the microphone a conversation here would listen through is muted, so none
                 can start. Never, by default.
             converses: Whether the satellite spoken at knows a conversation's messages, without which
@@ -605,6 +632,7 @@ class ActionExecutor:
         self.converses = converses
         self.noted = noted
         self.updater = updater
+        self.plans = plans
         # The music's level before "mute", for "unmute" to put it back to - see _mute_music.
         self._level_before_mute: Optional[int] = None
         # What was last asked, and what the assistant said - or the last alert, and
@@ -745,6 +773,13 @@ class ActionExecutor:
         """
         if name == "conversation_open":
             return self.conversation is not None and self.conversation.on_at(self.satellite)
+        if name == "plans":
+            # Written up from a conversation, so only in one here, and only while plans are ready.
+            return (self.plans is not None and self.plans.ready and self.conversation is not None
+                    and self.conversation.on_at(self.satellite))
+        if name == "plans_list":
+            # Offered while there are plans to be set up, so that "not ready" can be said.
+            return self.plans is not None
         if name == "think_harder":
             # Claude's own way up, so only to one which is on here, may be moved by it and isn't up already.
             # His words move it whatever the setting says, by use_bigger_model.
@@ -2724,6 +2759,41 @@ class ActionExecutor:
         # LLMHandler answers Claude's call itself, by asking again, so it's never run as an action: this is
         # only what the call means.
         return self.use_bigger_model()
+
+    # Plans
+
+    @tool(
+        "Write up the plan being talked through in this conversation as a note in the user's vault, kept up to "
+        "date as you go on. Call it when they say yes to your offer or ask for it in any words - 'write that "
+        "up', 'save this as a plan'. Never unasked.",
+        needs="plans",
+    )
+    def write_up_plan(self):
+        # Tied to the conversation it was asked in, which may end before the mark: never the next one.
+        conversation = self.conversation.number_at(self.satellite)
+        if conversation is None:
+            return ActionResult(False, UNAVAILABLE["conversation_open"])
+        started = self.plans.mark(self.satellite, conversation)
+        if started == "started":
+            return ActionResult(True, "I'll write it up as we go.")
+        if started == "already":
+            return ActionResult(True, "I'm already writing it up.")
+        if started == "over":
+            return ActionResult(False, UNAVAILABLE["conversation_open"])
+        # Switched off since the tool was offered.
+        return ActionResult(False, UNAVAILABLE["plans"])
+
+    @tool("Say which plans the user has.", needs="plans_list", for_model=False, changes=False)
+    def list_plans(self):
+        if not self.plans.ready:
+            return ActionResult(False, UNAVAILABLE["plans_list"])
+        found = self.plans.latest(self.plans.read_out)
+        if not found:
+            return ActionResult(True, "You haven't got any plans yet.")
+        today = _today()
+        told = [f"{entry.title}, from {_plan_day(entry.day, today)}" for entry in found]
+        names = told[0] if len(told) == 1 else ", ".join(told[:-1]) + ", and " + told[-1]
+        return ActionResult(True, f"Your latest {'plan is' if len(told) == 1 else 'plans are'} {names}.")
 
     # The bigger model, by his words - see Conversation, which asks again once this has moved up.
 

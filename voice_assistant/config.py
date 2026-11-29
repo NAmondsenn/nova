@@ -103,6 +103,9 @@ LIMITS: Dict[Tuple[str, str], Limit] = {
     # Under 20 exchanges a long talk would forget its start within minutes, and over 300 each reply would carry
     # more than it is worth paying for.
     ("conversation", "history_exchanges"): Limit("number", 20, 300, True),
+    # Under one title "what plans do I have" would hardly answer, and over ten it would be a list to read for a minute.
+    ("plans", "read_out"): Limit("number", 1, 10, True),
+    ("plans", "key_file"): Limit("path"),
     # Under a minute Nova would give up before SoulSync had answered once, and a wait of
     # more than an hour for a song, or four for an album, is a download which has stalled.
     ("music", "song_download_minutes"): Limit("number", 1, 60, True),
@@ -349,7 +352,7 @@ def limit_problem(section: str, name: str, value: Any) -> Optional[str]:
         return None
     if limit.form == "path":
         ok = isinstance(value, str) and (value == "" or (os.path.isabs(value) and "\0" not in value))
-        return None if ok else "should be a folder's full path, starting /"
+        return None if ok else "should be a full path, starting /"
     ok = isinstance(value, str) and _HOST.fullmatch(value)
     return None if ok else "should be a host name or address, without http://"
 

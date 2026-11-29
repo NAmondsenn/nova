@@ -1605,3 +1605,38 @@ def test_update_yourself_is_nova_s_own_command(phrase):
 def test_other_updates_are_left_alone(phrase):
     result = LocalIntents().match(phrase)
     assert result is None or Action("update_nova") not in result["actions"]
+
+
+# Writing up a plan, and asking what plans there are
+
+WRITE_UP_PHRASES = ["write that up", "write it up", "write this up", "save this as a plan", "save that as a plan",
+                    "make a note of this plan"]
+LIST_PLANS_PHRASES = ["what plans do I have", "what plans have I got", "what are my plans", "list my plans",
+                      "read me my plans"]
+
+
+@pytest.mark.parametrize("phrase", WRITE_UP_PHRASES)
+def test_write_up_phrases_are_taken_in_a_conversation_here(phrase):
+    assert _talk(phrase, on_at="pc") == [Action("write_up_plan")]
+    assert _talk(phrase.capitalize() + ".", on_at="pc") == [Action("write_up_plan")]
+
+
+@pytest.mark.parametrize("phrase", WRITE_UP_PHRASES)
+def test_write_up_phrases_are_claudes_outside_a_conversation_here(phrase):
+    assert _talk(phrase) is None
+    assert _talk(phrase, on_at="bedroom") is None
+
+
+def test_write_up_is_only_the_whole_request():
+    assert _talk("write that up in capitals", on_at="pc") != [Action("write_up_plan")]
+
+
+@pytest.mark.parametrize("phrase", LIST_PLANS_PHRASES)
+def test_list_plans_phrases_are_taken_anywhere(phrase):
+    assert _talk(phrase) == [Action("list_plans")]
+    assert _talk(phrase + "?", on_at="pc") == [Action("list_plans")]
+    assert _talk(phrase, on_at="bedroom") == [Action("list_plans")]
+
+
+def test_list_plans_is_only_the_whole_request():
+    assert _talk("what plans do I have for the weekend") != [Action("list_plans")]

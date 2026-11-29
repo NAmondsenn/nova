@@ -102,7 +102,9 @@ CONVERSATION_PROMPT = (
     "The 1-2 sentence limit above is lifted: answer in a few short sentences, and go longer only if they ask "
     "for more. Ask one thing at a time. Don't end every reply with a question - a question mark means you're "
     "waiting for an answer, so keep it for when you need one. The microphone stays open between turns, so "
-    "speech from something playing is still not_for_me, exactly as above."
+    "speech from something playing is still not_for_me, exactly as above. "
+    "If the write_up_plan tool is offered and a plan has taken shape in the talk, offer once to write it up; "
+    "if they say no, don't offer again."
 )
 
 

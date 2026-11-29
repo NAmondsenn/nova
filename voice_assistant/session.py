@@ -512,7 +512,7 @@ class Session:
                                       at_pc=lambda: brain.rooms.machine(satellite.name) == "pc",
                                       pc_name=lambda: brain.pc_called(satellite.name),
                                       microphone=self._mute_microphone, rang=brain.find_my_rang,
-                                      conversation=brain.open_conversation,
+                                      conversation=brain.open_conversation, plans=brain.plans,
                                       # A computer unmutes Windows' microphone for a conversation itself, as
                                       # for a press, so only a wake-word satellite's mute keeps one from starting.
                                       muted=lambda: self.muted and not self.satellite.push_to_talk,

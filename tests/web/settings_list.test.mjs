@@ -63,7 +63,7 @@ test("the groups and sections are in the contract's order", () => {
   assert.equal(List.GROUPS.map((group) => `${group.id}:${group.name}`).join(" "), "now:Now home:Home daily:Daily nova:Nova");
   assert.equal(
     List.SECTIONS.map((section) => section.id).join(" "),
-    "status music clock devices batteries displays journeys football calendars routines satellites approvals updates sound claude conversation notifications memory keys else",
+    "status music clock devices batteries displays journeys football calendars routines satellites approvals updates sound claude conversation plans notifications memory keys else",
   );
   const section = (id) => List.SECTIONS.find((one) => one.id === id);
   assert.equal(section("status").name, "Status");
@@ -106,6 +106,11 @@ test("every key start in the table belongs to its section and sub-heading", () =
     ["conversation.switch_itself", "conversation", null],
     ["conversation.history_exchanges", "conversation", null],
     ["usage.limit", "claude", null],
+    ["plans.enabled", "plans", null],
+    ["plans.repository", "plans", null],
+    ["plans.key_file", "plans", null],
+    ["plans.folder", "plans", null],
+    ["plans.read_out", "plans", null],
     ["ntfy.topic", "notifications", null],
     ["home_assistant.url", "else", "Home"],
     ["mqtt.host", "else", "Home"],
@@ -298,6 +303,19 @@ test("the Claude line says whether web search is on", () => {
   assert.equal(said("claude", { webSearch: true }), "Web search on");
   assert.equal(said("claude", { webSearch: false }), "Web search off");
   assert.equal(said("claude", { webSearch: null }), "");
+});
+
+test("the Plans line says whether plans reach the vault", () => {
+  const at = new Date(2026, 10, 28, 9, 5).getTime() / 1000;
+  const plans = (changes) => ({ plans: { setUp: true, waiting: 0, error: "", lastOk: at, ...changes } });
+  assert.equal(said("plans", { plans: { setUp: false, waiting: 0, error: "", lastOk: null } }), "Not set up");
+  assert.equal(said("plans", plans()), "Working, last sent 09:05");
+  assert.equal(said("plans", plans({ lastOk: null })), "Working");
+  assert.equal(said("plans", plans({ waiting: 2, error: "couldn't reach the vault" })),
+    "2 waiting to reach the vault: couldn't reach the vault");
+  assert.equal(line("plans", plans({ waiting: 1 })).warn, true);
+  assert.equal(line("plans", plans()).warn, false);
+  assert.equal(said("plans", { plans: null }), "");
 });
 
 test("the Conversation line says whether conversations are on and what cuts in", () => {

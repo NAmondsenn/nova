@@ -289,7 +289,7 @@ def brain(tmp_path, monkeypatch, make_config):
                            downloads=None, football=None, listening=None, wrapped_store=None, usage=None, new_music_playlist=None,
                            approvals=None,
                            playlist_changes=None, journeys=None, last_change=LastChange(), find_my_rang=RangLately(),
-                           open_conversation=None, own_networks="192.0.2.0/24",
+                           open_conversation=None, plans=None, own_networks="192.0.2.0/24",
                            tts=FakePiper(), stt=FakeSpeechToText(), sounds_folder=Path(paths.SOUNDS_DIR))
 
 
@@ -4988,7 +4988,7 @@ def test_a_session_let_go_of_leaves_the_next_conversation_at_its_satellite_alone
     # Replaced as its satellite connected again, while it finished a slow turn: by then a new conversation may
     # have begun there, which is the new session's - not the old one's to write into, or to end.
     given = []
-    session, _ = _in_a_conversation(brain, connect, make_session, ended=given.append)
+    session, _ = _in_a_conversation(brain, connect, make_session, ended=lambda exchanges, number: given.append(exchanges))
     session._conversing = True
     session.close()
     talk, here = brain.open_conversation, session.satellite.name
@@ -5169,7 +5169,7 @@ def test_a_typed_question_as_the_conversation_is_ended_from_elsewhere_is_left_un
 def test_ended_is_given_every_exchange(brain, connect, make_session):
     given = []
     session, pi = _in_a_conversation(brain, connect, make_session, Reply(say="One."), Reply(not_for_me=True),
-                                     Reply(say="Three.", claude_answered=True), ended=given.append)
+                                     Reply(say="Three.", claude_answered=True), ended=lambda exchanges, number: given.append(exchanges))
     brain.stt.texts = ["First.", "Second.", "Third."]
     pi.answers = [said(before=0, after=2), said(before=0, after=2)]
     running(session)

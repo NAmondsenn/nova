@@ -26,9 +26,10 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
+import anthropic
 import numpy as np
 
-from voice_assistant import code_version, logging_setup, paths, protocol, satellite_names, storage, watchdog
+from voice_assistant import code_version, logging_setup, paths, plan_writing, protocol, satellite_names, storage, watchdog
 from voice_assistant.approvals import Approvals
 from voice_assistant.batteries import HOME_FAILURES, BatteryChoices, BatteryWatcher
 from voice_assistant.brain_update import BrainUpdate
@@ -68,6 +69,7 @@ from voice_assistant.ntfy import RETOPIC, Ntfy
 from voice_assistant.open_conversation import OpenConversation
 from voice_assistant.passkeys import PasskeyStore
 from voice_assistant.pc import PCPower
+from voice_assistant.plans import Plans
 from voice_assistant.playlist_changes import PlaylistChanges
 from voice_assistant.protocol import ProtocolError, Refused, admit
 from voice_assistant.remote import RemoteSatellite
@@ -83,7 +85,9 @@ from voice_assistant.soulsync import SoulSync, SoulSyncAdmin
 from voice_assistant.text_to_speech import TextToSpeech
 from voice_assistant.undo import LastChange
 from voice_assistant.updates import Updates
+from voice_assistant import usage as usage_module
 from voice_assistant.usage import UsageLog
+from voice_assistant.vault import Vault
 from voice_assistant.usage_device import UsageDevice
 from voice_assistant.weather import Weather
 from voice_assistant.wrapped import WrappedStore, WrappedWatcher
@@ -348,13 +352,21 @@ class Brain:
         # _quiet_others_forever, which _quiet_nudge wakes.
         self.quiet_others = QuietOthers()
         self._quiet_nudge = threading.Event()
+        # Plans written up from a conversation and saved to the vault: made first, as the open
+        # conversation hands it each turn answered and the end. Its settings are read at each use.
+        self._plans_client = self._plans_client_made()
+        self.plans = Plans(Vault(os.path.join(paths.DATA_DIR, "vault"), lambda: self.config.section("plans")),
+                           os.path.join(paths.DATA_DIR, "vault-waiting"),
+                           write_up=self._write_up_plan, settings=lambda: self.config.section("plans"),
+                           tell=self._tell_plans)
         # Whether an open conversation is on, and where - one for the whole brain, as only one is
         # allowed at a time. Its settings are read at each use, so ones changed on the settings
         # page are used at once. One starting or ending wakes the quiet-others thread, so the
         # room goes quiet, and is let go, at once, and has each satellite's device in Home Assistant
         # show its Conversation switch as it is now.
         self.open_conversation = OpenConversation(lambda: self.config.section("conversation"),
-                                                  changed=self._conversation_changed)
+                                                  changed=self._conversation_changed,
+                                                  answered=self.plans.answered, ended=self.plans.ended)
         # The apps and open windows of each computer satellite - see computers.py.
         self.computers = Computers()
         # Each satellite's session, by its name, for as long as it's connected.
@@ -2122,6 +2134,46 @@ class Brain:
         if session is not None:
             session.announce(message, sound, boost, still_wanted=still_wanted, ringing=True, **playback)
 
+    @staticmethod
+    def _plans_client_made():
+        """
+        The client plans are written up with, made as LLMHandler makes its own and with the same key.
+
+        Returns:
+            The Anthropic client, or None with no API key.
+        """
+        key = os.getenv("ANTHROPIC_API_KEY") or os.getenv("Claude_API_Key")
+        if not key:
+            logger.info("No API key found (ANTHROPIC_API_KEY), so plans can't be written up")
+            return None
+        # A whole note, up to 8000 tokens, takes far longer than a spoken reply; no retries, as the next turn writes it again.
+        return anthropic.Anthropic(api_key=key, timeout=anthropic.Timeout(300.0, connect=5.0), max_retries=0)
+
+    def _write_up_plan(self, exchanges, previous):
+        """
+        Writes a plan note for Plans, with the bigger model as it's set now.
+
+        Args:
+            exchanges: What was said, oldest first.
+            previous: The note as it stands, or None before the first write.
+
+        Returns:
+            The title and the body, or None if it couldn't be written - with no API key, always.
+        """
+        if self._plans_client is None:
+            return None
+        model = self.config.section("conversation").get("bigger_model", "claude-sonnet-5-5")
+        return plan_writing.write_up(self._plans_client, model, exchanges, previous,
+                                     lambda response, used: self.usage.record_later(response, used, kind=usage_module.PLANS))
+
+    def _tell_plans(self, message: str) -> None:
+        """Sends Plans' word on a plan to his phone."""
+        phone = self.ntfy.phone if self.ntfy else ""
+        if not phone:
+            logger.warning("A plan's message had nowhere to go, with no phone topic for ntfy")
+            return
+        self.ntfy.send_soon(phone, message, title="Nova plans", waits=(60, 300))
+
     def _alert(self, alert) -> bool:
         """
         Says an alert from ntfy on the default satellite, as it arrives - see
@@ -2641,6 +2693,8 @@ class Brain:
         self.clean_check.resume()
         # Once that's carried on, so a night's look finds it running rather than starting one afresh.
         self.clean_schedule.start()
+        # Saves what a restart left unsaved, and keeps the vault's copy up to date.
+        self.plans.start()
         # Alerts are only said from now on, once there's everything to say them with.
         if self.ntfy:
             self.ntfy.start()
@@ -2788,6 +2842,8 @@ class Brain:
         self.approvals.stop()
         # First, so no night's look starts the check as it closes.
         self.clean_schedule.stop()
+        # Before the ntfy it tells of a plan which could not be written, and with what is half-written kept.
+        self.plans.stop()
         # Before the downloads stop the Swapper, so the check never starts a swap which would
         # only be saved and dropped; the song it's on, cut short as the worker closes, is
         # heard again at the next start.

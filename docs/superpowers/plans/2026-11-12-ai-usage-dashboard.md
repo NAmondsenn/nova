@@ -222,4 +222,4 @@
 - [ ] **Step 1:** Whole-branch review of `ai-usage` (superpowers:requesting-code-review, reviewer on Opus).
 - [ ] **Step 2 (needs his go-ahead):** merge `ai-usage` into `main`, push `main` and `homelab` and `ha-dashboard`.
 - [ ] **Step 3 (needs his go-ahead):** deploy to the brain per `docs/release-checklist.md`, restart `nova-backend`, then confirm the seven `sensor.nova_usage_*` entities exist and, after one question to Nova, `requests_24h` is 1 or more.
-- [ ] **Step 4:** Vault: dated log entry and index line in `~/work/wisdom` (pull first, stage named files only), and update memory.
+- [ ] **Step 4:** Vault: dated log entry and index line in the work vault (pull first, stage named files only), and update memory.

@@ -221,6 +221,17 @@ conversation:
   # less. From 20 to 300. Used straight away.
   history_exchanges: 100
 
+plans:
+  # Whether a plan talked through in a conversation can be written up into the vault ("write that up").
+  enabled: true
+  # The vault's git address, and the brain's own key for it. Empty: plans aren't set up.
+  repository: ""
+  key_file: ""
+  # The vault's folder Nova writes plans in. Nothing else in the vault is changed.
+  folder: plans
+  # How many titles "what plans do I have" reads out.
+  read_out: 3
+
 # What a computer satellite does with "search for ..." (open a search page on it).
 # One of google, duckduckgo or bing. Used straight away.
 computer:

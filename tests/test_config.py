@@ -227,6 +227,18 @@ def test_the_conversation_settings_load_with_their_defaults_and_limits(tmp_path)
         assert limit_problem("conversation", name, high + 0.01) == message, name
 
 
+def test_the_plans_settings_load_with_their_defaults_and_limits(tmp_path):
+    plans = Config(path=str(tmp_path / "none.yaml")).section("plans")
+    assert (plans["enabled"], plans["repository"], plans["key_file"]) == (True, "", "")
+    assert (plans["folder"], plans["read_out"]) == ("plans", 3)
+    assert limit_problem("plans", "read_out", 1) is None and limit_problem("plans", "read_out", 10) is None
+    for value in (0, 11):
+        assert limit_problem("plans", "read_out", value) == "should be a whole number from 1 to 10"
+    assert limit_problem("plans", "key_file", "") is None
+    assert limit_problem("plans", "key_file", "/home/nova/.ssh/vault") is None
+    assert limit_problem("plans", "key_file", "vault") is not None
+
+
 def test_the_conversations_talk_over_and_bigger_model_are_choices(tmp_path):
     (tmp_path / "config.yaml").write_text("conversation:\n  talk_over: shouting\n")
     with pytest.raises(ConfigError) as caught:
@@ -419,6 +431,8 @@ IN_AND_OUT = {
     ("new_music", "follow_top_artists"): ([0, 25, 50], [-1, 51, 2.5, True]),
     ("new_music", "days"): ([1, 14, 60], [0, 61, 2.5, True]),
     ("updates", "idle_wait_minutes"): ([1, 10, 60], [0, 61, 2.5, True]),
+    ("plans", "read_out"): ([1, 5, 10], [0, 11, 2.5, True]),
+    ("plans", "key_file"): (["", "/home/nova/.ssh/vault"], ["vault", "~/key", 5]),
     ("new_music", "playlist"): (["New Music", "", "  ", "Mix 2"], ["!!!", "\U0001F3B5", 5]),
 }
 
@@ -480,7 +494,7 @@ def test_the_repositorys_config_has_the_clean_check_settings(tmp_path):
     for name, value in clean_check.items():
         assert limit_problem("clean_check", name, value) is None, name
     assert limit_problem("clean_check", "music_folder", "/anywhere") is None
-    assert limit_problem("clean_check", "music_folder", "music") == "should be a folder's full path, starting /"
+    assert limit_problem("clean_check", "music_folder", "music") == "should be a full path, starting /"
     assert limit_problem("clean_check", "soulsync_admin", "any name") is None
     assert limit_problem("clean_check", "weekly_day", "Mon") == "should be a day of the week, from Monday to Sunday"
     assert limit_problem("clean_check", "nightly_time", "5am") == "should be a time of day, from 00:00 to 23:59"
