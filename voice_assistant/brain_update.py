@@ -450,7 +450,7 @@ class BrainUpdate:
 
     def _after_start(self):
         _, status = self._status()
-        source, target = _commit(status.get("from")), _commit(status.get("to"))
+        target = _commit(status.get("to"))
         needs = _needs(status.get("needs_you"))
         previous = self._read("previous")
         taken_back = self._read("taken_back")
