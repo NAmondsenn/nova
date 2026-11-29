@@ -10,6 +10,7 @@ installed it, and updates from a zip.
 
 import logging
 import os
+import re
 import subprocess
 import sys
 from typing import Optional
@@ -102,6 +103,33 @@ def commit_date(project: str, version: Optional[str]) -> Optional[str]:
         return None
     date = _git(project, "log", "-1", "--format=%cs", version)
     return date or None
+
+
+# A release as the VERSION file holds it: three plain numbers, nothing else.
+_RELEASE = re.compile(r"\d+\.\d+\.\d+")
+
+
+def release(project: str, version: Optional[str]) -> Optional[str]:
+    """
+    Nova's release number at a commit, for the settings page.
+
+    Read from the VERSION file as the commit had it, so the brain, which has every commit,
+    can name any satellite's release from the commit it reports.
+
+    Args:
+        project: The project's folder.
+        version: The commit id, or None.
+
+    Returns:
+        E.g. "0.9.0", or None if the commit is unknown here, is from before VERSION existed,
+        or the file holds anything but three numbers joined by dots.
+    """
+    if version is None or not COMMIT.fullmatch(version):
+        return None
+    text = _git(project, "show", f"{version}:VERSION")
+    if text is None or not _RELEASE.fullmatch(text):
+        return None
+    return text
 
 
 def short(version: Optional[str]) -> str:

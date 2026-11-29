@@ -296,3 +296,25 @@ def test_the_brain_is_listed_with_its_commit(repo, tmp_path):
     updates, commits = make(repo, tmp_path)
     brain = updates.versions([])["brain"]
     assert brain["version"] == commits[2] and brain["short"] == commits[2][:7] and brain["date"]
+
+
+def test_each_machine_has_the_release_its_commit_carried_and_it_is_looked_up_once(repo, tmp_path, monkeypatch):
+    path, commits = repo
+    (path / "VERSION").write_text("0.9.0\n")
+    _git(path, "add", "VERSION")
+    _git(path, "commit", "-q", "-m", "version")
+    released = _git(path, "rev-parse", "HEAD")
+    updates = Updates(str(path), released, lambda name: "secret", str(tmp_path / "update"))
+    updates.seen(FakeSatellite(version=commits[1]))
+    asked = []
+    real = code_version.release
+    monkeypatch.setattr("voice_assistant.updates.code_version.release",
+                        lambda project, version: asked.append(version) or real(project, version))
+    first = updates.versions(["pi"])
+    again = updates.versions(["pi"])
+    assert first == again
+    assert first["brain"]["release"] == "0.9.0"
+    # The satellite's commit came before VERSION: no release, and not kept, so it is asked again.
+    assert first["satellites"][0]["release"] is None
+    assert asked.count(released) == 1
+    assert asked.count(commits[1]) == 2

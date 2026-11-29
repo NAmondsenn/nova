@@ -22,6 +22,8 @@ git fetch && git switch <branch> && bash update.sh
 
 That is for a branch. Main is updated with Update Nova on the settings page (or "Hey Nova, update yourself"), which updates the brain, the Pi and the PC in one go; see [decision 0040](decisions/0040-update-once-everything-updates.md) and "Updating everything at once" below. A branch other than main is still put on by hand, as above.
 
+Bump `VERSION` with the change that goes out, so the settings page shows what each machine runs: the last number for a fix or a tidy, the middle one for a new feature, and `1.0.0` for the release.
+
 `update.sh` brings the branch up to date, installs the packages (`requirements-backend.txt` on the brain, `requirements.lock` on a satellite), fetches any new models, rewrites the service file and restarts Nova, then shows the end of the log. The brain's should show `Nova's brain is ready` and `Listening for satellites on port 10400`, and a satellite's `Satellite '<name>' ready, for its brain at ...` and `Listening for 'Hey Nova'...`, with no errors above. To go back, switch to the previous branch or tag and run `bash update.sh --no-pull`, which uses the code as it is - a tag can't be pulled.
 
 ## Hearing you
