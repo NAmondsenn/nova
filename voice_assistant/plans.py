@@ -107,8 +107,11 @@ class Plans:
         self._now = now
         self._clock = clock
         self._cond = threading.Condition()
-        # The plan marked and not yet ended, if any.
-        self._current: Optional[_Plan] = None
+        # The plans marked and not yet ended, by their conversation's number (see
+        # OpenConversation.number_at): only that conversation's turns go into each.
+        self._marked: Dict[int, _Plan] = {}
+        # The highest number of a conversation which has ended, marked or not.
+        self._ended_through = 0
         # Plans with work left, oldest first, so one which ended is finished before the next.
         self._plans: List[_Plan] = []
         self._retry: List[_Saving] = []
@@ -131,52 +134,60 @@ class Plans:
         """How many of the latest plans are read out when he asks what plans he has."""
         return int(self._settings().get("read_out", 3))
 
-    def mark(self, satellite: str) -> str:
+    def mark(self, satellite: str, conversation: int) -> str:
         """
-        Marks the conversation now on as one to write up; the write follows its next turn.
+        Marks a conversation as one to write up; the write follows its next turn.
 
         Args:
             satellite: Where it was asked for.
+            conversation: Its number, as OpenConversation.number_at gave it when it was asked for.
 
         Returns:
-            "started", "already" if one is being written, or "off" if plans aren't ready.
+            "started", "already" if it is being written, "off" if plans aren't ready, or
+            "over" if that conversation has ended since, when nothing is marked.
         """
         if not self.ready:
             return "off"
         with self._cond:
-            if self._current is not None:
+            # Its end was handed in already, so no hook will ever finish it.
+            if conversation <= self._ended_through:
+                return "over"
+            if conversation in self._marked:
                 return "already"
-            self._current = _Plan(satellite)
-            self._plans.append(self._current)
+            plan = _Plan(satellite)
+            self._marked[conversation] = plan
+            self._plans.append(plan)
         logger.info(f"Plan started at {satellite}")
         return "started"
 
-    def answered(self, exchanges: List[Dict]) -> None:
+    def answered(self, exchanges: List[Dict], conversation: int) -> None:
         """
         The hook for each turn Nova answered: hands the exchanges so far to the writer.
 
         Args:
             exchanges: Every exchange of the conversation so far, oldest first.
+            conversation: Its number; the turns of one not marked are left be.
         """
         with self._cond:
-            plan = self._current
+            plan = self._marked.get(conversation)
             if plan is None or not exchanges:
                 return
             self._take(plan, exchanges)
 
-    def ended(self, exchanges: List[Dict]) -> None:
+    def ended(self, exchanges: List[Dict], conversation: int) -> None:
         """
         The hook for the end of a conversation: hands its last exchanges to the writer to
-        finish and save. Does nothing if it wasn't marked.
+        finish and save. Does nothing else if it wasn't marked.
 
         Args:
             exchanges: Every exchange of the conversation, oldest first.
+            conversation: Its number, after which a mark for it is refused.
         """
         with self._cond:
-            plan = self._current
+            self._ended_through = max(self._ended_through, conversation)
+            plan = self._marked.pop(conversation, None)
             if plan is None:
                 return
-            self._current = None
             plan.ended = True
             self._take(plan, exchanges or [])
             plan.dirty = True
@@ -286,7 +297,7 @@ class Plans:
                     tick = plan is None and not recover
                     if tick:
                         self._next_tick = self._clock() + RETRY_EVERY
-                        quiet = self._current is None and not self._plans
+                        quiet = not self._marked and not self._plans
                 if plan is not None:
                     self._work(plan)
                 elif recover:

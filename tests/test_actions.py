@@ -4306,8 +4306,8 @@ class FakePlans:
         self.read_out = read_out
         self.marked = []
 
-    def mark(self, satellite):
-        self.marked.append(satellite)
+    def mark(self, satellite, conversation):
+        self.marked.append((satellite, conversation))
         return self.marks
 
     def latest(self, count):
@@ -4338,12 +4338,13 @@ def test_write_up_plan_is_offered_only_in_a_conversation_here_with_plans_ready()
     ("started", True, "I'll write it up as we go."),
     ("already", True, "I'm already writing it up."),
     ("off", False, "Plans aren't set up yet."),
+    ("over", False, "We're not in a conversation."),
 ])
 def test_write_up_plan_says_what_mark_answered(marked, ok, say):
     executor, plans = _planning(marks=marked)
     result = executor.execute(Action("write_up_plan"))
     assert (result.ok, result.say) == (ok, say)
-    assert plans.marked == ["pc"]
+    assert plans.marked == [("pc", executor.conversation.number_at("pc"))]
 
 
 def test_write_up_plan_without_plans_says_they_arent_set_up():

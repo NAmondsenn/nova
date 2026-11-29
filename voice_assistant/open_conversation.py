@@ -34,21 +34,22 @@ class OpenConversation:
     """Whether a conversation is on, at which satellite, and what has been said in it."""
 
     def __init__(self, settings: Callable[[], Dict], now: Callable[[], float] = time.monotonic,
-                 ended: Optional[Callable[[List[Dict]], None]] = None,
+                 ended: Optional[Callable[[List[Dict], int], None]] = None,
                  changed: Optional[Callable[[], None]] = None,
-                 answered: Optional[Callable[[List[Dict]], None]] = None):
+                 answered: Optional[Callable[[List[Dict], int], None]] = None):
         """
         Args:
             settings: Returns the `conversation` section of the config as it is now. Read
                 each time a value is needed, so a save on the settings page is used at once.
             now: The time, by time.monotonic() - given so tests can move it.
-            ended: Called with the exchanges of a conversation as it ends - the hook a plan
-                is saved from. None means nothing is called.
+            ended: Called with the exchanges of a conversation as it ends and its number (see
+                number_at) - the hook a plan is saved from. None means nothing is called.
             changed: Called, with no arguments, just after a conversation starts or ends - the
                 hook which has the brain's quiet-others thread look again at once, not at its
                 next round. None means nothing is called.
             answered: Called with a copy of the exchanges so far after each turn Nova
-                answers - the hook a plan is kept up to date from. None means nothing is called.
+                answers and the conversation's number - the hook a plan is kept up to date
+                from. None means nothing is called.
         """
         self._settings = settings
         self._now = now
@@ -59,6 +60,8 @@ class OpenConversation:
         self._ended_at: Dict[str, float] = {}
         # Sessions, the brain's threads and Home Assistant's switch all come here.
         self._lock = threading.Lock()
+        # The number of the latest conversation started, counted from 1 - see number_at.
+        self._number = 0
         self._reset(None)
 
     def _reset(self, satellite: Optional[str], by: Optional[object] = None):
@@ -141,6 +144,21 @@ class OpenConversation:
         with self._lock:
             return satellite is not None and self._satellite == satellite
 
+    def number_at(self, satellite: Optional[str]) -> Optional[int]:
+        """
+        Which conversation is on at this satellite: its number, which no other conversation
+        since the brain started has had, and which the hooks are handed with its exchanges.
+        Something asked for in one conversation is tied to it by this, so it can't fall to
+        the next if this one ends first.
+
+        Returns:
+            The number, or None if none is on there (or for None).
+        """
+        with self._lock:
+            if satellite is None or self._satellite != satellite:
+                return None
+            return self._number
+
     def start(self, satellite: str, by: Optional[object] = None) -> str:
         """
         Starts a conversation at a satellite, if none is on and they are allowed.
@@ -161,6 +179,7 @@ class OpenConversation:
                 return "off"
             if self._satellite is not None:
                 return "already here" if self._satellite == satellite else "elsewhere"
+            self._number += 1
             self._reset(satellite, by)
         self._tell_changed()
         return "started"
@@ -189,6 +208,7 @@ class OpenConversation:
             if by is not None and self._by is not by:
                 return False
             exchanges = self._exchanges[-cap:]
+            number = self._number
             self._ended_at[self._satellite] = self._now()
             self._reset(None)
         # Before the step, which may take a while, so whatever waits on the change isn't held up by it.
@@ -196,7 +216,7 @@ class OpenConversation:
         # Outside the lock, as the step may take a while or come back here.
         if self._ended is not None:
             try:
-                self._ended(exchanges)
+                self._ended(exchanges, number)
             except Exception as e:
                 # What ends a conversation is its own business: a plan which couldn't be
                 # saved must not leave the microphone open.
@@ -235,10 +255,11 @@ class OpenConversation:
             self._not_for_me = 0
             self._last_answered = self._now()
             exchanges = list(self._exchanges)
+            number = self._number
         # Outside the lock, as the step may take a while or come back here.
         if self._answered is not None:
             try:
-                self._answered(exchanges)
+                self._answered(exchanges, number)
             except Exception as e:
                 # A plan which couldn't be kept up to date must not stop the turn.
                 logger.error(f"The step for a conversation's turn failed: {type(e).__name__}")

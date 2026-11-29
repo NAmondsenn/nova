@@ -21,6 +21,11 @@ class Clock:
         return self.now
 
 
+def kept(given):
+    """A hook which keeps the exchanges it's handed, without the conversation's number."""
+    return lambda exchanges, number: given.append(exchanges)
+
+
 def make(settings=None, ended=None, answered=None):
     """Returns a conversation on a clock of its own, with the clock and the settings it reads."""
     clock = Clock()
@@ -144,7 +149,7 @@ def test_the_bigger_model_is_the_one_set_now():
 
 def test_ended_gets_the_whole_conversation_once():
     given = []
-    conversation, _, _ = make(ended=given.append)
+    conversation, _, _ = make(ended=kept(given))
     # Nothing is on, so nothing is noted or handed over.
     conversation.answered("lost", "lost", "claude-haiku-5-5")
     assert conversation.end("said") is False
@@ -193,7 +198,7 @@ def test_each_satellite_has_its_own_end():
 
 
 def test_ended_is_called_outside_the_lock_and_a_failure_doesnt_stop_the_end(caplog):
-    def fail(exchanges):
+    def fail(exchanges, number):
         # Asking again from inside would wait for ever if the lock were still held.
         assert conversation.satellite is None
         raise RuntimeError("secret detail")
@@ -210,7 +215,7 @@ def test_ended_is_called_outside_the_lock_and_a_failure_doesnt_stop_the_end(capl
 
 def test_only_the_most_recent_exchanges_are_kept():
     given = []
-    conversation, _, settings = make(ended=given.append)
+    conversation, _, settings = make(ended=kept(given))
     settings["history_exchanges"] = 3
     conversation.start("pc")
     for number in range(5):
@@ -242,7 +247,7 @@ def test_a_late_move_up_after_the_end_doesnt_leave_the_bigger_model_on():
 
 def test_a_late_turn_from_another_satellite_isnt_noted_in_this_conversation():
     given = []
-    conversation, clock, _ = make(ended=given.append)
+    conversation, clock, _ = make(ended=kept(given))
     conversation.start("pc")
     clock.now += 100
     conversation.answered("old", "reply", "claude-haiku-5-5", satellite="pi")
@@ -259,7 +264,7 @@ def test_a_late_turn_from_another_satellite_isnt_noted_in_this_conversation():
 def test_an_end_for_another_satellite_ends_nothing():
     # The Pi going, say, just as a conversation starts at the PC.
     given = []
-    conversation, _, _ = make(ended=given.append)
+    conversation, _, _ = make(ended=kept(given))
     conversation.start("pc")
     assert conversation.end("gone", satellite="pi") is False
     assert conversation.on_at("pc") and given == []
@@ -280,7 +285,7 @@ def test_a_move_for_another_satellite_than_the_one_its_on_at_does_nothing():
 
 def test_answered_hook_gets_exchanges_so_far():
     given = []
-    conversation, _, _ = make(answered=given.append)
+    conversation, _, _ = make(answered=kept(given))
     conversation.start("pc")
     conversation.answered("one", "reply one", "claude-haiku-5-5")
     conversation.answered("two", "reply two", "claude-sonnet-5-5")
@@ -293,7 +298,7 @@ def test_answered_hook_gets_exchanges_so_far():
 
 
 def test_answered_hook_failure_does_not_stop_the_turn(caplog):
-    def fail(exchanges):
+    def fail(exchanges, number):
         # Asking again from inside would wait for ever if the lock were still held.
         assert conversation.idle_in() >= 0
         raise RuntimeError("secret detail")
@@ -307,7 +312,7 @@ def test_answered_hook_failure_does_not_stop_the_turn(caplog):
     # Reset by the turn, though the hook failed.
     assert conversation.idle_in() == before
     given = []
-    conversation._ended = given.append
+    conversation._ended = kept(given)
     conversation.end("said")
     assert [e["user"] for e in given[0]] == ["one"]
     # Logged by its type, as what it says may be what was said.
@@ -317,9 +322,29 @@ def test_answered_hook_failure_does_not_stop_the_turn(caplog):
 
 def test_answered_hook_not_called_for_another_satellite():
     given = []
-    conversation, _, _ = make(answered=given.append)
+    conversation, _, _ = make(answered=kept(given))
     # None on.
     conversation.answered("early", "reply", "claude-haiku-5-5")
     conversation.start("pc")
     conversation.answered("late", "reply", "claude-haiku-5-5", satellite="pi")
     assert given == []
+
+
+def test_each_conversation_has_its_own_number_which_the_hooks_are_handed():
+    given = []
+    conversation, _, _ = make(answered=lambda exchanges, number: given.append(("answered", number)),
+                              ended=lambda exchanges, number: given.append(("ended", number)))
+    assert conversation.number_at("pc") is None
+    conversation.start("pc")
+    first = conversation.number_at("pc")
+    assert first is not None
+    assert conversation.number_at("pi") is None and conversation.number_at(None) is None
+    conversation.answered("one", "reply", "claude-haiku-5-5")
+    conversation.end("said")
+    # Gone with the conversation, and never given again.
+    assert conversation.number_at("pc") is None
+    conversation.start("pc")
+    second = conversation.number_at("pc")
+    assert second != first
+    conversation.end("idle")
+    assert given == [("answered", first), ("ended", first), ("ended", second)]

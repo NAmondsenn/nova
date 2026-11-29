@@ -178,8 +178,8 @@ def read(folder, name):
 
 def test_mark_then_turn_writes_file(rig):
     plans = started(rig)
-    assert plans.mark("kitchen") == "started"
-    plans.answered(turns(2))
+    assert plans.mark("kitchen", 1) == "started"
+    plans.answered(turns(2), 1)
     assert plans.wait_idle(WAIT)
     name = "2026-11-28-garage-shelving.md"
     assert os.listdir(rig.vault.plans_folder) == [name]
@@ -194,8 +194,8 @@ def test_mark_then_turn_writes_file(rig):
 
 def test_no_mark_writes_nothing_and_end_does_nothing(rig):
     plans = started(rig)
-    plans.answered(turns(1))
-    plans.ended(turns(1))
+    plans.answered(turns(1), 1)
+    plans.ended(turns(1), 1)
     assert plans.wait_idle(WAIT)
     assert rig.write_up.calls == []
     assert rig.vault.calls == []
@@ -206,13 +206,13 @@ def test_no_mark_writes_nothing_and_end_does_nothing(rig):
 def test_rewrites_collapse_to_newest(rig):
     plans = started(rig)
     rig.write_up.gate.clear()
-    plans.mark("kitchen")
-    plans.answered(turns(1))
+    plans.mark("kitchen", 1)
+    plans.answered(turns(1), 1)
     assert rig.write_up.entered.wait(WAIT)
-    plans.answered(turns(2))
-    plans.answered(turns(3))
+    plans.answered(turns(2), 1)
+    plans.answered(turns(3), 1)
     # An older snapshot arriving late is not newer than what's waiting.
-    plans.answered(turns(2))
+    plans.answered(turns(2), 1)
     rig.write_up.gate.set()
     assert plans.wait_idle(WAIT)
     assert len(rig.write_up.calls) == 2
@@ -225,10 +225,10 @@ def test_rewrites_collapse_to_newest(rig):
 def test_name_fixed_at_first_write(rig):
     rig.write_up.titles = ["Garage shelving", "Garage shelving and a bike rack"]
     plans = started(rig)
-    plans.mark("kitchen")
-    plans.answered(turns(1))
+    plans.mark("kitchen", 1)
+    plans.answered(turns(1), 1)
     assert plans.wait_idle(WAIT)
-    plans.answered(turns(2))
+    plans.answered(turns(2), 1)
     assert plans.wait_idle(WAIT)
     assert os.listdir(rig.vault.plans_folder) == ["2026-11-28-garage-shelving.md"]
     text = read(rig.vault.plans_folder, "2026-11-28-garage-shelving.md")
@@ -240,17 +240,17 @@ def test_failed_rewrite_keeps_last_note(rig):
     rig.write_up.fail_on = {2}
     rig.write_up.raise_on = {3}
     plans = started(rig)
-    plans.mark("kitchen")
-    plans.answered(turns(1))
+    plans.mark("kitchen", 1)
+    plans.answered(turns(1), 1)
     assert plans.wait_idle(WAIT)
     first = read(rig.vault.plans_folder, "2026-11-28-garage-shelving.md")
-    plans.answered(turns(2))
+    plans.answered(turns(2), 1)
     assert plans.wait_idle(WAIT)
-    plans.answered(turns(3))
+    plans.answered(turns(3), 1)
     assert plans.wait_idle(WAIT)
     assert read(rig.vault.plans_folder, "2026-11-28-garage-shelving.md") == first
     # The thread lived through the error, and the next try starts from the last good note.
-    plans.answered(turns(4))
+    plans.answered(turns(4), 1)
     assert plans.wait_idle(WAIT)
     assert rig.write_up.calls[1][1] == first and rig.write_up.calls[3][1] == first
     assert "Step 4." in read(rig.vault.plans_folder, "2026-11-28-garage-shelving.md")
@@ -258,10 +258,10 @@ def test_failed_rewrite_keeps_last_note(rig):
 
 def test_end_saves_once_with_message(rig):
     plans = started(rig)
-    plans.mark("kitchen")
-    plans.answered(turns(2))
+    plans.mark("kitchen", 1)
+    plans.answered(turns(2), 1)
     assert plans.wait_idle(WAIT)
-    plans.ended(turns(2))
+    plans.ended(turns(2), 1)
     assert plans.wait_idle(WAIT)
     assert rig.vault.saves() == [("save", "2026-11-28-garage-shelving.md",
                                   "Add plan: Garage shelving")]
@@ -275,10 +275,10 @@ def test_end_saves_once_with_message(rig):
 
 def test_end_rewrites_when_the_last_turn_is_new(rig):
     plans = started(rig)
-    plans.mark("kitchen")
-    plans.answered(turns(1))
+    plans.mark("kitchen", 1)
+    plans.answered(turns(1), 1)
     assert plans.wait_idle(WAIT)
-    plans.ended(turns(2))
+    plans.ended(turns(2), 1)
     assert plans.wait_idle(WAIT)
     assert len(rig.write_up.calls) == 2 and rig.write_up.calls[1][0] == turns(2)
     calls = [call[0] for call in rig.vault.calls]
@@ -289,9 +289,9 @@ def test_end_rewrites_when_the_last_turn_is_new(rig):
 def test_push_fails_then_lands_tells_twice(rig):
     rig.vault.save_ok = False
     plans = started(rig)
-    plans.mark("kitchen")
-    plans.answered(turns(1))
-    plans.ended(turns(1))
+    plans.mark("kitchen", 1)
+    plans.answered(turns(1), 1)
+    plans.ended(turns(1), 1)
     assert plans.wait_idle(WAIT)
     assert rig.told == ["Plan 'Garage shelving' is saved on Nova but not in the vault yet: "
                         "couldn't reach GitHub. I'll keep trying."]
@@ -312,8 +312,8 @@ def test_push_fails_then_lands_tells_twice(rig):
 def test_retry_uses_the_name_save_moved_it_to(rig):
     rig.vault.save_ok = False
     plans = started(rig)
-    plans.mark("kitchen")
-    plans.answered(turns(1))
+    plans.mark("kitchen", 1)
+    plans.answered(turns(1), 1)
     original = rig.vault.save
 
     def renaming(name, message):
@@ -325,7 +325,7 @@ def test_retry_uses_the_name_save_moved_it_to(rig):
         return result
 
     rig.vault.save = renaming
-    plans.ended(turns(1))
+    plans.ended(turns(1), 1)
     assert plans.wait_idle(WAIT)
     rig.later()
     assert rig.vault.saves()[-1][1] == "2026-11-28-garage-shelving-2.md"
@@ -334,13 +334,13 @@ def test_retry_uses_the_name_save_moved_it_to(rig):
 def test_not_reachable_goes_to_waiting_then_moves_in(rig):
     rig.vault.clone_ok = False
     plans = started(rig)
-    plans.mark("kitchen")
-    plans.answered(turns(1))
+    plans.mark("kitchen", 1)
+    plans.answered(turns(1), 1)
     assert plans.wait_idle(WAIT)
     name = "2026-11-28-garage-shelving.md"
     assert os.listdir(rig.waiting) == [name]
     assert os.listdir(rig.vault.plans_folder) == []
-    plans.ended(turns(1))
+    plans.ended(turns(1), 1)
     assert plans.wait_idle(WAIT)
     assert rig.vault.saves() == []
     assert rig.told == ["Plan 'Garage shelving' is saved on Nova but not in the vault yet: "
@@ -363,17 +363,17 @@ def test_not_reachable_goes_to_waiting_then_moves_in(rig):
 def test_second_conversation_while_first_still_saving(rig):
     rig.write_up.titles = ["Garage shelving", "Garage shelving", "Bike rack"]
     plans = started(rig)
-    plans.mark("kitchen")
-    plans.answered(turns(1))
+    plans.mark("kitchen", 1)
+    plans.answered(turns(1), 1)
     assert plans.wait_idle(WAIT)
     rig.vault.save_gate = threading.Event()
-    plans.ended(turns(2))
+    plans.ended(turns(2), 1)
     assert rig.vault.save_entered.wait(WAIT)
     # The first is mid-push when the second begins.
-    assert plans.mark("office") == "started"
+    assert plans.mark("office", 2) == "started"
     second = turns(2, first_minute=40)
-    plans.answered(second[:1])
-    plans.answered(second)
+    plans.answered(second[:1], 2)
+    plans.answered(second, 2)
     rig.vault.save_gate.set()
     assert plans.wait_idle(WAIT)
     assert sorted(os.listdir(rig.vault.plans_folder)) == ["2026-11-28-bike-rack.md",
@@ -386,7 +386,7 @@ def test_second_conversation_while_first_still_saving(rig):
                                   "Add plan: Garage shelving")]
     # The second plan starts from nothing, with only its own exchanges.
     assert rig.write_up.calls[2] == (second, None)
-    plans.ended(second)
+    plans.ended(second, 2)
     assert plans.wait_idle(WAIT)
     assert rig.vault.saves()[-1] == ("save", "2026-11-28-bike-rack.md", "Add plan: Bike rack")
 
@@ -471,8 +471,8 @@ def test_pulls_every_ten_minutes_while_idle(rig):
     assert rig.vault.calls == []
     rig.later(1)
     assert rig.vault.calls == [("pull",)]
-    plans.mark("kitchen")
-    plans.answered(turns(1))
+    plans.mark("kitchen", 1)
+    plans.answered(turns(1), 1)
     assert plans.wait_idle(WAIT)
     rig.vault.calls.clear()
     # Not while a plan is being written.
@@ -483,12 +483,12 @@ def test_pulls_every_ten_minutes_while_idle(rig):
 def test_hooks_return_at_once(rig):
     plans = started(rig)
     rig.write_up.gate.clear()
-    plans.mark("kitchen")
-    plans.answered(turns(1))
+    plans.mark("kitchen", 1)
+    plans.answered(turns(1), 1)
     assert rig.write_up.entered.wait(WAIT)
     begun = time.monotonic()
-    plans.answered(turns(2))
-    plans.ended(turns(3))
+    plans.answered(turns(2), 1)
+    plans.ended(turns(3), 1)
     assert time.monotonic() - begun < 0.5
     rig.write_up.gate.set()
     assert plans.wait_idle(WAIT)
@@ -499,17 +499,45 @@ def test_hooks_return_at_once(rig):
 def test_mark_off_when_not_ready(rig):
     plans = started(rig)
     rig.config["enabled"] = False
-    assert plans.mark("kitchen") == "off"
+    assert plans.mark("kitchen", 1) == "off"
     rig.config["enabled"] = True
     rig.vault.set_up = False
     assert not plans.ready
-    assert plans.mark("kitchen") == "off"
+    assert plans.mark("kitchen", 1) == "off"
     rig.vault.set_up = True
     assert plans.ready
-    assert plans.mark("kitchen") == "started"
-    assert plans.mark("kitchen") == "already"
-    plans.ended([])
-    assert plans.mark("kitchen") == "started"
+    assert plans.mark("kitchen", 1) == "started"
+    assert plans.mark("kitchen", 1) == "already"
+    plans.ended([], 1)
+    assert plans.mark("kitchen", 2) == "started"
+
+
+def test_a_mark_for_a_conversation_which_has_ended_is_refused(rig):
+    plans = started(rig)
+    # Ended, unmarked, before the mark reached here: nothing would ever finish it.
+    plans.ended(turns(1), 1)
+    assert plans.mark("kitchen", 1) == "over"
+    plans.answered(turns(2), 2)
+    plans.ended(turns(2), 2)
+    assert plans.wait_idle(WAIT)
+    assert rig.write_up.calls == [] and rig.vault.saves() == []
+    assert os.listdir(rig.vault.plans_folder) == []
+
+
+def test_only_the_marked_conversations_turns_and_end_are_taken(rig):
+    plans = started(rig)
+    assert plans.mark("kitchen", 2) == "started"
+    # A late turn and a late end from the conversation before.
+    plans.answered(turns(3, first_minute=30), 1)
+    plans.ended(turns(3, first_minute=30), 1)
+    assert plans.wait_idle(WAIT)
+    assert rig.write_up.calls == []
+    plans.answered(turns(1), 2)
+    plans.ended(turns(1), 2)
+    assert plans.wait_idle(WAIT)
+    assert [calls[0] for calls in rig.write_up.calls] == [turns(1)]
+    assert rig.vault.saves() == [("save", "2026-11-28-garage-shelving.md",
+                                  "Add plan: Garage shelving")]
 
 
 def test_status_and_folders(rig):
@@ -517,9 +545,9 @@ def test_status_and_folders(rig):
     assert plans.folders() == [rig.vault.plans_folder, rig.waiting]
     assert plans.status() == {"set_up": True, "last_ok": None, "last_error": "",
                               "waiting": []}
-    plans.mark("kitchen")
-    plans.answered(turns(1))
-    plans.ended(turns(1))
+    plans.mark("kitchen", 1)
+    plans.answered(turns(1), 1)
+    plans.ended(turns(1), 1)
     assert plans.wait_idle(WAIT)
     assert plans.status()["last_ok"] == "2026-11-28T15:00:00"
 
@@ -527,9 +555,9 @@ def test_status_and_folders(rig):
 def test_failure_logged_when_error_changes(rig, caplog):
     rig.vault.save_ok = False
     plans = started(rig)
-    plans.mark("kitchen")
-    plans.answered(turns(1))
-    plans.ended(turns(1))
+    plans.mark("kitchen", 1)
+    plans.answered(turns(1), 1)
+    plans.ended(turns(1), 1)
     assert plans.wait_idle(WAIT)
     for _ in range(3):
         rig.later()
@@ -545,14 +573,14 @@ def test_writer_survives_a_vault_error(rig):
         raise OSError("disk")
 
     rig.vault.ensure_clone = broken
-    plans.mark("kitchen")
-    plans.answered(turns(1))
-    plans.ended(turns(1))
+    plans.mark("kitchen", 1)
+    plans.answered(turns(1), 1)
+    plans.ended(turns(1), 1)
     assert plans.wait_idle(WAIT)
     del rig.vault.ensure_clone
-    assert plans.mark("office") == "started"
-    plans.answered(turns(1, first_minute=40))
-    plans.ended(turns(1, first_minute=40))
+    assert plans.mark("office", 2) == "started"
+    plans.answered(turns(1, first_minute=40), 2)
+    plans.ended(turns(1, first_minute=40), 2)
     assert plans.wait_idle(WAIT)
     assert rig.vault.saves()[-1][0] == "save"
 
@@ -560,11 +588,11 @@ def test_writer_survives_a_vault_error(rig):
 def test_every_write_up_failing_tells_once(rig):
     rig.write_up.fail_on = {1, 2, 3}
     plans = started(rig)
-    plans.mark("kitchen")
-    plans.answered(turns(1))
+    plans.mark("kitchen", 1)
+    plans.answered(turns(1), 1)
     assert plans.wait_idle(WAIT)
-    plans.answered(turns(2))
-    plans.ended(turns(3))
+    plans.answered(turns(2), 1)
+    plans.ended(turns(3), 1)
     assert plans.wait_idle(WAIT)
     assert rig.told == [NOT_WRITTEN]
     assert rig.vault.saves() == []
@@ -578,9 +606,9 @@ def test_failed_first_write_saves_nothing(rig):
     with open(rig.waiting, "w") as f:
         f.write("not a folder")
     plans = started(rig)
-    plans.mark("kitchen")
-    plans.answered(turns(1))
-    plans.ended(turns(1))
+    plans.mark("kitchen", 1)
+    plans.answered(turns(1), 1)
+    plans.ended(turns(1), 1)
     assert plans.wait_idle(WAIT)
     assert rig.told == [NOT_WRITTEN]
     assert rig.vault.saves() == []
@@ -590,9 +618,9 @@ def test_failed_first_write_saves_nothing(rig):
 def test_plan_gone_from_retries_is_dropped(rig):
     rig.vault.save_ok = False
     plans = started(rig)
-    plans.mark("kitchen")
-    plans.answered(turns(1))
-    plans.ended(turns(1))
+    plans.mark("kitchen", 1)
+    plans.answered(turns(1), 1)
+    plans.ended(turns(1), 1)
     assert plans.wait_idle(WAIT)
     os.remove(os.path.join(rig.vault.plans_folder, "2026-11-28-garage-shelving.md"))
     rig.later()
@@ -613,9 +641,9 @@ def test_recovery_skips_a_plan_already_retrying(rig):
     plans.start()
     # The plan is finished, and its save failed, before the recovery put off until the
     # vault was set up.
-    plans.mark("kitchen")
-    plans.answered(turns(1))
-    plans.ended(turns(1))
+    plans.mark("kitchen", 1)
+    plans.answered(turns(1), 1)
+    plans.ended(turns(1), 1)
     give_up = time.monotonic() + WAIT
     while not rig.told and time.monotonic() < give_up:
         time.sleep(0.01)
@@ -631,8 +659,8 @@ def test_start_after_a_slow_stop_keeps_one_writer(rig, monkeypatch):
     monkeypatch.setattr(plans_module, "STOP_WAIT", 0.05)
     plans = started(rig)
     rig.write_up.gate.clear()
-    plans.mark("kitchen")
-    plans.answered(turns(1))
+    plans.mark("kitchen", 1)
+    plans.answered(turns(1), 1)
     assert rig.write_up.entered.wait(WAIT)
     plans.stop()
     plans.start()
@@ -641,7 +669,7 @@ def test_start_after_a_slow_stop_keeps_one_writer(rig, monkeypatch):
     writers = [t for t in threading.enumerate() if t.name == "plans"]
     assert len(writers) == 1
     # And the one left still works.
-    plans.answered(turns(2))
+    plans.answered(turns(2), 1)
     assert plans.wait_idle(WAIT)
     assert len(rig.write_up.calls) == 2
 
@@ -654,13 +682,13 @@ def test_read_out_is_three_unless_set(rig):
 
 def test_vault_no_longer_set_up_at_the_end_still_gives_a_reason(rig):
     plans = started(rig)
-    plans.mark("kitchen")
-    plans.answered(turns(1))
+    plans.mark("kitchen", 1)
+    plans.answered(turns(1), 1)
     assert plans.wait_idle(WAIT)
     # Unset between mark and end: Vault.save then fails with no error of its own.
     rig.vault.set_up = False
     rig.vault.save = lambda name, message: False
-    plans.ended(turns(1))
+    plans.ended(turns(1), 1)
     assert plans.wait_idle(WAIT)
     assert rig.told == ["Plan 'Garage shelving' is saved on Nova but not in the vault yet: "
                         "the vault isn't set up. I'll keep trying."]

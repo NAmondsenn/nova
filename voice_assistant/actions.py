@@ -2765,11 +2765,17 @@ class ActionExecutor:
         needs="plans",
     )
     def write_up_plan(self):
-        started = self.plans.mark(self.satellite)
+        # Tied to the conversation it was asked in, which may end before the mark: never the next one.
+        conversation = self.conversation.number_at(self.satellite)
+        if conversation is None:
+            return ActionResult(False, UNAVAILABLE["conversation_open"])
+        started = self.plans.mark(self.satellite, conversation)
         if started == "started":
             return ActionResult(True, "I'll write it up as we go.")
         if started == "already":
             return ActionResult(True, "I'm already writing it up.")
+        if started == "over":
+            return ActionResult(False, UNAVAILABLE["conversation_open"])
         # Switched off since the tool was offered.
         return ActionResult(False, UNAVAILABLE["plans"])
 
