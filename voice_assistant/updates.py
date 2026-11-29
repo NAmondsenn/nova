@@ -203,8 +203,9 @@ class Updates:
 
     def result(self, name: str, message: Dict) -> None:
         """
-        Notes how a satellite's update went, as it said. One which worked, but to a commit the
-        brain has since moved from, is only behind again, not failed.
+        Notes how a satellite's update went, as it said. One carrying something for him to do is
+        "needs you" with its first command, installed or refused. One which worked, but to a commit
+        the brain has since moved from, is only behind again, not failed.
 
         Args:
             name: The satellite.
@@ -212,15 +213,17 @@ class Updates:
         """
         version = message.get("version")
         needs = message.get("needs_you") or []
+        if needs and (not message.get("ok") or version == self.version):
+            # Something is for him to do, whether the install went through or was refused (local
+            # changes, say), so the page shows what to run rather than a bare failure.
+            first = needs[0]
+            self._set(name, "needs_you", first.get("why"), first.get("command"))
+            logger.info(f"The {name} satellite needs you ({'updated to' if message.get('ok') else 'not updated to'} "
+                        f"{code_version.short(version)}): {first.get('why')}")
+            return
         if message.get("ok") and version == self.version:
-            if needs:
-                first = needs[0]
-                self._set(name, "needs_you", first.get("why"), first.get("command"))
-                logger.info(f"The {name} satellite is on {code_version.short(version)}, but needs you: "
-                            f"{first.get('why')}")
-            else:
-                self._set(name, "current")
-                logger.info(f"The {name} satellite is updated to {code_version.short(version)}")
+            self._set(name, "current")
+            logger.info(f"The {name} satellite is updated to {code_version.short(version)}")
             return
         if message.get("ok"):
             # It installed what it was offered, but the brain's code has moved on since: no
