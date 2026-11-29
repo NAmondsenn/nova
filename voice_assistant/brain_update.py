@@ -479,7 +479,10 @@ class BrainUpdate:
                 # would move "Last updated" on to the restart. Only what root has done since is
                 # taken off its note.
                 self._settle_done(kept)
-                said = None
+                # Unless that start's "I'm updated." was queued and never said, as the satellite
+                # hadn't caught up before this one: it is still owed, once.
+                left = self._still_needed(kept["needs_you"])
+                said = None if said_already else UPDATED + (UPDATED_NEEDS_YOU if left else "")
             else:
                 self._keep("done", needs[0]["why"] if needs else None, needs, previous, self.version,
                            PAGE_UPDATED + (UPDATED_NEEDS_YOU if needs else ""))

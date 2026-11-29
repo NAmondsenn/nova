@@ -435,6 +435,22 @@ def test_a_repeated_start_still_removes_previous_after_the_minute(folder, monkey
     assert wait_for(lambda: not (folder / "previous").exists())
 
 
+def test_an_im_updated_never_said_is_still_said_once_after_a_quick_restart(folder):
+    # The first start queued it, but the brain restarted before the satellite caught up.
+    back_from(folder)
+    make(FakeBrain(), folder, version=NEW).after_start()
+    assert json.loads((folder / "asked.json").read_text()).get("said") is not True
+    (folder / "previous").write_text(OLD + "\n")
+    brain = FakeBrain()
+    second = make(brain, folder, version=NEW)
+    second.after_start()
+    second.caught_up("kitchen")
+    assert wait_for(lambda: brain.said)
+    second.caught_up("kitchen")
+    time.sleep(0.1)
+    assert brain.said == [("kitchen", "I'm updated.")]
+
+
 UNITS = {"why": "The update changes the system's own service files.",
          "command": "sudo bash /home/nova/Home-Assistant/update.sh --no-pull"}
 PACKAGES = {"why": "The update needs system packages installed.", "command": "sudo bash /home/nova/Home-Assistant/setup.sh"}
