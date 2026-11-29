@@ -391,6 +391,17 @@ def test_back_on_the_previous_code_is_taken_for_taken_back(folder):
     assert not (folder / "previous").exists()
 
 
+def test_a_taken_back_outcome_reads_from_the_new_code_to_the_version_it_went_back_to(folder, caplog):
+    back_from(folder)
+    (folder / "taken_back").write_text(OLD + "\n")
+    update = make(FakeBrain(), folder, version=OLD)
+    with caplog.at_level("WARNING"):
+        update.after_start()
+    outcome = update.outcome()
+    assert (outcome["from"], outcome["to"]) == (NEW, OLD)
+    assert f"({NEW[:7]} to {OLD[:7]})" in caplog.text
+
+
 def test_the_marker_stays_for_the_first_minute(folder, monkeypatch):
     monkeypatch.setattr(brain_update_module, "STARTED_AFTER", 0.5)
     back_from(folder)

@@ -463,7 +463,8 @@ class BrainUpdate:
         if taken_back is not None or (previous is not None and previous == self.version):
             # The take-back moved the code back - noted, or not, if its note never came. The
             # failure is said where he asked even if "I'm updated." was, as that was wrong.
-            self._keep("failed", TAKEN_BACK, source=source, target=target, message=FAILED)
+            # From the new code, which wouldn't start, back to the version now running.
+            self._keep("failed", TAKEN_BACK, source=target, target=self.version, message=FAILED)
             self._remove("taken_back")
             said = FAILED
             said_already = False
