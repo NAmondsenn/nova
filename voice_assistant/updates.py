@@ -137,9 +137,12 @@ class Updates:
                     self._bundles.popitem(last=False)
         return made
 
-    def _set(self, name: str, state: str, reason: Optional[str] = None, command: Optional[str] = None):
+    def _set(self, name: str, state: str, reason: Optional[str] = None, command: Optional[str] = None,
+             refused: bool = False):
+        # A refusal's note is about the version it refused, so it goes once the satellite is on the
+        # brain's commit, as a failure does.
         with self._lock:
-            self._states[name] = {"state": state, "reason": reason, "command": command}
+            self._states[name] = {"state": state, "reason": reason, "command": command, "refused": refused}
 
     def offer(self, satellite: RemoteSatellite, retry: bool = False) -> bool:
         """
@@ -217,7 +220,7 @@ class Updates:
             # Something is for him to do, whether the install went through or was refused (local
             # changes, say), so the page shows what to run rather than a bare failure.
             first = needs[0]
-            self._set(name, "needs_you", first.get("why"), first.get("command"))
+            self._set(name, "needs_you", first.get("why"), first.get("command"), refused=not message.get("ok"))
             logger.info(f"The {name} satellite needs you ({'updated to' if message.get('ok') else 'not updated to'} "
                         f"{code_version.short(version)}): {first.get('why')}")
             return
@@ -288,7 +291,8 @@ class Updates:
                 state = "own_deploy"
             elif entry.get("updates") is False:
                 state, reason = "old", OLD_REASON
-            elif kept is not None and not (kept["state"] == "failed" and version == self.version):
+            elif kept is not None and not (
+                    (kept["state"] == "failed" or kept.get("refused")) and version == self.version):
                 state, reason, command = kept["state"], kept["reason"], kept["command"]
             elif self.version is not None and version != self.version:
                 state = "behind"

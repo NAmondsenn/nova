@@ -248,6 +248,17 @@ def test_a_refused_install_with_a_note_for_him_shows_its_command_not_a_bare_fail
     assert pi["command"] == "cd /home/pi/nova && git status"
 
 
+def test_a_refusal_with_a_note_is_forgotten_once_the_satellite_is_on_the_brains_commit(repo, tmp_path):
+    updates, commits = make(repo, tmp_path)
+    updates.seen(FakeSatellite(version=commits[0]))
+    updates.result("pi", {"version": commits[2], "ok": False, "error": "Local changes.",
+                          "needs_you": [{"why": "Local changes.", "command": "git status"}]})
+    assert updates.versions(["pi"])["satellites"][0]["state"] == "needs_you"
+    # He put it right and the Pi reconnects on the brain's commit.
+    updates.seen(FakeSatellite(version=commits[2]))
+    assert updates.versions(["pi"])["satellites"][0]["state"] == "current"
+
+
 def test_an_ok_result_for_a_commit_the_brain_has_left_shows_behind_not_failed(repo, tmp_path, caplog):
     # The brain moved on while the satellite installed what it had been offered: that
     # install worked, so the satellite is only behind, and is offered the new commit.
