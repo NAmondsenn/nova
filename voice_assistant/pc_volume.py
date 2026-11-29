@@ -11,6 +11,9 @@ It goes through Core Audio's IAudioEndpointVolume, by COM, with comtypes: the tw
 interfaces it needs are written out here rather than taken from another package.
 comtypes is only on the PC, imported only on Windows and only on the volume's own
 thread, so the Pi and the brain never need it.
+
+On a Mac the same SystemVolume goes through mac_volume's osascript instead, and its
+microphone mute is the input volume at 0.
 """
 
 import logging
@@ -60,6 +63,16 @@ def _apply(endpoint, direction: Optional[str], step: Optional[int], level: Optio
     return {"level": round(endpoint.level() * 100), "muted": bool(endpoint.muted())}
 
 
+def _default_backend() -> Optional[Callable[[], object]]:
+    """What reaches the volume on this computer: Core Audio on Windows, osascript on a Mac, else none."""
+    if sys.platform == "win32":
+        return _CoreAudio
+    if sys.platform == "darwin":
+        from voice_assistant import mac_volume
+        return mac_volume.MacAudio
+    return None
+
+
 class SystemVolume:
     """
     Windows' master volume and mute, reached from one thread of its own for as long as
@@ -70,10 +83,10 @@ class SystemVolume:
         """
         Args:
             backend: Makes what reaches Windows' volume, on the volume's own thread -
-                _CoreAudio, which is used when this is left out on Windows. Off Windows,
-                left out, there's none. Tests give a fake.
+                _CoreAudio, which is used when this is left out on Windows, and
+                mac_volume.MacAudio on a Mac. Elsewhere, left out, there's none. Tests give a fake.
         """
-        self._make = backend if backend is not None else (_CoreAudio if sys.platform == "win32" else None)
+        self._make = backend if backend is not None else _default_backend()
         self._backend = None
         self._jobs: "queue.Queue" = queue.Queue()
         self._owner: Optional[threading.Thread] = None

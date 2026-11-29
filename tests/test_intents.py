@@ -1517,6 +1517,75 @@ def test_the_model_phrases_mean_nothing_outside_a_conversation(phrase):
     assert LocalIntents().match(phrase) is None
 
 
+# The Mac's power words, done by the Mac itself - only at the Mac.
+
+def _at(text, spoken_at):
+    """The actions or reply a request gives at the PC, the Mac or the Pi, with the PC to open things on."""
+    brain = ComputerBrain()
+    machines = {"pc": "pc", "mac": "mac"}
+    brain.rooms.machine = lambda name: machines.get(name, "pi")
+    hooks = ComputerHooks.for_satellite(brain, spoken_at)
+    return LocalIntents(home=HOME, names_satellite=SATELLITE_WORDS.__contains__, computer=hooks).match(text)
+
+
+@pytest.mark.parametrize("text, action", [
+    ("Go to sleep.", "sleep"), ("Sleep.", "sleep"), ("Lock.", "lock"), ("Lock it.", "lock"),
+    ("Turn the screen off.", "screen_off"), ("Shut down.", "off"), ("Restart.", "restart"),
+])
+def test_bare_sleep_at_the_mac_is_the_macs(text, action):
+    assert _at(text, "mac")["actions"] == [Action("mac_power", {"action": action})]
+    # At the PC still the PC's.
+    assert _at(text, "pc")["actions"] == [Action("pc_power", {"action": action})]
+
+
+@pytest.mark.parametrize("text, action", [
+    ("Lock my Mac.", "lock"), ("Lock the MacBook.", "lock"), ("Lock this Mac.", "lock"),
+    ("Put my Mac to sleep.", "sleep"), ("Put the MacBook to sleep.", "sleep"),
+    ("Turn off my Mac's screen.", "screen_off"), ("Turn off the Mac screen.", "screen_off"),
+    ("Turn off my Mac.", "off"), ("Switch the MacBook off.", "off"), ("Shut down my Mac.", "off"),
+    ("Shut the Mac down.", "off"), ("Restart my Mac.", "restart"), ("Reboot the MacBook.", "restart"),
+    ("Turn on my Mac.", "on"),
+])
+def test_lock_my_mac_at_the_mac(text, action):
+    assert _at(text, "mac")["actions"] == [Action("mac_power", {"action": action})]
+
+
+@pytest.mark.parametrize("text", ["Turn on my Mac.", "Switch the MacBook on.", "Wake up my Mac.", "Wake the Mac."])
+def test_turn_on_my_mac_cant_be_done(text):
+    for spoken_at in ("pi", "pc"):
+        result = _at(text, spoken_at)
+        assert (result["response"], result["actions"]) == (
+            "I can't turn the Mac on: it can't be woken over Wi-Fi.", [])
+
+
+@pytest.mark.parametrize("text", ["Lock my Mac.", "Put the MacBook to sleep.", "Shut down my Mac.",
+                                  "Restart the Mac.", "Turn off my Mac's screen."])
+def test_lock_my_mac_from_the_pi_says_only_at_the_mac(text):
+    for spoken_at in ("pi", "pc"):
+        result = _at(text, spoken_at)
+        assert (result["response"], result["actions"]) == ("I can only do that at the Mac.", [])
+
+
+@pytest.mark.parametrize("text, action", [
+    ("Lock my PC.", "lock"), ("Lock the PC.", "lock"), ("Shut down my PC.", "off"),
+    ("Put my PC to sleep.", "sleep"), ("Is my PC on?", "status"), ("Is the computer on?", "status"),
+])
+def test_lock_my_pc_at_the_mac_is_still_the_pcs(text, action):
+    assert _at(text, "mac")["actions"] == [Action("pc_power", {"action": action})]
+
+
+@pytest.mark.parametrize("text, action", [
+    ("Lock the computer.", "lock"), ("Turn on my computer.", "on"), ("Shut down the computer.", "off"),
+    ("Restart my computer.", "restart"), ("Turn off the computer's screen.", "screen_off"),
+    ("Put the computer to sleep.", "sleep"), ("Lock my computer.", "lock"),
+])
+def test_the_computer_at_the_mac_is_the_macs(text, action):
+    # "The computer" is the one it's said at (0041, ruling M5); elsewhere it's the PC, as it was.
+    assert _at(text, "mac")["actions"] == [Action("mac_power", {"action": action})]
+    for spoken_at in ("pc", "pi"):
+        assert _at(text, spoken_at)["actions"] == [Action("pc_power", {"action": action})]
+
+
 UPDATE_PHRASES = ["update yourself", "update nova", "update everything", "upgrade yourself", "upgrade nova",
                   "upgrade everything", "update all your devices", "update all of your satellites",
                   "please update yourself", "update nova please"]

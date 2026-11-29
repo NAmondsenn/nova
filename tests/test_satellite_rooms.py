@@ -489,3 +489,25 @@ def test_a_shortcut_in_a_file_which_isnt_one_is_read_as_the_default(tmp_path):
         "none": {"push_to_talk": True, "area": None, "shortcut": ""}}))
     rooms = _rooms(tmp_path)
     assert [rooms.shortcut(name) for name in ("pc", "mac", "old", "none")] == ["ctrl+alt+m", "ctrl+alt+n", "ctrl+alt+n", ""]
+
+
+def test_a_mac_approves_by_the_pcs_rules(tmp_path):
+    # 0037's rules, which a Mac follows as a PC does.
+    rooms = _rooms(tmp_path)
+    rooms.seen("mac", True, machine="mac", approves=True, guarded=False)
+    assert rooms.can_approve("mac") is True and _rooms(tmp_path).can_approve("mac") is True
+    assert rooms.approving(["mac"]) == ["mac"]
+    # Set up once another way is: off, until he switches it on, and kept as stored after.
+    rooms.seen("other", True, machine="mac", approves=True, guarded=True)
+    assert rooms.can_approve("other") is False
+    rooms.set_can_approve("other", True)
+    rooms.seen("other", True, machine="mac", approves=True, guarded=True)
+    assert rooms.can_approve("other") is True
+    # One which stops saying it approves is not asked, whatever the switch.
+    rooms.seen("mac", True, machine="mac")
+    assert rooms.approving(["mac", "other"]) == ["other"]
+    # Re-keyed, it follows the first set-up rule; removed, it's forgotten.
+    rooms.forget_approval("other", guarded=True)
+    assert rooms.can_approve("other") is False
+    rooms.forget_approval("other", None)
+    assert _rooms(tmp_path).approves("other") is False

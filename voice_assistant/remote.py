@@ -643,6 +643,9 @@ class RemoteSatellite:
         # Whether another program has the shortcut it listens on, as it last said - False until it
         # does, so each connection starts as if nothing had been said. Its session reads it.
         self.shortcut_taken: bool = False
+        # Whether it is away from home, as it last said - see whereabouts.py. False until it
+        # says, so a Pi, the PC and each new connection are at home.
+        self.away: bool = False
         self._stream = stream
         # Guards writing to the stream, so messages sent from several threads at once
         # can't be interleaved.
@@ -672,6 +675,7 @@ class RemoteSatellite:
             "note_saved": self._note_saved,
             "media": self._media,
             "shortcut_taken": self._shortcut_taken,
+            "at_home": self._at_home,
             "echo_ready": self._echo_ready,
             "cut_in": self._cut_in,
             "apps": self._apps,
@@ -1263,6 +1267,16 @@ class RemoteSatellite:
             self.shortcut_taken = taken
         else:
             logger.warning(f"The {self.name} satellite sent shortcut_taken without true or false: {ascii(taken)[:40]}")
+
+    def _at_home(self, message: Dict, payload: bytes):
+        """Whether the satellite is on the home network, as it says on connecting and each time that changes."""
+        home = message.get("home")
+        if not isinstance(home, bool):
+            logger.warning(f"The {self.name} satellite sent at_home without true or false: {ascii(home)[:40]}")
+            return
+        if self.away == home:
+            logger.info(f"The {self.name} satellite is {'home again' if home else 'away from home'}")
+        self.away = not home
 
     def _new_feed(self, recording: Optional[str], open: bool = False, uncapped: bool = False) -> AudioFeed:
         """

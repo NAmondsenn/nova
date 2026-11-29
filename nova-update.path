@@ -1,5 +1,5 @@
 [Unit]
-# Starts the brain's updater when the brain asks for it - see nova-update.service and
+# Starts the brain's updater when the brain asks for it (Update Nova on the page, or by voice) - see nova-update.service and
 # docs/decisions/0040. The brain's sandbox can't run sudo or start units, but it can write
 # in its own data folder, so asking is dropping this file there; the updater removes it
 # as its first step. This is the narrow rule: the brain can start that one job and

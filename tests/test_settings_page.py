@@ -2733,17 +2733,18 @@ def test_satellites_say_whether_they_open_things_and_what_they_found(files, tmp_
     # Whether it has ever said it opens things is the page's "opens"; whether he's left it on is "opens_on".
     assert (shown["pc"]["opens"], shown["pc"]["opens_on"], shown["pc"]["apps_found"]) == (True, True, 4)
     assert shown["pc"]["app_names"] == {"gta": "Grand Theft Auto V Enhanced"}
-    assert (shown["mac"]["opens"], shown["mac"]["apps_found"]) == (False, 0)
+    # A Mac is a computer which opens things, as a PC is, before its list has come.
+    assert (shown["mac"]["opens"], shown["mac"]["apps_found"]) == (True, 0)
 
 
 def test_a_pc_keeps_its_switch_after_the_brain_restarts(files, tmp_path):
-    # Not heard from since the brain started, asleep: still a PC, so its switch and names stay.
-    rooms = _rooms(tmp_path, ("pc", "pc", True), ("mac", "mac", True))
-    page = _page(sessions={}, known=["pc", "mac"], rooms=rooms, pc=FakePCs(),
+    # Not heard from since the brain started, asleep: still a PC or a Mac, so its switch and names stay.
+    rooms = _rooms(tmp_path, ("pc", "pc", True), ("mac", "mac", True), ("pi", "pi", False))
+    page = _page(sessions={}, known=["pc", "mac", "pi"], rooms=rooms, pc=FakePCs(),
                  home=SimpleNamespace(app_devices=lambda: []))
     shown = {each["name"]: each for each in page.state()["satellites"]}
     assert (shown["pc"]["opens"], shown["pc"]["apps_found"]) == (True, 0)
-    assert shown["mac"]["opens"] is False
+    assert shown["mac"]["opens"] is True and shown["pi"]["opens"] is False
 
 
 def test_the_page_shows_and_saves_the_sound_when_a_satellite_is_ready(files, tmp_path, caplog):

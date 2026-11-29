@@ -17,6 +17,7 @@ np = pytest.importorskip("numpy")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ICONS = os.path.join(ROOT, "scripts", "windows", "icons")
+MAC_ICONS = os.path.join(ROOT, "scripts", "mac", "icons")
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
@@ -171,3 +172,49 @@ def test_the_256_entry_is_a_png_and_the_rest_are_bitmaps():
 def test_the_committed_icons_are_what_the_script_makes(state, name):
     with open(os.path.join(ICONS, name), "rb") as handle:
         assert handle.read() == make_icons.ico(_all_pictures(state))
+
+
+def _png_size(path):
+    """A PNG's width and height, from its header."""
+    with open(path, "rb") as handle:
+        data = handle.read(24)
+    assert data[:8] == PNG_SIGNATURE
+    return struct.unpack(">II", data[16:24])
+
+
+# The files iconutil wants in an .iconset, and each one's side in pixels.
+ICONSET = {f"icon_{points}x{points}{suffix}.png": points * scale
+           for points in (16, 32, 128, 256, 512) for suffix, scale in (("", 1), ("@2x", 2))}
+
+
+def test_mac_icons_are_written(tmp_path):
+    make_icons.main(str(tmp_path), mac=True)
+    for name in ("nova.png", "nova-muted.png", "nova-offline.png"):
+        assert _png_size(os.path.join(tmp_path, name)) == (36, 36)
+    iconset = os.path.join(tmp_path, "Nova.iconset")
+    assert sorted(os.listdir(iconset)) == sorted(ICONSET)
+    for name, side in ICONSET.items():
+        assert _png_size(os.path.join(iconset, name)) == (side, side)
+    assert _png_size(os.path.join(iconset, "icon_16x16.png")) == (16, 16)
+    assert _png_size(os.path.join(iconset, "icon_512x512@2x.png")) == (1024, 1024)
+    assert _png_size(os.path.join(tmp_path, "preview.png"))[0] > 36
+    # The Windows icons aren't written beside them.
+    assert not [name for name in os.listdir(tmp_path) if name.endswith(".ico")]
+
+
+@pytest.mark.parametrize("state, name", [("ready", "nova.png"), ("muted", "nova-muted.png"),
+                                         ("offline", "nova-offline.png")])
+def test_the_committed_mac_icons_are_what_the_script_makes(state, name):
+    picture = make_icons.picture(state, make_icons.MAC_SIZE)
+    with open(os.path.join(MAC_ICONS, name), "rb") as handle:
+        assert handle.read() == make_icons.png(np.ascontiguousarray(picture[..., [2, 1, 0, 3]]))
+
+
+@pytest.mark.parametrize("size", [16, 256, 1024])
+def test_a_picture_is_never_stretched_up_from_a_smaller_drawing(size):
+    # Stretched up to 1024 from the orb drawn for the Windows icons, the Mac's largest app
+    # icon would be soft; the Windows sizes keep the drawing they always had.
+    drawing = make_icons._drawing(size)
+    assert drawing.shape[0] >= size
+    if size <= 256:
+        assert drawing is make_icons._orb(make_icons._BODY)

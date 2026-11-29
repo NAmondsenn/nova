@@ -1,0 +1,38 @@
+# Exact versions of the packages Nova's satellite needs on the Mac, which has no wake word,
+# as the PC hasn't (see docs/decisions/0026): the PC's audio stack at the PC's versions
+# (requirements-pc.txt), whose wheels for macOS bundle PortAudio and libsndfile, plus PyObjC
+# for the menu bar, the shortcut, the orb, Touch ID, Now Playing and the front app.
+# scripts/mac/install.sh installs it without dependency resolution, since everything is
+# listed, and from wheels alone:
+#   venv/bin/python3 -m pip install --no-deps --only-binary=:all: -r requirements-mac.txt
+# Keep the audio stack in step with requirements-pc.txt by hand. PyObjC is pinned at 13.0,
+# the newest release on 28 November 2026 at least two weeks old (30 October; 13.1 came out
+# on 24 November), all its parts at that one version. The list of them is what
+#   pip download --platform macosx_11_0_arm64 --python-version 3.13 --only-binary=:all:
+# fetched on CT 109 that day for pyobjc-core, pyobjc-framework-Cocoa, -Quartz,
+# -LocalAuthentication, -MediaPlayer and -ApplicationServices: MediaPlayer needs AVFoundation,
+# which needs CoreAudio and CoreMedia, ApplicationServices needs CoreText, and
+# LocalAuthentication needs Security.
+# zstandard is for install.sh alone, to unpack the echo canceller's library from its conda
+# package (scripts/windows/unpack_library.py), as on the PC.
+cffi==2.1.0
+numpy==2.4.6
+pycparser==3.0
+pyobjc-core==13.0
+pyobjc-framework-ApplicationServices==13.0
+pyobjc-framework-AVFoundation==13.0
+pyobjc-framework-Cocoa==13.0
+pyobjc-framework-CoreAudio==13.0
+pyobjc-framework-CoreMedia==13.0
+pyobjc-framework-CoreText==13.0
+pyobjc-framework-LocalAuthentication==13.0
+pyobjc-framework-MediaPlayer==13.0
+pyobjc-framework-Quartz==13.0
+pyobjc-framework-Security==13.0
+python-dotenv==1.2.2
+PyYAML==6.0.3
+sounddevice==0.5.5
+soundfile==0.14.0
+soxr==1.1.0
+typing_extensions==4.16.0
+zstandard==0.25.0

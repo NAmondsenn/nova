@@ -13,6 +13,7 @@ and answers the wake word with the recorded "I can't reach the server".
 """
 
 import collections
+import ipaddress
 import itertools
 import json
 import logging
@@ -24,17 +25,20 @@ import socket
 import sys
 import threading
 import time
-from typing import Callable, Dict, Iterator, List, Optional, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Tuple, Union
 
 import numpy as np
 
-from voice_assistant import code_version, paths, pc_apps, pc_windows, protocol, shortcut, storage, watchdog
+from voice_assistant import (code_version, mac_apps, mac_main, mac_power, mac_windows, paths, pc_apps, pc_windows,
+                             protocol, shortcut, storage, watchdog, whereabouts)
 from voice_assistant.app_menu import AppState
 from voice_assistant.computers import MIC_MUTE_MINUTES, NOT_A_WEB_ADDRESS, safe_url, url_host
 from voice_assistant.config import Config, ConfigError
 from voice_assistant.echo import make_echo_canceller
 from voice_assistant.fallback import AlarmCopy, FallbackRinger, Phrase, StateCopy
 from voice_assistant.logging_setup import setup_logging
+from voice_assistant.mac_auth import TouchID
+from voice_assistant.mac_media import MacMedia
 from voice_assistant.machine import downloads_folder, machine_kind
 from voice_assistant.microphone import RATE, Microphone
 from voice_assistant.notes import NoteRefused, save_note
@@ -45,7 +49,7 @@ from voice_assistant.satellite_link import SILENT_FOR, SatelliteLink
 from voice_assistant.screen_orb import PLACES, OrbStates, ScreenOrb
 from voice_assistant.speaker import BLOCK_SECONDS, Playback, Speaker
 from voice_assistant.timeline import Timeline
-from voice_assistant.tray import Tray
+from voice_assistant.tray import MAC_ICON_FILES, Tray
 from voice_assistant.update_install import InstallRefused, install_bundle, install_zip
 from voice_assistant.update_receive import WRONG_FORMAT, UpdateReceiver, UpdateRefused, Verified
 from voice_assistant.update_state import UpdateState, clean_result
@@ -102,8 +106,10 @@ HANDOFF_LAPSED = "The installer didn't restart the satellite, so the update didn
 # reaches its icon. A constant so the tests can shorten it.
 MIC_WATCH = 2.0
 
-# Where the tray's icons are: next to this file, as the app is installed from the repository.
+# Where the tray's icons are: next to this file, as the app is installed from the repository -
+# the PC's .ico files, and the Mac's PNGs for its menu bar.
 ICONS_FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scripts", "windows", "icons")
+MAC_ICONS_FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scripts", "mac", "icons")
 
 # The seconds in each of the minutes a mute of the PC's microphone lasts - computer.mic_mute_minutes,
 # or computers.MIC_MUTE_MINUTES when the brain doesn't say - a constant so the tests can shorten it.
@@ -204,6 +210,11 @@ OWN_SOUND_LINGERS = 2.5
 APPS_EVERY = 600
 WINDOWS_EVERY = 3
 
+# How often, in seconds, the Mac looks at whether it is on the home network - and at once on each
+# connection - so the brain hears it has gone to a café within one look, though Tailscale keeps the
+# connection up throughout. See whereabouts.py.
+WHEREABOUTS_EVERY = 30
+
 # The most apps and window names sent, as many as the brain takes (remote.MOST_APPS and
 # MOST_WINDOWS): more than a person has, so only a guard.
 MOST_APPS = 3000
@@ -213,9 +224,15 @@ MOST_WINDOWS = 200
 APPROVALS_KEPT = 50
 
 # Said back when something asked of the computer can't be done.
-NOT_HERE = "That's not on this PC any more."
+NOT_HERE = "That's not on this computer any more."
 COULDNT_OPEN = "That couldn't be opened."
 NOTHING_TO_CLOSE = "There's nothing to close."
+# "Close this" on a Mac, which presses the window's close button only once Nova is allowed
+# the Accessibility API - see mac_windows.
+NEEDS_ACCESS = "Nova needs Accessibility, in System Settings, to close a window."
+# Shutting down or restarting a Mac which hasn't let Nova tell System Events what to do - see mac_power.
+NEEDS_AUTOMATION = ("I need permission to control System Events for that. It's in System Settings, "
+                    "Privacy and Security, Automation.")
 NOTHING_TO_HIDE = "There's nothing to hide."
 NO_VOLUME = "This computer's volume can't be changed."
 NO_MICROPHONE = "This computer's microphone can't be changed."
@@ -314,8 +331,18 @@ def _speaker(device_name) -> Optional[str]:
 
 
 def _on_windows() -> bool:
-    """Whether the satellite runs on Windows, the one system it opens things and sets the volume on."""
+    """Whether the satellite runs on Windows, one of the two systems it opens things and sets the volume on."""
     return sys.platform == "win32"
+
+
+def _on_mac() -> bool:
+    """Whether the satellite runs on a Mac, the other system it opens things and sets the volume on."""
+    return sys.platform == "darwin"
+
+
+def _on_a_computer() -> bool:
+    """Whether the satellite runs on a computer - Windows or a Mac - rather than a Pi."""
+    return _on_windows() or _on_mac()
 
 
 def _whole(value) -> bool:
@@ -365,8 +392,9 @@ class Satellite:
             config: The settings.
             tray: Makes the tray icon, given Tray's own arguments - read_state, on_choice,
                 on_shortcut, on_taken and icons. Left out, it's Tray, and only a push-to-talk
-                satellite on Windows makes one; given, a push-to-talk satellite makes one on
-                any system, which is how the tests give a fake. A wake word satellite never does.
+                satellite on Windows or a Mac makes one; given, a push-to-talk satellite makes
+                one on any system, which is how the tests give a fake. A wake word satellite
+                never does.
 
         Raises:
             ConfigError: There's no brain to connect to, as backend.address or the
@@ -443,29 +471,34 @@ class Satellite:
             self.wake.set_muted(self.state.muted)
         self._check_voice_at(self.state.voice_check)
 
-        # Nova's music in Windows' media controls, whose buttons go to the brain - only on
-        # a push-to-talk satellite, which only the PC is, and only where winrt can be had,
-        # else None and the hello says there are none. See docs/decisions/0031.
-        self.media: Optional[WindowsMedia] = None
+        # Nova's music in Windows' media controls, or the Mac's Now Playing, whose buttons go
+        # to the brain - only on a push-to-talk satellite, which only a computer is, and only
+        # where winrt (or PyObjC's MediaPlayer) can be had, else None and the hello says there
+        # are none. See docs/decisions/0031. On a Mac this is the satellite's own thread,
+        # never the main one, which MacMedia hands its work to.
+        self.media: Optional[Union[WindowsMedia, MacMedia]] = None
         if self.push_to_talk:
-            media = WindowsMedia(self._media_pressed)
+            media = (MacMedia if _on_mac() else WindowsMedia)(self._media_pressed)
             self.media = media if media.available else None
 
-        # Opening and closing things, and Windows' own volume - only on Windows, and only
-        # where the Windows parts of each can be had, else the hello says neither.
+        # Opening and closing things, and the computer's own volume - only on Windows or a Mac,
+        # and only where the parts of each can be had, else the hello says neither. The
+        # windows and apps modules are the PC's or the Mac's, which have the same functions.
+        self._windows_api = pc_windows if _on_windows() else mac_windows if _on_mac() else None
+        self._apps_api = pc_apps if _on_windows() else mac_apps if _on_mac() else None
         self.opens = False
         self.system_volume: Optional[SystemVolume] = None
-        if _on_windows():
-            self.opens = pc_windows.load()
+        if self._windows_api is not None:
+            self.opens = self._windows_api.load()
             volume = SystemVolume()
             self.system_volume = volume if volume.available else None
-        # Windows Hello, for the user's OK to a big action - only on Windows, and only where
-        # winrt's Hello can be had and is set up, else None and the hello says it doesn't
-        # approve. The ids of the approvals asked, so one the brain sends twice is never
-        # asked or answered twice.
-        self.hello: Optional[WindowsHello] = None
-        if _on_windows():
-            hello = WindowsHello()
+        # Windows Hello or Touch ID, for the user's OK to a big action - only on Windows or a
+        # Mac, and only where it can be had and is set up, else None and the hello says it
+        # doesn't approve. The ids of the approvals asked, so one the brain sends twice is
+        # never asked or answered twice.
+        self.hello: Optional[Union[WindowsHello, TouchID]] = None
+        if _on_a_computer():
+            hello = TouchID() if _on_mac() else WindowsHello()
             if hello.available:
                 self.hello = hello
             else:
@@ -481,7 +514,13 @@ class Satellite:
         # the brain and the time running out never cross. _mic_changed wakes the thread
         # which waits for the time.
         self._mic_lock = threading.Lock()
-        self._mic_until: Optional[float] = self._load_mic_mute() if self.system_volume is not None else None
+        self._mic_until: Optional[float] = None
+        self._mic_left_open = False
+        if self.system_volume is not None:
+            self._mic_until, held_open = self._load_mic_mute()
+            self._mic_left_open = self._mic_until is not None and held_open
+        # _mic_left_open: whether the satellite stopped in the middle of a press's turn, which had
+        # the microphone open - read with the hour, and acted on before the link starts.
         self._mic_held_open = False
         self._mic_changed = threading.Event()
         # Whether looking at Windows' microphone has failed, so it's only logged the once.
@@ -492,13 +531,14 @@ class Satellite:
         # _mic_held_open without it, as the lock is held while Windows is asked.
         self._mic_seen: Optional[bool] = None
         self._mic_told: Optional[bool] = None
-        # Nova's orb on the PC's screen, while it listens, thinks and speaks there - only
-        # on a push-to-talk satellite on Windows, which is the PC, and only where its
-        # window can be made, else None and nothing is shown. What it shows is worked out
-        # by _orb_states from what the satellite tells it as each thing happens, and
-        # nothing the satellite does waits on the orb or fails because of it.
+        # Nova's orb on the computer's screen, while it listens, thinks and speaks there -
+        # only on a push-to-talk satellite on Windows or a Mac, and only where its window
+        # can be made, else None and nothing is shown. On a Mac it's made here, on the
+        # satellite's own thread, and hands its window's work to the main one. What it
+        # shows is worked out by _orb_states from what the satellite tells it as each thing
+        # happens, and nothing the satellite does waits on the orb or fails because of it.
         self.orb: Optional[ScreenOrb] = None
-        if self.push_to_talk and _on_windows():
+        if self.push_to_talk and _on_a_computer():
             orb = ScreenOrb()
             self.orb = orb if orb.available else None
         self._orb_states = OrbStates(self._show_orb)
@@ -515,6 +555,11 @@ class Satellite:
         self._sent: Dict[str, Tuple[int, bytes]] = {}
         self._apps_wanted = threading.Event()
         self._windows_wanted = threading.Event()
+        # The home network the brain sent - only a Mac takes it, the computer which goes out of the
+        # house - empty until it does, which says nothing of where it is. Set wakes the thread which
+        # tells the brain whether it's away, at once.
+        self._home_networks: List[ipaddress.IPv4Network] = []
+        self._whereabouts_wanted = threading.Event()
 
         # Made in run(), once it's known whether the last run stopped properly.
         self.link: Optional[SatelliteLink] = None
@@ -573,7 +618,9 @@ class Satellite:
         # The commit this code is and how it can be updated, said in every hello so the
         # brain can tell whether this satellite is behind it and offer it the update.
         self.version = code_version.running_version()
-        self.update_format = code_version.update_format()
+        # None on a Mac, which has no installer yet (decision 0040), so its hello takes no
+        # update and nothing on it ever runs the PC's or the Pi's - even from a git checkout.
+        self.update_format = None if _on_mac() else code_version.update_format()
         self.update_state = UpdateState(UPDATE_FOLDER)
         # The transfer being received, made afresh for each offer on the connection it came
         # on, with the version it offers - or None. Only the link's thread changes them,
@@ -641,18 +688,24 @@ class Satellite:
         self._music_playing: Optional[bool] = None
         # What of the brain's app settings made no sense, by field, as it was logged.
         self._refused_app: Dict[str, str] = {}
-        # Nova's icon in the PC's tray, with its menu and shortcut - only on a push-to-talk
-        # satellite (on Windows, unless a test gives one), and only where the icon can be
-        # made, else None and nothing is shown. Made last, as it reads the state above from
-        # its own thread as soon as it exists; and nothing the satellite does waits on it.
+        # Nova's icon in the PC's tray or the Mac's menu bar, with its menu and shortcut - only
+        # on a push-to-talk satellite (on a computer, unless a test gives one), and only where
+        # the icon can be made, else None and nothing is shown. Made last, as it reads the
+        # state above from its own thread as soon as it exists; and nothing the satellite
+        # does waits on it.
         self.tray: Optional[Tray] = None
-        if self.push_to_talk and (tray is not None or _on_windows()):
+        if self.push_to_talk and (tray is not None or _on_a_computer()):
             if self.system_volume is not None:
                 with self._mic_lock:
                     self._mic_seen = self._look_at_microphone()
                     self._mic_told = self._mic_shown()
-            made = (tray if tray is not None else Tray)(self._app_state, self._menu_chosen, self._pressed,
-                                                          self._shortcut_is_taken, ICONS_FOLDER)
+            make_tray = tray if tray is not None else Tray
+            if _on_mac():
+                made = make_tray(self._app_state, self._menu_chosen, self._pressed, self._shortcut_is_taken,
+                                 MAC_ICONS_FOLDER, icon_files=MAC_ICON_FILES)
+            else:
+                made = make_tray(self._app_state, self._menu_chosen, self._pressed, self._shortcut_is_taken,
+                                 ICONS_FOLDER)
             self.tray = made if made.available else None
         if self.tray is not None:
             # At the start, so the shortcut works before the brain has said a word.
@@ -686,6 +739,9 @@ class Satellite:
                                       system_volume=self.system_volume is not None,
                                       approves=self.hello is not None, conversations=True,
                                       version=self.version, update_format=self.update_format)
+            # Before the link, so a press can't have opened the microphone for a turn first.
+            if self.system_volume is not None:
+                self._mute_mic_left_open()
             self.link.start()
             threading.Thread(target=self._ring_when_due, daemon=True, name="fallback").start()
             if self.system_volume is not None:
@@ -695,6 +751,8 @@ class Satellite:
             if self.opens:
                 threading.Thread(target=self._keep_apps, daemon=True, name="apps").start()
                 threading.Thread(target=self._keep_windows, daemon=True, name="windows").start()
+            if self.machine == "mac":
+                threading.Thread(target=self._keep_whereabouts, daemon=True, name="whereabouts").start()
             logger.info(f"Satellite '{self.name}' ready, for its brain at {self.address}")
             self._listen_forever()
         finally:
@@ -706,9 +764,14 @@ class Satellite:
 
         Args:
             code: What the program exits with. 1 has systemd start it again - see
-                voice-assistant.service.
+                voice-assistant.service. Only the first stop's code counts, so a SIGTERM
+                after a Quit (mac_main.run stops with 0) leaves the Quit's code, which has
+                the launcher end, rather than one which has it start the satellite again.
+                A Quit's code wins over any earlier one too, so a Quit chosen just after the
+                brain's restart still ends Nova.
         """
-        self._exit_code = code
+        if self._exit_code is None or code == QUIT_CODE:
+            self._exit_code = code
         self._nudged.set()
 
     def shutdown(self, *args):
@@ -869,9 +932,9 @@ class Satellite:
             return
         try:
             if self.system_volume.unmute_if_muted():
-                logger.info("Windows was muted, so it's unmuted for the press")
+                logger.info("The computer was muted, so it's unmuted for the press")
         except Exception as e:
-            logger.warning(f"Couldn't check whether Windows is muted ({type(e).__name__})")
+            logger.warning(f"Couldn't check whether the computer is muted ({type(e).__name__})")
             if isinstance(e, TimeoutError):
                 # Its thread is stuck, so the microphone would only wait as long again.
                 return
@@ -882,13 +945,14 @@ class Satellite:
             try:
                 opened = self.system_volume.unmute_microphone_if_muted()
             except Exception as e:
-                logger.warning(f"Couldn't check whether Windows' microphone is muted ({type(e).__name__})")
+                logger.warning(f"Couldn't check whether the computer's microphone is muted ({type(e).__name__})")
                 return
             if opened:
                 self._mic_held_open = True
+                self._keep_mic_held_open(True)
                 changed = self._note_mic(False)
         if opened:
-            logger.info("Windows' microphone was muted, so it's unmuted for this turn")
+            logger.info("The computer's microphone was muted, so it's unmuted for this turn")
             if changed:
                 self._tray_changed()
 
@@ -911,13 +975,14 @@ class Satellite:
                 self.system_volume.mute_microphone(True)
                 muted = True
             except Exception as e:
-                logger.warning(f"Couldn't mute Windows' microphone again after the recording ({type(e).__name__})")
+                logger.warning(f"Couldn't mute the computer's microphone again after the recording ({type(e).__name__})")
                 muted = False
             self._mic_held_open = False
+            self._keep_mic_held_open(False)
             # One which failed is left on, as last seen, and the tray is told it isn't muted.
             changed = self._note_mic(True if muted else self._mic_seen)
         if muted:
-            logger.info("Windows' microphone is muted again, as it was before the press")
+            logger.info("The computer's microphone is muted again, as it was before the press")
         if changed:
             self._tray_changed()
 
@@ -1458,6 +1523,20 @@ class Satellite:
                 self._mic_minutes = minutes
             else:
                 self._refuse_app("mic_mute_minutes", minutes, "a mute of the microphone lasts as long as it did")
+        home = app.get("home_network")
+        # Only the Mac goes out of the house; the PC never says where it is.
+        if home is not None and self.machine == "mac":
+            try:
+                networks = whereabouts.parse(home) if isinstance(home, str) else None
+            except ValueError:
+                networks = None
+            if networks is None:
+                self._refuse_app("home_network", home, "the home network stays as it was")
+            else:
+                self._refused_app.pop("home_network", None)
+                if networks != self._home_networks:
+                    self._home_networks = networks
+                    self._whereabouts_wanted.set()
         if changed:
             self._tray_changed()
 
@@ -1481,34 +1560,40 @@ class Satellite:
         Gives what the tray shows, from whichever thread it asks on - the tray's own.
 
         Args:
-            opening: Whether the menu is about to be drawn, so Windows' microphone is looked at
-                there and then rather than taken from the last look (the watch, or a change
-                made here).
+            opening: Whether the menu is about to be drawn, so the computer's microphone is
+                looked at there and then rather than taken from the last look (the watch, or a
+                change made here).
 
         Returns:
             Whether the brain is connected, whether the microphone is muted - None when it
-            can't be told, or there's no Windows volume to ask - whether music plays, the
+            can't be told, or there's no computer's volume to ask - whether music plays, the
             shortcut as shown (None for none, or while another program has it), whether
             there's a page which can be opened, whether Nova starts at logon, and whether
-            there are media controls.
+            there are media controls - and whether it's the Mac's menu, which words and shows
+            its shortcut as macOS does.
         """
         shortcut_now = self._shortcut
+        mac = _on_mac()
         return AppState(
             connected=self.link is not None and self.link.connected,
             mic_muted=self._mic_for_the_tray(opening),
             playing=self._music_playing,
-            shortcut=None if shortcut_now is None or self._shortcut_taken else shortcut.shown(shortcut_now),
-            # Only where a page can be opened: without Windows' parts Settings could only fail.
+            shortcut=None if shortcut_now is None or self._shortcut_taken else shortcut.shown(shortcut_now, mac=mac),
+            # Only where a page can be opened: without the computer's parts Settings could only fail.
             page=self._page is not None and self.opens,
             at_logon=not os.path.exists(NO_LOGON_MARK),
             music=self.media is not None,
+            # So the menu says "Start at login", and shows the shortcut as macOS does.
+            mac=mac,
         )
 
     def _mic_for_the_tray(self, opening: bool) -> Optional[bool]:
         """Whether the tray shows the microphone as muted (see _mic_shown), looking first if the menu is opening."""
         if self.system_volume is None:
             return None
-        if not opening:
+        # On a Mac the menu opens on the main thread, which a look (osascript) would hold for
+        # as long as it takes: the microphone watch's last look is used instead.
+        if not opening or _on_mac():
             # Without _mic_lock, which is held across Windows calls that can take seconds if
             # its thread is stuck, and the tray's thread must stay free for a press or a click.
             # Two plain reads: a pair caught half way through a change is put right by the
@@ -1558,7 +1643,7 @@ class Satellite:
             return bool(self.system_volume.microphone_muted())
         except Exception as e:
             if not self._mic_look_failed:
-                logger.warning(f"Couldn't look at whether Windows' microphone is muted ({type(e).__name__})")
+                logger.warning(f"Couldn't look at whether the computer's microphone is muted ({type(e).__name__})")
                 self._mic_look_failed = True
             return None
 
@@ -1650,7 +1735,7 @@ class Satellite:
         # With nothing held: this takes _mic_lock, and the speaker is used after it lets go.
         answer = self._mute_microphone({"mute": not muted, "minutes": self._mic_minutes})
         if "muted" not in answer:
-            logger.info("Windows' microphone couldn't be changed from the menu, so no sound is played")
+            logger.info("The computer's microphone couldn't be changed from the menu, so no sound is played")
             return
         sound = MIC_OFF_SOUND if answer["muted"] else MIC_ON_SOUND
         self.speaker.play_file(os.path.join(self.sounds_folder, sound), volume=self.state.volume("general"))
@@ -1660,13 +1745,13 @@ class Satellite:
         try:
             if os.path.exists(NO_LOGON_MARK):
                 os.remove(NO_LOGON_MARK)
-                logger.info("Nova will start when he signs in to Windows")
+                logger.info("Nova will start when he signs in")
             else:
                 with open(NO_LOGON_MARK, "w"):
                     pass
-                logger.info("Nova won't start when he signs in to Windows")
+                logger.info("Nova won't start when he signs in")
         except OSError as e:
-            logger.warning(f"Couldn't change whether Nova starts with Windows ({type(e).__name__})")
+            logger.warning(f"Couldn't change whether Nova starts at sign-in ({type(e).__name__})")
         self._tray_changed()
 
     def _leave(self, code: int, why: str):
@@ -1819,14 +1904,14 @@ class Satellite:
             self._apps_wanted.clear()
             if time.monotonic() >= build_at:
                 try:
-                    items = pc_apps.catalogue()
+                    items = self._apps_api.catalogue()
                 except Exception as e:
                     logger.warning(f"Couldn't list what this computer can open ({type(e).__name__})")
                 else:
                     with self._apps_lock:
                         self._apps = {item["id"]: item for item in items}
                     # So a game's window is known by its name here, as "close Fortnite" says it.
-                    pc_windows.set_installed(items)
+                    self._windows_api.set_installed(items)
                     logger.info(f"Found {len(items)} things this computer can open")
                 build_at = time.monotonic() + APPS_EVERY
             with self._apps_lock:
@@ -1834,13 +1919,45 @@ class Satellite:
             self._send_list("apps", [{key: app[key] for key in ("id", "name", "kind")} for app in apps[:MOST_APPS]])
             self._apps_wanted.wait(max(0.0, build_at - time.monotonic()))
 
+    def _keep_whereabouts(self):
+        """
+        Tells the brain whether this Mac is on the home network: once on each connection, as soon
+        as the home network is known, and again whenever a look every WHEREABOUTS_EVERY seconds
+        finds it has changed. Nothing is said while no home network has ever been known, so the
+        brain takes the Mac for at home, as it always has; one which stops being known after it
+        was is said as at home, so the brain isn't left thinking the Mac is away.
+        """
+        # The connection last told, and what it was told.
+        told: Tuple[int, Optional[bool]] = (0, None)
+        while not self._finished.is_set():
+            self._whereabouts_wanted.clear()
+            connection = self._connection
+            try:
+                home = whereabouts.at_home(self._home_networks, whereabouts.source_address)
+            except Exception as e:
+                # Never the end of the thread, nor a change: the next look tries again.
+                logger.warning(f"Couldn't tell whether this computer is at home ({type(e).__name__})")
+            else:
+                if home is None and told[1] is not None:
+                    # No home network any more, after one was known: what the brain takes on its own.
+                    home = True
+                link = self.link
+                if home is not None and told != (connection, home) and link is not None:
+                    # Not noted as told if it wasn't sent, so the next look, or connection, tries again.
+                    if link.send("at_home", home=home):
+                        if told[1] is not None and told[1] != home:
+                            logger.info("This computer is at home again" if home
+                                        else "This computer is away from home")
+                        told = (connection, home)
+            self._whereabouts_wanted.wait(WHEREABOUTS_EVERY)
+
     def _keep_windows(self):
         """Looks at which programs have a window open every WINDOWS_EVERY seconds, and sends the brain their names."""
         failing = False
         while not self._finished.is_set():
             self._windows_wanted.clear()
             try:
-                names = pc_windows.open_windows()
+                names = self._windows_api.open_windows()
             except Exception as e:
                 # Once until it works again, as it's looked at every few seconds.
                 if not failing:
@@ -1938,6 +2055,8 @@ class Satellite:
             return self._change_volume(message), None
         if action == "mic":
             return self._mute_microphone(message), None
+        if action == "power":
+            return self._power(message)
         if not self.opens or action not in protocol.COMPUTER_ACTIONS:
             return {"error": CANT_DO}, None
         if action == "open":
@@ -1964,13 +2083,18 @@ class Satellite:
             name = message.get("name")
             if not isinstance(name, str) or not name.strip():
                 return {"error": CANT_DO}, None
-            closed = pc_windows.close(name)
+            closed = self._windows_api.close(name)
             if closed is None:
                 return {"error": f"{name.strip()} isn't open."}, None
             logger.info(f"Closing {closed}")
             return {"said": f"Closing {closed}."}, None
         if action == "close_front":
-            closed = pc_windows.close_front()
+            try:
+                closed = self._windows_api.close_front()
+            except PermissionError:
+                # On a Mac, until Nova is allowed the Accessibility API: said, so he knows why.
+                logger.info("Couldn't close the window in front, as Nova isn't allowed Accessibility")
+                return {"error": NEEDS_ACCESS}, None
             if closed is None:
                 return {"error": NOTHING_TO_CLOSE}, None
             logger.info(f"Closing {closed}, which was in front")
@@ -1979,13 +2103,13 @@ class Satellite:
             name = message.get("name")
             if not isinstance(name, str) or not name.strip():
                 return {"error": CANT_DO}, None
-            hidden = pc_windows.hide(name)
+            hidden = self._windows_api.hide(name)
             if hidden is None:
                 return {"error": f"{name.strip()} isn't open."}, None
             logger.info(f"Hiding {hidden}")
             return {"said": f"Hiding {hidden}."}, None
         if action == "hide_front":
-            hidden = pc_windows.hide_front()
+            hidden = self._windows_api.hide_front()
             if hidden is None:
                 return {"error": NOTHING_TO_HIDE}, None
             logger.info(f"Hiding {hidden}, which was in front")
@@ -1993,15 +2117,44 @@ class Satellite:
         # One added to the protocol which this satellite doesn't know yet.
         return {"error": CANT_DO}, None
 
+    def _power(self, message: Dict) -> Tuple[Dict, Optional[Callable[[], object]]]:
+        """
+        One of the Mac's power words, done by the Mac itself once the brain has its answer - so
+        the brain can play the chime before a shut down. Anywhere but a Mac it's refused, as the
+        PC's power is HASS.Agent's. With check, it's only asked whether it may - which for shut
+        down and restart is whether System Events will take it, so a refusal is said rather than
+        chimed. The brain checks first, so the real one isn't checked again: that would only hold
+        it up after the chime.
+        """
+        kind = message.get("kind")
+        if not _on_mac() or kind not in protocol.POWER_KINDS:
+            return {"error": CANT_DO}, None
+        if message.get("check") is True:
+            if kind in mac_power.NEEDS_AUTOMATION and not mac_power.may_control():
+                return {"error": NEEDS_AUTOMATION}, None
+            return {"said": "Done."}, None
+        logger.info(f"Doing the Mac's power word {kind}")
+
+        def act():
+            try:
+                mac_power.act(kind)
+            except Exception as e:
+                # Only its type: a failed command's output could hold what's his. Already answered,
+                # and the chime played, so it's only logged.
+                logger.warning(f"The Mac couldn't do its power word {kind} ({type(e).__name__})")
+
+        return {"said": "Done."}, act
+
     def _open(self, target: str, said: str, browser: bool) -> Tuple[Dict, Optional[Callable[[], object]]]:
         """Opens an app's target or a web address, then has it brought to the front once the brain has its answer."""
-        before = pc_windows.ready_to_open()
+        windows = self._windows_api
+        before = windows.ready_to_open()
         try:
-            pc_windows.start(target)
+            windows.start(target)
         except OSError as e:
-            logger.warning(f"Windows couldn't open it ({type(e).__name__})")
+            logger.warning(f"{'Windows' if _on_windows() else 'The Mac'} couldn't open it ({type(e).__name__})")
             return {"error": COULDNT_OPEN}, None
-        return {"said": said}, lambda: pc_windows.bring_to_front(before, browser=browser)
+        return {"said": said}, lambda: windows.bring_to_front(before, browser=browser)
 
     def _change_volume(self, message: Dict) -> Dict:
         """Changes Windows' own volume as the brain asked, and says what it is now."""
@@ -2022,9 +2175,9 @@ class Satellite:
         try:
             now = self.system_volume.change(**change)
         except Exception as e:
-            logger.warning(f"Couldn't change Windows' volume ({type(e).__name__})")
+            logger.warning(f"Couldn't change the computer's volume ({type(e).__name__})")
             return {"error": NO_VOLUME}
-        logger.info(f"Windows' volume is at {now['level']} percent{', muted' if now['muted'] else ''}")
+        logger.info(f"The computer's volume is at {now['level']} percent{', muted' if now['muted'] else ''}")
         return {"said": "Muted." if now["muted"] else f"Volume {now['level']} percent.", **now}
 
     def _play_before_muting(self):
@@ -2039,7 +2192,7 @@ class Satellite:
             if playback is not None:
                 playback.wait(MUTE_SOUND_WAIT)
         except Exception as e:
-            logger.warning(f"Couldn't play the sound before muting Windows ({type(e).__name__})")
+            logger.warning(f"Couldn't play the sound before muting the computer ({type(e).__name__})")
 
     def _mute_microphone(self, message: Dict) -> Dict:
         """
@@ -2056,7 +2209,7 @@ class Satellite:
             try:
                 muted = self.system_volume.mute_microphone(mute)
             except Exception as e:
-                logger.warning(f"Couldn't change Windows' microphone ({type(e).__name__})")
+                logger.warning(f"Couldn't change the computer's microphone ({type(e).__name__})")
                 return {"error": NO_MICROPHONE}
             # Said by voice, so a press's recording ending doesn't change it back.
             self._mic_held_open = False
@@ -2065,18 +2218,62 @@ class Satellite:
         self._mic_changed.set()
         if changed:
             self._tray_changed()
-        logger.info(f"Windows' microphone is {f'muted for {minutes} minutes' if muted else 'on'}")
+        logger.info(f"The computer's microphone is {f'muted for {minutes} minutes' if muted else 'on'}")
         return {"said": "Microphone off." if muted else "Microphone on.", "muted": muted}
 
-    def _load_mic_mute(self) -> Optional[float]:
-        """When a mute of Windows' microphone by Nova from before a restart ends - or None for none."""
+    def _load_mic_mute(self) -> Tuple[Optional[float], bool]:
+        """
+        Reads MIC_MUTE_FILE once.
+
+        Returns:
+            When a mute of Windows' microphone by Nova from before a restart ends - or None for
+            none - and whether a press's turn had the microphone open when the satellite stopped.
+        """
         try:
             kept = storage.load_json(MIC_MUTE_FILE)
         except (OSError, ValueError) as e:
-            logger.warning(f"Couldn't read when Windows' microphone comes back on ({type(e).__name__})")
-            return None
-        until = kept.get("until") if isinstance(kept, dict) else None
-        return float(until) if isinstance(until, (int, float)) and not isinstance(until, bool) else None
+            logger.warning(f"Couldn't read when the computer's microphone comes back on ({type(e).__name__})")
+            return None, False
+        if not isinstance(kept, dict):
+            return None, False
+        until = kept.get("until")
+        until = float(until) if isinstance(until, (int, float)) and not isinstance(until, bool) else None
+        return until, kept.get("held_open") is True
+
+    def _keep_mic_held_open(self, held: bool):
+        """
+        Notes in MIC_MUTE_FILE, beside the hour, that a press's turn is holding the microphone open
+        - or that it no longer is - so a restart in the middle of the turn isn't taken for his
+        unmuting it by hand. Only while an hour runs. Call with _mic_lock held.
+        """
+        if self._mic_until is None:
+            return
+        try:
+            storage.save_json(MIC_MUTE_FILE, {"until": self._mic_until, **({"held_open": True} if held else {})})
+        except OSError as e:
+            logger.warning(f"Couldn't keep that a turn has the microphone open ({type(e).__name__})")
+
+    def _mute_mic_left_open(self):
+        """
+        As the satellite starts: mutes the microphone again if a turn which never finished left it
+        open, and carries on the hour as it was, not taking it for a hand unmute.
+        """
+        if not self._mic_left_open:
+            return
+        self._mic_left_open = False
+        with self._mic_lock:
+            if self._mic_until is None or time.time() >= self._mic_until or self._mic_held_open:
+                return
+            try:
+                muted = self.system_volume.mute_microphone(True)
+            except Exception as e:
+                logger.warning(f"Couldn't mute the computer's microphone again ({type(e).__name__})")
+                return
+            self._keep_mic_held_open(False)
+            changed = self._note_mic(muted)
+        logger.info("The computer's microphone was left open by a turn that didn't finish, so it's muted again")
+        if changed:
+            self._tray_changed()
 
     def _keep_mic_mute(self, until: Optional[float]):
         """Notes when Windows' microphone comes back on, or that it won't, here and in MIC_MUTE_FILE. Call with _mic_lock held."""
@@ -2089,7 +2286,7 @@ class Satellite:
                 storage.save_json(MIC_MUTE_FILE, {"until": until})
         except OSError as e:
             # Kept here all the same: only a restart before it's due would lose it.
-            logger.warning(f"Couldn't keep when Windows' microphone comes back on ({type(e).__name__})")
+            logger.warning(f"Couldn't keep when the computer's microphone comes back on ({type(e).__name__})")
 
     def _unmute_mic_when_due(self):
         """Waits for a mute of Windows' microphone by Nova to run out, and turns it back on, until the satellite stops."""
@@ -2135,7 +2332,7 @@ class Satellite:
         if changed:
             self._tray_changed()
         if ended:
-            logger.info("Windows' microphone was turned back on by hand, so Nova's mute of it is over")
+            logger.info("The computer's microphone was turned back on by hand, so Nova's mute of it is over")
         return ended
 
     def _mic_mute_ran_out(self, until: float):
@@ -2156,15 +2353,15 @@ class Satellite:
                 # Asked whatever the press did: he may have muted it by hand during the turn.
                 back_on = self.system_volume.unmute_microphone_if_muted() or held
             except Exception as e:
-                logger.warning(f"Couldn't turn Windows' microphone back on ({type(e).__name__})")
+                logger.warning(f"Couldn't turn the computer's microphone back on ({type(e).__name__})")
                 return
             changed = self._note_mic(False)
         if changed:
             self._tray_changed()
         if not back_on:
-            logger.info("Nova's mute of Windows' microphone ran out, but it was already on")
+            logger.info("Nova's mute of the computer's microphone ran out, but it was already on")
             return
-        logger.info("Nova's mute of Windows' microphone ran out, so it's back on")
+        logger.info("Nova's mute of the computer's microphone ran out, so it's back on")
         self.speaker.play_file(os.path.join(self.sounds_folder, MIC_ON_SOUND), volume=self.state.volume("general"))
 
     def _restart(self, message: Dict, payload: bytes):
@@ -2593,6 +2790,7 @@ class Satellite:
         self._connection += 1
         self._apps_wanted.set()
         self._windows_wanted.set()
+        self._whereabouts_wanted.set()
         self._tray_changed()
         # Whether another program has the shortcut, taken or not, so a brain which has just
         # started hears it too. Not under _lock: the tray's own thread tells it as well.
@@ -2825,6 +3023,7 @@ class Satellite:
         # So the list threads see it now, not at their next look.
         self._apps_wanted.set()
         self._windows_wanted.set()
+        self._whereabouts_wanted.set()
         if self.press_listener is not None:
             # First, so no press arrives to start a recording of a satellite shutting down.
             self.press_listener.close()
@@ -2857,12 +3056,33 @@ class Satellite:
         logger.info("Shut down cleanly")
 
 
+def _run_on_mac() -> int:
+    """
+    Runs the satellite on a Mac. AppKit's loop has the main thread - for the menu bar, the
+    shortcut, the orb and Now Playing - and the satellite is made, runs and closes down on a
+    thread of its own; mac_main.run stops it on SIGINT and SIGTERM. Opening the app again
+    opens the settings page, on a thread of its own too, as opening waits for the Mac and
+    the main thread mustn't.
+
+    Returns:
+        What the process exits with - see mac_main.run.
+    """
+    def reopen(made: "Satellite"):
+        threading.Thread(target=made._open_page, daemon=True, name="reopen").start()
+
+    # macOS ending the app (a log out, a restart, a Quit from Activity Monitor) is a Quit, so
+    # the launcher ends rather than starting the satellite again.
+    return mac_main.run(lambda: Satellite(Config()), on_reopen=reopen, terminate_code=QUIT_CODE)
+
+
 if __name__ == "__main__":
     paths.make_folders()
     # The log the README and the soak monitor point to.
     setup_logging(os.path.join(paths.LOGS_DIR, "smart_assistant.log"))
     # The satellite's password, the one secret it keeps - see paths.py.
     paths.load_secrets()
+    if sys.platform == "darwin":
+        sys.exit(_run_on_mac())
     satellite = Satellite(Config())
     # Ctrl+C and systemd's stop both end the main loop - see Satellite.shutdown.
     signal.signal(signal.SIGINT, satellite.shutdown)

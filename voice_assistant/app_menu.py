@@ -22,6 +22,8 @@ class AppState(NamedTuple):
         at_logon: Whether the app starts when he signs in.
         music: Whether the app has media controls, without which the brain ignores a press of
             Play / Pause or Next from it.
+        mac: Whether this is the Mac's app, which says "Start at login" where Windows says
+            "Start with Windows".
     """
 
     connected: bool
@@ -31,6 +33,7 @@ class AppState(NamedTuple):
     page: bool
     at_logon: bool
     music: bool = True
+    mac: bool = False
 
 
 class Item(NamedTuple):
@@ -80,7 +83,7 @@ def items(state: AppState) -> List[Item]:
         Item("mute", "Mute microphone", ticked=state.mic_muted is True, enabled=state.mic_muted is not None),
         SEPARATOR,
         Item("settings", "Settings", enabled=state.page),
-        Item("at_logon", "Start with Windows", ticked=state.at_logon),
+        Item("at_logon", "Start at login" if state.mac else "Start with Windows", ticked=state.at_logon),
         Item("restart", "Restart Nova"),
         Item("quit", "Quit"),
     ]

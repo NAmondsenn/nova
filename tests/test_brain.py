@@ -4573,7 +4573,7 @@ def test_without_an_mqtt_host_there_is_no_usage_device(make_brain):
 
 
 def test_with_an_mqtt_host_the_usage_device_shows_the_brains_log(make_brain):
-    brain = make_brain(usage=USAGE, mqtt={"host": "10.10.0.50", "port": 1883, "username": "nova"})
+    brain = make_brain(usage=USAGE, mqtt={"host": "192.0.2.50", "port": 1883, "username": "nova"})
     assert isinstance(brain.usage_device, UsageDevice) and brain.usage_device.usage is brain.usage
 
 
@@ -4582,7 +4582,7 @@ def test_without_an_mqtt_host_there_is_no_music_device(make_brain):
 
 
 def test_with_an_mqtt_host_the_music_device_shows_the_listening_stats(make_brain):
-    brain = make_brain(usage=USAGE, mqtt={"host": "10.10.0.50", "port": 1883, "username": "nova"})
+    brain = make_brain(usage=USAGE, mqtt={"host": "192.0.2.50", "port": 1883, "username": "nova"})
     assert isinstance(brain.music_device, MusicDevice) and brain.music_device.listening is brain.listening
 
 
@@ -4938,6 +4938,77 @@ def test_every_session_gets_the_approvals(brain, connect, monkeypatch):
     connect(brain, "kitchen", KITCHEN)
     for name in ("bedroom", "kitchen"):
         assert connected(brain, name).actions.approvals is brain.approvals
+
+
+# Away from home - see the design's "Away from home"
+
+def mac_in_the_bedroom(named, connect, home):
+    """The Mac, in the bedroom with the Pi as far as Home Assistant knows, connected and saying whether it's at home."""
+    named.rooms.set_area("bedroom", "Bedroom")
+    named.rooms.set_area("mac", "Bedroom")
+    serving(named)
+    connect(named, "bedroom", BEDROOM)
+    mac = connect(named, "mac", "the-macs-password", push_to_talk=True, machine="mac")
+    session = connected(named, "mac")
+    connected(named, "bedroom")
+    mac.say("at_home", home=home)
+    assert wait_for(lambda: session.satellite.away is not home)
+    return session
+
+
+def test_a_timer_set_at_an_away_mac_rings_on_it(named, connect):
+    mac_in_the_bedroom(named, connect, home=False)
+    assert named.away("mac") is True and named.away("bedroom") is False
+    assert named.ring_on("mac") == "mac"
+
+
+def test_an_away_mac_is_alone_in_its_room(named, connect):
+    session = mac_in_the_bedroom(named, connect, home=False)
+    # Its stop, pause and volume don't reach the house, nor the house's reach it.
+    assert named.room_of("mac") == ["mac"] and named.room_sessions("mac") == [session]
+    assert named.room_of("bedroom") == ["bedroom"]
+
+
+def test_at_home_the_mac_rings_on_the_rooms_always_on_satellite(named, connect):
+    session = mac_in_the_bedroom(named, connect, home=True)
+    assert named.away("mac") is False
+    assert named.ring_on("mac") == "bedroom"
+    assert named.room_of("mac") == ["mac", "bedroom"] and named.room_of("bedroom") == ["bedroom", "mac"]
+    # And again once it has been away and come home.
+    session.satellite.away = True
+    assert named.ring_on("mac") == "mac"
+    session.satellite.away = False
+    assert named.ring_on("mac") == "bedroom"
+
+
+def test_a_satellite_not_connected_or_put_in_by_hand_is_at_home(named):
+    assert named.away("mac") is False
+    put_in_session(named, "pc")
+    assert named.away("pc") is False
+    # One which said it was away, and whose connection has gone, is at home again.
+    named.sessions["mac"] = SimpleNamespace(satellite=SimpleNamespace(connected=False, away=True))
+    assert named.away("mac") is False and named.ring_on("mac") != "mac"
+    named.sessions["mac"].satellite.connected = True
+    assert named.away("mac") is True
+    del named.sessions["mac"]
+
+
+def test_the_app_gets_the_brains_own_network_when_none_is_set(make_brain, monkeypatch, passwords):
+    read = []
+    monkeypatch.setattr(brain_module, "home_networks",
+                        lambda: read.append(True) or ["192.0.2.0/24", "198.51.100.0/24"])
+    brain = make_brain()
+    passwords.add("mac", "the-macs-password")
+    asked = SimpleNamespace(brain=brain, satellite=SimpleNamespace(name="mac", push_to_talk=True))
+    assert session_module.Session._app(asked)["home_network"] == "192.0.2.0/24,198.51.100.0/24"
+    # One he has set is sent as it is, read at each send so a save reaches the Mac at once.
+    brain.config.apply({("computer", "home_network"): "10.0.0.0/8"})
+    assert session_module.Session._app(asked)["home_network"] == "10.0.0.0/8"
+    brain.config.apply({("computer", "home_network"): "  "})
+    assert session_module.Session._app(asked)["home_network"] == "192.0.2.0/24,198.51.100.0/24"
+    # Read once, at start.
+    assert read == [True]
+    assert ("computer", "home_network") in brain_module.SENT_IN_STATE
 
 
 def test_a_satellite_behind_is_sent_the_brains_commit_as_it_connects(make_brain, tmp_path, monkeypatch, passwords):

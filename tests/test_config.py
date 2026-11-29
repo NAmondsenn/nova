@@ -388,6 +388,8 @@ IN_AND_OUT = {
     ("football", "stale_after"): ([120, 300], [119, 301, 200.5, True]),
     ("football", "kickoff_minutes"): ([2, 15, 120], [1, 121, 15.5, True]),
     ("computer", "mic_mute_minutes"): ([1, 60, 1440], [0, 1441, 30.5, True]),
+    ("computer", "home_network"): (["", "192.168.1.0/24", "10.0.0.0/8, 192.168.1.0/24"],
+                                   ["home", "10.0.0.0/33", "2001:db8::/32", 24, None]),
     # 0 minutes is asking every time; a wait under a minute can't be answered.
     ("approvals", "trust_minutes"): ([0, 5, 60], [-1, 61, 2.5, True]),
     ("approvals", "wait_minutes"): ([1, 2, 10], [0, 11, 1.5, True]),
@@ -1024,6 +1026,14 @@ def test_the_screen_orbs_place_and_size_are_choices(tmp_path):
     computer = Config(path=str(tmp_path / "none.yaml")).section("computer")
     assert (computer["screen_orb"], computer["screen_orb_place"], computer["screen_orb_size"]) == (
         True, "bottom centre", "medium")
+
+
+def test_home_network_takes_cidrs_or_nothing():
+    # Blank is the brain's own network.
+    for fine in ("", "10.0.0.0/8, 192.168.1.0/24"):
+        assert limit_problem("computer", "home_network", fine) is None
+    for refused in ("home", "10.0.0.0/33", 24):
+        assert limit_problem("computer", "home_network", refused).startswith("should be")
 
 
 def test_no_restart_stops_after_the_settings_check(tmp_path):

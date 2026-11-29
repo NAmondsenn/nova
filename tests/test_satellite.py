@@ -12,6 +12,7 @@ import logging
 import os
 import queue
 import socket
+import subprocess
 import threading
 import time
 import types
@@ -29,6 +30,7 @@ from voice_assistant.notes import NoteRefused
 from voice_assistant.press import PressListener
 from voice_assistant.screen_orb import LINGER
 from voice_assistant.shortcut import Shortcut
+from voice_assistant.tray import MAC_ICON_FILES
 from voice_assistant.update_install import InstallRefused
 from voice_assistant.update_receive import NOT_FROM_THE_BRAIN, WRONG_FORMAT
 from voice_assistant.update_state import UpdateState
@@ -2894,10 +2896,9 @@ def test_both_lists_are_sent_again_to_a_brain_reached_again(brain, make, pc):
 def test_open_unknown_id_refused(brain, make, pc):
     pressable(brain, make)
     assert ask_computer(brain, "computer-1", action="open", item="cccccccccccc") == {
-        "type": "computer_done", "id": "computer-1", "error": "That's not on this PC any more."}
+        "type": "computer_done", "id": "computer-1", "error": satellite.NOT_HERE}
     # Not even what launches one, given as its id.
-    assert ask_computer(brain, "computer-2", action="open", item=PC_APPS[1]["target"])["error"] == \
-        "That's not on this PC any more."
+    assert ask_computer(brain, "computer-2", action="open", item=PC_APPS[1]["target"])["error"] == satellite.NOT_HERE
     assert pc.started == []
 
 
@@ -3024,7 +3025,7 @@ def test_a_press_unmutes_a_muted_windows_before_the_chime(brain, make, pc, caplo
     made, order = press_on_pc(brain, make, muted=True)
     assert order == ["unmute", "chime"]
     assert made.system_volume.changes == []
-    assert "Windows was muted, so it's unmuted for the press" in caplog.text
+    assert "The computer was muted, so it's unmuted for the press" in caplog.text
 
 
 def test_a_press_leaves_windows_alone_when_it_is_not_muted(brain, make, pc):
@@ -3057,7 +3058,7 @@ def test_a_press_works_without_a_system_volume(brain, make, monkeypatch, downloa
 def test_a_press_still_chimes_when_windows_does_not_answer(brain, make, pc, caplog):
     made, order = press_on_pc(brain, make, muted=True, fail=True)
     assert order == ["chime"]
-    assert "Couldn't check whether Windows is muted (TimeoutError)" in caplog.text
+    assert "Couldn't check whether the computer is muted (TimeoutError)" in caplog.text
 
 
 def test_mic_mutes_and_unmutes_windows_microphone(brain, make, pc):
@@ -3109,7 +3110,7 @@ def test_a_mute_by_nova_runs_out_and_the_microphone_comes_back_on_with_a_sound(b
     assert made.system_volume.mic_muted is False and made.system_volume.mic_unmutes == 1
     assert mic_on_sounds(made) == [os.path.join(made.sounds_folder, "mic_on.wav")]
     assert not os.path.exists(satellite.MIC_MUTE_FILE)
-    assert "Nova's mute of Windows' microphone ran out, so it's back on" in caplog.text
+    assert "Nova's mute of the computer's microphone ran out, so it's back on" in caplog.text
 
 
 def test_a_mute_run_out_after_a_hand_unmute_does_nothing(brain, make, pc, monkeypatch, caplog):
@@ -3166,6 +3167,61 @@ def test_a_mute_by_nova_outlives_a_restart_of_the_satellite(brain, make, pc, mon
     assert again.system_volume.mic_muted is False and not os.path.exists(satellite.MIC_MUTE_FILE)
 
 
+def test_a_press_holding_the_microphone_open_is_kept_with_the_hour(brain, make, pc):
+    made = pressable(brain, make)
+    ask_computer(brain, "computer-1", action="mic", mute=True, minutes=1)
+    until = made._mic_until
+    assert storage.load_json(satellite.MIC_MUTE_FILE) == {"until": until}
+    made.longest_request = 30
+    made._pressed()
+    assert wait_for(lambda: made._mic_held_open)
+    assert storage.load_json(satellite.MIC_MUTE_FILE) == {"until": until, "held_open": True}
+    brain.say("stop_listening")
+    end_turn(brain)
+    assert wait_for(lambda: not made._mic_held_open)
+    assert storage.load_json(satellite.MIC_MUTE_FILE) == {"until": until}
+
+
+def test_a_microphone_left_open_by_a_turn_which_didnt_finish_is_muted_again(brain, make, pc, monkeypatch, caplog):
+    # The satellite restarted in the middle of a press's turn: the microphone is on, but not by hand.
+    caplog.set_level("INFO")
+    until = time.time() + 600
+    storage.save_json(satellite.MIC_MUTE_FILE, {"until": until, "held_open": True})
+    made = pressable(brain, make)
+    assert wait_for(lambda: made.system_volume.mic_muted is True)
+    assert made._mic_until == until
+    assert storage.load_json(satellite.MIC_MUTE_FILE) == {"until": until}
+    assert "left open by a turn that didn't finish, so it's muted again" in caplog.text
+    assert mic_on_sounds(made) == []
+
+
+def test_a_voice_mute_or_unmute_during_a_held_turn_clears_the_flag_in_the_file(brain, make, pc):
+    made = pressable(brain, make)
+    ask_computer(brain, "computer-1", action="mic", mute=True, minutes=1)
+    made.longest_request = 30
+    made._pressed()
+    assert wait_for(lambda: made._mic_held_open)
+    ask_computer(brain, "computer-2", action="mic", mute=True, minutes=1)
+    assert "held_open" not in storage.load_json(satellite.MIC_MUTE_FILE)
+
+
+def test_a_voice_unmute_during_a_held_turn_ends_the_hour_in_the_file(brain, make, pc):
+    made = pressable(brain, make)
+    ask_computer(brain, "computer-1", action="mic", mute=True, minutes=1)
+    made.longest_request = 30
+    made._pressed()
+    assert wait_for(lambda: storage.load_json(satellite.MIC_MUTE_FILE).get("held_open") is True)
+    ask_computer(brain, "computer-3", action="mic", mute=False, minutes=1)
+    assert not os.path.exists(satellite.MIC_MUTE_FILE)
+
+
+def test_an_hour_which_ran_out_with_a_turn_open_is_not_muted_again(brain, make, pc, monkeypatch):
+    storage.save_json(satellite.MIC_MUTE_FILE, {"until": time.time() - 5, "held_open": True})
+    made = pressable(brain, make)
+    assert wait_for(lambda: not os.path.exists(satellite.MIC_MUTE_FILE))
+    assert made.system_volume.mic_muted is False
+
+
 def test_a_mute_which_ran_out_while_the_satellite_was_off_ends_as_it_starts(brain, make, pc, monkeypatch):
     storage.save_json(satellite.MIC_MUTE_FILE, {"until": time.time() - 5})
     monkeypatch.setattr(satellite, "SystemVolume", MutedMicVolume)
@@ -3187,14 +3243,14 @@ def test_a_press_unmutes_a_muted_microphone_for_the_turn_only(brain, make, pc, c
     # On before the press sound, which comes before any of the recording is sent.
     assert order == ["mic unmute", "chime"]
     assert made.system_volume.audio_before_mic_unmute == 0
-    assert "Windows' microphone was muted, so it's unmuted for this turn" in caplog.text
+    assert "The computer's microphone was muted, so it's unmuted for this turn" in caplog.text
     # Still on once the recording has ended: the turn isn't over until the brain says.
     time.sleep(0.2)
     assert made.system_volume.mic_muted is False
     end_turn(brain)
     assert wait_for(lambda: "mic mute" in order)
     assert order == ["mic unmute", "chime", "mic mute"] and made.system_volume.mic_muted is True
-    assert "Windows' microphone is muted again, as it was before the press" in caplog.text
+    assert "The computer's microphone is muted again, as it was before the press" in caplog.text
 
 
 def test_the_microphone_stays_on_for_the_answer_to_a_question(brain, make, pc):
@@ -3347,7 +3403,7 @@ def test_a_microphone_which_cant_be_looked_at_is_logged_once(brain, make, pc, mo
     until = made._mic_until
     made.system_volume.mic_fail = True
     time.sleep(0.2)
-    assert caplog.text.count("Couldn't look at whether Windows' microphone is muted (OSError)") == 1
+    assert caplog.text.count("Couldn't look at whether the computer's microphone is muted (OSError)") == 1
     assert made._mic_until == until
 
 
@@ -3417,7 +3473,7 @@ def test_a_press_leaves_the_microphone_alone_when_it_is_not_muted(brain, make, p
 def test_a_press_goes_on_when_the_microphone_cant_be_reached(brain, make, pc, caplog):
     made, order = press_on_pc(brain, make, muted=True, mic_fail=True)
     assert order == ["unmute", "chime"]
-    assert "Couldn't check whether Windows' microphone is muted (OSError)" in caplog.text
+    assert "Couldn't check whether the computer's microphone is muted (OSError)" in caplog.text
 
 
 def test_the_system_volume_is_closed_with_the_satellite(brain, make, pc):
@@ -3946,12 +4002,13 @@ class FakeTray:
     available = True
     made = []
 
-    def __init__(self, read_state, on_choice, on_shortcut, on_taken, icons):
+    def __init__(self, read_state, on_choice, on_shortcut, on_taken, icons, icon_files=None):
         self.read_state = read_state
         self.on_choice = on_choice
         self.on_shortcut = on_shortcut
         self.on_taken = on_taken
         self.icons = icons
+        self.icon_files = icon_files
         self.shortcuts = []
         self.changes = []
         self.closes = 0
@@ -3985,8 +4042,9 @@ def app_warnings(caplog, field):
 
 def test_the_tray_is_made_with_the_icons_and_reads_the_state_as_it_is_made(brain, make):
     made = tray_pressable(brain, make)
-    assert made.tray.icons == satellite.ICONS_FOLDER
+    assert made.tray.icons == satellite.ICONS_FOLDER and made.tray.icon_files is None
     assert os.path.isfile(os.path.join(made.tray.icons, "nova.ico"))
+    assert made.tray.first_state.mac is False
     assert made.tray.on_shortcut == made._pressed and made.tray.on_choice == made._menu_chosen
     # Read before the brain was reached, with nothing known yet.
     assert made.tray.first_state.connected is False and made.tray.first_state.playing is None
@@ -4191,6 +4249,17 @@ def test_opening_the_menu_looks_at_the_microphone_afresh(brain, make, pc, monkey
     # That look is now what it shows, and the icon is told.
     assert made._app_state().mic_muted is True and looks == [1]
     assert len(made.tray.changes) > told
+
+
+def test_opening_the_menu_on_a_mac_takes_the_last_look(brain, make, mac, monkeypatch):
+    # The Mac's menu opens on the main thread, which a look at the microphone would hold.
+    monkeypatch.setattr(satellite, "MIC_WATCH", 1000)
+    made = tray_pressable(brain, make)
+    looks = []
+    volume = made.system_volume
+    volume.microphone_muted = lambda: looks.append(1) or volume.mic_muted
+    volume.mic_muted = True
+    assert made._app_state(True).mic_muted is False and looks == []
 
 
 def test_the_state_never_waits_on_the_microphone_lock(brain, make, pc, monkeypatch):
@@ -4519,7 +4588,7 @@ def test_mute_from_the_menu_which_fails_plays_nothing(brain, make, pc, caplog):
     with caplog.at_level(logging.INFO):
         made.tray.on_choice("mute")
     assert made.speaker.files() == [] and made._mic_until is None
-    assert "Couldn't change Windows' microphone" in caplog.text
+    assert "Couldn't change the computer's microphone" in caplog.text
 
 
 def test_mute_from_the_menu_does_nothing_with_no_microphone_to_reach(brain, make, pc):
@@ -4647,7 +4716,7 @@ def test_start_with_windows_which_cant_be_saved_is_logged(brain, make, tmp_path,
     made = tray_pressable(brain, make)
     with caplog.at_level(logging.WARNING):
         made.tray.on_choice("at_logon")
-    assert "Couldn't change whether Nova starts with Windows" in caplog.text
+    assert "Couldn't change whether Nova starts at sign-in" in caplog.text
     assert made._app_state().at_logon is True
 
 
@@ -4660,6 +4729,26 @@ def test_restart_and_quit_stop_with_their_codes(brain, make, choice, code):
     assert made.exited == [code]
     # Closed at once by the choice, so the icon goes, and again by the clean up.
     assert tray.closes == 2 and made.speaker.closed
+
+
+def test_a_stop_after_quit_keeps_the_quit_code(brain, make):
+    # On a Mac a SIGTERM stops the satellite with 0 (mac_main.run): arriving after a Quit, it
+    # mustn't turn the Quit into a plain exit, which the launcher starts again.
+    made = tray_pressable(brain, make)
+    made.tray.on_choice("quit")
+    made.stop(0)
+    assert wait_for(lambda: made.exited)
+    assert made.exited == [satellite.QUIT_CODE]
+
+
+def test_a_quit_after_the_brains_restart_still_quits(brain, make):
+    # The brain's restart stops the satellite with 1 between turns; a Quit chosen before then
+    # must still end Nova rather than have the launcher start it again.
+    made = tray_pressable(brain, make)
+    made.stop(1)
+    made.tray.on_choice("quit")
+    assert wait_for(lambda: made.exited)
+    assert made.exited == [satellite.QUIT_CODE]
 
 
 def test_quit_while_recording_cleans_up_and_exits_with_quit_code(brain, make, pc, tmp_path):
@@ -5015,7 +5104,7 @@ def test_starting_a_conversation_unmutes_windows(brain, make, pc, caplog):
     conversation(brain)
     assert wait_for(lambda: volume.mic_muted is False and volume.muted is False)
     assert volume.mic_unmutes == 1 and volume.unmutes == 1
-    assert "Windows' microphone was muted, so it's unmuted for this turn" in caplog.text
+    assert "The computer's microphone was muted, so it's unmuted for this turn" in caplog.text
 
     # A turn's end doesn't mute it again, as it would after a press: it stays on for the
     # whole conversation...
@@ -5361,6 +5450,405 @@ def test_an_open_listen_while_one_is_going_carries_it_on_and_sends_nothing_twice
     assert len(brain.recordings()) == sent and made._recording is None
 
 
+# The Mac's own parts - see docs/superpowers/specs/2026-11-26-mac-app-design.md
+
+MAC_APPS = [{"id": "cccccccccccc", "name": "Safari", "kind": "app", "target": "com.apple.Safari"},
+            {"id": "dddddddddddd", "name": "Visual Studio Code", "kind": "app", "target": "com.microsoft.VSCode"}]
+
+
+class FakeMacWindows(FakePcWindows):
+    """Stands in for mac_windows, as FakePcWindows does for pc_windows - and can refuse "close this" as macOS does without Accessibility."""
+
+    def __init__(self, loads=True):
+        super().__init__(loads)
+        self.open = ["Safari", "Visual Studio Code"]
+        self.front = "Safari"
+        self.allowed = True
+
+    def close_front(self):
+        if not self.allowed:
+            raise PermissionError("Nova isn't allowed to use the Accessibility API")
+        return super().close_front()
+
+
+class FakeMacApps:
+    """Stands in for mac_apps, counting how often its catalogue is built."""
+
+    def __init__(self):
+        self.built = 0
+
+    def catalogue(self):
+        self.built += 1
+        return [dict(app) for app in MAC_APPS]
+
+
+class FakeMacMedia(FakeWindowsMedia):
+    made = []
+
+    def __init__(self, on_button):
+        super().__init__(on_button)
+        FakeMacMedia.made.append(self)
+
+
+class FakeTouchID(FakeWindowsHello):
+    made = []
+
+    def __init__(self):
+        super().__init__()
+        FakeTouchID.made.append(self)
+
+
+class NoTouchID(FakeTouchID):
+    available = False
+
+
+@pytest.fixture
+def mac(monkeypatch, downloads):
+    """
+    Has satellites take this for a Mac, with fakes of its windows, apps, volume, media and
+    Touch ID - and of the PC's, so a test sees nothing of Windows' is used there.
+    """
+    fake = types.SimpleNamespace(windows=FakeMacWindows(), apps=FakeMacApps(), pc_windows=FakePcWindows(),
+                                 pc_apps=FakeMacApps())
+    FakeMacMedia.made, FakeTouchID.made, FakeWindowsMedia.made, FakeWindowsHello.made = [], [], [], []
+    monkeypatch.setattr(satellite, "_on_windows", lambda: False)
+    monkeypatch.setattr(satellite, "_on_mac", lambda: True)
+    monkeypatch.setattr(satellite, "mac_windows", fake.windows)
+    monkeypatch.setattr(satellite, "mac_apps", fake.apps)
+    monkeypatch.setattr(satellite, "pc_windows", fake.pc_windows)
+    monkeypatch.setattr(satellite, "pc_apps", fake.pc_apps)
+    monkeypatch.setattr(satellite, "SystemVolume", FakeSystemVolume)
+    monkeypatch.setattr(satellite, "MacMedia", FakeMacMedia)
+    monkeypatch.setattr(satellite, "WindowsMedia", FakeWindowsMedia)
+    monkeypatch.setattr(satellite, "TouchID", FakeTouchID)
+    monkeypatch.setattr(satellite, "WindowsHello", FakeWindowsHello)
+    return fake
+
+
+def test_hello_flags_on_a_mac(brain, make, mac):
+    made = pressable(brain, make)
+    hello = brain.hellos[-1]
+    assert hello["opens"] is True and hello["system_volume"] is True
+    assert hello["media_controls"] is True and hello["approves"] is True
+    assert made.media is FakeMacMedia.made[0] and made.hello is FakeTouchID.made[0]
+    assert wait_for(lambda: sent_lists(brain, "apps"))
+    assert sent_lists(brain, "apps")[0] == [{"id": "cccccccccccc", "name": "Safari", "kind": "app"},
+                                            {"id": "dddddddddddd", "name": "Visual Studio Code", "kind": "app"}]
+    assert wait_for(lambda: sent_lists(brain, "windows"))
+    assert sent_lists(brain, "windows")[0] == ["Safari", "Visual Studio Code"]
+    # Nothing of Windows' is made or asked.
+    assert FakeWindowsMedia.made == FakeMacMedia.made and FakeWindowsHello.made == FakeTouchID.made
+    assert mac.pc_apps.built == 0 and mac.pc_windows.installed is None
+
+
+def test_the_mac_opens_and_closes_through_its_own_module(brain, make, mac):
+    made = pressable(brain, make)
+    assert wait_for(lambda: made._apps)
+    assert ask_computer(brain, "computer-1", action="open", item="cccccccccccc") == {
+        "type": "computer_done", "id": "computer-1", "said": "Opening Safari."}
+    assert mac.windows.started == ["com.apple.Safari"]
+    assert wait_for(lambda: mac.windows.fronted == [(frozenset({1}), False)])
+    assert ask_computer(brain, "computer-2", action="close", name="safari")["said"] == "Closing Safari."
+    assert mac.windows.closed == ["Safari"]
+    assert ask_computer(brain, "computer-3", action="hide_front")["said"] == "Hiding Safari."
+    assert mac.windows.fronts_hidden == 1
+    assert mac.pc_windows.started == [] and mac.pc_windows.closed == [] and mac.pc_windows.fronts_hidden == 0
+    # The catalogue is built as the satellite starts, not for each request.
+    assert mac.apps.built == 1
+
+
+def test_close_this_without_accessibility_says_so(brain, make, mac):
+    pressable(brain, make)
+    mac.windows.allowed = False
+    assert ask_computer(brain, "computer-1", action="close_front")["error"] == satellite.NEEDS_ACCESS
+    assert satellite.NEEDS_ACCESS == "Nova needs Accessibility, in System Settings, to close a window."
+
+
+def test_power_at_a_mac_answers_then_acts(brain, make, mac, monkeypatch, caplog):
+    acted, sent = [], []
+
+    def act(kind):
+        # What the satellite had sent by then: the chime has to be able to play before a shut down.
+        acted.append((kind, list(sent)))
+        if kind == "off":
+            raise subprocess.CalledProcessError(1, ["osascript"], output="private")
+
+    monkeypatch.setattr(satellite.mac_power, "act", act)
+    monkeypatch.setattr(satellite.mac_power, "may_control", lambda: True)
+    made = pressable(brain, make)
+    send = made.link.send
+
+    def sending(kind, *payload, **fields):
+        if kind == "computer_done":
+            sent.append(fields["id"])
+        return send(kind, *payload, **fields)
+
+    made.link.send = sending
+    assert ask_computer(brain, "computer-1", action="power", kind="sleep") == {
+        "type": "computer_done", "id": "computer-1", "said": "Done."}
+    assert wait_for(lambda: acted)
+    assert acted == [("sleep", ["computer-1"])]
+    # A failure once it has answered is logged by its type alone.
+    with caplog.at_level(logging.WARNING):
+        assert ask_computer(brain, "computer-2", action="power", kind="off")["said"] == "Done."
+        assert wait_for(lambda: len(acted) == 2)
+        assert wait_for(lambda: "CalledProcessError" in caplog.text)
+    assert "private" not in caplog.text
+    # A kind which isn't one is refused, with nothing left to do.
+    for id, kind in (("computer-3", "on"), ("computer-4", None), ("computer-5", "status")):
+        assert ask_computer(brain, id, action="power", kind=kind)["error"] == satellite.CANT_DO
+        assert made._on_computer("power", {"kind": kind}) == ({"error": satellite.CANT_DO}, None)
+    assert len(acted) == 2
+
+
+def test_a_refused_shut_down_is_said_and_not_done(brain, make, mac, monkeypatch):
+    acted, allowed, looked = [], [False], []
+
+    def may_control():
+        looked.append(True)
+        return allowed[0]
+
+    monkeypatch.setattr(satellite.mac_power, "act", acted.append)
+    monkeypatch.setattr(satellite.mac_power, "may_control", may_control)
+    made = pressable(brain, make)
+    # Without Automation of System Events: the check says why, before any chime, and nothing is done.
+    for kind in ("off", "restart"):
+        assert made._on_computer("power", {"kind": kind, "check": True}) == (
+            {"error": satellite.NEEDS_AUTOMATION}, None)
+    assert satellite.NEEDS_AUTOMATION == ("I need permission to control System Events for that. It's in "
+                                          "System Settings, Privacy and Security, Automation.")
+    assert len(looked) == 2
+    # The rest don't go through System Events, so aren't asked about it.
+    assert made._on_computer("power", {"kind": "sleep", "check": True}) == ({"said": "Done."}, None)
+    answer, then = made._on_computer("power", {"kind": "sleep"})
+    assert answer == {"said": "Done."} and then is not None and len(looked) == 2
+    # Allowed, the check alone does nothing; the real one, after the chime, isn't checked again
+    # and does it once answered.
+    allowed[0] = True
+    assert made._on_computer("power", {"kind": "off", "check": True}) == ({"said": "Done."}, None)
+    assert len(looked) == 3
+    answer, then = made._on_computer("power", {"kind": "off"})
+    assert answer == {"said": "Done."} and acted == [] and len(looked) == 3
+    then()
+    assert acted == ["off"]
+
+
+def test_power_off_a_mac_cant_be_done(brain, make, pc, monkeypatch):
+    # Not on a Mac - on Windows, whose power is HASS.Agent's, or the Pi - nothing is done.
+    acted = []
+    monkeypatch.setattr(satellite.mac_power, "act", acted.append)
+    made = pressable(brain, make)
+    assert ask_computer(brain, "computer-1", action="power", kind="off")["error"] == satellite.CANT_DO
+    assert made._on_computer("power", {"kind": "off"}) == ({"error": satellite.CANT_DO}, None)
+    monkeypatch.setattr(satellite, "_on_windows", lambda: False)
+    assert ask_computer(brain, "computer-2", action="power", kind="lock")["error"] == satellite.CANT_DO
+    # Refused with nothing left to do after the answer.
+    assert made._on_computer("power", {"kind": "lock"}) == ({"error": satellite.CANT_DO}, None)
+    assert acted == []
+
+
+def test_the_mac_tray_has_its_icons_and_start_at_login(brain, make, mac):
+    made = tray_pressable(brain, make)
+    assert made.tray.icons == satellite.MAC_ICONS_FOLDER
+    assert made.tray.icons.endswith(os.path.join("scripts", "mac", "icons"))
+    assert made.tray.icon_files == MAC_ICON_FILES
+    assert all(os.path.isfile(os.path.join(made.tray.icons, name)) for name in MAC_ICON_FILES.values())
+    state = made.tray.first_state
+    assert state.mac is True and state.shortcut == "\u2303\u2325N"
+
+
+def test_an_unavailable_touch_id_is_closed_and_not_offered(brain, make, mac, monkeypatch):
+    monkeypatch.setattr(satellite, "TouchID", NoTouchID)
+    made = pressable(brain, make)
+    assert brain.hellos[-1]["approves"] is False and made.hello is None
+    assert FakeTouchID.made[-1].closed
+
+
+def test_a_touch_id_answer_to_a_withdrawn_approval_is_not_sent(brain, make, mac):
+    made = pressable(brain, make)
+    touch_id = made.hello
+    touch_id.withdrawn = lambda id: True
+    brain.say("approval", id="approval-1", description="Remove 'Gym'")
+    assert wait_for(lambda: touch_id.asked)
+    # Once the approval's thread has finished, so nothing could still be on its way.
+    assert wait_for(lambda: not [each for each in threading.enumerate() if each.name == "approval"])
+    assert brain.messages("approval_answer") == []
+
+
+def test_no_mac_parts_on_a_wake_word_satellite(brain, make, mac, monkeypatch):
+    FakeTray.made, FakeScreenOrb.made = [], []
+    monkeypatch.setattr(satellite, "ScreenOrb", FakeScreenOrb)
+    made = make(tray=FakeTray)
+    assert wait_for(lambda: connected(made))
+    # Only a pressed satellite has an icon, an orb and Now Playing - as on Windows.
+    assert made.tray is None and made.orb is None and made.media is None
+    assert FakeTray.made == [] and FakeScreenOrb.made == [] and FakeMacMedia.made == []
+
+
+def test_no_mac_parts_on_linux(brain, make, mac, monkeypatch):
+    monkeypatch.setattr(satellite, "_on_mac", lambda: False)
+    FakeScreenOrb.made = []
+    monkeypatch.setattr(satellite, "ScreenOrb", FakeScreenOrb)
+    made = pressable(brain, make)
+    hello = brain.hellos[-1]
+    assert hello["opens"] is False and hello["system_volume"] is False and hello["approves"] is False
+    assert made.tray is None and made.orb is None and made.system_volume is None and made.hello is None
+    assert FakeMacMedia.made == [] and FakeTouchID.made == [] and FakeScreenOrb.made == []
+    assert made._windows_api is None and made._apps_api is None
+    assert mac.apps.built == 0 and brain.messages("apps") == []
+
+
+def test_not_here_says_computer():
+    assert satellite.NOT_HERE == "That's not on this computer any more."
+
+
+def test_on_a_mac_the_satellite_runs_beside_appkit(monkeypatch):
+    calls = []
+
+    def run(make, on_reopen, terminate_code):
+        calls.append((make, on_reopen, terminate_code))
+        return 10
+
+    made = object()
+    monkeypatch.setattr(satellite.mac_main, "run", run)
+    monkeypatch.setattr(satellite, "Config", lambda: "config")
+    monkeypatch.setattr(satellite, "Satellite", lambda config: (made, config))
+    assert satellite._run_on_mac() == 10
+    assert calls[0][0]() == (made, "config")
+    # macOS ending the app is a Quit, so the launcher ends rather than starting it again.
+    assert calls[0][2] == satellite.QUIT_CODE
+
+
+def test_opening_the_app_again_opens_the_page_off_the_main_thread(monkeypatch):
+    calls = []
+    monkeypatch.setattr(satellite.mac_main, "run", lambda make, on_reopen, **kwargs: calls.append(on_reopen) or 0)
+    satellite._run_on_mac()
+    let_go = threading.Event()
+    opened = []
+
+    class Made:
+        def _open_page(self):
+            opened.append(threading.current_thread())
+            # As slow as an open which waits for the Mac: the reopen mustn't wait for it.
+            let_go.wait(5)
+
+    started = time.monotonic()
+    calls[0](Made())
+    assert time.monotonic() - started < 1
+    assert wait_for(lambda: opened)
+    let_go.set()
+    assert opened[0] is not threading.current_thread() and opened[0].name == "reopen" and opened[0].daemon
+
+
+# Away from home - see the design's "Away from home"
+
+@pytest.fixture
+def where(monkeypatch):
+    """
+    Where the computer would send from toward its home network - at home, on the documentation
+    range the tests take for it, until a test moves it.
+    """
+    place = types.SimpleNamespace(source="192.0.2.20", asked=[])
+
+    def source_address(host):
+        place.asked.append(host)
+        return place.source
+
+    monkeypatch.setattr(satellite.whereabouts, "source_address", source_address)
+    return place
+
+
+def told_home(brain):
+    return [message["home"] for message in brain.messages("at_home")]
+
+
+def test_at_home_is_told_on_each_connection(brain, make, mac, where, monkeypatch):
+    monkeypatch.setattr(satellite, "machine_kind", lambda: "mac")
+    made = pressable(brain, make)
+    # Nothing is known, so nothing is said, until the brain says what home is.
+    brain.say("state", volumes={}, muted=False, app={"home_network": "192.0.2.0/24"})
+    assert wait_for(lambda: told_home(brain) == [True])
+    assert where.asked[0] == "192.0.2.1"
+    # The brain goes, and comes back as a new one which has heard nothing: it is told at once, though
+    # nothing has changed - and long before the next look.
+    brain.received.clear()
+    brain.sockets[-1].shutdown(socket.SHUT_RDWR)
+    assert wait_for(lambda: len(brain.hellos) == 2 and connected(made))
+    assert wait_for(lambda: told_home(brain) == [True])
+    # Moved off the home network, with the next connection, it's told it is away.
+    where.source = "100.101.1.2"
+    brain.sockets[-1].shutdown(socket.SHUT_RDWR)
+    assert wait_for(lambda: len(brain.hellos) == 3 and connected(made))
+    assert wait_for(lambda: told_home(brain) == [True, False])
+
+
+def test_a_change_of_network_is_told_within_one_look(brain, make, mac, where, monkeypatch):
+    monkeypatch.setattr(satellite, "machine_kind", lambda: "mac")
+    monkeypatch.setattr(satellite, "WHEREABOUTS_EVERY", 0.05)
+    pressable(brain, make)
+    brain.say("state", volumes={}, muted=False, app={"home_network": "192.0.2.0/24"})
+    assert wait_for(lambda: told_home(brain) == [True])
+    # Each look which finds it as it was says nothing more.
+    looks = len(where.asked)
+    assert wait_for(lambda: len(where.asked) >= looks + 3)
+    assert told_home(brain) == [True]
+    # The Mac goes to a café, with no new connection to the brain - Tailscale keeps it.
+    where.source = "198.51.100.7"
+    assert wait_for(lambda: told_home(brain) == [True, False])
+    where.source = "192.0.2.20"
+    assert wait_for(lambda: told_home(brain) == [True, False, True])
+
+
+def test_a_bad_home_network_is_logged_once_and_the_last_kept(brain, make, mac, where, monkeypatch, caplog):
+    monkeypatch.setattr(satellite, "machine_kind", lambda: "mac")
+    made = pressable(brain, make)
+    brain.say("state", volumes={}, muted=False, app={"home_network": "192.0.2.0/24"})
+    assert wait_for(lambda: told_home(brain) == [True])
+    with caplog.at_level(logging.WARNING):
+        for _ in range(3):
+            brain.say("state", volumes={}, muted=False, app={"home_network": "home", "mic_mute_minutes": 7})
+        assert wait_for(lambda: made._mic_minutes == 7)
+    assert len(app_warnings(caplog, "home_network")) == 1
+    assert [str(network) for network in made._home_networks] == ["192.0.2.0/24"]
+
+
+def test_a_pc_never_tells_its_whereabouts(brain, make, pc, where):
+    made = pressable(brain, make)
+    brain.say("state", volumes={}, muted=False, app={"home_network": "192.0.2.0/24", "mic_mute_minutes": 7})
+    assert wait_for(lambda: made._mic_minutes == 7)
+    brain.sockets[-1].shutdown(socket.SHUT_RDWR)
+    assert wait_for(lambda: len(brain.hellos) == 2 and connected(made))
+    time.sleep(0.2)
+    assert brain.messages("at_home") == [] and where.asked == []
+
+
+def test_a_home_network_no_longer_known_is_told_as_home(brain, make, mac, where, monkeypatch):
+    monkeypatch.setattr(satellite, "machine_kind", lambda: "mac")
+    pressable(brain, make)
+    brain.say("state", volumes={}, muted=False, app={"home_network": "192.0.2.0/24"})
+    where.source = "198.51.100.7"
+    assert wait_for(lambda: told_home(brain) == [False])
+    # The brain now knows no home network: the Mac mustn't be left away until it next connects.
+    brain.say("state", volumes={}, muted=False, app={"home_network": ""})
+    assert wait_for(lambda: told_home(brain) == [False, True])
+
+
+def test_no_route_on_every_look_is_told_once_and_the_thread_lives(brain, make, mac, where, monkeypatch):
+    monkeypatch.setattr(satellite, "machine_kind", lambda: "mac")
+    monkeypatch.setattr(satellite, "WHEREABOUTS_EVERY", 0.05)
+    pressable(brain, make)
+    where.source = None
+    brain.say("state", volumes={}, muted=False, app={"home_network": "192.0.2.0/24"})
+    # No route toward home is away (see whereabouts.at_home) - said once, not at every look.
+    assert wait_for(lambda: told_home(brain) == [False])
+    looks = len(where.asked)
+    assert wait_for(lambda: len(where.asked) >= looks + 3)
+    assert told_home(brain) == [False]
+    # Still looking: home again is heard.
+    where.source = "192.0.2.20"
+    assert wait_for(lambda: told_home(brain) == [False, True])
+
+
 # Updates - see docs/superpowers/plans for "update once, everything updates". The running
 # commit, the one the brain offers and one after that.
 OLD = "1" * 40
@@ -5525,6 +6013,17 @@ def test_a_refused_update_is_reported_and_not_installed(brain, make, updates):
 def test_an_offer_to_a_satellite_which_cant_update_is_answered(brain, make, updates, monkeypatch):
     monkeypatch.setattr(satellite.code_version, "update_format", lambda: None)
     updatable(brain, make)
+    send_update(brain, NEW, archive_of(100))
+    assert wait_for(lambda: results(brain))
+    assert results(brain) == [{"version": NEW, "ok": False, "error": WRONG_FORMAT}]
+    assert updates == []
+
+
+def test_a_mac_takes_no_update_until_it_has_an_installer(brain, make, mac, updates):
+    # Even from a git checkout, which elsewhere would take a bundle (decision 0040).
+    pressable(brain, make)
+    hello = brain.hellos[-1]
+    assert (hello["version"], hello["updates"], hello["update_format"]) == (None, False, None)
     send_update(brain, NEW, archive_of(100))
     assert wait_for(lambda: results(brain))
     assert results(brain) == [{"version": NEW, "ok": False, "error": WRONG_FORMAT}]

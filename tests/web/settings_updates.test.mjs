@@ -164,6 +164,11 @@ test("each state of a satellite is said in words", () => {
   // The reason on a line beneath the state, not run on after it.
   assert.deepEqual(details(row({ state: "failed", reason: "It wouldn't start" })).slice(-2), ["Failed", "It wouldn't start"]);
   assert.match(said(row({ state: "old" })), /Old: update by hand once/);
+  // The Mac, until it has an installer: nothing to do and nothing out of date.
+  const mac = row({ state: "own_deploy" });
+  assert.match(said(mac), /Updated by its own deploy/);
+  assert.doesNotMatch(said(mac), /Old|Unknown/);
+  assert.deepEqual(commands(mac), []);
   const needs = row({ state: "needs_you", reason: "A package is missing", command: "pip install thing" });
   assert.match(said(needs), /Needs you/);
   assert.match(said(needs), /A package is missing/);

@@ -18,7 +18,7 @@ import pytest
 from voice_assistant import tray as tray_module
 from voice_assistant.app_menu import AppState, Item, items
 from voice_assistant.shortcut import KEYS, Shortcut
-from voice_assistant.tray import Tray, _hotkey_modifiers, _menu_text, _virtual_key
+from voice_assistant.tray import MAC_ICON_FILES, Tray, _hotkey_modifiers, _menu_text, _virtual_key
 
 ICONS = os.path.join("nova", "icons")
 READY = AppState(connected=True, mic_muted=False, playing=False, shortcut="Ctrl+Alt+N", page=True, at_logon=True)
@@ -138,14 +138,14 @@ def trays(monkeypatch):
     monkeypatch.setattr(tray_module, "REOPEN_GAP", 0.0)
     made = []
 
-    def make(state=READY, satellite=None, backend=None):
+    def make(state=READY, satellite=None, backend=None, icon_files=None):
         log = []
         satellite = satellite or Satellite(log, state)
         satellite.log = log
         backend = backend or FakeTray(log)
         backend.log = log
         tray = Tray(satellite.read_state, satellite.on_choice, satellite.on_shortcut, satellite.on_taken, ICONS,
-                    backend=lambda: backend)
+                    backend=lambda: backend, icon_files=icon_files)
         made.append(tray)
         return tray, backend, satellite
 
@@ -442,6 +442,30 @@ def test_off_windows_there_is_no_tray(monkeypatch):
     tray.set_shortcut(CTRL_ALT_N)
     tray.close()
     assert log == []
+
+
+def test_mac_icons_are_the_pngs(trays):
+    tray, backend, satellite = trays(state=MUTED, icon_files=MAC_ICON_FILES)
+    assert _until(lambda: backend.calls("show"))
+    assert backend.calls("show") == [("show", os.path.join(ICONS, "nova-muted.png"), "Nova: microphone muted")]
+
+
+def test_on_a_mac_the_icon_is_in_the_menu_bar(monkeypatch):
+    from voice_assistant import mac_app
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    log = []
+    backend = FakeTray(log)
+    monkeypatch.setattr(mac_app, "StatusItem", lambda: backend)
+    satellite = Satellite(log)
+    tray = Tray(satellite.read_state, satellite.on_choice, satellite.on_shortcut, satellite.on_taken, ICONS,
+                icon_files=MAC_ICON_FILES)
+    try:
+        assert tray.available
+        assert _until(lambda: backend.calls("show"))
+        assert backend.calls("show") == [("show", os.path.join(ICONS, "nova.png"), "Nova")]
+    finally:
+        tray.close()
 
 
 def test_changed_never_waits_while_the_menu_is_up(trays):

@@ -62,3 +62,5 @@ The rest was left to me and is his to overturn.
 **Setting it up (his named jobs, in order).** Push to GitHub main and restart `nova-backend` (the brain sends the shortcut, the page's address and the mute's minutes, and takes `shortcut_taken`); the PC's `scripts/deploy_pc.sh`, then `scripts/windows/check_app.ps1`. The Pi needs nothing. Then the checks in the release checklist (86 to 111), warning before sound.
 
 **Since.** [0037](0037-approval-for-big-actions.md) brings fingerprint approval, and once this app is deployed its Windows Hello prompts are asked from inside `Nova.exe`: check 111 tries one there.
+
+**Since.** [0041](0041-nova-on-the-mac-as-an-app.md) makes the Mac's menu-bar app to this shape: the same menu (with "Start at login"), icon states and shortcut, through `app_menu.py` and `shortcut.py`, drawn by Mac modules of its own.

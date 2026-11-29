@@ -278,3 +278,14 @@ def test_core_audio_asks_for_the_default_capture_endpoint_for_the_microphone():
     core.microphone()
     core.endpoint()
     assert asked == [(1, 0), (0, 0)]
+
+
+def test_the_mac_uses_osascript(monkeypatch):
+    from voice_assistant import mac_volume
+
+    monkeypatch.setattr(pc_volume.sys, "platform", "darwin")
+    system = SystemVolume()
+    try:
+        assert system._make is mac_volume.MacAudio
+    finally:
+        system.close()

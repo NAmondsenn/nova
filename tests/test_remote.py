@@ -1084,6 +1084,35 @@ def test_shortcut_taken_is_passed_to_the_session(pair, caplog):
     assert satellite.connected
 
 
+def test_at_home_sets_away(pair, caplog):
+    # At home until the satellite says otherwise, one for each connection.
+    satellite, fake, serving = pair
+    assert satellite.away is False
+    with caplog.at_level(logging.INFO):
+        fake.say("at_home", home=False)
+        assert wait_for(lambda: satellite.away)
+        # Said again as it was, nothing changes and nothing more is logged.
+        fake.say("at_home", home=False)
+        fake.say("at_home", home=True)
+        assert wait_for(lambda: not satellite.away)
+    assert len([record for record in caplog.records if "home" in record.getMessage()]) == 2
+    assert satellite.connected
+
+
+def test_at_home_that_isnt_a_bool_is_ignored(pair, caplog):
+    satellite, fake, serving = pair
+    fake.say("at_home", home=False)
+    assert wait_for(lambda: satellite.away)
+    with caplog.at_level(logging.WARNING):
+        for said in ({"home": "yes"}, {"home": 1}, {}):
+            fake.say("at_home", **said)
+        fake.say("ping")
+        assert wait_for(lambda: fake.messages("pong"))
+    assert satellite.away is True
+    assert len([record for record in caplog.records if "at_home" in record.getMessage()]) == 3
+    assert satellite.connected
+
+
 def test_messages_sent_from_several_threads_arrive_whole_and_in_order():
     # Music, speech and the session's own messages are all sent from threads of their own.
     satellite, fake, serving = connect(Chunky)

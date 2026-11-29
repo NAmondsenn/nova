@@ -9,6 +9,11 @@ look changes:
 
     python scripts/make_icons.py scripts/windows/icons
 
+With --mac it draws the Mac's instead into scripts/mac/icons/: the menu bar's three icons as
+PNGs, and Nova.app's icon as the .iconset folder iconutil makes an .icns from:
+
+    python scripts/make_icons.py --mac scripts/mac/icons
+
 It needs numpy (as the orb does) and nothing else: the PNGs are written with zlib and
 struct, so it runs on the Windows PC as well as anywhere else. Next to the icons it writes
 preview.png, every state at every size on a dark and a light strip, to judge them by.
@@ -41,6 +46,16 @@ STATES = ("ready", "muted", "offline")
 
 # The icon file each state is written to.
 FILES = {"ready": "nova.ico", "muted": "nova-muted.ico", "offline": "nova-offline.ico"}
+
+# The Mac's menu-bar icons: each state's PNG, drawn at 36 pixels, which the menu bar shows
+# at 18 points, so it is sharp on a Retina screen.
+MAC_FILES = {"ready": "nova.png", "muted": "nova-muted.png", "offline": "nova-offline.png"}
+MAC_SIZE = 36
+
+# The app's icon, in the folder iconutil turns into Nova.icns, and the sides in points of
+# the pictures it wants, each also at twice that in pixels ("@2x").
+ICONSET = "Nova.iconset"
+ICONSET_POINTS = (16, 32, 128, 256, 512)
 
 # The orb is drawn this big (its body's width in pixels) and reduced from there.
 _BODY = 384
@@ -126,17 +141,20 @@ def _weights(count: int, start: float, stop: float, size: int) -> np.ndarray:
     return np.clip(overlap, 0, None) / step
 
 
-@functools.lru_cache(maxsize=1)
-def _orb() -> np.ndarray:
+@functools.lru_cache(maxsize=2)
+def _orb(body: int = _BODY) -> np.ndarray:
     """
     The orb in the icon's still pose: premultiplied BGRA, uint8, drawn large.
+
+    Args:
+        body: The body's width in pixels it is drawn at.
 
     It is laid up the way OrbPainter.frame does, with the same layers over each other in
     the same order, but with the lobes where _POSE puts them. It borrows the painter's
     layer drawing and the orb's gradients, so it stays the same picture.
     """
-    painter = OrbPainter(_BODY)
-    unit = _BODY / orb_drawing._BODY
+    painter = OrbPainter(body)
+    unit = body / orb_drawing._BODY
     mix = orb_drawing._mix
     # The auras and the core are at the biggest of their breath and hum, where the glow
     # shows most.
@@ -166,12 +184,28 @@ def _orb() -> np.ndarray:
     return frame
 
 
+def _drawing(size: int) -> np.ndarray:
+    """
+    The drawing a picture of that size is reduced from: the one at _BODY, which every
+    Windows size is, or for a picture bigger than that (the Mac's 1024) one drawn at least
+    as big as the picture, as one stretched up would be soft.
+    """
+    if size <= orb_drawing.window_side(_BODY):
+        return _orb(_BODY)
+    body = _BODY
+    while orb_drawing.window_side(body) < size:
+        body *= 2
+    return _orb(body)
+
+
 def _ready(size: int) -> np.ndarray:
     """The orb at a size, straight (not premultiplied) BGRA, as floats from 0 to 255."""
-    large = _orb().astype(np.float64)
+    large = _drawing(size).astype(np.float64)
     side = large.shape[0]
     small = size <= _SMALL
     if small:
+        # Only small pictures are cropped, and they are always reduced from the drawing at
+        # _BODY.
         half = _BODY * _SMALL_WINDOW / 2
         start, stop = side / 2 - half, side / 2 + half
     else:
@@ -343,21 +377,25 @@ def _on(bgra: np.ndarray, background: Tuple[int, int, int]) -> np.ndarray:
     return colour * alpha + np.array(background, dtype=np.float64) * (1 - alpha)
 
 
-def preview() -> np.ndarray:
+def preview(sizes: Sequence[int] = SIZES) -> np.ndarray:
     """
     Every state at every size on a dark strip and a light one, to judge the icons by.
 
+    Args:
+        sizes: The sizes shown, smallest first.
+
     Returns:
         A PNG-ready (height, width, 4) uint8 array. Each strip has a row for each state:
-        the sizes side by side, then the 16 magnified four times with its pixels showing.
+        the sizes side by side, then the smallest magnified four times with its pixels
+        showing.
     """
     rows = []
     for background in (_DARK, _LIGHT):
         for state in STATES:
             tiles = []
-            for size in SIZES:
+            for size in sizes:
                 tiles.append(_on(picture(state, size), background))
-            small = _on(picture(state, 16), background)
+            small = _on(picture(state, sizes[0]), background)
             tiles.append(np.repeat(np.repeat(small, 4, axis=0), 4, axis=1))
             height = max(tile.shape[0] for tile in tiles) + 2 * _GAP
             strip = np.empty((height, _GAP, 3))
@@ -378,17 +416,48 @@ def preview() -> np.ndarray:
     return rgba
 
 
-def main(folder: str) -> None:
-    """Writes the three icons and preview.png into the folder."""
+def _rgba(bgra: np.ndarray) -> np.ndarray:
+    """A picture as picture() gives it, in the red, green, blue and alpha order png() takes."""
+    return np.ascontiguousarray(bgra[..., [2, 1, 0, 3]])
+
+
+def _write(path: str, data: bytes) -> None:
+    with open(path, "wb") as handle:
+        handle.write(data)
+
+
+def main(folder: str, mac: bool = False) -> None:
+    """
+    Writes the icons and preview.png into the folder.
+
+    Args:
+        folder: Where they go; it is made if it isn't there.
+        mac: Whether to write the Mac's (the three menu-bar PNGs and Nova.iconset) rather
+            than the three Windows .ico files. preview.png shows the menu bar's icons at 18
+            and 36 pixels, as a screen without and with Retina has them.
+    """
     os.makedirs(folder, exist_ok=True)
+    if mac:
+        for state, name in MAC_FILES.items():
+            _write(os.path.join(folder, name), png(_rgba(picture(state, MAC_SIZE))))
+        iconset = os.path.join(folder, ICONSET)
+        os.makedirs(iconset, exist_ok=True)
+        for points in ICONSET_POINTS:
+            for suffix, scale in (("", 1), ("@2x", 2)):
+                _write(os.path.join(iconset, f"icon_{points}x{points}{suffix}.png"),
+                       png(_rgba(picture("ready", points * scale))))
+        _write(os.path.join(folder, "preview.png"), png(preview((MAC_SIZE // 2, MAC_SIZE))))
+        return
     for state, name in FILES.items():
-        with open(os.path.join(folder, name), "wb") as handle:
-            handle.write(ico([picture(state, size) for size in SIZES]))
-    with open(os.path.join(folder, "preview.png"), "wb") as handle:
-        handle.write(png(preview()))
+        _write(os.path.join(folder, name), ico([picture(state, size) for size in SIZES]))
+    _write(os.path.join(folder, "preview.png"), png(preview()))
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("usage: python scripts/make_icons.py <folder>")
-    main(sys.argv[1])
+    arguments = sys.argv[1:]
+    on_mac = arguments[:1] == ["--mac"]
+    if on_mac:
+        arguments = arguments[1:]
+    if len(arguments) != 1:
+        sys.exit("usage: python scripts/make_icons.py [--mac] <folder>")
+    main(arguments[0], mac=on_mac)
