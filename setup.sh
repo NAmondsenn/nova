@@ -144,8 +144,9 @@ as_user() {
 # Notes in the brain's update folder, as the service user, that root has just installed
 # something for the commit now checked out - "units" or "packages" - so the brain, once it
 # restarts, can take the matching "needs you" off its settings page (see _rooted in
-# voice_assistant/brain_update.py). Only a root run on the brain notes anything; the
-# brain itself cannot, as its sandbox leaves this folder to it and not to a note of root's.
+# voice_assistant/brain_update.py). Only a root run on the brain notes anything here. The
+# brain could write the file too, as its sandbox allows this folder, but it already writes
+# its own outcome, so a forged note would hide nothing it couldn't hide anyway.
 note_rooted() {
     [ "$ROLE" = "brain" ] && [ "$(id -u)" = 0 ] || return 0
     local folder="${NOVA_DATA:-${SERVICE_HOME}/.local/share/nova}/update" commit

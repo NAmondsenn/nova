@@ -118,6 +118,12 @@ def _needs(value) -> List[Dict]:
             for entry in value if isinstance(entry, dict)]
 
 
+def _runs(command: str, script: str) -> bool:
+    """Whether a note's command is `sudo bash <path>/<script> ...`, as update_brain.sh writes it."""
+    words = command.split()
+    return len(words) >= 3 and words[0] == "sudo" and words[1] == "bash" and os.path.basename(words[2]) == script
+
+
 class BrainUpdate:
     """Updates the brain when it is free, and says how it went.
 
@@ -535,7 +541,7 @@ class BrainUpdate:
             return needs
         settled = {"update.sh": "units", "setup.sh": "packages"}
         return [entry for entry in needs
-                if not any(name in entry["command"] and what in done for name, what in settled.items())]
+                if not any(_runs(entry["command"], name) and what in done for name, what in settled.items())]
 
     def _settle_done(self, kept: Dict) -> None:
         """

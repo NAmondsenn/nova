@@ -451,6 +451,15 @@ def test_an_im_updated_never_said_is_still_said_once_after_a_quick_restart(folde
     assert brain.said == [("kitchen", "I'm updated.")]
 
 
+def test_a_note_for_root_is_matched_by_its_script_not_a_substring(folder):
+    odd = {"why": "Look at the old file.", "command": "cat /home/nova/old/update.sh.bak"}
+    back_from(folder, needs=[odd])
+    (folder / "rooted").write_text(f"{NEW} units\n")
+    update = make(FakeBrain(), folder, version=NEW)
+    update.after_start()
+    assert update.outcome()["needs_you"] == [odd]
+
+
 UNITS = {"why": "The update changes the system's own service files.",
          "command": "sudo bash /home/nova/Home-Assistant/update.sh --no-pull"}
 PACKAGES = {"why": "The update needs system packages installed.", "command": "sudo bash /home/nova/Home-Assistant/setup.sh"}
