@@ -1,19 +1,28 @@
 #!/bin/bash
 # Installs Nova's satellite on this Mac, for the user running it, under
 # ~/Library/Application Support/Nova: app (the code, and its venv), config and data, with
-# Nova.app in ~/Applications and two LaunchAgents in ~/Library/LaunchAgents. Run it over ssh
-# by scripts/deploy_mac.sh, or by hand from the folder the code is in:
+# Nova.app in ~/Applications and three LaunchAgents in ~/Library/LaunchAgents. Run it over ssh
+# by scripts/deploy_mac.sh, by update_mac.sh (with --from-update) when the brain sends an
+# update, or by hand from the folder the code is in:
 #
-#   bash scripts/mac/install.sh --source <folder>
+#   bash scripts/mac/install.sh --source <folder> [--from-update]
 #
 # It's safe to run again, which is how an update goes: the code is copied over, the packages
 # are installed again only if requirements-mac.txt changed, Nova.app is built again only if
-# what it's built from changed, data/lib/libspeexdsp.1.dylib (the echo canceller's library)
-# is fetched again only if it isn't the pinned one, the settings file is left alone if there
-# is one, and a LaunchAgent's file is written only if it differs. It never writes .env: the
-# password the brain's `add-satellite mac` gave goes in config/.env by hand, as
+# what it's built from or how it's signed changed, data/lib/libspeexdsp.1.dylib (the echo
+# canceller's library) is fetched again only if it isn't the pinned one, the settings file is
+# left alone if there is one, and a LaunchAgent's file is written only if it differs. It never
+# writes .env: the password the brain's `add-satellite mac` gave goes in config/.env by hand, as
 # NOVA_BACKEND_TOKEN=<password>. It never touches the logon choice (data/no_logon_start),
 # and starts and stops nothing.
+#
+# Nova.app is signed with a certificate of Nova's own, kept in a keychain of its own
+# (data/signing), so macOS keeps the microphone, Accessibility and Automation grants when it is
+# rebuilt. Only a deploy, with him at the Mac, makes them; if they can't be made or used it
+# signs ad hoc, as before, and marks it in data/signing/adhoc. With --from-update nothing is
+# made, and on a Mac with the certificate a signing failure exits 3, leaving the Nova.app
+# before in place, so the update is taken back rather than costing the grants unattended.
+# When it builds Nova.app it says so, as "Nova.app rebuilt, signed: certificate" or "...: adhoc".
 #
 # Plain ASCII, and nothing newer than the bash 3.2 macOS ships. The only Python it uses is
 # python.org's 3.13, a framework in /Library/Frameworks; Apple's own is left alone.
@@ -21,10 +30,12 @@
 set -euo pipefail
 
 source_folder=""
+from_update=no
 while [ $# -gt 0 ]; do
     case "$1" in
         --source) source_folder="${2:-}"; shift 2 ;;
-        *) echo "Unknown argument $1 (the only one is --source <folder>)" >&2; exit 2 ;;
+        --from-update) from_update=yes; shift ;;
+        *) echo "Unknown argument $1 (the only ones are --source <folder> and --from-update)" >&2; exit 2 ;;
     esac
 done
 if [ -z "$source_folder" ] || [ ! -f "$source_folder/satellite.py" ]; then
@@ -50,7 +61,7 @@ launcher="$mac/launcher.py"
 agents="$HOME/Library/LaunchAgents"
 uid=$(id -u)
 
-mkdir -p "$app" "$config" "$data" "$HOME/Applications" "$agents"
+mkdir -p "$app" "$config" "$data" "$data/update" "$HOME/Applications" "$agents"
 
 # The SHA-256 of a file, as hex.
 hash_of() {
@@ -142,18 +153,182 @@ else
     echo "Leaving $settings as it is"
 fi
 
+# Nova's signing certificate: a self-signed one, "Nova Code Signing", for code signing only,
+# in a keychain of Nova's own, data/signing/nova-signing.keychain-db, whose random password is
+# config/signing-password (mode 600). The keychain is never added to his search list, and
+# neither the login keychain nor the system's trust settings are touched. Only a deploy makes
+# them, and only when neither file is there: an update never does, as making a keychain
+# unattended could ask him something, and a Mac must never flip between two signatures. The
+# password never goes on a command line, where ps would show it: security takes it on stdin
+# (security -i), and openssl from a file. It is macOS's own openssl (LibreSSL), whose p12 the
+# security tool imports, which a newer one's may not be.
+signing="$data/signing"
+keychain="$signing/nova-signing.keychain-db"
+signing_password="$config/signing-password"
+adhoc_mark="$signing/adhoc"
+openssl=/usr/bin/openssl
+
+# Runs a command with a time limit in seconds (macOS has no timeout), so an update can't hang
+# on a dialog nobody sees.
+limit() {
+    perl -e 'alarm shift; exec @ARGV' "$@"
+}
+
+# The keychain's password, from its file. Letters and digits only, as it is written into the
+# commands security reads, between quotes.
+keychain_password() {
+    local password
+    password=$(cat "$signing_password" 2> /dev/null) || return 1
+    case "$password" in
+        "" | *[!A-Za-z0-9]*) return 1 ;;
+    esac
+    printf '%s' "$password"
+}
+
+unlock_keychain() {
+    local password
+    password=$(keychain_password) || return 1
+    printf 'unlock-keychain -p "%s" "%s"\n' "$password" "$keychain" | security -i > /dev/null 2>&1
+}
+
+# Never a failure: a lock that fails leaves the keychain as it was, which is no reason to stop
+# an install.
+lock_keychain() {
+    printf 'lock-keychain "%s"\n' "$keychain" | security -i > /dev/null 2>&1 || true
+}
+
+# Makes the keychain, its password and the certificate in it. The key and the p12 are made in
+# a folder of their own, removed however this ends; if any step fails, nothing is left, so the
+# next deploy starts again. In a subshell, for its umask and its trap.
+make_signing() {
+    (
+        umask 077
+        temp=$(mktemp -d) || exit 1
+        trap 'rm -rf "$temp"' EXIT
+        # Undoes what was made, so a half-made keychain is never left for the next run.
+        failed() {
+            security delete-keychain "$keychain" > /dev/null 2>&1 || true
+            rm -f "$keychain" "$signing_password.new"
+            echo "Warning: couldn't make Nova's signing certificate: $1" >&2
+            exit 1
+        }
+        mkdir -p "$signing" || failed "there's no $signing"
+        password=$("$openssl" rand -hex 16) || failed "no random password"
+        case "$password" in
+            "" | *[!A-Za-z0-9]*) failed "no random password" ;;
+        esac
+        printf '%s' "$password" > "$temp/password" || failed "couldn't write the password"
+        printf 'create-keychain -p "%s" "%s"\n' "$password" "$keychain" | security -i > /dev/null 2>&1 \
+            || failed "security couldn't make the keychain"
+        cat > "$temp/cert.cnf" <<CNF || failed "couldn't write the certificate's settings"
+[req]
+distinguished_name = dn
+x509_extensions = ext
+prompt = no
+[dn]
+CN = Nova Code Signing
+[ext]
+basicConstraints = critical,CA:false
+keyUsage = critical,digitalSignature
+extendedKeyUsage = critical,codeSigning
+CNF
+        "$openssl" req -x509 -newkey rsa:2048 -nodes -days 7300 -keyout "$temp/key.pem" -out "$temp/cert.pem" \
+            -config "$temp/cert.cnf" > /dev/null 2>&1 || failed "openssl couldn't make the certificate"
+        "$openssl" pkcs12 -export -inkey "$temp/key.pem" -in "$temp/cert.pem" -out "$temp/nova.p12" \
+            -passout "file:$temp/password" -name "Nova Code Signing" > /dev/null 2>&1 \
+            || failed "openssl couldn't make the p12"
+        printf 'import "%s" -k "%s" -P "%s" -T /usr/bin/codesign\n' "$temp/nova.p12" "$keychain" "$password" \
+            | security -i > /dev/null 2>&1 || failed "security couldn't import the certificate"
+        # So codesign is given the key without a dialog.
+        printf 'set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "%s" "%s"\n' "$password" "$keychain" \
+            | security -i > /dev/null 2>&1 || failed "security couldn't let codesign use the key"
+        lock_keychain
+        # The password file last, so it is there only once the keychain is whole.
+        cp "$temp/password" "$signing_password.new" && chmod 600 "$signing_password.new" \
+            && mv -f "$signing_password.new" "$signing_password" || failed "couldn't write $signing_password"
+    )
+}
+
+# Sets identity to how Nova.app is to be signed: "certificate" or "adhoc". An update uses the
+# certificate when the keychain and its password are there, unless the Mac is marked ad hoc,
+# which it stays (only a deploy, with him there, changes the signature). A deploy makes them if
+# neither is there, and uses them only if the keychain unlocks; else it signs ad hoc and says
+# how to start again, rather than replacing a keychain behind his back.
+choose_identity() {
+    identity=adhoc
+    if [ -f "$keychain" ] && [ -f "$signing_password" ]; then
+        if [ "$from_update" = yes ]; then
+            if [ ! -f "$adhoc_mark" ]; then identity=certificate; fi
+        elif unlock_keychain; then
+            lock_keychain
+            identity=certificate
+        else
+            echo "Warning: Nova's signing keychain won't unlock with $signing_password, so Nova.app is signed ad hoc: remove $keychain and $signing_password and deploy again to make new ones" >&2
+        fi
+    elif [ -f "$keychain" ] || [ -f "$signing_password" ]; then
+        echo "Warning: only one of $keychain and $signing_password is there, so Nova.app is signed ad hoc: remove the one there and deploy again to make both" >&2
+    elif [ "$from_update" != yes ]; then
+        echo "Making Nova's signing certificate"
+        if make_signing; then
+            identity=certificate
+        else
+            echo "Warning: Nova.app is signed ad hoc, so macOS asks for its permissions again whenever it is rebuilt" >&2
+        fi
+    fi
+}
+
+choose_identity
+
 # Nova.app, whose executable runs Python inside a process macOS names Nova (see
-# nova_launcher.swift). macOS keys the microphone and Accessibility grants to the app's ad-hoc
-# signature, so a rebuild asks for them again: it is built only when nova_launcher.swift,
-# Info.plist or the icons changed since it was last built, by the mark kept in the venv, as
-# the packages' is. It is built in a folder of its own beside Nova's and moved into place, so a
+# nova_launcher.swift). macOS keys the microphone, Accessibility and Automation grants to the
+# app's signature: Nova's certificate's is the same in every build, but an ad hoc one isn't, so
+# a rebuild signed ad hoc asks for them again. It is built only when nova_launcher.swift,
+# Info.plist, the icons or the identity it is signed with changed since it was last built, by
+# the mark kept in the venv, as the packages' is; so moving from ad hoc to the certificate
+# rebuilds it once. It is built in a folder of its own beside Nova's and moved into place, so a
 # failure part way leaves the old app whole. Without the Command Line Tools (swiftc) an earlier
 # Nova is kept, or else Nova is a shell script which runs the venv's python3, and macOS then
 # names the process Python.
 app_mark="$venv/nova-app.sha256"
 iconset="$mac/icons/Nova.iconset"
-app_hash=$( (hash_of "$mac/nova_launcher.swift"; hash_of "$mac/Info.plist"
-             for icon in "$iconset"/*.png; do hash_of "$icon"; done) | shasum -a 256 | cut -d ' ' -f 1)
+sources_hash=$( (hash_of "$mac/nova_launcher.swift"; hash_of "$mac/Info.plist"
+                 for icon in "$iconset"/*.png; do hash_of "$icon"; done) | shasum -a 256 | cut -d ' ' -f 1)
+
+# The app mark for Nova.app built from these sources and signed with the identity given.
+app_hash_for() {
+    printf '%s %s\n' "$sources_hash" "$1" | shasum -a 256 | cut -d ' ' -f 1
+}
+
+app_hash=$(app_hash_for "$identity")
+
+# Signs $build/Nova.app with the identity chosen, setting signed to the one it used. With the
+# certificate it unlocks the keychain, signs, and locks it again. If that fails, an update
+# returns 3, setting sign_failed, and never signs ad hoc, which would cost the grants with
+# nobody there; a deploy signs ad hoc and warns. Signing ad hoc marks it in data/signing/adhoc,
+# and signing with the certificate clears the mark.
+signed=""
+sign_failed=no
+sign_bundle() {
+    if [ "$identity" = certificate ]; then
+        if unlock_keychain && limit 120 codesign --force --keychain "$keychain" --sign "Nova Code Signing" \
+                "$build/Nova.app" < /dev/null; then
+            lock_keychain
+            rm -f "$adhoc_mark"
+            signed=certificate
+            return 0
+        fi
+        lock_keychain
+        if [ "$from_update" = yes ]; then
+            sign_failed=yes
+            echo "Couldn't sign Nova.app with Nova's certificate, so it isn't signed ad hoc in an update" >&2
+            return 3
+        fi
+        echo "Warning: couldn't sign Nova.app with Nova's certificate, so it is signed ad hoc, and the next deploy tries the certificate again" >&2
+    fi
+    codesign --force --sign - "$build/Nova.app" < /dev/null || return 1
+    mkdir -p "$signing" && : > "$adhoc_mark" || return 1
+    signed=adhoc
+}
 
 # Makes a bundle in $build/Nova.app, with the given executable step, then signs it.
 make_bundle() {
@@ -162,7 +337,7 @@ make_bundle() {
     cp "$mac/Info.plist" "$build/Nova.app/Contents/Info.plist" || return 1
     iconutil -c icns -o "$build/Nova.app/Contents/Resources/Nova.icns" "$iconset" || return 1
     "$executable" "$build/Nova.app/Contents/MacOS/Nova" || return 1
-    codesign --force --sign - "$build/Nova.app" || return 1
+    sign_bundle || return $?
 }
 
 # In Swift 5's language mode, which Task 0's draft was proven in, whatever a newer swiftc's
@@ -196,16 +371,24 @@ place_bundle() {
     rm -rf "$bundle.old"
 }
 
+# Says, in the line update_mac.sh reads, that Nova.app was built and how it was signed.
+say_rebuilt() {
+    echo "Nova.app rebuilt, signed: $signed"
+}
+
 build=""
 if [ "$app_hash" = "$(cat "$app_mark" 2>/dev/null || true)" ] && [ -x "$nova" ]; then
-    echo "Nova.app is as nova_launcher.swift, Info.plist and its icons say"
+    echo "Nova.app is as nova_launcher.swift, Info.plist, its icons and its signing say"
 elif xcode-select -p > /dev/null 2>&1; then
     echo "Building Nova.app"
     build=$(mktemp -d "$base/nova-app-build.XXXXXX")
     if make_bundle compile_nova && place_bundle; then
+        # The mark is for the identity it was signed with, so a deploy which fell back to ad hoc
+        # tries the certificate again next time.
+        app_hash=$(app_hash_for "$signed")
         printf '%s\n' "$app_hash" > "$app_mark"
-        echo "Built $bundle"
-    else
+        say_rebuilt
+    elif [ "$sign_failed" != yes ]; then
         echo "Warning: couldn't build Nova.app, so the one before is kept if there is one" >&2
         # A first install has none, so Nova.app runs Python by a script, with no mark written,
         # so the next install tries Swift again.
@@ -213,7 +396,7 @@ elif xcode-select -p > /dev/null 2>&1; then
             echo "Warning: there's no Nova.app before it, so Nova.app runs Python by a script, and macOS names it Python" >&2
             rm -rf "$build"
             build=$(mktemp -d "$base/nova-app-build.XXXXXX")
-            make_bundle script_nova && place_bundle || echo "Warning: couldn't make Nova.app either way" >&2
+            if make_bundle script_nova && place_bundle; then say_rebuilt; else echo "Warning: couldn't make Nova.app either way" >&2; fi
         fi
     fi
 elif [ -x "$nova" ]; then
@@ -221,21 +404,31 @@ elif [ -x "$nova" ]; then
 else
     echo "Warning: there's no swiftc (the Command Line Tools: xcode-select --install), so Nova.app runs Python by a script, and macOS names it Python" >&2
     build=$(mktemp -d "$base/nova-app-build.XXXXXX")
-    make_bundle script_nova && place_bundle || echo "Warning: couldn't make Nova.app either way" >&2
+    if make_bundle script_nova && place_bundle; then say_rebuilt; else echo "Warning: couldn't make Nova.app either way" >&2; fi
 fi
 if [ -n "$build" ]; then rm -rf "$build"; fi
+# In an update, a Mac with the certificate which couldn't sign with it stops here, with the
+# Nova.app before in place, and update_mac.sh takes the code back.
+if [ "$sign_failed" = yes ]; then
+    echo "Nova.app couldn't be signed with Nova's certificate, so the Nova.app before is left in place and the install stops here (exit 3)" >&2
+    exit 3
+fi
 
-# The two LaunchAgents, run in his own login session (Aqua), so Nova has his microphone,
-# speakers and menu bar, as an interactive process, so macOS doesn't hold it back. Both run the
-# launcher through Nova.app. uk.amondsen.nova starts it at login, with --logon so the launcher
-# can tell that start from the others, and launchd starts it again if it ends with anything but
-# 0 (Quit, "Start at login" off and a stop all end it with 0). uk.amondsen.nova.start is there
-# for a deploy to start: it has neither RunAtLoad nor KeepAlive, as KeepAlive's SuccessfulExit
-# implies RunAtLoad, which would start it at every login too, whatever "Start at login" says.
-# A file is written only when it differs. The deploy's agent is loaded now if launchd hasn't it
-# (loading it runs nothing), and reloaded if its file changed while nothing runs from it; the
-# logon agent is left for launchd to load at the next login, since loading it now would start
-# Nova, and an install starts nothing.
+# The three LaunchAgents, run in his own login session (Aqua), so Nova has his microphone,
+# speakers and menu bar, as an interactive process, so macOS doesn't hold it back. The first two
+# run the launcher through Nova.app. uk.amondsen.nova starts it at login, with --logon so the
+# launcher can tell that start from the others, and launchd starts it again if it ends with
+# anything but 0 (Quit, "Start at login" off and a stop all end it with 0).
+# uk.amondsen.nova.start is there for a deploy to start: it has neither RunAtLoad nor KeepAlive,
+# as KeepAlive's SuccessfulExit implies RunAtLoad, which would start it at every login too,
+# whatever "Start at login" says. uk.amondsen.nova.update is there for the satellite to start
+# when the brain sends an update: it runs update_mac.sh from the update folder, the copy the
+# satellite put there, so replacing the app can't change it mid-run, logging beside it. It has
+# neither RunAtLoad nor KeepAlive either, and AbandonProcessGroup, so the Nova it starts again
+# isn't ended with it. A file is written only when it differs. The deploy's and the update's
+# agents are loaded now if launchd hasn't them (loading one runs nothing), and reloaded if the
+# file changed while nothing runs from it; the logon agent is left for launchd to load at the
+# next login, since loading it now would start Nova, and an install starts nothing.
 write_logon_plist() {
     cat > "$1" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -288,6 +481,34 @@ write_start_plist() {
 PLIST
 }
 
+write_update_plist() {
+    cat > "$1" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>uk.amondsen.nova.update</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>$data/update/update_mac.sh</string>
+	</array>
+	<key>AbandonProcessGroup</key>
+	<true/>
+	<key>StandardOutPath</key>
+	<string>$data/update/update_mac.log</string>
+	<key>StandardErrorPath</key>
+	<string>$data/update/update_mac.log</string>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+</dict>
+</plist>
+PLIST
+}
+
 # Writes one agent's file, by the function given, if it differs. Says "changed" if it did.
 write_agent() {
     local label="$1" writer="$2" file="$agents/$1.plist"
@@ -301,26 +522,34 @@ write_agent() {
     fi
 }
 
+# Loads an agent if launchd hasn't it, or reloads it if its file changed (the second argument)
+# while nothing runs from it.
+load_agent() {
+    local label="$1" changed="$2"
+    if ! launchctl print "gui/$uid/$label" > /dev/null 2>&1; then
+        echo "Loading $label"
+        launchctl bootstrap "gui/$uid" "$agents/$label.plist" \
+            || echo "Warning: couldn't load $label (is he logged in at the Mac?); it loads at the next login" >&2
+    elif [ "$changed" = changed ]; then
+        if launchctl print "gui/$uid/$label" 2>/dev/null | grep 'state = running' > /dev/null; then
+            echo "Something runs from $label, so its new file is loaded at the next login"
+        else
+            echo "Reloading $label"
+            launchctl bootout "gui/$uid/$label" || true
+            launchctl bootstrap "gui/$uid" "$agents/$label.plist" \
+                || echo "Warning: couldn't load $label again; it loads at the next login" >&2
+        fi
+    fi
+}
+
 label=uk.amondsen.nova
 if [ "$(write_agent "$label" write_logon_plist)" = changed ]; then
     echo "Wrote $agents/$label.plist, which launchd loads at the next login"
 fi
 label=uk.amondsen.nova.start
-start_changed=$(write_agent "$label" write_start_plist)
-if ! launchctl print "gui/$uid/$label" > /dev/null 2>&1; then
-    echo "Loading $label"
-    launchctl bootstrap "gui/$uid" "$agents/$label.plist" \
-        || echo "Warning: couldn't load $label (is he logged in at the Mac?); it loads at the next login" >&2
-elif [ "$start_changed" = changed ]; then
-    if launchctl print "gui/$uid/$label" 2>/dev/null | grep 'state = running' > /dev/null; then
-        echo "Nova runs from $label, so its new file is loaded at the next login"
-    else
-        echo "Reloading $label"
-        launchctl bootout "gui/$uid/$label" || true
-        launchctl bootstrap "gui/$uid" "$agents/$label.plist" \
-            || echo "Warning: couldn't load $label again; it loads at the next login" >&2
-    fi
-fi
+load_agent "$label" "$(write_agent "$label" write_start_plist)"
+label=uk.amondsen.nova.update
+load_agent "$label" "$(write_agent "$label" write_update_plist)"
 
 if [ ! -f "$config/.env" ]; then
     echo "No password yet: put NOVA_BACKEND_TOKEN=<the password add-satellite mac gave> in $config/.env"
