@@ -182,9 +182,56 @@ def test_hide_and_hide_front(cocoa):
     fake.windowed.discard(400)
     assert mac_windows.hide("Code") == "Code"
     assert mac_windows.hide("Steam") is None
-    assert mac_windows.hide("Finder") is None
     assert mac_windows.hide_front() == "Safari"
     assert fake.calls == [("hide", 400), ("hide", 400), ("hide", 300)]
+
+
+def test_finder_is_hidden_by_name_but_never_closed(cocoa):
+    # Hiding Finder by name only hides its windows; "hide this" over the desktop stays nothing.
+    fake = cocoa([NOVA, FINDER, SAFARI], front=200)
+    assert mac_windows.hide("Finder") == "Finder"
+    assert mac_windows.close("Finder") is None
+    assert mac_windows.hide_front() is None
+    assert fake.calls == [("hide", 200)]
+
+
+class FakeRunning:
+    """An NSRunningApplication whose hide() answers NO, as macOS 27's does even when it hides."""
+
+    def __init__(self, hidden=False, hides_after=1):
+        self.hidden, self.hides_after, self.checks, self.asked = hidden, hides_after, 0, 0
+
+    def hide(self):
+        self.asked += 1
+        return False
+
+    def isHidden(self):
+        if self.asked and not self.hidden:
+            self.checks += 1
+            self.hidden = self.hides_after is not None and self.checks > self.hides_after
+        return self.hidden
+
+
+def _cocoa_with(app):
+    api = mac_windows._Cocoa.__new__(mac_windows._Cocoa)
+    api._app = lambda pid: app
+    return api
+
+
+def test_hide_trusts_whether_it_hid_not_what_hide_answers(monkeypatch):
+    monkeypatch.setattr(mac_windows, "HIDE_EVERY", 0)
+    # It hides a moment after being asked, though hide() said NO.
+    app = FakeRunning(hides_after=2)
+    assert _cocoa_with(app).hide(300) is True
+    assert app.asked == 1
+    # Already hidden counts, without asking again.
+    app = FakeRunning(hidden=True)
+    assert _cocoa_with(app).hide(300) is True
+    assert app.asked == 0
+    # One which never hides, or isn't running, doesn't.
+    monkeypatch.setattr(mac_windows, "HIDE_WAIT", 0.05)
+    assert _cocoa_with(FakeRunning(hides_after=None)).hide(300) is False
+    assert _cocoa_with(None).hide(300) is False
 
 
 def test_a_web_address_opens_as_a_url_and_an_app_by_its_bundle(cocoa):
