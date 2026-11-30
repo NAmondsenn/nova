@@ -103,8 +103,12 @@ MOVE_WHERE = r"(?P<where>[a-z0-9']+(?: [a-z0-9']+){0,3})"
 
 # The whole of what starts an open conversation, and what ends one - see OpenConversation. Never
 # "bye" alone: the speech-to-text blanks a lone "bye" as a word imagined in noise.
+# Asking to make a plan starts one too, as plans are written up from one: asked as an ordinary request on 30
+# Nov, Claude only offered to start one, and the yes was left unanswered.
+PLAN_START = (r"(?:(?:can|could|shall) we |let'?s |i (?:want to|wanna|would like to) |i'd like to |help me )?"
+              r"make a plan|let'?s plan(?: something)?")
 START_CONVERSATION = (r"let's talk|let's have a conversation|conversation mode|start conversation mode|"
-                      r"start a conversation")
+                      rf"start a conversation|{PLAN_START}")
 END_CONVERSATION = (r"end conversation|end the conversation|end conversation mode|stop the conversation|that's all|"
                     r"that's everything|goodbye|go away")
 # Said with nothing else, in one, what means he's had enough of it - so it ends, rather than Claude answering

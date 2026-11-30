@@ -1378,6 +1378,31 @@ def test_each_start_phrase_starts_one(phrase):
     assert _talk(phrase, on_at="pc") == [Action("start_conversation")]
 
 
+PLAN_PHRASES = ["make a plan", "let's make a plan", "can we make a plan", "I want to make a plan", "I wanna make a plan",
+                "help me make a plan", "let's plan something", "let's plan"]
+
+
+@pytest.mark.parametrize("phrase", PLAN_PHRASES)
+def test_asking_to_make_a_plan_starts_one(phrase):
+    # "Can we make a plan" went to Claude on 30 Nov, which only offered to start one, so no plan was written up.
+    assert _talk(phrase.capitalize() + ".") == [Action("start_conversation")]
+    # With the polite words the rules take off any request.
+    assert _talk(f"Please {phrase}, thanks.") == [Action("start_conversation")]
+    assert not ClockWords.looks_like_dismissal(phrase)
+
+
+@pytest.mark.parametrize("text", ["Let's plan the trip to Leeds.", "Make a plan for Saturday.",
+                                  "Help me plan a trip to Edinburgh.", "I want to make a planter."])
+def test_a_plan_asked_for_in_more_words_is_still_claudes(text):
+    assert _talk(text) is None
+
+
+def test_the_other_plan_requests_go_where_they_did():
+    assert _talk("What plans do I have?") == [Action("list_plans")]
+    assert _talk("Save this as a plan.", on_at="pc") == [Action("write_up_plan")]
+    assert _talk("Save this as a plan.") is None
+
+
 @pytest.mark.parametrize("phrase", END_PHRASES)
 def test_each_end_phrase_ends_it(phrase):
     assert _talk(phrase, on_at="pc") == [Action("end_conversation")]

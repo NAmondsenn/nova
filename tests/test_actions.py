@@ -4238,6 +4238,8 @@ def test_the_conversation_tools_are_for_claude_to_use_in_any_words():
     for name in ("start_conversation", "end_conversation"):
         assert schemas[name]["input_schema"] == {"type": "object", "properties": {}, "required": []}
     assert "never call it unasked" in schemas["start_conversation"]["description"]
+    # On 30 Nov he said yes to Claude's offer of one, with more after it, and Claude only answered the rest.
+    assert "yes to your own offer" in schemas["start_conversation"]["description"]
     assert "'stop'" in schemas["end_conversation"]["description"]
 
 
