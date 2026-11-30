@@ -109,7 +109,7 @@ speex_library="$data/lib/libspeexdsp.1.dylib"
 fetch_speexdsp() {
     local temp got
     temp=$(mktemp -d) || return 1
-    curl -fsSL -o "$temp/speexdsp.conda" "$speex_url" || { rm -rf "$temp"; echo "the download failed"; return 1; }
+    curl -fsSL --connect-timeout 20 --max-time 300 -o "$temp/speexdsp.conda" "$speex_url" || { rm -rf "$temp"; echo "the download failed"; return 1; }
     got=$(hash_of "$temp/speexdsp.conda")
     if [ "$got" != "$speex_package_hash" ]; then
         rm -rf "$temp"; echo "the download's SHA-256 is $got, not the pinned $speex_package_hash"; return 1

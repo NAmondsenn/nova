@@ -568,6 +568,12 @@ def test_install_pins_the_echo_cancellers_library():
     assert "lib/libspeexdsp.1.dylib" in script
 
 
+def test_the_libraries_download_has_a_time_limit():
+    # An update runs it with nobody there, so a stalled download mustn't hold it for ever.
+    fetch = function(code(INSTALL), "fetch_speexdsp")
+    assert re.search(r"curl .*--connect-timeout 20 --max-time 300 ", fetch)
+
+
 def test_deploy_stops_when_the_mac_cant_be_reached():
     script = code(DEPLOY)
     reached = script.index("ssh -o BatchMode=yes -o ConnectTimeout=5 mac true")
