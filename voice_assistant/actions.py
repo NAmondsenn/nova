@@ -674,11 +674,10 @@ class ActionExecutor:
         """
         The tools to offer the model, in the API's format - only those which can
         actually work, so it isn't invited to call one that can only fail, and not
-        those which are only for the local commands and the offline fallback - nor a
-        start in a conversation on here already.
+        those which are only for the local commands and the offline fallback - nor one
+        which would only say it's done already (see _done_already).
         """
-        # Called again for his first turn in one, it swallowed the turn with "Okay." (30 Nov).
-        talking = self._set_up("conversation_open")
+        done = self._done_already()
         return [{"name": name,
                  "description": (method.tool["description"] + (self._activities_told() if name == "get_activity" else "")
                                  + (self._teams_told() if name == "get_football" else "")
@@ -686,8 +685,22 @@ class ActionExecutor:
                  "input_schema": {"type": "object", "properties": method.tool["parameters"],
                                   "required": method.tool["required"]}}
                 for name, method in self.tools().items()
-                if method.tool["for_model"] and self._available(method)
-                and not (talking and name == "start_conversation")]
+                if method.tool["for_model"] and self._available(method) and name not in done]
+
+    def _done_already(self) -> List[str]:
+        """
+        The tools which work but would only say it's done already, in a conversation on here: its
+        start, and its write-up while it's being written. Run by his words they still say so.
+        """
+        number = self.conversation.number_at(self.satellite) if self.conversation is not None else None
+        if number is None:
+            return []
+        # Called again for his first turn in one, the start swallowed the turn with "Okay." (30 Nov).
+        done = ["start_conversation"]
+        # Else Claude offers to write up what's being written, and a yes only gets "I'm already writing it up."
+        if self.plans is not None and self.plans.writing(number):
+            done.append("write_up_plan")
+        return done
 
     def _activities_told(self) -> str:
         """

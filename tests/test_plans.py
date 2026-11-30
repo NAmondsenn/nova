@@ -192,6 +192,16 @@ def test_mark_then_turn_writes_file(rig):
     assert rig.vault.saves() == []
 
 
+def test_writing_is_only_a_marked_conversation_until_it_ends(rig):
+    # So Claude isn't offered the write-up of one being written already - see ActionExecutor.tool_schemas.
+    plans = started(rig)
+    assert not plans.writing(1)
+    plans.mark("kitchen", 1)
+    assert plans.writing(1) and not plans.writing(2)
+    plans.ended(turns(1), 1)
+    assert not plans.writing(1)
+
+
 def test_no_mark_writes_nothing_and_end_does_nothing(rig):
     plans = started(rig)
     plans.answered(turns(1), 1)

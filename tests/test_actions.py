@@ -4349,6 +4349,10 @@ class FakePlans:
         self.marked.append((satellite, conversation))
         return self.marks
 
+    def writing(self, conversation):
+        return (self.marks == "started"
+                and any(number == conversation for _, number in self.marked))
+
     def latest(self, count):
         return self.entries[:count]
 
@@ -4440,6 +4444,20 @@ def test_a_plan_phrase_starts_a_conversation_marked_but_lets_talk_doesnt():
         number = executor.conversation.number_at("pc")
         assert number is not None
         assert plans.marked == ([("pc", number)] if marked else [])
+
+
+def test_write_up_plan_isnt_offered_in_one_being_written_already():
+    # Claude offered it again after a plan phrase had marked it, and a yes only got "I'm already writing it up."
+    started, _ = _planning(on_at=None)
+    started.execute(Action("start_plan"))
+    assert _offered_plans(started) == set()
+    # Nor once his "write that up" has marked it, though said again it still answers.
+    asked, _ = _planning()
+    asked.execute(Action("write_up_plan"))
+    assert _offered_plans(asked) == set()
+    assert asked.execute(Action("write_up_plan")).ok
+    # A conversation not being written is still offered it.
+    assert _offered_plans(_planning()[0]) == {"write_up_plan"}
 
 
 def test_list_plans_is_never_offered_to_the_model():

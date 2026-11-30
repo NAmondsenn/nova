@@ -160,6 +160,11 @@ class Plans:
         logger.info(f"Plan started at {satellite}")
         return "started"
 
+    def writing(self, conversation: int) -> bool:
+        """Whether this conversation is marked and not yet handed in as ended."""
+        with self._cond:
+            return conversation in self._marked
+
     def answered(self, exchanges: List[Dict], conversation: int) -> None:
         """
         The hook for each turn Nova answered: hands the exchanges so far to the writer.
