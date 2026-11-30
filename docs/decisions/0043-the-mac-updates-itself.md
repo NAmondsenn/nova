@@ -1,6 +1,6 @@
-# 0042: The Mac updates itself
+# 0043: The Mac updates itself
 
-30 November 2026 · Asked for by the user in chat (0040's one press left the Mac out, and it still needed `bash scripts/deploy_mac.sh` from CT 109 by hand) · Design: [the spec](../superpowers/specs/2026-11-30-mac-self-update-design.md) · Plan: [the plan](../superpowers/plans/2026-11-30-mac-self-update.md) · Built; his named bootstrap and hand checks (193 to 205) to come
+30 November 2026 · Asked for by the user in chat (0040's one press left the Mac out, and it still needed `bash scripts/deploy_mac.sh` from CT 109 by hand) · Design: [the spec](../superpowers/specs/2026-11-30-mac-self-update-design.md) · Plan: [the plan](../superpowers/plans/2026-11-30-mac-self-update.md) · Built; his named bootstrap and hand checks (199 to 211) to come
 
 **Context.** Decision 0040 made "Update Nova" bring the brain, the Pi and the PC to the brain's commit, each taking itself back if the new code won't reconnect. The Mac was left out: its satellite said it couldn't be updated, the brain listed it as "own deploy", and the page said "Updated by its own deploy". The only way to update it was the deploy script, a separate job to remember, run while the Mac is often asleep. He wanted the Mac in the same scheme: one press, and the Mac updates when it next can. One thing stood in the way. macOS ties the microphone, Accessibility and Automation grants to the app's signature, and an ad hoc signature changes with every build, so every update which rebuilt Nova.app would have cost him the grants.
 
@@ -19,7 +19,7 @@
 - **Task 3, "install.sh signs Nova.app with Nova's own certificate".** `install.sh` makes the certificate and its keychain on a deploy, signs with it, writes and loads the update agent, and takes `--from-update`. The app mark covers the signing identity. A fix after review: an update on a Mac which lost half its keychain exits 3 rather than re-signing.
 - **Task 4, "update_mac.sh installs the brain's zip on the Mac and takes it back".** The installer: hold, stop, snapshot, install, start, wait for the confirmation, and restore on failure. The stop moves into `scripts/mac/stop_nova.sh`, shared with the deploy. A fix after review ("Tidy update_mac.sh's edges after review") made the notes go back exactly as they were, the install's output reach the log as it runs, the deploy refuse a commit with no `stop_nova.sh`, and a missing Python say so.
 - **Task 5, "Pin the Mac's row on the page".** Tests only: a needs-you with no command shows its why, and a Mac on new code is never "own deploy".
-- **Task 6, this record,** the hand checks (193 to 205), 0040's choice 5 marked, the roadmap and the deploy script's header.
+- **Task 6, this record,** the hand checks (199 to 211), 0040's choice 5 marked, the roadmap and the deploy script's header.
 
 **Builder's choices** (each with why; the cost is the price of being wrong).
 
@@ -48,8 +48,8 @@
 - The first take-back restores a Nova.app which macOS must still honour the grants for; the designated requirement is the same, so it should, but only the hand checks prove it on a real Mac.
 - A restore leaves behind a Nova.app which the failed install created where none existed; an update always follows a deploy, so this doesn't happen.
 - The Mac isn't kept awake during an update.
-- Not proved without the real Mac (hand checks 193 to 205): a LaunchAgent signing with no dialog (Task 0 proved it over ssh, not from an Aqua agent); `launchctl kickstart` of `uk.amondsen.nova.start` from inside the update agent; `ditto` keeping the signature and the grants on a take-back; the grants themselves surviving a rebuild; macOS's `pgrep -f` and its openrsync with these arguments in a real take-back.
+- Not proved without the real Mac (hand checks 199 to 211): a LaunchAgent signing with no dialog (Task 0 proved it over ssh, not from an Aqua agent); `launchctl kickstart` of `uk.amondsen.nova.start` from inside the update agent; `ditto` keeping the signature and the grants on a take-back; the grants themselves surviving a rebuild; macOS's `pgrep -f` and its openrsync with these arguments in a real take-back.
 
 **Anti-goals** (a failure even if it works). All of 0040's, and: Nova on the Mac left connected but deaf because macOS dropped the microphone grant, with nothing on the page saying so; a dialog on the Mac (keychain, signing, Allow) while nobody is there, stalling an update; the signing key or its keychain password in the repo, the log, a command line or the chat; a Mac which flips between the certificate and an ad hoc signature without him there.
 
-**Setting it up (his named jobs, in order).** Push `mac-self-update` merged into main, then press Update Nova (the brain, the Pi and the PC go onto it; the Mac still says "Updated by its own deploy"). Then, with him at the Mac, `bash scripts/deploy_mac.sh` from CT 109: it makes the certificate, rebuilds Nova.app with it, and loads the update agent. He allows the microphone, Accessibility and Automation once more; from then on a rebuild keeps them. Then the hand checks, 193 onwards in [the release checklist](../release-checklist.md).
+**Setting it up (his named jobs, in order).** Push `mac-self-update` merged into main, then press Update Nova (the brain, the Pi and the PC go onto it; the Mac still says "Updated by its own deploy"). Then, with him at the Mac, `bash scripts/deploy_mac.sh` from CT 109: it makes the certificate, rebuilds Nova.app with it, and loads the update agent. He allows the microphone, Accessibility and Automation once more; from then on a rebuild keeps them. Then the hand checks, 199 onwards in [the release checklist](../release-checklist.md).
