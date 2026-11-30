@@ -1,4 +1,4 @@
-# 0041: Plans into the vault
+# 0042: Plans into the vault
 
 28 November 2026 · Asked for by the user in chat, the design approved ("yes go for it") · Design: [the spec](../superpowers/specs/2026-11-28-plans-into-the-vault-design.md) · Plan: [the plan](../superpowers/plans/2026-11-28-plans-into-the-vault.md) · Built; his key, settings, named deploy and hand checks (164 onwards) to come
 

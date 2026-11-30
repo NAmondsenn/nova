@@ -51,6 +51,11 @@ OPEN_WAIT = 3.0
 # The smallest window, in points each way, which counts as one a person has open.
 MIN_WINDOW = 50
 
+# How long a hide is given to show, and how often it's looked for: macOS hides an app a
+# moment after it's asked, and its hide() answers NO even when it does (macOS 27).
+HIDE_WAIT = 1.0
+HIDE_EVERY = 0.05
+
 # The Mac's own calls, once load() has made them - None until then, and off a Mac.
 _api = None
 
@@ -95,11 +100,14 @@ class _App(NamedTuple):
     hidden: bool
 
 
-def _apps() -> Dict[int, _App]:
+def _apps(finder: bool = False) -> Dict[int, _App]:
     """
     The regular running apps which may be listed and closed, by pid: never Nova, nor
     Finder, nor one with no name. macOS keeps this list up to date through the main
     thread's run loop, so while that's busy (the menu held open) it can be a moment stale.
+
+    Args:
+        finder: Whether Finder is among them, for hiding it by name: that hides only its windows.
 
     Returns:
         {pid: _App}.
@@ -109,7 +117,7 @@ def _apps() -> Dict[int, _App]:
     for pid, own, bundle, file_name, hidden in _api.apps():
         own, file_name, bundle = (own or "").strip(), (file_name or "").strip(), bundle or ""
         name = file_name or own
-        if not pid or pid == own_pid or not name or bundle in (FINDER, OWN_BUNDLE):
+        if not pid or pid == own_pid or not name or bundle == OWN_BUNDLE or (bundle == FINDER and not finder):
             continue
         found[pid] = _App(name, own or name, bundle, bool(hidden))
     return found
@@ -179,7 +187,7 @@ def close_front() -> Optional[str]:
 def hide(name: str) -> Optional[str]:
     """
     Hides an app, as its Hide would: nothing is closed. One already hidden still counts, so
-    asking twice answers the same.
+    asking twice answers the same. Finder can be hidden by name, though never closed.
 
     Args:
         name: The app, as open_windows names it - or its own name, or the last part of its bundle id.
@@ -188,7 +196,7 @@ def hide(name: str) -> Optional[str]:
         The app's name, or None if it isn't running.
     """
     wanted, hidden = plain(name), None
-    for pid, app in _apps().items():
+    for pid, app in _apps(finder=True).items():
         if _matches(wanted, app) and _api.hide(pid):
             hidden = app.name
     return hidden
@@ -337,9 +345,20 @@ class _Cocoa:
         return bool(app is not None and app.terminate())
 
     def hide(self, pid: int) -> bool:
+        """Whether the app is hidden once asked: one already hidden counts, and what hide() answers doesn't."""
         app = self._app(pid)
-        # hide() answers False for one already hidden, which still counts.
-        return bool(app is not None and (app.hide() or app.isHidden()))
+        if app is None:
+            return False
+        if app.isHidden():
+            return True
+        app.hide()
+        deadline = time.monotonic() + HIDE_WAIT
+        while True:
+            if app.isHidden():
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(HIDE_EVERY)
 
     def activate(self, pid: int) -> bool:
         app = self._app(pid)

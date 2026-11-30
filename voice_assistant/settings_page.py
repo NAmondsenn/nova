@@ -797,8 +797,10 @@ class SettingsPage:
                           "apps_found": len(computers.apps(name)), "app_names": rooms.app_names(name),
                           # As saved: the PCs it is one of come from home_choices_state, as Home Assistant is slow to ask.
                           "pc_device": rooms.pc_device(name),
-                          # As written, "" for none; whether the computer said another program has it.
-                          "shortcut": rooms.shortcut(name),
+                          # As written, in a Mac's own key names at a Mac, "" for none; whether the
+                          # computer said another program has it.
+                          "shortcut": shortcut.written(shortcut.read(rooms.shortcut(name)),
+                                                       mac=rooms.machine(name) == "mac"),
                           "shortcut_taken": session is not None and session.shortcut_taken})
         return found
 

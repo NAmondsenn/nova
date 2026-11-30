@@ -571,6 +571,9 @@ class ComputerControl:
             logger.info(f"Hiding the window in front on the {target} satellite")
             return self._ask(target, computer, None, "hide_front")
         window = match_window(name, self.brain.computers.windows(target))
+        if window is None and plain(name) == "finder" and self.brain.rooms.machine(target) == "mac":
+            # A Mac's Finder always runs, though it's never listed as open, and hiding it only hides its windows.
+            window = "Finder"
         if window is None:
             return {"success": False, "message": f"{_capital(name.strip())} isn't open."}
         logger.info(f"Hiding {window} on the {target} satellite")

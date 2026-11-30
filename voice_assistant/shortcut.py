@@ -106,19 +106,25 @@ def read(text: str) -> Optional[Shortcut]:
     return Shortcut(tuple(name for name in MODIFIERS if name in held), keys[0])
 
 
-def written(shortcut: Optional[Shortcut]) -> str:
+# A Mac keyboard's own names for Alt and Win, which read() takes back.
+_MAC_NAMES = {"alt": "option", "win": "cmd"}
+
+
+def written(shortcut: Optional[Shortcut], mac: bool = False) -> str:
     """
     Writes a shortcut in the one form that read() gives back unchanged.
 
     Args:
         shortcut: The shortcut, or None for none.
+        mac: Whether it's for a Mac, whose keyboard names Alt and Win Option and Command.
 
     Returns:
-        The text, e.g. "ctrl+alt+n", or "" for None.
+        The text, e.g. "ctrl+alt+n", or "" for None; on a Mac "ctrl+option+n".
     """
     if shortcut is None:
         return ""
-    return "+".join(shortcut.modifiers + (shortcut.key,))
+    names = [_MAC_NAMES.get(name, name) if mac else name for name in shortcut.modifiers]
+    return "+".join(names + [shortcut.key])
 
 
 # How a Mac's menus show each modifier: Control, Option, Shift and Command, which macOS

@@ -992,7 +992,7 @@ class RemoteSatellite:
                 waiting.arrived.set()
         return self.send("approval_withdraw", id=f"approval-{id}")
 
-    def _ask(self, id: str, kind: str, payload: bytes, wait: float, **fields) -> Optional[Dict]:
+    def _ask(self, id: str, kind: str, payload: bytes, wait: float, /, **fields) -> Optional[Dict]:
         """
         Sends a request and waits for the satellite's answer to it.
 
@@ -1001,7 +1001,8 @@ class RemoteSatellite:
             kind: The message to send.
             payload: Its payload.
             wait: The longest to wait, in seconds.
-            **fields: The rest of the message.
+            **fields: The rest of the message - even a "kind", as the Mac's power words have,
+                as the arguments above are positional only.
 
         Returns:
             The answer, or None if there wasn't one in time, the message couldn't be sent

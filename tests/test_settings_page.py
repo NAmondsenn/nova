@@ -2844,6 +2844,15 @@ def test_satellites_say_their_shortcut_and_whether_its_taken(files, tmp_path):
     assert away.state()["satellites"][0]["shortcut_taken"] is False
 
 
+def test_a_macs_shortcut_is_shown_in_the_macs_own_key_names(files, tmp_path):
+    page = _opening(tmp_path)
+    shown = {each["name"]: each["shortcut"] for each in page.state()["satellites"]}
+    assert shown == {"pc": "ctrl+alt+n", "mac": "ctrl+option+n"}
+    # Typed back as shown, it is the same shortcut, kept in the one stored form.
+    assert page.set_shortcut("mac", "ctrl+option+n", LOGIN)["success"] is True
+    assert page.brain.rooms.shortcut("mac") == "ctrl+alt+n"
+
+
 def test_app_names_saved_and_checked(files, tmp_path, caplog):
     page = _opening(tmp_path)
     rooms = page.brain.rooms
