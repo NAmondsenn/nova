@@ -4380,6 +4380,57 @@ def test_write_up_plan_without_plans_says_they_arent_set_up():
     assert (result.ok, result.say) == (False, "Plans aren't set up yet.")
 
 
+def test_start_plan_starts_one_marked_from_the_start():
+    # As if he'd said "write that up" too: on 30 Nov Claude never offered to, so nothing was written.
+    executor, plans = _planning(on_at=None)
+    result = executor.execute(Action("start_plan"))
+    assert (result.ok, result.say) == (True, "Go ahead. I'll write it up as we go.")
+    assert executor.conversation.on_at("pc")
+    assert plans.marked == [("pc", executor.conversation.number_at("pc"))]
+
+
+@pytest.mark.parametrize("marks", ["off", "already", "over"])
+def test_start_plan_without_a_fresh_mark_only_says_go_ahead(marks):
+    # Plans off or not set up: the conversation starts anyway, with no claim of writing.
+    executor, plans = _planning(on_at=None, marks=marks)
+    result = executor.execute(Action("start_plan"))
+    assert (result.ok, result.say) == (True, "Go ahead.")
+    assert executor.conversation.on_at("pc")
+    no_plans = ActionExecutor(satellite="pc", conversation=OpenConversation(lambda: {"enabled": True}))
+    assert no_plans.execute(Action("start_plan")).say == "Go ahead."
+
+
+def test_start_plan_marks_nothing_where_it_starts_nothing():
+    # On elsewhere: said where, as for any start, and nothing marked there or here.
+    executor, plans = _planning(on_at=None)
+    executor.conversation.start("bedroom")
+    assert executor.execute(Action("start_plan")).say.startswith("We're already talking")
+    # On here already, the mark is Claude's to offer, not taken for him.
+    here, plans_here = _planning(on_at="pc")
+    assert here.execute(Action("start_plan")).say == "Go ahead."
+    assert plans.marked == [] and plans_here.marked == []
+
+
+def test_start_plan_is_never_offered_to_the_model_nor_run_by_a_routine():
+    executor, _ = _planning(on_at=None)
+    assert "start_plan" not in {tool["name"] for tool in executor.tool_schemas()}
+    assert executor.execute(Action("start_plan", from_model=True)).ok is False
+    assert ActionExecutor.routine_refusals()["start_plan"] == "A routine can't start a conversation."
+
+
+def test_a_plan_phrase_starts_a_conversation_marked_but_lets_talk_doesnt():
+    from voice_assistant.intents import LocalIntents
+    for said, reply, marked in [("Let's make a plan.", "Go ahead. I'll write it up as we go.", True),
+                                ("Let's talk.", "Go ahead.", False)]:
+        executor, plans = _planning(on_at=None)
+        intents = LocalIntents(conversation=executor.conversation, satellite="pc")
+        results = [executor.execute(action) for action in intents.match(said)["actions"]]
+        assert [result.say for result in results] == [reply]
+        number = executor.conversation.number_at("pc")
+        assert number is not None
+        assert plans.marked == ([("pc", number)] if marked else [])
+
+
 def test_list_plans_is_never_offered_to_the_model():
     executor, _ = _planning()
     assert "list_plans" not in _offered_plans(executor)

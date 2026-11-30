@@ -40,3 +40,7 @@
 - **Settings.** The Plans section, all used at once, with a row saying whether the vault is reachable and what is waiting, and a usage kind "Plans" so the write-ups show in the AI view and count to the daily alert.
 - **The tool and phrases.** `write_up_plan` is offered only in a conversation, with plans on and set up, and answers "I'll write it up as we go." or "I'm already writing it up."; the conversation prompt says to offer once. "Write that up", "write it up", "save this as a plan", "save that as a plan" and "make a note of this plan" do the same without Claude; outside a conversation they go to Claude as before. The list phrases answer locally; not set up says "Plans aren't set up yet."
 - **The page.** `/plans`, `/plans.js` and `/plans.css` behind the page's own sign-in, `/api/plans` and `/api/plans/<name>` read the brain's clone, checking each name against the list. The look matches the other pages.
+
+**Found since.**
+
+- Found 30 Nov in his live test, fixed with his OK: "let's make a plan" started a conversation, Claude never offered to write it up, and nothing was written. A conversation started by a plan phrase ("make a plan", "let's plan" and the rest, decision 0039) is now marked from the start, as if he'd said "write that up", and Nova says "Go ahead. I'll write it up as we go." (the local-only tool `start_plan`). With plans off or not set up it starts anyway and says only "Go ahead.". Started any other way ("let's talk", Claude's `start_conversation`, the Home Assistant switch), nothing changes.

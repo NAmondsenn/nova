@@ -2736,6 +2736,21 @@ class ActionExecutor:
         # listening sound.
         return ActionResult(True, CONVERSATION_STARTED)
 
+    @tool("Start an open conversation to make a plan in, written up from the start.", needs="conversation",
+          for_model=False, not_in_routines=NOT_IN_A_ROUTINE)
+    def start_plan(self):
+        # His plan phrases, so marked as if he'd said "write that up" too: on 30 Nov Claude never offered to.
+        before = self.conversation.number_at(self.satellite)
+        result = self.start_conversation()
+        number = self.conversation.number_at(self.satellite)
+        # Only the one just started: one on here already is Claude's to offer the write-up in.
+        if not result.ok or number is None or number == before or self.plans is None:
+            return result
+        # Plans off or not set up: started anyway, with no claim of writing.
+        if self.plans.mark(self.satellite, number) != "started":
+            return result
+        return ActionResult(True, f"{CONVERSATION_STARTED} I'll write it up as we go.")
+
     @tool(
         "End the open conversation, for when the user says they're done or says goodbye, in any words - 'okay, "
         "I'm done, thanks', 'that's enough for now'. Not for 'stop', said to stop a reply, nor for a request "
