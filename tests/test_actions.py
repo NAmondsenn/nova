@@ -4170,7 +4170,7 @@ def test_end_conversation_is_offered_only_while_one_is_on_here():
     executor, conversation = _talking("pc")
     assert _offered_conversation(executor) == {"start_conversation"}
     conversation.start("pc")
-    assert _offered_conversation(executor) == {"start_conversation", "end_conversation"}
+    assert _offered_conversation(executor) == {"end_conversation"}
     # On at another satellite, there's nothing here to end.
     elsewhere, _ = _talking("bedroom", on_at="pc")
     assert _offered_conversation(elsewhere) == {"start_conversation"}
@@ -4178,6 +4178,16 @@ def test_end_conversation_is_offered_only_while_one_is_on_here():
     result = elsewhere.execute(Action("end_conversation", from_model=True))
     assert (result.ok, result.say) == (False, "We're not in a conversation.")
     assert elsewhere.conversation.satellite == "pc"
+
+
+def test_start_conversation_isnt_offered_in_one_here_already():
+    # On 30 Nov Claude called it again for his first real turn, "I want to make a bridge", and said only "Okay.".
+    executor, conversation = _talking("pc", on_at="pc")
+    assert "start_conversation" not in {tool["name"] for tool in executor.tool_schemas()}
+    # "Let's talk" said in one still says "Go ahead." again, as before.
+    assert executor.execute(Action("start_conversation")).say == "Go ahead."
+    conversation.end("said")
+    assert "start_conversation" in {tool["name"] for tool in executor.tool_schemas()}
 
 
 def test_end_conversation_says_so_when_it_ended_itself_since_it_was_offered():
@@ -4233,8 +4243,9 @@ def test_without_a_conversation_there_are_no_tools():
 
 
 def test_the_conversation_tools_are_for_claude_to_use_in_any_words():
-    executor, _ = _talking("pc", on_at="pc")
-    schemas = {tool["name"]: tool for tool in executor.tool_schemas()}
+    # The start is offered with none on here, the end only with one.
+    schemas = {tool["name"]: tool for tool in _talking("pc")[0].tool_schemas()}
+    schemas.update({tool["name"]: tool for tool in _talking("pc", on_at="pc")[0].tool_schemas()})
     for name in ("start_conversation", "end_conversation"):
         assert schemas[name]["input_schema"] == {"type": "object", "properties": {}, "required": []}
     assert "never call it unasked" in schemas["start_conversation"]["description"]

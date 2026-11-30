@@ -44,3 +44,4 @@
 **Found since.**
 
 - Found 30 Nov in his live test, fixed with his OK: "let's make a plan" started a conversation, Claude never offered to write it up, and nothing was written. A conversation started by a plan phrase ("make a plan", "let's plan" and the rest, decision 0039) is now marked from the start, as if he'd said "write that up", and Nova says "Go ahead. I'll write it up as we go." (the local-only tool `start_plan`). With plans off or not set up it starts anyway and says only "Go ahead.". Started any other way ("let's talk", Claude's `start_conversation`, the Home Assistant switch), nothing changes.
+- Found 30 Nov in the same test: his first real turn, "I want to make a bridge", was swallowed, as Claude called `start_conversation` again in the conversation already on and said only "Okay.". The tool is no longer offered to Claude while a conversation is on at that satellite; "let's talk" said in one still says "Go ahead." again.
