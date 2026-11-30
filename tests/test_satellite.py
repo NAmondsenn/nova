@@ -6021,8 +6021,16 @@ def test_an_offer_to_a_satellite_which_cant_update_is_answered(brain, make, upda
     assert updates == []
 
 
-def test_a_mac_takes_no_update_until_it_has_an_installer(brain, make, mac, updates):
-    # Even from a git checkout, which elsewhere would take a bundle (decision 0040).
+def test_the_mac_satellite_says_its_update_format(brain, make, mac, monkeypatch):
+    # The Mac is asked like any other machine, so it says what its install takes.
+    monkeypatch.setattr(satellite.code_version, "running_version", lambda: OLD)
+    monkeypatch.setattr(satellite.code_version, "update_format", lambda: "zip")
+    pressable(brain, make)
+    assert brain.hellos[-1]["update_format"] == "zip"
+
+
+def test_a_mac_which_cant_update_says_so(brain, make, mac, updates, monkeypatch):
+    monkeypatch.setattr(satellite.code_version, "update_format", lambda: None)
     pressable(brain, make)
     hello = brain.hellos[-1]
     # It says its commit all the same, so the settings page can show it.

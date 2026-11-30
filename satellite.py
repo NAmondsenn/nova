@@ -626,9 +626,7 @@ class Satellite:
         # The commit this code is and how it can be updated, said in every hello so the
         # brain can tell whether this satellite is behind it and offer it the update.
         self.version = code_version.running_version()
-        # None on a Mac, which has no installer yet (decision 0040), so its hello takes no
-        # update and nothing on it ever runs the PC's or the Pi's - even from a git checkout.
-        self.update_format = None if _on_mac() else code_version.update_format()
+        self.update_format = code_version.update_format()
         self.update_state = UpdateState(UPDATE_FOLDER)
         # The transfer being received, made afresh for each offer on the connection it came
         # on, with the version it offers - or None. Only the link's thread changes them,
