@@ -260,16 +260,19 @@ def run(make: Callable[[], Any], on_reopen: Callable[[Any], None] = lambda made:
     Makes and runs the satellite on a thread of its own while the main thread runs AppKit's
     loop, until the satellite has finished. Called on the main thread.
 
-    SIGINT and SIGTERM (Ctrl+C, launchd stopping the LaunchAgent, logging out) have the
-    satellite stop as its Quit does; the handlers from before are put back afterwards.
+    SIGINT and SIGTERM (Ctrl+C, launchd stopping the LaunchAgent, logging out, Activity
+    Monitor's Quit, which sends the satellite SIGTERM alone) have the satellite stop as its
+    Quit does, with terminate_code, so the launcher doesn't start it again - when the
+    launcher passed the signal on it is ending anyway. The handlers from before are put
+    back afterwards.
 
     Args:
         make: Makes the satellite, on its thread, as Satellite(Config()) does.
         on_reopen: Given the satellite when the app is opened again while it's running; not
             called before the satellite is made.
         loop: The main thread's loop (start(tick, reopen) and stop()); AppKit's when None.
-        terminate_code: What the process exits with when macOS ends the app (a log out, a
-            restart, a Quit from Activity Monitor), for AppKit's loop: the satellite's
+        terminate_code: What the process exits with when macOS ends the app or a signal
+            stops it (a log out, a restart, a Quit from Activity Monitor): the satellite's
             QUIT_CODE, so the launcher doesn't start it again.
 
     Returns:
@@ -287,7 +290,7 @@ def run(make: Callable[[], Any], on_reopen: Callable[[Any], None] = lambda made:
                 state["made"] = made
                 stopping = state["stopping"]
             if stopping:
-                made.stop(0)
+                made.stop(terminate_code)
             made.run()
             state["code"] = 0
         except SystemExit as e:
@@ -302,7 +305,7 @@ def run(make: Callable[[], Any], on_reopen: Callable[[Any], None] = lambda made:
             made = state["made"]
         logger.info(f"Signal {number}: stopping the satellite")
         if made is not None:
-            made.stop(0)
+            made.stop(terminate_code)
 
     def tick():
         if not thread.is_alive():
