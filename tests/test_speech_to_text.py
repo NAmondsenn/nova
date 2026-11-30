@@ -794,6 +794,71 @@ def test_the_second_models_words_lose_the_wake_word():
     assert len(nemotron.streams) == 1
 
 
+def test_the_wake_word_run_into_a_word_by_the_second_model_is_kept_too():
+    # "Novopause." is the intents' to take as the wake word run into "pause".
+    result, nemotron = _fallback_after_nothing(FakeParakeet("Novopause."), first="Nova.", wake_word="Hey Nova")
+    assert result["text"] == "Novopause."
+    assert len(nemotron.streams) == 1
+
+
+@pytest.mark.parametrize("first", ["Nova.", "Hey, Nova.", "Novo.", "Um, Nova."])
+def test_only_the_wake_word_with_other_words_from_the_second_model_is_heard_again(first, caplog):
+    # 30 Nov: speech found as the wake word was still being said, Nemotron's "Nova" and Parakeet's
+    # "Norfolk", which went to Claude. Heard again it's only the wake word, so nothing.
+    from voice_assistant.timeline import Timeline
+
+    caplog.set_level("INFO")
+    timeline = Timeline()
+    result, nemotron = _fallback_after_nothing(FakeParakeet("Norfolk."), "Nova. Nova.", first=first,
+                                               wake_word="Hey Nova", timeline=timeline)
+    assert result["text"] == "" and not result["imagined"]
+    assert len(nemotron.streams) == 2 and timeline.notes["heard_again"] == "nothing"
+    assert "Nemotron heard only the wake word, and this hasn't it in front" in caplog.text
+
+
+def test_nova_pause_heard_as_the_wake_word_is_still_found_by_hearing_it_again():
+    # The second model has never put the wake word in front live, so "Nova, pause." heard by Nemotron as
+    # "Nova." is only rescued by hearing it again, as daf6e83 had it.
+    result, nemotron = _fallback_after_nothing(FakeParakeet("Pause."), "Nova, pause. Nova, pause.", first="Nova.",
+                                               wake_word="Hey Nova")
+    assert result["text"] == "Pause."
+    assert len(nemotron.streams) == 2
+
+
+def test_only_the_wake_word_misheard_without_a_second_model_is_heard_again():
+    # "Novo." was a request for Claude before.
+    result, nemotron = _heard_after_nothing("Nova, pause. Nova, pause.", first="Novo.", wake_word="Hey Nova")
+    assert result["text"] == "Pause."
+    assert len(nemotron.streams) == 2
+
+
+def test_only_the_wake_word_misheard_and_not_heard_again_is_never_a_request():
+    fallback = FakeParakeet("never asked for")
+    nemotron = FakeNemotron(heard=["Novo."])
+    transcription = speech_to_text.NemotronSpeechToText(nemotron, fallback=fallback).listen()
+    recording = np.full(round(3.6 * 16000), 0.1, dtype=np.float32)
+    transcription.add(recording)
+
+    assert transcription.finish(recording, quiet_after=0.5, wake_word="Hey Nova")["text"] == ""
+    assert fallback.given == []
+
+
+@pytest.mark.parametrize("fallback", ["Noble.", "Novo.", "Um, Nova.", "Hey, Novo, er.", "over"])
+def test_the_wake_word_misheard_or_with_filler_from_the_second_model_is_nothing_from_it(fallback):
+    # 30 Nov: Nemotron heard nothing and Parakeet "Noble was fine." - its "Noble" is the wake word.
+    result, nemotron = _fallback_after_nothing(FakeParakeet(fallback), "pause pause", wake_word="Hey Nova")
+    assert result["text"] == "Pause"
+    assert len(nemotron.streams) == 2
+
+
+@pytest.mark.parametrize("fallback", ["Noble was fine.", "No.", "Now.", "November."])
+def test_more_than_the_wake_word_from_the_second_model_is_still_heard(fallback):
+    # Not guessed at: words besides the wake word may be the request, and a lone "No." is an answer.
+    result, nemotron = _fallback_after_nothing(FakeParakeet(fallback), "never asked for", wake_word="Hey Nova")
+    assert result["text"] == fallback
+    assert len(nemotron.streams) == 1
+
+
 def test_words_heard_the_first_time_are_never_asked_of_the_second_model():
     fallback = FakeParakeet("never asked for")
     nemotron = FakeNemotron(heard=["Pause the music."])

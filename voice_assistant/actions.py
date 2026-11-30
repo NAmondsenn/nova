@@ -2711,9 +2711,11 @@ class ActionExecutor:
 
     @tool(
         "Start an open conversation, for when the user asks to talk something through, have a conversation or "
-        "a chat, in any words - 'can we talk this through', 'let's chat'. From then on you keep listening after "
-        "every reply with no wake word, until it's ended, so never call it unasked. What happened is said for "
-        "you, so just reply 'Okay.'",
+        "a chat, in any words - 'can we talk this through', 'let's chat' - or to make a plan. Also when they say "
+        "yes to your own offer to start one, even with more said after the yes ('yeah, I want to make a "
+        "bridge'): call it then, not only answer. From then on you keep listening after every reply with no "
+        "wake word, until it's ended, so never call it unasked. What happened is said for you, so "
+        "just reply 'Okay.'",
         needs="conversation",
         not_in_routines=NOT_IN_A_ROUTINE,
     )

@@ -14,6 +14,13 @@ import re
 # Fallback wake word phrase if no config is passed in
 DEFAULT_WAKE_WORD = "Hey Nova"
 
+# How the wake word's last word has been heard on its own, as a recording of only the wake word: Nemotron's
+# "Novo", Parakeet's "Noble" (30 Nov) and "over" (24 Nov), as "Over." is already taken off. Real words only
+# count as it alone, so "Noble Rot" and "over the weekend" are kept.
+MISHEARD = {"nova": ("novo", "noble", "over")}
+# What may be heard with the wake word in a recording of nothing else.
+FILLER = {"uh", "um", "er", "erm", "ah", "oh", "hmm", "mm"}
+
 
 def strip_wake_word(text, phrase=DEFAULT_WAKE_WORD):
     """
@@ -56,3 +63,28 @@ def strip_wake_word(text, phrase=DEFAULT_WAKE_WORD):
         rest = re.sub(misheard, "", text, count=1, flags=re.IGNORECASE)
 
     return rest[:1].upper() + rest[1:]
+
+
+def only_wake_word(text, phrase=DEFAULT_WAKE_WORD):
+    """
+    Whether all that speech-to-text heard is the wake word - "Nova.", "Hey, Nova.", "Novo.",
+    "Um, Nova." - so the recording held nothing else.
+
+    Args:
+        text: What speech-to-text heard.
+        phrase: The wake word, e.g. "Hey Nova".
+
+    Returns:
+        True if there are words and they are only the wake word's, its last word as it's
+        been misheard (see MISHEARD) or filler, with the last word or a mishearing of it
+        among them - or the whole of it is taken off by strip_wake_word.
+    """
+    words = re.findall(r"[a-z0-9']+", text.lower())
+    wake = phrase.lower().split()
+    if not words or not wake:
+        return False
+    if not strip_wake_word(text, phrase).strip():
+        return True
+    ending = {wake[-1], *MISHEARD.get(wake[-1], ())}
+    return (any(word in ending for word in words)
+            and all(word in ending or word in wake or word in FILLER for word in words))

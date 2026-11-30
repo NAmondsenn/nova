@@ -470,7 +470,8 @@ def test_pulls_every_ten_minutes_while_idle(rig):
     rig.later(RETRY_EVERY - 1)
     assert rig.vault.calls == []
     rig.later(1)
-    assert rig.vault.calls == [("pull",)]
+    # The copy is made first, so the page shows his plans before Nova has written one.
+    assert rig.vault.calls == [("ensure_clone",), ("pull",)]
     plans.mark("kitchen", 1)
     plans.answered(turns(1), 1)
     assert plans.wait_idle(WAIT)

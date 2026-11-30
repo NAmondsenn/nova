@@ -103,6 +103,10 @@ MOVE_WHERE = r"(?P<where>[a-z0-9']+(?: [a-z0-9']+){0,3})"
 
 # The whole of what starts an open conversation, and what ends one - see OpenConversation. Never
 # "bye" alone: the speech-to-text blanks a lone "bye" as a word imagined in noise.
+# Asking to make a plan starts one too, as plans are written up from one: asked as an ordinary request on 30
+# Nov, Claude only offered to start one, and the yes was left unanswered.
+PLAN_START = (r"(?:(?:can|could|shall) we |let'?s |i (?:want to|wanna|would like to) |i'd like to |help me )?"
+              r"make a plan|let'?s plan(?: something)?")
 START_CONVERSATION = (r"let's talk|let's have a conversation|conversation mode|start conversation mode|"
                       r"start a conversation")
 END_CONVERSATION = (r"end conversation|end the conversation|end conversation mode|stop the conversation|that's all|"
@@ -462,6 +466,7 @@ class LocalIntents:
             # is nearly the music's "stop". Only the whole of what's said, as it's the same words which
             # start a longer request.
             (START_CONVERSATION, self._conversation_started),
+            (PLAN_START, self._plan_started),
             (END_CONVERSATION, self._conversation_ended),
             (STOP_CONVERSATION, self._conversation_ended),
             (WRITE_UP_PLAN, self._write_up_plan),
@@ -733,6 +738,12 @@ class LocalIntents:
         if self.conversation is None or not self.conversation.enabled:
             return None
         return self._result("Okay.", [Action("start_conversation")])
+
+    def _plan_started(self, found) -> Optional[Dict]:
+        # In one here already it's Claude's, who can offer the write-up or think harder, not "Go ahead." again.
+        if self.conversation is not None and self.conversation.on_at(self.satellite):
+            return None
+        return self._conversation_started(found)
 
     def _conversation_ended(self, found) -> Optional[Dict]:
         # Only in one, here: said otherwise it's just words, which are Claude's.
