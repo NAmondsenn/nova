@@ -674,8 +674,10 @@ class ActionExecutor:
         """
         The tools to offer the model, in the API's format - only those which can
         actually work, so it isn't invited to call one that can only fail, and not
-        those which are only for the local commands and the offline fallback.
+        those which are only for the local commands and the offline fallback - nor one
+        which would only say it's done already (see _done_already).
         """
+        done = self._done_already()
         return [{"name": name,
                  "description": (method.tool["description"] + (self._activities_told() if name == "get_activity" else "")
                                  + (self._teams_told() if name == "get_football" else "")
@@ -683,7 +685,22 @@ class ActionExecutor:
                  "input_schema": {"type": "object", "properties": method.tool["parameters"],
                                   "required": method.tool["required"]}}
                 for name, method in self.tools().items()
-                if method.tool["for_model"] and self._available(method)]
+                if method.tool["for_model"] and self._available(method) and name not in done]
+
+    def _done_already(self) -> List[str]:
+        """
+        The tools which work but would only say it's done already, in a conversation on here: its
+        start, and its write-up while it's being written. Run by his words they still say so.
+        """
+        number = self.conversation.number_at(self.satellite) if self.conversation is not None else None
+        if number is None:
+            return []
+        # Called again for his first turn in one, the start swallowed the turn with "Okay." (30 Nov).
+        done = ["start_conversation"]
+        # Else Claude offers to write up what's being written, and a yes only gets "I'm already writing it up."
+        if self.plans is not None and self.plans.writing(number):
+            done.append("write_up_plan")
+        return done
 
     def _activities_told(self) -> str:
         """
@@ -2736,9 +2753,24 @@ class ActionExecutor:
         # listening sound.
         return ActionResult(True, CONVERSATION_STARTED)
 
+    @tool("Start an open conversation to make a plan in, written up from the start.", needs="conversation",
+          for_model=False, not_in_routines=NOT_IN_A_ROUTINE)
+    def start_plan(self):
+        # His plan phrases, so marked as if he'd said "write that up" too: on 30 Nov Claude never offered to.
+        before = self.conversation.number_at(self.satellite)
+        result = self.start_conversation()
+        number = self.conversation.number_at(self.satellite)
+        # Only the one just started: one on here already is Claude's to offer the write-up in.
+        if not result.ok or number is None or number == before or self.plans is None:
+            return result
+        # Plans off or not set up: started anyway, with no claim of writing.
+        if self.plans.mark(self.satellite, number) != "started":
+            return result
+        return ActionResult(True, f"{CONVERSATION_STARTED} I'll write it up as we go.")
+
     @tool(
         "End the open conversation, for when the user says they're done or says goodbye, in any words - 'okay, "
-        "I'm done, thanks', 'that's enough for now'. Not for 'stop', said to stop a reply, nor for a request "
+        "I'm done, thanks', 'that's enough for now', 'let's stop planning for now', 'I said that's all'. Not for 'stop', said to stop a reply, nor for a request "
         "which is only finished with. What happened is said for you, so just reply 'Okay.'",
         needs="conversation_open",
     )
