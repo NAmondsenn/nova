@@ -349,6 +349,14 @@ def test_from_update_never_falls_back_to_ad_hoc(tmp_path):
     assert mac.nova.read_text() == "old"
 
 
+def test_every_codesign_that_signs_has_a_time_limit():
+    # So no dialog can stall an install for ever, ad hoc or with the certificate.
+    signing = [line for line in code(INSTALL).splitlines() if "codesign --force" in line]
+    assert len(signing) == 2
+    for line in signing:
+        assert "limit 120 codesign --force" in line, line
+
+
 def test_a_deploy_falls_back_to_ad_hoc_and_marks_it(tmp_path):
     mac = Mac(tmp_path)
     mac.has_signing()

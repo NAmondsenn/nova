@@ -332,7 +332,7 @@ sign_bundle() {
         fi
         echo "Warning: couldn't sign Nova.app with Nova's certificate, so it is signed ad hoc, and the next deploy tries the certificate again" >&2
     fi
-    codesign --force --sign - "$build/Nova.app" < /dev/null || return 1
+    limit 120 codesign --force --sign - "$build/Nova.app" < /dev/null || return 1
     mkdir -p "$signing" && : > "$adhoc_mark" || return 1
     signed=adhoc
 }
