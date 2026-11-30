@@ -1391,6 +1391,14 @@ def test_asking_to_make_a_plan_starts_one(phrase):
     assert not ClockWords.looks_like_dismissal(phrase)
 
 
+def test_asking_to_make_a_plan_in_one_here_already_is_claudes():
+    # Who can offer to write it up or think harder, where the tool would only say "Go ahead." again.
+    assert _talk("Let's make a plan.", on_at="pc") is None
+    # On elsewhere, the tool says where it's on, as for any start phrase.
+    assert _talk("Let's make a plan.", on_at="bedroom") == [Action("start_conversation")]
+    assert _talk("Let's talk.", on_at="pc") == [Action("start_conversation")]
+
+
 @pytest.mark.parametrize("text", ["Let's plan the trip to Leeds.", "Make a plan for Saturday.",
                                   "Help me plan a trip to Edinburgh.", "I want to make a planter."])
 def test_a_plan_asked_for_in_more_words_is_still_claudes(text):
