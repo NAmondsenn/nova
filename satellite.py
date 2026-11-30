@@ -50,7 +50,8 @@ from voice_assistant.screen_orb import PLACES, OrbStates, ScreenOrb
 from voice_assistant.speaker import BLOCK_SECONDS, Playback, Speaker
 from voice_assistant.timeline import Timeline
 from voice_assistant.tray import MAC_ICON_FILES, Tray
-from voice_assistant.update_install import InstallRefused, install_bundle, install_zip, installer_running
+from voice_assistant.update_install import (InstallRefused, install_bundle, install_mac_zip, install_zip,
+                                           installer_running)
 from voice_assistant.update_receive import WRONG_FORMAT, UpdateReceiver, UpdateRefused, Verified
 from voice_assistant.update_state import UpdateState, clean_result
 from voice_assistant.wake_clips import WakeClips, clip_start
@@ -2564,7 +2565,9 @@ class Satellite:
             self._set_hold(None)
             try:
                 if verified.format == "zip":
-                    install_zip(paths.PROJECT_DIRECTORY, UPDATE_FOLDER, version, self.version, verified.archive)
+                    # The PC's task or the Mac's agent, whichever this machine has.
+                    (install_mac_zip if _on_mac() else install_zip)(
+                        paths.PROJECT_DIRECTORY, UPDATE_FOLDER, version, self.version, verified.archive)
                 else:
                     install_bundle(paths.PROJECT_DIRECTORY, UPDATE_FOLDER, version, verified.archive)
             except InstallRefused as refused:

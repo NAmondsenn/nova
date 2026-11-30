@@ -239,3 +239,77 @@ def test_the_check_replaces_what_it_cannot_decode():
     run = Answers(out="inactive\n")
     update_install.installer_running("bundle", VERSION_ID, run=run)
     assert run.kwargs[0]["errors"] == "replace"
+
+
+class AgentRuns:
+    """A run stand-in for launchctl, noting each command and its keyword arguments."""
+
+    def __init__(self, code=0):
+        self.calls = []
+        self.kwargs = []
+        self.code = code
+
+    def __call__(self, command, **kwargs):
+        self.calls.append(command)
+        self.kwargs.append(kwargs)
+        return subprocess.CompletedProcess(command, self.code, "", "Could not find service")
+
+
+@pytest.fixture
+def mac_scripts(tmp_path, monkeypatch):
+    """Stand-ins for the Mac's helper files, which are written in a later task."""
+    scripts = tmp_path / "mac-scripts"
+    scripts.mkdir()
+    for name in update_install.MAC_HELPER_FILES:
+        (scripts / name).write_text(f"#!/bin/bash\n# stand-in {name}\n")
+    monkeypatch.setattr(update_install, "MAC_SCRIPTS", str(scripts))
+    return scripts
+
+
+def test_a_mac_zip_of_the_right_commit_is_unpacked_and_the_agent_kicked(tmp_path, mac_scripts):
+    import json
+    version = "a" * 40
+    folder = tmp_path / "update"
+    run = AgentRuns()
+    update_install.install_mac_zip("p", str(folder), version, "b" * 40, make_zip(version), run=run, uid=501)
+    assert (folder / "new" / "satellite.py").read_text() == "x"
+    for name in ("update_mac.sh", "stop_nova.sh"):
+        assert (folder / name).read_bytes() == (mac_scripts / name).read_bytes()
+    assert json.loads((folder / "job.json").read_text()) == {
+        "version": version, "previous": "b" * 40, "source": str(folder / "new")}
+    assert run.calls == [["launchctl", "kickstart", "gui/501/uk.amondsen.nova.update"]]
+    assert not [n for n in os.listdir(folder) if n.endswith(".tmp")]
+
+
+def test_a_mac_zip_of_another_commit_is_refused_and_runs_nothing(tmp_path, mac_scripts):
+    folder = tmp_path / "update"
+    run = AgentRuns()
+    with pytest.raises(update_install.InstallRefused) as refused:
+        update_install.install_mac_zip("p", str(folder), "b" * 40, None, make_zip("a" * 40), run=run, uid=501)
+    assert refused.value.reason == "The update's code isn't the commit it said."
+    assert run.calls == []
+    assert not (folder / "new").exists() and not (folder / "job.json").exists()
+
+
+def test_no_update_agent_needs_a_deploy_by_hand(tmp_path, mac_scripts):
+    version = "a" * 40
+    folder = tmp_path / "update"
+    with pytest.raises(update_install.InstallRefused) as refused:
+        update_install.install_mac_zip("p", str(folder), version, None, make_zip(version),
+                                       run=AgentRuns(code=113), uid=501)
+    assert refused.value.reason == "The update agent couldn't be started."
+    assert refused.value.needs_you == {"why": "The Mac has no update agent yet, so it needs one deploy by hand.",
+                                       "command": "bash scripts/deploy_mac.sh"}
+    # What was written for an agent that won't run is not left to be taken for a job.
+    assert not (folder / "new").exists() and not (folder / "job.json").exists()
+    assert not [n for n in os.listdir(folder) if n.endswith((".sh", ".tmp"))]
+
+
+@pytest.mark.parametrize("out, code, expected", [("\tstate = running\n", 0, True),
+                                                 ("\tstate = not running\n", 0, False),
+                                                 ("", 113, None)])
+def test_the_mac_installer_runs_while_its_agent_is_running(out, code, expected):
+    run = Answers(code=code, out=out)
+    assert update_install.installer_running("zip", VERSION_ID, run=run, system="darwin") is expected
+    assert run.calls == [["launchctl", "print", f"gui/{os.getuid()}/uk.amondsen.nova.update"]]
+    assert run.kwargs[0]["timeout"] == 10

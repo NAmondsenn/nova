@@ -12,6 +12,9 @@ The PC has no git, so it gets a zip: the zip is unpacked into the update folder'
 and scripts/windows/update_pc.ps1, run by the scheduled task "Nova update", does the rest.
 It is a task of its own because installing stops "Nova start" and the launcher, and a child
 of either would be stopped with them.
+
+The Mac gets a zip too, and scripts/mac/update_mac.sh is run by the LaunchAgent
+uk.amondsen.nova.update, for the same reason: it stops what runs Nova.
 """
 
 import csv
@@ -21,6 +24,7 @@ import logging
 import os
 import shutil
 import subprocess
+import sys
 from typing import Callable, Dict, Optional
 
 from voice_assistant.update_archive import ArchiveError, unpack_zip, zip_commit
@@ -35,6 +39,14 @@ SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))
 WINDOWS_SCRIPTS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                "scripts", "windows")
 HELPER_FILES = ("update_pc.ps1", "stop_nova.ps1")
+
+# The Mac scripts the running code carries; the helper and what it calls.
+MAC_SCRIPTS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                           "scripts", "mac")
+MAC_HELPER_FILES = ("update_mac.sh", "stop_nova.sh")
+
+# The LaunchAgent which runs the Mac's helper.
+UPDATE_AGENT = "uk.amondsen.nova.update"
 
 # The scheduled task which runs the helper.
 UPDATE_TASK = "Nova update"
@@ -146,6 +158,40 @@ def install_zip(project: str, folder: str, version: str, previous: Optional[str]
         InstallRefused: If the zip isn't a zip of that commit, can't be written, or the
             task won't start. Nothing of the attempt is left in the folder.
     """
+    _unpack_and_start(folder, version, previous, archive, WINDOWS_SCRIPTS, HELPER_FILES,
+                      lambda: _start_task(run))
+
+
+def install_mac_zip(project: str, folder: str, version: str, previous: Optional[str], archive: bytes,
+                    run: Callable = subprocess.run, uid: Optional[int] = None) -> None:
+    """
+    Checks a received zip and starts the Mac's update agent to install it.
+
+    The same steps as install_zip, with the Mac's helper files, and the LaunchAgent
+    uk.amondsen.nova.update started with `launchctl kickstart`.
+
+    Args:
+        project: The code Nova runs from (unused on the Mac, kept as install_bundle's is).
+        folder: The update folder.
+        version: The commit the brain said the zip holds.
+        previous: The commit running now, which the helper restores to, or None.
+        archive: The zip's bytes.
+        run: subprocess.run, or a stand-in.
+        uid: The user whose agent it is; the running user's if None.
+
+    Raises:
+        InstallRefused: If the zip isn't a zip of that commit, can't be written, or the
+            agent won't start. Nothing of the attempt is left in the folder.
+    """
+    if uid is None:
+        uid = os.getuid()
+    _unpack_and_start(folder, version, previous, archive, MAC_SCRIPTS, MAC_HELPER_FILES,
+                      lambda: _start_agent(run, uid))
+
+
+def _unpack_and_start(folder: str, version: str, previous: Optional[str], archive: bytes, scripts: str,
+                      helper_files: tuple, start: Callable) -> None:
+    """The steps install_zip and install_mac_zip share: check, unpack, write the job, start it."""
     if zip_commit(archive) != version:
         logger.warning("The update's zip isn't commit %s", version[:12])
         raise InstallRefused("The update's code isn't the commit it said.")
@@ -157,21 +203,21 @@ def install_zip(project: str, folder: str, version: str, previous: Optional[str]
         except ArchiveError as error:
             logger.warning("Couldn't unpack the update: %s", error)
             raise InstallRefused(f"The update couldn't be unpacked: {error}"[:200])
-        for name in HELPER_FILES:
+        for name in helper_files:
             # Temporary names moved into place, so the helper never reads half a file.
-            shutil.copyfile(os.path.join(WINDOWS_SCRIPTS, name), os.path.join(folder, name) + ".tmp")
+            shutil.copyfile(os.path.join(scripts, name), os.path.join(folder, name) + ".tmp")
             os.replace(os.path.join(folder, name) + ".tmp", os.path.join(folder, name))
         job = os.path.join(folder, "job.json")
         with open(job + ".tmp", "w", encoding="utf-8") as file:
             json.dump({"version": version, "previous": previous, "source": new}, file)
         os.replace(job + ".tmp", job)
-        _start_task(run)
+        start()
     except OSError as error:
-        _clean(folder)
+        _clean(folder, helper_files)
         logger.warning("Couldn't prepare the update: %s", error)
         raise InstallRefused(f"The update couldn't be prepared: {error.strerror or type(error).__name__}"[:200])
     except InstallRefused:
-        _clean(folder)
+        _clean(folder, helper_files)
         raise
 
 
@@ -191,17 +237,36 @@ def _start_task(run: Callable) -> None:
         raise InstallRefused("The update task couldn't be started.", needs_you)
 
 
-def installer_running(update_format: str, version: str, run: Callable = subprocess.run) -> Optional[bool]:
+def _start_agent(run: Callable, uid: int) -> None:
+    """Starts the Mac's update agent; InstallRefused, with the one deploy to run, if it won't."""
+    # The command is run on the machine that deploys, not on the Mac.
+    needs_you = {"why": "The Mac has no update agent yet, so it needs one deploy by hand.",
+                 "command": "bash scripts/deploy_mac.sh"}
+    try:
+        started = run(["launchctl", "kickstart", f"gui/{uid}/{UPDATE_AGENT}"], capture_output=True,
+                      text=True, timeout=RUN_TIMEOUT)
+    except (OSError, subprocess.SubprocessError) as error:
+        logger.warning("launchctl didn't start: %s", error)
+        raise InstallRefused("The update agent couldn't be started.", needs_you)
+    if started.returncode != 0:
+        logger.warning("launchctl refused: %s", (started.stderr or "").strip()[-200:])
+        raise InstallRefused("The update agent couldn't be started.", needs_you)
+
+
+def installer_running(update_format: str, version: str, run: Callable = subprocess.run,
+                      system: str = sys.platform) -> Optional[bool]:
     """
     Says whether the installer a hand-off started is still running.
 
     The Pi's is a transient systemd user unit, started with --collect so it vanishes when it
-    ends; the PC's is the scheduled task "Nova update", whose status is "Running" meanwhile.
+    ends; the PC's is the scheduled task "Nova update", whose status is "Running" meanwhile; the
+    Mac's is the LaunchAgent, which launchd says is running.
 
     Args:
-        update_format: "bundle" (the Pi) or "zip" (the PC).
+        update_format: "bundle" (the Pi) or "zip" (the PC or the Mac).
         version: The commit handed over, which names the Pi's unit.
         run: subprocess.run, or a stand-in.
+        system: sys.platform, or a stand-in; "darwin" is the Mac.
 
     Returns:
         True if it is running, False if it has ended, None if that can't be told (the
@@ -209,7 +274,7 @@ def installer_running(update_format: str, version: str, run: Callable = subproce
     """
     try:
         if update_format == "zip":
-            return _task_running(run)
+            return _agent_running(run) if system == "darwin" else _task_running(run)
         return _unit_running(version, run)
     except Exception as error:
         # Whatever goes wrong, the hand-off loop must go on, so it is only never known.
@@ -246,10 +311,21 @@ def _task_running(run: Callable) -> Optional[bool]:
     return False if status in ("Ready", "Disabled") else None
 
 
-def _clean(folder: str) -> None:
-    """Removes what an install_zip left in the folder: the unpacked code, job and temporary files."""
+def _agent_running(run: Callable) -> Optional[bool]:
+    """installer_running for the Mac: launchd's state for the agent, or None if it gave none."""
+    answer = run(["launchctl", "print", f"gui/{os.getuid()}/{UPDATE_AGENT}"], capture_output=True,
+                 text=True, errors="replace", timeout=CHECK_TIMEOUT)
+    # A service which isn't loaded makes print fail, so that is a failure to ask.
+    if answer.returncode != 0:
+        return None
+    lines = [line.strip() for line in (answer.stdout or "").splitlines()]
+    return "state = running" in lines
+
+
+def _clean(folder: str, helper_files: tuple) -> None:
+    """Removes what an install left in the folder: the unpacked code, job, helper copies and temporary files."""
     shutil.rmtree(os.path.join(folder, "new"), ignore_errors=True)
-    for name in ("job.json", "job.json.tmp") + tuple(n + ".tmp" for n in HELPER_FILES):
+    for name in ("job.json", "job.json.tmp") + helper_files + tuple(n + ".tmp" for n in helper_files):
         try:
             os.remove(os.path.join(folder, name))
         except OSError:

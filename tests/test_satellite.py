@@ -5880,6 +5880,10 @@ class FakeInstalls(list):
         self._ran({"format": "zip", "folder": folder, "version": version, "previous": previous,
                    "archive": archive}, folder, version)
 
+    def mac_zip(self, project, folder, version, previous, archive, run=None):
+        self._ran({"format": "mac zip", "folder": folder, "version": version, "previous": previous,
+                   "archive": archive}, folder, version)
+
 
 @pytest.fixture
 def updates(brain, monkeypatch):
@@ -5889,6 +5893,7 @@ def updates(brain, monkeypatch):
     monkeypatch.setattr(satellite.code_version, "update_format", lambda: "bundle")
     monkeypatch.setattr(satellite, "install_bundle", installs.bundle)
     monkeypatch.setattr(satellite, "install_zip", installs.zip)
+    monkeypatch.setattr(satellite, "install_mac_zip", installs.mac_zip)
     monkeypatch.setattr(satellite, "UPDATE_LOOK", 0.02)
     # Can't tell, unless a test says - so none looks at the real systemd.
     monkeypatch.setattr(satellite, "installer_running", lambda fmt, version: None)
@@ -5963,6 +5968,16 @@ def test_a_zip_update_is_given_the_version_it_replaces(brain, make, updates, mon
     send_update(brain, NEW, archive_of(100), fmt="zip")
     assert wait_for(lambda: updates)
     assert (updates[0]["format"], updates[0]["version"], updates[0]["previous"]) == ("zip", NEW, OLD)
+
+
+def test_a_mac_installs_a_zip_through_its_agent(brain, make, updates, monkeypatch):
+    monkeypatch.setattr(satellite.code_version, "update_format", lambda: "zip")
+    monkeypatch.setattr(satellite, "_on_mac", lambda: True)
+    updatable(brain, make)
+    send_update(brain, NEW, archive_of(100), fmt="zip")
+    assert wait_for(lambda: updates)
+    # Only the agent's installer ran, not the PC's.
+    assert [(u["format"], u["version"], u["previous"]) for u in updates] == [("mac zip", NEW, OLD)]
 
 
 def test_music_doesnt_hold_an_update_back(brain, make, updates):
