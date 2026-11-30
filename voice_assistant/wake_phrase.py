@@ -15,8 +15,9 @@ import re
 DEFAULT_WAKE_WORD = "Hey Nova"
 
 # How the wake word's last word has been heard on its own, as a recording of only the wake word: Nemotron's
-# "Novo" and Parakeet's "Noble" (30 Nov). Real words only count as it alone, so "Noble Rot" is kept.
-MISHEARD = {"nova": ("novo", "noble")}
+# "Novo", Parakeet's "Noble" (30 Nov) and "over" (24 Nov), as "Over." is already taken off. Real words only
+# count as it alone, so "Noble Rot" and "over the weekend" are kept.
+MISHEARD = {"nova": ("novo", "noble", "over")}
 # What may be heard with the wake word in a recording of nothing else.
 FILLER = {"uh", "um", "er", "erm", "ah", "oh", "hmm", "mm"}
 

@@ -843,7 +843,7 @@ def test_only_the_wake_word_misheard_and_not_heard_again_is_never_a_request():
     assert fallback.given == []
 
 
-@pytest.mark.parametrize("fallback", ["Noble.", "Novo.", "Um, Nova.", "Hey, Novo, er."])
+@pytest.mark.parametrize("fallback", ["Noble.", "Novo.", "Um, Nova.", "Hey, Novo, er.", "over"])
 def test_the_wake_word_misheard_or_with_filler_from_the_second_model_is_nothing_from_it(fallback):
     # 30 Nov: Nemotron heard nothing and Parakeet "Noble was fine." - its "Noble" is the wake word.
     result, nemotron = _fallback_after_nothing(FakeParakeet(fallback), "pause pause", wake_word="Hey Nova")

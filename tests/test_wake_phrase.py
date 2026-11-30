@@ -33,13 +33,15 @@ def test_the_wake_word_is_taken_off_the_front_of_a_transcription(heard, meant):
     assert strip_wake_word(heard, "Hey Nova") == meant
 
 
-@pytest.mark.parametrize("heard", ["Nova.", "Hey, Nova.", "Novo.", "Noble.", "Um, Nova.", "Hey Novo, er.", "Turn over."])
+@pytest.mark.parametrize("heard", ["Nova.", "Hey, Nova.", "Novo.", "Noble.", "Um, Nova.", "Hey Novo, er.", "Turn over.",
+                                   "over", "Over"])
 def test_only_the_wake_word_is_found_even_misheard_or_with_filler(heard):
     assert only_wake_word(heard, "Hey Nova")
 
 
 @pytest.mark.parametrize("heard", ["", "Hey.", "Um.", "No.", "Nova, pause.", "Noble was fine.", "Norfolk.",
-                                   "What's a nova?", "Noble Rot.", "November."])
+                                   "What's a nova?", "Noble Rot.", "November.",
+                                   "Over the weekend.", "Turn over", "I'm over it."])
 def test_anything_more_isnt_only_the_wake_word(heard):
     assert not only_wake_word(heard, "Hey Nova")
 
