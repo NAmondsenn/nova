@@ -1353,7 +1353,8 @@ def test_a_pc_which_cant_reach_windows_sound_mutes_as_before():
 START_PHRASES = ["let's talk", "let's have a conversation", "conversation mode", "start conversation mode",
                  "start a conversation"]
 END_PHRASES = ["end conversation", "end the conversation", "end conversation mode", "stop the conversation",
-               "that's all", "that's everything", "goodbye", "go away"]
+               "that's all", "that's everything", "goodbye", "go away", "that's it for now", "we're done",
+               "let's stop planning for now", "stop planning", "let's leave it there", "i said that's all"]
 
 
 def _talk(text, on_at=None, enabled=True, here="pc", **intents):
@@ -1385,9 +1386,10 @@ PLAN_PHRASES = ["make a plan", "let's make a plan", "can we make a plan", "I wan
 @pytest.mark.parametrize("phrase", PLAN_PHRASES)
 def test_asking_to_make_a_plan_starts_one(phrase):
     # "Can we make a plan" went to Claude on 30 Nov, which only offered to start one, so no plan was written up.
-    assert _talk(phrase.capitalize() + ".") == [Action("start_conversation")]
+    # Written up from the start, as if he'd said "write that up": on 30 Nov Claude never offered to.
+    assert _talk(phrase.capitalize() + ".") == [Action("start_plan")]
     # With the polite words the rules take off any request.
-    assert _talk(f"Please {phrase}, thanks.") == [Action("start_conversation")]
+    assert _talk(f"Please {phrase}, thanks.") == [Action("start_plan")]
     assert not ClockWords.looks_like_dismissal(phrase)
 
 
@@ -1395,7 +1397,7 @@ def test_asking_to_make_a_plan_in_one_here_already_is_claudes():
     # Who can offer to write it up or think harder, where the tool would only say "Go ahead." again.
     assert _talk("Let's make a plan.", on_at="pc") is None
     # On elsewhere, the tool says where it's on, as for any start phrase.
-    assert _talk("Let's make a plan.", on_at="bedroom") == [Action("start_conversation")]
+    assert _talk("Let's make a plan.", on_at="bedroom") == [Action("start_plan")]
     assert _talk("Let's talk.", on_at="pc") == [Action("start_conversation")]
 
 
@@ -1409,6 +1411,20 @@ def test_the_other_plan_requests_go_where_they_did():
     assert _talk("What plans do I have?") == [Action("list_plans")]
     assert _talk("Save this as a plan.", on_at="pc") == [Action("write_up_plan")]
     assert _talk("Save this as a plan.") is None
+
+
+def test_done_ends_it_but_dismisses_first_while_something_rings():
+    # Also dismissals ("done", "okay"): with a timer ringing they silence it first, as any dismissal does.
+    for text in ["I'm done for now.", "Okay, that's it."]:
+        assert _talk(text, on_at="pc") == [Action("end_conversation")]
+        assert ClockWords.looks_like_dismissal(text.lower().rstrip("."))
+
+
+def test_a_longer_request_with_an_end_word_isnt_an_end():
+    # Whole requests only, so planning talk carries on.
+    for text in ["Let's stop planning the kitchen and do the bridge.", "That's it, the bridge is concrete.",
+                 "I'm done with the foundations."]:
+        assert _talk(text, on_at="pc") != [Action("end_conversation")]
 
 
 @pytest.mark.parametrize("phrase", END_PHRASES)

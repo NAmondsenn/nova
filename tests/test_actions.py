@@ -4170,7 +4170,7 @@ def test_end_conversation_is_offered_only_while_one_is_on_here():
     executor, conversation = _talking("pc")
     assert _offered_conversation(executor) == {"start_conversation"}
     conversation.start("pc")
-    assert _offered_conversation(executor) == {"start_conversation", "end_conversation"}
+    assert _offered_conversation(executor) == {"end_conversation"}
     # On at another satellite, there's nothing here to end.
     elsewhere, _ = _talking("bedroom", on_at="pc")
     assert _offered_conversation(elsewhere) == {"start_conversation"}
@@ -4178,6 +4178,16 @@ def test_end_conversation_is_offered_only_while_one_is_on_here():
     result = elsewhere.execute(Action("end_conversation", from_model=True))
     assert (result.ok, result.say) == (False, "We're not in a conversation.")
     assert elsewhere.conversation.satellite == "pc"
+
+
+def test_start_conversation_isnt_offered_in_one_here_already():
+    # On 30 Nov Claude called it again for his first real turn, "I want to make a bridge", and said only "Okay.".
+    executor, conversation = _talking("pc", on_at="pc")
+    assert "start_conversation" not in {tool["name"] for tool in executor.tool_schemas()}
+    # "Let's talk" said in one still says "Go ahead." again, as before.
+    assert executor.execute(Action("start_conversation")).say == "Go ahead."
+    conversation.end("said")
+    assert "start_conversation" in {tool["name"] for tool in executor.tool_schemas()}
 
 
 def test_end_conversation_says_so_when_it_ended_itself_since_it_was_offered():
@@ -4233,8 +4243,9 @@ def test_without_a_conversation_there_are_no_tools():
 
 
 def test_the_conversation_tools_are_for_claude_to_use_in_any_words():
-    executor, _ = _talking("pc", on_at="pc")
-    schemas = {tool["name"]: tool for tool in executor.tool_schemas()}
+    # The start is offered with none on here, the end only with one.
+    schemas = {tool["name"]: tool for tool in _talking("pc")[0].tool_schemas()}
+    schemas.update({tool["name"]: tool for tool in _talking("pc", on_at="pc")[0].tool_schemas()})
     for name in ("start_conversation", "end_conversation"):
         assert schemas[name]["input_schema"] == {"type": "object", "properties": {}, "required": []}
     assert "never call it unasked" in schemas["start_conversation"]["description"]
@@ -4338,6 +4349,10 @@ class FakePlans:
         self.marked.append((satellite, conversation))
         return self.marks
 
+    def writing(self, conversation):
+        return (self.marks == "started"
+                and any(number == conversation for _, number in self.marked))
+
     def latest(self, count):
         return self.entries[:count]
 
@@ -4378,6 +4393,71 @@ def test_write_up_plan_says_what_mark_answered(marked, ok, say):
 def test_write_up_plan_without_plans_says_they_arent_set_up():
     result = ActionExecutor(satellite="pc").execute(Action("write_up_plan"))
     assert (result.ok, result.say) == (False, "Plans aren't set up yet.")
+
+
+def test_start_plan_starts_one_marked_from_the_start():
+    # As if he'd said "write that up" too: on 30 Nov Claude never offered to, so nothing was written.
+    executor, plans = _planning(on_at=None)
+    result = executor.execute(Action("start_plan"))
+    assert (result.ok, result.say) == (True, "Go ahead. I'll write it up as we go.")
+    assert executor.conversation.on_at("pc")
+    assert plans.marked == [("pc", executor.conversation.number_at("pc"))]
+
+
+@pytest.mark.parametrize("marks", ["off", "already", "over"])
+def test_start_plan_without_a_fresh_mark_only_says_go_ahead(marks):
+    # Plans off or not set up: the conversation starts anyway, with no claim of writing.
+    executor, plans = _planning(on_at=None, marks=marks)
+    result = executor.execute(Action("start_plan"))
+    assert (result.ok, result.say) == (True, "Go ahead.")
+    assert executor.conversation.on_at("pc")
+    no_plans = ActionExecutor(satellite="pc", conversation=OpenConversation(lambda: {"enabled": True}))
+    assert no_plans.execute(Action("start_plan")).say == "Go ahead."
+
+
+def test_start_plan_marks_nothing_where_it_starts_nothing():
+    # On elsewhere: said where, as for any start, and nothing marked there or here.
+    executor, plans = _planning(on_at=None)
+    executor.conversation.start("bedroom")
+    assert executor.execute(Action("start_plan")).say.startswith("We're already talking")
+    # On here already, the mark is Claude's to offer, not taken for him.
+    here, plans_here = _planning(on_at="pc")
+    assert here.execute(Action("start_plan")).say == "Go ahead."
+    assert plans.marked == [] and plans_here.marked == []
+
+
+def test_start_plan_is_never_offered_to_the_model_nor_run_by_a_routine():
+    executor, _ = _planning(on_at=None)
+    assert "start_plan" not in {tool["name"] for tool in executor.tool_schemas()}
+    assert executor.execute(Action("start_plan", from_model=True)).ok is False
+    assert ActionExecutor.routine_refusals()["start_plan"] == "A routine can't start a conversation."
+
+
+def test_a_plan_phrase_starts_a_conversation_marked_but_lets_talk_doesnt():
+    from voice_assistant.intents import LocalIntents
+    for said, reply, marked in [("Let's make a plan.", "Go ahead. I'll write it up as we go.", True),
+                                ("Let's talk.", "Go ahead.", False)]:
+        executor, plans = _planning(on_at=None)
+        intents = LocalIntents(conversation=executor.conversation, satellite="pc")
+        results = [executor.execute(action) for action in intents.match(said)["actions"]]
+        assert [result.say for result in results] == [reply]
+        number = executor.conversation.number_at("pc")
+        assert number is not None
+        assert plans.marked == ([("pc", number)] if marked else [])
+
+
+def test_write_up_plan_isnt_offered_in_one_being_written_already():
+    # Claude offered it again after a plan phrase had marked it, and a yes only got "I'm already writing it up."
+    started, _ = _planning(on_at=None)
+    started.execute(Action("start_plan"))
+    assert _offered_plans(started) == set()
+    # Nor once his "write that up" has marked it, though said again it still answers.
+    asked, _ = _planning()
+    asked.execute(Action("write_up_plan"))
+    assert _offered_plans(asked) == set()
+    assert asked.execute(Action("write_up_plan")).ok
+    # A conversation not being written is still offered it.
+    assert _offered_plans(_planning()[0]) == {"write_up_plan"}
 
 
 def test_list_plans_is_never_offered_to_the_model():

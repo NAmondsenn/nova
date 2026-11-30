@@ -103,14 +103,18 @@ MOVE_WHERE = r"(?P<where>[a-z0-9']+(?: [a-z0-9']+){0,3})"
 
 # The whole of what starts an open conversation, and what ends one - see OpenConversation. Never
 # "bye" alone: the speech-to-text blanks a lone "bye" as a word imagined in noise.
-# Asking to make a plan starts one too, as plans are written up from one: asked as an ordinary request on 30
-# Nov, Claude only offered to start one, and the yes was left unanswered.
+# Asking to make a plan starts one too, marked to be written up, as plans are written up from one: asked as an
+# ordinary request on 30 Nov, Claude only offered to start one, and the yes was left unanswered.
 PLAN_START = (r"(?:(?:can|could|shall) we |let'?s |i (?:want to|wanna|would like to) |i'd like to |help me )?"
               r"make a plan|let'?s plan(?: something)?")
 START_CONVERSATION = (r"let's talk|let's have a conversation|conversation mode|start conversation mode|"
                       r"start a conversation")
-END_CONVERSATION = (r"end conversation|end the conversation|end conversation mode|stop the conversation|that's all|"
-                    r"that's everything|goodbye|go away")
+# "I said that's all" and "let's stop planning for now" were answered by Claude on 30 Nov and the conversation
+# went on, so a lead-in is allowed and stopping the planning ends it too.
+END_CONVERSATION = (r"(?:(?:i said|like i said|okay|ok|alright|right|no|nova) )*"
+                    r"(?:end conversation|end the conversation|end conversation mode|stop the conversation|that's all|"
+                    r"that's everything|goodbye|go away|that's it(?: for now)?|we're done(?: for now)?|i'm done(?: for now)?|"
+                    r"(?:let's )?stop (?:planning|the plan|there|here)(?: for now)?|(?:let's )?leave it (?:there|here)(?: for now)?)")
 # Said with nothing else, in one, what means he's had enough of it - so it ends, rather than Claude answering
 # "Okay, I'll stop." and listening on. Over a reply they only stop the reply, before any rule is asked (see
 # told_to_stop and Conversation.handle); a timer ringing takes a bare "stop" first too. To stop the music in
@@ -740,10 +744,14 @@ class LocalIntents:
         return self._result("Okay.", [Action("start_conversation")])
 
     def _plan_started(self, found) -> Optional[Dict]:
-        # In one here already it's Claude's, who can offer the write-up or think harder, not "Go ahead." again.
-        if self.conversation is not None and self.conversation.on_at(self.satellite):
+        # Not while conversations are switched off, nor without one to start, as for any start phrase.
+        if self.conversation is None or not self.conversation.enabled:
             return None
-        return self._conversation_started(found)
+        # In one here already it's Claude's, who can offer the write-up or think harder, not "Go ahead." again.
+        if self.conversation.on_at(self.satellite):
+            return None
+        # Written up from the start, as if he'd said "write that up" - see ActionExecutor.start_plan.
+        return self._result("Okay.", [Action("start_plan")])
 
     def _conversation_ended(self, found) -> Optional[Dict]:
         # Only in one, here: said otherwise it's just words, which are Claude's.

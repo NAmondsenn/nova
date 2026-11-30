@@ -786,8 +786,9 @@ class LLMHandler:
             # the API for five minutes after each request - a follow-up question, or the
             # next request soon after, doesn't have them all read through again.
             system = [{"type": "text", "text": system_prompt, "cache_control": {"type": "ephemeral"}}]
-            # What's said about a conversation is a block of its own after that one, so what's
-            # cached is the same in and out of one.
+            # What's said about a conversation is a block of its own after that one, so the system
+            # prompt itself is the same in and out of one. The tools aren't: a conversation's own
+            # come and go with it, so its first turn and the first after it read them afresh.
             if talking:
                 system.append({"type": "text", "text": CONVERSATION_PROMPT})
 
