@@ -138,6 +138,19 @@ def test_a_signal_stops_the_satellite():
     assert (signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)) == before
 
 
+def test_a_signal_on_a_mac_stops_the_satellite_as_quit_does():
+    # Activity Monitor's Quit sends the satellite SIGTERM alone, not macOS's request to end:
+    # it exits with terminate_code (QUIT_CODE), so the launcher doesn't start it again.
+    satellite = FakeSatellite()
+
+    def first(reopen):
+        assert satellite.running.wait(5)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    assert mac_main.run(lambda: satellite, loop=FakeLoop(first), terminate_code=10) == 10
+    assert satellite.stop_codes == [10]
+
+
 def test_reopen_reaches_the_satellite():
     satellite = FakeSatellite()
     reopened = []
