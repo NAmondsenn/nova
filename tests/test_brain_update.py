@@ -550,6 +550,29 @@ def test_a_busy_reason_which_keeps_failing_is_logged_once(folder, caplog):
     assert brain.said == [("kitchen", "Already up to date.")]
 
 
+def test_a_wait_whose_reason_flips_is_logged_once_and_again_when_it_ends(folder, caplog):
+    brain = FakeBrain()
+    looks = [0]
+
+    def busy():
+        looks[0] += 1
+        if looks[0] > 6:
+            return None
+        return "something ringing" if looks[0] % 2 else "talking at home-assistant"
+
+    brain.busy = busy
+    update = make(brain, folder)
+    updater(folder, "checking", "current", to=OLD)
+    with caplog.at_level("INFO"):
+        update.start("kitchen")
+        assert wait_for(lambda: not update.running)
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("The brain's update is waiting")
+             or r.getMessage().startswith("The brain's update waited")]
+    assert len(lines) == 2
+    assert "waiting for something ringing" in lines[0]
+    assert "waited" in lines[1]
+
+
 def test_it_says_what_it_waits_for_while_it_waits_and_clears_it_after(folder):
     brain = FakeBrain()
     update = make(brain, folder)

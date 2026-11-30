@@ -265,7 +265,9 @@ class BrainUpdate:
         """The looking of _wait_free, noting what it waits for as it goes."""
         give_up = None if longest is None else time.monotonic() + longest
         free = 0
-        last = None
+        # Logged once when the wait starts and once when it ends, not on each change of
+        # reason: a ringing timer at a satellite flips it every couple of seconds.
+        began = None
         failure = None
         while True:
             try:
@@ -282,12 +284,15 @@ class BrainUpdate:
             if reason is None:
                 free += 1
                 if free >= FREE_LOOKS:
+                    if began is not None:
+                        logger.info(f"The brain's update waited {time.monotonic() - began:.0f} seconds "
+                                    f"for Nova to be free")
                     return True
             else:
                 free = 0
-                if reason != last:
+                if began is None:
+                    began = time.monotonic()
                     logger.info(f"The brain's update is waiting for {reason}")
-            last = reason
             if give_up is not None and time.monotonic() >= give_up:
                 if overdue is None:
                     return False
