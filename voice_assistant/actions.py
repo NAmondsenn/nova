@@ -2770,7 +2770,7 @@ class ActionExecutor:
 
     @tool(
         "End the open conversation, for when the user says they're done or says goodbye, in any words - 'okay, "
-        "I'm done, thanks', 'that's enough for now'. Not for 'stop', said to stop a reply, nor for a request "
+        "I'm done, thanks', 'that's enough for now', 'let's stop planning for now', 'I said that's all'. Not for 'stop', said to stop a reply, nor for a request "
         "which is only finished with. What happened is said for you, so just reply 'Okay.'",
         needs="conversation_open",
     )

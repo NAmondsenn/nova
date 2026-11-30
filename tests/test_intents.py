@@ -1353,7 +1353,8 @@ def test_a_pc_which_cant_reach_windows_sound_mutes_as_before():
 START_PHRASES = ["let's talk", "let's have a conversation", "conversation mode", "start conversation mode",
                  "start a conversation"]
 END_PHRASES = ["end conversation", "end the conversation", "end conversation mode", "stop the conversation",
-               "that's all", "that's everything", "goodbye", "go away"]
+               "that's all", "that's everything", "goodbye", "go away", "that's it for now", "we're done",
+               "let's stop planning for now", "stop planning", "let's leave it there", "i said that's all"]
 
 
 def _talk(text, on_at=None, enabled=True, here="pc", **intents):
@@ -1410,6 +1411,20 @@ def test_the_other_plan_requests_go_where_they_did():
     assert _talk("What plans do I have?") == [Action("list_plans")]
     assert _talk("Save this as a plan.", on_at="pc") == [Action("write_up_plan")]
     assert _talk("Save this as a plan.") is None
+
+
+def test_done_ends_it_but_dismisses_first_while_something_rings():
+    # Also dismissals ("done", "okay"): with a timer ringing they silence it first, as any dismissal does.
+    for text in ["I'm done for now.", "Okay, that's it."]:
+        assert _talk(text, on_at="pc") == [Action("end_conversation")]
+        assert ClockWords.looks_like_dismissal(text.lower().rstrip("."))
+
+
+def test_a_longer_request_with_an_end_word_isnt_an_end():
+    # Whole requests only, so planning talk carries on.
+    for text in ["Let's stop planning the kitchen and do the bridge.", "That's it, the bridge is concrete.",
+                 "I'm done with the foundations."]:
+        assert _talk(text, on_at="pc") != [Action("end_conversation")]
 
 
 @pytest.mark.parametrize("phrase", END_PHRASES)

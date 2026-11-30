@@ -109,8 +109,12 @@ PLAN_START = (r"(?:(?:can|could|shall) we |let'?s |i (?:want to|wanna|would like
               r"make a plan|let'?s plan(?: something)?")
 START_CONVERSATION = (r"let's talk|let's have a conversation|conversation mode|start conversation mode|"
                       r"start a conversation")
-END_CONVERSATION = (r"end conversation|end the conversation|end conversation mode|stop the conversation|that's all|"
-                    r"that's everything|goodbye|go away")
+# "I said that's all" and "let's stop planning for now" were answered by Claude on 30 Nov and the conversation
+# went on, so a lead-in is allowed and stopping the planning ends it too.
+END_CONVERSATION = (r"(?:(?:i said|like i said|okay|ok|alright|right|no|nova) )*"
+                    r"(?:end conversation|end the conversation|end conversation mode|stop the conversation|that's all|"
+                    r"that's everything|goodbye|go away|that's it(?: for now)?|we're done(?: for now)?|i'm done(?: for now)?|"
+                    r"(?:let's )?stop (?:planning|the plan|there|here)(?: for now)?|(?:let's )?leave it (?:there|here)(?: for now)?)")
 # Said with nothing else, in one, what means he's had enough of it - so it ends, rather than Claude answering
 # "Okay, I'll stop." and listening on. Over a reply they only stop the reply, before any rule is asked (see
 # told_to_stop and Conversation.handle); a timer ringing takes a bare "stop" first too. To stop the music in
