@@ -50,7 +50,8 @@ from voice_assistant.screen_orb import PLACES, OrbStates, ScreenOrb
 from voice_assistant.speaker import BLOCK_SECONDS, Playback, Speaker
 from voice_assistant.timeline import Timeline
 from voice_assistant.tray import MAC_ICON_FILES, Tray
-from voice_assistant.update_install import InstallRefused, install_bundle, install_zip, installer_running
+from voice_assistant.update_install import (InstallRefused, install_bundle, install_mac_zip, install_zip,
+                                           installer_running)
 from voice_assistant.update_receive import WRONG_FORMAT, UpdateReceiver, UpdateRefused, Verified
 from voice_assistant.update_state import UpdateState, clean_result
 from voice_assistant.wake_clips import WakeClips, clip_start
@@ -626,9 +627,7 @@ class Satellite:
         # The commit this code is and how it can be updated, said in every hello so the
         # brain can tell whether this satellite is behind it and offer it the update.
         self.version = code_version.running_version()
-        # None on a Mac, which has no installer yet (decision 0040), so its hello takes no
-        # update and nothing on it ever runs the PC's or the Pi's - even from a git checkout.
-        self.update_format = None if _on_mac() else code_version.update_format()
+        self.update_format = code_version.update_format()
         self.update_state = UpdateState(UPDATE_FOLDER)
         # The transfer being received, made afresh for each offer on the connection it came
         # on, with the version it offers - or None. Only the link's thread changes them,
@@ -2566,7 +2565,9 @@ class Satellite:
             self._set_hold(None)
             try:
                 if verified.format == "zip":
-                    install_zip(paths.PROJECT_DIRECTORY, UPDATE_FOLDER, version, self.version, verified.archive)
+                    # The PC's task or the Mac's agent, whichever this machine has.
+                    (install_mac_zip if _on_mac() else install_zip)(
+                        paths.PROJECT_DIRECTORY, UPDATE_FOLDER, version, self.version, verified.archive)
                 else:
                     install_bundle(paths.PROJECT_DIRECTORY, UPDATE_FOLDER, version, verified.archive)
             except InstallRefused as refused:

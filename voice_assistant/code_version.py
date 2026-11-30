@@ -4,7 +4,7 @@ Code Version Module.
 Which commit of Nova's code this machine runs, and how it can be updated, so a satellite
 can say both in its hello and the brain can tell which satellites are behind. A machine
 installed from a git checkout (the Pi, the brain) says its HEAD and updates from a git
-bundle. A machine installed from a zip (the PC) has a COMMIT file written by whatever
+bundle. A machine installed from a zip (the PC, the Mac) has a COMMIT file written by whatever
 installed it, and updates from a zip.
 """
 
@@ -78,12 +78,13 @@ def update_format(project: str = paths.PROJECT_DIRECTORY) -> Optional[str]:
         project: The project's folder.
 
     Returns:
-        "bundle" if the folder is a git checkout, "zip" on Windows with a COMMIT file
-        (the PC's install), else None, which says the machine can't be updated.
+        "bundle" if the folder is a git checkout, but not on a Mac, which can't install one
+        (that needs systemd-run); "zip" on Windows or a Mac with a COMMIT file (the PC's or the
+        Mac's install), else None, which says the machine can't be updated.
     """
     if os.path.isdir(os.path.join(project, ".git")):
-        return "bundle"
-    if sys.platform == "win32" and os.path.exists(os.path.join(project, "COMMIT")):
+        return None if sys.platform == "darwin" else "bundle"
+    if sys.platform in ("win32", "darwin") and os.path.exists(os.path.join(project, "COMMIT")):
         return "zip"
     return None
 

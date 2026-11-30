@@ -258,6 +258,27 @@ def test_a_refused_install_with_a_note_for_him_shows_its_command_not_a_bare_fail
     assert pi["command"] == "cd /home/pi/nova && git status"
 
 
+def test_a_needs_you_without_a_command_shows_its_why(repo, tmp_path):
+    # The Mac's ad hoc rebuild note: it installed, and there is only something to allow, nothing to run.
+    updates, commits = make(repo, tmp_path)
+    updates.seen(FakeSatellite(name="mac", version=commits[2], machine="mac", format="zip"))
+    why = ("Nova.app was rebuilt, so the Mac needs its permissions again: open Nova on the Mac, allow the "
+           "microphone, and turn Nova off and on again under Accessibility and Automation in System Settings.")
+    updates.result("mac", {"version": commits[2], "ok": True, "needs_you": [{"why": why, "command": ""}]})
+    mac = updates.versions(["mac"])["satellites"][0]
+    assert mac["state"] == "needs_you"
+    assert mac["reason"] == why
+    assert not mac["command"]
+
+
+def test_a_mac_on_new_code_is_not_own_deploy(repo, tmp_path):
+    updates, commits = make(repo, tmp_path)
+    for version, state in ((commits[0], "behind"), (commits[2], "current")):
+        updates.seen(FakeSatellite(name="mac", version=version, updates=True, format="zip", machine="mac"))
+        mac = updates.versions(["mac"])["satellites"][0]
+        assert mac["state"] == state
+
+
 def test_a_refusal_with_a_note_is_forgotten_once_the_satellite_is_on_the_brains_commit(repo, tmp_path):
     updates, commits = make(repo, tmp_path)
     updates.seen(FakeSatellite(version=commits[0]))

@@ -5880,6 +5880,10 @@ class FakeInstalls(list):
         self._ran({"format": "zip", "folder": folder, "version": version, "previous": previous,
                    "archive": archive}, folder, version)
 
+    def mac_zip(self, project, folder, version, previous, archive, run=None):
+        self._ran({"format": "mac zip", "folder": folder, "version": version, "previous": previous,
+                   "archive": archive}, folder, version)
+
 
 @pytest.fixture
 def updates(brain, monkeypatch):
@@ -5889,6 +5893,7 @@ def updates(brain, monkeypatch):
     monkeypatch.setattr(satellite.code_version, "update_format", lambda: "bundle")
     monkeypatch.setattr(satellite, "install_bundle", installs.bundle)
     monkeypatch.setattr(satellite, "install_zip", installs.zip)
+    monkeypatch.setattr(satellite, "install_mac_zip", installs.mac_zip)
     monkeypatch.setattr(satellite, "UPDATE_LOOK", 0.02)
     # Can't tell, unless a test says - so none looks at the real systemd.
     monkeypatch.setattr(satellite, "installer_running", lambda fmt, version: None)
@@ -5965,6 +5970,16 @@ def test_a_zip_update_is_given_the_version_it_replaces(brain, make, updates, mon
     assert (updates[0]["format"], updates[0]["version"], updates[0]["previous"]) == ("zip", NEW, OLD)
 
 
+def test_a_mac_installs_a_zip_through_its_agent(brain, make, updates, monkeypatch):
+    monkeypatch.setattr(satellite.code_version, "update_format", lambda: "zip")
+    monkeypatch.setattr(satellite, "_on_mac", lambda: True)
+    updatable(brain, make)
+    send_update(brain, NEW, archive_of(100), fmt="zip")
+    assert wait_for(lambda: updates)
+    # Only the agent's installer ran, not the PC's.
+    assert [(u["format"], u["version"], u["previous"]) for u in updates] == [("mac zip", NEW, OLD)]
+
+
 def test_music_doesnt_hold_an_update_back(brain, make, updates):
     made = updatable(brain, make)
     brain.say("play_stream", id="song-1", rate=44100, channels=2, volume=1.0, kind="music", paused=False)
@@ -6021,8 +6036,16 @@ def test_an_offer_to_a_satellite_which_cant_update_is_answered(brain, make, upda
     assert updates == []
 
 
-def test_a_mac_takes_no_update_until_it_has_an_installer(brain, make, mac, updates):
-    # Even from a git checkout, which elsewhere would take a bundle (decision 0040).
+def test_the_mac_satellite_says_its_update_format(brain, make, mac, monkeypatch):
+    # The Mac is asked like any other machine, so it says what its install takes.
+    monkeypatch.setattr(satellite.code_version, "running_version", lambda: OLD)
+    monkeypatch.setattr(satellite.code_version, "update_format", lambda: "zip")
+    pressable(brain, make)
+    assert brain.hellos[-1]["update_format"] == "zip"
+
+
+def test_a_mac_which_cant_update_says_so(brain, make, mac, updates, monkeypatch):
+    monkeypatch.setattr(satellite.code_version, "update_format", lambda: None)
     pressable(brain, make)
     hello = brain.hellos[-1]
     # It says its commit all the same, so the settings page can show it.

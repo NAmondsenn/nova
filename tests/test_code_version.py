@@ -63,6 +63,26 @@ def test_the_update_format_is_zip_on_windows_with_a_commit_file(tmp_path, monkey
     assert code_version.update_format(str(tmp_path)) == "zip"
 
 
+def test_a_mac_install_with_a_commit_file_takes_a_zip(tmp_path, monkeypatch):
+    monkeypatch.setattr(code_version.sys, "platform", "darwin")
+    (tmp_path / "COMMIT").write_text(COMMIT)
+    assert code_version.update_format(str(tmp_path)) == "zip"
+
+
+def test_a_git_checkout_on_a_mac_takes_nothing(tmp_path, monkeypatch):
+    # A bundle is installed with systemd-run, which a Mac hasn't; it installs only zips.
+    monkeypatch.setattr(code_version.sys, "platform", "darwin")
+    (tmp_path / ".git").mkdir()
+    assert code_version.update_format(str(tmp_path)) is None
+    (tmp_path / "COMMIT").write_text(COMMIT)
+    assert code_version.update_format(str(tmp_path)) is None
+
+
+def test_a_mac_without_a_commit_file_takes_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(code_version.sys, "platform", "darwin")
+    assert code_version.update_format(str(tmp_path)) is None
+
+
 def test_the_commit_date(tmp_path):
     head = _repository(tmp_path)
     assert code_version.commit_date(str(tmp_path), head) == "2026-11-26"

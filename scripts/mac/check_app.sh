@@ -1,7 +1,8 @@
 #!/bin/bash
 # Says how Nova stands on this Mac, and changes nothing: each Nova process (its pid and what
-# it runs), both LaunchAgents as launchd has them, Nova.app's bundle id and signature, whether
-# "Start at login" is off (data/no_logon_start), the venv's Python and the commit installed.
+# it runs), the three LaunchAgents as launchd has them, Nova.app's bundle id and signature,
+# whether "Start at login" is off (data/no_logon_start), the venv's Python and the commit
+# installed.
 # Run from CT 109, with what it prints shown only through the mask, as it names his folders:
 #
 #   ssh mac bash -s < scripts/mac/check_app.sh 2>&1 | python3 ~/work/homelab/tools/labmask.py --mask
@@ -26,7 +27,7 @@ else
     done
 fi
 
-for label in uk.amondsen.nova uk.amondsen.nova.start; do
+for label in uk.amondsen.nova uk.amondsen.nova.start uk.amondsen.nova.update; do
     echo "== LaunchAgent $label"
     if [ -f "$HOME/Library/LaunchAgents/$label.plist" ]; then echo "file: there"; else echo "file: missing"; fi
     if launchctl print "gui/$uid/$label" 2>/dev/null | grep -E '^[[:space:]]*(state|pid|last exit code|runs) = '; then

@@ -175,6 +175,21 @@ test("each state of a satellite is said in words", () => {
   assert.deepEqual(commands(needs), ["pip install thing"]);
 });
 
+test("a Mac needs-you with no command shows the why and no command line", () => {
+  const shown = page();
+  const why = "Nova.app was rebuilt, so the Mac needs its permissions again: open Nova on the Mac.";
+  for (const command of ["", null]) {
+    shown.context.showUpdates(updates({ versions: { brain: BRAIN, satellites: [
+      { ...PI, name: "mac", state: "needs_you", reason: why, command }] } }));
+    const mac = rows(shown)[1];
+    assert.match(said(mac), /^Mac/);
+    assert.match(said(mac), /Needs you/);
+    assert.match(said(mac), /permissions again/);
+    assert.deepEqual(commands(mac), []);
+    assert.equal(all(mac, "button").length, 0);
+  }
+});
+
 test("the brain's row follows the last outcome, with each thing it needs as its own command line", () => {
   const shown = page();
   const brain = (last, running = false) => {

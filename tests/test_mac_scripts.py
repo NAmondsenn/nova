@@ -1,9 +1,11 @@
 """
 Mac Scripts Test
 Checks, by reading them as text (nothing here can run macOS's tools), that install.sh needs
-python.org's Python 3.13, builds Nova.app only when what it's built from changed and signs it
-ad hoc, writes the two LaunchAgents with --logon in the first alone, and never touches the
-password or the logon choice; that deploy_mac.sh stops when the Mac can't be reached, sends
+python.org's Python 3.13, builds Nova.app only when what it's built from or how it's signed
+changed, signs it with Nova's own certificate (made only by a deploy, its password never on a
+command line) or else ad hoc, never ad hoc in an update, writes the three LaunchAgents with
+--logon in the first alone, and never touches the password or the logon choice (its signing
+and agents run under bash with stubs for macOS's tools); that deploy_mac.sh stops when the Mac can't be reached, sends
 only the brain's commit and starts Nova again only if it was running; that check_app.sh only
 looks; that Nova.app's Info.plist names Nova and asks for the microphone; that the Mac's
 packages are pinned; and that install.sh is written for the Mac's bash 3.2. The real proof
@@ -24,6 +26,8 @@ MAC = os.path.join(ROOT, "scripts", "mac")
 INSTALL = os.path.join(MAC, "install.sh")
 CHECK_APP = os.path.join(MAC, "check_app.sh")
 DEPLOY = os.path.join(ROOT, "scripts", "deploy_mac.sh")
+UPDATE = os.path.join(MAC, "update_mac.sh")
+STOP = os.path.join(MAC, "stop_nova.sh")
 REQUIREMENTS = os.path.join(ROOT, "requirements-mac.txt")
 
 
@@ -84,8 +88,8 @@ def test_install_rebuilds_nova_app_only_when_its_sources_change():
     # place, which happens only once it's built and signed.
     assert re.search(r'^if \[ "\$app_hash" = "\$\(cat "\$app_mark".*\] && \[ -x "\$nova" \]; then\n'
                      r'\s*echo "Nova.app is as', script, re.MULTILINE)
-    assert re.search(r"if make_bundle compile_nova && place_bundle; then\n\s*printf '%s\\n' \"\$app_hash\" > \"\$app_mark\"",
-                     script)
+    assert re.search(r"if make_bundle compile_nova && place_bundle; then\n\s*app_hash=\$\(app_hash_for \"\$signed\"\)\n"
+                     r"\s*printf '%s\\n' \"\$app_hash\" > \"\$app_mark\"", script)
     assert script.count('> "$app_mark"') == 1
     assert "swiftc -O" in function(script, "compile_nova")
     # Built in Swift 5's language mode, as Task 0's draft was proven, whatever swiftc's default.
@@ -100,8 +104,8 @@ def test_install_rebuilds_nova_app_only_when_its_sources_change():
 
 def test_a_failed_swift_build_on_a_first_install_leaves_the_script_nova():
     script = code(INSTALL)
-    failed = re.search(r"if make_bundle compile_nova && place_bundle; then\n.*?\n    else\n(.*?)\n    fi\n", script,
-                       re.DOTALL).group(1)
+    failed = re.search(r'if make_bundle compile_nova && place_bundle; then\n.*?\n    elif \[ "\$sign_failed" != yes \]; then\n'
+                       r"(.*?)\n    fi\n", script, re.DOTALL).group(1)
     assert 'if [ ! -x "$nova" ]' in failed
     assert failed.index('build=$(mktemp -d') < failed.index("make_bundle script_nova && place_bundle")
     # No mark, so the next install tries Swift again.
@@ -137,7 +141,7 @@ def test_the_swift_fallback_says_why_before_it_runs_python3():
 
 def test_no_grep_q_under_pipefail():
     # grep -q ends at its first match, which can kill what writes to it with SIGPIPE.
-    for path in (INSTALL, DEPLOY, CHECK_APP):
+    for path in (INSTALL, DEPLOY, CHECK_APP, UPDATE, STOP):
         assert "grep -q" not in code(path)
 
 
@@ -145,14 +149,369 @@ def test_the_agents_are_written_without_heredocs_in_command_substitution():
     # bash 3.2 misparses some heredocs inside $(...).
     script = read(INSTALL)
     assert "$(cat <<" not in script
-    for name in ("write_logon_plist", "write_start_plist"):
+    for name in ("write_logon_plist", "write_start_plist", "write_update_plist"):
         assert 'cat > "$1" <<PLIST' in function(code(INSTALL), name)
 
 
-def test_install_signs_the_app_ad_hoc():
-    made = function(code(INSTALL), "make_bundle")
-    assert made.index('"$executable" "$build/Nova.app/Contents/MacOS/Nova"') < made.index(
-        'codesign --force --sign - "$build/Nova.app"')
+PASSWORD = "0123456789abcdef0123456789abcdef"
+
+# Stand-ins for macOS's tools, each writing its command line to $STUB_LOG; security -i writes
+# what it reads to $STUB_STDIN, and makes the keychain file create-keychain names.
+STUBS = {
+    "security": r'''
+if [ "$1" = find-certificate ]; then
+    printf 'SHA-256 hash: %s\nSHA-1 hash: %s\nkeychain: "%s"\n' "$(printf '%064d' 0)" "${STUB_CERT_SHA1:-1111111111111111111111111111111111111111}" "$5"
+    exit 0
+fi
+if [ "$1" = -i ]; then
+    while IFS= read -r line; do
+        printf '%s\n' "$line" >> "$STUB_STDIN"
+        case "$line" in
+            create-keychain*) : > "$(printf '%s' "$line" | sed -n 's/.*"\([^"]*\)"$/\1/p')" ;;
+            unlock-keychain*) if [ -n "${UNLOCK_FAILS:-}" ]; then exit 1; fi ;;
+        esac
+    done
+fi
+''',
+    "codesign": r'''
+for arg in "$@"; do
+    if [ "$arg" = --keychain ] && [ -n "${CODESIGN_FAILS:-}" ]; then exit 1; fi
+done
+''',
+    "openssl": r'''
+if [ "$1" = rand ]; then echo "$STUB_PASSWORD"; exit 0; fi
+if [ "$1" = req ] && [ -n "${OPENSSL_REQ_FAILS:-}" ]; then exit 1; fi
+next=""
+for arg in "$@"; do
+    if [ -n "$next" ]; then : > "$arg"; next=""; fi
+    case "$arg" in -out | -keyout) next=yes ;; esac
+done
+''',
+    "swiftc": r'''
+while [ $# -gt 0 ]; do
+    if [ "$1" = -o ]; then echo new > "$2"; chmod 755 "$2"; fi
+    shift
+done
+''',
+    "iconutil": r'''
+while [ $# -gt 0 ]; do
+    if [ "$1" = -o ]; then : > "$2"; fi
+    shift
+done
+''',
+    "xcode-select": "",
+    "launchctl": 'if [ "$1" = print ]; then exit 1; fi\n',
+}
+
+PRELUDE = r'''set -euo pipefail
+base="$HOME/Library/Application Support/Nova"
+app="$base/app"
+config="$base/config"
+data="$base/data"
+venv="$app/venv"
+mac="$app/scripts/mac"
+bundle="$HOME/Applications/Nova.app"
+nova="$bundle/Contents/MacOS/Nova"
+launcher="$mac/launcher.py"
+agents="$HOME/Library/LaunchAgents"
+uid=501
+mkdir -p "$mac/icons/Nova.iconset" "$config" "$data/update" "$venv" "$HOME/Applications" "$agents"
+echo swift > "$mac/nova_launcher.swift"
+echo plist > "$mac/Info.plist"
+echo png > "$mac/icons/Nova.iconset/icon_16x16.png"
+'''
+
+
+def install_part(start: str, end: str) -> str:
+    """The part of install.sh from the comment starting with start up to the line starting with end."""
+    text = read(INSTALL)
+    return text[text.index("\n" + start) + 1:text.index("\n" + end) + 1]
+
+
+class Mac:
+    """A home folder with install.sh's layout and stand-ins for macOS's tools, to run its parts in."""
+
+    def __init__(self, tmp_path):
+        self.home = tmp_path / "home"
+        self.home.mkdir(parents=True)
+        self.stubs = tmp_path / "stubs"
+        self.stubs.mkdir()
+        for name, body in STUBS.items():
+            stub = self.stubs / name
+            stub.write_text('#!/bin/bash\nprintf "%s" "$(basename "$0")" >> "$STUB_LOG"\nprintf " %s" "$@" >> "$STUB_LOG"\n'
+                            'echo >> "$STUB_LOG"\n' + body)
+            stub.chmod(0o755)
+        self.log = tmp_path / "log"
+        self.stdin = tmp_path / "stdin"
+        self.log.write_text("")
+        self.stdin.write_text("")
+        base = self.home / "Library" / "Application Support" / "Nova"
+        self.keychain = base / "data" / "signing" / "nova-signing.keychain-db"
+        self.password = base / "config" / "signing-password"
+        self.adhoc = base / "data" / "signing" / "adhoc"
+        self.nova = self.home / "Applications" / "Nova.app" / "Contents" / "MacOS" / "Nova"
+        self.data = base / "data"
+        self.agents = self.home / "Library" / "LaunchAgents"
+
+    def has_signing(self):
+        """A keychain and its password, as a deploy made them."""
+        self.keychain.parent.mkdir(parents=True, exist_ok=True)
+        self.keychain.write_text("")
+        self.password.parent.mkdir(parents=True, exist_ok=True)
+        self.password.write_text(PASSWORD)
+
+    def has_nova(self):
+        """An earlier Nova.app."""
+        self.nova.parent.mkdir(parents=True, exist_ok=True)
+        self.nova.write_text("old")
+        self.nova.chmod(0o755)
+
+    def run(self, part: str, from_update: str = "no", **env) -> subprocess.CompletedProcess:
+        script = PRELUDE + f"from_update={from_update}\n" + f"hash_of() {{\n{function(read(INSTALL), 'hash_of')}\n}}\n"
+        script += part.replace("openssl=/usr/bin/openssl", f"openssl={self.stubs}/openssl")
+        self.log.write_text("")
+        return subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                              env={"HOME": str(self.home), "PATH": f"{self.stubs}:{os.environ['PATH']}",
+                                   "STUB_LOG": str(self.log), "STUB_STDIN": str(self.stdin),
+                                   "STUB_PASSWORD": PASSWORD, **env})
+
+    def sign(self, from_update: str = "no", **env) -> subprocess.CompletedProcess:
+        """Runs install.sh's signing and Nova.app parts."""
+        return self.run(install_part("# Nova's signing certificate", "# The three LaunchAgents"), from_update, **env)
+
+    def calls(self) -> list:
+        return self.log.read_text().splitlines()
+
+
+def test_the_certificate_is_made_only_without_from_update(tmp_path):
+    chosen = function(code(INSTALL), "choose_identity")
+    assert chosen.count("make_signing") == 1
+    assert chosen.index('elif [ "$from_update" != yes ]; then') < chosen.index("make_signing")
+    assert code(INSTALL).count("make_signing") == 2
+
+    mac = Mac(tmp_path)
+    made = mac.sign(from_update="yes")
+    assert made.returncode == 0, made.stderr
+    assert not any(call.startswith("openssl") for call in mac.calls())
+    assert not mac.keychain.exists() and not mac.password.exists()
+    assert "Nova.app rebuilt, signed: adhoc" in made.stdout.splitlines()
+
+    made = mac.sign()
+    assert made.returncode == 0, made.stderr
+    assert any(call.startswith("openssl req -x509 -newkey rsa:2048") for call in mac.calls())
+    assert mac.keychain.exists() and mac.password.read_text() == PASSWORD
+    assert "Nova.app rebuilt, signed: certificate" in made.stdout.splitlines()
+    assert any(f'--keychain {mac.keychain} --sign Nova Code Signing' in call for call in mac.calls())
+    # The ad hoc mark from the update's build is gone.
+    assert not mac.adhoc.exists()
+
+
+def test_the_keychain_password_never_reaches_a_command_line(tmp_path):
+    script = code(INSTALL)
+    for line in script.splitlines():
+        if "security" in line or "openssl" in line:
+            assert not re.search(r'-[pPk] "?\$password', line), line
+    assert "pass:" not in script
+    assert '-passout "file:$temp/password"' in script
+    assert 'password=$(cat "$signing_password"' in function(script, "keychain_password")
+    assert "password=$(keychain_password)" in function(script, "unlock_keychain")
+
+    # Made by a deploy, then used: the password reaches security only on its stdin.
+    mac = Mac(tmp_path)
+    assert mac.sign().returncode == 0
+    assert any(call.startswith("openssl pkcs12") for call in mac.calls())
+    assert any(call.startswith("codesign --force --keychain") for call in mac.calls())
+    assert PASSWORD not in mac.log.read_text()
+    said = mac.stdin.read_text()
+    for command in ("create-keychain", "import", "set-key-partition-list", "unlock-keychain"):
+        assert re.search(rf'^{command} .*"{PASSWORD}"', said, re.MULTILINE), command
+
+
+def test_the_password_file_is_made_600(tmp_path):
+    mac = Mac(tmp_path)
+    assert mac.sign().returncode == 0
+    assert mac.password.stat().st_mode & 0o777 == 0o600
+    assert "umask 077" in function(code(INSTALL), "make_signing")
+
+
+def test_from_update_never_falls_back_to_ad_hoc(tmp_path):
+    mac = Mac(tmp_path)
+    mac.has_signing()
+    mac.has_nova()
+    failed = mac.sign(from_update="yes", CODESIGN_FAILS="1")
+    assert failed.returncode == 3, failed.stderr
+    assert not any(call.startswith("codesign --force --sign -") for call in mac.calls())
+    # The Nova.app before is left in place, and nothing says it was rebuilt.
+    assert mac.nova.read_text() == "old"
+    assert "rebuilt" not in failed.stdout
+    assert "Nova.app couldn't be signed with Nova's certificate" in failed.stderr
+    assert not mac.adhoc.exists()
+    # The same with a keychain that won't unlock.
+    failed = mac.sign(from_update="yes", UNLOCK_FAILS="1")
+    assert failed.returncode == 3
+    assert not any(call.startswith("codesign") for call in mac.calls())
+    assert mac.nova.read_text() == "old"
+
+
+def test_every_codesign_that_signs_has_a_time_limit():
+    # So no dialog can stall an install for ever, ad hoc or with the certificate.
+    signing = [line for line in code(INSTALL).splitlines() if "codesign --force" in line]
+    assert len(signing) == 2
+    for line in signing:
+        assert "limit 120 codesign --force" in line, line
+
+
+def test_a_deploy_falls_back_to_ad_hoc_and_marks_it(tmp_path):
+    mac = Mac(tmp_path)
+    mac.has_signing()
+    mac.has_nova()
+    signed = mac.sign(CODESIGN_FAILS="1")
+    assert signed.returncode == 0, signed.stderr
+    assert any(call.startswith("codesign --force --sign -") for call in mac.calls())
+    assert mac.adhoc.exists()
+    assert "Nova.app rebuilt, signed: adhoc" in signed.stdout.splitlines()
+    assert "the next deploy tries the certificate again" in signed.stderr
+    # The next deploy, with the certificate working, rebuilds with it and clears the mark.
+    signed = mac.sign()
+    assert signed.returncode == 0, signed.stderr
+    assert "Nova.app rebuilt, signed: certificate" in signed.stdout.splitlines()
+    assert not mac.adhoc.exists()
+
+
+def test_a_deploy_never_replaces_a_keychain_it_cant_unlock(tmp_path):
+    mac = Mac(tmp_path)
+    mac.has_signing()
+    signed = mac.sign(UNLOCK_FAILS="1")
+    assert signed.returncode == 0, signed.stderr
+    assert "Nova.app rebuilt, signed: adhoc" in signed.stdout.splitlines()
+    assert "remove" in signed.stderr and "deploy again" in signed.stderr
+    assert mac.keychain.exists() and mac.password.read_text() == PASSWORD
+    assert not any(call.startswith("openssl") for call in mac.calls())
+    assert "create-keychain" not in mac.stdin.read_text()
+    # Nor makes one when only one of the two is there.
+    mac.password.unlink()
+    signed = mac.sign()
+    assert signed.returncode == 0, signed.stderr
+    assert "is as" in signed.stdout
+    assert "only one of" in signed.stderr
+    assert not mac.password.exists()
+
+
+def test_an_update_keeps_a_mac_marked_ad_hoc_ad_hoc(tmp_path):
+    # Only a deploy, with him there, moves a Mac from ad hoc to the certificate.
+    mac = Mac(tmp_path)
+    mac.has_signing()
+    mac.adhoc.write_text("")
+    signed = mac.sign(from_update="yes")
+    assert signed.returncode == 0, signed.stderr
+    assert "Nova.app rebuilt, signed: adhoc" in signed.stdout.splitlines()
+    assert not any("--keychain" in call for call in mac.calls())
+
+
+def test_an_update_never_re_signs_a_mac_that_lost_half_its_keychain(tmp_path):
+    # It had the certificate (no ad hoc mark), so a rebuild must not flip it to ad hoc.
+    for lost in ("keychain", "password"):
+        mac = Mac(tmp_path / lost)
+        mac.has_signing()
+        mac.has_nova()
+        getattr(mac, lost).unlink()
+        failed = mac.sign(from_update="yes")
+        assert failed.returncode == 3, failed.stderr
+        assert not any(call.startswith("codesign") for call in mac.calls())
+        assert mac.nova.read_text() == "old"
+        assert "rebuilt" not in failed.stdout
+        assert "only one of" in failed.stderr
+        assert not mac.adhoc.exists()
+
+
+def test_a_failed_make_signing_leaves_nothing_and_signs_ad_hoc(tmp_path):
+    mac = Mac(tmp_path)
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    signed = mac.sign(OPENSSL_REQ_FAILS="1", TMPDIR=str(temp))
+    assert signed.returncode == 0, signed.stderr
+    assert any(call.startswith("openssl req") for call in mac.calls())
+    assert not mac.keychain.exists() and not mac.password.exists()
+    assert not mac.password.with_name("signing-password.new").exists()
+    assert list(temp.iterdir()) == []
+    assert "Warning: couldn't make Nova's signing certificate" in signed.stderr
+    assert any(call.startswith("codesign --force --sign -") for call in mac.calls())
+    assert not any("--keychain" in call for call in mac.calls())
+    assert mac.adhoc.exists()
+    assert "Nova.app rebuilt, signed: adhoc" in signed.stdout.splitlines()
+
+
+def test_the_app_mark_covers_the_signing_identity(tmp_path):
+    script = code(INSTALL)
+    # The identity is chosen before the mark is compared.
+    assert script.index("\nchoose_identity\n") < script.index('app_hash=$(app_hash_for "$identity")') < script.index(
+        'if [ "$app_hash" = "$(cat "$app_mark"')
+    hashes = subprocess.run(["bash", "-c", "sources_hash=abc\n" + "app_hash_for() {\n" + function(script, "app_hash_for")
+                             + "\n}\napp_hash_for adhoc\napp_hash_for certificate\n"],
+                            capture_output=True, text=True, check=True).stdout.split()
+    assert len(hashes) == 2 and hashes[0] != hashes[1]
+    # Moving from ad hoc to the certificate rebuilds once, and then not again.
+    mac = Mac(tmp_path)
+    mac.has_nova()
+    assert "signed: adhoc" in mac.sign(from_update="yes").stdout
+    assert "is as" in mac.sign(from_update="yes").stdout
+    assert "signed: certificate" in mac.sign().stdout
+    assert "is as" in mac.sign().stdout
+
+
+def test_a_new_certificate_rebuilds_nova_app(tmp_path):
+    # The mark says which certificate signed it, so a deploy which made a new one rebuilds
+    # Nova.app there and then, not in a later update with nobody at the Mac.
+    mac = Mac(tmp_path)
+    mac.has_signing()
+    mac.has_nova()
+    assert "Nova.app rebuilt, signed: certificate" in mac.sign().stdout.splitlines()
+    assert "is as" in mac.sign().stdout
+    new = "2222222222222222222222222222222222222222"
+    signed = mac.sign(STUB_CERT_SHA1=new)
+    assert "Nova.app rebuilt, signed: certificate" in signed.stdout.splitlines()
+    assert "is as" in mac.sign(STUB_CERT_SHA1=new).stdout
+    # Read from Nova's own keychain, with no password.
+    looked = [call for call in mac.calls() if call.startswith("security find-certificate")]
+    assert looked == [f"security find-certificate -c Nova Code Signing -Z {mac.keychain}"]
+
+
+def test_a_rebuild_says_how_it_was_signed(tmp_path):
+    mac = Mac(tmp_path)
+    mac.has_signing()
+    first = mac.sign()
+    assert "Nova.app rebuilt, signed: certificate" in first.stdout.splitlines()
+    assert "rebuilt" not in first.stderr
+    again = mac.sign()
+    assert again.returncode == 0
+    assert "rebuilt" not in again.stdout
+    # Every bundle placed says so, the shell-script one too.
+    script = code(INSTALL)
+    assert script.count("place_bundle; then say_rebuilt") == 2
+    assert 'echo "Nova.app rebuilt, signed: $signed"' in function(script, "say_rebuilt")
+
+
+def test_the_update_agent_is_written_and_loaded(tmp_path):
+    update = plistlib.loads(agent("uk.amondsen.nova.update").replace("$data", "D").encode())
+    assert update["Label"] == "uk.amondsen.nova.update"
+    assert update["ProgramArguments"] == ["/bin/bash", "D/update/update_mac.sh"]
+    assert update["AbandonProcessGroup"] is True
+    assert "RunAtLoad" not in update and "KeepAlive" not in update
+    assert update["StandardOutPath"] == update["StandardErrorPath"] == "D/update/update_mac.log"
+    assert update["LimitLoadToSessionType"] == "Aqua"
+    assert update["ProcessType"] == "Interactive"
+    assert 'mkdir -p "$app" "$config" "$data" "$data/update"' in code(INSTALL)
+
+    mac = Mac(tmp_path)
+    agents = install_part("# The three LaunchAgents", 'if [ ! -f "$config/.env" ]')
+    loaded = mac.run(agents)
+    assert loaded.returncode == 0, loaded.stderr
+    written = plistlib.loads((mac.agents / "uk.amondsen.nova.update.plist").read_bytes())
+    assert written["ProgramArguments"] == ["/bin/bash", f"{mac.data}/update/update_mac.sh"]
+    for label in ("uk.amondsen.nova.start", "uk.amondsen.nova.update"):
+        assert f"launchctl bootstrap gui/501 {mac.agents}/{label}.plist" in mac.calls()
+    # The logon agent is left for the next login.
+    assert not any("uk.amondsen.nova.plist" in call for call in mac.calls())
 
 
 def test_both_agents_and_logon_only_on_the_first():
@@ -209,6 +568,12 @@ def test_install_pins_the_echo_cancellers_library():
     assert "lib/libspeexdsp.1.dylib" in script
 
 
+def test_the_libraries_download_has_a_time_limit():
+    # An update runs it with nobody there, so a stalled download mustn't hold it for ever.
+    fetch = function(code(INSTALL), "fetch_speexdsp")
+    assert re.search(r"curl .*--connect-timeout 20 --max-time 300 ", fetch)
+
+
 def test_deploy_stops_when_the_mac_cant_be_reached():
     script = code(DEPLOY)
     reached = script.index("ssh -o BatchMode=yes -o ConnectTimeout=5 mac true")
@@ -219,10 +584,10 @@ def test_deploy_stops_when_the_mac_cant_be_reached():
 
 def test_deploy_starts_only_what_was_running():
     script = deploy_remote()
-    noted = max(script.index("was_running="), script.index("first_install="))
-    assert noted < script.index("pkill -TERM")
-    assert noted < script.index("install.sh")
-    assert "pgrep -f" in script[:noted]
+    noted = max(script.index("if nova_running; then was_running=yes; fi"), script.index("first_install="))
+    assert script.index('. "$src/scripts/mac/stop_nova.sh"') < noted < script.index("if ! stop_nova;")
+    assert noted < script.index('bash "$src/scripts/mac/install.sh"')
+    assert "pgrep -f" in function(read(STOP), "nova_running")
     started = script.index('launchctl kickstart "gui/$uid/uk.amondsen.nova.start"')
     env_check = script.index('-f "$base/config/.env"')
     assert script.index('"$was_running" = yes') < env_check < started
@@ -231,10 +596,13 @@ def test_deploy_starts_only_what_was_running():
     assert started < script.index('open "$HOME/Applications/Nova.app"')
     assert "Nova wasn't running, so it is left stopped" in script
     # Up to 15 seconds for the launchers to end, then, for anything left, more than the
-    # launcher's own wait for its satellite.
-    assert re.search(r"-lt 30", script) and "sleep 0.5" in script
-    second = int(re.findall(r'-lt (\d+) \]; do sleep 0\.5', script)[1])
+    # launcher's own wait for its satellite; if anything is left even then, nothing is installed.
+    stop = function(read(STOP), "stop_nova")
+    assert re.search(r"-lt 30", stop) and "sleep 0.5" in stop
+    second = int(re.findall(r'-lt (\d+) \]; do sleep 0\.5', stop)[1])
     assert second * 0.5 > load_launcher().STOP_WAIT
+    stopped = re.search(r"if ! stop_nova; then\n(.*?)\n\s*fi", script, re.DOTALL).group(1)
+    assert 'echo "Nova is still running, so nothing was installed" >&2' in stopped and "exit 1" in stopped
 
 
 def test_an_install_which_fails_says_nova_was_stopped():
@@ -244,13 +612,21 @@ def test_an_install_which_fails_says_nova_was_stopped():
     assert failed and "stopped" in failed.group(1)
 
 
-def deploy_patterns(nova: str, app: str) -> tuple:
-    """The deploy's patterns for all of Nova's processes and for its launchers, as bash makes them."""
+def test_deploy_refuses_a_commit_without_the_shared_stop():
     script = deploy_remote()
-    lines = [line for line in script.splitlines() if line.startswith(("pattern=", "launchers="))]
-    assert len(lines) == 2
-    made = subprocess.run(["bash", "-c", "\n".join(lines) + '\nprintf "%s\\n" "$pattern" "$launchers"'],
-                          env={"nova": nova, "app": app, "PATH": os.environ["PATH"]},
+    refused = script.index('if [ ! -f "$src/scripts/mac/stop_nova.sh" ]; then')
+    said = script.index("The brain's commit is too old for this deploy_mac.sh (it has no scripts/mac/stop_nova.sh), "
+                        "so nothing was deployed.\" >&2")
+    assert script.index("tar -xf") < refused < said < script.index('. "$src/scripts/mac/stop_nova.sh"')
+    assert "exit 1" in script[said:said + 200]
+
+
+def deploy_patterns(home: str) -> tuple:
+    """The deploy's patterns for all of Nova's processes and for its launchers, as bash makes
+    them from stop_nova.sh, which the deploy sources, for this home folder."""
+    assert '. "$src/scripts/mac/stop_nova.sh"' in deploy_remote()
+    made = subprocess.run(["bash", "-c", '. "$1"; printf "%s\\n" "$pattern" "$launchers"', "bash", STOP],
+                          env={"HOME": home, "PATH": os.environ["PATH"]},
                           capture_output=True, text=True, check=True).stdout.splitlines()
     return made[0], made[1]
 
@@ -260,7 +636,7 @@ def test_the_deploy_stops_a_nova_opened_by_hand():
     # -psn_ one) and is the launcher itself.
     nova = "/Users/u/Applications/Nova.app/Contents/MacOS/Nova"
     app = "/Users/u/Library/Application Support/Nova/app"
-    everything, launchers = deploy_patterns(nova, app)
+    everything, launchers = deploy_patterns("/Users/u")
     for line in (nova, nova + " -psn_0_12345", f"{nova} {app}/scripts/mac/launcher.py --logon",
                  f"{nova} {app}/scripts/mac/launcher.py"):
         assert re.search(launchers, line), line
@@ -292,6 +668,10 @@ def test_check_app_only_looks():
         assert changing not in script
     # No output goes anywhere but the screen.
     assert not re.search(r">\s*(?!&|/dev/null)", script.replace("2>&1", ""))
+
+
+def test_check_app_shows_all_three_agents():
+    assert "for label in uk.amondsen.nova uk.amondsen.nova.start uk.amondsen.nova.update; do" in code(CHECK_APP)
 
 
 def test_the_plist_names_nova_and_asks_for_the_microphone():
@@ -338,7 +718,7 @@ def test_the_mac_requirements_are_pinned():
         assert pins[name] == pc[name]
 
 
-@pytest.mark.parametrize("path", [INSTALL, DEPLOY, CHECK_APP])
+@pytest.mark.parametrize("path", [INSTALL, DEPLOY, CHECK_APP, UPDATE, STOP])
 def test_install_is_bash_3_2(path):
     # The Mac's own bash is 3.2, which has none of these.
     script = code(path)
