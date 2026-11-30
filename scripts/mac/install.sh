@@ -266,6 +266,13 @@ choose_identity() {
             echo "Warning: Nova's signing keychain won't unlock with $signing_password, so Nova.app is signed ad hoc: remove $keychain and $signing_password and deploy again to make new ones" >&2
         fi
     elif [ -f "$keychain" ] || [ -f "$signing_password" ]; then
+        # An update on a Mac which had the certificate (no ad hoc mark) keeps to it, so a
+        # rebuild fails to sign and exits 3, rather than flipping to ad hoc with nobody there.
+        if [ "$from_update" = yes ] && [ ! -f "$adhoc_mark" ]; then
+            identity=certificate
+            echo "Warning: only one of $keychain and $signing_password is there, so Nova.app can't be signed in an update: deploy again" >&2
+            return 0
+        fi
         echo "Warning: only one of $keychain and $signing_password is there, so Nova.app is signed ad hoc: remove the one there and deploy again to make both" >&2
     elif [ "$from_update" != yes ]; then
         echo "Making Nova's signing certificate"
@@ -310,7 +317,7 @@ signed=""
 sign_failed=no
 sign_bundle() {
     if [ "$identity" = certificate ]; then
-        if unlock_keychain && limit 120 codesign --force --keychain "$keychain" --sign "Nova Code Signing" \
+        if [ -f "$keychain" ] && unlock_keychain && limit 120 codesign --force --keychain "$keychain" --sign "Nova Code Signing" \
                 "$build/Nova.app" < /dev/null; then
             lock_keychain
             rm -f "$adhoc_mark"

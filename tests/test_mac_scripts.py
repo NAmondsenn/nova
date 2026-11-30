@@ -174,6 +174,7 @@ done
 ''',
     "openssl": r'''
 if [ "$1" = rand ]; then echo "$STUB_PASSWORD"; exit 0; fi
+if [ "$1" = req ] && [ -n "${OPENSSL_REQ_FAILS:-}" ]; then exit 1; fi
 next=""
 for arg in "$@"; do
     if [ -n "$next" ]; then : > "$arg"; next=""; fi
@@ -226,7 +227,7 @@ class Mac:
 
     def __init__(self, tmp_path):
         self.home = tmp_path / "home"
-        self.home.mkdir()
+        self.home.mkdir(parents=True)
         self.stubs = tmp_path / "stubs"
         self.stubs.mkdir()
         for name, body in STUBS.items():
@@ -391,6 +392,39 @@ def test_an_update_keeps_a_mac_marked_ad_hoc_ad_hoc(tmp_path):
     assert signed.returncode == 0, signed.stderr
     assert "Nova.app rebuilt, signed: adhoc" in signed.stdout.splitlines()
     assert not any("--keychain" in call for call in mac.calls())
+
+
+def test_an_update_never_re_signs_a_mac_that_lost_half_its_keychain(tmp_path):
+    # It had the certificate (no ad hoc mark), so a rebuild must not flip it to ad hoc.
+    for lost in ("keychain", "password"):
+        mac = Mac(tmp_path / lost)
+        mac.has_signing()
+        mac.has_nova()
+        getattr(mac, lost).unlink()
+        failed = mac.sign(from_update="yes")
+        assert failed.returncode == 3, failed.stderr
+        assert not any(call.startswith("codesign") for call in mac.calls())
+        assert mac.nova.read_text() == "old"
+        assert "rebuilt" not in failed.stdout
+        assert "only one of" in failed.stderr
+        assert not mac.adhoc.exists()
+
+
+def test_a_failed_make_signing_leaves_nothing_and_signs_ad_hoc(tmp_path):
+    mac = Mac(tmp_path)
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    signed = mac.sign(OPENSSL_REQ_FAILS="1", TMPDIR=str(temp))
+    assert signed.returncode == 0, signed.stderr
+    assert any(call.startswith("openssl req") for call in mac.calls())
+    assert not mac.keychain.exists() and not mac.password.exists()
+    assert not mac.password.with_name("signing-password.new").exists()
+    assert list(temp.iterdir()) == []
+    assert "Warning: couldn't make Nova's signing certificate" in signed.stderr
+    assert any(call.startswith("codesign --force --sign -") for call in mac.calls())
+    assert not any("--keychain" in call for call in mac.calls())
+    assert mac.adhoc.exists()
+    assert "Nova.app rebuilt, signed: adhoc" in signed.stdout.splitlines()
 
 
 def test_the_app_mark_covers_the_signing_identity(tmp_path):
