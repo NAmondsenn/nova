@@ -101,8 +101,9 @@ HOLD_FILE = "hold"
 HANDOFF_LONGEST = 2 * 60 * 60
 
 # How long, in seconds, the installer may have been seen to have ended while this satellite is
-# still running before the update is given up. It is for the installer's own stop and start of
-# the satellite, which is a moment with no unit or task running. A constant so the tests can
+# still running before the update is given up. It covers the task not yet reading Running just
+# after it is started, and the satellite's own shutdown taking a while once the installer has
+# stopped it; neither installer has a gap with nothing running. A constant so the tests can
 # shorten it; HANDOFF_LONGEST stays for when the installer can't be looked at.
 HANDOFF_ENDED_GRACE = 60
 
@@ -2618,22 +2619,21 @@ class Satellite:
             if self._finished.wait(UPDATE_LOOK):
                 return
             if time.monotonic() >= deadline:
-                self._handoff_lapsed(version)
+                self._handoff_lapsed(version, f"the {HANDOFF_LONGEST:g} second backstop passed")
                 return
             if installer_running(update_format, version) is False:
                 now = time.monotonic()
                 if ended_since is None:
                     ended_since = now
                 elif now - ended_since >= HANDOFF_ENDED_GRACE:
-                    logger.warning(f"The installer has ended without restarting the satellite "
-                                   f"(update {code_version.short(version)})")
-                    self._handoff_lapsed(version)
+                    self._handoff_lapsed(version, f"the installer has ended, not running for {now - ended_since:.0f} "
+                                                  f"seconds")
                     return
             else:
                 # Running, or unknown: the grace starts again from the next time it has ended.
                 ended_since = None
 
-    def _handoff_lapsed(self, version: str):
+    def _handoff_lapsed(self, version: str, why: str):
         """
         Gives up an update whose installer took it over but never restarted the satellite:
         the hold goes, the brain is sent the installer's own result if it left one - by the
@@ -2643,10 +2643,10 @@ class Satellite:
 
         Args:
             version: The commit handed to the installer.
+            why: Which test gave up, and after how long, for the log.
         """
-        logger.warning(f"Update {code_version.short(version)} was handed to its installer "
-                       f"a while ago, but the installer didn't restart the "
-                       f"satellite, so the update is given up")
+        logger.warning(f"Update {code_version.short(version)} was handed to its installer, but the "
+                       f"installer didn't restart the satellite ({why}), so the update is given up")
         self._set_hold(None)
         try:
             with self._result_lock:

@@ -216,3 +216,26 @@ def test_a_pc_installer_check_which_cannot_be_made_is_not_known():
 def test_a_pc_task_name_in_a_quoted_comma_is_parsed_as_csv():
     run = Answers(out='"Nova, update","N/A","Running"\n')
     assert update_install.installer_running("zip", VERSION_ID, run=run) is True
+
+
+@pytest.mark.parametrize("out", ['"Nova update","N/A","Queued"\r\n', '"Nova update","N/A","Wird ausgef\u00fchrt"\r\n'])
+def test_a_pc_status_which_isnt_plainly_ready_or_running_is_not_known(out):
+    assert update_install.installer_running("zip", VERSION_ID, run=Answers(out=out)) is None
+
+
+def test_a_pi_unit_which_is_deactivating_is_still_running_and_an_odd_state_is_not_known():
+    assert update_install.installer_running("bundle", VERSION_ID, run=Answers(out="deactivating\n")) is True
+    assert update_install.installer_running("bundle", VERSION_ID, run=Answers(out="reloading\n")) is None
+
+
+@pytest.mark.parametrize("fmt", ["bundle", "zip"])
+def test_a_surprise_in_the_check_is_not_known_rather_than_raised(fmt):
+    assert update_install.installer_running(fmt, VERSION_ID, run=Answers(error=ValueError("odd"))) is None
+    assert update_install.installer_running(fmt, VERSION_ID, run=Answers(error=UnicodeDecodeError(
+        "utf-8", b"\xff", 0, 1, "bad"))) is None
+
+
+def test_the_check_replaces_what_it_cannot_decode():
+    run = Answers(out="inactive\n")
+    update_install.installer_running("bundle", VERSION_ID, run=run)
+    assert run.kwargs[0]["errors"] == "replace"

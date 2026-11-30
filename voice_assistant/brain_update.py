@@ -295,6 +295,8 @@ class BrainUpdate:
                     logger.info(f"The brain's update is waiting for {reason}")
             if give_up is not None and time.monotonic() >= give_up:
                 if overdue is None:
+                    logger.info(f"The brain's update gave up after {longest:.0f} seconds of waiting "
+                                f"for {reason}")
                     return False
                 overdue()
                 give_up = None

@@ -573,6 +573,18 @@ def test_a_wait_whose_reason_flips_is_logged_once_and_again_when_it_ends(folder,
     assert "waited" in lines[1]
 
 
+def test_a_wait_which_gives_up_says_so(folder, caplog, monkeypatch):
+    brain = FakeBrain()
+    brain.busy = lambda: "something ringing"
+    monkeypatch.setattr(brain_update_module, "MINUTE", 0.05)
+    update = make(brain, folder)
+    updater(folder, "checking", "current", to=OLD)
+    with caplog.at_level("INFO"):
+        update.start("kitchen")
+        assert wait_for(lambda: not update.running)
+    assert any("gave up after" in r.getMessage() for r in caplog.records)
+
+
 def test_it_says_what_it_waits_for_while_it_waits_and_clears_it_after(folder):
     brain = FakeBrain()
     update = make(brain, folder)

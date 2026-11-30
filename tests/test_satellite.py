@@ -6232,6 +6232,8 @@ def test_a_hand_off_whose_installer_has_ended_is_given_up_after_the_grace(brain,
     assert wait_for(lambda: not made._installing)
     assert asked and asked[0] == ("bundle", NEW)
     assert caplog.text.count("installer has ended") == 1
+    # The one line says which test gave up and after how long.
+    assert "not running for 0 seconds" in caplog.text
     assert UpdateState(str(tmp_path / "update"))._read("pending.json") is None
 
 

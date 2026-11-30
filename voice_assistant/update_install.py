@@ -211,7 +211,8 @@ def installer_running(update_format: str, version: str, run: Callable = subproce
         if update_format == "zip":
             return _task_running(run)
         return _unit_running(version, run)
-    except (OSError, subprocess.SubprocessError, csv.Error) as error:
+    except Exception as error:
+        # Whatever goes wrong, the hand-off loop must go on, so it is only never known.
         logger.debug("Couldn't tell whether the installer is running: %s", error)
         return None
 
@@ -219,7 +220,7 @@ def installer_running(update_format: str, version: str, run: Callable = subproce
 def _unit_running(version: str, run: Callable) -> Optional[bool]:
     """installer_running for the Pi: systemd's state for the unit, or None if it gave none."""
     answer = run(["systemctl", "--user", "is-active", f"nova-update-{version[:12]}"],
-                 capture_output=True, text=True, timeout=CHECK_TIMEOUT)
+                 capture_output=True, text=True, errors="replace", timeout=CHECK_TIMEOUT)
     state = (answer.stdout or "").strip()
     if state in ("active", "activating", "deactivating"):
         return True
@@ -231,13 +232,18 @@ def _unit_running(version: str, run: Callable) -> Optional[bool]:
 def _task_running(run: Callable) -> Optional[bool]:
     """installer_running for the PC: the task's status column, or None if it can't be read."""
     answer = run(["schtasks", "/Query", "/TN", UPDATE_TASK, "/FO", "CSV", "/NH"], capture_output=True,
-                 text=True, timeout=CHECK_TIMEOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                 text=True, errors="replace", timeout=CHECK_TIMEOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if answer.returncode != 0:
         return None
     rows = [row for row in csv.reader(io.StringIO(answer.stdout or "")) if row]
     if not rows or len(rows[0]) < 3:
         return None
-    return rows[0][2].strip() == "Running"
+    # Only the plain words count; a localised Windows says something else, and "Queued"
+    # is neither, so those can't be told.
+    status = rows[0][2].strip()
+    if status == "Running":
+        return True
+    return False if status in ("Ready", "Disabled") else None
 
 
 def _clean(folder: str) -> None:
