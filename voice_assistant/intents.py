@@ -740,10 +740,11 @@ class LocalIntents:
         return self._result("Okay.", [Action("start_conversation")])
 
     def _plan_started(self, found) -> Optional[Dict]:
-        # In one here already it's Claude's, who can offer the write-up or think harder, not "Go ahead." again.
-        if self.conversation is not None and self.conversation.on_at(self.satellite):
+        # Not while conversations are switched off, nor without one to start, as for any start phrase.
+        if self.conversation is None or not self.conversation.enabled:
             return None
-        if self._conversation_started(found) is None:
+        # In one here already it's Claude's, who can offer the write-up or think harder, not "Go ahead." again.
+        if self.conversation.on_at(self.satellite):
             return None
         # Written up from the start, as if he'd said "write that up" - see ActionExecutor.start_plan.
         return self._result("Okay.", [Action("start_plan")])
