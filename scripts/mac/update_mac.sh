@@ -6,7 +6,7 @@
 #
 #   job.json      {version, previous, source}: the commit to install, the one running now,
 #                 and the folder holding the new code (the folder's own `new`)
-#   stop_nova.sh  the stop shared with deploy_mac.sh
+#   stop_nova.sh  the stop and the checked start shared with deploy_mac.sh
 #
 # It is an agent of its own, with no relation to the ones which run Nova, because it stops
 # Nova and a child of Nova's would be stopped with it; launchd runs it from /, so it finds the

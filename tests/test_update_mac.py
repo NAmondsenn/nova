@@ -48,10 +48,11 @@ if [ "$1" = print ]; then
 fi
 if [ "$1" = kickstart ]; then
     echo kick >> "$STUB_DIR/kicks"
+    # A kickstart which fails starts nothing.
+    if [ -n "${STUB_KICKSTART_FAILS:-}" ]; then exit 1; fi
     if [ -n "${STUB_SPAWN_FAILS:-}" ] && [ "$(wc -l < "$STUB_DIR/kicks")" -le "$STUB_SPAWN_FAILS" ]; then exit 0; fi
     : > "$STUB_DIR/running"
     if [ -n "${STUB_CONFIRMS:-}" ]; then cp "$NOVA_MAC_BASE/app/COMMIT" "$NOVA_MAC_BASE/data/update/confirmed"; fi
-    if [ -n "${STUB_KICKSTART_FAILS:-}" ]; then exit 1; fi
 fi
 ''',
     "open": ': > "$STUB_DIR/running"\n'

@@ -72,6 +72,8 @@ start_nova_checked() {
         reason=$(launchctl print "gui/$(id -u)/$label" 2>/dev/null | grep "last exit reason" | head -n 1 | sed 's/^[[:space:]]*//') || true
         echo "launchd started $label but Nova isn't running${reason:+ ($reason)}"
     done
+    # One which came up just after the last wait isn't opened a second time.
+    nova_running && return 0
     open "$bundle"
     wait_nova_running && return 0
     echo "Nova didn't start, even with Nova.app opened"
