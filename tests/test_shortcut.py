@@ -105,6 +105,15 @@ def test_shown_on_a_mac_uses_the_macs_own_symbols():
     assert shown(read("cmd+space")) == "Win+Space"
 
 
+def test_written_for_a_mac_uses_the_macs_own_key_names():
+    # Option and Command, as a Mac's keyboard says, and read() gives the same shortcut back.
+    assert written(read("ctrl+alt+n"), mac=True) == "ctrl+option+n"
+    assert written(read("shift+win+f5"), mac=True) == "shift+cmd+f5"
+    assert written(read("f9"), mac=True) == "f9"
+    assert written(None, mac=True) == ""
+    assert read(written(read("ctrl+alt+shift+win+n"), mac=True)) == read("ctrl+alt+shift+win+n")
+
+
 def test_cmd_and_command_are_the_mac_names_for_win():
     assert read("cmd+alt+n") == read("command+alt+n") == Shortcut(("alt", "win"), "n")
     assert written(read("cmd+f5")) == "win+f5"
