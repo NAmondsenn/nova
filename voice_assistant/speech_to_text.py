@@ -272,7 +272,7 @@ class NemotronSpeechToText:
         return _heard(text, time.time() - started)
 
     def ask_fallback(self, speech: np.ndarray, wake_word: Optional[str] = None,
-                     after_wake_word: bool = False) -> Optional[str]:
+                     after_wake_word: bool = False) -> str:
         """
         Asks the second model what's in a recording Nemotron heard nothing in.
 
@@ -286,9 +286,8 @@ class NemotronSpeechToText:
         Returns:
             What it heard - or '' if there's no second model, it failed, or it heard
             nothing, only the wake word (even with filler, or misheard), or words imagined
-            in noise, so the recording is heard again as before. None if Nemotron heard
-            only the wake word and this heard words without it in front, so the recording
-            was only the wake word and isn't heard again.
+            in noise, so the recording is heard again as before - and also if Nemotron
+            heard only the wake word and this heard words without it in front.
         """
         if self.fallback is None:
             return ""
@@ -303,11 +302,12 @@ class NemotronSpeechToText:
             heard = ""
         shown = "" if heard == said else f" (heard as '{said}')"
         logger.info(f"Heard nothing, so asked the second model: '{heard}'{shown}", extra=TRANSCRIPT)
-        # Nemotron's "Nova" with this model's "Norfolk" (30 Nov) was only the wake word, said as the
-        # recording began; "Nova, pause." heard as "Nova." comes back with the wake word in front.
+        # Nemotron's "Nova" with this model's "Norfolk" (30 Nov) was most likely only the wake word, but it
+        # may be "Nova, pause." losing its "pause", which hearing it again finds - this model never has.
         if heard and after_wake_word and not _wake_word_in_front(said, wake_word):
-            logger.info("Only the wake word, as Nemotron heard it, so taken as nothing", extra=TRANSCRIPT)
-            return None
+            logger.info("Nemotron heard only the wake word, and this hasn't it in front, so listening again",
+                        extra=TRANSCRIPT)
+            return ""
         return heard
 
     def hear_again(self, speech: np.ndarray, wake_word: Optional[str] = None) -> Tuple[str, str]:
@@ -528,9 +528,6 @@ class NemotronTranscription:
             heard = self._stt.ask_fallback(speech, wake_word, after_wake_word=after_wake_word)
             if self._stt.fallback is not None:
                 outcome["fallback_done"] = time.monotonic()
-            if heard is None:
-                outcome["heard"] = ("", "wake_word")
-                return
             if heard:
                 outcome["heard"] = (heard, "fallback")
                 return

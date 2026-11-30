@@ -802,18 +802,27 @@ def test_the_wake_word_run_into_a_word_by_the_second_model_is_kept_too():
 
 
 @pytest.mark.parametrize("first", ["Nova.", "Hey, Nova.", "Novo.", "Um, Nova."])
-def test_only_the_wake_word_with_other_words_from_the_second_model_is_nothing(first, caplog):
+def test_only_the_wake_word_with_other_words_from_the_second_model_is_heard_again(first, caplog):
     # 30 Nov: speech found as the wake word was still being said, Nemotron's "Nova" and Parakeet's
-    # "Norfolk", which went to Claude. The recording was only the wake word, so it isn't heard again.
+    # "Norfolk", which went to Claude. Heard again it's only the wake word, so nothing.
     from voice_assistant.timeline import Timeline
 
     caplog.set_level("INFO")
     timeline = Timeline()
-    result, nemotron = _fallback_after_nothing(FakeParakeet("Norfolk."), "never asked for", first=first,
+    result, nemotron = _fallback_after_nothing(FakeParakeet("Norfolk."), "Nova. Nova.", first=first,
                                                wake_word="Hey Nova", timeline=timeline)
     assert result["text"] == "" and not result["imagined"]
-    assert len(nemotron.streams) == 1 and timeline.notes["heard_again"] == "wake_word"
-    assert "Only the wake word, as Nemotron heard it" in caplog.text
+    assert len(nemotron.streams) == 2 and timeline.notes["heard_again"] == "nothing"
+    assert "Nemotron heard only the wake word, and this hasn't it in front" in caplog.text
+
+
+def test_nova_pause_heard_as_the_wake_word_is_still_found_by_hearing_it_again():
+    # The second model has never put the wake word in front live, so "Nova, pause." heard by Nemotron as
+    # "Nova." is only rescued by hearing it again, as daf6e83 had it.
+    result, nemotron = _fallback_after_nothing(FakeParakeet("Pause."), "Nova, pause. Nova, pause.", first="Nova.",
+                                               wake_word="Hey Nova")
+    assert result["text"] == "Pause."
+    assert len(nemotron.streams) == 2
 
 
 def test_only_the_wake_word_misheard_without_a_second_model_is_heard_again():
