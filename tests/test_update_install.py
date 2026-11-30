@@ -307,9 +307,29 @@ def test_no_update_agent_needs_a_deploy_by_hand(tmp_path, mac_scripts):
 
 @pytest.mark.parametrize("out, code, expected", [("\tstate = running\n", 0, True),
                                                  ("\tstate = not running\n", 0, False),
+                                                 ("", 0, None),
                                                  ("", 113, None)])
 def test_the_mac_installer_runs_while_its_agent_is_running(out, code, expected):
     run = Answers(code=code, out=out)
     assert update_install.installer_running("zip", VERSION_ID, run=run, system="darwin") is expected
     assert run.calls == [["launchctl", "print", f"gui/{os.getuid()}/uk.amondsen.nova.update"]]
     assert run.kwargs[0]["timeout"] == 10
+
+
+class AgentMissing:
+    """A run stand-in for a Mac with no launchctl to run."""
+
+    def __call__(self, command, **kwargs):
+        raise FileNotFoundError("launchctl")
+
+
+def test_a_launchctl_which_cannot_run_needs_a_deploy_by_hand(tmp_path, mac_scripts):
+    version = "a" * 40
+    folder = tmp_path / "update"
+    with pytest.raises(update_install.InstallRefused) as refused:
+        update_install.install_mac_zip("p", str(folder), version, None, make_zip(version),
+                                       run=AgentMissing(), uid=501)
+    assert refused.value.needs_you == {"why": "The Mac has no update agent yet, so it needs one deploy by hand.",
+                                       "command": "bash scripts/deploy_mac.sh"}
+    assert not (folder / "new").exists() and not (folder / "job.json").exists()
+    assert not [n for n in os.listdir(folder) if n.endswith((".sh", ".tmp"))]

@@ -318,7 +318,9 @@ def _agent_running(run: Callable) -> Optional[bool]:
     # A service which isn't loaded makes print fail, so that is a failure to ask.
     if answer.returncode != 0:
         return None
-    lines = [line.strip() for line in (answer.stdout or "").splitlines()]
+    lines = [line.strip() for line in (answer.stdout or "").splitlines() if line.strip()]
+    if not lines:
+        return None
     return "state = running" in lines
 
 
