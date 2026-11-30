@@ -32,16 +32,30 @@ NEW = "b" * 40
 # the file $STUB_DIR/running is there: a kickstart or open makes it, pkill removes it, and
 # pgrep finds it, or always finds Nova if STUB_NEVER_STOPS is set. A kickstart confirms the
 # version in app/COMMIT if STUB_CONFIRMS is set, as the new code does once it reconnects.
-# sleep waits a moment only, so the counted waits are quick.
+# With STUB_SPAWN_FAILS=N the first N kickstarts exit 0 but don't make the file, as launchd does when
+# its spawn fails, and launchctl print then says why. sleep waits a moment only, so the counted
+# waits are quick.
 STUBS = {
     "launchctl": r'''
+if [ "$1" = print ]; then
+    if [ -n "${STUB_SPAWN_FAILS:-}" ]; then
+        echo "uk.amondsen.nova.start = {"
+        echo "	state = not running"
+        echo "	last exit reason = OS_REASON_CODESIGNING"
+        echo "}"
+    fi
+    exit 0
+fi
 if [ "$1" = kickstart ]; then
+    echo kick >> "$STUB_DIR/kicks"
+    if [ -n "${STUB_SPAWN_FAILS:-}" ] && [ "$(wc -l < "$STUB_DIR/kicks")" -le "$STUB_SPAWN_FAILS" ]; then exit 0; fi
     : > "$STUB_DIR/running"
     if [ -n "${STUB_CONFIRMS:-}" ]; then cp "$NOVA_MAC_BASE/app/COMMIT" "$NOVA_MAC_BASE/data/update/confirmed"; fi
     if [ -n "${STUB_KICKSTART_FAILS:-}" ]; then exit 1; fi
 fi
 ''',
-    "open": ': > "$STUB_DIR/running"\n',
+    "open": ': > "$STUB_DIR/running"\n'
+            'if [ -n "${STUB_CONFIRMS:-}" ]; then cp "$NOVA_MAC_BASE/app/COMMIT" "$NOVA_MAC_BASE/data/update/confirmed"; fi\n',
     "pgrep": 'if [ -n "${STUB_NEVER_STOPS:-}" ] || [ -e "$STUB_DIR/running" ]; then exit 0; fi\nexit 1\n',
     "pkill": 'if [ -z "${STUB_NEVER_STOPS:-}" ]; then rm -f "$STUB_DIR/running"; fi\n',
     "ditto": 'cp -R "$1" "$2"\n',
@@ -443,6 +457,48 @@ def test_a_failed_kickstart_opens_nova_app(tmp_path):
     process = mac.run(STUB_CONFIRMS="1", STUB_KICKSTART_FAILS="1")
     assert process.returncode == 0, process.stdout + process.stderr
     assert mac.calls("open") == [f"open {mac.bundle}"]
+
+
+def kickstarts(mac):
+    return [c for c in mac.calls("launchctl") if c.startswith("launchctl kickstart")]
+
+
+def test_a_spawn_failure_is_tried_again_and_the_update_confirms(tmp_path):
+    mac = Mac(tmp_path)
+    process = mac.run(STUB_CONFIRMS="1", STUB_SPAWN_FAILS="1")
+    assert process.returncode == 0, process.stdout + process.stderr
+    assert mac.result() is None
+    assert len(kickstarts(mac)) == 2 and mac.calls("open") == []
+    assert "OS_REASON_CODESIGNING" in process.stdout
+
+
+def test_three_spawn_failures_open_nova_app(tmp_path):
+    mac = Mac(tmp_path)
+    process = mac.run(STUB_CONFIRMS="1", STUB_SPAWN_FAILS="3")
+    assert process.returncode == 0, process.stdout + process.stderr
+    assert len(kickstarts(mac)) == 3
+    assert mac.calls("open") == [f"open {mac.bundle}"]
+    assert mac.running.exists()
+
+
+def test_a_nova_already_running_is_not_started_again(tmp_path):
+    mac = Mac(tmp_path)
+    script = f'. "{STOP}"; start_nova_checked "{mac.bundle}"'
+    process = subprocess.run(["/bin/bash", "-c", script], env=mac.env(), capture_output=True, text=True,
+                             stdin=subprocess.DEVNULL, timeout=60)
+    assert process.returncode == 0, process.stdout + process.stderr
+    assert mac.calls("launchctl") == [] and mac.calls("open") == []
+
+
+def test_a_nova_that_never_starts_returns_1(tmp_path):
+    mac = Mac(tmp_path)
+    mac.running.unlink()
+    (mac.stubs / "open").write_text("#!/bin/bash\nexit 0\n")
+    script = f'. "{STOP}"; start_nova_checked "{mac.bundle}"'
+    process = subprocess.run(["/bin/bash", "-c", script], env=mac.env(STUB_SPAWN_FAILS="9"), capture_output=True,
+                             text=True, stdin=subprocess.DEVNULL, timeout=60)
+    assert process.returncode == 1
+    assert "Nova didn't start" in process.stdout
 
 
 def test_a_job_without_its_version_starts_and_stops_nothing(tmp_path):

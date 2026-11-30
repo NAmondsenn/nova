@@ -63,7 +63,6 @@ set -euo pipefail
 commit="$1"
 base="$HOME/Library/Application Support/Nova"
 app="$base/app"
-uid=$(id -u)
 src=/tmp/nova-deploy
 rm -rf "$src"
 mkdir "$src"
@@ -98,9 +97,8 @@ printf '%s\n' "$commit" > "$app/COMMIT"
 if [ "$was_running" = yes ] || [ "$first_install" = yes ]; then
     if [ -f "$base/config/.env" ]; then
         echo "Starting Nova"
-        if ! launchctl kickstart "gui/$uid/uk.amondsen.nova.start"; then
-            echo "launchd couldn't start uk.amondsen.nova.start, so Nova.app is opened instead"
-            open "$HOME/Applications/Nova.app"
+        if ! start_nova_checked "$HOME/Applications/Nova.app"; then
+            echo "Nova didn't start: the code is installed, so open Nova.app by hand"
         fi
     else
         echo "No config/.env yet, so Nova is not started: add NOVA_BACKEND_TOKEN, then open Nova.app"

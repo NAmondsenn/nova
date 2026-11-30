@@ -47,7 +47,6 @@ snapshot="$folder/previous"
 confirmed_file="$folder/confirmed"
 # Kept by the satellite while it is busy - a reply, a ringing alarm - so it isn't stopped part way through.
 hold_file="$folder/hold"
-uid=$(id -u)
 
 # The marks in the venv which say how the packages and Nova.app were built.
 marks="requirements-mac.sha256 nova-app.sha256"
@@ -156,14 +155,12 @@ restore_snapshot() {
     done
 }
 
-# Starts Nova through the deploy's LaunchAgent, or opens Nova.app if launchd won't, as
-# deploy_mac.sh does.
+# Starts Nova through the deploy's LaunchAgent, or opens Nova.app if launchd won't or keeps
+# failing to spawn it, as deploy_mac.sh does (start_nova_checked, in stop_nova.sh). If Nova
+# never runs, the confirm wait still decides the update.
 start_nova() {
     echo "Starting Nova"
-    if ! launchctl kickstart "gui/$uid/uk.amondsen.nova.start"; then
-        echo "launchd couldn't start uk.amondsen.nova.start, so Nova.app is opened instead"
-        open "$bundle"
-    fi
+    start_nova_checked "$bundle" || true
 }
 
 # Puts notes back as it was before this run added the ad hoc note, once the Nova.app it was

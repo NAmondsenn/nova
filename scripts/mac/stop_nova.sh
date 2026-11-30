@@ -1,11 +1,19 @@
-# Stops Nova on this Mac: the one stop, sourced by scripts/deploy_mac.sh's part on the Mac and
-# by update_mac.sh, so the two can't drift. It defines two functions:
+# Stops and starts Nova on this Mac: the one stop and the one start, sourced by
+# scripts/deploy_mac.sh's part on the Mac and by update_mac.sh, so the two can't drift. It
+# defines three functions:
 #
 #   nova_running   true while anything of Nova's runs
 #   stop_nova      sends the launchers SIGTERM, which gives the satellite its clean-up, and
 #                  waits up to 15 s for every Nova process to end; anything of Nova's still
 #                  there (a satellite whose launcher was gone) is sent SIGTERM too and given
 #                  12 s more. Returns 1 if even that stays.
+#   start_nova_checked <bundle>
+#                  starts Nova through the deploy's LaunchAgent and checks it really runs, as
+#                  launchd can say yes to a kickstart and then fail to spawn (seen once on a
+#                  new signature: OS_REASON_CODESIGNING). Does nothing if Nova already runs. It
+#                  waits up to 10 s after each kickstart, says launchd's last exit reason if
+#                  it isn't running, and kicks again, three kickstarts at most; then it opens
+#                  <bundle> and waits 10 s more. Returns 1 if Nova never ran.
 #
 # The launchers end with 0 on SIGTERM, so launchd doesn't start them again. Nova lives under
 # ~/Library/Application Support/Nova and ~/Applications/Nova.app; NOVA_MAC_BASE and
@@ -42,4 +50,30 @@ stop_nova() {
         while nova_running && [ "$tries" -lt 24 ]; do sleep 0.5; tries=$((tries + 1)); done
     fi
     if nova_running; then return 1; fi
+}
+
+# Waits up to 10 counted seconds for Nova to run.
+wait_nova_running() {
+    local tries=0
+    while ! nova_running && [ "$tries" -lt 10 ]; do sleep 1; tries=$((tries + 1)); done
+    nova_running
+}
+
+start_nova_checked() {
+    local bundle="$1" label="uk.amondsen.nova.start" kicks=0 reason
+    nova_running && return 0
+    while [ "$kicks" -lt 3 ]; do
+        if ! launchctl kickstart "gui/$(id -u)/$label"; then
+            echo "launchd couldn't start $label, so Nova.app is opened instead"
+            break
+        fi
+        kicks=$((kicks + 1))
+        wait_nova_running && return 0
+        reason=$(launchctl print "gui/$(id -u)/$label" 2>/dev/null | grep "last exit reason" | head -n 1 | sed 's/^[[:space:]]*//') || true
+        echo "launchd started $label but Nova isn't running${reason:+ ($reason)}"
+    done
+    open "$bundle"
+    wait_nova_running && return 0
+    echo "Nova didn't start, even with Nova.app opened"
+    return 1
 }

@@ -588,12 +588,14 @@ def test_deploy_starts_only_what_was_running():
     assert script.index('. "$src/scripts/mac/stop_nova.sh"') < noted < script.index("if ! stop_nova;")
     assert noted < script.index('bash "$src/scripts/mac/install.sh"')
     assert "pgrep -f" in function(read(STOP), "nova_running")
-    started = script.index('launchctl kickstart "gui/$uid/uk.amondsen.nova.start"')
+    started = script.index('start_nova_checked "$HOME/Applications/Nova.app"')
     env_check = script.index('-f "$base/config/.env"')
     assert script.index('"$was_running" = yes') < env_check < started
-    assert script.count("kickstart") == 1
-    # A kickstart which fails opens Nova.app instead.
-    assert started < script.index('open "$HOME/Applications/Nova.app"')
+    assert script.count("kickstart") == 0 and script.count("start_nova_checked") == 1
+    # The start is the shared, checked one: a kickstart which fails opens Nova.app instead.
+    assert "kickstart" in function(read(STOP), "start_nova_checked")
+    assert "open \"$bundle\"" in function(read(STOP), "start_nova_checked")
+    assert "open Nova.app by hand" in script[started:]
     assert "Nova wasn't running, so it is left stopped" in script
     # Up to 15 seconds for the launchers to end, then, for anything left, more than the
     # launcher's own wait for its satellite; if anything is left even then, nothing is installed.
