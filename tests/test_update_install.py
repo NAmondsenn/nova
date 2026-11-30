@@ -156,3 +156,63 @@ def test_an_unwritable_folder_is_refused_with_a_reason(tmp_path):
     with pytest.raises(update_install.InstallRefused) as refused:
         update_install.install_zip("p", str(blocker), version, None, make_zip(version), run=TaskRuns())
     assert refused.value.reason.startswith("The update couldn't be prepared")
+
+
+class Answers:
+    """A run stand-in giving one answer, or raising, and noting what it was asked."""
+
+    def __init__(self, code=0, out="", error=None):
+        self.calls = []
+        self.kwargs = []
+        self.code = code
+        self.out = out
+        self.error = error
+
+    def __call__(self, command, **kwargs):
+        self.calls.append(command)
+        self.kwargs.append(kwargs)
+        if self.error:
+            raise self.error
+        return subprocess.CompletedProcess(command, self.code, self.out, "")
+
+
+VERSION_ID = "0123456789abcdef0123456789abcdef01234567"
+
+
+@pytest.mark.parametrize("state, expected", [("active", True), ("activating", True),
+                                             ("inactive", False), ("failed", False)])
+def test_the_pi_installer_runs_while_its_unit_is_active(state, expected):
+    run = Answers(code=0 if expected else 3, out=state + "\n")
+    assert update_install.installer_running("bundle", VERSION_ID, run=run) is expected
+    assert run.calls == [["systemctl", "--user", "is-active", "nova-update-0123456789ab"]]
+    assert run.kwargs[0]["timeout"] == 10
+
+
+def test_a_pi_installer_check_which_cannot_be_made_is_not_known():
+    for error in (OSError("no systemctl"), subprocess.TimeoutExpired("systemctl", 10)):
+        assert update_install.installer_running("bundle", VERSION_ID, run=Answers(error=error)) is None
+    # An answer which isn't a state, as systemd's own failure to answer is.
+    assert update_install.installer_running("bundle", VERSION_ID, run=Answers(code=1, out="")) is None
+
+
+@pytest.mark.parametrize("out, expected", [('"Nova update","N/A","Running"\r\n', True),
+                                           ('"Nova update","N/A","Ready"\r\n', False),
+                                           ('"Nova update","30/11/2026 10:00:00","Disabled"\r\n', False)])
+def test_the_pc_installer_runs_while_its_task_is_running(out, expected):
+    run = Answers(out=out)
+    assert update_install.installer_running("zip", VERSION_ID, run=run) is expected
+    assert run.calls == [["schtasks", "/Query", "/TN", "Nova update", "/FO", "CSV", "/NH"]]
+    assert run.kwargs[0]["timeout"] == 10
+    assert "creationflags" in run.kwargs[0]
+
+
+def test_a_pc_installer_check_which_cannot_be_made_is_not_known():
+    assert update_install.installer_running("zip", VERSION_ID, run=Answers(code=1)) is None
+    assert update_install.installer_running("zip", VERSION_ID, run=Answers(out="")) is None
+    assert update_install.installer_running("zip", VERSION_ID, run=Answers(out="not,csv\n")) is None
+    assert update_install.installer_running("zip", VERSION_ID, run=Answers(error=OSError("x"))) is None
+
+
+def test_a_pc_task_name_in_a_quoted_comma_is_parsed_as_csv():
+    run = Answers(out='"Nova, update","N/A","Running"\n')
+    assert update_install.installer_running("zip", VERSION_ID, run=run) is True

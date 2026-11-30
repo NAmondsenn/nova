@@ -50,7 +50,7 @@ from voice_assistant.screen_orb import PLACES, OrbStates, ScreenOrb
 from voice_assistant.speaker import BLOCK_SECONDS, Playback, Speaker
 from voice_assistant.timeline import Timeline
 from voice_assistant.tray import MAC_ICON_FILES, Tray
-from voice_assistant.update_install import InstallRefused, install_bundle, install_zip
+from voice_assistant.update_install import InstallRefused, install_bundle, install_zip, installer_running
 from voice_assistant.update_receive import WRONG_FORMAT, UpdateReceiver, UpdateRefused, Verified
 from voice_assistant.update_state import UpdateState, clean_result
 from voice_assistant.wake_clips import WakeClips, clip_start
@@ -90,7 +90,8 @@ UPDATE_LOOK = 2.0
 # update.sh's wait_for_hold and update_pc.ps1.
 HOLD_FILE = "hold"
 
-# The longest an installer has, in seconds from the hand-off, to restart the satellite. A
+# The longest an installer has, in seconds from the hand-off, to restart the satellite, when
+# update_install.installer_running can't tell whether it still runs. A
 # backstop for an installer which died - its helper broke before stopping the satellite, say -
 # never for a slow one, so it is far longer than any install: the Pi's packages and models
 # are installed before its 600 second wait for the hold, and giving up on a good install
@@ -98,6 +99,12 @@ HOLD_FILE = "hold"
 # version refused. Once past, the update is given up and reported, rather than this
 # satellite holding every later update off for ever. A constant so the tests can shorten it.
 HANDOFF_LONGEST = 2 * 60 * 60
+
+# How long, in seconds, the installer may have been seen to have ended while this satellite is
+# still running before the update is given up. It is for the installer's own stop and start of
+# the satellite, which is a moment with no unit or task running. A constant so the tests can
+# shorten it; HANDOFF_LONGEST stays for when the installer can't be looked at.
+HANDOFF_ENDED_GRACE = 60
 
 # What the brain is told when that happens and the installer left no result of its own.
 HANDOFF_LAPSED = "The installer didn't restart the satellite, so the update didn't happen."
@@ -631,7 +638,8 @@ class Satellite:
         # on - under _update_lock, so only one ever is. It stays True once the installer has
         # taken the update over, as the installer then stops this process, and a second
         # install meanwhile would undo the first; a new process starts it False, and so does
-        # an installer which hasn't stopped it by HANDOFF_LONGEST - two hours, so only one
+        # an installer which has ended without stopping it (after HANDOFF_ENDED_GRACE), or
+        # which can't be looked at and hasn't by HANDOFF_LONGEST - two hours - so only one
         # which died, never one which is slow.
         self._update_lock = threading.Lock()
         self._installing = False
@@ -2568,6 +2576,7 @@ class Satellite:
                 self._update_failed(result)
                 return
             handed_off = True
+            update_format = verified.format
             deadline = time.monotonic() + HANDOFF_LONGEST
             logger.info(f"Update {code_version.short(version)} is with its installer, which restarts the satellite")
         except Exception as error:
@@ -2582,21 +2591,25 @@ class Satellite:
                 with self._update_lock:
                     self._installing = False
         if handed_off:
-            self._hold_while_busy(version, deadline)
+            self._hold_while_busy(version, deadline, update_format)
 
-    def _hold_while_busy(self, version: str, deadline: float):
+    def _hold_while_busy(self, version: str, deadline: float, update_format: str = "bundle"):
         """
         Keeps the hold file while the satellite is busy and removes it while it is free,
         looking every UPDATE_LOOK seconds, until the satellite stops - which the installer
         does, once there is no hold or it has waited long enough. If it is still running
         at the deadline, the installer never will stop it, and the update is given up (see
-        _handoff_lapsed).
+        _handoff_lapsed). So it is once the installer has been seen not running for longer
+        than HANDOFF_ENDED_GRACE while this process still runs; where that can't be told,
+        only the deadline gives up.
 
         Args:
             version: The commit handed to the installer.
             deadline: The time.monotonic() by which the installer should have stopped it.
+            update_format: "bundle" or "zip", which says what the installer is.
         """
         held: Optional[str] = None
+        ended_since: Optional[float] = None
         while True:
             busy = self._busy()
             if busy != held:
@@ -2607,6 +2620,18 @@ class Satellite:
             if time.monotonic() >= deadline:
                 self._handoff_lapsed(version)
                 return
+            if installer_running(update_format, version) is False:
+                now = time.monotonic()
+                if ended_since is None:
+                    ended_since = now
+                elif now - ended_since >= HANDOFF_ENDED_GRACE:
+                    logger.warning(f"The installer has ended without restarting the satellite "
+                                   f"(update {code_version.short(version)})")
+                    self._handoff_lapsed(version)
+                    return
+            else:
+                # Running, or unknown: the grace starts again from the next time it has ended.
+                ended_since = None
 
     def _handoff_lapsed(self, version: str):
         """
@@ -2620,7 +2645,7 @@ class Satellite:
             version: The commit handed to the installer.
         """
         logger.warning(f"Update {code_version.short(version)} was handed to its installer "
-                       f"{HANDOFF_LONGEST / 60:g} minutes ago, but the installer didn't restart the "
+                       f"a while ago, but the installer didn't restart the "
                        f"satellite, so the update is given up")
         self._set_hold(None)
         try:

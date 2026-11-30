@@ -5890,6 +5890,8 @@ def updates(brain, monkeypatch):
     monkeypatch.setattr(satellite, "install_bundle", installs.bundle)
     monkeypatch.setattr(satellite, "install_zip", installs.zip)
     monkeypatch.setattr(satellite, "UPDATE_LOOK", 0.02)
+    # Can't tell, unless a test says - so none looks at the real systemd.
+    monkeypatch.setattr(satellite, "installer_running", lambda fmt, version: None)
     return installs
 
 
@@ -6214,6 +6216,68 @@ def test_a_hand_off_whose_installer_never_restarts_the_satellite_is_given_up(bra
     brain.say("stream_end", id="reply-1")
     send_update(brain, NEWER, archive_of(100), update_id="u2")
     assert wait_for(lambda: len(updates) == 2)
+
+
+def test_a_hand_off_whose_installer_has_ended_is_given_up_after_the_grace(brain, make, updates, tmp_path,
+                                                                         monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="satellite")
+    asked = []
+    monkeypatch.setattr(satellite, "HANDOFF_ENDED_GRACE", 0.3, raising=False)
+    monkeypatch.setattr(satellite, "installer_running", lambda fmt, version: asked.append((fmt, version)) or False)
+    made = updatable(brain, make)
+    send_update(brain, NEW, archive_of(100))
+    assert wait_for(lambda: results(brain), 2)
+    assert results(brain) == [{"version": NEW, "ok": False,
+                               "error": "The installer didn't restart the satellite, so the update didn't happen."}]
+    assert wait_for(lambda: not made._installing)
+    assert asked and asked[0] == ("bundle", NEW)
+    assert caplog.text.count("installer has ended") == 1
+    assert UpdateState(str(tmp_path / "update"))._read("pending.json") is None
+
+
+def test_a_hand_off_whose_installer_ended_is_not_given_up_before_the_grace(brain, make, updates, monkeypatch):
+    monkeypatch.setattr(satellite, "HANDOFF_ENDED_GRACE", 30, raising=False)
+    monkeypatch.setattr(satellite, "installer_running", lambda fmt, version: False)
+    made = updatable(brain, make)
+    send_update(brain, NEW, archive_of(100))
+    assert wait_for(lambda: updates)
+    time.sleep(0.4)
+    assert made._installing and results(brain) == []
+
+
+def test_a_hand_off_whose_installer_is_still_running_is_waited_for(brain, make, updates, monkeypatch):
+    monkeypatch.setattr(satellite, "HANDOFF_ENDED_GRACE", 0.1, raising=False)
+    monkeypatch.setattr(satellite, "installer_running", lambda fmt, version: True)
+    made = updatable(brain, make)
+    send_update(brain, NEW, archive_of(100))
+    assert wait_for(lambda: updates)
+    time.sleep(0.5)
+    assert made._installing and results(brain) == []
+
+
+def test_an_installer_which_is_seen_running_again_restarts_the_grace(brain, make, updates, monkeypatch):
+    # A look at the unit between its stop and start must not add up with the one before.
+    answers = iter([False, False, True])
+    monkeypatch.setattr(satellite, "HANDOFF_ENDED_GRACE", 0.3, raising=False)
+    monkeypatch.setattr(satellite, "installer_running", lambda fmt, version: next(answers, True))
+    made = updatable(brain, make)
+    send_update(brain, NEW, archive_of(100))
+    assert wait_for(lambda: updates)
+    time.sleep(0.6)
+    assert made._installing and results(brain) == []
+
+
+def test_a_hand_off_whose_installer_cannot_be_checked_waits_for_the_backstop(brain, make, updates, monkeypatch):
+    monkeypatch.setattr(satellite, "HANDOFF_ENDED_GRACE", 0.05, raising=False)
+    monkeypatch.setattr(satellite, "HANDOFF_LONGEST", 0.5, raising=False)
+    monkeypatch.setattr(satellite, "installer_running", lambda fmt, version: None)
+    made = updatable(brain, make)
+    send_update(brain, NEW, archive_of(100))
+    assert wait_for(lambda: updates)
+    time.sleep(0.3)
+    assert made._installing and results(brain) == []
+    assert wait_for(lambda: results(brain), 2)
+    assert wait_for(lambda: not made._installing)
 
 
 def test_a_hand_off_is_given_up_only_long_after_a_slow_install_would_end():

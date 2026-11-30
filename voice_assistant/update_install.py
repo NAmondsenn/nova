@@ -14,6 +14,8 @@ It is a task of its own because installing stops "Nova start" and the launcher, 
 of either would be stopped with them.
 """
 
+import csv
+import io
 import json
 import logging
 import os
@@ -39,6 +41,9 @@ UPDATE_TASK = "Nova update"
 
 # How long git or systemd-run may take to answer.
 RUN_TIMEOUT = 60
+
+# How long a look at whether the installer is still running may take.
+CHECK_TIMEOUT = 10
 
 
 class InstallRefused(Exception):
@@ -184,6 +189,55 @@ def _start_task(run: Callable) -> None:
     if started.returncode != 0:
         logger.warning("schtasks refused: %s", (started.stderr or "").strip()[-200:])
         raise InstallRefused("The update task couldn't be started.", needs_you)
+
+
+def installer_running(update_format: str, version: str, run: Callable = subprocess.run) -> Optional[bool]:
+    """
+    Says whether the installer a hand-off started is still running.
+
+    The Pi's is a transient systemd user unit, started with --collect so it vanishes when it
+    ends; the PC's is the scheduled task "Nova update", whose status is "Running" meanwhile.
+
+    Args:
+        update_format: "bundle" (the Pi) or "zip" (the PC).
+        version: The commit handed over, which names the Pi's unit.
+        run: subprocess.run, or a stand-in.
+
+    Returns:
+        True if it is running, False if it has ended, None if that can't be told (the
+        check failed, timed out or gave an answer which isn't understood).
+    """
+    try:
+        if update_format == "zip":
+            return _task_running(run)
+        return _unit_running(version, run)
+    except (OSError, subprocess.SubprocessError, csv.Error) as error:
+        logger.debug("Couldn't tell whether the installer is running: %s", error)
+        return None
+
+
+def _unit_running(version: str, run: Callable) -> Optional[bool]:
+    """installer_running for the Pi: systemd's state for the unit, or None if it gave none."""
+    answer = run(["systemctl", "--user", "is-active", f"nova-update-{version[:12]}"],
+                 capture_output=True, text=True, timeout=CHECK_TIMEOUT)
+    state = (answer.stdout or "").strip()
+    if state in ("active", "activating", "deactivating"):
+        return True
+    # is-active prints a state and exits non-zero for every one but active; a unit which
+    # has gone is "inactive" (or "failed"), where no answer at all is a failure to ask.
+    return False if state in ("inactive", "failed") else None
+
+
+def _task_running(run: Callable) -> Optional[bool]:
+    """installer_running for the PC: the task's status column, or None if it can't be read."""
+    answer = run(["schtasks", "/Query", "/TN", UPDATE_TASK, "/FO", "CSV", "/NH"], capture_output=True,
+                 text=True, timeout=CHECK_TIMEOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if answer.returncode != 0:
+        return None
+    rows = [row for row in csv.reader(io.StringIO(answer.stdout or "")) if row]
+    if not rows or len(rows[0]) < 3:
+        return None
+    return rows[0][2].strip() == "Running"
 
 
 def _clean(folder: str) -> None:
