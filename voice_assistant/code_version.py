@@ -78,11 +78,12 @@ def update_format(project: str = paths.PROJECT_DIRECTORY) -> Optional[str]:
         project: The project's folder.
 
     Returns:
-        "bundle" if the folder is a git checkout, "zip" on Windows or a Mac with a COMMIT file
-        (the PC's or the Mac's install), else None, which says the machine can't be updated.
+        "bundle" if the folder is a git checkout, but not on a Mac, which can't install one
+        (that needs systemd-run); "zip" on Windows or a Mac with a COMMIT file (the PC's or the
+        Mac's install), else None, which says the machine can't be updated.
     """
     if os.path.isdir(os.path.join(project, ".git")):
-        return "bundle"
+        return None if sys.platform == "darwin" else "bundle"
     if sys.platform in ("win32", "darwin") and os.path.exists(os.path.join(project, "COMMIT")):
         return "zip"
     return None
