@@ -290,9 +290,9 @@ choose_identity
 # nova_launcher.swift). macOS keys the microphone, Accessibility and Automation grants to the
 # app's signature: Nova's certificate's is the same in every build, but an ad hoc one isn't, so
 # a rebuild signed ad hoc asks for them again. It is built only when nova_launcher.swift,
-# Info.plist, the icons or the identity it is signed with changed since it was last built, by
-# the mark kept in the venv, as the packages' is; so moving from ad hoc to the certificate
-# rebuilds it once. It is built in a folder of its own beside Nova's and moved into place, so a
+# Info.plist, the icons or the identity it is signed with (and which certificate) changed
+# since it was last built, by the mark kept in the venv, as the packages' is; so moving from
+# ad hoc to the certificate rebuilds it once. It is built in a folder of its own beside Nova's and moved into place, so a
 # failure part way leaves the old app whole. Without the Command Line Tools (swiftc) an earlier
 # Nova is kept, or else Nova is a shell script which runs the venv's python3, and macOS then
 # names the process Python.
@@ -301,9 +301,24 @@ iconset="$mac/icons/Nova.iconset"
 sources_hash=$( (hash_of "$mac/nova_launcher.swift"; hash_of "$mac/Info.plist"
                  for icon in "$iconset"/*.png; do hash_of "$icon"; done) | shasum -a 256 | cut -d ' ' -f 1)
 
-# The app mark for Nova.app built from these sources and signed with the identity given.
+# The SHA-1 of Nova's certificate, from its keychain (reading a certificate needs no
+# password), or nothing if it can't be read.
+certificate_sha1() {
+    limit 120 security find-certificate -c "Nova Code Signing" -Z "$keychain" < /dev/null 2> /dev/null \
+        | sed -n 's/^SHA-1 hash: \([0-9A-Fa-f]*\)$/\1/p' | head -n 1
+}
+
+# Which certificate, so a deploy which made a new one rebuilds Nova.app there and then, with
+# him at the Mac, rather than leaving it to an update with nobody there.
+certificate_id=""
+if [ "$identity" = certificate ]; then certificate_id=$(certificate_sha1 || true); fi
+
+# The app mark for Nova.app built from these sources and signed with the identity given, with
+# the certificate's SHA-1 when it is the certificate.
 app_hash_for() {
-    printf '%s %s\n' "$sources_hash" "$1" | shasum -a 256 | cut -d ' ' -f 1
+    local word="$1"
+    if [ "$word" = certificate ]; then word="certificate $certificate_id"; fi
+    printf '%s %s\n' "$sources_hash" "$word" | shasum -a 256 | cut -d ' ' -f 1
 }
 
 app_hash=$(app_hash_for "$identity")

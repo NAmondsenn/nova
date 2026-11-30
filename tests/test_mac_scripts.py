@@ -159,6 +159,10 @@ PASSWORD = "0123456789abcdef0123456789abcdef"
 # what it reads to $STUB_STDIN, and makes the keychain file create-keychain names.
 STUBS = {
     "security": r'''
+if [ "$1" = find-certificate ]; then
+    printf 'SHA-256 hash: %s\nSHA-1 hash: %s\nkeychain: "%s"\n' "$(printf '%064d' 0)" "${STUB_CERT_SHA1:-1111111111111111111111111111111111111111}" "$5"
+    exit 0
+fi
 if [ "$1" = -i ]; then
     while IFS= read -r line; do
         printf '%s\n' "$line" >> "$STUB_STDIN"
@@ -453,6 +457,23 @@ def test_the_app_mark_covers_the_signing_identity(tmp_path):
     assert "is as" in mac.sign(from_update="yes").stdout
     assert "signed: certificate" in mac.sign().stdout
     assert "is as" in mac.sign().stdout
+
+
+def test_a_new_certificate_rebuilds_nova_app(tmp_path):
+    # The mark says which certificate signed it, so a deploy which made a new one rebuilds
+    # Nova.app there and then, not in a later update with nobody at the Mac.
+    mac = Mac(tmp_path)
+    mac.has_signing()
+    mac.has_nova()
+    assert "Nova.app rebuilt, signed: certificate" in mac.sign().stdout.splitlines()
+    assert "is as" in mac.sign().stdout
+    new = "2222222222222222222222222222222222222222"
+    signed = mac.sign(STUB_CERT_SHA1=new)
+    assert "Nova.app rebuilt, signed: certificate" in signed.stdout.splitlines()
+    assert "is as" in mac.sign(STUB_CERT_SHA1=new).stdout
+    # Read from Nova's own keychain, with no password.
+    looked = [call for call in mac.calls() if call.startswith("security find-certificate")]
+    assert looked == [f"security find-certificate -c Nova Code Signing -Z {mac.keychain}"]
 
 
 def test_a_rebuild_says_how_it_was_signed(tmp_path):
