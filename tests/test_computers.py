@@ -261,6 +261,18 @@ def test_hide_matches_open_windows():
     assert at(brain).hide("firefox") == {"success": False, "message": "Steam isn't open."}
 
 
+def test_finder_is_hidden_on_a_mac_though_never_listed_as_open():
+    # A Mac's Finder always runs, so it's asked for by name; a PC has no Finder.
+    brain = FakeBrain()
+    brain.computers.set_windows("pc", ["Firefox"])
+    brain.rooms.machine = lambda name: "mac"
+    assert at(brain).hide("finder") == {"success": True, "message": "Hiding Finder."}
+    assert brain.computer.asked == [("hide", {"name": "Finder"})]
+    brain.rooms.machine = lambda name: "pc"
+    assert at(brain).hide("Finder") == {"success": False, "message": "Finder isn't open."}
+    assert len(brain.computer.asked) == 1
+
+
 def test_hide_this_hides_the_front_window():
     brain = FakeBrain()
     brain.computer.answer = {"said": "Hiding Notepad."}
