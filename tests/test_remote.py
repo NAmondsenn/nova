@@ -1458,6 +1458,19 @@ def test_ask_computer_answered(pair):
     assert satellite._note_waits == {}
 
 
+def test_ask_computer_sends_a_field_called_kind(pair):
+    # The Mac's power words carry kind="lock"; it once clashed with _ask's own kind (TypeError).
+    satellite, fake, serving = pair
+    results = []
+    thread = ask_in_thread(satellite, results, "power", wait=5, kind="lock")
+    assert wait_for(lambda: fake.messages("computer"))
+    [message] = fake.messages("computer")
+    assert message["action"] == "power" and message["kind"] == "lock"
+    fake.say("computer_done", id=message["id"], said="Locking the Mac.")
+    thread.join(5)
+    assert results == [{"said": "Locking the Mac."}]
+
+
 def test_ask_computer_passes_on_the_volume_and_error_fields(pair):
     satellite, fake, serving = pair
     results = []
