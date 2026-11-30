@@ -44,59 +44,41 @@ trap 'rm -rf "$work"' EXIT
 git -C "$repo" archive --format=tar -o "$work/nova.tar" "$commit"
 scp -q "$work/nova.tar" mac:/tmp/nova-deploy.tar
 
-# Run on the Mac by its own bash, 3.2, with the commit as its one argument. Everything
-# running is stopped first, so pip doesn't replace packages a running satellite has loaded.
-# The launchers are sent SIGTERM, which they pass to the satellite and then end with 0, so
-# launchd doesn't start them again; anything of Nova's still there after 15 s (a satellite
-# whose launcher was gone) is sent SIGTERM too and given 12 s more, and if even that stays,
-# the deploy stops before installing. An install which fails says whether Nova was stopped
-# for it. Whether anything was running, and whether satellite.py was there yet, is noted
-# before anything is stopped. Then it installs, and starts the deploy's LaunchAgent (never
-# the logon one, whose start the launcher takes for a login) as above.
+# Run on the Mac by its own bash, 3.2, with the commit as its one argument. The code is
+# unpacked first, so the stop is scripts/mac/stop_nova.sh from the code being installed, the
+# one update_mac.sh uses too. Everything running is stopped before installing, so pip doesn't
+# replace packages a running satellite has loaded: the launchers are sent SIGTERM, which they
+# pass to the satellite and then end with 0, so launchd doesn't start them again; anything of
+# Nova's still there after 15 s (a satellite whose launcher was gone) is sent SIGTERM too and
+# given 12 s more, and if even that stays, the deploy stops before installing. An install
+# which fails says whether Nova was stopped for it. Whether anything was running, and whether
+# satellite.py was there yet, is noted before anything is stopped. Then it installs, and
+# starts the deploy's LaunchAgent (never the logon one, whose start the launcher takes for a
+# login) as above.
 ssh mac bash -s -- "$commit" <<'MAC'
 set -euo pipefail
 commit="$1"
 base="$HOME/Library/Application Support/Nova"
 app="$base/app"
-nova="$HOME/Applications/Nova.app/Contents/MacOS/Nova"
 uid=$(id -u)
-# Nova's processes: anything run from Nova.app's executable, and any Python running the
-# launcher or the satellite (as when Nova.app is a script, whose python3 macOS's framework
-# Python runs under another name).
-pattern="^$nova( |$)| $app/(satellite\.py|scripts/mac/launcher\.py)( |$)"
-# The launchers: launcher.py, and Nova.app's executable with no arguments (or an older
-# macOS's -psn_ one), as when Nova.app is opened by hand, which runs the launcher itself.
-launchers="^$nova( -psn_[^ ]*)?$| $app/scripts/mac/launcher\.py( |$)"
-running() {
-    pgrep -f "$pattern" > /dev/null
-}
+src=/tmp/nova-deploy
+rm -rf "$src"
+mkdir "$src"
+tar -xf /tmp/nova-deploy.tar -C "$src"
+# nova_running and stop_nova.
+. "$src/scripts/mac/stop_nova.sh"
 first_install=no
 if [ ! -f "$app/satellite.py" ]; then first_install=yes; fi
 was_running=no
-if running; then was_running=yes; fi
+if nova_running; then was_running=yes; fi
 
 if [ "$was_running" = yes ]; then
-    echo "Stopping Nova"
-    pkill -TERM -f "$launchers" || true
-    tries=0
-    while running && [ "$tries" -lt 30 ]; do sleep 0.5; tries=$((tries + 1)); done
-    if running; then
-        echo "Something of Nova's is still running, so it is sent SIGTERM too"
-        pkill -TERM -f "$pattern" || true
-        tries=0
-        # Longer than the launcher's own 10 s for its satellite's clean-up, as one may be in it.
-        while running && [ "$tries" -lt 24 ]; do sleep 0.5; tries=$((tries + 1)); done
-    fi
-    if running; then
+    if ! stop_nova; then
         echo "Nova is still running, so nothing was installed" >&2
         exit 1
     fi
 fi
 
-src=/tmp/nova-deploy
-rm -rf "$src"
-mkdir "$src"
-tar -xf /tmp/nova-deploy.tar -C "$src"
 if ! bash "$src/scripts/mac/install.sh" --source "$src"; then
     if [ "$was_running" = yes ]; then
         echo "The install failed, and Nova was stopped for it, so Nova is stopped now: fix it and deploy again, or open Nova.app" >&2

@@ -26,6 +26,8 @@ MAC = os.path.join(ROOT, "scripts", "mac")
 INSTALL = os.path.join(MAC, "install.sh")
 CHECK_APP = os.path.join(MAC, "check_app.sh")
 DEPLOY = os.path.join(ROOT, "scripts", "deploy_mac.sh")
+UPDATE = os.path.join(MAC, "update_mac.sh")
+STOP = os.path.join(MAC, "stop_nova.sh")
 REQUIREMENTS = os.path.join(ROOT, "requirements-mac.txt")
 
 
@@ -139,7 +141,7 @@ def test_the_swift_fallback_says_why_before_it_runs_python3():
 
 def test_no_grep_q_under_pipefail():
     # grep -q ends at its first match, which can kill what writes to it with SIGPIPE.
-    for path in (INSTALL, DEPLOY, CHECK_APP):
+    for path in (INSTALL, DEPLOY, CHECK_APP, UPDATE, STOP):
         assert "grep -q" not in code(path)
 
 
@@ -547,10 +549,10 @@ def test_deploy_stops_when_the_mac_cant_be_reached():
 
 def test_deploy_starts_only_what_was_running():
     script = deploy_remote()
-    noted = max(script.index("was_running="), script.index("first_install="))
-    assert noted < script.index("pkill -TERM")
-    assert noted < script.index("install.sh")
-    assert "pgrep -f" in script[:noted]
+    noted = max(script.index("if nova_running; then was_running=yes; fi"), script.index("first_install="))
+    assert script.index('. "$src/scripts/mac/stop_nova.sh"') < noted < script.index("if ! stop_nova;")
+    assert noted < script.index('bash "$src/scripts/mac/install.sh"')
+    assert "pgrep -f" in function(read(STOP), "nova_running")
     started = script.index('launchctl kickstart "gui/$uid/uk.amondsen.nova.start"')
     env_check = script.index('-f "$base/config/.env"')
     assert script.index('"$was_running" = yes') < env_check < started
@@ -559,10 +561,13 @@ def test_deploy_starts_only_what_was_running():
     assert started < script.index('open "$HOME/Applications/Nova.app"')
     assert "Nova wasn't running, so it is left stopped" in script
     # Up to 15 seconds for the launchers to end, then, for anything left, more than the
-    # launcher's own wait for its satellite.
-    assert re.search(r"-lt 30", script) and "sleep 0.5" in script
-    second = int(re.findall(r'-lt (\d+) \]; do sleep 0\.5', script)[1])
+    # launcher's own wait for its satellite; if anything is left even then, nothing is installed.
+    stop = function(read(STOP), "stop_nova")
+    assert re.search(r"-lt 30", stop) and "sleep 0.5" in stop
+    second = int(re.findall(r'-lt (\d+) \]; do sleep 0\.5', stop)[1])
     assert second * 0.5 > load_launcher().STOP_WAIT
+    stopped = re.search(r"if ! stop_nova; then\n(.*?)\n\s*fi", script, re.DOTALL).group(1)
+    assert 'echo "Nova is still running, so nothing was installed" >&2' in stopped and "exit 1" in stopped
 
 
 def test_an_install_which_fails_says_nova_was_stopped():
@@ -572,13 +577,12 @@ def test_an_install_which_fails_says_nova_was_stopped():
     assert failed and "stopped" in failed.group(1)
 
 
-def deploy_patterns(nova: str, app: str) -> tuple:
-    """The deploy's patterns for all of Nova's processes and for its launchers, as bash makes them."""
-    script = deploy_remote()
-    lines = [line for line in script.splitlines() if line.startswith(("pattern=", "launchers="))]
-    assert len(lines) == 2
-    made = subprocess.run(["bash", "-c", "\n".join(lines) + '\nprintf "%s\\n" "$pattern" "$launchers"'],
-                          env={"nova": nova, "app": app, "PATH": os.environ["PATH"]},
+def deploy_patterns(home: str) -> tuple:
+    """The deploy's patterns for all of Nova's processes and for its launchers, as bash makes
+    them from stop_nova.sh, which the deploy sources, for this home folder."""
+    assert '. "$src/scripts/mac/stop_nova.sh"' in deploy_remote()
+    made = subprocess.run(["bash", "-c", '. "$1"; printf "%s\\n" "$pattern" "$launchers"', "bash", STOP],
+                          env={"HOME": home, "PATH": os.environ["PATH"]},
                           capture_output=True, text=True, check=True).stdout.splitlines()
     return made[0], made[1]
 
@@ -588,7 +592,7 @@ def test_the_deploy_stops_a_nova_opened_by_hand():
     # -psn_ one) and is the launcher itself.
     nova = "/Users/u/Applications/Nova.app/Contents/MacOS/Nova"
     app = "/Users/u/Library/Application Support/Nova/app"
-    everything, launchers = deploy_patterns(nova, app)
+    everything, launchers = deploy_patterns("/Users/u")
     for line in (nova, nova + " -psn_0_12345", f"{nova} {app}/scripts/mac/launcher.py --logon",
                  f"{nova} {app}/scripts/mac/launcher.py"):
         assert re.search(launchers, line), line
@@ -666,7 +670,7 @@ def test_the_mac_requirements_are_pinned():
         assert pins[name] == pc[name]
 
 
-@pytest.mark.parametrize("path", [INSTALL, DEPLOY, CHECK_APP])
+@pytest.mark.parametrize("path", [INSTALL, DEPLOY, CHECK_APP, UPDATE, STOP])
 def test_install_is_bash_3_2(path):
     # The Mac's own bash is 3.2, which has none of these.
     script = code(path)
