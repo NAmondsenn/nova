@@ -16,6 +16,9 @@
 # the new code ready for its next start. The Mac's password for the brain (config/.env) is
 # never touched, and nothing is sent to the Mac but the code.
 #
+# This is now for the first install, and for mending a Mac whose update needs it (the page
+# says so, with this command); Update Nova on the settings page does the rest.
+#
 # Each run is the user's own named job: it replaces the code on the Mac and restarts the
 # satellite there if it was running.
 
