@@ -50,8 +50,9 @@ fi
 
 # install.sh as the new code has it: copies the code over as the real one does, then does
 # what STUB_INSTALL says. "packages" changes the venv; "fail" fails saying why on its last
-# line; "sign" exits 3 as a Mac which couldn't sign with its certificate does; "adhoc"
-# rebuilds Nova.app signed ad hoc.
+# line; "sign" exits 3 as a Mac which couldn't sign with its certificate does, saying so;
+# "three" exits 3 as any other failed command could (rsync's 3); "adhoc" rebuilds Nova.app
+# signed ad hoc.
 INSTALL_STUB = r'''#!/bin/bash
 echo "$*" >> "$STUB_DIR/install.log"
 app="$NOVA_MAC_BASE/app"
@@ -62,7 +63,11 @@ case "${STUB_INSTALL:-}" in
         tries=0
         while [ ! -e "$STUB_DIR/seen" ] && [ "$tries" -lt 100 ]; do /bin/sleep 0.05; tries=$((tries + 1)); done
         if [ -e "$STUB_DIR/seen" ]; then echo streamed >> "$STUB_DIR/install.log"; fi ;;
-    sign) echo "Couldn't sign Nova.app with Nova's certificate"; exit 3 ;;
+    sign)
+        echo "Couldn't sign Nova.app with Nova's certificate, so it isn't signed ad hoc in an update" >&2
+        echo "Nova.app couldn't be signed with Nova's certificate, so the Nova.app before is left in place and the install stops here (exit 3)" >&2
+        exit 3 ;;
+    three) echo "Copying the code"; echo "rsync error: some files could not be transferred (code 3)"; exit 3 ;;
 esac
 rsync -a --checksum --delete --exclude venv "$2/" "$app/"
 case "${STUB_INSTALL:-}" in
@@ -219,6 +224,24 @@ def test_a_signing_failure_takes_back_with_its_own_note(tmp_path):
                                     "needs_you": [{"why": SIGNING, "command": "bash scripts/deploy_mac.sh"}]}
     assert len(mac.calls("launchctl")) == 1 and mac.running.exists()
     mac.assert_cleaned()
+
+
+def test_an_exit_3_without_the_signing_line_is_an_ordinary_failure(tmp_path):
+    # Any command under install.sh's set -e can end it with 3, rsync's own among them.
+    mac = Mac(tmp_path)
+    process = mac.run(STUB_INSTALL="three")
+    assert process.returncode != 0
+    mac.assert_old()
+    for name in ("result.json", "failed.json"):
+        assert mac.result(name) == {"version": NEW, "ok": False,
+                                    "error": "The install failed: rsync error: some files could not be transferred (code 3)"}
+
+
+def test_the_signing_line_looked_for_is_the_one_install_sh_says():
+    said = re.search(r'^signing_stop="([^"]+)"$', SCRIPT.read_text(), re.MULTILINE).group(1)
+    install = (MAC / "install.sh").read_text()
+    assert f'echo "{said}" >&2\n    exit 3\n' in install
+    assert said in INSTALL_STUB
 
 
 def test_an_ad_hoc_rebuild_leaves_its_note(tmp_path):

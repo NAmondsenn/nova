@@ -53,6 +53,9 @@ uid=$(id -u)
 marks="requirements-mac.sha256 nova-app.sha256"
 adhoc_note="Nova.app was rebuilt, so the Mac needs its permissions again: open Nova on the Mac, allow the microphone, and turn Nova off and on again under Accessibility and Automation in System Settings."
 deploy="bash scripts/deploy_mac.sh"
+# The line install.sh says when it couldn't sign with the certificate in an update, the one
+# time it means its exit 3: any other command under its set -e could end it with 3 as well.
+signing_stop="Nova.app couldn't be signed with Nova's certificate, so the Nova.app before is left in place and the install stops here (exit 3)"
 
 version=""
 previous=""
@@ -241,7 +244,7 @@ echo "Installing $version"
 bash "$source/scripts/mac/install.sh" --source "$source" --from-update < /dev/null 2>&1 | tee "$folder/install.out"
 status=${PIPESTATUS[0]}
 output=$(cat "$folder/install.out" 2> /dev/null)
-if [ "$status" = 3 ]; then
+if [ "$status" = 3 ] && printf '%s\n' "$output" | grep -x -F "$signing_stop" > /dev/null; then
     why="Nova couldn't sign itself on the Mac, so the update was taken back."
     fail "$why" "$why" "$deploy"
 elif [ "$status" != 0 ]; then
