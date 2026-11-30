@@ -56,6 +56,12 @@ INSTALL_STUB = r'''#!/bin/bash
 echo "$*" >> "$STUB_DIR/install.log"
 app="$NOVA_MAC_BASE/app"
 case "${STUB_INSTALL:-}" in
+    stream)
+        # Says a line, then waits a moment for the test to have seen it in the log.
+        echo "Copying the code"
+        tries=0
+        while [ ! -e "$STUB_DIR/seen" ] && [ "$tries" -lt 100 ]; do /bin/sleep 0.05; tries=$((tries + 1)); done
+        if [ -e "$STUB_DIR/seen" ]; then echo streamed >> "$STUB_DIR/install.log"; fi ;;
     sign) echo "Couldn't sign Nova.app with Nova's certificate"; exit 3 ;;
 esac
 rsync -a --checksum --delete --exclude venv "$2/" "$app/"
@@ -233,11 +239,51 @@ def test_a_certificate_rebuild_leaves_no_note(tmp_path):
 
 def test_an_ad_hoc_rebuild_taken_back_takes_its_note_back(tmp_path):
     mac = Mac(tmp_path)
-    (mac.folder / "notes").write_text("Something else\tdo this\n")
+    # Notes from before this run, the same note among them, from an earlier rebuild.
+    before = "Something else\tdo this\n" + ADHOC + "\t\n"
+    (mac.folder / "notes").write_text(before)
     mac.run(STUB_INSTALL="adhoc")
-    # The old Nova.app, which macOS knows, is back, so only the other note is left.
+    # The old Nova.app, which macOS knows, is back, so the notes are as they were.
     mac.assert_old()
-    assert (mac.folder / "notes").read_text() == "Something else\tdo this\n"
+    assert (mac.folder / "notes").read_text() == before
+    assert not (mac.folder / "notes.before").exists()
+
+
+def test_an_ad_hoc_rebuild_taken_back_leaves_no_notes_if_there_were_none(tmp_path):
+    mac = Mac(tmp_path)
+    mac.run(STUB_INSTALL="adhoc")
+    assert not (mac.folder / "notes").exists()
+
+
+def test_the_installs_output_reaches_the_log_as_it_runs(tmp_path):
+    mac = Mac(tmp_path)
+    process = subprocess.Popen(["/bin/bash", str(mac.folder / "update_mac.sh")], cwd="/",
+                               env=mac.env(STUB_INSTALL="stream", STUB_CONFIRMS="1"), stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, text=True)
+    try:
+        for line in process.stdout:
+            if line.strip() == "Copying the code":
+                (tmp_path / "seen").write_text("")
+                break
+        rest = process.stdout.read()
+        process.wait(timeout=30)
+    finally:
+        if process.poll() is None:
+            process.kill()
+    # Seen while install.sh still ran, and its exit code still counted.
+    assert "streamed" in (tmp_path / "install.log").read_text()
+    assert process.returncode == 0, rest
+    assert not (mac.folder / "install.out").exists()
+
+
+def test_no_python_says_so_in_the_log(tmp_path):
+    mac = Mac(tmp_path)
+    (mac.venv / "bin" / "python3").unlink()
+    process = mac.run()
+    assert process.returncode != 0
+    assert "There's no Python at /Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13" in process.stdout
+    assert mac.calls("pkill") == [] and mac.calls("launchctl") == []
+    mac.assert_old()
 
 
 def test_the_venv_is_kept_only_when_the_packages_change(tmp_path):
@@ -366,6 +412,7 @@ def test_a_job_without_its_version_starts_and_stops_nothing(tmp_path):
     mac.assert_old()
     assert mac.calls("pkill") == [] and mac.calls("launchctl") == []
     assert mac.result()["error"] == "The install failed: job.json has no version or source"
+    assert "The install failed: job.json has no version or source" in process.stdout
 
 
 def stop_patterns(home: str) -> tuple:

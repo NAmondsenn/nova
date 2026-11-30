@@ -65,6 +65,10 @@ src=/tmp/nova-deploy
 rm -rf "$src"
 mkdir "$src"
 tar -xf /tmp/nova-deploy.tar -C "$src"
+if [ ! -f "$src/scripts/mac/stop_nova.sh" ]; then
+    echo "The brain's commit is too old for this deploy_mac.sh (it has no scripts/mac/stop_nova.sh), so nothing was deployed." >&2
+    exit 1
+fi
 # nova_running and stop_nova.
 . "$src/scripts/mac/stop_nova.sh"
 first_install=no

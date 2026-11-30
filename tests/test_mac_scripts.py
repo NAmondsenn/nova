@@ -577,6 +577,15 @@ def test_an_install_which_fails_says_nova_was_stopped():
     assert failed and "stopped" in failed.group(1)
 
 
+def test_deploy_refuses_a_commit_without_the_shared_stop():
+    script = deploy_remote()
+    refused = script.index('if [ ! -f "$src/scripts/mac/stop_nova.sh" ]; then')
+    said = script.index("The brain's commit is too old for this deploy_mac.sh (it has no scripts/mac/stop_nova.sh), "
+                        "so nothing was deployed.\" >&2")
+    assert script.index("tar -xf") < refused < said < script.index('. "$src/scripts/mac/stop_nova.sh"')
+    assert "exit 1" in script[said:said + 200]
+
+
 def deploy_patterns(home: str) -> tuple:
     """The deploy's patterns for all of Nova's processes and for its launchers, as bash makes
     them from stop_nova.sh, which the deploy sources, for this home folder."""

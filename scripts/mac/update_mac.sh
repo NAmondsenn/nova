@@ -61,9 +61,10 @@ was_running=no
 touched=no
 noted=no
 
-# The unpacked code and its job are only wanted for this run, whatever happens. Never the
-# source job.json names: only the folder's own.
-trap 'rm -rf -- "$folder/new" "$folder/job.json"' EXIT
+# The unpacked code and its job are only wanted for this run, whatever happens, as are the
+# install's output and the notes as they were before it. Never the source job.json names:
+# only the folder's own.
+trap 'rm -rf -- "$folder/new" "$folder/job.json" "$folder/install.out" "$folder/notes.before"' EXIT
 
 # The venv's Python, or python.org's, which made it, if the venv has none.
 pick_python() {
@@ -161,11 +162,21 @@ start_nova() {
     fi
 }
 
-# Takes the ad hoc note back out of notes, once the Nova.app it was about is gone again.
+# Puts notes back as it was before this run added the ad hoc note, once the Nova.app it was
+# about is gone again: the copy kept then, or no notes if there were none.
 drop_note() {
-    local kept
-    kept=$(grep -v -x -F -- "$adhoc_note$(printf '\t')" "$folder/notes" 2> /dev/null)
-    if [ -n "$kept" ]; then printf '%s\n' "$kept" > "$folder/notes"; else rm -f "$folder/notes"; fi
+    if [ -f "$folder/notes.before" ]; then
+        mv -f "$folder/notes.before" "$folder/notes"
+    else
+        rm -f "$folder/notes"
+    fi
+}
+
+# Ends a run that failed before anything was stopped: says why in the log and the result.
+refuse() {
+    echo "$1"
+    write_failure "$1" || echo "Couldn't write the result"
+    exit 1
 }
 
 # Ends a run that failed. If the code was touched, stops Nova and restores the snapshot;
@@ -190,17 +201,20 @@ fail() {
     exit 1
 }
 
+if [ ! -x "$(pick_python)" ]; then
+    # Nothing can read the job or write a result, so the log is all there is.
+    echo "There's no Python at $(pick_python) to read job.json with, so nothing was installed"
+    exit 1
+fi
 if [ -f "$folder/job.json" ]; then
     { IFS= read -r -d '' version; IFS= read -r -d '' previous; IFS= read -r -d '' source; } < <(read_job)
 fi
 if [ -z "$version" ] || [ -z "$source" ]; then
-    write_failure "The install failed: job.json has no version or source"
-    exit 1
+    refuse "The install failed: job.json has no version or source"
 fi
 # nova_running and stop_nova.
 if ! . "$folder/stop_nova.sh"; then
-    write_failure "The install failed: there's no stop_nova.sh beside update_mac.sh"
-    exit 1
+    refuse "The install failed: there's no stop_nova.sh beside update_mac.sh"
 fi
 if nova_running; then was_running=yes; fi
 trap 'fail "The update was stopped part way."' HUP INT TERM
@@ -217,10 +231,11 @@ touched=yes
 trap 'fail "The update was stopped part way, so it was taken back."' HUP INT TERM
 echo "Installing $version"
 # From /dev/null, so a step that wants an answer gets none rather than waiting for one
-# nobody can type.
-output=$(bash "$source/scripts/mac/install.sh" --source "$source" --from-update 2>&1 < /dev/null)
-status=$?
-printf '%s\n' "$output"
+# nobody can type. Its output goes to the log as it comes, and to install.out, to be read
+# once it ends.
+bash "$source/scripts/mac/install.sh" --source "$source" --from-update < /dev/null 2>&1 | tee "$folder/install.out"
+status=${PIPESTATUS[0]}
+output=$(cat "$folder/install.out" 2> /dev/null)
 if [ "$status" = 3 ]; then
     why="Nova couldn't sign itself on the Mac, so the update was taken back."
     fail "$why" "$why" "$deploy"
@@ -230,6 +245,9 @@ elif [ "$status" != 0 ]; then
 fi
 # Signed ad hoc, the new Nova.app is a stranger to macOS, which asks for its permissions again.
 if printf '%s\n' "$output" | grep -x -F "Nova.app rebuilt, signed: adhoc" > /dev/null; then
+    # A copy of notes as it was, for a take-back to put back.
+    rm -f "$folder/notes.before"
+    if [ -f "$folder/notes" ]; then cp "$folder/notes" "$folder/notes.before"; fi
     printf '%s\t\n' "$adhoc_note" >> "$folder/notes" && noted=yes
 fi
 printf '%s\n' "$version" > "$app/COMMIT" || fail "The install failed: COMMIT couldn't be written"
