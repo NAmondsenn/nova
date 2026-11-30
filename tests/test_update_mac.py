@@ -345,6 +345,24 @@ def test_a_hold_is_waited_on_then_gone_ahead_with(tmp_path):
     assert (mac.app / "COMMIT").read_text().strip() == NEW
 
 
+def test_the_log_says_each_step_and_how_long_it_held(tmp_path):
+    # As the hand checks read it: the hold, the stop, the snapshot, the install and the confirmation.
+    mac = Mac(tmp_path)
+    (mac.folder / "hold").write_text("")
+    process = mac.run(NOVA_HOLD_MOST="4", STUB_CONFIRMS="1")
+    assert process.returncode == 0, process.stdout + process.stderr
+    said = process.stdout.splitlines()
+    steps = ["Waiting while Nova is busy", "Nova was still busy after 4 seconds, so it is stopped anyway",
+             "Held 4 seconds", "Stopping Nova", "Keeping the code before", f"Installing {NEW}", "Starting Nova",
+             "The new code reconnected"]
+    assert [line for line in said if line in steps] == steps
+    # With no hold, nothing is said of one.
+    mac = Mac(tmp_path / "free")
+    said = mac.run(STUB_CONFIRMS="1").stdout.splitlines()
+    assert "Waiting while Nova is busy" not in said and not any(line.startswith("Held") for line in said)
+    assert "Keeping the code before" in said
+
+
 def test_being_stopped_part_way_takes_it_back(tmp_path):
     mac = Mac(tmp_path)
     process = subprocess.Popen(["/bin/bash", str(mac.folder / "update_mac.sh")], cwd="/",

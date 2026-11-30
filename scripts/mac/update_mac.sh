@@ -115,6 +115,7 @@ hash_of() {
 
 save_snapshot() {
     local mark wanted
+    echo "Keeping the code before"
     rm -rf "$snapshot" && mkdir -p "$snapshot/marks" || return 1
     # The venv is left out by its name, as install.sh does, so neither copy touches it.
     rsync -a --delete --exclude venv "$app/" "$snapshot/app/" || return 1
@@ -220,8 +221,12 @@ if nova_running; then was_running=yes; fi
 trap 'fail "The update was stopped part way."' HUP INT TERM
 
 waited=0
+held=no
+if [ -e "$hold_file" ]; then echo "Waiting while Nova is busy"; held=yes; fi
 while [ -e "$hold_file" ] && [ "$waited" -lt "$HOLD_MOST" ]; do sleep 2; waited=$((waited + 2)); done
 if [ -e "$hold_file" ]; then echo "Nova was still busy after $HOLD_MOST seconds, so it is stopped anyway"; fi
+# For the log, as he reads it after a busy Mac's update.
+if [ "$held" = yes ]; then echo "Held $waited seconds"; fi
 
 stop_nova || fail "The install failed: Nova didn't stop"
 save_snapshot || fail "The install failed: the code before couldn't be kept"
