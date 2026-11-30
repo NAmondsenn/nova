@@ -670,6 +670,10 @@ def test_check_app_only_looks():
     assert not re.search(r">\s*(?!&|/dev/null)", script.replace("2>&1", ""))
 
 
+def test_check_app_shows_all_three_agents():
+    assert "for label in uk.amondsen.nova uk.amondsen.nova.start uk.amondsen.nova.update; do" in code(CHECK_APP)
+
+
 def test_the_plist_names_nova_and_asks_for_the_microphone():
     with open(os.path.join(MAC, "Info.plist"), "rb") as file:
         plist = plistlib.load(file)
