@@ -503,7 +503,8 @@ class Plans:
         """Brings the clone up to date while no plan is being written."""
         if not self._vault.set_up:
             return
-        if not self._vault.pull():
+        # Made here too, not only at the first plan, so the page lists his plans from the start.
+        if not self._vault.ensure_clone() or not self._vault.pull():
             self._log_failure("the vault copy")
 
     def _busy_names(self) -> Set[str]:
