@@ -1233,7 +1233,13 @@ class Swapper:
         if kind in LISTS:
             # Ears listed a copy heard unsure under its own name and id: with the swap's entry, which
             # has every copy's id, that would be two.
-            for copy_id in extra.get("kept") or ():
+            # Every copy the swap set aside - the explicit one's company, too - has left the library, so it
+            # is no longer unsure.
+            ids = list(extra.get("kept") or ())
+            if kind == "swapped":
+                ids += [saved.get("id") for saved in swap.get("held") or () if isinstance(saved, dict)]
+                ids += (swap.get("rejected") or {}).get("ids") or []
+            for copy_id in dict.fromkeys(copy_id for copy_id in ids if copy_id):
                 try:
                     self.store.discard("unsure", copy_id)
                 except (OSError, ValueError) as e:
@@ -1268,6 +1274,12 @@ class Swapper:
 
     def _list(self, name: str, song_id: Optional[str], kind: str, reason: str, **extra) -> Outcome:
         """Puts a song on one of the page's lists; a list that can't be saved is logged."""
+        if kind == "couldnt" and song_id:
+            # A song which couldn't be swapped isn't also unsure: Ears listed it so when it was heard.
+            try:
+                self.store.discard("unsure", song_id)
+            except (OSError, ValueError) as e:
+                logger.error(f"Couldn't take {name} off the unsure list: {type(e).__name__}")
         try:
             self.store.add(kind, name, reason, song_id=song_id, **extra)
         except (OSError, TypeError, ValueError) as e:

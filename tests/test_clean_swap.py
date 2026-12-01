@@ -1131,6 +1131,32 @@ def test_a_clean_copy_landing_beside_an_explicit_one_is_set_aside_and_the_explic
     assert store.swaps() == [] and store.listed("only_clean") == []
 
 
+def test_a_swap_which_ends_swapped_takes_every_copy_it_set_aside_off_the_unsure_list(make_swapper, music, store):
+    other = "Gunna/The Last Wun/endless 2.mp3"
+    swapper = make_swapper(ears=FakeEars([("unsure", "explicit")]))
+    swapper.fakes.soulsync.lands = [[(30, other, b"unsure a"), (30, ENDLESS_REL, b"explicit b")]]
+    # As Ears lists a copy heard unsure, by its own id.
+    store.add("unsure", "Gunna - endless", "heard 2 of its 10 swears", song_id=f"id-{other}")
+
+    outcome = swapper.swap(_endless(swapper.fakes.library), ENDLESS_WANTED, None, quiet=True)
+
+    assert outcome == "swapped"
+    assert store.listed("unsure") == [] and len(store.listed("swapped")) == 1
+
+
+def test_a_swap_which_couldnt_start_isnt_listed_as_unsure_as_well(make_swapper, music, store):
+    store.add("unsure", "Gunna - endless", "heard 2 of its 10 swears", song_id=f"id-{ENDLESS_REL}")
+    swapper = make_swapper()
+    swapper._library = lambda: None
+
+    outcome = swapper.swap({"id": f"id-{ENDLESS_REL}", "title": "endless", "artist": "Gunna"}, ENDLESS_WANTED,
+                           None, quiet=True)
+
+    assert outcome == "couldnt"
+    assert [entry["song_id"] for entry in store.listed("couldnt")] == [f"id-{ENDLESS_REL}"]
+    assert store.listed("unsure") == []
+
+
 @pytest.mark.parametrize("kinds", [("unsure", "clean"), ("clean", "unsure"), ("not_judged", "clean")])
 def test_every_clean_or_unsure_copy_which_landed_together_is_set_aside_when_none_is_explicit(make_swapper, music,
                                                                                             store, kinds):
