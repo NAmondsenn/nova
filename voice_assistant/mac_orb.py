@@ -206,6 +206,25 @@ class _AppKitOrb:
         self._layer = None
         self._shown = False
         self._space = None
+        # macOS's hold against App Nap while the orb shows (see _awake), or None.
+        self._activity = None
+
+    def _awake(self, awake: bool) -> None:
+        """
+        Holds App Nap off while the orb shows, and lets it back once it's down. Nova lives in
+        the menu bar, which macOS counts as out of sight, so it may nap Nova and stretch the
+        waits between frames; the orb's frames are a user's to see, and latency-critical.
+        """
+        import Foundation
+
+        info = Foundation.NSProcessInfo.processInfo()
+        if awake and self._activity is None:
+            self._activity = info.beginActivityWithOptions_reason_(
+                Foundation.NSActivityUserInitiatedAllowingIdleSystemSleep | Foundation.NSActivityLatencyCritical,
+                "Nova's orb is showing")
+        elif not awake and self._activity is not None:
+            info.endActivity_(self._activity)
+            self._activity = None
 
     def make(self) -> None:
         """Makes the window, off the screen."""
@@ -285,12 +304,14 @@ class _AppKitOrb:
             # Nova the active app, so the app in front keeps the keyboard.
             self._window.orderFrontRegardless()
             self._shown = True
+            self._awake(True)
 
     def hide(self) -> None:
         """Takes the window off the screen."""
         if self._shown:
             self._window.orderOut_(None)
             self._shown = False
+            self._awake(False)
 
     def close(self) -> None:
         """Closes the window, as far as it was made."""
@@ -299,3 +320,4 @@ class _AppKitOrb:
             self._window.close()
             self._window = None
             self._shown = False
+        self._awake(False)

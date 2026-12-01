@@ -158,7 +158,19 @@ def appkit_modules(monkeypatch):
         CGDataProviderCreateWithCFData=lambda data: "provider",
         CGImageCreate=lambda *args: "image", kCGRenderingIntentDefault=0,
         CATransaction=_Noted("transaction", journal))
-    foundation = types.SimpleNamespace(NSData=types.SimpleNamespace(dataWithBytes_length_=lambda data, size: data))
+    class ProcessInfo:
+        def beginActivityWithOptions_reason_(self, options, reason):
+            journal.append(("process", "begin"))
+            return "activity"
+
+        def endActivity_(self, activity):
+            journal.append(("process", "end"))
+
+    process = ProcessInfo()
+    foundation = types.SimpleNamespace(
+        NSData=types.SimpleNamespace(dataWithBytes_length_=lambda data, size: data),
+        NSProcessInfo=types.SimpleNamespace(processInfo=lambda: process),
+        NSActivityUserInitiatedAllowingIdleSystemSleep=0x00EFFFFF, NSActivityLatencyCritical=0xFF00000000)
     monkeypatch.setitem(sys.modules, "AppKit", appkit)
     monkeypatch.setitem(sys.modules, "Quartz", quartz)
     monkeypatch.setitem(sys.modules, "Foundation", foundation)
@@ -181,4 +193,19 @@ def test_a_frame_moves_the_window_before_its_contents_change(appkit_modules):
     appkit_modules.clear()
     orb.put(b"\0" * 16, 2, 2, BITMAP_INFO, (0.0, 0.0, 1.0, 1.0))
     assert appkit_modules.index(("window", "setFrame_display_")) < appkit_modules.index(("layer", "setContents_"))
-    assert appkit_modules[-1] == ("window", "orderFrontRegardless")
+    assert appkit_modules[-2:] == [("window", "orderFrontRegardless"), ("process", "begin")]
+
+
+def test_app_nap_is_held_off_only_while_the_orb_shows(appkit_modules):
+    # Nova lives in the menu bar, which macOS may nap, stretching the waits between frames.
+    orb = mac_orb._AppKitOrb()
+    orb.make()
+    for _ in range(3):
+        orb.put(b"\0" * 16, 2, 2, BITMAP_INFO, (0.0, 0.0, 1.0, 1.0))
+    assert appkit_modules.count(("process", "begin")) == 1
+    orb.hide()
+    orb.hide()
+    assert appkit_modules.count(("process", "end")) == 1
+    orb.put(b"\0" * 16, 2, 2, BITMAP_INFO, (0.0, 0.0, 1.0, 1.0))
+    orb.close()
+    assert appkit_modules.count(("process", "begin")) == 2 and appkit_modules.count(("process", "end")) == 2
