@@ -1252,7 +1252,7 @@ def _rejected_saved(store, music, second=False):
     copies = [{"id": f"id-{ENDLESS_REL}", "title": "endless", "artist": "Gunna", "rel": ENDLESS_REL},
               {"id": f"id-{other}", "title": "endless", "artist": "Gunna", "rel": other}]
     store.save_swap(_saved(tries=1, track_id="deezer-1", held=held, quiet=True,
-                           rejected={"kind": "left_out", "reason": "listening took too long", "listed": None,
+                           rejected={"kind": "unsure", "reason": "heard 2 of its 10 swears", "listed": None,
                                      "ids": [copy["id"] for copy in copies]},
                            copy=copies[1] if second else copies[0], pending=[] if second else copies[1:]))
     return other
@@ -1269,6 +1269,9 @@ def test_a_restart_part_way_through_setting_rejected_copies_aside_carries_on(mak
     assert read(music, SECOND_HELD) == b"unsure a" and read(music, f"{HELD}/{other}") == b"unsure b"
     assert not os.path.exists(os.path.join(music, other))
     assert store.swaps() == [] and swapper.fakes.soulsync.requested == []
+    # An old swap's "unsure" kind is left out now, and listed with what was held.
+    [entry] = store.listed("only_clean")
+    assert entry["reason"] == "heard 2 of its 10 swears" and len(entry["held"]) == 3
 
 
 def test_a_swap_saved_as_putting_the_original_back_by_an_earlier_nova_leaves_everything_held(make_swapper, music,
@@ -1280,7 +1283,7 @@ def test_a_swap_saved_as_putting_the_original_back_by_an_earlier_nova_leaves_eve
         stage="putting_back", tries=1, quiet=False, reason=None,
         held=[{"original": ENDLESS_REL, "held": ENDLESS_REL, "sidecars": []},
               {"original": ENDLESS_REL, "held": "Gunna/The Last Wun/endless (2).mp3", "sidecars": []}],
-        rejected={"kind": "left_out", "reason": "listening took too long",
+        rejected={"kind": "not_judged", "reason": "listening took too long",
                   "listed": "couldn't check the copy SoulSync brought: listening took too long"}))
     swapper = make_swapper()
 
@@ -1291,6 +1294,7 @@ def test_a_swap_saved_as_putting_the_original_back_by_an_earlier_nova_leaves_eve
     assert store.listed("only_clean")[0]["reason"] == "couldn't check the copy SoulSync brought: listening took too long"
     assert swapper.said == [("kitchen", "endless by Gunna came down clean, so I've left it out. I couldn't get an "
                                         "explicit copy: listening took too long.")]
+    assert "has been downloaded" not in swapper.said[0][1]
 
 
 def test_navidrome_out_of_reach_before_asking_again_leaves_the_song_out(make_swapper, music, store):

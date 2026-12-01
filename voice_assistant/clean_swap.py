@@ -910,7 +910,9 @@ class Swapper:
         if rejected and given is None:
             kept += rejected.get("ids") or []
         kept = [copy_id for copy_id in dict.fromkeys(kept) if copy_id]
-        kind = rejected["kind"] if rejected and given is None else "left_out"
+        # A swap saved by the Nova before 0044 may carry a rejected kind of "unsure" or "not_judged": only
+        # "only_clean" is a kind of its own now, and anything else is left out.
+        kind = "only_clean" if rejected and given is None and rejected.get("kind") == "only_clean" else "left_out"
         return self._end(swap, kind, reason, listed=rejected.get("listed") if rejected and given is None else None,
                          kept=kept, held=held, title=swap.get("title"), artist=swap.get("artist"),
                          album=swap.get("album"))
@@ -954,6 +956,9 @@ class Swapper:
             **extra: Anything else the list keeps, e.g. the kept copies' ids.
         """
         self._end_saved(swap)
+        if kind not in LISTS and swap.get("held"):
+            # Never end a swap which set copies aside without listing it: they'd be held and forgotten.
+            kind = "left_out"
         logger.info(f"The swap of {swap['name']} ended {kind}" + (f": {reason}" if reason else ""))
         if kind in LISTS:
             # Ears listed a copy heard unsure under its own name and id: with the swap's entry, which
