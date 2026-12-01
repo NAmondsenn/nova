@@ -1415,7 +1415,7 @@ def test_a_swap_saved_as_putting_the_original_back_by_an_earlier_nova_leaves_eve
     assert _gone(music) and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
     assert read(music, SECOND_HELD) == b"unsure a" and store.swaps() == []
     assert store.listed("only_clean")[0]["reason"] == "couldn't check the copy SoulSync brought: listening took too long"
-    assert swapper.said == [("kitchen", "endless by Gunna came down clean, so I've left it out. I couldn't get an "
+    assert swapper.said == [("kitchen", "endless by Gunna isn't plainly explicit, so I've left it out. I couldn't get an "
                                         "explicit copy: listening took too long.")]
     assert "has been downloaded" not in swapper.said[0][1]
 
@@ -1587,7 +1587,7 @@ def test_a_restart_past_the_limit_leaves_the_song_out(make_swapper, music, store
     assert swapper.fakes.soulsync.unwished == ["deezer-1"]
     assert _gone(music) and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
     assert store.swaps() == [] and store.listed("only_clean")[0]["reason"] == "SoulSync didn't bring another copy in time"
-    assert swapper.said == [("kitchen", "endless by Gunna came down clean, so I've left it out. I couldn't get an "
+    assert swapper.said == [("kitchen", "endless by Gunna isn't plainly explicit, so I've left it out. I couldn't get an "
                                         "explicit copy: SoulSync didn't bring another copy in time.")]
 
 
@@ -1838,7 +1838,7 @@ def test_a_restart_between_moving_a_later_copy_and_saving_it_leaves_everything_h
     assert read(music, f"{HELD}/Gunna/The Last Wun/endless (2).mp3") == b"clean try 1"
     assert store.swaps() == []
     assert store.listed("only_clean")[0]["reason"] == f"set aside, but where wasn't saved - look in {HELD}"
-    assert swapper.said == [("kitchen", f"endless by Gunna came down clean, so I've left it out. I couldn't get an "
+    assert swapper.said == [("kitchen", f"endless by Gunna isn't plainly explicit, so I've left it out. I couldn't get an "
                                         f"explicit copy: set aside, but where wasn't saved - look in {HELD}.")]
 
 
@@ -1848,7 +1848,7 @@ def test_a_restart_between_moving_a_later_copy_and_saving_it_leaves_everything_h
     (Outcome("swapped"), "endless by Gunna has been downloaded."),
     (Outcome("only_clean"), "endless by Gunna only came down clean, so I've left it out."),
     (Outcome("left_out", "Navidrome still lists it"),
-     "endless by Gunna came down clean, so I've left it out. I couldn't get an explicit copy: Navidrome still "
+     "endless by Gunna isn't plainly explicit, so I've left it out. I couldn't get an explicit copy: Navidrome still "
      "lists it."),
     (Outcome("couldnt", "Navidrome still lists it"),
      "endless by Gunna has been downloaded, but it's the clean version, and I couldn't swap it: Navidrome still "

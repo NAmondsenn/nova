@@ -87,18 +87,18 @@ def note(counts: Dict[str, int], held: int, opening: str = "This week") -> str:
 
     Args:
         counts: How many songs went on each list since the last note, by kind: swapped,
-            only_clean, unsure and couldnt. At least one is above 0.
+            only_clean (the Left out list), unsure and couldnt. At least one is above 0.
         held: How many files wait in .nova-held now.
         opening: What the note starts with: "This week", or "Since the last note," when it
             counts longer.
 
     Returns:
-        e.g. "This week Nova swapped 3 clean songs for explicit ones; 1 only comes down clean, 2
+        e.g. "This week Nova swapped 3 clean songs for explicit ones; 1 was left out, 2
         are unsure, 1 couldn't be swapped. 4 files wait in .nova-held. See the settings page."
     """
     swapped = counts.get("swapped", 0)
     rest = [(count, verb) for count, verb in (
-        (counts.get("only_clean", 0), ("only comes down clean", "only come down clean")),
+        (counts.get("only_clean", 0), ("was left out", "were left out")),
         (counts.get("unsure", 0), ("is unsure", "are unsure")),
         (counts.get("couldnt", 0), ("couldn't be swapped", "couldn't be swapped"))) if count]
     said = [_many(count, *verb) for count, verb in rest]
@@ -107,7 +107,7 @@ def note(counts: Dict[str, int], held: int, opening: str = "This week") -> str:
                 f"{'an explicit one' if swapped == 1 else 'explicit ones'}")
         sentence = head + ("; " + ", ".join(said) if said else "")
     else:
-        # With nothing swapped the first of the rest says what it counts: "2 songs only come down clean".
+        # With nothing swapped the first of the rest says what it counts: "2 songs were left out".
         count, (one, more) = rest[0]
         said[0] = f"{_many(count, 'song', 'songs')} {one if count == 1 else more}"
         sentence = ", ".join(said)
