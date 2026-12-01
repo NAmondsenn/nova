@@ -136,8 +136,8 @@ def features(samples: np.ndarray) -> np.ndarray:
     samples = np.asarray(samples, dtype=np.float32)
     bands = len(EDGES) - 1
     count = 1 + (len(samples) - NFFT) // HOP if len(samples) >= NFFT else 0
-    out = np.empty((count, bands), dtype=np.float32)
-    window = np.hanning(NFFT).astype(np.float32)
+    out = np.empty((count, bands), dtype=np.float64)
+    window = np.hanning(NFFT)
     for first in range(0, count, CHUNK):
         last = min(first + CHUNK, count)
         # Views into the samples, not copies: only the chunk's windowed frames are made.

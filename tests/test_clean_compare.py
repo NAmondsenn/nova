@@ -189,7 +189,7 @@ def test_the_worker_reads_the_thresholds_it_is_sent():
     assert answer["previews"][0]["same_recording"] is False and answer["verdict"] is None
 
 
-def test_the_worker_gives_a_plain_error_for_a_cut_short_request(capsys):
+def test_the_worker_gives_a_plain_error_for_a_cut_short_request():
     out = io.BytesIO()
     clean_compare.serve(_request([1, 3], SONG, SLICE), out)
     assert json.loads(out.getvalue()) == {"error": "couldn't compare the song"}
@@ -263,3 +263,13 @@ def test_a_silence_in_both_the_song_and_the_preview_is_not_a_gap():
 def test_a_silence_in_only_the_preview_is_still_a_gap():
     result = compare(features(SONG), features(_cut(SLICE, [(1.0, 0.4)])))
     assert len(result.gaps) == 1 and result.differs
+
+
+def test_the_real_worker_process_answers_over_its_pipes():
+    # Not faked: python -m voice_assistant.clean_compare, run as run() runs it, on two seconds of audio.
+    song = SONG[:2 * RATE]
+    answer = clean_compare.run(song, [(1, song[RATE // 2:])], timeout=60)
+    # Too short to match (the smoothing thins at the ends), but plainly the same recording at the right place.
+    preview = answer["previews"][0]
+    assert answer["verdict"] is None and preview["explicit_content_lyrics"] == 1
+    assert preview["same_recording"] is True and preview["offset"] == pytest.approx(0.5, abs=0.05)

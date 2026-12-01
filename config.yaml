@@ -505,8 +505,9 @@ clean_check:
   # compare_same, from 0 to 1, is the same recording as the file.
   compare_same: 0.93
   # A stretch of the preview this much under its median similarity, from 0 to 1, for at least
-  # compare_gap_seconds, is a gap: a bleep or cut where a swear was. A same recording with no gap
-  # and a lowest point (1st percentile) of at least compare_lowest, from 0 to 1, is a match.
+  # compare_gap_seconds, is a gap: a bleep or cut where a swear was. A preview of the same recording as
+  # the file, with no gap and a lowest point (1st percentile) of at least compare_lowest, from 0 to 1,
+  # is a match.
   # Set from a test on real songs: change them only with another.
   compare_gap: 0.15
   compare_gap_seconds: 0.16
