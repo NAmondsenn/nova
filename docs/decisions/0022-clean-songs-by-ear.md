@@ -1,5 +1,7 @@
 # 0022: Clean songs found by ear, and swapped
 
+*Partly superseded by [0044](0044-no-clean-songs-ever.md) (1 Dec 2026): section 1 (a song is compared with Deezer's releases before it is heard, and unsure counts as clean), section 3 and section 4 ("kept" and "the original always comes back": a clean copy never goes back, the song is left out with its original held), section 5 (a song which only came down clean is tried again after 30 days) and section 8 (only explicit is swapped in, and nothing else is kept).*
+
 **Context.** Decision 0012 made "a clean version reported as downloaded" a must-not, and judged it by labels: Navidrome's `explicitStatus` and clean words in a title or album name. A library clean-up on 15 and 16 Nov 2026 showed the labels lie both ways:
 
 - Gunna's `endless.mp3` is clean audio on an album tagged "The Last Wun (explicit)", and its ISRCs belong to the explicit recording.

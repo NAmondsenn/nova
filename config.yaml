@@ -491,14 +491,16 @@ wrapped:
   link: ""
 
 clean_check:
-  # Nova judges a song clean or explicit by listening to it against its lyrics - see
-  # docs/decisions/0022. A song whose lyrics have fewer swears than this is not judged.
+  # Nova judges a song clean or explicit by comparing it with Deezer's releases and, where that says
+  # nothing, by listening to it against its lyrics - see docs/decisions/0044 and 0022. A song whose
+  # lyrics have fewer swears than this is left in (nothing to censor), unless the comparison says
+  # it is clean.
   lyric_minimum: 3
   # The share of the lyrics' swears which must be heard for a song to be explicit, from 0 to 1.
   # Set from a test on real songs: change it only with another.
   explicit_share: 0.35
-  # At or under this share heard, a song is clean, from 0 to 1. In between is unsure, left
-  # alone and listed. See docs/decisions/0022.
+  # At or under this share heard, a song is clean, from 0 to 1. In between is unsure, which counts as
+  # clean: it is swapped, and left out if no explicit copy comes (decision 0044).
   clean_share: 0.15
   # Before listening, Nova lines a song up with Deezer's previews of its releases, explicit and edited,
   # and compares them frame by frame (decision 0044). A preview whose median similarity is at least
@@ -516,8 +518,8 @@ clean_check:
   # in some cut or mix even if it is not the same recording (In My Feelings' edit is 0.90). Only a
   # related release which does not match counts as differing from the file (decision 0044).
   compare_related: 0.85
-  # How many more times Nova asks SoulSync for another version of a clean song, from 0 to 5.
-  # See docs/decisions/0022.
+  # How many more times Nova asks SoulSync for another version of a clean song, from 0 to 5. A song
+  # no explicit copy comes for is left out, not kept (decision 0044).
   swap_tries: 2
   # Where Navidrome's music is on this machine, so Nova can find a song's file: a full path
   # starting /, or empty for none. See docs/decisions/0022.
