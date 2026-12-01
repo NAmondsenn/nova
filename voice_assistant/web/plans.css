@@ -13,10 +13,10 @@
 }
 
 :root {
-  --night: #0a1024;
-  --deep: #04060e;
-  --moon: #e8ecf6;
-  --dusk: #96a1c0;
+  --night: #000000;
+  --deep: #000000;
+  --moon: #ececec;
+  --dusk: #a3a3a8;
   /* The one accent. */
   --aurora: #79d9b9;
   --hairline: rgba(255, 255, 255, 0.07);
@@ -74,7 +74,7 @@ h1 {
   list-style: none;
   border: 1px solid var(--hairline);
   border-radius: 18px;
-  background: rgba(12, 18, 40, 0.5);
+  background: rgba(20, 20, 22, 0.6);
   overflow: hidden;
 }
 
@@ -118,7 +118,7 @@ h1 {
   padding: 22px 22px 14px;
   border: 1px solid var(--hairline);
   border-radius: 18px;
-  background: rgba(12, 18, 40, 0.5);
+  background: rgba(20, 20, 22, 0.6);
   overflow-wrap: anywhere;
 }
 
@@ -188,7 +188,7 @@ h1 {
   padding: 22px 20px;
   border: 1px solid var(--hairline);
   border-radius: 18px;
-  background: rgba(12, 18, 40, 0.5);
+  background: rgba(20, 20, 22, 0.6);
   color: var(--dusk);
 }
 

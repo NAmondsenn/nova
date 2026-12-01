@@ -16,10 +16,10 @@
 
 :root {
   /* The settings page's sky, and its text. */
-  --night: #0a1024;
-  --deep: #04060e;
-  --moon: #e8ecf6;
-  --dusk: #b4bdd6;
+  --night: #000000;
+  --deep: #000000;
+  --moon: #ececec;
+  --dusk: #bdbdc2;
   color-scheme: dark;
 }
 
@@ -67,7 +67,7 @@ body {
     display: flex;
     align-items: center;
     justify-content: center;
-    background: radial-gradient(80% 60% at 50% 0%, #121a3a, var(--deep));
+    background: var(--deep);
   }
 
   .story {
@@ -538,7 +538,7 @@ body {
 .numbers div {
   padding: 14px 16px;
   border-radius: 16px;
-  background: rgba(12, 18, 40, 0.5);
+  background: rgba(20, 20, 22, 0.6);
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
