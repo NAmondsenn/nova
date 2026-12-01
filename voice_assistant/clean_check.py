@@ -360,22 +360,15 @@ class CleanCheck:
             offset += PAGE
 
     def _left_be(self) -> Set[str]:
-        """The ids of the songs the check neither hears nor swaps, whatever their files say - see the three below."""
-        return self._only_clean() | self._rejected() | self._put_back_lately()
+        """
+        The ids of the songs the check neither hears nor swaps, whatever their files say - see the two below.
 
-    def _only_clean(self) -> Set[str]:
+        The Left out list (stored as "only_clean") is not among them. An entry which holds its copies
+        (decision 0044) names only files in .nova-held, so anything Navidrome lists under those ids is
+        a new file to hear; one without (from before 0044) means the original is still in the library,
+        and it's swapped once more.
         """
-        The ids of the songs on the Left out list (stored as "only_clean"): the song whose clean
-        copy was left out, and its other copies, which SoulSync may have filed elsewhere under
-        another id. Their files are gone from Navidrome, but a clean copy a later try brought
-        under another id must not be swapped again either. The check leaves them be; a later
-        retry of what's been left out for 30 days is a task of its own (decision 0044, section 5).
-        """
-        ids = set()
-        for entry in self._store.listed("only_clean"):
-            ids.add(entry.get("song_id"))
-            ids.update(entry.get("kept") or ())
-        return ids
+        return self._rejected() | self._put_back_lately()
 
     def _rejected(self) -> Set[str]:
         """

@@ -156,11 +156,10 @@ def finished(check):
 
 
 def judged_before(store):
-    """Three songs judged by an earlier check: one with the same file, one changed since, one only clean."""
+    """Three songs judged by an earlier check: one with the same file, one changed since, one left out."""
     store.set_verdict("a1", 4096, "2026-11-16T10:00:00Z", EXPLICIT, "Artist - Known")
     store.set_verdict("b1", 2048, "2026-11-01T10:00:00Z", EXPLICIT, "Artist - Changed")
-    store.set_verdict("c1", 4096, "2026-11-16T10:00:00Z", CLEAN, "Artist - Only Clean")
-    store.add("only_clean", "Artist - Only Clean", "3 copies came down clean", song_id="c1")
+    store.set_verdict("c1", 4096, "2026-11-16T10:00:00Z", EXPLICIT, "Artist - Only Clean")
 
 
 # Which songs are heard, and what's done with them
@@ -297,7 +296,8 @@ def test_a_queued_swap_whose_file_has_changed_since_is_heard_rather_than_swapped
     assert check.fakes.ears.heard == ["d1"] and check.fakes.swapper.swaps == []
 
 
-def test_a_queued_swap_which_since_came_down_only_clean_is_left(make_check, store):
+def test_a_queued_swap_of_a_song_left_out_before_decision_0044_is_swapped_once_more(make_check, store):
+    # Such an entry has no held copies: the original is still in the library, clean.
     store.set_verdict("d1", 4096, "2026-11-16T10:00:00Z", CLEAN, "Travis Scott - SICKO MODE (Clean)")
     store.save_check({"running": True, "done": 0, "total": 1, "current": None, "queue": [{**SICKO, "swap": True}],
                       "last_finished": None})
@@ -307,20 +307,22 @@ def test_a_queued_swap_which_since_came_down_only_clean_is_left(make_check, stor
     check.resume()
 
     assert finished(check)["done"] == 1
-    assert check.fakes.ears.heard == [] and check.fakes.swapper.swaps == []
+    assert check.fakes.ears.heard == []
+    assert check.fakes.swapper.swaps == [("d1", Wanted("SICKO MODE", "Travis Scott", "track"), None, True)]
 
 
-def test_a_copy_kept_as_only_clean_isnt_swapped_again(make_check, store):
-    # SoulSync filed the last copy elsewhere, so it has an id of its own.
-    store.set_verdict("d2", 4096, "2026-11-16T10:00:00Z", CLEAN, "Travis Scott - SICKO MODE (Clean)")
+def test_a_clean_copy_landing_at_a_left_out_songs_path_is_heard_and_swapped(make_check, store):
+    # The left out song's every copy is in .nova-held, so what Navidrome lists under its id is a new file.
+    store.set_verdict("d1", 2048, "2026-11-01T10:00:00Z", CLEAN, "Travis Scott - SICKO MODE (Clean)")
     store.add("only_clean", "Travis Scott - SICKO MODE (Clean)", "3 copies came down clean", song_id="d1",
-              kept=["d2"])
-    check = make_check(library=FakeLibrary({"Astro": [{**SICKO, "id": "d2"}]}))
+              kept=["d1"], held=[{"original": "a.mp3", "held": "a.mp3", "sidecars": []}], at=CHECK_NOW - DAY)
+    check = make_check(library=FakeLibrary({"Astro": [SICKO]}, files={"d1": MOVED}), ears=FakeEars({"d1": CLEAN}))
 
     check.start()
+    finished(check)
 
-    assert finished(check)["total"] == 0
-    assert check.fakes.ears.heard == [] and check.fakes.swapper.swaps == []
+    assert check.fakes.ears.heard == ["d1"]
+    assert check.fakes.swapper.swaps == [("d1", Wanted("SICKO MODE", "Travis Scott", "track"), None, True)]
 
 
 DAY = 86400
@@ -388,26 +390,11 @@ def test_a_rejected_songs_changed_file_is_heard_again_after_thirty_days(make_che
     assert check.fakes.swapper.swaps == [("d1", Wanted("SICKO MODE", "Travis Scott", "track"), None, True)]
 
 
-@pytest.mark.parametrize("song_id, kept", [("d1", []), ("x1", ["d1"])])
-def test_a_song_which_only_came_down_clean_is_never_swapped_again_whatever_its_file_says(make_check, store, song_id,
-                                                                                         kept):
-    store.set_verdict("d1", 4096, "2026-11-16T10:00:00Z", CLEAN, "Travis Scott - SICKO MODE (Clean)")
-    store.add("only_clean", "Travis Scott - SICKO MODE (Clean)", "3 copies came down clean", song_id=song_id,
-              kept=kept, at=CHECK_NOW - 400 * DAY)
-    check = make_check(library=FakeLibrary({"Astro": [SICKO]}, files={"d1": MOVED}), ears=FakeEars({"d1": CLEAN}))
-
-    check.start()
-
-    assert finished(check)["total"] == 0
-    assert check.fakes.ears.heard == [] and check.fakes.swapper.swaps == []
-
-
-@pytest.mark.parametrize("kind", ["only_clean", "unsure"])
-def test_a_queued_song_whose_swap_ended_since_isnt_heard_or_swapped(make_check, store, kind):
+def test_a_queued_song_whose_swap_ended_since_isnt_heard_or_swapped(make_check, store):
     # Queued to be heard before the swap ended: the queue can be hours old, or from before a restart.
     store.save_check({"running": True, "done": 0, "total": 1, "current": None, "queue": [SICKO],
                       "last_finished": None})
-    store.add(kind, "Travis Scott - SICKO MODE (Clean)", "why", song_id="d1", kept=["d2"], at=CHECK_NOW - DAY)
+    store.add("unsure", "Travis Scott - SICKO MODE (Clean)", "why", song_id="d1", kept=["d2"], at=CHECK_NOW - DAY)
     check = make_check(library=FakeLibrary({"Astro": [SICKO]}), ears=FakeEars({"d1": CLEAN}))
 
     check.resume()
