@@ -644,6 +644,25 @@ class Swapper:
         with self._running_lock:
             return song_id in self._starting or self._swapping(song_id)
 
+    def hold(self, song_id: str) -> bool:
+        """
+        Takes a song against any swap or retry which might start on it, for Put back - atomically with a
+        swap's own start, so one can't begin between Put back's look and its move. Give it back with release.
+
+        Returns:
+            False if a swap or retry has the song in hand already, and nothing is held.
+        """
+        with self._running_lock:
+            if song_id in self._starting or self._swapping(song_id):
+                return False
+            self._starting.add(song_id)
+            return True
+
+    def release(self, song_id: str):
+        """Gives back a song taken with hold."""
+        with self._running_lock:
+            self._starting.discard(song_id)
+
     def _swapping(self, song_id: str) -> bool:
         """Whether a saved swap handles the song: as the song it swaps, or a copy a later try brought."""
         for swap in self.store.swaps():

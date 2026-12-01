@@ -2248,3 +2248,17 @@ def test_a_retry_the_page_stops_ends_as_not_landed_with_everything_held_and_list
     [again] = store.listed("only_clean")
     assert again["held"] == entry["held"] and again["tried"] == swapper.fakes.clock.now()
     assert store.swaps() == []
+
+
+def test_a_song_held_for_put_back_isnt_asked_for_again_until_it_is_given_back(make_swapper, music, store):
+    entry = _left_out_entry(make_swapper, store, music)
+    swapper = make_swapper()
+    swapper.fakes.soulsync.lands = [None]
+
+    assert swapper.hold(entry["song_id"]) is True and swapper.hold(entry["song_id"]) is False
+    assert swapper.retry(entry) is None
+    assert swapper.fakes.soulsync.found == [] and swapper.fakes.admin.forgot == []
+
+    swapper.release(entry["song_id"])
+
+    assert swapper.retry(entry) is not None

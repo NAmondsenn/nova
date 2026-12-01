@@ -252,30 +252,43 @@ class CleanCheck:
             if entry is None:
                 return {"success": False, "message": "That song isn't on the Left out list."}
             name = entry.get("name") or "That song"
-            if self._being_swapped(song_id):
+            # Held, so a retry can't start on the song meanwhile - and asked again for the entry after, as a
+            # retry which ended just before may have taken it off the list.
+            if self._being_swapped(song_id) or not self._swapper.hold(song_id):
                 return {"success": False, "message": f"{name} is being asked for again, so it can't be put back "
                                                      f"until that ends."}
             try:
-                saved = original_of(entry)
-                held = Held(saved["original"], saved["held"], [tuple(pair) for pair in saved.get("sidecars") or ()])
-                folder = self._folder()
-                problem = folder.usable() if folder is not None else "no music folder is set"
-                if problem:
-                    return {"success": False, "message": f"Couldn't put {name} back: {problem}."}
-                result = folder.put_back(held)
-            except (KeyError, TypeError, ValueError):
-                return {"success": False, "message": f"Couldn't put {name} back: what Nova saved of it isn't readable."}
-            if result == NEW_COPY:
-                logger.info(f"{name} wasn't put back: a file is already at its path")
-                return {"success": False, "message": f"A file is already at {held.original}, so nothing was moved. "
-                                                     f"Take it away first if you want {name} back."}
-            if result == HELD_GONE:
-                return {"success": False, "message": f"The original of {name} isn't in the holding folder any more, "
-                                                     f"so there is nothing to put back."}
-            if result != PUT_BACK:
-                return {"success": False, "message": f"Couldn't put {name} back: {result}."}
-            logger.info(f"{name} was put back on his word that it is explicit")
-            return {"success": True, "message": self._word_kept(folder, held, entry, name)}
+                entry = next((e for e in self._store.listed("only_clean")
+                              if e.get("song_id") == song_id and e.get("held")), None)
+                if entry is None:
+                    return {"success": False, "message": "That song isn't on the Left out list."}
+                return self._put_back_held(entry, name)
+            finally:
+                self._swapper.release(song_id)
+
+    def _put_back_held(self, entry: Dict, name: str) -> Dict:
+        """Put back, with the song held against a swap or a retry - see put_back."""
+        try:
+            saved = original_of(entry)
+            held = Held(saved["original"], saved["held"], [tuple(pair) for pair in saved.get("sidecars") or ()])
+            folder = self._folder()
+            problem = folder.usable() if folder is not None else "no music folder is set"
+            if problem:
+                return {"success": False, "message": f"Couldn't put {name} back: {problem}."}
+            result = folder.put_back(held)
+        except (KeyError, TypeError, ValueError):
+            return {"success": False, "message": f"Couldn't put {name} back: what Nova saved of it isn't readable."}
+        if result == NEW_COPY:
+            logger.info(f"{name} wasn't put back: a file is already at its path")
+            return {"success": False, "message": f"A file is already at {held.original}, so nothing was moved. "
+                                                 f"Take it away first if you want {name} back."}
+        if result == HELD_GONE:
+            return {"success": False, "message": f"The original of {name} isn't in the holding folder any more, "
+                                                 f"so there is nothing to put back."}
+        if result != PUT_BACK:
+            return {"success": False, "message": f"Couldn't put {name} back: {result}."}
+        logger.info(f"{name} was put back on his word that it is explicit")
+        return {"success": True, "message": self._word_kept(folder, held, entry, name)}
 
     def _word_kept(self, folder: MusicFolder, held: Held, entry: Dict, name: str) -> str:
         """

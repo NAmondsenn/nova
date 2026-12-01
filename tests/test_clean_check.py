@@ -114,6 +114,8 @@ class FakeSwapper:
         self.cancels = []
         # The songs it is swapping or asking for again just now.
         self.busy = set()
+        # Set by a test to run as a song is taken by Put back.
+        self.on_hold = None
         # Set by a test to run as a song is asked for again.
         self.on_retry = None
 
@@ -124,6 +126,17 @@ class FakeSwapper:
 
     def busy_with(self, song_id):
         return song_id in self.busy
+
+    def hold(self, song_id):
+        if song_id in self.busy:
+            return False
+        if self.on_hold:
+            self.on_hold(song_id)
+        self.busy.add(song_id)
+        return True
+
+    def release(self, song_id):
+        self.busy.discard(song_id)
 
     def retry(self, entry, cancel=None):
         self.retries.append(entry["song_id"])
@@ -972,6 +985,26 @@ def test_put_back_is_refused_while_the_swapper_is_starting_or_running_on_the_son
 
     assert result["success"] is False and "being asked for again" in result["message"]
     assert os.path.exists(os.path.join(music, HELD, ORIGINAL)) and store.listed("only_clean")
+
+
+def test_put_back_holds_the_song_against_a_retry_and_gives_it_back(left_out, store):
+    seen = []
+    left_out.fakes.swapper.on_hold = lambda song_id: seen.append(song_id)
+
+    left_out.put_back("e1")
+
+    assert seen == ["e1"] and left_out.fakes.swapper.busy == set()
+
+
+def test_put_back_looks_again_once_it_holds_the_song_in_case_a_retry_ended_just_before(left_out, store, music):
+    # A retry which ended swapped between Put back's first look and its hold has taken the entry off the list.
+    left_out.fakes.swapper.on_hold = lambda song_id: store.discard("only_clean", song_id)
+
+    result = left_out.put_back("e1")
+
+    assert result == {"success": False, "message": "That song isn't on the Left out list."}
+    assert os.path.exists(os.path.join(music, HELD, ORIGINAL)) and left_out.fakes.swapper.busy == set()
+    assert not store.on_his_word(ORIGINAL, len(b"the clean original"))
 
 
 def test_put_back_says_when_navidrome_couldnt_be_asked_to_scan_and_still_puts_it_back(left_out, store, music):
