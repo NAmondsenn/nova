@@ -977,6 +977,20 @@ def test_put_back_returns_the_original_and_its_lyrics_scans_and_takes_it_off_the
     assert store.verdict("e1") is None
 
 
+def test_put_back_returns_the_copy_with_the_songs_own_id_even_when_a_try_is_listed_first(left_out, store, music):
+    [entry] = store.listed("only_clean")
+    store.add("only_clean", entry["name"], entry["reason"], **{**{k: v for k, v in entry.items()
+                                                                  if k not in ("name", "reason")},
+                                                                "held": list(reversed(entry["held"]))})
+
+    result = left_out.put_back("e1")
+
+    assert result["success"] is True
+    with open(os.path.join(music, ORIGINAL), "rb") as file:
+        assert file.read() == b"the clean original"
+    assert os.path.exists(os.path.join(music, HELD, "Artist/One/try.mp3"))
+
+
 def test_put_back_moves_nothing_when_a_file_sits_at_the_original_path(left_out, store, music):
     os.makedirs(os.path.join(music, "Artist/One"), exist_ok=True)
     with open(os.path.join(music, ORIGINAL), "wb") as file:

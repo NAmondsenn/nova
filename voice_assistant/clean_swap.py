@@ -33,7 +33,7 @@ import requests
 
 from voice_assistant import clean_compare, deezer, music
 from voice_assistant.clean_ear import Thresholds, Verdict, count_lyric_swears, judge
-from voice_assistant.clean_store import CleanStore
+from voice_assistant.clean_store import CleanStore, original_of
 from voice_assistant.downloads import NAVIDROME_ERRORS, POLL_EVERY, SCAN_AFTER, Wanted, song_limit, swap_said
 from voice_assistant.listener import DECODE_PREVIEW, ListenError, Listener, decode
 from voice_assistant.music_folder import HELD, MusicFolder, MusicFolderError
@@ -591,7 +591,8 @@ class Swapper:
         held = [saved for saved in entry.get("held") or () if isinstance(saved, dict)]
         song_id, title = entry.get("song_id"), entry.get("title")
         name = entry.get("name") or title or ""
-        if not (held and held[0].get("original") and held[0].get("held") and song_id and title):
+        original = original_of({**entry, "held": held})
+        if not (original and original.get("original") and original.get("held") and song_id and title):
             return None
         forgotten = bool(entry.get("forgotten"))
         parts = self._parts(admin_needed=not forgotten)
@@ -607,7 +608,7 @@ class Swapper:
                     "name": name, "named": name, "satellite": None, "quiet": True, "title": title,
                     "artist": entry.get("artist") or "", "album": entry.get("album"),
                     "copy": {"id": song_id, "title": title, "artist": entry.get("artist") or "",
-                             "rel": held[0]["original"]},
+                             "rel": original["original"]},
                     "held": deepcopy(held), "tries": 0, "forgotten": forgotten,
                     "retry": {"at": entry.get("at")}}
             with self._running_lock:
@@ -788,6 +789,8 @@ class Swapper:
                         "rel": rel}
         swap["pending"] = []
         swap["stage"] = SETTING_ASIDE
+        # The original is set aside again as the first of the held copies, where Put back and a retry read it.
+        swap["reholding"] = True
         if not swap.get("rejected"):
             swap["rejected"] = {"kind": "left_out", "reason": swap.get("reason") or WENT_WRONG, "listed": None,
                                 "ids": []}
@@ -864,7 +867,11 @@ class Swapper:
                         return outcome
                     return self._end(swap, "couldnt", e.reason)
                 # With the copy's id, so the library check knows it.
-                swap["held"].append({**asdict(held), "id": swap["copy"].get("id")})
+                record = {**asdict(held), "id": swap["copy"].get("id")}
+                if swap.pop("reholding", False):
+                    swap["held"].insert(0, record)
+                else:
+                    swap["held"].append(record)
                 if not rejected:
                     self._next(swap, DROPPING)
                 elif swap.get("pending"):

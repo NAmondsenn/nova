@@ -1840,6 +1840,25 @@ def test_a_swap_whose_original_the_old_nova_put_back_before_it_stopped_sets_it_a
     assert swapper.fakes.soulsync.requested == []
 
 
+def test_the_original_set_aside_again_is_the_first_of_the_held_copies_with_a_try_beside_it(make_swapper, music,
+                                                                                         store):
+    put(music, f"{HELD}/Gunna/The Last Wun/endless (2).mp3", b"clean try 1")
+    store.save_swap(_saved(
+        stage="putting_back", tries=1, quiet=True, reason="SoulSync didn't bring another copy in time",
+        held=[{"original": ENDLESS_REL, "held": ENDLESS_REL, "sidecars": [], "id": f"id-{ENDLESS_REL}"},
+              {"original": ENDLESS_REL, "held": "Gunna/The Last Wun/endless (2).mp3", "sidecars": [], "id": "t1"}]))
+    swapper = make_swapper()
+
+    swapper.resume()
+
+    # Put Back and a retry read the original as the first held copy, so it is the first, not the last.
+    [entry] = store.listed("only_clean")
+    assert [saved["id"] for saved in entry["held"]] == [f"id-{ENDLESS_REL}", "t1"]
+    assert [saved["held"] for saved in entry["held"]] == [ENDLESS_REL, "Gunna/The Last Wun/endless (2).mp3"]
+    assert entry["kept"] == ["t1"]
+    assert read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
+
+
 def test_a_restart_between_moving_a_later_copy_and_saving_it_leaves_everything_held(make_swapper, music, store):
     _second_try_saved(store, music)
     # Moved, as set_aside would have, before the swap could save where.
@@ -2120,3 +2139,16 @@ def test_an_entry_which_holds_nothing_is_never_asked_for_again(make_swapper, sto
 
     assert swapper.retry({"name": "Old - Entry", "song_id": "o1", "title": "Entry", "artist": "Old"}) is None
     assert swapper.fakes.soulsync.found == []
+
+
+def test_a_retry_forgets_the_copy_with_the_songs_own_id_even_when_a_try_is_listed_first(make_swapper, music, store):
+    entry = _left_out_entry(make_swapper, store, music)
+    attempt = {"original": "Gunna/The Last Wun/other.mp3", "held": "Gunna/The Last Wun/other.mp3", "sidecars": [],
+               "id": "t1"}
+    entry = {**entry, "held": [attempt] + entry["held"]}
+    swapper = make_swapper()
+    swapper.fakes.soulsync.lands = [None]
+
+    swapper.retry(entry)
+
+    assert swapper.fakes.admin.forgot == [("endless", "Gunna", ENDLESS_REL)]

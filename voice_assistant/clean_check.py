@@ -25,7 +25,7 @@ from typing import Callable, Dict, List, Optional, Set
 
 import requests
 
-from voice_assistant.clean_store import KINDS, CleanStore
+from voice_assistant.clean_store import KINDS, CleanStore, original_of
 from voice_assistant.clean_swap import Ears, Swapper, song_name
 from voice_assistant.downloads import NAVIDROME_ERRORS, Wanted, _without_clean_note
 from voice_assistant.music_folder import HELD_GONE, NEW_COPY, PUT_BACK, Held, MusicFolder
@@ -261,7 +261,7 @@ class CleanCheck:
                 return {"success": False, "message": f"{name} is being asked for again, so it can't be put back "
                                                      f"until that ends."}
             try:
-                saved = entry["held"][0]
+                saved = original_of(entry)
                 held = Held(saved["original"], saved["held"], [tuple(pair) for pair in saved.get("sidecars") or ()])
                 folder = self._folder()
                 problem = folder.usable() if folder is not None else "no music folder is set"

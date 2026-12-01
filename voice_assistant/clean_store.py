@@ -528,6 +528,21 @@ class CleanStore:
             logger.warning(f"Kept the unreadable file as {target}")
 
 
+def original_of(entry: Dict) -> Optional[Dict]:
+    """
+    The record of a Left out entry's original among the copies it holds: the first with the song's own id,
+    else the first copy (a swap holds the original first). Put back and a retry read it.
+
+    Args:
+        entry: A Left out entry, with its song_id and held list.
+
+    Returns:
+        The held record (a Held as a dict, with its id), or None if the entry holds none.
+    """
+    held = [saved for saved in entry.get("held") or () if isinstance(saved, dict)]
+    return next((saved for saved in held if saved.get("id") == entry.get("song_id")), held[0] if held else None)
+
+
 def _capped(entries: List[Dict]) -> List[Dict]:
     """
     The newest LIST_LIMIT entries - except that an entry which holds copies in .nova-held is never
