@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 import requests
 
-from voice_assistant import clean_check, clean_swap, deezer
+from voice_assistant import clean_check, clean_store, clean_swap, deezer
 from voice_assistant.clean_check import CleanCheck
 from voice_assistant.clean_ear import Verdict
 from voice_assistant.clean_store import CleanStore
@@ -1109,3 +1109,93 @@ def test_a_left_out_song_put_back_or_swapped_meanwhile_isnt_asked_for(make_check
     finished(check)
 
     assert len(check.fakes.swapper.retries) == 1
+
+
+# Judging the library once more (decision 0044, section 7)
+
+TEN_SWEARS = "\n".join(["fuck this", "shit that", "bitch please", "fuck it", "shit no"] * 2)
+ONE_SWEAR = "fuck this\nla la"
+
+
+def judged_the_old_way(store, song_id, verdict, name):
+    """A verdict as an earlier Nova kept it: the same file as the library has now, and no method number."""
+    store.set_verdict(song_id, 4096, "2026-11-16T10:00:00Z", verdict, name)
+    store._state["verdicts"][song_id].pop("method")
+
+
+@pytest.fixture
+def old_library(store, make_check, make_config, monkeypatch):
+    """
+    A check, with real Ears, over four songs the library already judged: one heard explicit, one checked by
+    hand, one compared explicit, one counted too few swears. Deezer lists nothing and is asked about each song it
+    is asked about, noted in 'asked'; the listening worker must never be used.
+    """
+    songs = [{"id": f"h{number}", "title": title, "artist": "Artist", "album": "One", "duration": 120}
+             for number, title in ((1, "Heard Explicit"), (2, "By Hand"), (3, "Compared"), (4, "Too Few"))]
+    asked = []
+    monkeypatch.setattr(clean_swap, "decode", lambda audio: np.zeros(16000, dtype=np.float32))
+    monkeypatch.setattr(deezer, "versions", lambda artist, title, duration: asked.append(title) or [])
+    lyrics = {"h1": TEN_SWEARS, "h2": TEN_SWEARS, "h3": TEN_SWEARS, "h4": ONE_SWEAR}
+    library = FakeLibrary({"One": songs})
+    listener = SimpleNamespace(lock=threading.RLock(), transcribe=lambda *args, **kwargs: pytest.fail("listened"))
+    ears = Ears(make_config(), lambda: library, listener,
+                lambda _library: SimpleNamespace(for_song=lambda song: (lyrics[song["id"]], "navidrome")), store)
+    judged_the_old_way(store, "h1", Verdict("explicit", 10, 9), "Artist - Heard Explicit")
+    judged_the_old_way(store, "h2", Verdict("explicit", 10, 10, "checked by hand 20 Nov 2026: matches an explicit copy"),
+                       "Artist - By Hand")
+    judged_the_old_way(store, "h3", Verdict("explicit", 10, 0, how="compared", detail="explicit release 0.98 matches"),
+                       "Artist - Compared")
+    judged_the_old_way(store, "h4", Verdict("too_few", 1, 0), "Artist - Too Few")
+    check = make_check(library=library, ears=ears)
+    check.asked = asked
+    return check
+
+
+def test_the_first_check_judges_again_what_was_heard_or_wasnt_explicit_and_leaves_hand_and_compared_ones(
+        old_library, store):
+    old_library.start()
+    state = finished(old_library)
+
+    # Compared with Deezer: the heard explicit one and the too few one. Not the hand one, nor the one
+    # compared as explicit before. The ear's verdict is reused where the comparison says nothing.
+    assert sorted(old_library.asked) == ["Heard Explicit", "Too Few"]
+    assert state["done"] == 2 and state["total"] == 2
+    assert store.verdict("h1")["verdict"]["kind"] == "explicit" and store.verdict("h1")["method"] == clean_store.METHOD
+    assert store.verdict("h4")["method"] == clean_store.METHOD
+    reason = store.verdict("h2")["verdict"]["reason"]
+    assert reason.startswith("checked by hand") and "method" not in store.verdict("h2")
+    assert "method" not in store.verdict("h3")
+    assert old_library.fakes.swapper.swaps == []
+
+
+def test_a_second_check_doesnt_judge_them_again(old_library, store):
+    old_library.start()
+    finished(old_library)
+    old_library.asked.clear()
+
+    old_library.start()
+    state = finished(old_library)
+
+    assert old_library.asked == [] and state["total"] == 0
+
+
+def test_a_check_stopped_part_way_leaves_the_rest_to_be_judged_next_time(old_library, store, monkeypatch):
+    def stopping(artist, title, duration):
+        # Stop pressed while the first song is judged: the check ends once that song is done.
+        old_library.stop()
+        old_library.asked.append(title)
+        return []
+
+    monkeypatch.setattr(deezer, "versions", stopping)
+    old_library.start()
+    finished(old_library)
+    judged = [song for song in ("h1", "h4") if store.verdict(song).get("method") == clean_store.METHOD]
+    assert len(judged) == 1
+
+    old_library.asked.clear()
+    monkeypatch.setattr(deezer, "versions", lambda artist, title, duration: old_library.asked.append(title) or [])
+    old_library.start()
+    finished(old_library)
+
+    assert len(old_library.asked) == 1
+    assert all(store.verdict(song).get("method") == clean_store.METHOD for song in ("h1", "h4"))

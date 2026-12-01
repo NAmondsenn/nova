@@ -568,7 +568,8 @@ class CleanCheck:
             if OUT_OF_REACH.match(str(e)):
                 raise requests.ConnectionError() from None
             return "hear"
-        if not self._store.known(song["id"], file["size"], file["updated"]):
+        if not self._store.known(song["id"], file["size"], file["updated"]) or self._store.rejudge_due(song["id"]):
+            # Or judged before decision 0044's way of judging, which is done once more for each (section 7).
             return "hear"
         kind = ((self._store.verdict(song["id"]) or {}).get("verdict") or {}).get("kind")
         if kind in ("clean", "unsure"):

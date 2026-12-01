@@ -180,7 +180,7 @@ def test_a_song_heard_saying_enough_of_its_swears_is_explicit_and_kept(make_ears
     assert ears.hear(ENDLESS) == Verdict("explicit", 10, 5)
     assert store.verdict("e1") == {"size": 4096, "updated": "2026-11-16T10:00:00Z", "name": "Gunna - endless",
                                    "verdict": {"kind": "explicit", "expected": 10, "heard": 5, "reason": ""},
-                                   "how": "heard", "detail": ""}
+                                   "how": "heard", "detail": "", "method": clean_store.METHOD}
     assert store.known("e1", 4096, "2026-11-16T10:00:00Z")
     assert decoded == [b"made-up audio of e1"]
 

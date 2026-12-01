@@ -33,6 +33,10 @@ KINDS = ("swapped", "only_clean", "unsure", "couldnt")
 # checks of 20 Nov 2026 ("checked by hand 20 Nov 2026: matches an explicit copy") and a Put back on his
 # word. No check judges such a verdict again (decision 0044, sections 6 and 7).
 GIVEN_BY_HAND = ("checked by hand", "marked explicit on his word")
+# The version of how songs are judged, kept with each verdict. 0044 made it 2: a verdict kept before it has no
+# number, and is judged again once (see rejudge_due) - a number on each rather than one for the whole store, so a
+# check stopped or a restart part way through goes on with those still to do.
+METHOD = 2
 # A list never grows past this; the oldest entries fall off the end - bar those which hold copies in .nova-held.
 LIST_LIMIT = 200
 
@@ -101,7 +105,8 @@ class CleanStore:
             OSError if it couldn't be saved; the store is as it was.
         """
         record = {"size": size, "updated": updated, "name": name, "verdict": _plain(verdict),
-                  "how": getattr(verdict, "how", "heard"), "detail": getattr(verdict, "detail", "")}
+                  "how": getattr(verdict, "how", "heard"), "detail": getattr(verdict, "detail", ""),
+                  "method": METHOD}
         with self._lock:
             verdicts = dict(self._state["verdicts"])
             verdicts[song_id] = record
@@ -152,6 +157,25 @@ class CleanStore:
             record = self._state["verdicts"].get(song_id)
         return (record is not None and record.get("size") == size and record.get("updated") == updated
                 and not record.get("failures"))
+
+    def rejudge_due(self, song_id: str) -> bool:
+        """
+        Args:
+            song_id: Navidrome's id for the song.
+
+        Returns:
+            True if the song's verdict was made before decision 0044's method and is to be judged again once
+            (section 7): every one which isn't explicit, and every one which was heard, whether explicit or not.
+            One given by hand ("checked by hand", "marked explicit on his word") stands, and so does one which
+            only counts failed tries, which is tried again anyway.
+        """
+        record = self.verdict(song_id)
+        if record is None or record.get("failures") or self.given_by_hand(song_id):
+            return False
+        method = record.get("method")
+        if isinstance(method, int) and not isinstance(method, bool) and method >= METHOD:
+            return False
+        return (record.get("verdict") or {}).get("kind") != "explicit" or record.get("how") == "heard"
 
     def drop_verdict(self, song_id: str):
         """
@@ -438,6 +462,8 @@ class CleanStore:
                 record.pop("how", None)
             if not isinstance(record.get("detail"), str):
                 record.pop("detail", None)
+            if not isinstance(record.get("method"), int) or isinstance(record.get("method"), bool):
+                record.pop("method", None)
             if not isinstance(record.get("failures"), int) or isinstance(record.get("failures"), bool):
                 record.pop("failures", None)
         state["verdicts"] = verdicts

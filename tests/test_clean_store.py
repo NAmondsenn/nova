@@ -675,3 +675,23 @@ def test_a_verdict_given_by_hand_is_told_from_one_nova_made(tmp_path):
     store.set_verdict("c", 1, UPDATED, Verdict("explicit", 10, 9, "heard"), "C")
 
     assert [store.given_by_hand(song) for song in "abcd"] == [True, True, False, False]
+
+
+def test_a_verdict_is_due_to_be_judged_again_once_unless_explicit_by_comparison_or_given_by_hand(tmp_path):
+    store = CleanStore(str(tmp_path / "clean_songs.json"))
+    cases = {"heard_explicit": Verdict("explicit", 10, 9), "too_few": Verdict("too_few", 1, 0),
+             "compared_explicit": Verdict("explicit", 10, 0, how="compared"),
+             "by_hand": Verdict("explicit", 19, 19, "checked by hand 20 Nov 2026: matches an explicit copy")}
+    for song_id, verdict in cases.items():
+        store.set_verdict(song_id, 1, UPDATED, verdict, song_id)
+        # As a store of before 0044 kept it: no method number.
+        store._state["verdicts"][song_id].pop("method")
+
+    assert {song_id: store.rejudge_due(song_id) for song_id in cases} == {
+        "heard_explicit": True, "too_few": True, "compared_explicit": False, "by_hand": False}
+
+    # Judged with the new method - kept as it is now - none is due, and the number survives a reload.
+    for song_id, verdict in cases.items():
+        store.set_verdict(song_id, 1, UPDATED, verdict, song_id)
+    reloaded = CleanStore(str(tmp_path / "clean_songs.json"))
+    assert not any(reloaded.rejudge_due(song_id) for song_id in cases) and not reloaded.rejudge_due("unknown")
