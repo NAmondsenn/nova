@@ -129,3 +129,49 @@ def test_a_redirect_or_a_failed_fetch_is_a_plain_error():
     with pytest.raises(DeezerError):
         preview(PREVIEW, FakeSession(requests.Timeout("slow")))
     assert deezer.PREVIEW_LIMIT == 2 * 1024 * 1024
+
+
+@pytest.mark.parametrize("ours, theirs", [
+    ("Beyonc\u00e9", "Beyonce"), ("Beyonce", "Beyonc\u00e9"),
+    ("Lil Baby & Gunna", "Gunna"),            # Any name of the joined artist, not only the first.
+    ("Travis Scott, Drake, Gunna", "Gunna"),
+])
+def test_names_are_folded_and_every_joined_name_is_tried(ours, theirs):
+    found, _ = _search([_result(artist=theirs)], artist=ours)
+    assert len(found) == 1
+
+
+def test_an_artist_name_inside_a_longer_word_is_not_the_artist():
+    found, _ = _search([_result(artist="Gunnar Olla"), _result(artist="The Gunna Show", id=2)])
+    assert [v.id for v in found] == [2]
+
+
+def test_a_result_with_a_non_numeric_id_or_label_is_skipped_not_raised():
+    found, _ = _search([_result(id="abc"), _result(explicit="yes", id=2), _result(id=3, explicit=None)])
+    assert [v.id for v in found] == [3]
+
+
+def test_a_session_it_made_is_closed(monkeypatch):
+    made = []
+
+    class Made(FakeSession):
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    def make():
+        made.append(Made(FakeResponse({"data": []}) if len(made) == 0 else FakeResponse(chunks=[b"x"])))
+        return made[-1]
+
+    monkeypatch.setattr(deezer.requests, "Session", make)
+    versions("Gunna", "Endless", 150)
+    preview(PREVIEW)
+    assert len(made) == 2 and all(session.closed for session in made)
+
+
+def test_a_preview_which_trickles_in_past_the_deadline_is_given_up(monkeypatch):
+    clock = iter([0, 1, 31, 32])
+    monkeypatch.setattr(deezer.time, "monotonic", lambda: next(clock))
+    with pytest.raises(DeezerError, match="too slow"):
+        preview(PREVIEW, FakeSession(FakeResponse(chunks=[b"a", b"b", b"c"])))

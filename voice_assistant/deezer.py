@@ -11,6 +11,8 @@ a clean edit can have a title of its own, so a release is matched by its artist 
 
 import logging
 import re
+import time
+import unicodedata
 from dataclasses import dataclass
 from typing import List, Optional
 from urllib.parse import urlparse
@@ -26,7 +28,8 @@ SEARCH = "https://api.deezer.com/search"
 TIMEOUT = 10
 
 # How many results Deezer is asked for. Its plain search lists a song's releases among the
-# first few, so a few more than that is enough.
+# first few, so a few more than that is enough: the calibration behind decision 0044 took the
+# first 10 and found every release it was looking for.
 LIMIT = 25
 
 # How far, in seconds, a release's length can be from the file's and still be its recording.
@@ -34,6 +37,10 @@ LENGTH_WINDOW = 3
 
 # The most bytes of a preview taken. A preview is 30 seconds of mp3, around 500 KB.
 PREVIEW_LIMIT = 2 * 1024 * 1024
+
+# Seconds in all a preview has to arrive in: TIMEOUT is only the wait for each piece, so a
+# server sending a byte at a time would otherwise hold the check for as long as it liked.
+PREVIEW_DEADLINE = 30
 
 # The hosts a preview is fetched from, with their subdomains, and no others.
 PREVIEW_HOSTS = ("dzcdn.net", "deezer.com")
@@ -73,7 +80,17 @@ def versions(artist: str, title: str, length_seconds: float, session=None) -> Li
     Raises:
         DeezerError: Deezer couldn't be asked, or answered something unreadable.
     """
+    owned = session is None
     session = session or requests.Session()
+    try:
+        return _search(session, artist, title, length_seconds)
+    finally:
+        if owned:
+            session.close()
+
+
+def _search(session, artist: str, title: str, length_seconds: float) -> List[Version]:
+    """The work of versions, with the session it is to use."""
     try:
         response = session.get(SEARCH, params={"q": f"{artist} {title}", "limit": LIMIT}, timeout=TIMEOUT)
         response.raise_for_status()
@@ -109,7 +126,18 @@ def preview(url: str, session=None) -> bytes:
     """
     if not _allowed(url):
         raise DeezerError("the preview isn't on a Deezer address")
+    owned = session is None
     session = session or requests.Session()
+    try:
+        return _fetch(session, url)
+    finally:
+        if owned:
+            session.close()
+
+
+def _fetch(session, url: str) -> bytes:
+    """The work of preview, with the session it is to use."""
+    deadline = time.monotonic() + PREVIEW_DEADLINE
     try:
         # Redirects are not followed: one could lead off Deezer's hosts.
         response = session.get(url, timeout=TIMEOUT, stream=True, allow_redirects=False)
@@ -122,6 +150,8 @@ def preview(url: str, session=None) -> bytes:
                 data += chunk
                 if len(data) > PREVIEW_LIMIT:
                     raise DeezerError("the preview is too big")
+                if time.monotonic() > deadline:
+                    raise DeezerError("the preview is too slow to come")
     except requests.RequestException as e:
         logger.warning(f"Couldn't fetch a Deezer preview: {type(e).__name__}")
         raise DeezerError("couldn't fetch the preview") from e
@@ -140,11 +170,21 @@ def _allowed(url) -> bool:
     return parts.scheme == "https" and any(host == name or host.endswith("." + name) for name in PREVIEW_HOSTS)
 
 
+def _fold(name: str) -> str:
+    """A name in lower case with its accents off, so "Beyonc\u00e9" and "Beyonce" are one."""
+    return "".join(c for c in unicodedata.normalize("NFKD", name.lower()) if not unicodedata.combining(c)).strip()
+
+
 def _names(artist: str) -> List[str]:
-    """The artist as written, then its first name, lower case: "A & B" is looked for as "a & b" and "a"."""
-    whole = artist.strip().lower()
-    first = SEPARATORS.split(artist, maxsplit=1)[0].strip().lower()
-    return [name for name in dict.fromkeys([whole, first]) if name]
+    """The artist as written, then each name in it, folded: "A & B" is looked for as "a & b", "a" and "b"."""
+    names = [_fold(artist)] + [_fold(part) for part in SEPARATORS.split(artist)]
+    return [name for name in dict.fromkeys(names) if name]
+
+
+def _named(by: str, names: List[str]) -> bool:
+    """Whether any of the names is in an artist's name as a whole word: "gunna" is in "Gunna & Lil Baby" but not "Gunnar"."""
+    by = _fold(by)
+    return any(re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", by) for name in names)
 
 
 def _version(result, names: List[str], length_seconds: float) -> Optional[Version]:
@@ -154,14 +194,18 @@ def _version(result, names: List[str], length_seconds: float) -> Optional[Versio
     by = (result.get("artist") or {}).get("name") if isinstance(result.get("artist"), dict) else None
     length = result.get("duration")
     link = result.get("preview")
-    if not isinstance(by, str) or not any(name in by.lower() for name in names):
+    if not isinstance(by, str) or not _named(by, names):
         return None
     if isinstance(length, bool) or not isinstance(length, (int, float)) or abs(length - length_seconds) > LENGTH_WINDOW:
         return None
     if not isinstance(link, str) or not link:
         return None
     album = result.get("album")
-    return Version(explicit_content_lyrics=int(result.get("explicit_content_lyrics") or 0),
-                   title=str(result.get("title") or ""),
+    try:
+        label = int(result.get("explicit_content_lyrics") or 0)
+        deezer_id = int(result.get("id") or 0)
+    except (TypeError, ValueError):
+        return None
+    return Version(explicit_content_lyrics=label, title=str(result.get("title") or ""),
                    album=str(album.get("title") or "") if isinstance(album, dict) else "",
-                   preview=link, id=int(result.get("id") or 0))
+                   preview=link, id=deezer_id)
