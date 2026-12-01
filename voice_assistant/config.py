@@ -191,6 +191,7 @@ LIMITS: Dict[Tuple[str, str], Limit] = {
     ("clean_check", "compare_gap"): Limit("number", 0, 1),
     ("clean_check", "compare_gap_seconds"): Limit("number", 0.02, 30),
     ("clean_check", "compare_lowest"): Limit("number", 0, 1),
+    ("clean_check", "compare_related"): Limit("number", 0, 1),
     ("clean_check", "music_folder"): Limit("path"),
     # The nightly check's time, and the weekly note's day and time (decision 0022, section 8). The day is kept as
     # written, "Monday" or "monday", and read in any capitals.

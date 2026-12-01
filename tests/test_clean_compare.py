@@ -92,31 +92,53 @@ def test_features_match_the_frames_taken_whole():
     assert np.allclose(whole, chunked)
 
 
-def _r(matches=False, differs=False):
-    return Comparison(0.0, 0.0, 0.0, same_recording=matches or differs, matches=matches, differs=differs)
-
-
-M, D, N = _r(matches=True), _r(differs=True), _r()
+def _r(kind):
+    # How one preview compared: "M" matches; "G" the same recording with gaps; "L" the same recording with no
+    # gap but a low lowest point (a remaster); "R" related (median 0.90) but not the same recording, as In My
+    # Feelings is to its edit; "N" another song of the same length (median 0.3).
+    if kind == "M":
+        return Comparison(0.0, 0.98, 0.95, same_recording=True, matches=True, related=True)
+    if kind == "G":
+        return Comparison(0.0, 0.95, 0.5, [(1.0, 0.3)], same_recording=True, differs=True, gapped=True, related=True)
+    if kind == "L":
+        return Comparison(0.0, 0.95, 0.6, same_recording=True, differs=True, related=True)
+    if kind == "R":
+        return Comparison(0.0, 0.90, 0.5, related=True)
+    return Comparison(0.0, 0.3, 0.0)
 
 
 @pytest.mark.parametrize("results, expected", [
-    ([(1, M), (3, D)], "explicit"),
-    ([(1, M)], None),                    # Only the explicit release: its preview may hold no swear.
-    ([(1, M), (3, M)], None),            # Both match: the preview has nothing to tell them by.
-    ([(1, M), (3, N)], None),            # The edited one isn't the same recording: nothing to say.
-    ([(1, M), (3, D), (3, M)], None),
-    ([(3, M), (1, D)], "clean"),
-    ([(3, M)], "clean"),
-    ([(3, M), (1, N)], "clean"),
-    ([(1, D), (3, N)], "clean"),         # Differs from an explicit release and matches none.
-    ([(1, D)], "clean"),
-    ([(1, D), (3, D)], "clean"),
-    ([(1, N), (3, N)], None),
+    ([(1, "M"), (3, "R")], "explicit"),             # In My Feelings: the edit is the same song at 0.90, no gaps.
+    ([(1, "M"), (3, "G")], "explicit"),
+    ([(1, "M"), (3, "L")], "explicit"),
+    ([(1, "M"), (1, "G"), (3, "R")], "explicit"),
+    ([(1, "M")], None),                              # Only the explicit release: its preview may hold no swear.
+    ([(1, "M"), (3, "M")], None),                    # Both match: the preview has nothing to tell them by.
+    ([(1, "M"), (3, "N")], None),                    # The edited one is a different song: nothing to say.
+    ([(1, "M"), (3, "M"), (3, "G")], None),
+    ([(3, "M")], None),                              # Matching an edit alone is never clean without explicit evidence.
+    ([(3, "M"), (1, "N")], None),
+    ([(3, "M"), (1, "G")], "clean"),
+    ([(3, "M"), (1, "L")], "clean"),
+    ([(3, "M"), (1, "R")], "clean"),
+    ([(1, "G")], "clean"),                           # Gaps against an explicit release are the censor's.
+    ([(1, "G"), (3, "N")], "clean"),
+    ([(1, "G"), (3, "G")], "clean"),
+    ([(1, "L")], None),                              # A remaster's low point alone is not clean.
+    ([(1, "R")], None),
+    ([(1, "N"), (3, "N")], None),
     ([], None),
-    ([(0, M), (0, D)], None),            # Releases with nothing to censor say nothing.
+    ([(0, "M"), (0, "G"), (2, "M")], None),         # Releases with nothing to censor say nothing.
 ])
 def test_the_verdict_follows_the_rules(results, expected):
-    assert verdict(results) == expected
+    assert verdict([(kind, _r(how)) for kind, how in results]) == expected
+
+
+def test_a_gap_makes_a_preview_gapped_and_median_makes_it_related():
+    gapped = compare(features(SONG), features(_cut(SLICE, [(1.0, 0.3)])))
+    assert gapped.gapped and gapped.related
+    assert compare(features(SONG), features(SLICE), Thresholds(related=1.5)).related is False
+    assert not compare(features(SONG), features(SLICE)).gapped
 
 
 class Section:
@@ -129,9 +151,10 @@ class Section:
 
 
 def test_the_thresholds_are_the_settings_or_the_defaults():
-    assert Thresholds.from_config(Section({})) == Thresholds(0.93, 0.15, 0.16, 0.85)
+    assert Thresholds.from_config(Section({})) == Thresholds(0.93, 0.15, 0.16, 0.85, 0.85)
     assert Thresholds.from_config(Section({"compare_same": 0.9, "compare_gap": None, "compare_lowest": 0.5,
-                                           "compare_gap_seconds": 0.3})) == Thresholds(0.9, 0.15, 0.3, 0.5)
+                                           "compare_gap_seconds": 0.3,
+                                           "compare_related": 0.7})) == Thresholds(0.9, 0.15, 0.3, 0.5, 0.7)
 
 
 def _block(samples):
@@ -156,7 +179,7 @@ def test_the_worker_answers_with_the_verdict_and_each_previews_numbers():
     assert explicit["explicit_content_lyrics"] == 1 and explicit["matches"] is True
     assert clean["explicit_content_lyrics"] == 3 and clean["differs"] is True and len(clean["gaps"]) == 2
     assert set(explicit) == {"explicit_content_lyrics", "offset", "median", "p1", "gaps", "same_recording",
-                             "matches", "differs"}
+                             "matches", "differs", "gapped", "related"}
 
 
 def test_the_worker_reads_the_thresholds_it_is_sent():

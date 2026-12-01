@@ -61,6 +61,7 @@ SAME = 0.93
 GAP = 0.15
 GAP_SECONDS = 0.16
 LOWEST = 0.85
+RELATED = 0.85
 
 # Seconds the worker has, by default, to answer. A song takes a few seconds on the brain.
 TIMEOUT = 120
@@ -77,6 +78,7 @@ class Thresholds:
     gap: float = GAP  # A frame this far under the median is part of a gap.
     gap_seconds: float = GAP_SECONDS  # A run of frames this long is a gap.
     lowest: float = LOWEST  # The 1st percentile of similarity at least this, or it differs.
+    related: float = RELATED  # Median similarity at least this is the same song, if not the same recording.
 
     @classmethod
     def from_config(cls, config) -> "Thresholds":
@@ -97,7 +99,7 @@ class Thresholds:
 
         return cls(same=setting("compare_same", SAME), gap=setting("compare_gap", GAP),
                    gap_seconds=setting("compare_gap_seconds", GAP_SECONDS),
-                   lowest=setting("compare_lowest", LOWEST))
+                   lowest=setting("compare_lowest", LOWEST), related=setting("compare_related", RELATED))
 
 
 @dataclass
@@ -110,6 +112,8 @@ class Comparison:
     same_recording: bool = False
     matches: bool = False
     differs: bool = False
+    gapped: bool = False  # The same recording, with at least one gap.
+    related: bool = False  # Median similarity at least thresholds.related: the song itself, in some cut or mix.
 
 
 def features(samples: np.ndarray) -> np.ndarray:
@@ -200,33 +204,40 @@ def compare(song: np.ndarray, preview: np.ndarray, thresholds: Optional[Threshol
     same = median >= thresholds.same
     matches = same and not gaps and p1 >= thresholds.lowest
     return Comparison(offset=offset * HOP / RATE, median=median, p1=p1, gaps=gaps,
-                      same_recording=same, matches=matches, differs=same and not matches)
+                      same_recording=same, matches=matches, differs=same and not matches,
+                      gapped=same and bool(gaps), related=median >= thresholds.related)
 
 
 def verdict(results: List[Tuple[int, Comparison]]) -> Optional[str]:
     """
     What the comparisons with a song's releases say it is.
 
+    A preview is "gapped" when it is the same recording with a gap in it - a censor's cut - and
+    "related" when its median similarity is at least compare_related, though it may not match
+    (In My Feelings' edit is the same song at 0.90 with no gap). A remaster's low point alone
+    is neither a gap nor clean, and matching an edited release alone is no proof of clean, as
+    a song with nothing to censor has its explicit preview match too.
+
     Args:
         results: For each release of the song, its explicit_content_lyrics (1 explicit,
             3 edited, anything else not counted) and how the file compared with its preview.
 
     Returns:
-        "explicit" when it matches an explicit release and differs from an edited one (and
-        matches none); "clean" when it matches an edited release and no explicit one, or
-        differs from an explicit release and matches none; else None, which says nothing
-        (no releases, nothing the same recording, or only an explicit release it matches,
-        whose preview may hold no swear).
+        "explicit" when some explicit preview matches, no edited one does, and some edited one
+        is related but doesn't match. "clean" when no explicit preview matches and either some
+        explicit one is gapped, or some edited one matches and some explicit one is related
+        without matching. Else None, which says nothing and leaves it to the ear.
     """
     explicit = [result for kind, result in results if kind == 1]
     edited = [result for kind, result in results if kind == 3]
-    if any(result.matches for result in explicit):
-        if not any(result.matches for result in edited) and any(result.differs for result in edited):
-            return "explicit"
-        return None
-    if any(result.matches for result in edited):
-        return "clean"
-    if any(result.differs for result in explicit):
+    explicit_match = any(result.matches for result in explicit)
+    explicit_gapped = any(result.gapped for result in explicit)
+    explicit_unmatched = any(result.related and not result.matches for result in explicit)
+    edited_match = any(result.matches for result in edited)
+    edited_unmatched = any(result.related and not result.matches for result in edited)
+    if explicit_match and edited_unmatched and not edited_match:
+        return "explicit"
+    if not explicit_match and (explicit_gapped or (edited_match and explicit_unmatched)):
         return "clean"
     return None
 

@@ -511,6 +511,10 @@ clean_check:
   compare_gap: 0.15
   compare_gap_seconds: 0.16
   compare_lowest: 0.85
+  # A preview whose median similarity is at least compare_related, from 0 to 1, is the same song
+  # in some cut or mix even if it is not the same recording (In My Feelings' edit is 0.90). Only a
+  # related release which does not match counts as differing from the file (decision 0044).
+  compare_related: 0.85
   # How many more times Nova asks SoulSync for another version of a clean song, from 0 to 5.
   # See docs/decisions/0022.
   swap_tries: 2

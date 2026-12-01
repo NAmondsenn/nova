@@ -423,6 +423,7 @@ IN_AND_OUT = {
     ("clean_check", "compare_gap"): ([0, 0.15, 1], [-0.1, 1.1, True]),
     ("clean_check", "compare_gap_seconds"): ([0.02, 0.16, 30], [0.01, 31, True]),
     ("clean_check", "compare_lowest"): ([0, 0.85, 1], [-0.1, 1.1, True]),
+    ("clean_check", "compare_related"): ([0, 0.85, 1], [-0.1, 1.1, True]),
     # Empty is no music folder, so nothing is swapped; a relative one would depend on where Nova started.
     ("clean_check", "music_folder"): (["/mnt/music", "/srv/media/music", ""],
                                       ["mnt/music", "music", "~/music", "/mnt/\0music", 5, None]),
@@ -493,7 +494,7 @@ def test_the_repositorys_config_has_the_clean_check_settings(tmp_path):
     clean_check = Config(path=str(tmp_path / "none.yaml")).section("clean_check")
     assert clean_check == {"lyric_minimum": 3, "explicit_share": 0.35, "clean_share": 0.15,
                            "compare_same": 0.93, "compare_gap": 0.15, "compare_gap_seconds": 0.16,
-                           "compare_lowest": 0.85, "swap_tries": 2,
+                           "compare_lowest": 0.85, "compare_related": 0.85, "swap_tries": 2,
                            "music_folder": "/mnt/music", "soulsync_admin": "", "nightly": True,
                            "nightly_time": "05:30", "weekly_note": True, "weekly_day": "Monday",
                            "weekly_time": "09:30"}
