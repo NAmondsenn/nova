@@ -1,0 +1,217 @@
+"""
+Clean Compare Test
+Checks how a song is lined up with a preview of it and judged the explicit or the edited
+recording (decision 0044, section 1), on a few seconds of made-up audio: noise bursts and
+tones standing in for a song, so nothing real is read and little processor is used.
+"""
+
+import io
+import json
+import struct
+
+import numpy as np
+import pytest
+
+from voice_assistant import clean_compare
+from voice_assistant.clean_compare import Comparison, Thresholds, compare, features, verdict
+
+RATE = clean_compare.RATE
+
+
+def _song(seconds=40, seed=1):
+    # A tone which moves and bursts of noise, so every moment sounds unlike the last.
+    rng = np.random.default_rng(seed)
+    t = np.arange(seconds * RATE) / RATE
+    sound = 0.3 * np.sin(2 * np.pi * (300 + 150 * np.sin(2 * np.pi * 0.7 * t)) * t)
+    for start in rng.uniform(0, seconds - 0.3, 3 * seconds):
+        i = int(start * RATE)
+        sound[i:i + 2400] += rng.normal(0, 0.4, 2400) * np.hanning(2400)
+    return sound.astype(np.float32)
+
+
+def _cut(samples, spans):
+    # The samples with each span of (start, seconds) silenced, as a censor does.
+    out = samples.copy()
+    for start, length in spans:
+        out[int(start * RATE):int((start + length) * RATE)] = 0
+    return out
+
+
+SONG = _song()
+# 30 seconds, like a Deezer preview: the smoothing thins at a preview's two ends, which a shorter one
+# would be mostly made of.
+SLICE = SONG[3 * RATE:33 * RATE]
+
+
+def test_a_slice_of_the_song_matches_at_its_offset():
+    result = compare(features(SONG), features(SLICE))
+    assert result.offset == pytest.approx(3.0, abs=0.05)
+    assert result.median > 0.97 and result.gaps == []
+    assert (result.same_recording, result.matches, result.differs) == (True, True, False)
+
+
+def test_short_silences_cut_into_the_slice_are_gaps_and_it_differs():
+    edited = _cut(SLICE, [(1.0, 0.3), (3.5, 0.3)])
+    result = compare(features(SONG), features(edited))
+    assert result.same_recording and result.differs and not result.matches
+    assert len(result.gaps) == 2
+    assert [start for start, _ in result.gaps] == [pytest.approx(1.0, abs=0.3), pytest.approx(3.5, abs=0.3)]
+    assert all(length >= 0.16 for _, length in result.gaps)
+
+
+def test_an_unrelated_signal_is_not_the_same_recording():
+    result = compare(features(SONG), features(_song(30, seed=9)))
+    assert not result.same_recording and not result.matches and not result.differs
+
+
+def test_the_thresholds_decide_what_a_match_is():
+    edited = _cut(SLICE, [(1.0, 0.3)])
+    assert not compare(features(SONG), features(edited)).matches
+    # A longer shortest gap than the cut leaves it unnoticed, and the lowest point decides.
+    lenient = Thresholds(gap_seconds=2.0, lowest=0.0)
+    assert compare(features(SONG), features(edited), lenient).matches
+
+
+def test_audio_under_a_frame_has_no_features_and_compares_as_nothing():
+    assert features(np.zeros(500, dtype=np.float32)).shape[0] == 0
+    result = compare(features(np.zeros(500, dtype=np.float32)), features(SLICE))
+    assert (result.same_recording, result.matches, result.differs) == (False, False, False)
+
+
+def test_features_match_the_frames_taken_whole():
+    # In chunks, as a long song is, the frames are the same as taken in one go.
+    x = _song(5, seed=3)
+    whole = features(x)
+    old = clean_compare.CHUNK
+    clean_compare.CHUNK = 100
+    try:
+        chunked = features(x)
+    finally:
+        clean_compare.CHUNK = old
+    assert whole.shape == chunked.shape == (1 + (len(x) - 1024) // 320, len(clean_compare.EDGES) - 1)
+    assert np.allclose(whole, chunked)
+
+
+def _r(matches=False, differs=False):
+    return Comparison(0.0, 0.0, 0.0, same_recording=matches or differs, matches=matches, differs=differs)
+
+
+M, D, N = _r(matches=True), _r(differs=True), _r()
+
+
+@pytest.mark.parametrize("results, expected", [
+    ([(1, M), (3, D)], "explicit"),
+    ([(1, M)], None),                    # Only the explicit release: its preview may hold no swear.
+    ([(1, M), (3, M)], None),            # Both match: the preview has nothing to tell them by.
+    ([(1, M), (3, N)], None),            # The edited one isn't the same recording: nothing to say.
+    ([(1, M), (3, D), (3, M)], None),
+    ([(3, M), (1, D)], "clean"),
+    ([(3, M)], "clean"),
+    ([(3, M), (1, N)], "clean"),
+    ([(1, D), (3, N)], "clean"),         # Differs from an explicit release and matches none.
+    ([(1, D)], "clean"),
+    ([(1, D), (3, D)], "clean"),
+    ([(1, N), (3, N)], None),
+    ([], None),
+    ([(0, M), (0, D)], None),            # Releases with nothing to censor say nothing.
+])
+def test_the_verdict_follows_the_rules(results, expected):
+    assert verdict(results) == expected
+
+
+class Section:
+    def __init__(self, values):
+        self.values = values
+
+    def section(self, name):
+        assert name == "clean_check"
+        return self.values
+
+
+def test_the_thresholds_are_the_settings_or_the_defaults():
+    assert Thresholds.from_config(Section({})) == Thresholds(0.93, 0.15, 0.16, 0.85)
+    assert Thresholds.from_config(Section({"compare_same": 0.9, "compare_gap": None, "compare_lowest": 0.5,
+                                           "compare_gap_seconds": 0.3})) == Thresholds(0.9, 0.15, 0.3, 0.5)
+
+
+def _block(samples):
+    data = np.asarray(samples, dtype="<f4").tobytes()
+    return struct.pack("<I", len(data)) + data
+
+
+def _request(kinds, *audio, thresholds=None):
+    head = {"previews": kinds}
+    if thresholds is not None:
+        head["thresholds"] = thresholds
+    return io.BytesIO(json.dumps(head).encode() + b"\n" + b"".join(_block(a) for a in audio))
+
+
+def test_the_worker_answers_with_the_verdict_and_each_previews_numbers():
+    edited = _cut(SLICE, [(1.0, 0.3), (3.5, 0.3)])
+    out = io.BytesIO()
+    clean_compare.serve(_request([1, 3], SONG, SLICE, edited), out)
+    answer = json.loads(out.getvalue())
+    assert answer["verdict"] == "explicit"
+    explicit, clean = answer["previews"]
+    assert explicit["explicit_content_lyrics"] == 1 and explicit["matches"] is True
+    assert clean["explicit_content_lyrics"] == 3 and clean["differs"] is True and len(clean["gaps"]) == 2
+    assert set(explicit) == {"explicit_content_lyrics", "offset", "median", "p1", "gaps", "same_recording",
+                             "matches", "differs"}
+
+
+def test_the_worker_reads_the_thresholds_it_is_sent():
+    out = io.BytesIO()
+    clean_compare.serve(_request([1], SONG, SLICE, thresholds={"same": 1.5}), out)
+    answer = json.loads(out.getvalue())
+    assert answer["previews"][0]["same_recording"] is False and answer["verdict"] is None
+
+
+def test_the_worker_gives_a_plain_error_for_a_cut_short_request(capsys):
+    out = io.BytesIO()
+    clean_compare.serve(_request([1, 3], SONG, SLICE), out)
+    assert json.loads(out.getvalue()) == {"error": "couldn't compare the song"}
+    out = io.BytesIO()
+    clean_compare.serve(io.BytesIO(b"not json\n"), out)
+    assert json.loads(out.getvalue()) == {"error": "couldn't compare the song"}
+
+
+def test_run_feeds_the_worker_under_nice_and_returns_its_answer(monkeypatch):
+    seen = {}
+
+    def fake_run(command, input, capture_output, timeout):
+        seen.update(command=command, input=input, timeout=timeout)
+        out = io.BytesIO()
+        clean_compare.serve(io.BytesIO(input), out)
+
+        class Done:
+            returncode, stdout, stderr = 0, out.getvalue(), b""
+        return Done
+
+    monkeypatch.setattr(clean_compare.subprocess, "run", fake_run)
+    monkeypatch.setattr(clean_compare.shutil, "which", lambda name: "/usr/bin/nice")
+    answer = clean_compare.run(SONG, [(1, SLICE)], timeout=5)
+    assert seen["command"][:3] == ["/usr/bin/nice", "-n", "19"] and seen["command"][-2:] == ["-m", "voice_assistant.clean_compare"]
+    assert seen["timeout"] == 5
+    assert answer["verdict"] is None and answer["previews"][0]["matches"] is True
+
+
+@pytest.mark.parametrize("failure", ["timeout", "oserror", "badreturn", "noanswer", "error"])
+def test_run_raises_a_plain_error_when_the_worker_fails(monkeypatch, failure):
+    class Done:
+        returncode, stdout, stderr = 0, b'{"error": "x"}\n', b"trace"
+
+    def fake_run(command, **kwargs):
+        if failure == "timeout":
+            raise clean_compare.subprocess.TimeoutExpired(command, 1)
+        if failure == "oserror":
+            raise OSError("no python")
+        done = Done()
+        if failure == "badreturn":
+            done.returncode = 1
+        if failure == "noanswer":
+            done.stdout = b"garbage"
+        return done
+
+    monkeypatch.setattr(clean_compare.subprocess, "run", fake_run)
+    with pytest.raises(clean_compare.CompareError, match="couldn't compare the song"):
+        clean_compare.run(SONG, [(1, SLICE)])

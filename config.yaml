@@ -500,6 +500,17 @@ clean_check:
   # At or under this share heard, a song is clean, from 0 to 1. In between is unsure, left
   # alone and listed. See docs/decisions/0022.
   clean_share: 0.15
+  # Before listening, Nova lines a song up with Deezer's previews of its releases, explicit and edited,
+  # and compares them frame by frame (decision 0044). A preview whose median similarity is at least
+  # compare_same, from 0 to 1, is the same recording as the file.
+  compare_same: 0.93
+  # A stretch of the preview this much under its median similarity, from 0 to 1, for at least
+  # compare_gap_seconds, is a gap: a bleep or cut where a swear was. A same recording with no gap
+  # and a lowest point (1st percentile) of at least compare_lowest, from 0 to 1, is a match.
+  # Set from a test on real songs: change them only with another.
+  compare_gap: 0.15
+  compare_gap_seconds: 0.16
+  compare_lowest: 0.85
   # How many more times Nova asks SoulSync for another version of a clean song, from 0 to 5.
   # See docs/decisions/0022.
   swap_tries: 2

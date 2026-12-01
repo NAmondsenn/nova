@@ -185,6 +185,12 @@ LIMITS: Dict[Tuple[str, str], Limit] = {
     ("clean_check", "lyric_minimum"): Limit("number", 1, 20, True),
     ("clean_check", "explicit_share"): Limit("number", 0, 1),
     ("clean_check", "clean_share"): Limit("number", 0, 1),
+    # Decision 0044. Similarities run from -1 to 1 but a recording is never the same below 0, and a gap is at least
+    # one frame (0.02 s) and no longer than the 30 second preview.
+    ("clean_check", "compare_same"): Limit("number", 0, 1),
+    ("clean_check", "compare_gap"): Limit("number", 0, 1),
+    ("clean_check", "compare_gap_seconds"): Limit("number", 0.02, 30),
+    ("clean_check", "compare_lowest"): Limit("number", 0, 1),
     ("clean_check", "music_folder"): Limit("path"),
     # The nightly check's time, and the weekly note's day and time (decision 0022, section 8). The day is kept as
     # written, "Monday" or "monday", and read in any capitals.
