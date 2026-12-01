@@ -217,6 +217,11 @@ class CleanCheck:
                  "paused": bool(progress.get("paused")), "error": progress.get("error")}
         for kind in KINDS:
             state[kind] = self._store.listed(kind)
+        # "Left out" is the entries which hold their copies (decision 0044). One saved before that has
+        # its original still in the library, so it's shown under Couldn't swap until it's swapped.
+        left_out = state["only_clean"]
+        state["only_clean"] = [entry for entry in left_out if entry.get("held")]
+        state["couldnt"] = state["couldnt"] + [entry for entry in left_out if not entry.get("held")]
         state["held"] = self._held()
         return state
 

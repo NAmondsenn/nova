@@ -881,3 +881,15 @@ def test_without_the_folder_or_admin_a_clean_song_is_listed_unmoved_and_nothing_
                                  "at": AT}]
     assert state["swapped"] == [] and store.swaps() == []
     assert said == [] and not os.path.exists(os.path.join(music, HELD))
+
+
+def test_an_entry_left_out_before_decision_0044_is_shown_as_couldnt_swap_until_it_holds_its_copies(make_check,
+                                                                                                  store):
+    store.add("only_clean", "Old - Entry", "3 copies came down clean", song_id="o1")
+    store.add("only_clean", "New - Entry", "3 copies came down clean", song_id="n1",
+              held=[{"original": "a.mp3", "held": "a.mp3", "sidecars": []}])
+
+    state = make_check().state()
+
+    assert [entry["name"] for entry in state["only_clean"]] == ["New - Entry"]
+    assert [entry["name"] for entry in state["couldnt"]] == ["Old - Entry"]
