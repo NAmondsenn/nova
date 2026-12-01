@@ -397,6 +397,25 @@ def test_decode_asks_ffmpeg_for_mono_16khz_float(monkeypatch):
     assert samples.dtype == np.float32 and samples.tolist() == [0.5, -0.5, 0.25]
 
 
+def test_a_preview_is_decoded_with_its_format_forced_and_only_the_pipe_open(monkeypatch):
+    asked = {}
+
+    def run(command, **kwargs):
+        asked.update(command=command)
+        return subprocess.CompletedProcess(command, 0, struct.pack("<f", 0.5), b"")
+
+    monkeypatch.setattr(listener.subprocess, "run", run)
+    monkeypatch.setattr(listener.shutil, "which", lambda name: None)
+
+    decode(b"bytes from the internet", listener.DECODE_PREVIEW)
+
+    command = asked["command"]
+    # Both before -i, so ffmpeg takes no format from the bytes and opens nothing else.
+    assert command[command.index("-protocol_whitelist") + 1] == "pipe"
+    assert command[command.index("-f") + 1] == "mp3"
+    assert max(command.index("-protocol_whitelist"), command.index("-f")) < command.index("-i")
+
+
 def test_decode_without_nice_runs_ffmpeg_anyway(monkeypatch, caplog):
     asked = []
 

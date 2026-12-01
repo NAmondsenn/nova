@@ -37,6 +37,10 @@ logger = logging.getLogger(__name__)
 # The song, whatever it's in, down-mixed to the mono 16kHz float32 Nemotron hears.
 DECODE = ["ffmpeg", "-v", "error", "-i", "pipe:0", "-ac", "1", "-ar", str(RATE),
           "-f", "f32le", "pipe:1"]
+# A Deezer preview is bytes from the internet: ffmpeg is told its format and to open nothing but the
+# pipe, so a crafted file can't pass as a playlist which reads other files or addresses.
+DECODE_PREVIEW = ["ffmpeg", "-v", "error", "-protocol_whitelist", "pipe", "-f", "mp3", "-i", "pipe:0", "-ac", "1",
+                  "-ar", str(RATE), "-f", "f32le", "pipe:1"]
 
 # What of Nova's environment the worker is given: enough to run Python, and none of the
 # keys and passwords Nova reads into its own (NAVIDROME_PASSWORD, say). MALLOC_ARENA_MAX
@@ -57,12 +61,14 @@ class ListenError(Exception):
     """A song couldn't be heard. Its message is the reason, plain enough to be said."""
 
 
-def decode(audio: bytes) -> np.ndarray:
+def decode(audio: bytes, command: Optional[List[str]] = None) -> np.ndarray:
     """
     A song as samples to listen to, decoded in memory.
 
     Args:
         audio: The song's file, as Navidrome streams it.
+        command: The ffmpeg command to decode it with, DECODE by default; DECODE_PREVIEW for
+            a preview from Deezer.
 
     Returns:
         Its float32 samples, mono at 16kHz.
@@ -71,7 +77,7 @@ def decode(audio: bytes) -> np.ndarray:
         ListenError: ffmpeg couldn't decode it.
     """
     try:
-        done = subprocess.run(_niced(DECODE), input=audio, capture_output=True,
+        done = subprocess.run(_niced(command or DECODE), input=audio, capture_output=True,
                               timeout=DECODE_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as e:
         logger.warning(f"Couldn't decode a song to listen to: {type(e).__name__}")

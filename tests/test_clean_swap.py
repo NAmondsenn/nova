@@ -105,7 +105,7 @@ def decoded(monkeypatch):
     """ffmpeg's part: every song decodes to two minutes of silence, and what was decoded is noted."""
     seen = []
 
-    def decode(audio):
+    def decode(audio, command=None):
         seen.append(audio)
         return np.zeros(120 * RATE, dtype=np.float32)
 
@@ -1874,6 +1874,17 @@ def test_a_song_the_comparison_calls_explicit_isnt_listened_to(make_ears, store,
     record = store.verdict("e1")
     assert (record["how"], record["verdict"]["kind"]) == ("compared", "explicit")
     assert "explicit release 0.98 matches" in record["detail"] and "edited release 0.60 differs" in record["detail"]
+
+
+def test_deezers_previews_are_decoded_with_the_untrusted_bytes_command(make_ears, deezer_says, monkeypatch):
+    deezer_says.versions = [RELEASE]
+    commands = []
+    monkeypatch.setattr(clean_swap, "decode",
+                        lambda audio, command=None: commands.append(command) or np.zeros(RATE, dtype=np.float32))
+    make_ears().hear(ENDLESS)
+
+    # The song with the usual command, the preview with the one which forces its format.
+    assert commands[0] is None and commands[1] == clean_swap.DECODE_PREVIEW
 
 
 def test_a_song_the_comparison_calls_clean_is_clean_whatever_the_ear_would_hear(make_ears, deezer_says):

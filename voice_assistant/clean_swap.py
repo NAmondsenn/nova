@@ -34,7 +34,7 @@ from voice_assistant import clean_compare, deezer, music
 from voice_assistant.clean_ear import Thresholds, Verdict, count_lyric_swears, judge
 from voice_assistant.clean_store import CleanStore
 from voice_assistant.downloads import NAVIDROME_ERRORS, POLL_EVERY, SCAN_AFTER, Wanted, song_limit, swap_said
-from voice_assistant.listener import ListenError, Listener, decode
+from voice_assistant.listener import DECODE_PREVIEW, ListenError, Listener, decode
 from voice_assistant.music_folder import HELD, HELD_GONE, NEW_COPY, PUT_BACK, Held, MusicFolder, MusicFolderError
 from voice_assistant.navidrome import BRACKETED, NavidromeError, NavidromeLibrary
 from voice_assistant.nemotron import RATE
@@ -273,7 +273,7 @@ class Ears:
             if not found:
                 logger.info(f"Compared {name}: Deezer has no explicit or edited release of it")
                 return None, "no releases on Deezer"
-            previews = [(version.explicit_content_lyrics, decode(deezer.preview(version.preview)))
+            previews = [(version.explicit_content_lyrics, decode(deezer.preview(version.preview), DECODE_PREVIEW))
                         for version in found]
             answer = clean_compare.run(samples, previews, clean_compare.Thresholds.from_config(self.config))
         except (deezer.DeezerError, clean_compare.CompareError, ListenError) as e:
