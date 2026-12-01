@@ -1612,6 +1612,17 @@ def test_lock_my_mac_at_the_mac(text, action):
     assert _at(text, "mac")["actions"] == [Action("mac_power", {"action": action})]
 
 
+@pytest.mark.parametrize("text, action", [("To restart the Mac.", "restart"), ("To shut down my Mac.", "off"),
+                                          ("To lock the Mac.", "lock")])
+def test_a_stray_to_before_the_macs_power_is_still_the_macs(text, action):
+    # "Nova, restart the Mac" heard as "To restart the Mac" went to Claude, whose only power tool is the PC's.
+    assert _at(text, "mac")["actions"] == [Action("mac_power", {"action": action})]
+
+
+def test_a_stray_to_before_the_pcs_power_is_still_the_pcs():
+    assert _at("To restart my PC.", "pc")["actions"] == [Action("pc_power", {"action": "restart"})]
+
+
 @pytest.mark.parametrize("text", ["Turn on my Mac.", "Switch the MacBook on.", "Wake up my Mac.", "Wake the Mac."])
 def test_turn_on_my_mac_cant_be_done(text):
     for spoken_at in ("pi", "pc"):

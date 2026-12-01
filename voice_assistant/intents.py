@@ -89,6 +89,9 @@ NAMED_DEVICE = r"(?P<device>[a-z0-9']+(?: [a-z0-9']+){0,3}?)"
 PC = r"(?:my |the )?(?:pc|computer)"
 # The Mac, whose power words it does itself, only when said at it - see computers.py.
 MAC = r"(?:my |the |this )?(?:mac|macbook)"
+# A stray "to" in front of a power request, as when "Nova, restart the Mac" is heard as "To restart
+# the Mac": without it the request went to Claude, which has no power over the Mac.
+POWER_LEAD = r"(?:to )?"
 # Said of turning the Mac on, which nothing can do: it has no Wake-on-LAN over Wi-Fi.
 MAC_CANT_WAKE = "I can't turn the Mac on: it can't be woken over Wi-Fi."
 
@@ -622,22 +625,22 @@ class LocalIntents:
             # The PC - see pc.py. Before the lists, whose "put X to Y" would take "put my PC to
             # sleep" for adding to a list called sleep, and before Assist's shapes, so "lock my
             # PC" is never Assist's and "is my PC on?" is answered from HASS.Agent's entities.
-            (rf"(?:turn|switch) on {PC}|(?:turn|switch) {PC} on|wake(?: up)? {PC}", self._pc("on")),
-            (rf"(?:turn|switch) off {PC}|(?:turn|switch) {PC} off|shut down {PC}|shut {PC} down", self._pc("off")),
-            (rf"(?:restart|reboot) {PC}", self._pc("restart")),
-            (rf"put {PC} to sleep", self._pc("sleep")),
-            (rf"turn off {PC}(?:'s)? (?:screen|monitor)", self._pc("screen_off")),
-            (rf"lock {PC}", self._pc("lock")),
+            (rf"{POWER_LEAD}(?:(?:turn|switch) on {PC}|(?:turn|switch) {PC} on|wake(?: up)? {PC})", self._pc("on")),
+            (rf"{POWER_LEAD}(?:(?:turn|switch) off {PC}|(?:turn|switch) {PC} off|shut down {PC}|shut {PC} down)", self._pc("off")),
+            (rf"{POWER_LEAD}(?:(?:restart|reboot) {PC})", self._pc("restart")),
+            (rf"{POWER_LEAD}(?:put {PC} to sleep)", self._pc("sleep")),
+            (rf"{POWER_LEAD}(?:turn off {PC}(?:'s)? (?:screen|monitor))", self._pc("screen_off")),
+            (rf"{POWER_LEAD}(?:lock {PC})", self._pc("lock")),
             (rf"is {PC} on", self._pc("status")),
             # The Mac, the same way - but done by the Mac itself, so only at it. "My PC" stays the PC's,
             # wherever said; "my computer" said at the Mac is the Mac's (see _pc).
-            (rf"(?:turn|switch) on {MAC}|(?:turn|switch) {MAC} on|wake(?: up)? {MAC}", self._mac("on")),
-            (rf"(?:turn|switch) off {MAC}|(?:turn|switch) {MAC} off|shut down {MAC}|shut {MAC} down",
+            (rf"{POWER_LEAD}(?:(?:turn|switch) on {MAC}|(?:turn|switch) {MAC} on|wake(?: up)? {MAC})", self._mac("on")),
+            (rf"{POWER_LEAD}(?:(?:turn|switch) off {MAC}|(?:turn|switch) {MAC} off|shut down {MAC}|shut {MAC} down)",
              self._mac("off")),
-            (rf"(?:restart|reboot) {MAC}", self._mac("restart")),
-            (rf"put {MAC} to sleep", self._mac("sleep")),
-            (rf"turn off {MAC}(?:'s)? (?:screen|monitor|display)", self._mac("screen_off")),
-            (rf"lock {MAC}", self._mac("lock")),
+            (rf"{POWER_LEAD}(?:(?:restart|reboot) {MAC})", self._mac("restart")),
+            (rf"{POWER_LEAD}(?:put {MAC} to sleep)", self._mac("sleep")),
+            (rf"{POWER_LEAD}(?:turn off {MAC}(?:'s)? (?:screen|monitor|display))", self._mac("screen_off")),
+            (rf"{POWER_LEAD}(?:lock {MAC})", self._mac("lock")),
             # Bare power words, said at the PC or the Mac itself and only as the whole request - so
             # "restart the song" and "I'm going to sleep after this" never are. At the Pi, as they were.
             (r"(?:go to )?sleep", self._at_pc("sleep")),
