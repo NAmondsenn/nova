@@ -26,8 +26,8 @@
     sky.scale(ratio, ratio);
 
     const night = sky.createLinearGradient(0, 0, 0, height);
-    night.addColorStop(0, "#0a1024");
-    night.addColorStop(1, "#04060e");
+    night.addColorStop(0, "#000000");
+    night.addColorStop(1, "#000000");
     sky.fillStyle = night;
     sky.fillRect(0, 0, width, height);
 
@@ -39,9 +39,9 @@
     sky.rotate(band.angle);
     sky.scale(1, (band.across * 2) / band.length);
     const haze = sky.createRadialGradient(0, 0, 0, 0, 0, band.length / 2);
-    haze.addColorStop(0, "rgba(120, 140, 210, 0.1)");
-    haze.addColorStop(0.5, "rgba(90, 100, 180, 0.05)");
-    haze.addColorStop(1, "rgba(90, 100, 180, 0)");
+    haze.addColorStop(0, "rgba(160, 160, 165, 0.025)");
+    haze.addColorStop(0.5, "rgba(130, 130, 135, 0.012)");
+    haze.addColorStop(1, "rgba(130, 130, 135, 0)");
     sky.fillStyle = haze;
     sky.fillRect(-band.length / 2, -band.length / 2, band.length, band.length);
     sky.restore();
