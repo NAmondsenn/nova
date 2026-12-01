@@ -16,7 +16,8 @@ from voice_assistant.ha_registry import HomeSocketError
 TEN = datetime(2026, 11, 9, 10, 0).astimezone().timestamp()
 
 KEYS = {"version", "connected", "nova", "heard", "muted", "now", "utc_offset", "weather", "events", "music", "volume",
-        "background"}
+        "background", "lights"}
+LIGHT_KEYS = {"id", "name", "on", "brightness", "dims", "reachable"}
 MUSIC_KEYS = {"source", "room", "title", "artist", "album", "playing", "position", "duration", "at", "cover"}
 
 
@@ -29,6 +30,14 @@ def _song(track="Gooba", playing=True, position=12.0, cover="al-1"):
     """What Nova's player says is playing, as now_playing gives it - Gooba, unless a test says otherwise."""
     return {"track": track, "artist": "6ix9ine", "album": "Gooba", "playing": playing, "position": position,
             "duration": 125, "cover": cover}
+
+
+def _light(entity="light.desk", name="Desk light", area="Office", on=True, brightness=60, modes=("brightness",),
+           reachable=True):
+    """One light as HomeAssistant.lights() gives it - the Office's desk light, on at 60%, unless told otherwise."""
+    return {"id": entity, "name": name, "area": area, "on": on, "reachable": reachable,
+            "brightness": brightness if on else None, "colour_modes": list(modes), "hue": None, "saturation": None,
+            "kelvin": None, "min_kelvin": None, "max_kelvin": None, "aliases": []}
 
 
 def _jellyfin(entity="media_player.office_tv", area="Office", state="playing", title="Arrival"):
@@ -140,6 +149,16 @@ class FakeHome:
         self.lookup_fails = None
         self.looked_up = 0
         self.fetched = []
+        # The lights - none, unless a test gives some.
+        self.all_lights = []
+        self.lights_fail = None
+        self.lights_asked = 0
+
+    def lights(self):
+        self.lights_asked += 1
+        if self.lights_fail is not None:
+            raise self.lights_fail
+        return [dict(light) for light in self.all_lights]
 
     def jellyfin_media(self):
         self.asked += 1
@@ -166,6 +185,9 @@ class FakeBrain:
         self.weather = FakeWeather()
         self.calendar = FakeCalendar()
         self.home = FakeHome()
+        # The room the brain keeps for each satellite, whether or not it's connected.
+        self.areas = {"pi": "Office"}
+        self.rooms = SimpleNamespace(area=lambda name: self.areas.get(name))
 
     def session_for(self, satellite):
         return self.sessions.get(satellite)
@@ -700,3 +722,93 @@ def test_a_background_home_assistant_cant_say_at_first_is_tried_again_soon(monke
     assert rig.feed.state("pi")["background"] is None
     rig.brain.home.lookup_fails = None
     assert rig.later(display_feed.BACKGROUND_RETRY)["background"] is not None
+
+
+# The room's lights
+
+def _lit_rig(*lights):
+    rig = Rig()
+    rig.brain.home.all_lights = list(lights)
+    return rig
+
+
+def test_the_rooms_lights_are_carried_by_name():
+    rig = _lit_rig(_light("light.lamp", "Lamp", on=False, modes=("onoff",)), _light(),
+                   _light("light.kitchen", "Ceiling", area="Kitchen"))
+    lights = rig.feed.state("pi")["lights"]
+    assert [light["id"] for light in lights] == ["light.desk", "light.lamp"]
+    assert lights[0] == {"id": "light.desk", "name": "Desk light", "on": True, "brightness": 60, "dims": True,
+                         "reachable": True}
+    assert lights[1] == {"id": "light.lamp", "name": "Lamp", "on": False, "brightness": None, "dims": False,
+                         "reachable": True}
+    assert all(set(light) == LIGHT_KEYS for light in lights)
+
+
+def test_two_lights_at_most():
+    rig = _lit_rig(_light("light.c", "Corner"), _light("light.a", "apple lamp"), _light("light.b", "Bed"))
+    assert [light["id"] for light in rig.feed.state("pi")["lights"]] == ["light.a", "light.b"]
+
+
+def test_a_light_out_of_reach_is_still_carried():
+    rig = _lit_rig(_light(on=False, reachable=False))
+    assert rig.feed.state("pi")["lights"][0]["reachable"] is False
+
+
+def test_no_room_means_no_lights():
+    rig = _lit_rig(_light(), _light("light.hall", "Hall", area=None))
+    rig.brain.areas = {}
+    assert rig.feed.state("pi")["lights"] == []
+    assert rig.feed.state(None)["lights"] == []
+
+
+def test_no_home_assistant_means_no_lights():
+    rig = _lit_rig(_light())
+    rig.brain.home = None
+    assert rig.feed.state("pi")["lights"] == []
+
+
+def test_the_lights_stay_while_the_satellite_is_away():
+    rig = _lit_rig(_light())
+    rig.brain.sessions = {}
+    state = rig.feed.state("pi")
+    assert state["connected"] is False and [light["id"] for light in state["lights"]] == ["light.desk"]
+
+
+def test_a_light_changing_makes_a_new_version():
+    rig = _lit_rig(_light())
+    version = rig.feed.state("pi")["version"]
+    asked = rig.brain.home.lights_asked
+    rig.brain.home.all_lights = [_light(on=False)]
+    # Not asked again until it's due.
+    state = rig.later(display_feed.LIGHTS_EVERY - 1)
+    assert rig.brain.home.lights_asked == asked and state["version"] == version
+    state = rig.later(1)
+    assert state["version"] == version + 1 and state["lights"][0]["on"] is False
+    assert rig.later(display_feed.LIGHTS_EVERY)["version"] == version + 1
+
+
+def test_a_failed_read_keeps_the_last_lights(caplog):
+    rig = _lit_rig(_light())
+    first = rig.feed.state("pi")
+    rig.brain.home.lights_fail = requests.ConnectionError("no route to 10.0.0.9")
+    with caplog.at_level(logging.WARNING):
+        state = rig.later(display_feed.LIGHTS_EVERY)
+        rig.later(display_feed.LIGHTS_EVERY)
+    assert state["lights"] == first["lights"] and state["version"] == first["version"]
+    said = [record for record in caplog.records if "the lights" in record.getMessage()]
+    assert len(said) == 1 and said[0].exc_info is None and "10.0.0.9" not in said[0].getMessage()
+
+
+def test_lights_changed_reads_at_once():
+    rig = _lit_rig(_light())
+    version = rig.feed.state("pi")["version"]
+    rig.brain.home.all_lights = [_light(brightness=20)]
+    rig.feed.lights_changed()
+    state = rig.feed.state("pi")
+    assert state["lights"][0]["brightness"] == 20 and state["version"] == version + 1
+
+
+def test_lights_changed_with_no_clock_asking_reads_nothing():
+    rig = _lit_rig(_light())
+    rig.feed.lights_changed()
+    assert rig.brain.home.lights_asked == 0

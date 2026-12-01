@@ -9,6 +9,8 @@ the rest is read by one thread, each on its own schedule, from what Nova already
 Home Assistant's weather, Nova's own Google calendars, the satellite's own player and
 Jellyfin's players in Home Assistant, found at run time - and the user's dashboard
 background, found in Home Assistant too and kept here for every clock (see background).
+The lights in a satellite's room are read from Home Assistant as well, for the buttons on
+its clocks' Home page - see docs/decisions/0045.
 """
 
 import functools
@@ -23,6 +25,7 @@ from urllib.parse import quote
 from voice_assistant.batteries import HOME_FAILURES
 from voice_assistant.google_calendar import READ_FAILURES
 from voice_assistant.ha_registry import HomeSocketError
+from voice_assistant.home_assistant import _dims
 from voice_assistant.settings_page import volume_levels
 
 logger = logging.getLogger(__name__)
@@ -33,6 +36,7 @@ logger = logging.getLogger(__name__)
 MUSIC_EVERY = 2.0
 ONLINE_MUSIC_EVERY = 5.0
 JELLYFIN_EVERY = 5.0
+LIGHTS_EVERY = 5.0
 WEATHER_EVERY = 600.0
 EVENTS_EVERY = 300.0
 
@@ -54,6 +58,9 @@ FORGET_AFTER = 600.0
 # week still shows five - the page gives the date of those beyond this week.
 EVENT_DAYS = 31
 EVENTS_SHOWN = 5
+
+# How many of a room's lights a clock has buttons for - as many as fit under Home's weather tile.
+LIGHTS_SHOWN = 2
 
 # Where the page fetches a cover from - Nova's player's, or a Jellyfin player's through
 # Home Assistant, which wants Nova's token. See the display server.
@@ -151,6 +158,8 @@ class DisplayFeed:
         self._events: List[Dict] = []
         self._events_read_on: Optional[date] = None
         self._jellyfin: List[Dict] = []
+        # Every light, as HomeAssistant.lights gives them - each state takes its room's.
+        self._lights: List[Dict] = []
         # The dashboard's background as (picture, type, token), or None - the token, a short
         # hash of the picture, goes in every state so a clock fetches the picture again only
         # when it changes.
@@ -258,6 +267,22 @@ class DisplayFeed:
             # A press is a clock asking as much as a poll is.
             self._asked[satellite] = self._now()
         self._build(satellite)
+
+    def lights_changed(self):
+        """
+        Reads the lights now, rather than when they're next due, and builds every
+        satellite's state - after a clock switches one, so every clock in the room shows
+        it as Home Assistant has it. With no clock asking there's nobody to read for.
+        """
+        with self._changed:
+            satellites = list(self._states)
+        if not satellites:
+            return
+        with self._reading:
+            self._due["lights"] = self._now() + LIGHTS_EVERY
+            self._read_lights()
+        for satellite in satellites:
+            self._attempt(f"the state of the {satellite} satellite", lambda: self._build(satellite), ())
 
     def check(self):
         """
@@ -390,7 +415,7 @@ class DisplayFeed:
         return found
 
     def _read(self, satellites: List[str]):
-        """Reads each source which is due: weather, events, Jellyfin's players and each satellite's own music."""
+        """Reads each source which is due: weather, events, Jellyfin's players, the lights and each satellite's music."""
         with self._reading:
             now = self._now()
             moment = datetime.fromtimestamp(now).astimezone()
@@ -402,6 +427,8 @@ class DisplayFeed:
                 home = self._brain.home
                 found = self._attempt("what Jellyfin is playing", home.jellyfin_media, HOME_FAILURES) if home else []
                 self._jellyfin = [] if found is _FAILED else found
+            if self._is_due("lights", now, LIGHTS_EVERY):
+                self._read_lights()
             self._read_background(now)
             for satellite in satellites:
                 self._read_music(satellite, now)
@@ -414,6 +441,16 @@ class DisplayFeed:
         found = self._attempt("the weather", lambda: weather.today(moment), HOME_FAILURES)
         if found is not _FAILED:
             self._weather = found
+
+    def _read_lights(self):
+        """Reads every light. A failed read keeps the last, so a blip doesn't take the buttons off Home."""
+        home = self._brain.home
+        if home is None:
+            self._lights = []
+            return
+        found = self._attempt("the lights", home.lights, HOME_FAILURES)
+        if found is not _FAILED:
+            self._lights = found
 
     def _read_events(self, today: date):
         calendar = self._brain.calendar
@@ -533,7 +570,23 @@ class DisplayFeed:
                 "music": (self._novas_music(session, playing, room, last[2]) if playing is not None
                           else self._jellyfins_music(room, now)),
                 "volume": self._volume(session, playing),
-                "background": background[2] if background is not None else None}
+                "background": background[2] if background is not None else None,
+                "lights": self._lights_of(satellite)}
+
+    def _lights_of(self, satellite: Optional[str]) -> List[Dict]:
+        """
+        The lights a satellite's clocks have buttons for: those in its room, by name, the
+        first LIGHTS_SHOWN. The room is the one the brain keeps for it, so the buttons
+        stay while the satellite is away - and with no room known there are none.
+        """
+        room = self._brain.rooms.area(satellite) if satellite else None
+        if not room:
+            return []
+        here = sorted((light for light in self._lights if light["area"] == room),
+                      key=lambda light: (light["name"].lower(), light["id"]))
+        return [{"id": light["id"], "name": light["name"], "on": light["on"],
+                 "brightness": light["brightness"] if light["on"] else None, "dims": _dims(light),
+                 "reachable": light["reachable"]} for light in here[:LIGHTS_SHOWN]]
 
     def _next_events(self, moment: datetime) -> List[Dict]:
         """
