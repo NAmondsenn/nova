@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 # The lists the settings page shows: songs swapped for an explicit copy, songs which only come
 # down clean, songs it couldn't decide on, and songs it couldn't swap.
 KINDS = ("swapped", "only_clean", "unsure", "couldnt")
-# A list never grows past this; the oldest entries fall off the end.
+# A list never grows past this; the oldest entries fall off the end - bar those which hold copies in .nova-held.
 LIST_LIMIT = 200
 
 # The type each field of the check's saved progress must have; one that hasn't is left out,
@@ -185,9 +185,16 @@ class CleanStore:
         _check_kind(kind)
         entry = {"at": self._clock(), **extra, "name": name, "reason": reason}
         with self._lock:
-            entries = [entry] + [e for e in self._state["lists"][kind] if e.get("name") != name]
+            # Left out entries are told apart by the song, not its name: two songs can share one, and
+            # each holds files which Put back and a retry need.
+            by_song = kind == "only_clean" and extra.get("song_id") is not None
+
+            def same(other: Dict) -> bool:
+                return other.get("song_id") == extra["song_id"] if by_song else other.get("name") == name
+
+            entries = [entry] + [e for e in self._state["lists"][kind] if not same(e)]
             lists = dict(self._state["lists"])
-            lists[kind] = copy.deepcopy(entries[:LIST_LIMIT])
+            lists[kind] = copy.deepcopy(_capped(entries))
             self._keep("lists", lists)
 
     def discard(self, kind: str, song_id: str):
@@ -422,6 +429,24 @@ class CleanStore:
             self._no_saves = True
         else:
             logger.warning(f"Kept the unreadable file as {target}")
+
+
+def _capped(entries: List[Dict]) -> List[Dict]:
+    """
+    The newest LIST_LIMIT entries - except that an entry which holds copies in .nova-held is never
+    dropped, as it's the only record of where they are; the others make room for them.
+    """
+    if len(entries) <= LIST_LIMIT:
+        return entries
+    room = LIST_LIMIT - sum(1 for entry in entries if entry.get("held"))
+    kept = []
+    for entry in entries:
+        if entry.get("held"):
+            kept.append(entry)
+        elif room > 0:
+            kept.append(entry)
+            room -= 1
+    return kept
 
 
 def _check_kind(kind: str):

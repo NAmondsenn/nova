@@ -617,3 +617,31 @@ def test_failures_are_counted_for_a_file_and_leave_it_unknown_until_judged(tmp_p
     assert store.note_failure("abc", 5000, UPDATED, failed, "X") == 1
     store.set_verdict("abc", 5000, UPDATED, Verdict("unsure", 10, 0), "X")
     assert store.known("abc", 5000, UPDATED)
+
+
+def test_left_out_entries_are_told_apart_by_song_not_name(tmp_path):
+    store = CleanStore(str(tmp_path / "clean_songs.json"))
+    store.add("only_clean", "Gunna - Endless", "a", song_id="one", held=[{"original": "a.mp3"}])
+    store.add("only_clean", "Gunna - Endless", "b", song_id="two", held=[{"original": "b.mp3"}])
+    store.add("only_clean", "Gunna - Endless", "c", song_id="one", held=[{"original": "c.mp3"}])
+
+    assert [(entry["song_id"], entry["reason"]) for entry in store.listed("only_clean")] == [("one", "c"),
+                                                                                             ("two", "b")]
+    # The other lists still go by name.
+    store.add("couldnt", "Gunna - Endless", "a", song_id="one")
+    store.add("couldnt", "Gunna - Endless", "b", song_id="two")
+    assert [entry["song_id"] for entry in store.listed("couldnt")] == ["two"]
+
+
+def test_left_out_entries_which_hold_copies_are_never_dropped_by_the_cap(tmp_path):
+    store = CleanStore(str(tmp_path / "clean_songs.json"))
+    store.add("only_clean", "Held", "r", song_id="held", held=[{"original": "a.mp3"}])
+    for number in range(clean_store.LIST_LIMIT + 5):
+        store.add("only_clean", f"Plain {number}", "r", song_id=f"plain-{number}")
+
+    entries = store.listed("only_clean")
+
+    assert len(entries) == clean_store.LIST_LIMIT
+    assert "held" in [entry["song_id"] for entry in entries]
+    # The oldest plain ones went instead.
+    assert "plain-0" not in [entry["song_id"] for entry in entries]
