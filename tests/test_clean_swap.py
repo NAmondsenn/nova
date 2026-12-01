@@ -210,8 +210,8 @@ def test_a_song_with_too_few_swears_isnt_listened_to(make_ears, store, decoded):
     ears = make_ears(lyrics={"e1": "what the fuck, oh shit"})
 
     assert ears.hear(ENDLESS) == Verdict("too_few", 2, 0)
-    # Compared with Deezer's releases, which said nothing, but never listened to.
-    assert decoded == [b"made-up audio of e1"] and ears.fakes[1].timeouts == []
+    # Deezer was asked, had no release, so the song wasn't even decoded - and it was never listened to.
+    assert decoded == [] and ears.fakes[1].timeouts == []
     # Judged all the same, so a check passes it over until its file changes.
     assert store.verdict("e1")["verdict"]["kind"] == "too_few"
 
@@ -224,12 +224,24 @@ def test_a_song_whose_lyrics_have_no_swear_is_neither_compared_nor_listened_to(m
     assert decoded == [] and deezer_says.asked == [] and ears.fakes[1].timeouts == []
 
 
-def test_a_song_without_lyrics_isnt_judged_or_kept(make_ears, store, decoded):
+def test_a_song_without_lyrics_whose_comparison_said_nothing_is_kept_as_nothing_to_judge(make_ears, store, decoded,
+                                                                                         deezer_says):
     ears = make_ears(lyrics={"e1": None})
 
-    assert ears.hear(ENDLESS) == Verdict("not_judged", 0, 0, "no lyrics")
-    assert decoded == [b"made-up audio of e1"] and ears.fakes[1].timeouts == []
-    # Not kept, so it's tried again: LRCLIB may have them next time.
+    verdict = ears.hear(ENDLESS)
+
+    assert (verdict.kind, verdict.reason, verdict.how) == ("not_judged", "no lyrics", "compared")
+    assert decoded == [] and ears.fakes[1].timeouts == []
+    # Kept with the file's size and time: the check doesn't ask Deezer about the file again until it changes.
+    assert store.known("e1", 4096, "2026-11-16T10:00:00Z")
+    assert store.verdict("e1")["verdict"]["kind"] == "not_judged"
+
+
+def test_a_song_without_lyrics_whose_comparison_failed_is_tried_again(make_ears, store, deezer_says):
+    deezer_says.error = deezer.DeezerError("couldn't search Deezer")
+    ears = make_ears(lyrics={"e1": None})
+
+    assert ears.hear(ENDLESS).kind == "not_judged"
     assert store.verdict("e1") is None
 
 
@@ -1811,6 +1823,53 @@ def test_a_song_with_no_lyrics_is_compared_too(make_ears, deezer_says):
     verdict = ears.hear(ENDLESS)
 
     assert (verdict.kind, verdict.how, verdict.expected) == ("clean", "compared", 0)
+
+
+def test_deezer_is_asked_by_navidromes_length_and_the_song_is_decoded_only_when_there_is_a_release(
+        make_ears, decoded, deezer_says):
+    ears = make_ears()
+    ears.hear(ENDLESS)
+    assert deezer_says.asked == [("Gunna", "endless", 120)]
+    # Nothing found: decoded once, for the ear alone.
+    assert decoded == [b"made-up audio of e1"] and deezer_says.compared == []
+
+    decoded.clear()
+    deezer_says.versions = [RELEASE]
+    deezer_says.verdict = "explicit"
+    make_ears().hear(SICKO)
+    assert decoded.count(b"made-up audio of s1") == 1
+
+
+def test_a_song_of_over_fifteen_minutes_is_not_compared_and_left_to_the_ears_rules(make_ears, deezer_says, caplog):
+    deezer_says.versions = [RELEASE]
+    deezer_says.verdict = "clean"
+    ears = make_ears()
+
+    with caplog.at_level(logging.INFO):
+        verdict = ears.hear({**ENDLESS, "duration": 15 * 60 + 1})
+
+    assert deezer_says.asked == [] and deezer_says.compared == []
+    assert (verdict.kind, verdict.how) == ("explicit", "heard")
+    assert "too long to compare" in caplog.text
+
+
+def test_a_song_with_no_length_from_navidrome_is_decoded_first_to_find_it(make_ears, decoded, deezer_says):
+    ears = make_ears()
+    ears.hear({key: value for key, value in ENDLESS.items() if key != "duration"})
+    assert deezer_says.asked == [("Gunna", "endless", 120.0)]
+    # Decoded once, for the length and then for the ear.
+    assert decoded == [b"made-up audio of e1"]
+
+
+def test_whatever_goes_wrong_in_the_comparison_falls_back_to_the_ear(make_ears, deezer_says, monkeypatch, caplog):
+    deezer_says.versions = [RELEASE]
+    monkeypatch.setattr(clean_compare, "run", lambda *args, **kwargs: 1 / 0)
+    ears = make_ears(listener=FakeListener([CLEAN_HEARD]))
+
+    with caplog.at_level(logging.INFO):
+        verdict = ears.hear(ENDLESS)
+
+    assert (verdict.kind, verdict.how) == ("clean", "heard") and "ZeroDivisionError" in caplog.text
 
 
 @pytest.mark.parametrize("trouble", [deezer.DeezerError("couldn't search Deezer"),

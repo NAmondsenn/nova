@@ -57,6 +57,10 @@ TIMEOUT_MORE = 60
 # judged clean when no other copy could be anything else.
 BEST_FIRST = ("explicit", "too_few", "unsure", "not_judged", "clean")
 
+# A song of more than this many seconds isn't compared with Deezer's releases: its decoded samples
+# alone would be 60 MB a minute, and a mix that long is no single release anyway.
+LONG_SONG = 15 * 60
+
 # Seconds Navidrome is given, once asked to scan, to stop listing a copy set aside. Its
 # watcher usually sees the move within seconds.
 DROP_WAIT = 120
@@ -131,6 +135,13 @@ def listening_library(config) -> Callable[[], Optional[NavidromeLibrary]]:
             return kept["library"]
 
     return library
+
+
+def _why(error: Exception) -> str:
+    """What went wrong, plain enough to log: the message of the errors Nova raises for it, else the error's kind alone."""
+    if isinstance(error, (deezer.DeezerError, clean_compare.CompareError, ListenError)):
+        return str(error)
+    return type(error).__name__
 
 
 def best_heard(heard: List[Tuple[Verdict, Dict]]) -> Tuple[Verdict, Dict]:
@@ -227,6 +238,8 @@ class Ears:
 
         A song whose lyrics have a swear, or which has no lyrics, is compared with Deezer's
         releases of it first (decision 0044, section 1); only when that says nothing is it heard.
+        Deezer is asked first, by the length Navidrome gives, and the song is decoded only if
+        there is a release to compare it with or the ear is to hear it.
         """
         library = self._library()
         if library is None:
@@ -240,18 +253,23 @@ class Ears:
             # Lyrics with no swear at all are left in, whatever Deezer's releases are.
             if lyrics is not None and swears == 0:
                 return judge(lyrics, None, thresholds), file
-            # Decoded once, for the comparison and for the ear.
-            samples = decode(library.audio(song["id"]))
-            kind, detail = self._compare(song, samples)
+            kind, detail, samples, settled = self._compare(library, song)
             if kind:
                 return Verdict(kind, swears, 0, how="compared", detail=detail), file
             # The comparison said nothing: with fewer swears than the minimum, or no lyrics, that
             # leaves the song as it would be without one, and nothing is listened to.
             if lyrics is None or swears < thresholds.minimum:
-                return judge(lyrics, None, thresholds), file
+                verdict = judge(lyrics, None, thresholds)
+                if lyrics is None and settled:
+                    # Nothing to judge it by, and nothing more to ask Deezer: kept with the file's size
+                    # and time, so the check doesn't ask again until the file changes.
+                    verdict = replace(verdict, how="compared", detail=detail)
+                return verdict, file
             kept = self._heard_before(song, file)
             if kept is not None:
                 return kept, file
+            if samples is None:
+                samples = decode(library.audio(song["id"]))
             heard = self.listener.transcribe(samples, timeout=TIMEOUT_TIMES * len(samples) / RATE + TIMEOUT_MORE)
         except (NavidromeError, ListenError) as e:
             return self._not_judged(lyrics, thresholds, str(e)), file
@@ -264,39 +282,62 @@ class Ears:
             return self._not_judged(lyrics, thresholds, "heard too little"), file
         return judge(lyrics, heard, thresholds), file
 
-    def _compare(self, song: Dict, samples) -> Tuple[Optional[str], str]:
+    def _compare(self, library: NavidromeLibrary, song: Dict) -> Tuple[Optional[str], str, Optional[object], bool]:
         """
         Lines a song up with Deezer's releases of it - found by artist and length, their
         previews fetched and decoded - and says what they make of it.
 
+        Deezer is asked first, with the length Navidrome gives; the song is decoded only when there
+        are releases to compare it with, and a song of over 15 minutes isn't compared at all - its
+        samples alone would be hundreds of megabytes - but left to the ear's rules.
+
         Args:
-            song: The song, with its 'title' and 'artist'.
-            samples: The song decoded.
+            library: Navidrome, for the song's sound.
+            song: The song, with its 'id', 'title', 'artist' and, if known, 'duration'.
 
         Returns:
-            "explicit" or "clean" with the releases and numbers it went by, or None with why not.
-            Nothing which goes wrong here fails the song: it is logged plainly and the ear judges.
+            "explicit" or "clean" or None, what it went by or why not, the song decoded if it was
+            (so the ear needn't), and whether the question was settled - True when Deezer was asked
+            and had nothing, or the song was too long, False when something went wrong and it may be
+            asked again. Nothing which goes wrong here fails the song: it is logged plainly and the
+            ear judges. Errors fetching the song's own sound are raised, as the ear's would be.
         """
         name = song_name(song)
+        duration = song.get("duration")
+        samples = None
+        if not isinstance(duration, (int, float)) or isinstance(duration, bool) or duration <= 0:
+            # No length from Navidrome: it comes from the sound.
+            samples = decode(library.audio(song["id"]))
+            duration = len(samples) / RATE
+        if duration > LONG_SONG:
+            logger.info(f"{name} is too long to compare with Deezer's releases, so the ear rules apply")
+            return None, "too long to compare", samples, True
         try:
             found = [version for version in deezer.versions(song.get("artist") or "", song.get("title") or "",
-                                                            len(samples) / RATE)
+                                                            duration)
                      if version.explicit_content_lyrics in (1, 3)]
-            if not found:
-                logger.info(f"Compared {name}: Deezer has no explicit or edited release of it")
-                return None, "no releases on Deezer"
+        except Exception as e:
+            # Whatever goes wrong, the song isn't failed for it: the ear judges.
+            logger.info(f"Couldn't search Deezer for {name}: {_why(e)}")
+            return None, _why(e), samples, False
+        if not found:
+            logger.info(f"Compared {name}: Deezer has no explicit or edited release of it")
+            return None, "no releases on Deezer", samples, True
+        if samples is None:
+            samples = decode(library.audio(song["id"]))
+        try:
             previews = [(version.explicit_content_lyrics, decode(deezer.preview(version.preview), DECODE_PREVIEW))
                         for version in found]
             answer = clean_compare.run(samples, previews, clean_compare.Thresholds.from_config(self.config))
-        except (deezer.DeezerError, clean_compare.CompareError, ListenError) as e:
-            logger.info(f"Couldn't compare {name} with Deezer: {e}")
-            return None, str(e)
+        except Exception as e:
+            logger.info(f"Couldn't compare {name} with Deezer: {_why(e)}")
+            return None, _why(e), samples, False
         detail = "; ".join(
             f"{'explicit' if kind == 1 else 'edited'} release {preview.get('median', 0):.2f} "
             + ("matches" if preview.get("matches") else "differs" if preview.get("differs") else "another recording")
             for (kind, _), preview in zip(previews, answer.get("previews") or []))
         logger.info(f"Compared {name} with Deezer: {answer.get('verdict') or 'nothing said'} ({detail})")
-        return answer.get("verdict"), detail
+        return answer.get("verdict"), detail, samples, True
 
     def _heard_before(self, song: Dict, file: Dict) -> Optional[Verdict]:
         """The verdict an earlier hearing of this very file (same size and time) gave, so it is not heard again."""
@@ -328,7 +369,7 @@ class Ears:
         name = song_name(song)
         logger.info(f"Heard {name}: {verdict.kind}, {verdict.heard} of {verdict.expected} swears"
                     + (f" ({verdict.reason})" if verdict.reason else ""))
-        if verdict.kind == "not_judged" or file is None:
+        if file is None or (verdict.kind == "not_judged" and verdict.how != "compared"):
             return
         try:
             self.store.set_verdict(song["id"], file["size"], file["updated"], verdict, name)

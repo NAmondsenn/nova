@@ -196,6 +196,27 @@ def test_a_song_with_too_few_swears_is_passed_over_without_listening(make_check,
     assert store.verdict("e1")["verdict"]["kind"] == "too_few"
 
 
+def test_a_song_with_no_lyrics_isnt_asked_about_again_until_its_file_changes(make_check, make_config, store,
+                                                                            monkeypatch):
+    asked, decoded = [], []
+    monkeypatch.setattr(clean_swap, "decode", lambda audio: decoded.append(audio) or np.zeros(16000, np.float32))
+    monkeypatch.setattr(deezer, "versions", lambda *args, **kwargs: asked.append(args) or [])
+    library = FakeLibrary({"Gunna": [ENDLESS]})
+    listener = SimpleNamespace(lock=threading.RLock(), transcribe=lambda *args, **kwargs: pytest.fail("listened"))
+    ears = Ears(make_config(), lambda: library, listener, lambda _library: SimpleNamespace(
+        for_song=lambda song: (None, "navidrome")), store)
+    check = make_check(library=library, ears=ears)
+
+    check.start()
+    finished(check)
+    check.start()
+    finished(check)
+
+    # Once for the file, nothing the second time: it was kept as having nothing to judge it by.
+    assert len(asked) == 1 and decoded == []
+    assert store.verdict("e1")["verdict"]["kind"] == "not_judged"
+
+
 def test_a_song_heard_unsure_is_swapped_as_a_clean_one_is(make_check):
     # Doubt counts as clean (decision 0044, section 3).
     check = make_check(ears=FakeEars({"d1": Verdict("unsure", 10, 2)}), library=FakeLibrary({"Astro": [SICKO]}))
