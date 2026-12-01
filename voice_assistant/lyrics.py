@@ -117,8 +117,9 @@ class Lyrics:
         except (requests.RequestException, ValueError) as e:
             logger.warning(f"Couldn't search LRCLIB for lyrics: {type(e).__name__}")
             status = getattr(getattr(e, "response", None), "status_code", None)
-            # A refusal of the search itself (4xx) is an answer, however unhelpful: there's none for it.
-            if isinstance(status, int) and 400 <= status < 500:
+            # A refusal of the search itself (4xx) is an answer, however unhelpful: there's none for it. Too
+            # many requests (429) and a request timeout (408) are not: they say nothing of the song.
+            if isinstance(status, int) and 400 <= status < 500 and status not in (408, 429):
                 return None
             raise _CouldntAsk() from None
         if not isinstance(results, list):

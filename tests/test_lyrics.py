@@ -168,6 +168,8 @@ def test_a_song_of_no_known_length_takes_nothing_from_lrclib():
     requests.ConnectionError("lrclib.net down"),
     FakeResponse({"message": "Internal error"}, status=500),
     FakeResponse(ValueError("not json")),
+    FakeResponse({"message": "Too many requests"}, status=429),
+    FakeResponse({"message": "Request timeout"}, status=408),
 ])
 def test_lrclib_not_answering_gives_no_lyrics_and_says_it_couldnt_be_asked(answer, caplog):
     # Not "none": there may be lyrics, so nothing should be kept of the song as one without.
