@@ -625,6 +625,14 @@ class Swapper:
             with self._running_lock:
                 self._starting.discard(song_id)
 
+    def busy_with(self, song_id: str) -> bool:
+        """
+        Whether a swap or a retry has the song in hand: starting, running or saved. Put back asks, as a swap
+        is saved only once it has begun.
+        """
+        with self._running_lock:
+            return song_id in self._starting or self._swapping(song_id)
+
     def _swapping(self, song_id: str) -> bool:
         """Whether a saved swap handles the song: as the song it swaps, or a copy a later try brought."""
         for swap in self.store.swaps():

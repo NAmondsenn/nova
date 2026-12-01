@@ -110,12 +110,17 @@ class FakeSwapper:
     def __init__(self):
         self.swaps = []
         self.retries = []
+        # The songs it is swapping or asking for again just now.
+        self.busy = set()
         # Set by a test to run as a song is asked for again.
         self.on_retry = None
 
     def swap(self, song, wanted, satellite, quiet):
         self.swaps.append((song["id"], wanted, satellite, quiet))
         return Outcome("swapped")
+
+    def busy_with(self, song_id):
+        return song_id in self.busy
 
     def retry(self, entry):
         self.retries.append(entry["song_id"])
@@ -940,6 +945,16 @@ def test_put_back_is_refused_while_a_swap_is_asking_for_the_song(left_out, store
 
     assert result["success"] is False and "being asked for again" in result["message"]
     assert os.path.exists(os.path.join(music, HELD, ORIGINAL))
+
+
+def test_put_back_is_refused_while_the_swapper_is_starting_or_running_on_the_song(left_out, store, music):
+    # Before any swap is saved the swapper already has the song in hand.
+    left_out.fakes.swapper.busy.add("e1")
+
+    result = left_out.put_back("e1")
+
+    assert result["success"] is False and "being asked for again" in result["message"]
+    assert os.path.exists(os.path.join(music, HELD, ORIGINAL)) and store.listed("only_clean")
 
 
 def test_put_back_says_when_navidrome_couldnt_be_asked_to_scan_and_still_puts_it_back(left_out, store, music):

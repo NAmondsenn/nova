@@ -518,8 +518,10 @@ class CleanCheck:
     def _being_swapped(self, song_id: str) -> bool:
         """
         Whether a saved swap - carried on after a restart, say - is handling the song: as the
-        song it swaps, or a copy a later try brought.
+        song it swaps, or a copy a later try brought - or one the swapper has just begun, before it is saved.
         """
+        if self._swapper.busy_with(song_id):
+            return True
         for swap in self._store.swaps():
             pending = [copy.get("id") for copy in swap.get("pending") or () if isinstance(copy, dict)]
             if song_id in [swap.get("song_id"), (swap.get("copy") or {}).get("id"), *pending]:

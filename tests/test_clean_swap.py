@@ -2152,3 +2152,15 @@ def test_a_retry_forgets_the_copy_with_the_songs_own_id_even_when_a_try_is_liste
     swapper.retry(entry)
 
     assert swapper.fakes.admin.forgot == [("endless", "Gunna", ENDLESS_REL)]
+
+
+def test_the_swapper_says_a_song_is_in_hand_from_its_start_to_its_end(make_swapper, music, store):
+    entry = _left_out_entry(make_swapper, store, music)
+    swapper = make_swapper()
+    swapper.fakes.soulsync.lands = [None]
+    seen = []
+    swapper.fakes.admin.on_forget = lambda: seen.append(swapper.busy_with(entry["song_id"]))
+
+    swapper.retry(entry)
+
+    assert seen == [True] and not swapper.busy_with(entry["song_id"]) and not swapper.busy_with("other")
