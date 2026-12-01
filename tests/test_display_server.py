@@ -8,6 +8,8 @@ import time
 import urllib.error
 import urllib.request
 
+from types import SimpleNamespace
+
 import pytest
 import requests
 
@@ -119,9 +121,19 @@ class FakeHome:
         self.fetched = []
         self.fails = None
         self.kind = "image/png"
+        # What a clock's light buttons asked for, and what Home Assistant says to each.
+        self.switched = []
+        self.light_answer = {"success": True, "message": "Done."}
 
     def jellyfin_media(self):
         return list(self.players)
+
+    def lights(self):
+        return []
+
+    def set_light(self, entity_id, on=None, brightness=None):
+        self.switched.append((entity_id, on, brightness))
+        return dict(self.light_answer)
 
     def picture(self, path):
         self.fetched.append(path)
@@ -143,6 +155,7 @@ class FakeBrain:
     def __init__(self, **sessions):
         self.sessions = sessions
         self.home = FakeHome()
+        self.rooms = SimpleNamespace(area=lambda name: "Office")
 
     def default_satellite(self):
         return "pi"
@@ -165,11 +178,19 @@ class FakeFeed:
         self.fails = None
         self.changed = threading.Event()
         self.picture = (b"a fern", "image/jpeg")
+        # The lights in every satellite's room - the desk light - and how often they were read afresh.
+        self.lights = [{"id": "light.desk", "name": "Desk light", "on": True, "brightness": 60, "dims": True,
+                        "reachable": True}]
+        self.reread = 0
 
     def _state(self, satellite):
         if self.fails is not None:
             raise self.fails
-        return {"version": self.version, "connected": True, "nova": "idle", "satellite_was": satellite}
+        return {"version": self.version, "connected": True, "nova": "idle", "satellite_was": satellite,
+                "lights": list(self.lights)}
+
+    def lights_changed(self):
+        self.reread += 1
 
     def state(self, satellite):
         self.states.append(satellite)
@@ -313,6 +334,7 @@ def test_unknown_paths_are_not_found(served, clocks):
                                         ("/display/api/hold", {"action": "start"}),
                                         ("/display/api/volume", {"direction": "up"}),
                                         ("/display/api/mute", {"muted": True}),
+                                        ("/display/api/light", {"id": "light.desk", "on": False}),
                                         ("/display/api/cover?kind=nova&id=al-1", None),
                                         ("/display/api/background", None)])
 def test_api_needs_the_key(served, parts, clocks, path, body):
@@ -329,6 +351,7 @@ def test_api_needs_the_key(served, parts, clocks, path, body):
     assert _ask(served, path, body=body, Authorization=f"Basic {key}")[0] == 401
     assert (session.listens, session.volume.levels, session.mutes, feed.waits) == (
         0, {"general": 60, "alarm": 80, "music": 40}, [], [])
+    assert brain.home.switched == []
     assert _ask(served, path, key, body)[0] == 200
 
 
@@ -501,6 +524,76 @@ def test_mute_on_a_satellite_not_connected(served, clocks):
     assert _ask(served, "/display/api/mute", key, {"muted": True})[0] == 409
 
 
+# The light buttons
+
+def test_a_tap_switches_the_light(served, parts, clocks, caplog):
+    brain, _, feed = parts
+    _, key = clocks.add("Desk", "pi")
+    with caplog.at_level(logging.INFO):
+        answer = _ask(served, "/display/api/light", key, {"id": "light.desk", "on": False})
+    assert answer[0] == 200 and _json(answer) == {"on": False, "brightness": None}
+    assert brain.home.switched == [("light.desk", False, None)] and feed.reread == 1
+    assert "Clock display: Desk switched light.desk off" in caplog.text
+    assert _json(_ask(served, "/display/api/light", key, {"id": "light.desk", "on": True})) == {
+        "on": True, "brightness": None}
+    assert brain.home.switched[-1] == ("light.desk", True, None)
+
+
+def test_a_drag_sets_the_brightness(served, parts, clocks, caplog):
+    brain, _, feed = parts
+    _, key = clocks.add("Desk", "pi")
+    with caplog.at_level(logging.INFO):
+        answer = _ask(served, "/display/api/light", key, {"id": "light.desk", "brightness": 40})
+    assert answer[0] == 200 and _json(answer) == {"on": True, "brightness": 40}
+    assert brain.home.switched == [("light.desk", None, 40)] and feed.reread == 1
+    assert "Clock display: Desk set light.desk to 40%" in caplog.text
+
+
+def test_a_light_is_looked_for_in_the_clocks_own_satellites_state(served, parts, clocks):
+    _, _, feed = parts
+    _, key = clocks.add("Desk", "kitchen")
+    assert _ask(served, "/display/api/light", key, {"id": "light.desk", "on": False})[0] == 200
+    assert feed.states == ["kitchen"]
+
+
+@pytest.mark.parametrize("light", ["light.kitchen", "switch.desk", "light.desk ", ""])
+def test_a_light_outside_the_clocks_state_is_not_found(served, parts, clocks, light):
+    brain, _, feed = parts
+    _, key = clocks.add("Desk", "pi")
+    assert _ask(served, "/display/api/light", key, {"id": light, "on": False})[0] == 404
+    assert brain.home.switched == [] and feed.reread == 0
+
+
+@pytest.mark.parametrize("body", [{"on": False}, {"id": ["light.desk"], "on": False}, {"id": "light.desk"},
+                                  {"id": "light.desk", "on": True, "brightness": 40},
+                                  {"id": "light.desk", "on": "yes"}, {"id": "light.desk", "on": 1},
+                                  {"id": "light.desk", "brightness": 0}, {"id": "light.desk", "brightness": 101},
+                                  {"id": "light.desk", "brightness": 40.5}, {"id": "light.desk", "brightness": True},
+                                  {"id": "light.desk", "brightness": "40"}])
+def test_a_bad_light_body_is_refused(served, parts, clocks, body):
+    brain, _, _ = parts
+    _, key = clocks.add("Desk", "pi")
+    answer = _ask(served, "/display/api/light", key, body)
+    assert answer[0] == 400 and "brightness" in _json(answer)["message"]
+    assert brain.home.switched == []
+
+
+def test_home_assistant_failing_is_said(served, parts, clocks):
+    brain, _, feed = parts
+    brain.home.light_answer = {"success": False, "message": "Home Assistant can't be reached."}
+    _, key = clocks.add("Desk", "pi")
+    answer = _ask(served, "/display/api/light", key, {"id": "light.desk", "on": False})
+    assert answer[0] == 502 and _json(answer) == {"message": "Home Assistant can't be reached."}
+    assert feed.reread == 0
+
+
+def test_a_light_without_home_assistant(served, parts, clocks):
+    parts[0].home = None
+    _, key = clocks.add("Desk", "pi")
+    answer = _ask(served, "/display/api/light", key, {"id": "light.desk", "on": False})
+    assert answer[0] == 409 and _json(answer) == {"message": "Home Assistant isn't set up."}
+
+
 def test_volume_steps_music_while_playing_else_voice(served, parts, clocks):
     brain, _, feed = parts
     session = brain.sessions["pi"]
@@ -578,9 +671,9 @@ def test_bad_bodies_are_refused(served, parts, clocks, raw):
     brain, _, _ = parts
     session = brain.sessions["pi"]
     _, key = clocks.add("Desk", "pi")
-    for path in ("/display/api/hold", "/display/api/volume", "/display/api/mute"):
+    for path in ("/display/api/hold", "/display/api/volume", "/display/api/mute", "/display/api/light"):
         assert _ask(served, path, key, raw=raw)[0] == 400
-    assert (session.listens, session.boops, session.mutes) == (0, [], [])
+    assert (session.listens, session.boops, session.mutes, brain.home.switched) == (0, [], [], [])
 
 
 @pytest.mark.parametrize("path, body", [("/display/api/hold", {"action": "listen"}),

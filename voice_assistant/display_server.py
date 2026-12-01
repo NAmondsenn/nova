@@ -16,9 +16,11 @@ too many is turned away unchecked for a minute.
 
 With its key, a clock can wait for its satellite's state to change (see
 display_feed.py), make Nova listen while a finger is held on it, step Nova's volume -
-never the alarm's - mute or unmute its satellite's microphone, and fetch the cover of what's playing, and the user's dashboard
+never the alarm's - mute or unmute its satellite's microphone, switch or dim a light in its
+satellite's room, and fetch the cover of what's playing, and the user's dashboard
 background. Nothing it sends says what the brain fetches: a cover is only ever the one
 playing now, and the background the one Home Assistant's dashboards have, held by the feed.
+A light it names is worked only if it's one of those its own state shows.
 """
 
 import json
@@ -340,6 +342,42 @@ class DisplayServer:
                     f"the {satellite} satellite's microphone")
         return {"muted": bool(session.muted)}
 
+    def set_light(self, display: Dict, light_id: str, on: Optional[bool],
+                  brightness: Optional[int]) -> Tuple[int, Dict]:
+        """
+        A light button tapped or dragged on a clock: one of its room's lights switched,
+        or set to a brightness - see docs/decisions/0045. Only a light in the clock's own
+        state is ever worked, so a clock's key reaches its satellite's room and no further.
+
+        Args:
+            display: The clock.
+            light_id: The light, e.g. "light.desk".
+            on: Whether to switch it on or off - or None, for a brightness.
+            brightness: How bright, 1 to 100 percent, which switches it on - or None.
+
+        Returns:
+            The status to answer with and its body: 200 with {"on", "brightness"} as
+            asked, the brightness None for a switch; 404 for a light which isn't one of
+            the clock's; 409 without Home Assistant; 502 with what Home Assistant's
+            failure was.
+        """
+        home = self.brain.home
+        if home is None:
+            return 409, {"message": "Home Assistant isn't set up."}
+        lights = self.feed.state(self.satellite_of(display))["lights"]
+        if not any(light["id"] == light_id for light in lights):
+            return 404, {"message": "That isn't one of this clock's lights."}
+        done = home.set_light(light_id, on=on, brightness=brightness)
+        if not done["success"]:
+            return 502, {"message": done["message"]}
+        if brightness is not None:
+            logger.info(f"Clock display: {display['name']} set {light_id} to {brightness}%")
+        else:
+            logger.info(f"Clock display: {display['name']} switched {light_id} {'on' if on else 'off'}")
+        # Read again at once, so every clock in the room shows it as Home Assistant has it.
+        self.feed.lights_changed()
+        return 200, {"on": True if brightness is not None else on, "brightness": brightness}
+
     def cover(self, display: Dict, kind: Optional[str], cover_id: Optional[str]) -> Optional[Tuple[bytes, str]]:
         """
         The cover a clock's state names, as a picture and its type.
@@ -469,7 +507,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         _, display = let_in
         server = self.server.display_server
-        if url.path not in (API + "hold", API + "volume", API + "mute"):
+        if url.path not in (API + "hold", API + "volume", API + "mute", API + "light"):
             self._not_found()
             return
         body = self._body()
@@ -484,6 +522,18 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_json({"message": "The clock's satellite isn't connected."}, 409)
             else:
                 self._send_json(answer)
+            return
+        if url.path == API + "light":
+            on, brightness = body.get("on"), body.get("brightness")
+            # One or the other, and a brightness a whole number - True is an int to Python.
+            switches = isinstance(on, bool) and brightness is None
+            dims = on is None and type(brightness) is int and 1 <= brightness <= 100
+            if not isinstance(body.get("id"), str) or not (switches or dims):
+                self._send_json({"message": 'A light is switched with "on", true or false, or set with '
+                                            '"brightness", 1 to 100.'}, 400)
+                return
+            status, answer = server.set_light(display, body["id"], on, brightness)
+            self._send_json(answer, status)
             return
         if url.path == API + "hold":
             if body.get("action") not in ("start", "end"):
