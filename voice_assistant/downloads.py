@@ -107,12 +107,6 @@ NAVIDROME_ERRORS = (requests.RequestException, NavidromeError, ValueError)
 # 0044, which swaps what can't be told from clean as it swaps clean. A clean copy is never called
 # downloaded.
 NOT_CHECKED = "{name} has been downloaded, but I couldn't check it for a clean version."
-# What's said of a song whose swap ended with the new copy set aside and the clean original put
-# back: it isn't "downloaded", as what's in the library is what was there before.
-NOT_CHECKED_BACK = ("{name} came down again, but I couldn't check the new copy, so you've still got the clean "
-                    "version. The new copy is set aside.")
-# Why an album's clean tracks couldn't be swapped, when every try for each came down clean.
-ONLY_CLEAN = "SoulSync only brought clean copies"
 
 
 # The default of the setting for the albums which make a download large (approvals.album_count).
@@ -124,20 +118,6 @@ def song_limit(config) -> float:
     return float(config.section("music").get("song_download_minutes", SONG_MINUTES)) * 60
 
 
-def _set_aside(outcome: str) -> bool:
-    """
-    Whether an outcome is a swap's whose new copy was set aside, the original put back: an
-    Outcome, which has a reason, of "not_judged". A plain "not_judged" is the verdict of a copy heard
-    on landing, before any swap, and is kept as it came.
-    """
-    return outcome == "not_judged" and hasattr(outcome, "reason")
-
-
-def _kind(outcome: str) -> str:
-    """An outcome as an album counts it: a set-aside "not_judged" is counted apart."""
-    return f"{outcome}_back" if _set_aside(outcome) else str(outcome)
-
-
 def swap_said(name: str, outcome: str, reason: Optional[str] = None) -> str:
     """
     What's said of a song which landed clean, once its swap is over (clean_swap.Swapper), or
@@ -145,8 +125,8 @@ def swap_said(name: str, outcome: str, reason: Optional[str] = None) -> str:
 
     Args:
         name: The song as it's named in what's said, e.g. "endless by Gunna".
-        outcome: How the swap ended - "swapped", "only_clean" or "not_judged" (the new copy set
-            aside, the original put back), or "couldnt" with its reason - or, a plain word, how a
+        outcome: How the swap ended - "swapped"; "only_clean" or "left_out" (nothing explicit came,
+            so no clean copy is kept, 0044); or "couldnt" with its reason - or, a plain word, how a
             copy heard on landing was judged: "not_judged", kept.
         reason: Why it couldn't be swapped, in place of the outcome's own.
 
@@ -157,11 +137,14 @@ def swap_said(name: str, outcome: str, reason: Optional[str] = None) -> str:
     if outcome == "swapped":
         return f"{name} has been downloaded."
     if outcome == "only_clean":
-        return f"{name} only came down clean, so I've kept it."
+        return f"{name} only came down clean, so I've left it out."
     if outcome == "not_judged":
-        return (NOT_CHECKED_BACK if _set_aside(outcome) else NOT_CHECKED).format(name=name)
+        return NOT_CHECKED.format(name=name)
     # The reason may be SoulSync's own sentence, with its full stop.
     reason = (reason or getattr(outcome, "reason", "") or "").strip().rstrip(".")
+    if outcome == "left_out":
+        return (f"{name} came down clean, so I've left it out. I couldn't get an explicit copy"
+                + (f": {reason}." if reason else "."))
     return (f"{name} has been downloaded, but it's the clean version, and I couldn't swap it"
             + (f": {reason}." if reason else "."))
 
@@ -369,13 +352,12 @@ def _album_said(lead: str, outcomes: Counter, already_had: bool = False) -> str:
     Args:
         lead: "X has been downloaded." or "Only N of the M tracks of X came down."
         outcomes: How many tracks ended each way - "downloaded", "swapped", "only_clean",
-            "couldnt" or "not_judged" (heard on landing and kept), or "not_judged_back" (the new
-            copy of a swap set aside, the clean original put back).
+            "left_out", "couldnt" or "not_judged" (heard on landing and kept).
         already_had: Whether the clean tracks were Navidrome's already, swapped on a yes to
             the explicit album, when they "are" clean rather than "came down" clean.
     """
     said = [lead]
-    for kind in ("swapped", "only_clean", "couldnt", "not_judged", "not_judged_back"):
+    for kind in ("swapped", "only_clean", "left_out", "couldnt", "not_judged"):
         count = outcomes.get(kind, 0)
         if not count:
             continue
@@ -386,17 +368,14 @@ def _album_said(lead: str, outcomes: Counter, already_had: bool = False) -> str:
             said.append(f"{_of_its_tracks(count, True)} {clean}, so I swapped {it} for the explicit "
                         f"{'one' if one else 'ones'}.")
         elif kind == "only_clean":
-            said.append(f"{_of_its_tracks(count, True)} only came down clean, so I've kept {it}.")
+            said.append(f"{_of_its_tracks(count, True)} only came down clean, so I've left {it} out.")
+        elif kind == "left_out":
+            said.append(f"{_of_its_tracks(count, True)} {clean}, and I couldn't swap {it}, so I've left {it} out.")
         elif kind == "couldnt":
             said.append(f"{_of_its_tracks(count, True)} {clean}, and I couldn't swap {it}.")
-        elif kind == "not_judged":
+        else:
             said.append(f"I couldn't check {_of_its_tracks(count, False)} for "
                         f"{'a clean version' if one else 'clean versions'}.")
-        else:
-            # The new copy was set aside and the clean one put back: nothing came down as explicit.
-            still = "it's still the clean version" if one else "they're still the clean versions"
-            said.append(f"{_of_its_tracks(count, True)} came down again, but I couldn't check the new "
-                        f"{'copy' if one else 'copies'}, so {still}.")
     return " ".join(said)
 
 
@@ -1147,16 +1126,19 @@ class Downloads:
             outcome = self._heard_track([track], satellite)
             if outcome == "stopped":
                 return ""
-            outcomes[_kind(outcome)] += 1
+            outcomes[str(outcome)] += 1
             if outcome == "couldnt":
                 reasons.append((getattr(outcome, "reason", "") or "swapping isn't set up").strip().rstrip("."))
         # "Downloaded" only once something was: with nothing swapped, the library is as
         # clean as it was.
         if outcomes["swapped"]:
             lead = f"{wanted.name} has been downloaded."
-        elif outcomes["couldnt"] or outcomes["only_clean"]:
-            reason = reasons[0] if reasons else ONLY_CLEAN
-            lead = f"I couldn't download {wanted.name}, so you've still got the clean version: {reason}."
+        elif outcomes["couldnt"]:
+            lead = (f"I couldn't download {wanted.name}, so you've still got the clean version: "
+                    f"{reasons[0]}.")
+        elif outcomes["only_clean"] or outcomes["left_out"]:
+            # Nothing explicit came, so what was clean is out of the library.
+            lead = f"I couldn't get an explicit {wanted.name}."
         else:
             # None of them clean after all, or none that could be judged.
             lead = f"You've already got {wanted.name}."
@@ -1180,7 +1162,7 @@ class Downloads:
             outcome = self._heard_track(copies, satellite)
             if outcome == "stopped":
                 return ""
-            outcomes[_kind(outcome)] += 1
+            outcomes[str(outcome)] += 1
         return _album_said(lead, outcomes)
 
     def _heard_track(self, copies: List[Dict], satellite: Optional[str]) -> str:

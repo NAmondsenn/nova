@@ -12,12 +12,12 @@ library.
 
 The Swapper sets the clean copy aside in the music folder's .nova-held, has Navidrome and
 SoulSync forget it, asks SoulSync for it again and hears what comes, a set number of times.
-Only a copy heard explicit is kept: one heard unsure, or not heard, or clean on the last try, is
-set aside too and the original clean copy put back (section 8). The user must never end up
-without a copy of a song he had: however a swap ends without an explicit copy, his original -
-the first copy set aside - goes back where it was, every later copy stays held, and nothing is
-ever deleted. Each step is saved before it's taken, so a restart carries a swap on, or puts the
-song back.
+Only an explicit copy is kept (decision 0044, section 4): one judged clean or unsure, or not
+judged, on any try, is set aside too, and a clean copy never goes back. However a swap ends
+without an explicit copy, the original - the first copy set aside - and every later copy stay in
+.nova-held, the song is listed as Left out with why, and nothing is ever deleted. Only a copy
+which couldn't be moved at all stays in the library, listed under Couldn't swap. Each step is
+saved before it's taken, so a restart carries a swap on.
 """
 
 import logging
@@ -35,7 +35,7 @@ from voice_assistant.clean_ear import Thresholds, Verdict, count_lyric_swears, j
 from voice_assistant.clean_store import CleanStore
 from voice_assistant.downloads import NAVIDROME_ERRORS, POLL_EVERY, SCAN_AFTER, Wanted, song_limit, swap_said
 from voice_assistant.listener import DECODE_PREVIEW, ListenError, Listener, decode
-from voice_assistant.music_folder import HELD, HELD_GONE, NEW_COPY, PUT_BACK, Held, MusicFolder, MusicFolderError
+from voice_assistant.music_folder import HELD, MusicFolder, MusicFolderError
 from voice_assistant.navidrome import BRACKETED, NavidromeError, NavidromeLibrary
 from voice_assistant.nemotron import RATE
 from voice_assistant.soulsync import NOT_FORGOTTEN, SoulSync, SoulSyncAdmin, SoulSyncError
@@ -81,19 +81,20 @@ WHERE_NOT_SAVED = f"set aside, but where wasn't saved - look in {HELD}"
 
 # The steps of a swap, saved as each starts, so a restart carries it on from there: moving the
 # copy into .nova-held, waiting for Navidrome to stop listing it, having SoulSync forget it,
-# asking SoulSync for it again, and watching for what comes - and putting the copy back, once
-# that has failed, to be tried again.
+# asking SoulSync for it again, and watching for what comes.
 SETTING_ASIDE = "setting_aside"
 DROPPING = "dropping"
 FORGETTING = "forgetting"
 FETCHING = "fetching"
 WATCHING = "watching"
+# A step swaps saved before decision 0044 may be at: the original being put back, which no swap
+# does now. Whatever was set aside stays held, and the swap ends as it was heading to.
 PUTTING_BACK = "putting_back"
 
-# Which list each way a swap ends goes on, if any. "unsure" is the new copy set aside, the original
-# put back; Ears lists an unsure song as it's heard, but without the original's id.
-LISTS = {"swapped": "swapped", "only_clean": "only_clean", "couldnt": "couldnt", "not_judged": "couldnt",
-         "unsure": "unsure"}
+# Which list each way a swap ends goes on. "only_clean" is the store's key for the page's "Left
+# out" list, kept so the files already on disk still read: every try came down clean or unsure,
+# or something failed after the original was set aside - "left_out", with its reason.
+LISTS = {"swapped": "swapped", "only_clean": "only_clean", "left_out": "only_clean", "couldnt": "couldnt"}
 
 
 def song_name(song: Dict) -> str:
@@ -329,7 +330,7 @@ class Ears:
 
 class Outcome(str):
     """
-    How a swap ended - "swapped", "only_clean", "unsure", "not_judged" or "couldnt" - or
+    How a swap ended - "swapped", "only_clean", "left_out" or "couldnt" - or
     "stopped", when Nova stopped part way and the swap is carried on at its next start. It's
     the word itself, so it compares as one, with why in its reason: Outcome("couldnt",
     "Navidrome still lists it") == "couldnt".
@@ -363,11 +364,6 @@ def _album(song: Dict) -> Optional[str]:
 def _copy(song: Dict, rel: str) -> Dict:
     """The copy of a song being swapped, as it's saved: its Navidrome id, names and file."""
     return {"id": song["id"], "title": song.get("title") or "", "artist": song.get("artist") or "", "rel": rel}
-
-
-def _held(saved: Dict) -> Held:
-    """A Held as it was saved, its sidecars made pairs again - a JSON round trip makes them lists."""
-    return Held(saved["original"], saved["held"], [tuple(pair) for pair in saved.get("sidecars") or []])
 
 
 class Swapper:
@@ -434,12 +430,13 @@ class Swapper:
 
         Returns:
             "swapped" for an explicit copy (or one with nothing to bleep); "only_clean" when every
-            try came down clean; "unsure" or "not_judged" when the new copy couldn't be judged
-            explicit; "couldnt", with its reason, when it was put back or never moved; or
-            "stopped", as Nova stops. Whenever it ends without an explicit copy, every copy the
-            tries brought is set aside and the original clean copy put back. Each but "stopped" is on
-            the page's lists, bar "couldnt" for a song a saved swap already handles ("Nova is
-            already swapping it").
+            try came down clean or unsure; "left_out", with its reason, when anything else went
+            wrong once the original was set aside; "couldnt", with its reason, when the original
+            couldn't be moved or nothing was set up to move it; or "stopped", as Nova stops.
+            Whenever it ends without an explicit copy, the original and every copy the tries
+            brought stay in .nova-held, and no clean copy goes back. Each but "stopped" is on the
+            page's lists, bar "couldnt" for a song a saved swap already handles ("Nova is already
+            swapping it").
         """
         name = song_name(song)
         parts = self._parts()
@@ -493,12 +490,12 @@ class Swapper:
                end: Optional[Callable[[Dict], None]] = None):
         """
         Carries on each swap Nova was part way through when it stopped: one watching for a copy
-        goes on watching while its time limit lasts, and is put back once it's past; one moved
+        goes on watching while its time limit lasts, and is left out once it's past; one moved
         but not yet fetched for goes on, as does one about to set aside a later try's copy, or
-        the copies of a try not heard explicit before the original goes back. One whose copy
-        moved before where it went was saved puts back the original, if one was set aside before
-        it, and says where to look. Without the music folder they're all left for
-        later, as nothing can be put back. Swaps running now are left alone.
+        the copies of a try not judged explicit. One whose copy moved before where it went was
+        saved is left out, if one was set aside before it, and says where to look. Without the
+        music folder they're all left for later, as nothing can be set aside. Swaps running now
+        are left alone.
 
         Args:
             begin: Told of each saved swap as it's carried on, e.g. for Downloads to count
@@ -555,40 +552,31 @@ class Swapper:
             logger.exception(f"Telling of the swap of {swap.get('name')} failed")
 
     def _resume(self, swap: Dict, folder: MusicFolder) -> Optional[Outcome]:
-        """One saved swap, carried on or put back - None if it ended with nothing to say."""
+        """One saved swap, carried on or left out - None if it ended with nothing to say."""
         stage = swap.get("stage")
         if stage == SETTING_ASIDE:
             rel = (swap.get("copy") or {}).get("rel")
             in_place = bool(rel) and os.path.lexists(os.path.join(folder.root, rel))
             if not swap.get("held"):
                 if in_place:
-                    # Stopped before the first copy moved: nothing to carry on or put back.
+                    # Stopped before the first copy moved: nothing to carry on or leave out.
                     self._end_saved(swap)
                     logger.info(f"The swap of {swap.get('name')} hadn't moved anything, so it's ended")
                     return None
                 return self._end(swap, "couldnt", WHERE_NOT_SAVED)
             if not in_place:
-                # A later try's copy moved before where it went was saved: never guessed at, but the
-                # original goes back, so the library isn't left without the song.
-                return self._put_back(swap, (folder, self._soulsync(), None, self._library()), WHERE_NOT_SAVED)
-            # A later try's copy, not moved yet: the swap carries on from that try.
-            if swap.get("rejected"):
-                # Setting aside copies which weren't heard explicit needs only the music folder: nothing
-                # is forgotten or fetched, and the original goes back after them.
-                return self._carry_on(swap, (folder, self._soulsync(), None, self._library()))
-        # Watching and putting back need no admin profile; every other step leads to forgetting a
-        # copy, which does.
+                # A later try's copy moved before where it went was saved: never guessed at, and
+                # the original stays held.
+                return self._leave_out(swap, (folder, self._soulsync(), None, self._library()), WHERE_NOT_SAVED)
+            # A later try's copy, not moved yet: it needs only the music folder, so the swap carries
+            # on from that try, and ends when it has forgotten what it can.
+            return self._carry_on(swap, (folder, self._soulsync(), self._admin(), self._library()))
+        # Watching and leaving out need no admin profile; every other step leads to forgetting a copy, which does.
         parts = self._parts(admin_needed=stage not in (WATCHING, PUTTING_BACK))
         if isinstance(parts, str):
-            if stage == SETTING_ASIDE:
-                # The copy this try brought is still in the library, and the original goes back
-                # beside it where its path is free; the earlier ones stay held.
-                return self._put_back(swap, (folder, self._soulsync(), None, self._library()), parts)
-            # Can't be carried on, but the copy can still go back - for one already putting back,
-            # with the reason it first had.
-            reason = (swap.get("reason") or parts) if stage == PUTTING_BACK else parts
-            return self._put_back(swap, (folder, self._soulsync(), None, self._library()), reason,
-                                  unwish=stage == WATCHING)
+            # Can't be carried on: the original and the copies set aside stay held, and it's left out.
+            return self._leave_out(swap, (folder, self._soulsync(), None, self._library()), parts,
+                                   unwish=stage == WATCHING)
         return self._carry_on(swap, parts)
 
     def _tell(self, swap: Dict, outcome: Optional[Outcome]):
@@ -642,22 +630,23 @@ class Swapper:
             stage = swap["stage"]
             if stage == SETTING_ASIDE:
                 rejected = swap.get("rejected")
-                if admin is None and not rejected:
-                    # It would need forgetting before another try: left where it is, and the
-                    # original goes back beside it where its path is free.
-                    return self._put_back(swap, parts, NO_ADMIN)
                 try:
                     held = folder.set_aside(swap["copy"]["rel"])
                 except MusicFolderError as e:
-                    # Nothing of this copy moved: set_aside puts back what it moved. Copies set
-                    # aside by earlier tries stay held, as clean as this one. The original goes back
-                    # where its path is free; if the copy which wouldn't move is still there, both
-                    # are kept. With nothing set aside yet, nothing moved at all.
+                    # Nothing of this copy moved: set_aside puts back what it moved. With nothing
+                    # set aside yet, nothing moved at all, and the clean file stays - the one way
+                    # one does - to be tried again. Otherwise the copy which wouldn't move is still
+                    # in the library, listed as couldn't swap so a check takes it out later, and the
+                    # original and the copies set aside before it are left out.
                     if swap["held"]:
-                        return self._put_back(swap, parts, e.reason)
+                        stuck = swap["copy"].get("id")
+                        outcome = self._leave_out(swap, parts, e.reason)
+                        # After the swap ended, which takes the song's own entry off the couldn't swap
+                        # list - and a copy filed where the original was has the original's id.
+                        self._list(swap["name"], stuck, "couldnt", e.reason)
+                        return outcome
                     return self._end(swap, "couldnt", e.reason)
-                # With the copy's id, so one put back in place of an original gone from .nova-held is
-                # known to the library check.
+                # With the copy's id, so the library check knows it.
                 swap["held"].append({**asdict(held), "id": swap["copy"].get("id")})
                 if not rejected:
                     self._next(swap, DROPPING)
@@ -666,19 +655,18 @@ class Swapper:
                     swap["copy"] = swap["pending"].pop(0)
                     self._save(swap)
                 else:
-                    # Nothing to forget or fetch for these: the original goes back, saved as such first.
-                    swap["reason"] = None
-                    self._next(swap, PUTTING_BACK)
+                    # Nothing to forget or fetch for these: the swap ends as the copies were judged.
+                    return self._leave_out(swap, parts, None)
             elif stage == DROPPING:
                 dropped = self._dropped(library, swap["copy"])
                 if dropped is None:
                     break
                 if not dropped:
-                    return self._put_back(swap, parts, STILL_LISTED)
+                    return self._leave_out(swap, parts, STILL_LISTED)
                 self._next(swap, FORGETTING)
             elif stage == FORGETTING:
                 if admin is None:
-                    return self._put_back(swap, parts, NO_ADMIN)
+                    return self._leave_out(swap, parts, NO_ADMIN)
                 copy = swap["copy"]
                 try:
                     reason = None if admin.forget(soulsync, copy["title"], copy["artist"], copy["rel"]) \
@@ -686,7 +674,7 @@ class Swapper:
                 except SoulSyncError as e:
                     reason = e.reason or "SoulSync couldn't be asked"
                 if reason:
-                    return self._put_back(swap, parts, reason)
+                    return self._leave_out(swap, parts, reason)
                 if swap.get("pending"):
                     # Another clean copy the same try brought, set aside in its turn.
                     swap["copy"] = swap["pending"].pop(0)
@@ -704,23 +692,20 @@ class Swapper:
                 if not new:
                     if swap["tries"] > 1:
                         # Every try which landed came down clean, and the last didn't land: the song
-                        # only comes down clean (seen live on 17 Nov), so the check leaves it for good.
-                        # Kept with the swap, so an original which can't go back yet ends so too.
+                        # only comes down clean (seen live on 17 Nov), so it's left out.
                         landed = swap["tries"] - 1
                         swap["rejected"] = {"kind": "only_clean", "listed": None, "ids": [],
                                             "reason": f"{landed} {'copy' if landed == 1 else 'copies'} came "
                                                       f"down clean, and {NOT_IN_TIME}"}
-                        return self._put_back(swap, parts, None, unwish=True)
-                    return self._put_back(swap, parts, NOT_IN_TIME, unwish=True)
+                        return self._leave_out(swap, parts, None, unwish=True)
+                    return self._leave_out(swap, parts, NOT_IN_TIME, unwish=True)
                 ended = self._judge(swap, library, new, parts)
                 if ended:
                     return ended
             elif stage == PUTTING_BACK:
-                # A reason of None is the rejection's own: the original goes back and the swap ends
-                # as the new copy was heard.
-                return self._put_back(swap, parts, swap["reason"] if "reason" in swap else WENT_WRONG)
+                return self._leave_out(swap, parts, swap.get("reason"))
             else:
-                return self._put_back(swap, parts, f"its saved step, {stage!r}, wasn't one Nova knows")
+                return self._leave_out(swap, parts, f"its saved step, {stage!r}, wasn't one Nova knows")
         return STOPPED
 
     def _fetch(self, swap: Dict, soulsync: SoulSync, library: NavidromeLibrary, parts: Parts) -> Optional[Outcome]:
@@ -729,14 +714,14 @@ class Swapper:
             request = soulsync.find_song(swap["title"], swap["artist"], swap["album"])
         except SoulSyncError as e:
             # Nothing was put on the wishlist, so there's nothing to take off it.
-            return self._put_back(swap, parts, e.reason or "SoulSync couldn't be asked")
+            return self._leave_out(swap, parts, e.reason or "SoulSync couldn't be asked")
         # Looked for by the title asked for, SoulSync's artist and the title it found - which may
         # have more words, "Endless Love" for "Endless" - as a download is, and only what isn't
         # listed now counts.
         before = self._listed(library, Wanted(swap["title"], request.artist, "track", request.title))
         if before is None:
             # Without it, a copy already there could be taken for the one asked for.
-            return self._put_back(swap, parts, NAVIDROME_UNASKED)
+            return self._leave_out(swap, parts, NAVIDROME_UNASKED)
         swap.update(stage=WATCHING, tries=swap["tries"] + 1, track_id=request.track.get("id"),
                     sought_artist=request.artist, sought_title=request.title, before=sorted(before),
                     asked_at=self._now(), limit=song_limit(self.config))
@@ -745,16 +730,16 @@ class Swapper:
         try:
             soulsync.request_song(request)
         except SoulSyncError as e:
-            return self._put_back(swap, parts, e.reason or "SoulSync couldn't be asked", unwish=True)
+            return self._leave_out(swap, parts, e.reason or "SoulSync couldn't be asked", unwish=True)
         logger.info(f"Asked SoulSync for {swap['name']} again, try {swap['tries']}")
         return None
 
     def _judge(self, swap: Dict, library: NavidromeLibrary, new: List[Dict], parts: Parts) -> Optional[Outcome]:
         """
         Hears the copies SoulSync brought and ends the swap by what they are: an explicit one
-        is swapped in; one heard unsure, or not heard, is set aside with the rest and the
-        original put back; and when they're all clean with tries to spare, each is set aside in
-        turn, and None is returned to fetch again.
+        is swapped in; one not judged is set aside with the rest, and the swap ends with the
+        original left out; and when they're all clean or unsure - doubt counts as clean - with
+        tries to spare, each is set aside in turn, and None is returned to fetch again.
         """
         verdict, copy = self.ears.hear_copies(new, download=not swap["quiet"])
         if self._stopping.is_set():
@@ -762,39 +747,34 @@ class Swapper:
             return STOPPED
         if verdict.kind in ("explicit", "too_few"):
             return self._end(swap, "swapped", "")
-        if verdict.kind == "unsure":
-            # Only an explicit copy is swapped in, so this one goes the way of a clean one, and the
-            # original comes back; Ears has listed it as unsure.
-            return self._reject(swap, parts, new, copy, "unsure",
-                                f"heard {verdict.heard} of its {verdict.expected} swears")
-        if verdict.kind != "clean":
-            return self._reject(swap, parts, new, copy, "not_judged", verdict.reason,
+        if verdict.kind not in ("clean", "unsure"):
+            # Not judged: with nothing to say it's explicit, it can't be kept.
+            return self._reject(swap, parts, new, copy, "left_out", verdict.reason,
                                 listed=f"couldn't check the copy SoulSync brought: {verdict.reason}")
         if swap["tries"] > self._tries():
-            # Every try came down clean: the last try's copies are set aside as the earlier ones
-            # were, and his original goes back - seen live on 17 Nov, when his FLAC was left held
-            # and the last try's MP3, as clean, kept in its place. Their ids are listed, so the
-            # library check knows them as only clean, not as clean songs it couldn't swap -
-            # SoulSync may file them somewhere else, under another id.
-            return self._reject(swap, parts, new, copy, "only_clean", f"{swap['tries']} copies came down clean")
-        # Clean is only ever the verdict when every copy heard was clean: each goes, the one
-        # given first.
+            # Every try came down clean or unsure: the last try's copies are set aside as the earlier
+            # ones were, and nothing goes back - seen live on 17 Nov, when the last try's MP3, as
+            # clean, was kept in the place of his FLAC. Their ids are listed, so the library check
+            # knows them - SoulSync may file them somewhere else, under another id.
+            return self._reject(swap, parts, new, copy, "only_clean",
+                                f"{swap['tries']} copies came down clean or not plainly explicit")
+        # Only ever when every copy heard was clean or unsure: each goes, the one given first.
         return self._set_aside_all(swap, parts, new, copy, "clean copy")
 
     def _reject(self, swap: Dict, parts: Parts, new: List[Dict], copy: Dict, kind: str, reason: str,
                 listed: Optional[str] = None) -> Optional[Outcome]:
         """
-        Sets aside every copy a try brought, none of which was heard explicit - or the last
-        try's clean ones - so the original clean copy can go back: the swap is saved as
-        rejecting first, and each copy is set aside in turn by _run, which then puts the
-        original back and ends the swap as the copies were heard. Nothing is deleted.
+        Sets aside every copy a try brought, none of which was judged explicit - or the last
+        try's clean ones: the swap is saved as rejecting first, and each copy is set aside in
+        turn by _run, which then ends the swap with them and the original left out, as the
+        copies were judged. Nothing is deleted.
 
         Args:
             swap: The swap.
             parts: The music folder, SoulSync, its admin and Navidrome.
             new: The copies the try brought.
             copy: The one the verdict is of.
-            kind: How the swap ends once the original is back, "unsure", "not_judged" or "only_clean".
+            kind: How the swap ends once the copies are set aside, "left_out" or "only_clean".
             reason: Why, as the outcome gives it.
             listed: The reason as the page's list gives it, if not the same.
 
@@ -818,14 +798,14 @@ class Swapper:
         try:
             files = [_copy(other, parts[3].song_file(other["id"])["path"]) for other in copies]
         except NavidromeError as e:
-            # Nothing of these copies moved: they stay in the library, the earlier ones held, and the
-            # original goes back where its path is free.
-            return self._put_back(swap, parts, f"couldn't find the {what} SoulSync brought: {e}")
+            # Nothing of these copies moved: they stay in the library, for a check to swap, and the
+            # original and the earlier ones stay held.
+            return self._leave_out(swap, parts, f"couldn't find the {what} SoulSync brought: {e}")
         swap.update(stage=SETTING_ASIDE, copy=files[0], pending=files[1:])
         if not self._save(swap):
             # Nothing new moves without where it goes being saved; the copies stay in the library,
-            # and the original goes back where its path is free.
-            return self._put_back(swap, parts, NOT_SAVED)
+            # for a check to swap, and the original and the earlier ones stay held.
+            return self._leave_out(swap, parts, NOT_SAVED)
         return None
 
     def _tries(self) -> int:
@@ -891,28 +871,26 @@ class Swapper:
             logger.warning(f"Couldn't look for {sought.name} in Navidrome this time, so the swap waits on")
             return None
 
-    def _put_back(self, swap: Dict, parts, reason: Optional[str], unwish: bool = False) -> Outcome:
+    def _leave_out(self, swap: Dict, parts, reason: Optional[str], unwish: bool = False) -> Outcome:
         """
-        Ends a swap without an explicit copy: takes its request off SoulSync's wishlist, if it
-        made one, so nothing lands later beside the copy put back; puts back the original, the
-        first copy set aside - the copies of the tries after it stay held; and asks Navidrome to
-        scan for it.
+        Ends a swap without an explicit copy (decision 0044, section 4): takes its request off
+        SoulSync's wishlist, if it made one, so nothing lands later; and leaves the original and
+        every copy set aside in .nova-held. No clean copy goes back. The song is listed as Left
+        out, with the titles and held paths Put back and a later retry need.
 
         Args:
             swap: The swap.
-            parts: The music folder, SoulSync, its admin and Navidrome - SoulSync or Navidrome
-                None if they aren't set up, when that part is left out.
-            reason: Why it couldn't go on; None, for a swap which set aside copies not heard
-                explicit (or only clean), when nothing went wrong and it ends as they were heard.
+            parts: The music folder, SoulSync, its admin and Navidrome - SoulSync None if it
+                isn't set up, when the wishlist is left alone.
+            reason: Why it couldn't go on; None, for a swap which set aside copies not judged
+                explicit (or only clean), when nothing went wrong and it ends as they were judged.
             unwish: Whether SoulSync was asked for it, so it comes off the wishlist.
 
         Returns:
-            "couldnt", with the reason and what became of the copy set aside - or, with a reason
-            of None and the original put back, how the copies were heard ("unsure", "not_judged"
-            or "only_clean"). A copy which couldn't be put back keeps the swap saved, to be tried
-            again as swaps are carried on.
+            "couldnt", with the reason, when nothing was set aside - the original is still where
+            it was, and a check tries it again; else "only_clean" or "left_out" with the reason.
         """
-        folder, soulsync, _admin, library = parts
+        soulsync = parts[1]
         rejected = swap.get("rejected")
         given = reason
         if reason is None:
@@ -922,73 +900,20 @@ class Swapper:
                 soulsync.unwish(swap["track_id"])
             else:
                 logger.warning(f"{swap['name']} couldn't be taken off SoulSync's wishlist, as it isn't set up")
-        put, original = self._put_original(folder, swap.get("held") or [])
-        if library is not None:
-            library.start_scan()
-        if put in (None, PUT_BACK) and original:
-            said = reason
-        elif put == PUT_BACK:
-            said = f"{reason}, and the original has gone from {HELD}, so the copy set aside last was put back"
-        elif put == NEW_COPY:
-            said = (f"{reason}, and a new file is where it was, so both are kept: the new file, "
-                    f"and the old copy in {HELD}")
-        elif put == HELD_GONE:
-            said = f"{reason}, and the copy set aside has gone from {HELD}"
-        else:
-            said = f"{reason}, and it couldn't be put back ({put}), so it's still in {HELD}"
-        if put not in (None, PUT_BACK) or not original:
-            logger.warning(f"Putting {swap['name']} back: {put}" + ("" if original else ", the original being gone"))
-        if put not in (None, PUT_BACK, NEW_COPY, HELD_GONE):
-            # A real failure, e.g. "couldn't move the song: Read-only file system": ending the swap
-            # would leave the copy held for good, so it's kept and tried again. A new copy where it
-            # was keeps both, and a copy emptied from .nova-held would never be found: both end.
-            # Quiet from here, as how it ended has just been said: tries made as each download
-            # starts mustn't say it again.
-            swap.update(stage=PUTTING_BACK, reason=given, quiet=True)
-            self._save(swap)
-            return self._list(swap["name"], swap.get("song_id"), "couldnt", said)
-        if rejected and given is None and put in (None, PUT_BACK) and original:
-            return self._end(swap, rejected["kind"], rejected["reason"], listed=rejected.get("listed"),
-                             kept=rejected.get("ids") or [])
-        # The copies a rejected swap meant to set aside are listed, so the library check leaves them be.
-        extra = {"kept": rejected.get("ids") or []} if rejected else {}
-        if put == PUT_BACK and not original:
-            # The copy put back in the original's place, and the others held, are listed, so the library
-            # check leaves them for 30 days rather than swapping again the next night. Held records saved
-            # before they had ids have the copy last set aside's.
-            later = [saved.get("id") for saved in swap["held"][1:]] + [(swap.get("copy") or {}).get("id")]
-            extra["kept"] = list(dict.fromkeys(extra.get("kept", []) + [copy_id for copy_id in later if copy_id]))
-        elif put == PUT_BACK and original:
-            # Marked, so the library check leaves the song for a while rather than fetching again the
-            # next night what most likely won't come then either.
-            extra["original_back"] = True
-        return self._end(swap, "couldnt", said, **extra)
-
-    @staticmethod
-    def _put_original(folder: MusicFolder, held: List[Dict]) -> Tuple[Optional[str], bool]:
-        """
-        Puts back the original, the first copy set aside. If it has gone from .nova-held - emptied
-        by hand - the latest copy set aside which is still there goes back instead, so the library
-        is never left without the song: setting aside the last try's copy, to put the original
-        back, would otherwise leave none. Something already at the original's path means it went
-        back before a restart, or the store couldn't forget the swap: it counts as put back, and
-        nothing more moves.
-
-        Returns:
-            What put_back said - None with nothing set aside - and whether it was of the original.
-        """
+        held = swap.get("held") or []
         if not held:
-            return None, True
-        put = folder.put_back(_held(held[0]))
-        if put != HELD_GONE:
-            return put, True
-        if os.path.lexists(os.path.join(folder.root, held[0]["original"])):
-            return PUT_BACK, True
-        for later in reversed(held[1:]):
-            other = folder.put_back(_held(later))
-            if other != HELD_GONE:
-                return other, False
-        return HELD_GONE, True
+            return self._end(swap, "couldnt", reason)
+        # The copies a try brought and every one set aside after the original are listed, so the
+        # library check knows them. Those a swap meant to set aside are, whatever else went wrong:
+        # after a failure to find them, they are still in the library, and the check must swap them.
+        kept = [saved.get("id") for saved in held[1:]]
+        if rejected and given is None:
+            kept += rejected.get("ids") or []
+        kept = [copy_id for copy_id in dict.fromkeys(kept) if copy_id]
+        kind = rejected["kind"] if rejected and given is None else "left_out"
+        return self._end(swap, kind, reason, listed=rejected.get("listed") if rejected and given is None else None,
+                         kept=kept, held=held, title=swap.get("title"), artist=swap.get("artist"),
+                         album=swap.get("album"))
 
     def _next(self, swap: Dict, stage: str):
         """Moves a swap on to its next step, saved."""
@@ -1044,9 +969,8 @@ class Swapper:
                     self.store.discard("couldnt", swap["song_id"])
                 except (OSError, ValueError) as e:
                     logger.error(f"Couldn't take {swap['name']} off the couldn't swap list: {type(e).__name__}")
-            if LISTS[kind] != "unsure" and swap.get("song_id"):
-                # A swap rejected as unsure over 30 days ago left the original on Unsure; tried again and
-                # "swapped" or "couldn't swap", it mustn't stay on two lists.
+            if swap.get("song_id"):
+                # Ears listed an unsure song as it was heard; swapped or left out, it mustn't stay there.
                 try:
                     self.store.discard("unsure", swap["song_id"])
                 except (OSError, ValueError) as e:

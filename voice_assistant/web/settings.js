@@ -56,7 +56,7 @@ const CLEAN_EVERY = 60000;
 // The library check's lists, as the brain names them and as the page heads them.
 const CLEAN_LISTS = [
   ["swapped", "Clean and swapped"],
-  ["only_clean", "Only comes down clean"],
+  ["only_clean", "Left out"],
   ["unsure", "Unsure"],
   ["couldnt", "Couldn't swap"],
 ];

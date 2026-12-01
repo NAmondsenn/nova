@@ -365,9 +365,11 @@ class CleanCheck:
 
     def _only_clean(self) -> Set[str]:
         """
-        The ids of the songs which only came down clean: the copy swapped, and the copies kept,
-        which SoulSync may have filed elsewhere, under another id. The check never swaps them
-        again, whatever Navidrome says of their files.
+        The ids of the songs on the Left out list (stored as "only_clean"): the song whose clean
+        copy was left out, and its other copies, which SoulSync may have filed elsewhere under
+        another id. Their files are gone from Navidrome, but a clean copy a later try brought
+        under another id must not be swapped again either. The check leaves them be; a later
+        retry of what's been left out for 30 days is a task of its own (decision 0044, section 5).
         """
         ids = set()
         for entry in self._store.listed("only_clean"):

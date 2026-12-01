@@ -658,27 +658,40 @@ def _every_try_clean(make_swapper):
     return swapper
 
 
-def test_every_try_coming_down_clean_puts_the_original_back_and_holds_every_copy(make_swapper, music, store):
+def _gone(music, rel=ENDLESS_REL):
+    """Whether the music folder has no file at rel: no clean copy of the song is in the library."""
+    return not os.path.exists(os.path.join(music, rel))
+
+
+def test_every_try_coming_down_clean_leaves_the_original_and_every_copy_held(make_swapper, music, store):
     swapper = _every_try_clean(make_swapper)
     fakes = swapper.fakes
 
     outcome = swapper.swap(_endless(fakes.library), ENDLESS_WANTED, None, quiet=True)
 
     # Two tries more than the first fetch: three in all.
-    assert outcome == "only_clean" and outcome.reason == "3 copies came down clean"
+    assert outcome == "only_clean" and outcome.reason == "3 copies came down clean or not plainly explicit"
     assert fakes.soulsync.requested == ["deezer-1", "deezer-2", "deezer-3"]
     assert len(fakes.admin.forgot) == 3 and len(fakes.ears.heard) == 3
-    # His own copy, and its lyrics, are back where they were (seen live on 17 Nov: his FLAC was left
-    # held and the last try's MP3, as clean, kept in its place). Every copy the tries brought is held.
-    assert read(music, ENDLESS_REL) == b"clean endless"
-    assert read(music, "Gunna/The Last Wun/endless.lrc") == b"[00:01] lyrics"
-    assert not os.path.exists(os.path.join(music, HELD, ENDLESS_REL))
+    # No clean copy goes back (decision 0044, section 4): the folder has none, his own copy and its
+    # lyrics wait in .nova-held, and so does every copy the tries brought.
+    assert _gone(music)
+    assert read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
+    assert read(music, f"{HELD}/Gunna/The Last Wun/endless.lrc") == b"[00:01] lyrics"
     assert read(music, SECOND_HELD) == b"clean try 1"
     assert read(music, THIRD_HELD) == b"clean try 2"
     assert read(music, FOURTH_HELD) == b"clean try 3"
-    assert [entry["name"] for entry in store.listed("only_clean")] == ["Gunna - endless"]
+    # Listed as Left out with what Put back and a retry need: its names, and where each copy is held.
+    [entry] = store.listed("only_clean")
+    assert (entry["name"], entry["song_id"]) == ("Gunna - endless", f"id-{ENDLESS_REL}")
+    assert (entry["title"], entry["artist"], entry["album"]) == ("endless", "Gunna", "The Last Wun")
+    assert [saved["original"] for saved in entry["held"]] == [ENDLESS_REL] * 4
+    assert [saved["held"] for saved in entry["held"]] == [
+        ENDLESS_REL, "Gunna/The Last Wun/endless (2).mp3", "Gunna/The Last Wun/endless (3).mp3",
+        "Gunna/The Last Wun/endless (4).mp3"]
+    assert entry["held"][0]["sidecars"] == [["Gunna/The Last Wun/endless.lrc", "Gunna/The Last Wun/endless.lrc"]]
     # The last try's copy is listed by its id, for the library check.
-    assert store.listed("only_clean")[0]["kept"] == [f"id-{ENDLESS_REL}"]
+    assert entry["kept"] == [f"id-{ENDLESS_REL}"]
     assert store.swaps() == [] and store.listed("swapped") == []
 
 
@@ -707,19 +720,18 @@ def test_no_copy_is_lost_at_any_step_of_an_only_clean_ending(make_swapper, music
     assert swapper.swap(_endless(swapper.fakes.library), ENDLESS_WANTED, None, quiet=True) == "only_clean"
 
     assert _copies(music) == [b"clean endless", b"clean try 1", b"clean try 2", b"clean try 3"]
-    assert read(music, ENDLESS_REL) == b"clean endless"
+    assert _gone(music)
 
 
-@pytest.mark.parametrize("stage", ["setting_aside", "putting_back"])
-def test_a_restart_part_way_through_an_only_clean_ending_puts_the_original_back(make_swapper, music, store,
-                                                                               monkeypatch, stage):
-    # Nova stops just after the last try's copy is saved as to be set aside, or once it is.
+def test_a_restart_part_way_through_an_only_clean_ending_leaves_everything_held(make_swapper, music, store,
+                                                                                monkeypatch):
+    # Nova stops just after the last try's copy is saved as to be set aside.
     swapper = _every_try_clean(make_swapper)
     real = store.save_swap
 
     def save_swap(swap):
         real(swap)
-        if swap.get("rejected") and swap["stage"] == stage:
+        if swap.get("rejected") and swap["stage"] == "setting_aside":
             swapper.stop()
 
     monkeypatch.setattr(store, "save_swap", save_swap)
@@ -731,106 +743,14 @@ def test_a_restart_part_way_through_an_only_clean_ending_puts_the_original_back(
     again = make_swapper(admin=None)
     again.resume()
 
-    assert read(music, ENDLESS_REL) == b"clean endless" and read(music, FOURTH_HELD) == b"clean try 3"
+    assert _gone(music) and read(music, FOURTH_HELD) == b"clean try 3"
+    assert read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
     assert store.swaps() == [] and again.fakes.soulsync.requested == []
     assert store.listed("only_clean")[0]["kept"] == [f"id-{ENDLESS_REL}"]
 
 
-class GoneWithTheThirdTry(FakeEars):
-    """Hears as FakeEars does, but the original is emptied from .nova-held by hand as the third try is heard."""
-
-    def __init__(self, music, kinds):
-        super().__init__(kinds)
-        self.music = music
-
-    def hear_copies(self, copies, download=False):
-        if len(self.heard) == 2:
-            os.remove(os.path.join(self.music, HELD, ENDLESS_REL))
-        return super().hear_copies(copies, download)
-
-
-def test_an_original_gone_from_the_holding_folder_has_the_last_copy_set_aside_put_back_instead(
-        make_swapper, music, store):
-    # Setting the last try's copy aside to put the original back must never leave the library without
-    # the song. The last try files its copy under a name of its own, so it isn't held under the
-    # original's freed name.
-    other = "Gunna/The Last Wun/endless 2.mp3"
-    swapper = make_swapper(ears=GoneWithTheThirdTry(music, ["clean"]))
-    swapper.fakes.soulsync.lands = [(30, ENDLESS_REL, b"clean try 1"), (30, ENDLESS_REL, b"clean try 2"),
-                                    (30, other, b"clean try 3")]
-
-    outcome = swapper.swap(_endless(swapper.fakes.library), ENDLESS_WANTED, None, quiet=True)
-
-    assert outcome == "couldnt"
-    assert outcome.reason == (f"3 copies came down clean, and the original has gone from {HELD}, so the copy "
-                              "set aside last was put back")
-    assert read(music, other) == b"clean try 3" and not os.path.exists(os.path.join(music, HELD, other))
-    assert read(music, SECOND_HELD) == b"clean try 1" and read(music, THIRD_HELD) == b"clean try 2"
-    assert store.swaps() == []
-    assert f"id-{other}" in store.listed("couldnt")[0]["kept"]
-
-
-@pytest.mark.parametrize("ending", ["not in time", "not found"])
-def test_a_later_copy_put_back_for_a_gone_original_is_kept_for_the_library_check(make_swapper, music, store,
-                                                                                ending):
-    # The original is emptied from .nova-held by hand once the first try's copy is set aside; the second
-    # try then ends without a copy, so the first try's goes back. Its id is kept, so the check leaves it
-    # for 30 days rather than swapping it again the next night.
-    swapper = make_swapper(ears=FakeEars(["clean"]))
-    fakes = swapper.fakes
-    fakes.soulsync.lands = [(30, ENDLESS_REL, b"clean try 1"), None]
-
-    def forgot():
-        if len(fakes.admin.forgot) == 2:
-            os.remove(os.path.join(music, HELD, ENDLESS_REL))
-            if ending == "not found":
-                fakes.soulsync.find_fails = SoulSyncError(NOT_FOUND)
-
-    fakes.admin.on_forget = forgot
-
-    outcome = swapper.swap(_endless(fakes.library), ENDLESS_WANTED, None, quiet=True)
-
-    assert outcome == "couldnt" and outcome.reason.endswith("so the copy set aside last was put back")
-    assert read(music, ENDLESS_REL) == b"clean try 1"
-    [entry] = store.listed("couldnt")
-    assert entry["kept"] == [f"id-{ENDLESS_REL}"] and "original_back" not in entry
-
-
-def test_a_restart_after_the_original_went_back_ends_as_put_back_and_keeps_the_later_copy_held(
-        make_swapper, music, store, monkeypatch):
-    # The original went back, but the swap couldn't be forgotten (the store, or Nova, stopped first): at
-    # the next start the original isn't in .nova-held any more, as it's back in its place. The latest
-    # copy set aside must stay held, not be put in the library beside it.
-    other = "Gunna/The Last Wun/endless 2.mp3"
-    swapper = make_swapper(ears=FakeEars(["clean"]))
-    swapper.fakes.soulsync.lands = [(30, ENDLESS_REL, b"clean try 1"), (30, ENDLESS_REL, b"clean try 2"),
-                                    (30, other, b"clean try 3")]
-    real = store.end_swap
-    ends = []
-
-    def end_swap(key):
-        ends.append(key)
-        if len(ends) == 1:
-            raise OSError("disk full")
-        real(key)
-
-    monkeypatch.setattr(store, "end_swap", end_swap)
-    assert swapper.swap(_endless(swapper.fakes.library), ENDLESS_WANTED, None, quiet=True) == "only_clean"
-    [saved] = store.swaps()
-    assert saved["stage"] == "putting_back" and read(music, ENDLESS_REL) == b"clean endless"
-
-    again = make_swapper(admin=None)
-    again.resume()
-
-    assert read(music, ENDLESS_REL) == b"clean endless"
-    assert read(music, f"{HELD}/{other}") == b"clean try 3" and not os.path.exists(os.path.join(music, other))
-    assert store.swaps() == []
-    assert [entry["name"] for entry in store.listed("only_clean")] == ["Gunna - endless"]
-    assert store.listed("couldnt") == []
-
-
-def test_a_later_clean_copy_which_cant_be_set_aside_has_the_original_put_back_beside_it(make_swapper, music, store,
-                                                                                       monkeypatch):
+def test_a_later_clean_copy_which_cant_be_set_aside_stays_and_the_original_stays_held(make_swapper, music, store,
+                                                                                      monkeypatch):
     other = "Gunna/The Last Wun/endless 2.mp3"
     swapper = make_swapper(ears=FakeEars(["clean"]))
     swapper.fakes.soulsync.lands = [(30, other, b"clean try 1")]
@@ -845,15 +765,19 @@ def test_a_later_clean_copy_which_cant_be_set_aside_has_the_original_put_back_be
 
     outcome = swapper.swap(_endless(swapper.fakes.library), ENDLESS_WANTED, None, quiet=True)
 
-    assert outcome == "couldnt" and outcome.reason == "couldn't move the song: disk trouble"
-    assert read(music, ENDLESS_REL) == b"clean endless" and read(music, other) == b"clean try 1"
-    assert not os.path.exists(os.path.join(music, HELD, ENDLESS_REL)) and store.swaps() == []
+    # The original is left out; the new copy which wouldn't move is in the library, and listed as one the
+    # swap couldn't make, for a later check to take out.
+    assert outcome == "left_out" and outcome.reason == "couldn't move the song: disk trouble"
+    assert _gone(music) and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
+    assert read(music, other) == b"clean try 1" and store.swaps() == []
+    assert [entry["name"] for entry in store.listed("only_clean")] == ["Gunna - endless"]
+    assert [entry["song_id"] for entry in store.listed("couldnt")] == [f"id-{other}"]
 
 
 @pytest.mark.parametrize("ending", ["not in time", "not found"])
-def test_a_later_try_which_ends_the_swap_puts_the_original_back(make_swapper, music, store, ending):
-    # The first try came down clean, and the next didn't land or couldn't be asked for: his own copy
-    # goes back, never the clean one the first try brought, which stays held.
+def test_a_later_try_which_ends_the_swap_leaves_the_original_and_the_clean_copy_held(make_swapper, music, store,
+                                                                                    ending):
+    # The first try came down clean, and the next didn't land or couldn't be asked for: nothing goes back.
     swapper = make_swapper(ears=FakeEars(["clean"]))
     fakes = swapper.fakes
     fakes.soulsync.lands = [(30, ENDLESS_REL, b"clean try 1"), None]
@@ -863,11 +787,11 @@ def test_a_later_try_which_ends_the_swap_puts_the_original_back(make_swapper, mu
 
     swapper.swap(_endless(fakes.library), ENDLESS_WANTED, None, quiet=True)
 
-    assert read(music, ENDLESS_REL) == b"clean endless"
-    assert read(music, "Gunna/The Last Wun/endless.lrc") == b"[00:01] lyrics"
-    assert not os.path.exists(os.path.join(music, HELD, ENDLESS_REL))
+    assert _gone(music)
+    assert read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
+    assert read(music, f"{HELD}/Gunna/The Last Wun/endless.lrc") == b"[00:01] lyrics"
     assert read(music, SECOND_HELD) == b"clean try 1"
-    assert store.swaps() == []
+    assert store.swaps() == [] and len(store.listed("only_clean")) == 1
 
 
 def test_no_tries_more_is_one_fetch(make_swapper, make_config, music):
@@ -879,30 +803,29 @@ def test_no_tries_more_is_one_fetch(make_swapper, make_config, music):
     assert swapper.fakes.soulsync.requested == ["deezer-1"]
 
 
-def test_a_fetch_that_never_lands_is_taken_off_the_wishlist_and_the_song_put_back(make_swapper, music, store):
+def test_a_fetch_that_never_lands_is_taken_off_the_wishlist_and_the_song_left_out(make_swapper, music, store):
     swapper = make_swapper()
     fakes = swapper.fakes
     fakes.soulsync.lands = [None]
 
     outcome = swapper.swap(_endless(fakes.library), ENDLESS_WANTED, "kitchen", quiet=False)
 
-    assert outcome == "couldnt" and outcome.reason == "SoulSync didn't bring another copy in time"
+    assert outcome == "left_out" and outcome.reason == "SoulSync didn't bring another copy in time"
     assert fakes.soulsync.unwished == ["deezer-1"]
-    # Back where it was, with its lyrics, and Navidrome asked to scan for it.
-    assert read(music, ENDLESS_REL) == b"clean endless"
-    assert read(music, "Gunna/The Last Wun/endless.lrc") == b"[00:01] lyrics"
-    assert not os.path.exists(os.path.join(music, HELD, ENDLESS_REL))
-    assert fakes.library.scans[-1] >= T0 + 600
-    # Marked as put back, so the library check leaves it for seven days.
-    assert store.listed("couldnt") == [{"name": "Gunna - endless", "song_id": f"id-{ENDLESS_REL}",
-                                        "reason": "SoulSync didn't bring another copy in time", "at": AT,
-                                        "original_back": True}]
-    assert store.swaps() == []
+    # Held with its lyrics: the clean copy doesn't go back.
+    assert _gone(music)
+    assert read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
+    assert read(music, f"{HELD}/Gunna/The Last Wun/endless.lrc") == b"[00:01] lyrics"
+    [entry] = store.listed("only_clean")
+    assert entry["reason"] == "SoulSync didn't bring another copy in time" and entry["song_id"] == f"id-{ENDLESS_REL}"
+    assert (entry["title"], entry["artist"], entry["album"]) == ("endless", "Gunna", "The Last Wun")
+    assert [saved["held"] for saved in entry["held"]] == [ENDLESS_REL]
+    assert store.listed("couldnt") == [] and store.swaps() == []
 
 
 def test_a_later_try_which_doesnt_land_after_clean_ones_ends_only_clean(make_swapper, music, store):
     # Seen live on 17 Nov: tries 1 and 2 came down clean and try 3 didn't land in time. Every copy
-    # which landed was clean, so the song only comes down clean, and the check leaves it for good.
+    # which landed was clean, so the song only comes down clean, and it's left out.
     swapper = make_swapper(ears=FakeEars(["clean"]))
     fakes = swapper.fakes
     fakes.soulsync.lands = [(30, ENDLESS_REL, b"clean try 1"), (30, ENDLESS_REL, b"clean try 2"), None]
@@ -912,15 +835,16 @@ def test_a_later_try_which_doesnt_land_after_clean_ones_ends_only_clean(make_swa
     assert outcome == "only_clean"
     assert outcome.reason == "2 copies came down clean, and SoulSync didn't bring another copy in time"
     assert fakes.soulsync.unwished == ["deezer-3"]
-    assert read(music, ENDLESS_REL) == b"clean endless"
+    assert _gone(music) and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
     assert read(music, SECOND_HELD) == b"clean try 1" and read(music, THIRD_HELD) == b"clean try 2"
     [entry] = store.listed("only_clean")
     assert entry["song_id"] == f"id-{ENDLESS_REL}" and entry["reason"] == outcome.reason
     assert store.listed("couldnt") == [] and store.swaps() == []
 
 
-def test_a_new_file_where_the_song_was_is_kept_beside_the_held_copy(make_swapper, music, store):
-    # Something filed where it was, which Navidrome hasn't picked up by the time limit.
+def test_a_new_file_where_the_song_was_stays_and_the_held_copy_isnt_put_back(make_swapper, music, store):
+    # Something filed where it was, which Navidrome hasn't picked up by the time limit: the swap never
+    # heard it, so it stays for the library check to hear - the held clean copy doesn't go back.
     swapper = make_swapper()
     fakes = swapper.fakes
     song = _endless(fakes.library)
@@ -929,15 +853,10 @@ def test_a_new_file_where_the_song_was_is_kept_beside_the_held_copy(make_swapper
 
     outcome = swapper.swap(song, ENDLESS_WANTED, None, quiet=True)
 
-    assert outcome == "couldnt"
-    assert outcome.reason == ("SoulSync didn't bring another copy in time, and a new file is where it was, "
-                              f"so both are kept: the new file, and the old copy in {HELD}")
+    assert outcome == "left_out" and outcome.reason == "SoulSync didn't bring another copy in time"
     assert read(music, ENDLESS_REL) == b"something new"
     assert read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
-    assert store.listed("couldnt")[0]["reason"] == outcome.reason
-    assert "original_back" not in store.listed("couldnt")[0]
-    # Both kept is where it ends: nothing is tried again.
-    assert store.swaps() == []
+    assert store.listed("only_clean")[0]["reason"] == outcome.reason and store.swaps() == []
 
 
 def test_without_an_admin_profile_nothing_is_moved(make_swapper, music, store):
@@ -961,15 +880,15 @@ def test_without_a_music_folder_nothing_is_moved(make_swapper, music, tmp_path, 
     assert read(music, ENDLESS_REL) == b"clean endless" and swapper.fakes.admin.forgot == []
 
 
-def test_a_song_navidrome_still_lists_is_put_back_and_never_forgotten(make_swapper, music, store):
+def test_a_song_navidrome_still_lists_is_left_out_and_never_forgotten(make_swapper, music, store):
     swapper = make_swapper()
     fakes = swapper.fakes
     fakes.library.stale = True
 
     outcome = swapper.swap(_endless(fakes.library), ENDLESS_WANTED, None, quiet=True)
 
-    assert outcome == "couldnt" and outcome.reason == "Navidrome still lists it"
-    assert read(music, ENDLESS_REL) == b"clean endless"
+    assert outcome == "left_out" and outcome.reason == "Navidrome still lists it"
+    assert _gone(music) and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
     # Given two minutes after it was asked to scan.
     assert fakes.clock.time == T0 + 120
     assert fakes.admin.forgot == [] and fakes.soulsync.found == []
@@ -979,102 +898,117 @@ def test_a_song_navidrome_still_lists_is_put_back_and_never_forgotten(make_swapp
     (False, NOT_FORGOTTEN),
     (SoulSyncError(ADMIN_REFUSED), ADMIN_REFUSED),
 ])
-def test_a_song_soulsync_wont_forget_is_put_back_and_not_fetched(make_swapper, music, store, forgets, reason):
+def test_a_song_soulsync_wont_forget_is_left_out_and_not_fetched(make_swapper, music, store, forgets, reason):
     swapper = make_swapper(admin=FakeAdmin(forgets))
 
     outcome = swapper.swap(_endless(swapper.fakes.library), ENDLESS_WANTED, None, quiet=True)
 
-    assert outcome == "couldnt" and outcome.reason == reason
-    assert read(music, ENDLESS_REL) == b"clean endless" and swapper.fakes.soulsync.found == []
+    assert outcome == "left_out" and outcome.reason == reason
+    assert _gone(music) and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
+    assert swapper.fakes.soulsync.found == []
 
 
-def test_a_song_soulsync_cant_find_again_is_put_back(make_swapper, music, store):
+def test_a_song_soulsync_cant_find_again_is_left_out(make_swapper, music, store):
     swapper = make_swapper()
     fakes = swapper.fakes
     fakes.soulsync.find_fails = SoulSyncError(NOT_FOUND)
 
     outcome = swapper.swap(_endless(fakes.library), ENDLESS_WANTED, None, quiet=True)
 
-    assert outcome == "couldnt" and outcome.reason == NOT_FOUND
-    assert read(music, ENDLESS_REL) == b"clean endless"
+    assert outcome == "left_out" and outcome.reason == NOT_FOUND
+    assert _gone(music) and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
     # Nothing was put on the wishlist, so there's nothing to take off it.
     assert fakes.soulsync.unwished == []
 
 
-def test_a_request_soulsync_refuses_is_taken_off_the_wishlist_and_the_song_put_back(make_swapper, music):
+def test_a_request_soulsync_refuses_is_taken_off_the_wishlist_and_the_song_left_out(make_swapper, music):
     swapper = make_swapper()
     fakes = swapper.fakes
     fakes.soulsync.request_fails = SoulSyncError(KEY_REFUSED)
 
     outcome = swapper.swap(_endless(fakes.library), ENDLESS_WANTED, None, quiet=True)
 
-    assert outcome == "couldnt" and outcome.reason == KEY_REFUSED
-    assert fakes.soulsync.unwished == ["deezer-1"] and read(music, ENDLESS_REL) == b"clean endless"
+    assert outcome == "left_out" and outcome.reason == KEY_REFUSED
+    assert fakes.soulsync.unwished == ["deezer-1"] and _gone(music)
+    assert read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
 
 
 SECOND_HELD = f"{HELD}/Gunna/The Last Wun/endless (2).mp3"
 THIRD_HELD = f"{HELD}/Gunna/The Last Wun/endless (3).mp3"
 
 
-@pytest.mark.parametrize("kind, listed", [("unsure", "unsure"), ("not_judged", "couldnt")])
-def test_a_new_copy_not_heard_explicit_is_set_aside_and_the_original_put_back(make_swapper, music, store, kind,
-                                                                           listed):
-    swapper = make_swapper(ears=FakeEars([kind]))
+def test_a_new_copy_not_judged_is_set_aside_and_the_original_left_out(make_swapper, music, store):
+    swapper = make_swapper(ears=FakeEars(["not_judged"]))
     fakes = swapper.fakes
     fakes.soulsync.lands = [(30, ENDLESS_REL, b"new endless")]
 
     outcome = swapper.swap(_endless(fakes.library), ENDLESS_WANTED, None, quiet=True)
 
-    assert outcome == kind
-    # Only an explicit copy is swapped in: this one is held beside the original, never deleted, and
-    # the original clean copy, and its lyrics, are back where they were.
-    assert read(music, ENDLESS_REL) == b"clean endless"
-    assert read(music, "Gunna/The Last Wun/endless.lrc") == b"[00:01] lyrics"
+    assert outcome == "left_out" and outcome.reason == "listening took too long"
+    # Only an explicit copy is kept: this one is held beside the original, never deleted, and the folder
+    # has no copy of the song.
+    assert _gone(music)
+    assert read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
+    assert read(music, f"{HELD}/Gunna/The Last Wun/endless.lrc") == b"[00:01] lyrics"
     assert read(music, SECOND_HELD) == b"new endless"
-    assert not os.path.exists(os.path.join(music, HELD, ENDLESS_REL))
     assert len(fakes.soulsync.requested) == 1 and store.swaps() == []
-    # Navidrome is asked to scan, to list the original again.
-    assert len(fakes.library.scans) >= 2
-    # Listed with the original's id, and the ids of the copies set aside, so the library check doesn't swap
-    # the song again every night (it skips them for thirty days).
-    [entry] = store.listed(listed)
+    # Listed with the original's id, and the ids of the copies set aside, so the library check doesn't
+    # swap the song again.
+    [entry] = store.listed("only_clean")
     assert entry["song_id"] == f"id-{ENDLESS_REL}" and entry["kept"] == [f"id-{ENDLESS_REL}"] and entry["at"] == AT
-    if kind == "not_judged":
-        assert outcome.reason == "listening took too long"
-        assert entry["reason"] == "couldn't check the copy SoulSync brought: listening took too long"
-    else:
-        assert outcome.reason == "heard 2 of its 10 swears" and entry["reason"] == outcome.reason
+    assert entry["reason"] == "couldn't check the copy SoulSync brought: listening took too long"
+    assert store.listed("couldnt") == []
 
 
-def test_an_unsure_new_copy_after_a_clean_one_puts_the_original_back_and_keeps_the_clean_copy_held(
-        make_swapper, music, store):
-    swapper = make_swapper(ears=FakeEars(["clean", "unsure"]))
+def test_a_new_copy_judged_unsure_is_tried_again_as_a_clean_one_is(make_swapper, music, store):
+    # Doubt counts as clean (decision 0044, section 3): never kept, and not given up on at once.
+    swapper = make_swapper(ears=FakeEars(["unsure"]))
     fakes = swapper.fakes
-    fakes.soulsync.lands = [(30, ENDLESS_REL, b"clean try 1"), (30, ENDLESS_REL, b"unsure try 2")]
+    fakes.soulsync.lands = [(30, ENDLESS_REL, f"unsure try {number}".encode()) for number in (1, 2, 3)]
 
     outcome = swapper.swap(_endless(fakes.library), ENDLESS_WANTED, None, quiet=True)
 
-    assert outcome == "unsure" and len(fakes.ears.heard) == 2
-    # The original is the first set aside; earlier tries' clean copies stay held, as does the new one.
-    assert read(music, ENDLESS_REL) == b"clean endless"
+    assert outcome == "only_clean" and outcome.reason == "3 copies came down clean or not plainly explicit"
+    assert len(fakes.soulsync.requested) == 3
+    assert _gone(music) and read(music, FOURTH_HELD) == b"unsure try 3"
+    assert store.listed("unsure") == [] and len(store.listed("only_clean")) == 1
+
+
+def test_an_unsure_new_copy_followed_by_an_explicit_one_is_swapped_in(make_swapper, music, store):
+    swapper = make_swapper(ears=FakeEars(["unsure", "explicit"]))
+    swapper.fakes.soulsync.lands = [(30, ENDLESS_REL, b"unsure try"), (30, ENDLESS_REL, b"explicit endless")]
+
+    assert swapper.swap(_endless(swapper.fakes.library), ENDLESS_WANTED, None, quiet=True) == "swapped"
+    assert read(music, ENDLESS_REL) == b"explicit endless" and read(music, SECOND_HELD) == b"unsure try"
+
+
+def test_a_new_copy_not_judged_after_a_clean_one_leaves_the_original_and_both_held(make_swapper, music, store):
+    swapper = make_swapper(ears=FakeEars(["clean", "not_judged"]))
+    fakes = swapper.fakes
+    fakes.soulsync.lands = [(30, ENDLESS_REL, b"clean try 1"), (30, ENDLESS_REL, b"unjudged try 2")]
+
+    outcome = swapper.swap(_endless(fakes.library), ENDLESS_WANTED, None, quiet=True)
+
+    assert outcome == "left_out" and len(fakes.ears.heard) == 2
+    assert _gone(music) and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
     assert read(music, SECOND_HELD) == b"clean try 1"
-    assert read(music, THIRD_HELD) == b"unsure try 2"
+    assert read(music, THIRD_HELD) == b"unjudged try 2"
     assert store.swaps() == []
 
 
 def test_every_new_copy_a_try_brought_is_set_aside_when_none_is_explicit(make_swapper, music, store):
-    swapper = make_swapper(ears=FakeEars(["unsure"]))
+    swapper = make_swapper(ears=FakeEars(["not_judged"]))
     fakes = swapper.fakes
     other = "Gunna/The Last Wun/endless 2.mp3"
-    fakes.soulsync.lands = [[(30, ENDLESS_REL, b"unsure a"), (30, other, b"unsure b")]]
+    fakes.soulsync.lands = [[(30, ENDLESS_REL, b"unjudged a"), (30, other, b"unjudged b")]]
 
     outcome = swapper.swap(_endless(fakes.library), ENDLESS_WANTED, None, quiet=True)
 
-    assert outcome == "unsure"
-    assert read(music, ENDLESS_REL) == b"clean endless"
-    assert not os.path.exists(os.path.join(music, other))
-    assert read(music, f"{HELD}/{other}") == b"unsure b"
-    assert read(music, SECOND_HELD) == b"unsure a"
+    assert outcome == "left_out"
+    assert _gone(music) and _gone(music, other)
+    assert read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
+    assert read(music, f"{HELD}/{other}") == b"unjudged b"
+    assert read(music, SECOND_HELD) == b"unjudged a"
     assert store.swaps() == []
 
 
@@ -1089,37 +1023,30 @@ def test_an_explicit_new_copy_is_still_swapped_in(make_swapper, music, store, ki
     assert read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
 
 
-def test_a_rejected_new_copy_is_saved_before_it_moves_and_so_is_the_original_going_back(
-        make_swapper, music, store, monkeypatch):
-    swapper = make_swapper(ears=FakeEars(["unsure"]))
+def test_a_rejected_new_copy_is_saved_before_it_moves(make_swapper, music, store, monkeypatch):
+    swapper = make_swapper(ears=FakeEars(["not_judged"]))
     swapper.fakes.soulsync.lands = [(30, ENDLESS_REL, b"new endless")]
     seen = []
-    real_set_aside, real_put_back = MusicFolder.set_aside, MusicFolder.put_back
+    real_set_aside = MusicFolder.set_aside
 
     def set_aside(self, rel):
         [saved] = store.swaps()
         seen.append(("set aside", saved["stage"], saved["copy"]["rel"], bool(saved.get("rejected"))))
         return real_set_aside(self, rel)
 
-    def put_back(self, held):
-        [saved] = store.swaps()
-        seen.append(("put back", saved["stage"], saved["held"][0]["original"], bool(saved.get("rejected"))))
-        return real_put_back(self, held)
-
     monkeypatch.setattr(MusicFolder, "set_aside", set_aside)
-    monkeypatch.setattr(MusicFolder, "put_back", put_back)
 
     swapper.swap(_endless(swapper.fakes.library), ENDLESS_WANTED, None, quiet=True)
 
-    # The original, then the new copy (marked rejected as it goes), then the original back, saved as such.
+    # The original, then the new copy (marked rejected as it goes); nothing is put back after them.
     assert seen == [("set aside", "setting_aside", ENDLESS_REL, False),
-                    ("set aside", "setting_aside", ENDLESS_REL, True),
-                    ("put back", "putting_back", ENDLESS_REL, True)]
+                    ("set aside", "setting_aside", ENDLESS_REL, True)]
+    assert store.swaps() == [] and _gone(music)
 
 
 def _rejected_not_saved(make_swapper, store, monkeypatch, rel):
-    """A swap whose new copy, filed at rel, is heard unsure and then can't be saved as being set aside."""
-    swapper = make_swapper(ears=FakeEars(["unsure"]))
+    """A swap whose new copy, filed at rel, is not judged and then can't be saved as being set aside."""
+    swapper = make_swapper(ears=FakeEars(["not_judged"]))
     swapper.fakes.soulsync.lands = [(30, rel, b"new endless")]
     real = store.save_swap
 
@@ -1132,71 +1059,43 @@ def _rejected_not_saved(make_swapper, store, monkeypatch, rel):
     return swapper.swap(_endless(swapper.fakes.library), ENDLESS_WANTED, None, quiet=True)
 
 
-def test_a_rejected_new_copy_which_cant_be_saved_where_the_original_was_keeps_both(make_swapper, music, store,
-                                                                                  monkeypatch):
+def test_a_rejected_new_copy_which_cant_be_saved_stays_where_the_original_was_and_the_original_stays_held(
+        make_swapper, music, store, monkeypatch):
     outcome = _rejected_not_saved(make_swapper, store, monkeypatch, ENDLESS_REL)
 
-    # Nothing of the new copy moved, and it's where the original was, so both are kept.
-    assert outcome == "couldnt" and outcome.reason.startswith(clean_swap.NOT_SAVED + ", and a new file is where")
+    # Nothing of the new copy moved, so it stays: a copy not judged is one for the library check to hear.
+    # The original is not put back.
+    assert outcome == "left_out" and outcome.reason == clean_swap.NOT_SAVED
     assert read(music, ENDLESS_REL) == b"new endless" and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
-    assert store.swaps() == []
+    assert store.swaps() == [] and store.listed("only_clean")[0]["kept"] == []
 
 
-def test_a_rejected_new_copy_which_cant_be_saved_elsewhere_has_the_original_put_back(make_swapper, music, store,
+def test_a_rejected_new_copy_which_cant_be_saved_elsewhere_leaves_the_original_held(make_swapper, music, store,
                                                                                     monkeypatch):
     other = "Gunna/The Last Wun/endless 2.mp3"
 
     outcome = _rejected_not_saved(make_swapper, store, monkeypatch, other)
 
-    # Nothing new moves, and the original goes back where it was: never left held for want of a save.
-    assert outcome == "couldnt" and outcome.reason == clean_swap.NOT_SAVED
-    assert read(music, ENDLESS_REL) == b"clean endless" and read(music, other) == b"new endless"
-    assert not os.path.exists(os.path.join(music, HELD, ENDLESS_REL))
-    [entry] = store.listed("couldnt")
-    assert entry["kept"] == [f"id-{other}"] and store.swaps() == []
-
-
-def test_an_original_which_cant_be_put_back_keeps_the_swap_and_is_put_back_at_the_next_try(
-        make_swapper, music, store, monkeypatch):
-    real_put_back = MusicFolder.put_back
-    monkeypatch.setattr(MusicFolder, "put_back", lambda self, held: "couldn't move the song: disk trouble")
-    swapper = make_swapper(ears=FakeEars(["unsure"]))
-    swapper.fakes.soulsync.lands = [(30, ENDLESS_REL, b"new endless")]
-
-    outcome = swapper.swap(_endless(swapper.fakes.library), ENDLESS_WANTED, "kitchen", quiet=False)
-
-    assert outcome == "couldnt"
-    assert outcome.reason == ("heard 2 of its 10 swears, and it couldn't be put back (couldn't move the song: disk "
-                              f"trouble), so it's still in {HELD}")
-    assert read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless" and read(music, SECOND_HELD) == b"new endless"
-    [saved] = store.swaps()
-    assert saved["stage"] == "putting_back" and saved["rejected"]["kind"] == "unsure"
-
-    monkeypatch.setattr(MusicFolder, "put_back", real_put_back)
-    again = make_swapper(admin=None)
-    again.resume()
-
-    # The original is back, and the swap ends as it was heard.
-    assert read(music, ENDLESS_REL) == b"clean endless" and read(music, SECOND_HELD) == b"new endless"
-    assert store.swaps() == []
-    assert again.said == []
+    assert outcome == "left_out" and outcome.reason == clean_swap.NOT_SAVED
+    assert _gone(music) and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
+    assert read(music, other) == b"new endless" and store.swaps() == []
 
 
 def test_two_rejected_copies_are_all_listed_for_the_library_check(make_swapper, music, store):
-    swapper = make_swapper(ears=FakeEars(["unsure"]))
+    swapper = make_swapper(ears=FakeEars(["not_judged"]))
     other = "Gunna/The Last Wun/endless 2.mp3"
-    swapper.fakes.soulsync.lands = [[(30, ENDLESS_REL, b"unsure a"), (30, other, b"unsure b")]]
+    swapper.fakes.soulsync.lands = [[(30, ENDLESS_REL, b"unjudged a"), (30, other, b"unjudged b")]]
 
     swapper.swap(_endless(swapper.fakes.library), ENDLESS_WANTED, None, quiet=True)
 
-    assert sorted(store.listed("unsure")[0]["kept"]) == sorted([f"id-{ENDLESS_REL}", f"id-{other}"])
+    assert sorted(store.listed("only_clean")[0]["kept"]) == sorted([f"id-{ENDLESS_REL}", f"id-{other}"])
 
 
 @pytest.mark.parametrize("ears, lands", [(["explicit"], [(30, ENDLESS_REL, b"explicit endless")]),
                                          (["clean"], [(30, ENDLESS_REL, b"clean try")] * 3),
-                                         (["unsure"], [(30, ENDLESS_REL, b"unsure endless")])])
+                                         (["not_judged"], [(30, ENDLESS_REL, b"unjudged endless")])])
 def test_a_songs_earlier_couldnt_entry_goes_when_its_swap_finally_ends(make_swapper, music, store, ears, lands):
-    # A put-back which failed was listed at once; the entry mustn't stay once the swap has ended another way.
+    # A swap which failed was listed at once; the entry mustn't stay once the swap has ended another way.
     swapper = make_swapper(ears=FakeEars(ears))
     swapper.fakes.soulsync.lands = list(lands)
     store.add("couldnt", "Gunna - endless", "it couldn't be put back", song_id=f"id-{ENDLESS_REL}")
@@ -1208,11 +1107,11 @@ def test_a_songs_earlier_couldnt_entry_goes_when_its_swap_finally_ends(make_swap
     assert [entry["name"] for entry in store.listed("couldnt")] == ["Other"]
 
 
-def test_a_rejected_copy_which_cant_be_set_aside_puts_the_original_back_when_its_path_is_free(
-        make_swapper, music, store, monkeypatch):
-    swapper = make_swapper(ears=FakeEars(["unsure"]))
+def test_a_rejected_copy_which_cant_be_set_aside_stays_and_the_original_stays_held(make_swapper, music, store,
+                                                                                  monkeypatch):
+    swapper = make_swapper(ears=FakeEars(["not_judged"]))
     first, second = "Gunna/The Last Wun/endless 2.mp3", "Gunna/The Last Wun/endless 3.mp3"
-    swapper.fakes.soulsync.lands = [[(30, first, b"unsure a"), (30, second, b"unsure b")]]
+    swapper.fakes.soulsync.lands = [[(30, first, b"unjudged a"), (30, second, b"unjudged b")]]
     real = MusicFolder.set_aside
 
     def set_aside(self, rel):
@@ -1224,18 +1123,19 @@ def test_a_rejected_copy_which_cant_be_set_aside_puts_the_original_back_when_its
 
     outcome = swapper.swap(_endless(swapper.fakes.library), ENDLESS_WANTED, None, quiet=True)
 
-    # The first copy is held and the original's path is free, so the original goes back; the other copy
-    # stays in the library, and both are listed for the library check.
-    assert outcome == "couldnt" and outcome.reason == "couldn't move the song: disk trouble"
-    assert read(music, ENDLESS_REL) == b"clean endless" and read(music, f"{HELD}/{first}") == b"unsure a"
-    assert read(music, second) == b"unsure b" and store.swaps() == []
-    assert sorted(store.listed("couldnt")[0]["kept"]) == sorted([f"id-{first}", f"id-{second}"])
+    # The first copy is held with the original, which isn't put back though its path is free; the other
+    # copy stays in the library, listed as one which couldn't be swapped, so a check takes it out later.
+    assert outcome == "left_out" and outcome.reason == "couldn't move the song: disk trouble"
+    assert _gone(music) and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
+    assert read(music, f"{HELD}/{first}") == b"unjudged a"
+    assert read(music, second) == b"unjudged b" and store.swaps() == []
+    assert [entry["song_id"] for entry in store.listed("couldnt")] == [f"id-{second}"]
 
 
-def test_a_rejected_copy_which_cant_be_set_aside_keeps_both_when_a_new_file_is_in_the_originals_place(
+def test_a_rejected_copy_which_cant_be_set_aside_in_the_originals_place_stays_and_is_listed(
         make_swapper, music, store, monkeypatch):
-    swapper = make_swapper(ears=FakeEars(["unsure"]))
-    swapper.fakes.soulsync.lands = [(30, ENDLESS_REL, b"unsure a")]
+    swapper = make_swapper(ears=FakeEars(["not_judged"]))
+    swapper.fakes.soulsync.lands = [(30, ENDLESS_REL, b"unjudged a")]
     real = MusicFolder.set_aside
     calls = []
 
@@ -1249,16 +1149,18 @@ def test_a_rejected_copy_which_cant_be_set_aside_keeps_both_when_a_new_file_is_i
 
     outcome = swapper.swap(_endless(swapper.fakes.library), ENDLESS_WANTED, None, quiet=True)
 
-    assert outcome == "couldnt" and "a new file is where it was, so both are kept" in outcome.reason
-    assert read(music, ENDLESS_REL) == b"unsure a" and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
-    assert store.swaps() == []
+    assert outcome == "left_out" and outcome.reason == "couldn't move the song: disk trouble"
+    assert read(music, ENDLESS_REL) == b"unjudged a" and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
+    # The copy which wouldn't move has the original's id: it's on Couldn't swap as well as Left out.
+    assert [entry["song_id"] for entry in store.listed("couldnt")] == [f"id-{ENDLESS_REL}"]
+    assert len(store.listed("only_clean")) == 1 and store.swaps() == []
 
 
-def test_a_rejected_copy_navidrome_cant_find_the_file_of_is_handled_as_one_which_cant_be_set_aside(
+def test_a_rejected_copy_navidrome_cant_find_the_file_of_stays_and_the_original_stays_held(
         make_swapper, music, store, monkeypatch):
-    swapper = make_swapper(ears=FakeEars(["unsure"]))
+    swapper = make_swapper(ears=FakeEars(["not_judged"]))
     fakes = swapper.fakes
-    fakes.soulsync.lands = [(30, ENDLESS_REL, b"unsure a")]
+    fakes.soulsync.lands = [(30, ENDLESS_REL, b"unjudged a")]
     real = fakes.library.song_file
     calls = []
 
@@ -1272,15 +1174,14 @@ def test_a_rejected_copy_navidrome_cant_find_the_file_of_is_handled_as_one_which
 
     outcome = swapper.swap(_endless(fakes.library), ENDLESS_WANTED, None, quiet=True)
 
-    # Nothing of the new copy moved, so it keeps its place, and both are kept, as the original can't go back.
-    assert outcome == "couldnt" and outcome.reason.startswith("couldn't find the copy SoulSync brought")
-    assert "a new file is where it was" in outcome.reason
-    assert read(music, ENDLESS_REL) == b"unsure a" and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
-    assert store.swaps() == []
+    # Nothing of the new copy moved, so it keeps its place for a check to hear, and the original isn't put back.
+    assert outcome == "left_out" and outcome.reason.startswith("couldn't find the copy SoulSync brought")
+    assert read(music, ENDLESS_REL) == b"unjudged a" and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
+    assert store.swaps() == [] and store.listed("only_clean")[0]["kept"] == []
 
 
-def test_a_restart_between_moving_a_rejected_copy_and_saving_where_keeps_the_copies_not_yet_moved_recorded(
-        make_swapper, music, store):
+def test_a_restart_between_moving_a_rejected_copy_and_saving_where_leaves_the_original_held(make_swapper, music,
+                                                                                          store):
     other = _rejected_saved(store, music)
     # The first copy moved, as set_aside would have, before the swap could save where.
     put(music, SECOND_HELD, read(music, ENDLESS_REL))
@@ -1289,38 +1190,38 @@ def test_a_restart_between_moving_a_rejected_copy_and_saving_where_keeps_the_cop
 
     swapper.resume()
 
-    # The original goes back; the copy which never moved stays in the library, and is on the list with the
-    # first, so the library check leaves both alone.
-    assert read(music, ENDLESS_REL) == b"clean endless" and read(music, other) == b"unsure b"
-    assert store.swaps() == []
-    [entry] = store.listed("couldnt")
+    # The original stays held; the copy which never moved stays in the library, for a check to swap.
+    assert _gone(music) and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
+    assert read(music, other) == b"unsure b" and store.swaps() == []
+    [entry] = store.listed("only_clean")
     assert entry["reason"] == f"set aside, but where wasn't saved - look in {HELD}"
-    assert sorted(entry["kept"]) == sorted([f"id-{ENDLESS_REL}", f"id-{other}"])
+    assert entry["kept"] == []
 
 
-def test_a_rejected_unsure_swap_leaves_one_unsure_entry_even_if_ears_listed_the_copy_under_another_name(
+def test_a_swap_which_ends_takes_the_copy_off_the_unsure_list_even_if_ears_listed_it_under_another_name(
         make_swapper, music, store):
-    swapper = make_swapper(ears=FakeEars(["unsure"]))
+    swapper = make_swapper(ears=FakeEars(["not_judged"]))
     other = "Gunna/The Last Wun/endless 2.mp3"
-    swapper.fakes.soulsync.lands = [(30, other, b"unsure a")]
+    swapper.fakes.soulsync.lands = [(30, other, b"unjudged a")]
     # As Ears lists a copy it heard unsure, by the copy's own name and id.
     store.add("unsure", "Gunna - endless (Deluxe)", "heard 2 of its 10 swears", song_id=f"id-{other}")
 
     swapper.swap(_endless(swapper.fakes.library), ENDLESS_WANTED, None, quiet=True)
 
-    [entry] = store.listed("unsure")
+    assert store.listed("unsure") == []
+    [entry] = store.listed("only_clean")
     assert entry["name"] == "Gunna - endless" and entry["song_id"] == f"id-{ENDLESS_REL}"
 
 
-@pytest.mark.parametrize("kinds, lands, ended", [
-    (["explicit"], [(30, ENDLESS_REL, b"explicit endless")], "swapped"),
-    (["explicit"], [None], "couldnt"),
-    (["clean"], [(30, ENDLESS_REL, f"clean try {number}".encode()) for number in (1, 2, 3)], "only_clean"),
+@pytest.mark.parametrize("kinds, lands, ended, listed", [
+    (["explicit"], [(30, ENDLESS_REL, b"explicit endless")], "swapped", "swapped"),
+    (["explicit"], [None], "left_out", "only_clean"),
+    (["clean"], [(30, ENDLESS_REL, f"clean try {number}".encode()) for number in (1, 2, 3)], "only_clean",
+     "only_clean"),
 ])
-def test_a_swap_tried_again_after_a_rejected_one_takes_the_song_off_the_unsure_list(
-        make_swapper, music, store, kinds, lands, ended):
-    # Over 30 days after a swap whose new copy was heard unsure, the library check tries again; however
-    # this one ends, the song mustn't still be on Unsure as well.
+def test_a_swap_tried_again_after_an_unsure_one_takes_the_song_off_the_unsure_list(
+        make_swapper, music, store, kinds, lands, ended, listed):
+    # Ears lists a song it heard unsure; however its swap ends, the song mustn't still be on Unsure as well.
     store.add("unsure", "Gunna - endless (old name)", "heard 2 of its 10 swears", song_id=f"id-{ENDLESS_REL}",
               kept=[f"id-{ENDLESS_REL}"])
     swapper = make_swapper(ears=FakeEars(kinds))
@@ -1329,12 +1230,12 @@ def test_a_swap_tried_again_after_a_rejected_one_takes_the_song_off_the_unsure_l
     assert swapper.swap(_endless(swapper.fakes.library), ENDLESS_WANTED, None, quiet=True) == ended
 
     assert store.listed("unsure") == []
-    assert [entry["name"] for entry in store.listed(ended)] == ["Gunna - endless"]
+    assert [entry["name"] for entry in store.listed(listed)] == ["Gunna - endless"]
 
 
 def _rejected_saved(store, music, second=False):
     """
-    A swap stopped part way through setting aside the copies of a try heard unsure: the original
+    A swap stopped part way through setting aside the copies of a try not judged: the original
     is held, and so is the first new copy if second is given, as is the case when the restart
     comes between the two; the other new copy is where it landed.
     """
@@ -1351,7 +1252,7 @@ def _rejected_saved(store, music, second=False):
     copies = [{"id": f"id-{ENDLESS_REL}", "title": "endless", "artist": "Gunna", "rel": ENDLESS_REL},
               {"id": f"id-{other}", "title": "endless", "artist": "Gunna", "rel": other}]
     store.save_swap(_saved(tries=1, track_id="deezer-1", held=held, quiet=True,
-                           rejected={"kind": "unsure", "reason": "heard 2 of its 10 swears", "listed": None,
+                           rejected={"kind": "left_out", "reason": "listening took too long", "listed": None,
                                      "ids": [copy["id"] for copy in copies]},
                            copy=copies[1] if second else copies[0], pending=[] if second else copies[1:]))
     return other
@@ -1364,13 +1265,14 @@ def test_a_restart_part_way_through_setting_rejected_copies_aside_carries_on(mak
 
     swapper.resume()
 
-    assert read(music, ENDLESS_REL) == b"clean endless"
+    assert _gone(music) and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
     assert read(music, SECOND_HELD) == b"unsure a" and read(music, f"{HELD}/{other}") == b"unsure b"
     assert not os.path.exists(os.path.join(music, other))
     assert store.swaps() == [] and swapper.fakes.soulsync.requested == []
 
 
-def test_a_restart_once_every_rejected_copy_is_aside_puts_the_original_back(make_swapper, music, store):
+def test_a_swap_saved_as_putting_the_original_back_by_an_earlier_nova_leaves_everything_held(make_swapper, music,
+                                                                                            store):
     put(music, f"{HELD}/{ENDLESS_REL}", read(music, ENDLESS_REL))
     put(music, SECOND_HELD, b"unsure a")
     os.remove(os.path.join(music, ENDLESS_REL))
@@ -1378,20 +1280,20 @@ def test_a_restart_once_every_rejected_copy_is_aside_puts_the_original_back(make
         stage="putting_back", tries=1, quiet=False, reason=None,
         held=[{"original": ENDLESS_REL, "held": ENDLESS_REL, "sidecars": []},
               {"original": ENDLESS_REL, "held": "Gunna/The Last Wun/endless (2).mp3", "sidecars": []}],
-        rejected={"kind": "not_judged", "reason": "listening took too long",
+        rejected={"kind": "left_out", "reason": "listening took too long",
                   "listed": "couldn't check the copy SoulSync brought: listening took too long"}))
     swapper = make_swapper()
 
     swapper.resume()
 
-    assert read(music, ENDLESS_REL) == b"clean endless" and read(music, SECOND_HELD) == b"unsure a"
-    assert store.swaps() == []
-    assert store.listed("couldnt")[0]["reason"] == "couldn't check the copy SoulSync brought: listening took too long"
-    assert swapper.said == [("kitchen", "endless by Gunna came down again, but I couldn't check the new copy, so "
-                                        "you've still got the clean version. The new copy is set aside.")]
+    assert _gone(music) and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
+    assert read(music, SECOND_HELD) == b"unsure a" and store.swaps() == []
+    assert store.listed("only_clean")[0]["reason"] == "couldn't check the copy SoulSync brought: listening took too long"
+    assert swapper.said == [("kitchen", "endless by Gunna came down clean, so I've left it out. I couldn't get an "
+                                        "explicit copy: listening took too long.")]
 
 
-def test_navidrome_out_of_reach_before_asking_again_puts_the_song_back(make_swapper, music, store):
+def test_navidrome_out_of_reach_before_asking_again_leaves_the_song_out(make_swapper, music, store):
     # Without what Navidrome listed before the request, an old copy could be taken for the new one.
     swapper = make_swapper()
     fakes = swapper.fakes
@@ -1399,8 +1301,8 @@ def test_navidrome_out_of_reach_before_asking_again_puts_the_song_back(make_swap
 
     outcome = swapper.swap(_endless(fakes.library), ENDLESS_WANTED, None, quiet=True)
 
-    assert outcome == "couldnt" and outcome.reason == "Navidrome couldn't be asked"
-    assert read(music, ENDLESS_REL) == b"clean endless"
+    assert outcome == "left_out" and outcome.reason == "Navidrome couldn't be asked"
+    assert _gone(music) and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
     assert fakes.soulsync.requested == [] and fakes.soulsync.unwished == [] and store.swaps() == []
 
 
@@ -1547,7 +1449,7 @@ def test_a_restart_inside_the_limit_watches_on_to_the_end(make_swapper, music, s
     assert swapper.said == [("kitchen", "endless by Gunna has been downloaded.")]
 
 
-def test_a_restart_past_the_limit_puts_the_song_back(make_swapper, music, store):
+def test_a_restart_past_the_limit_leaves_the_song_out(make_swapper, music, store):
     _stopped_while_watching(make_swapper)
     [saved] = store.swaps()
 
@@ -1556,12 +1458,10 @@ def test_a_restart_past_the_limit_puts_the_song_back(make_swapper, music, store)
     swapper.resume()
 
     assert swapper.fakes.soulsync.unwished == ["deezer-1"]
-    assert read(music, ENDLESS_REL) == b"clean endless"
-    assert not os.path.exists(os.path.join(music, HELD, ENDLESS_REL))
-    assert swapper.fakes.library.scans
-    assert store.swaps() == [] and store.listed("couldnt")[0]["reason"] == "SoulSync didn't bring another copy in time"
-    assert swapper.said == [("kitchen", "endless by Gunna has been downloaded, but it's the clean version, and I "
-                                        "couldn't swap it: SoulSync didn't bring another copy in time.")]
+    assert _gone(music) and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
+    assert store.swaps() == [] and store.listed("only_clean")[0]["reason"] == "SoulSync didn't bring another copy in time"
+    assert swapper.said == [("kitchen", "endless by Gunna came down clean, so I've left it out. I couldn't get an "
+                                        "explicit copy: SoulSync didn't bring another copy in time.")]
 
 
 def test_each_swap_carried_on_is_told_of_as_it_begins_and_ends(make_swapper, music, store):
@@ -1688,9 +1588,8 @@ def test_a_swap_watching_is_carried_on_without_an_admin_profile(make_swapper, mu
     assert store.swaps() == [] and swapper.fakes.soulsync.unwished == []
 
 
-def test_a_clean_copy_found_without_an_admin_profile_is_left_in_the_library(make_swapper, music, store):
-    # It would need forgetting before another try, so it isn't moved at all; it's where the original was,
-    # so the original stays held beside it.
+def test_a_clean_copy_found_without_an_admin_profile_is_set_aside_and_left_out(make_swapper, music, store):
+    # Nothing can be forgotten or fetched again without the admin, but the clean copy is still taken out.
     _stopped_while_watching(make_swapper)
     [saved] = store.swaps()
 
@@ -1699,11 +1598,10 @@ def test_a_clean_copy_found_without_an_admin_profile_is_left_in_the_library(make
     clock.later.append((clock.time + 60, lambda: put(music, ENDLESS_REL, b"clean try 1")))
     swapper.resume()
 
-    assert read(music, ENDLESS_REL) == b"clean try 1" and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
-    assert not os.path.exists(os.path.join(music, HELD, "Gunna/The Last Wun/endless (2).mp3"))
-    assert store.swaps() == []
-    assert store.listed("couldnt")[0]["reason"] == ("SoulSync admin profile isn't set up, and a new file is where it "
-                                                    f"was, so both are kept: the new file, and the old copy in {HELD}")
+    assert _gone(music) and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
+    assert read(music, SECOND_HELD) == b"clean try 1"
+    assert store.swaps() == [] and store.listed("couldnt") == []
+    assert store.listed("only_clean")[0]["reason"] == "SoulSync admin profile isn't set up"
 
 
 def test_swaps_left_for_later_are_logged_once_until_that_changes(make_swapper, store, music, tmp_path, caplog):
@@ -1719,7 +1617,7 @@ def test_swaps_left_for_later_are_logged_once_until_that_changes(make_swapper, s
     assert "next start" not in caplog.text
 
 
-def test_a_swap_carried_on_part_way_without_an_admin_profile_is_put_back(make_swapper, music, store):
+def test_a_swap_carried_on_part_way_without_an_admin_profile_is_left_out(make_swapper, music, store):
     # Set aside, but not yet forgotten: that needs the admin.
     put(music, f"{HELD}/{ENDLESS_REL}", read(music, ENDLESS_REL))
     os.remove(os.path.join(music, ENDLESS_REL))
@@ -1729,50 +1627,9 @@ def test_a_swap_carried_on_part_way_without_an_admin_profile_is_put_back(make_sw
 
     swapper.resume()
 
-    assert read(music, ENDLESS_REL) == b"clean endless" and swapper.fakes.soulsync.unwished == []
-    assert store.swaps() == [] and store.listed("couldnt")[0]["reason"] == "SoulSync admin profile isn't set up"
-
-
-def test_a_put_back_that_fails_keeps_the_swap_to_try_again(make_swapper, music, store, monkeypatch):
-    real_put_back = MusicFolder.put_back
-    monkeypatch.setattr(MusicFolder, "put_back", lambda self, held: "couldn't move the song: disk trouble")
-    swapper = make_swapper()
-    swapper.fakes.soulsync.lands = [None]
-
-    outcome = swapper.swap(_endless(swapper.fakes.library), ENDLESS_WANTED, "kitchen", quiet=False)
-
-    assert outcome == "couldnt"
-    assert outcome.reason == ("SoulSync didn't bring another copy in time, and it couldn't be put back (couldn't "
-                              f"move the song: disk trouble), so it's still in {HELD}")
-    assert store.listed("couldnt")[0]["reason"] == outcome.reason
-    # Kept, so the copy goes back at the next try rather than staying held for good.
-    [saved] = store.swaps()
-    assert saved["stage"] == "putting_back" and saved["reason"] == "SoulSync didn't bring another copy in time"
-    assert read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
-
-    monkeypatch.setattr(MusicFolder, "put_back", real_put_back)
-    # Putting back needs no admin profile, and it's taken off the wishlist only the once.
-    again = make_swapper(admin=None)
-    again.resume()
-
-    assert read(music, ENDLESS_REL) == b"clean endless"
-    assert not os.path.exists(os.path.join(music, HELD, ENDLESS_REL))
-    assert store.swaps() == [] and again.fakes.soulsync.unwished == []
-    assert store.listed("couldnt")[0]["reason"] == "SoulSync didn't bring another copy in time"
-    # Said once already, as it first failed.
-    assert again.said == []
-
-
-def test_a_held_copy_that_has_gone_ends_the_swap(make_swapper, music, store, monkeypatch):
-    # Emptied by hand: trying again would never find it.
-    monkeypatch.setattr(MusicFolder, "put_back", lambda self, held: "the held copy has gone")
-    swapper = make_swapper()
-    swapper.fakes.soulsync.lands = [None]
-
-    outcome = swapper.swap(_endless(swapper.fakes.library), ENDLESS_WANTED, None, quiet=True)
-
-    assert outcome == "couldnt" and outcome.reason.endswith(f"the copy set aside has gone from {HELD}")
-    assert store.swaps() == []
+    assert _gone(music) and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
+    assert swapper.fakes.soulsync.unwished == []
+    assert store.swaps() == [] and store.listed("only_clean")[0]["reason"] == "SoulSync admin profile isn't set up"
 
 
 def _saved(**changes):
@@ -1810,8 +1667,7 @@ def test_a_restart_before_a_later_try_set_its_copy_aside_carries_on_from_that_tr
     assert swapper.said == [("kitchen", "endless by Gunna has been downloaded.")]
 
 
-def test_a_restart_between_moving_a_later_copy_and_saving_it_puts_the_last_saved_one_back(make_swapper, music,
-                                                                                            store):
+def test_a_restart_between_moving_a_later_copy_and_saving_it_leaves_everything_held(make_swapper, music, store):
     _second_try_saved(store, music)
     # Moved, as set_aside would have, before the swap could save where.
     put(music, f"{HELD}/Gunna/The Last Wun/endless (2).mp3", read(music, ENDLESS_REL))
@@ -1820,25 +1676,23 @@ def test_a_restart_between_moving_a_later_copy_and_saving_it_puts_the_last_saved
 
     swapper.resume()
 
-    # The original goes back where it was, so there's a copy in the library; the unsaved one stays held.
-    assert read(music, ENDLESS_REL) == b"clean endless"
+    # The original isn't put back, so no clean copy is in the library; the unsaved one stays held too.
+    assert _gone(music) and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
     assert read(music, f"{HELD}/Gunna/The Last Wun/endless (2).mp3") == b"clean try 1"
     assert store.swaps() == []
-    assert store.listed("couldnt")[0]["reason"] == f"set aside, but where wasn't saved - look in {HELD}"
-    assert swapper.said == [("kitchen", "endless by Gunna has been downloaded, but it's the clean version, and I "
-                                        f"couldn't swap it: set aside, but where wasn't saved - look in {HELD}.")]
+    assert store.listed("only_clean")[0]["reason"] == f"set aside, but where wasn't saved - look in {HELD}"
+    assert swapper.said == [("kitchen", f"endless by Gunna came down clean, so I've left it out. I couldn't get an "
+                                        f"explicit copy: set aside, but where wasn't saved - look in {HELD}.")]
 
 
 # What's said of a download's swap
 
 @pytest.mark.parametrize("outcome, said", [
     (Outcome("swapped"), "endless by Gunna has been downloaded."),
-    (Outcome("only_clean"), "endless by Gunna only came down clean, so I've kept it."),
-    (Outcome("unsure"), "endless by Gunna came down again, but not plainly explicit, so you've still got the clean "
-                        "version. The new copy is set aside."),
-    (Outcome("not_judged", "listening took too long"),
-     "endless by Gunna came down again, but I couldn't check the new copy, so you've still got the clean version. "
-     "The new copy is set aside."),
+    (Outcome("only_clean"), "endless by Gunna only came down clean, so I've left it out."),
+    (Outcome("left_out", "Navidrome still lists it"),
+     "endless by Gunna came down clean, so I've left it out. I couldn't get an explicit copy: Navidrome still "
+     "lists it."),
     (Outcome("couldnt", "Navidrome still lists it"),
      "endless by Gunna has been downloaded, but it's the clean version, and I couldn't swap it: Navidrome still "
      "lists it."),
