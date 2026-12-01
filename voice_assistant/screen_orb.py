@@ -585,7 +585,16 @@ class ScreenOrb:
             except Exception as e:
                 drawn = False
                 self._drop(backend, e)
-            due = now + FRAME if drawn else None
+            if not drawn:
+                due = None
+            elif due is None or now - due >= FRAME:
+                # The first frame of a showing, or one a whole frame late: the beat starts afresh.
+                due = now + FRAME
+            else:
+                # On a steady beat from the last frame's due time, not from when the wait
+                # happened to end: a wait which wakes a little late (macOS's timers do) would
+                # otherwise make every frame that much later, and 30 a second came out as 27.
+                due += FRAME
 
     def _take(self, note: tuple, backend, now: float) -> None:
         """Acts on one note from show or configure."""

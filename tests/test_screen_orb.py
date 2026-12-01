@@ -9,6 +9,7 @@ here.
 """
 
 import logging
+import queue
 import threading
 import time
 
@@ -539,6 +540,43 @@ def test_listening_draws_frames_bottom_centre(orbs):
     orb.show("listening")
     assert _until(lambda: len(window.puts) >= 5, 1)
     assert set(window.puts) == {((111, 111, 4), 904, 917)}
+
+
+class _LateQueue(queue.Queue):
+    """The orb's notes, whose timed waits each wake LATE seconds after they should."""
+
+    LATE = 0.015
+
+    def get(self, block=True, timeout=None):
+        if timeout is None or not self.empty():
+            return super().get(block, timeout)
+        time.sleep(timeout + self.LATE)
+        return super().get(False)
+
+
+class _TimedBackend(FakeBackend):
+    """A fake window which notes when each frame arrives."""
+
+    def __init__(self):
+        super().__init__()
+        self.stamps = []
+
+    def put(self, frame, x, y):
+        super().put(frame, x, y)
+        self.stamps.append(time.monotonic())
+
+
+def test_frames_keep_their_beat_when_each_wait_wakes_late(orbs):
+    # Timed from when each wait ended, a wait 15 ms late made thirty frames a second about twenty.
+    backend = _TimedBackend()
+    orb = orbs(backend)
+    orb._notes = _LateQueue()
+    orb.configure(True, "bottom centre", "medium")
+    orb.show("listening")
+    assert _until(lambda: len(backend.stamps) >= 40, 5)
+    stamps = list(backend.stamps)
+    rate = (len(stamps) - 11) / (stamps[-1] - stamps[10])
+    assert rate > 25
 
 
 def test_hidden_stops_drawing(orbs):
