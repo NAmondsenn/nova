@@ -105,8 +105,10 @@ class CleanStore:
             OSError if it couldn't be saved; the store is as it was.
         """
         record = {"size": size, "updated": updated, "name": name, "verdict": _plain(verdict),
-                  "how": getattr(verdict, "how", "heard"), "detail": getattr(verdict, "detail", ""),
-                  "method": METHOD}
+                  "how": getattr(verdict, "how", "heard"), "detail": getattr(verdict, "detail", "")}
+        # A verdict whose comparison with Deezer couldn't be made isn't stamped, so it is judged again.
+        if getattr(verdict, "settled", True):
+            record["method"] = METHOD
         with self._lock:
             verdicts = dict(self._state["verdicts"])
             verdicts[song_id] = record

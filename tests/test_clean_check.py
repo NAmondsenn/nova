@@ -1199,3 +1199,24 @@ def test_a_check_stopped_part_way_leaves_the_rest_to_be_judged_next_time(old_lib
 
     assert len(old_library.asked) == 1
     assert all(store.verdict(song).get("method") == clean_store.METHOD for song in ("h1", "h4"))
+
+
+def test_a_song_whose_comparison_failed_isnt_stamped_with_the_new_method_and_is_compared_again(old_library, store,
+                                                                                                monkeypatch):
+    def failing(artist, title, duration):
+        raise deezer.DeezerError("Deezer isn't answering")
+
+    monkeypatch.setattr(deezer, "versions", failing)
+    old_library.start()
+    finished(old_library)
+
+    # h1's ear verdict was reused and h4 (one swear) judged too few: neither says the comparison was made.
+    for song_id in ("h1", "h4"):
+        assert "method" not in store.verdict(song_id) and store.rejudge_due(song_id)
+
+    monkeypatch.setattr(deezer, "versions", lambda artist, title, duration: old_library.asked.append(title) or [])
+    old_library.start()
+    finished(old_library)
+
+    assert sorted(old_library.asked) == ["Heard Explicit", "Too Few"]
+    assert all(store.verdict(song_id)["method"] == clean_store.METHOD for song_id in ("h1", "h4"))

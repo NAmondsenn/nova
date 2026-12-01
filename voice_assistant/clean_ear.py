@@ -84,6 +84,9 @@ class Verdict:
     reason: str = ""  # Why it was not judged, e.g. "no lyrics".
     how: str = "heard"  # "compared" with Deezer's releases (decision 0044), or "heard" by ear.
     detail: str = ""  # For a comparison, the releases and numbers it went by.
+    # False when the comparison with Deezer's releases could not be made (Deezer or the decoding failed), so the
+    # verdict is kept without the method's stamp and the next check compares the song again.
+    settled: bool = True
 
 
 @dataclass

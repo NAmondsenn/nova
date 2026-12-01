@@ -283,10 +283,11 @@ class Ears:
                     # Nothing to judge it by, and nothing more to ask Deezer: kept with the file's size
                     # and time, so the check doesn't ask again until the file changes.
                     verdict = replace(verdict, how="compared", detail=detail)
-                return verdict, file
+                # A comparison which couldn't be made leaves the verdict unstamped, to be made again.
+                return replace(verdict, settled=settled and verdict.settled), file
             kept = self._heard_before(song, file)
             if kept is not None:
-                return kept, file
+                return replace(kept, settled=settled), file
             if samples is None:
                 samples = decode(library.audio(song["id"]))
             heard = self.listener.transcribe(samples, timeout=TIMEOUT_TIMES * len(samples) / RATE + TIMEOUT_MORE)
@@ -301,7 +302,7 @@ class Ears:
             return self._not_judged(lyrics, thresholds, f"couldn't reach Navidrome ({type(e).__name__})"), file
         if len(heard.split()) < HEARD_ENOUGH:
             return self._not_judged(lyrics, thresholds, "heard too little", counts=True), file
-        return judge(lyrics, heard, thresholds), file
+        return replace(judge(lyrics, heard, thresholds), settled=settled), file
 
     def _compare(self, library: NavidromeLibrary, song: Dict) -> Tuple[Optional[str], str, Optional[object], bool]:
         """
