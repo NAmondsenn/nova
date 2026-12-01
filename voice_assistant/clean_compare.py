@@ -56,6 +56,13 @@ CHUNK = 2000
 # Frames the similarity is smoothed over, so one odd frame is not a gap.
 SMOOTHING = 10
 
+# How far under its loudest frame a frame's total energy is called silence, in natural log units
+# of power: 13.8 is 60 dB. Measured against each signal's own loudest frame, not a fixed level, as a
+# song and its preview are not at the same volume. The floor is that far down so a track's quiet
+# break (digital zero, or the faint noise of an encoder, some 80 dB under the music) is silence
+# while a soft verse (some 30 dB under) is not.
+SILENCE = float(np.log(1e6))
+
 # The thresholds where config.yaml's clean_check section gives none.
 SAME = 0.93
 GAP = 0.15
@@ -156,6 +163,18 @@ def _align(song: np.ndarray, preview: np.ndarray) -> int:
     return int(np.argmax(correlation[:len(a) - len(b) + 1]))
 
 
+def _silent(frames: np.ndarray) -> np.ndarray:
+    """
+    Which frames are silence: those whose total energy is SILENCE under the loudest frame's.
+
+    Args:
+        frames: A signal's features, frames by bands. The loudest frame is taken from these, so
+            pass the whole signal, not a part.
+    """
+    level = np.logaddexp.reduce(frames.astype(np.float64), axis=1)
+    return level < level.max() - SILENCE
+
+
 def _unit(frames: np.ndarray) -> np.ndarray:
     """Each frame's band vector with its mean taken off, and scaled to length 1."""
     frames = frames - frames.mean(1, keepdims=True)
@@ -183,7 +202,13 @@ def compare(song: np.ndarray, preview: np.ndarray, thresholds: Optional[Threshol
     offset = _align(song, preview)
     s = _unit(song[offset:offset + len(preview)])
     p = _unit(preview[:len(s)])
-    smooth = np.convolve((s * p).sum(1), np.ones(SMOOTHING) / SMOOTHING, mode="same")
+    similarity = (s * p).sum(1)
+    # Where both are silent there is nothing to compare: the song's break and the preview's are
+    # each their own faint noise, which shares nothing, and would read as a gap though neither
+    # was cut. Silence in only one of them is still a gap, as a bleep over a swear is.
+    quiet = _silent(song)[offset:offset + len(preview)][:len(s)] & _silent(preview)[:len(s)]
+    similarity[quiet] = 1.0
+    smooth = np.convolve(similarity, np.ones(SMOOTHING) / SMOOTHING, mode="same")
     median = float(np.median(smooth))
     # Frames in a gap: 0.16 s is 8 of them. The small allowance keeps 0.16 * 50 from rounding up to 9.
     shortest = max(1, int(np.ceil(thresholds.gap_seconds * RATE / HOP - 1e-6)))

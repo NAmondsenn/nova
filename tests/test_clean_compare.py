@@ -238,3 +238,28 @@ def test_run_raises_a_plain_error_when_the_worker_fails(monkeypatch, failure):
     monkeypatch.setattr(clean_compare.subprocess, "run", fake_run)
     with pytest.raises(clean_compare.CompareError, match="couldn't compare the song"):
         clean_compare.run(SONG, [(1, SLICE)])
+
+
+def _hush(samples, spans, seed, colour):
+    # Each span replaced by the faint noise of an encoder's floor, about 80 dB down: different in every file
+    # (its own seed, and a duller or brighter colour), as the same silence is in a song and its preview.
+    out = samples.copy()
+    rng = np.random.default_rng(seed)
+    for start, length in spans:
+        n = int(length * RATE)
+        noise = rng.normal(0, 1e-4, n + 16)
+        out[int(start * RATE):int(start * RATE) + n] = np.convolve(noise, colour, mode="valid")[:n]
+    return out
+
+
+def test_a_silence_in_both_the_song_and_the_preview_is_not_a_gap():
+    quiet = [(4.0, 0.4), (6.5, 0.4)]
+    song = _hush(SONG, quiet, 1, np.ones(8) / 8)
+    preview = _hush(SONG, quiet, 2, np.array([1.0, -1.0]) / 2)[3 * RATE:33 * RATE]
+    result = compare(features(song), features(preview))
+    assert result.gaps == [] and result.matches
+
+
+def test_a_silence_in_only_the_preview_is_still_a_gap():
+    result = compare(features(SONG), features(_cut(SLICE, [(1.0, 0.4)])))
+    assert len(result.gaps) == 1 and result.differs
