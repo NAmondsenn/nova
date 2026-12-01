@@ -2246,8 +2246,21 @@ def test_a_retry_the_page_stops_ends_as_not_landed_with_everything_held_and_list
     assert swapper.fakes.soulsync.unwished == ["deezer-1"]
     assert _gone(music) and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
     [again] = store.listed("only_clean")
-    assert again["held"] == entry["held"] and again["tried"] == swapper.fakes.clock.now()
+    # Stop isn't a try which brought no copy, so the song was not tried: it is due again at the next check.
+    assert again["held"] == entry["held"] and "tried" not in again and again["at"] == LONG_AGO
     assert store.swaps() == []
+
+
+def test_a_stopped_retry_keeps_the_time_the_song_was_last_tried(make_swapper, music, store):
+    entry = _left_out_entry(make_swapper, store, music)
+    extra = {key: value for key, value in entry.items() if key not in ("name", "reason")}
+    store.add("only_clean", entry["name"], entry["reason"], **{**extra, "tried": LONG_AGO + 5})
+    swapper = make_swapper()
+    swapper.fakes.soulsync.lands = [None]
+
+    swapper.retry(store.listed("only_clean")[0], cancel=lambda: True)
+
+    assert store.listed("only_clean")[0]["tried"] == LONG_AGO + 5
 
 
 def test_a_song_held_for_put_back_isnt_asked_for_again_until_it_is_given_back(make_swapper, music, store):

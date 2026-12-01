@@ -618,7 +618,7 @@ class Swapper:
                     "copy": {"id": song_id, "title": title, "artist": entry.get("artist") or "",
                              "rel": original["original"]},
                     "held": deepcopy(held), "tries": 0, "forgotten": forgotten,
-                    "retry": {"at": entry.get("at")}}
+                    "retry": {"at": entry.get("at"), "tried": entry.get("tried")}}
             with self._running_lock:
                 self._running.add(swap["key"])
                 if cancel is not None:
@@ -959,7 +959,7 @@ class Swapper:
                 if new is None:
                     break
                 if not new:
-                    why = STOPPED_WAITING if swap.pop("cancelled", False) else NOT_IN_TIME
+                    why = STOPPED_WAITING if swap.get("cancelled") else NOT_IN_TIME
                     if swap["tries"] > 1:
                         # Every try which landed came down clean, and the last didn't land: the song
                         # only comes down clean (seen live on 17 Nov), so it's left out.
@@ -1304,7 +1304,13 @@ class Swapper:
             if swap.get("retry") and LISTS[kind] == "only_clean":
                 # Asked for again and still left out: when it was tried is kept apart from when it was
                 # first listed, which the weekly note counts by and which is not a new entry.
-                extra.update(tried=self._now(), **({"at": swap["retry"]["at"]} if swap["retry"].get("at") else {}))
+                extra.update(**({"at": swap["retry"]["at"]} if swap["retry"].get("at") else {}))
+                # Stopped from the page isn't a try which brought no copy: it keeps its old time, and so is
+                # asked for at the next check.
+                if not swap.get("cancelled"):
+                    extra["tried"] = self._now()
+                elif swap["retry"].get("tried"):
+                    extra["tried"] = swap["retry"]["tried"]
             self._list(swap["name"], swap.get("song_id"), LISTS[kind], listed or reason, **extra)
         return Outcome(kind, reason)
 
