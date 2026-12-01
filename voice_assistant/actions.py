@@ -96,7 +96,7 @@ MICROPHONE_MUTED = "The microphone's muted."
 NOT_IN_A_ROUTINE = "A routine can't start a conversation."
 # What's said when a routine's step would shut down or restart the PC during a conversation there, which asks
 # first: nobody answers a routine's question, so it's left undone.
-PC_NOT_IN_A_ROUTINE = "A routine can't shut down or restart the PC during a conversation."
+PC_NOT_IN_A_ROUTINE = "A routine can't shut down or restart the PC without asking you first."
 # What's said when one is asked for at a satellite which doesn't know a conversation's messages - one not
 # updated since the brain was - where its turns would be ordinary listens, and it would mute Windows'
 # microphone again at the end of each.

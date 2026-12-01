@@ -598,8 +598,9 @@ class Conversation:
                    for action in actions]
         if not in_routine:
             return results
-        # Shutting down or restarting the PC asks first in a conversation, and a routine's question
-        # is never answered (see handle), so it's left undone and said so rather than asked.
+        # Shutting down or restarting the PC asks first in a conversation, or whenever Claude chose it,
+        # and a routine's question is never answered (see handle), so it's left undone and said so
+        # rather than asked.
         return [ActionResult(False, PC_NOT_IN_A_ROUTINE)
                 if result.ok and isinstance(result.ask_first, Action) and result.ask_first.tool == "press_pc_button"
                 else result for result in results]

@@ -1177,8 +1177,8 @@ def test_a_routines_step_in_a_conversation_leaves_shutting_down_undone(tmp_path)
     routine = {"name": "Night", "phrases": ["night night"], "steps": ["shut down the pc", "restart the pc"]}
     conversation, home, llm = _pc_talk(tmp_path, routines=FakeRoutines(routine))
     reply = conversation.handle("night night")
-    assert reply.say == ("A routine can't shut down or restart the PC during a conversation. "
-                         "A routine can't shut down or restart the PC during a conversation.")
+    assert reply.say == ("A routine can't shut down or restart the PC without asking you first. "
+                         "A routine can't shut down or restart the PC without asking you first.")
     assert not reply.listen_again and home.pressed == [] and conversation.asked_first is None
 
 
