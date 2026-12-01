@@ -70,11 +70,16 @@ class CleanStore:
 
         Returns:
             What was heard of it, e.g. {"size": 4096, "updated": "2026-11-10T09:30:00Z",
-            "name": "Gunna - Endless", "verdict": {"kind": "clean", "expected": 12, "heard": 1,
-            "reason": ""}}, or None if it hasn't been judged.
+            "name": "Gunna - Endless", "how": "heard", "detail": "", "verdict": {"kind": "clean",
+            "expected": 12, "heard": 1, "reason": ""}}, or None if it hasn't been judged. A
+            record saved before 0044 has no "how", and reads as "heard".
         """
         with self._lock:
-            return copy.deepcopy(self._state["verdicts"].get(song_id))
+            record = copy.deepcopy(self._state["verdicts"].get(song_id))
+        if record is not None:
+            record.setdefault("how", "heard")
+            record.setdefault("detail", "")
+        return record
 
     def set_verdict(self, song_id: str, size: int, updated: str, verdict: Verdict, name: str):
         """
@@ -84,13 +89,15 @@ class CleanStore:
             song_id: Navidrome's id for the song.
             size: The file's size in bytes, from Navidrome's native API.
             updated: Navidrome's updatedAt for it, as given, e.g. "2026-11-10T09:30:00.123456789Z".
-            verdict: What was made of it.
+            verdict: What was made of it, with how it was judged - "compared" with Deezer's
+                releases, or "heard" - and the numbers it went by.
             name: What the song is called, e.g. "Gunna - Endless".
 
         Raises:
             OSError if it couldn't be saved; the store is as it was.
         """
-        record = {"size": size, "updated": updated, "name": name, "verdict": _plain(verdict)}
+        record = {"size": size, "updated": updated, "name": name, "verdict": _plain(verdict),
+                  "how": getattr(verdict, "how", "heard"), "detail": getattr(verdict, "detail", "")}
         with self._lock:
             verdicts = dict(self._state["verdicts"])
             verdicts[song_id] = record
@@ -320,6 +327,13 @@ class CleanStore:
                     if isinstance(record, dict) and isinstance(record.get("verdict", {}), dict)}
         if len(verdicts) != len(state["verdicts"]):
             logger.warning(f"{self.path} had {len(state['verdicts']) - len(verdicts)} unusable verdicts, left out")
+        # "how" and "detail" came with decision 0044: a record without them, or with ones of the
+        # wrong type, reads as heard.
+        for record in verdicts.values():
+            if not isinstance(record.get("how"), str):
+                record.pop("how", None)
+            if not isinstance(record.get("detail"), str):
+                record.pop("detail", None)
         state["verdicts"] = verdicts
         state["check"] = self._typed(state["check"], CHECK_TYPES, "check")
         state["schedule"] = self._typed(state["schedule"], SCHEDULE_TYPES, "schedule")

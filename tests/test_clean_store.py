@@ -48,7 +48,7 @@ def test_a_verdict_survives_a_reload(tmp_path):
 
     found = CleanStore(path).verdict("abc")
 
-    assert found["verdict"] == asdict(verdict)
+    assert found["verdict"] == {"kind": "clean", "expected": 12, "heard": 1, "reason": ""}
     assert found["size"] == 4096
     assert found["updated"] == UPDATED
     assert found["name"] == "Gunna - Endless"
@@ -535,7 +535,7 @@ def test_verdicts_and_check_fields_of_the_wrong_type_are_dropped_on_loading(tmp_
 
     store = CleanStore(str(path))
 
-    assert store.verdict("a") == good
+    assert store.verdict("a") == {**good, "how": "heard", "detail": ""}
     assert [store.verdict(key) for key in "bcd"] == [None, None, None]
     assert not store.known("b", 1, UPDATED)
     assert store.check() == {"paused": False, "total": 5, "queue": None, "last_finished": 1763000000.0,
@@ -573,3 +573,33 @@ def test_it_writes_through_the_shared_atomic_save(tmp_path, monkeypatch):
     CleanStore(str(tmp_path / "clean_songs.json")).add("swapped", "A")
 
     assert saved == [str(tmp_path / "clean_songs.json")]
+
+
+def test_a_verdict_keeps_how_it_was_judged(tmp_path):
+    path = str(tmp_path / "clean_songs.json")
+    compared = Verdict("explicit", 4, 0, how="compared", detail="explicit release 0.98 matches")
+    CleanStore(path).set_verdict("abc", 4096, UPDATED, compared, "Gunna - Endless")
+    CleanStore(path).set_verdict("def", 4096, UPDATED, Verdict("clean", 10, 1), "Gunna - Other")
+
+    store = CleanStore(path)
+
+    assert store.verdict("abc")["how"] == "compared"
+    assert store.verdict("abc")["detail"] == "explicit release 0.98 matches"
+    assert store.verdict("abc")["verdict"]["kind"] == "explicit"
+    assert store.verdict("def")["how"] == "heard"
+
+
+def test_a_record_saved_before_how_existed_reads_as_heard(tmp_path):
+    path = str(tmp_path / "clean_songs.json")
+    old = {"size": 4096, "updated": UPDATED, "name": "Gunna - Endless",
+           "verdict": {"kind": "clean", "expected": 12, "heard": 1, "reason": ""}}
+    with open(path, "w") as f:
+        json.dump({"verdicts": {"abc": old, "bad": {**old, "how": 3, "detail": ["x"]}}}, f)
+
+    store = CleanStore(path)
+
+    assert store.verdict("abc")["how"] == "heard"
+    assert store.verdict("abc")["verdict"]["kind"] == "clean"
+    assert store.known("abc", 4096, UPDATED)
+    assert store.verdict("bad")["how"] == "heard"
+    assert store.verdict("bad")["detail"] == ""

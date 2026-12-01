@@ -76,6 +76,8 @@ class Verdict:
     expected: int
     heard: int
     reason: str = ""  # Why it was not judged, e.g. "no lyrics".
+    how: str = "heard"  # "compared" with Deezer's releases (decision 0044), or "heard" by ear.
+    detail: str = ""  # For a comparison, the releases and numbers it went by.
 
 
 @dataclass
