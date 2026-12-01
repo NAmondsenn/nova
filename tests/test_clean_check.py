@@ -19,7 +19,7 @@ from voice_assistant import clean_check, clean_swap, deezer
 from voice_assistant.clean_check import CleanCheck
 from voice_assistant.clean_ear import Verdict
 from voice_assistant.clean_store import CleanStore
-from voice_assistant.clean_swap import NO_ADMIN, Ears, Outcome, Swapper
+from voice_assistant.clean_swap import NO_NAVIDROME, Ears, Outcome, Swapper
 from voice_assistant.downloads import Wanted
 from voice_assistant.music_folder import HELD, MusicFolder
 from voice_assistant.navidrome import NavidromeError, NavidromeLibrary
@@ -886,12 +886,12 @@ def test_one_songs_surprise_doesnt_end_the_check(make_check):
 
 # Without the music folder or SoulSync's admin profile
 
-@pytest.mark.parametrize("folder_set, reason", [(False, "no music folder is set"), (True, NO_ADMIN)])
-def test_without_the_folder_or_admin_a_clean_song_is_listed_unmoved_and_nothing_is_said(
+@pytest.mark.parametrize("folder_set, reason", [(False, "no music folder is set"), (True, NO_NAVIDROME)])
+def test_without_the_folder_or_navidrome_a_clean_song_is_listed_unmoved_and_nothing_is_said(
         make_check, make_config, store, music, folder_set, reason):
     said = []
     swapper = Swapper(make_config(), FakeEars(), lambda: MusicFolder(music if folder_set else ""),
-                      lambda: SimpleNamespace(), lambda: None, lambda: FakeLibrary({}), store,
+                      lambda: SimpleNamespace(), lambda: SimpleNamespace(), lambda: None, store,
                       lambda satellite, message: said.append(message))
     check = make_check(library=FakeLibrary({"Astro": [SICKO]}), ears=FakeEars({"d1": CLEAN}), swapper=swapper)
 

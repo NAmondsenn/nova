@@ -907,16 +907,45 @@ def test_a_new_file_where_the_song_was_stays_and_the_held_copy_isnt_put_back(mak
     assert store.listed("only_clean")[0]["reason"] == outcome.reason and store.swaps() == []
 
 
-def test_without_an_admin_profile_nothing_is_moved(make_swapper, music, store):
+@pytest.mark.parametrize("missing, reason", [("admin", clean_swap.NO_ADMIN_ASKED),
+                                             ("soulsync", clean_swap.NO_SOULSYNC_ASKED)])
+def test_without_soulsync_or_its_admin_the_clean_copy_is_still_set_aside_and_left_out(make_swapper, music, store,
+                                                                                      missing, reason):
     swapper = make_swapper(admin=None)
+    if missing == "soulsync":
+        swapper._soulsync = lambda: None
 
     outcome = swapper.swap(_endless(swapper.fakes.library), ENDLESS_WANTED, None, quiet=True)
 
-    assert outcome == "couldnt" and outcome.reason == "SoulSync admin profile isn't set up"
-    assert store.listed("couldnt") == [{"name": "Gunna - endless", "song_id": f"id-{ENDLESS_REL}",
-                                        "reason": "SoulSync admin profile isn't set up", "at": AT}]
-    assert read(music, ENDLESS_REL) == b"clean endless" and not os.path.exists(os.path.join(music, HELD))
-    assert swapper.fakes.soulsync.found == [] and store.swaps() == []
+    assert outcome == "left_out" and outcome.reason == reason
+    # Saved first, set aside, listed with where it is - and with SoulSync's row not forgotten, so a retry
+    # forgets it before it asks.
+    assert _gone(music) and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
+    [entry] = store.listed("only_clean")
+    assert entry["reason"] == reason and entry["forgotten"] is False and len(entry["held"]) == 1
+    assert store.listed("couldnt") == [] and store.swaps() == []
+    assert swapper.fakes.soulsync.found == []
+
+
+def test_a_forgotten_original_is_marked_so_in_its_left_out_entry(make_swapper, music, store):
+    swapper = make_swapper()
+    swapper.fakes.soulsync.lands = [None]
+
+    swapper.swap(_endless(swapper.fakes.library), ENDLESS_WANTED, None, quiet=True)
+
+    assert store.listed("only_clean")[0]["forgotten"] is True
+
+
+def test_without_navidrome_or_the_music_folder_the_clean_copy_stays_and_is_listed_as_couldnt_swap(
+        make_swapper, music, store):
+    swapper = make_swapper()
+    swapper._library = lambda: None
+
+    outcome = swapper.swap({"id": f"id-{ENDLESS_REL}", "title": "endless", "artist": "Gunna"}, ENDLESS_WANTED,
+                           None, quiet=True)
+
+    assert outcome == "couldnt" and outcome.reason == clean_swap.NO_NAVIDROME
+    assert read(music, ENDLESS_REL) == b"clean endless" and store.listed("only_clean") == []
 
 
 def test_without_a_music_folder_nothing_is_moved(make_swapper, music, tmp_path, store):
@@ -1699,7 +1728,7 @@ def test_a_clean_copy_found_without_an_admin_profile_is_set_aside_and_left_out(m
     assert _gone(music) and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
     assert read(music, SECOND_HELD) == b"clean try 1"
     assert store.swaps() == [] and store.listed("couldnt") == []
-    assert store.listed("only_clean")[0]["reason"] == "SoulSync admin profile isn't set up"
+    assert store.listed("only_clean")[0]["reason"] == clean_swap.NO_ADMIN_ASKED
 
 
 def test_swaps_left_for_later_are_logged_once_until_that_changes(make_swapper, store, music, tmp_path, caplog):
@@ -1763,6 +1792,17 @@ def test_a_restart_before_a_later_try_set_its_copy_aside_carries_on_from_that_tr
     assert read(music, f"{HELD}/Gunna/The Last Wun/endless (2).mp3") == b"clean try 1"
     assert swapper.fakes.soulsync.requested == ["deezer-1"] and store.swaps() == []
     assert swapper.said == [("kitchen", "endless by Gunna has been downloaded.")]
+
+
+def test_a_restart_before_a_later_try_set_its_copy_aside_without_navidrome_says_why(make_swapper, music, store):
+    _second_try_saved(store, music)
+    swapper = make_swapper()
+    swapper._library = lambda: None
+
+    swapper.resume()
+
+    assert store.listed("only_clean")[0]["reason"] == clean_swap.NO_NAVIDROME
+    assert read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless" and read(music, ENDLESS_REL) == b"clean try 1"
 
 
 def test_a_restart_between_moving_a_later_copy_and_saving_it_leaves_everything_held(make_swapper, music, store):

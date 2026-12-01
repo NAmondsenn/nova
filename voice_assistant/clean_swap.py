@@ -80,6 +80,10 @@ SWAP_TRIES = 2
 # "... and I couldn't swap it: Navidrome still lists it."
 NO_ADMIN = "SoulSync admin profile isn't set up"
 NO_SOULSYNC = "SoulSync isn't set up"
+# A swap whose copy is already set aside, when SoulSync or its admin profile isn't set up: nothing can
+# be forgotten or asked for, but the clean copy is out all the same (decision 0044).
+NO_SOULSYNC_ASKED = f"{NO_SOULSYNC}, so no explicit copy was asked for"
+NO_ADMIN_ASKED = f"{NO_ADMIN}, so no explicit copy was asked for"
 NO_NAVIDROME = "Navidrome isn't set up"
 STILL_LISTED = "Navidrome still lists it"
 NOT_IN_TIME = "SoulSync didn't bring another copy in time"
@@ -538,7 +542,9 @@ class Swapper:
             swapping it").
         """
         name = song_name(song)
-        parts = self._parts()
+        # Without SoulSync or its admin profile the clean copy is still set aside, and left out: only a
+        # missing music folder or Navidrome, which a swap can't be made without, leaves it where it is.
+        parts = self._parts(partial=True)
         if isinstance(parts, str):
             return self._list(name, song["id"], "couldnt", parts)
         # A download's swap watching for a copy, which then lands with the old one's id, must
@@ -674,7 +680,10 @@ class Swapper:
                 return self._leave_out(swap, (folder, self._soulsync(), None, self._library()), WHERE_NOT_SAVED)
             # A later try's copy, not moved yet: it needs only the music folder, so the swap carries
             # on from that try, and ends when it has forgotten what it can.
-            return self._carry_on(swap, (folder, self._soulsync(), self._admin(), self._library()))
+            parts = self._parts(partial=True)
+            if isinstance(parts, str):
+                return self._leave_out(swap, (folder, self._soulsync(), None, self._library()), parts)
+            return self._carry_on(swap, parts)
         # Watching and leaving out need no admin profile; every other step leads to forgetting a copy, which does.
         parts = self._parts(admin_needed=stage not in (WATCHING, PUTTING_BACK))
         if isinstance(parts, str):
@@ -692,7 +701,7 @@ class Swapper:
         except Exception:
             logger.exception(f"How the swap of {swap.get('name')} ended couldn't be said")
 
-    def _parts(self, admin_needed: bool = True) -> Union[Parts, str]:
+    def _parts(self, admin_needed: bool = True, partial: bool = False) -> Union[Parts, str]:
         """
         What a swap needs, or why it can't be made - nothing is moved without all of it.
 
@@ -700,16 +709,18 @@ class Swapper:
             admin_needed: False for a swap only watching, which can go on without the admin
                 profile; the admin is then None if it isn't set up, and a copy that needs
                 forgetting isn't moved.
+            partial: True for a swap which sets a copy aside: it needs only the music folder and
+                Navidrome, and SoulSync and the admin are None if they aren't set up.
         """
         folder = self._folder()
         problem = folder.usable() if folder is not None else "no music folder is set"
         if problem:
             return problem
         admin = self._admin()
-        if admin is None and admin_needed:
+        if admin is None and admin_needed and not partial:
             return NO_ADMIN
         soulsync = self._soulsync()
-        if soulsync is None:
+        if soulsync is None and not partial:
             return NO_SOULSYNC
         library = self._library()
         if library is None:
@@ -769,8 +780,10 @@ class Swapper:
                     return self._leave_out(swap, parts, STILL_LISTED)
                 self._next(swap, FORGETTING)
             elif stage == FORGETTING:
+                if soulsync is None:
+                    return self._leave_out(swap, parts, NO_SOULSYNC_ASKED)
                 if admin is None:
-                    return self._leave_out(swap, parts, NO_ADMIN)
+                    return self._leave_out(swap, parts, NO_ADMIN_ASKED)
                 copy = swap["copy"]
                 try:
                     reason = None if admin.forget(soulsync, copy["title"], copy["artist"], copy["rel"]) \
@@ -779,6 +792,8 @@ class Swapper:
                     reason = e.reason or "SoulSync couldn't be asked"
                 if reason:
                     return self._leave_out(swap, parts, reason)
+                # The original is the first copy forgotten; a later retry forgets it first if it wasn't.
+                swap["forgotten"] = True
                 if swap.get("pending"):
                     # Another clean copy the same try brought, set aside in its turn.
                     swap["copy"] = swap["pending"].pop(0)
@@ -1032,7 +1047,7 @@ class Swapper:
         kind = "only_clean" if rejected and given is None and rejected.get("kind") == "only_clean" else "left_out"
         return self._end(swap, kind, reason, listed=rejected.get("listed") if rejected and given is None else None,
                          kept=kept, held=held, title=swap.get("title"), artist=swap.get("artist"),
-                         album=swap.get("album"))
+                         album=swap.get("album"), forgotten=bool(swap.get("forgotten")))
 
     def _next(self, swap: Dict, stage: str):
         """Moves a swap on to its next step, saved."""
