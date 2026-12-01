@@ -131,3 +131,12 @@ def test_hyphenated_words_and_dashes_between_words_are_not_censored_swears():
 
 def test_lyrics_with_three_censored_swears_are_judged_clean_when_none_is_heard():
     assert judge(CENSORED, "what the", T) == Verdict("clean", 3, 0)
+
+
+def test_single_star_and_longer_censored_words_count_once_each():
+    assert count_lyric_swears("f*ck b*tch d*ck n*gga f*cking motherf***er bullsh*t") == 7
+    assert count_lyric_swears("n**** and f** and n#### and sh#t") == 4
+
+
+def test_trailing_stars_after_a_few_letters_are_not_censored_swears():
+    assert count_lyric_swears("oh** ok* yeah** so-- really*") == 0

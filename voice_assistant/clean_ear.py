@@ -29,12 +29,18 @@ SWEARS = re.compile(
     r"\b(fuck\w*|motherfuck\w*|shit\w*|bitch\w*|nigga\w*|nigger\w*|pussy|pussies|dick\w*|hoes?|ass)\b",
     re.IGNORECASE)
 
-# A swear the lyrics' writer censored: one or two letters, then two or more of * # or - (or one star
-# after two letters), then maybe more letters, as in "f**k", "sh*t", "n***a", "b***h", "f--k" and
-# "f**king". Dashes only count inside one word with letters either side, so "well--fine" (a long
-# word before the dashes) and " -- " between words don't.
-CENSORED = re.compile(r"(?<![\w*#-])[a-z]{1,2}(?:[*#]{2,}|(?<=[a-z]{2})\*|-{2,}(?=[a-z]))[a-z]*(?![\w*#-])",
-                      re.IGNORECASE)
+# A swear the lyrics' writer censored, in one of three shapes, each its own whole word:
+# - letters, then one or more * or #, then letters: "f**k", "sh*t", "f*ck", "b*tch", "n***a",
+#   "f**king", "motherf***er", "bullsh*t";
+# - one letter, then two or more * or # and nothing after: "n****", "f**";
+# - one or two letters, then two or more dashes, then letters: "f--k", "f--king". Dashes are
+#   stricter as they are everywhere in lyrics: "well--fine" (a long word before them) and " -- "
+#   between words don't count.
+# Stars after two or more letters with no letters after them ("oh**", "ok*") are no swear.
+CENSORED = re.compile(
+    r"(?<![\w*#])(?:[a-z]+[*#]+[a-z]+|[a-z][*#]{2,})(?![\w*#])"
+    r"|(?<![\w*#-])[a-z]{1,2}-{2,}(?=[a-z])[a-z]*(?![\w*#-])",
+    re.IGNORECASE)
 
 # The thresholds where config.yaml's clean_check section gives none.
 LYRIC_MINIMUM = 3
