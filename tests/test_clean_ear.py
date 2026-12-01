@@ -5,7 +5,7 @@ import logging
 import pytest
 
 from voice_assistant import clean_ear
-from voice_assistant.clean_ear import Thresholds, Verdict, count_swears, judge
+from voice_assistant.clean_ear import Thresholds, Verdict, count_lyric_swears, count_swears, judge
 
 T = Thresholds()
 LYRICS_6 = "fuck shit bitch fuck shit bitch"
@@ -113,3 +113,21 @@ class _Config:
 
     def section(self, name):
         return self._section if name == "clean_check" else {}
+
+
+CENSORED = "what the f**k, sh*t, n***a"
+
+
+def test_censored_swears_count_in_the_lyrics_but_not_in_a_transcript():
+    assert count_lyric_swears(CENSORED) == 3
+    assert count_lyric_swears("b***h f--k f**king fuck") == 4
+    assert count_swears(CENSORED) == 0
+
+
+def test_hyphenated_words_and_dashes_between_words_are_not_censored_swears():
+    assert count_lyric_swears("well--fine, a well-known so-so face-to-face -- really") == 0
+    assert count_lyric_swears("a long ---- line and 2*3 and x * y") == 0
+
+
+def test_lyrics_with_three_censored_swears_are_judged_clean_when_none_is_heard():
+    assert judge(CENSORED, "what the", T) == Verdict("clean", 3, 0)

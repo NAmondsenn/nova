@@ -31,7 +31,7 @@ from typing import Callable, Dict, List, Optional, Set, Tuple, Union
 import requests
 
 from voice_assistant import music
-from voice_assistant.clean_ear import Thresholds, Verdict, count_swears, judge
+from voice_assistant.clean_ear import Thresholds, Verdict, count_lyric_swears, judge
 from voice_assistant.clean_store import CleanStore
 from voice_assistant.downloads import NAVIDROME_ERRORS, POLL_EVERY, SCAN_AFTER, Wanted, song_limit, swap_said
 from voice_assistant.listener import ListenError, Listener, decode
@@ -220,7 +220,7 @@ class Ears:
             file = library.song_file(song["id"])
             lyrics, _source = self._lyrics(library).for_song(song)
             # Lyrics first, so a song with nothing to bleep is never listened to.
-            if lyrics is None or count_swears(lyrics) < thresholds.minimum:
+            if lyrics is None or count_lyric_swears(lyrics) < thresholds.minimum:
                 return judge(lyrics, None, thresholds), file
             samples = decode(library.audio(song["id"]))
             heard = self.listener.transcribe(samples, timeout=TIMEOUT_TIMES * len(samples) / RATE + TIMEOUT_MORE)

@@ -29,6 +29,13 @@ SWEARS = re.compile(
     r"\b(fuck\w*|motherfuck\w*|shit\w*|bitch\w*|nigga\w*|nigger\w*|pussy|pussies|dick\w*|hoes?|ass)\b",
     re.IGNORECASE)
 
+# A swear the lyrics' writer censored: one or two letters, then two or more of * # or - (or one star
+# after two letters), then maybe more letters, as in "f**k", "sh*t", "n***a", "b***h", "f--k" and
+# "f**king". Dashes only count inside one word with letters either side, so "well--fine" (a long
+# word before the dashes) and " -- " between words don't.
+CENSORED = re.compile(r"(?<![\w*#-])[a-z]{1,2}(?:[*#]{2,}|(?<=[a-z]{2})\*|-{2,}(?=[a-z]))[a-z]*(?![\w*#-])",
+                      re.IGNORECASE)
+
 # The thresholds where config.yaml's clean_check section gives none.
 LYRIC_MINIMUM = 3
 EXPLICIT_SHARE = 0.35
@@ -46,6 +53,20 @@ def count_swears(text: str) -> int:
         How many matches there are, e.g. 2 for "what the fuck? Why these niggas".
     """
     return len(SWEARS.findall(text))
+
+
+def count_lyric_swears(lyrics: str) -> int:
+    """
+    Counts the swears in a song's lyrics, spelt out or censored.
+
+    Args:
+        lyrics: The song's lyrics.
+
+    Returns:
+        How many there are, e.g. 3 for "what the f**k, sh*t, n***a". What a model heard is
+        counted by count_swears, as it never hears a star.
+    """
+    return count_swears(lyrics) + len(CENSORED.findall(lyrics))
 
 
 @dataclass
@@ -118,7 +139,7 @@ def judge(lyrics: Optional[str], transcript: Optional[str], thresholds: Threshol
     """
     if lyrics is None:
         return Verdict("not_judged", 0, 0, "no lyrics")
-    expected = count_swears(lyrics)
+    expected = count_lyric_swears(lyrics)
     if expected < thresholds.minimum:
         return Verdict("too_few", expected, 0)
     if transcript is None:
