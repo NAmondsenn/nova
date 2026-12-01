@@ -33,7 +33,6 @@ RUMOURS_TITLES = ["Dreams", "Go Your Own Way", "The Chain"]
 
 GOOBA_REQUESTED = ("kitchen", "Gooba by 6ix9ine requested.")
 GOOBA_DOWNLOADED = ("kitchen", "Gooba by 6ix9ine has been downloaded.")
-GOOBA_UNSURE = ("kitchen", "Gooba by 6ix9ine has been downloaded, but I couldn't tell if it's the clean version.")
 GOOBA_UNCHECKED = ("kitchen", "Gooba by 6ix9ine has been downloaded, but I couldn't check it for a clean version.")
 
 # What Claude is told after "Asked SoulSync for X." - never said, as the outcome is said
@@ -368,14 +367,22 @@ def test_a_copy_named_clean_but_heard_explicit_is_downloaded(watching, clock, sa
     assert ears.heard == [("2", True)] and swapper.swaps == []
 
 
-@pytest.mark.parametrize("kind, outcome", [("unsure", GOOBA_UNSURE), ("not_judged", GOOBA_UNCHECKED),
-                                           ("too_few", GOOBA_DOWNLOADED)])
+@pytest.mark.parametrize("kind, outcome", [("not_judged", GOOBA_UNCHECKED), ("too_few", GOOBA_DOWNLOADED)])
 def test_a_song_heard_neither_way_says_so_and_is_never_swapped(watching, clock, said, ears, swapper, kind, outcome):
     ears.kinds["1"] = kind
     downloads = watching(FakeSoulSync(), FakeLibrary(clock, songs=[[], [GOOBA]]))
 
     assert downloads._watch(GOOBA_WANTED, "kitchen") == outcome[1]
     assert said == [GOOBA_REQUESTED, outcome] and swapper.swaps == []
+
+
+def test_a_song_which_lands_unsure_is_swapped_like_a_clean_one(watching, clock, said, ears, swapper):
+    # Doubt counts as clean (decision 0044): it is never kept, and never called "couldn't tell".
+    ears.kinds["1"] = "unsure"
+    downloads = watching(FakeSoulSync(), FakeLibrary(clock, songs=[[], [GOOBA]]))
+
+    assert downloads._watch(GOOBA_WANTED, "kitchen") == "Gooba by 6ix9ine has been downloaded."
+    assert swapper.swaps == [("1", GOOBA_WANTED, "kitchen", False)]
 
 
 @pytest.mark.parametrize("swapped, outcome", [
@@ -388,9 +395,6 @@ def test_a_song_heard_neither_way_says_so_and_is_never_swapped(watching, clock, 
      "Gooba by 6ix9ine has been downloaded, but it's the clean version, and I couldn't swap it: SoulSync admin "
      "profile isn't set up."),
     # The new copy was set aside and the clean original put back: nothing has been downloaded.
-    (Outcome("unsure", "heard 2 of its 10 swears"),
-     "Gooba by 6ix9ine came down again, but not plainly explicit, so you've still got the clean version. The new "
-     "copy is set aside."),
     (Outcome("not_judged", "listening took too long"),
      "Gooba by 6ix9ine came down again, but I couldn't check the new copy, so you've still got the clean version. "
      "The new copy is set aside."),
@@ -594,14 +598,11 @@ def test_a_song_had_only_clean_by_the_title_asked_for_and_soulsyncs_artist_is_re
     ("clean", Outcome("couldnt", "Navidrome still lists it"),
      "I couldn't download endless by Gunna, so you've still got the clean version: Navidrome still lists it."),
     # Heard again first, in case its file changed since: never swapped unless it's still clean.
-    ("clean", Outcome("unsure", "heard 2 of its 10 swears"),
-     "endless by Gunna came down again, but not plainly explicit, so you've still got the clean version. The new "
-     "copy is set aside."),
     ("clean", Outcome("not_judged", "listening took too long"),
      "endless by Gunna came down again, but I couldn't check the new copy, so you've still got the clean version. "
      "The new copy is set aside."),
     ("explicit", None, "You've already got endless by Gunna."),
-    ("unsure", None, "You've already got endless by Gunna, but I couldn't tell if it's the clean version."),
+    ("unsure", Outcome("swapped"), "endless by Gunna has been downloaded."),
     ("not_judged", None, "You've already got endless by Gunna, but I couldn't check it for a clean version."),
 ])
 def test_a_yes_to_the_explicit_one_swaps_the_copy_heard_clean(watching, clock, said, store, ears, swapper, heard,
@@ -769,20 +770,13 @@ def test_an_album_says_how_many_were_swapped_and_how_many_werent(watching, clock
     watching(FakeSoulSync(album=AlbumRequest(None, [], 11, 7)),
              FakeLibrary(clock, tracks=[[], tracks]))._watch(RUMOURS_WANTED, "kitchen")
 
-    assert said[-1] == ("kitchen", "Rumours by Fleetwood Mac has been downloaded. One of its tracks came down "
-                                   "clean, so I swapped it for the explicit one. 2 of its tracks only came down "
+    assert said[-1] == ("kitchen", "Rumours by Fleetwood Mac has been downloaded. 2 of its tracks came down "
+                                   "clean, so I swapped them for the explicit ones. 2 of its tracks only came down "
                                    "clean, so I've kept them. One of its tracks came down clean, and I couldn't swap "
-                                   "it. I couldn't tell if one of its tracks is the clean version. I couldn't check "
-                                   "one of its tracks for a clean version.")
+                                   "it. I couldn't check one of its tracks for a clean version.")
 
 
 @pytest.mark.parametrize("outcomes, message", [
-    ({"r1": Outcome("unsure"), "r2": Outcome("unsure")},
-     "Rumours by Fleetwood Mac has been downloaded. 2 of its tracks came down again but not plainly explicit, so "
-     "they're still the clean versions."),
-    ({"r1": Outcome("unsure")},
-     "Rumours by Fleetwood Mac has been downloaded. One of its tracks came down again but not plainly explicit, so "
-     "it's still the clean version."),
     ({"r1": Outcome("not_judged", "listening took too long"), "r2": Outcome("not_judged", "no lyrics")},
      "Rumours by Fleetwood Mac has been downloaded. 2 of its tracks came down again, but I couldn't check the new copies, so "
      "they're still the clean versions."),
@@ -1348,7 +1342,8 @@ def test_an_album_had_only_clean_with_none_queued_isnt_said_to_be_got(watching, 
      "I couldn't download Rumours by Fleetwood Mac, so you've still got the clean version: SoulSync only brought "
      "clean copies. 2 of its tracks only came down clean, so I've kept them."),
     ({"r5": "unsure", "r6": "unsure"}, {},
-     "You've already got Rumours by Fleetwood Mac. I couldn't tell if 2 of its tracks are clean versions."),
+     "Rumours by Fleetwood Mac has been downloaded. 2 of its tracks are clean, so I swapped them for the "
+     "explicit ones."),
     ({"r5": "clean", "r6": "clean"}, {"r6": Outcome("couldnt", "Navidrome still lists it")},
      "Rumours by Fleetwood Mac has been downloaded. One of its tracks is clean, so I swapped it for the "
      "explicit one. One of its tracks is clean, and I couldn't swap it."),
@@ -1374,7 +1369,7 @@ def test_a_yes_to_an_albums_explicit_tracks_swaps_each_track_heard_clean(watchin
     # One at a time, as songs, without the clean note in the title.
     expected = [("r5", Wanted("Gold Dust Woman", "Fleetwood Mac", "track"), "kitchen", False),
                 ("r6", Wanted("Songbird", "Fleetwood Mac", "track"), "kitchen", False)]
-    assert swapper.swaps == (expected if kinds["r5"] == "clean" else [])
+    assert swapper.swaps == ([] if kinds["r5"] == "explicit" else expected)
     assert "has been downloaded" not in message or "so I swapped" in message
 
 

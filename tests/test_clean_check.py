@@ -197,7 +197,24 @@ def test_a_song_with_too_few_swears_is_passed_over_without_listening(make_check,
     assert store.verdict("e1")["verdict"]["kind"] == "too_few"
 
 
-@pytest.mark.parametrize("verdict", [Verdict("unsure", 10, 2), Verdict("not_judged", 0, 0, "no lyrics")])
+def test_a_song_heard_unsure_is_swapped_as_a_clean_one_is(make_check):
+    # Doubt counts as clean (decision 0044, section 3).
+    check = make_check(ears=FakeEars({"d1": Verdict("unsure", 10, 2)}), library=FakeLibrary({"Astro": [SICKO]}))
+    check.start()
+    finished(check)
+    assert check.fakes.swapper.swaps == [("d1", Wanted("SICKO MODE", "Travis Scott", "track"), None, True)]
+
+
+def test_a_song_judged_unsure_before_is_swapped_by_the_next_check_without_hearing_it(make_check, store):
+    store.set_verdict("d1", 4096, "2026-11-16T10:00:00Z", Verdict("unsure", 10, 2), "Travis Scott - SICKO MODE")
+    check = make_check(library=FakeLibrary({"Astro": [SICKO]}))
+    check.start()
+    finished(check)
+    assert check.fakes.ears.heard == []
+    assert check.fakes.swapper.swaps == [("d1", Wanted("SICKO MODE", "Travis Scott", "track"), None, True)]
+
+
+@pytest.mark.parametrize("verdict", [Verdict("not_judged", 0, 0, "no lyrics")])
 def test_a_song_neither_explicit_nor_clean_is_never_swapped(make_check, verdict):
     check = make_check(ears=FakeEars({"e1": verdict}))
     check.start()

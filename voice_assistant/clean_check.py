@@ -441,7 +441,8 @@ class CleanCheck:
         if not self._store.known(song["id"], file["size"], file["updated"]):
             return "hear"
         kind = ((self._store.verdict(song["id"]) or {}).get("verdict") or {}).get("kind")
-        if kind == "clean":
+        if kind in ("clean", "unsure"):
+            # Doubt counts as clean (decision 0044, section 3).
             return "swap"
         return None
 
@@ -501,12 +502,12 @@ class CleanCheck:
                     return DONE
             if needs == "hear":
                 verdict = self._ears.hear({key: value for key, value in song.items() if key != "swap"})
-                if self._closing.is_set() and verdict.kind in ("not_judged", "clean"):
+                if self._closing.is_set() and verdict.kind in ("not_judged", "clean", "unsure"):
                     # Cut short as the worker closed - or heard clean, but with no time to swap it.
                     return AGAIN
                 if verdict.kind == "not_judged" and OUT_OF_REACH.match(verdict.reason):
                     return UNREACHED
-                if verdict.kind != "clean":
+                if verdict.kind not in ("clean", "unsure"):
                     return DONE
             # Asked for by its title without the clean note, as SoulSync names the explicit copy.
             wanted = Wanted(_without_clean_note(song.get("title") or ""), song.get("artist") or None, "track")
