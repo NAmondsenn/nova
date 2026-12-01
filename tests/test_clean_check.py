@@ -934,6 +934,20 @@ def test_put_back_keeps_the_try_copies_listed_as_held_and_out_of_the_weeks_count
     assert os.path.exists(os.path.join(music, HELD, "Artist/One/try.mp3"))
 
 
+def test_put_back_which_cant_list_the_tries_leaves_them_listed_on_the_left_out_entry(left_out, store, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise OSError("made-up disk failure")
+
+    monkeypatch.setattr(store, "add", refuse)
+
+    result = left_out.put_back("e1")
+
+    assert result["success"] is True and "couldn't take it off the Left out list" in result["message"]
+    # The tries' copies are still on a list, as the entry which holds them was never taken off.
+    [entry] = store.listed("only_clean")
+    assert [saved["held"] for saved in entry["held"]][-1] == "Artist/One/try.mp3"
+
+
 def test_put_back_moves_nothing_when_a_file_sits_at_the_original_path(left_out, store, music):
     os.makedirs(os.path.join(music, "Artist/One"), exist_ok=True)
     with open(os.path.join(music, ORIGINAL), "wb") as file:
