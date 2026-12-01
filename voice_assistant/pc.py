@@ -16,8 +16,9 @@ off, every one of them reads "unavailable" (live check 5).
 Every power command confirms with the success chime, not words (his words, 21 Nov): the
 words stay as the message, for the log and for when the chime is switched off. Shutting down
 and restarting don't ask first, as a deliberate "Hey Nova" or press came before them - except
-in a conversation, where none need, so a stray remark could: there they ask - "Shut down the
-PC?" - and only a yes said next does it (see Conversation.handle). The yes runs
+in a conversation, where none need, so a stray remark could, and whenever Claude chose them,
+as it can take the wrong computer: there they ask - "Shut down the PC?" - and only a yes said
+next does it (see Conversation.handle). The yes runs
 press_pc_button, which Claude isn't offered, so it can't skip the question. Failures still
 speak. At the PC, the button is pressed only once the chime has played (decision 0034).
 
@@ -44,7 +45,7 @@ logger = logging.getLogger(__name__)
 
 # The button each action presses, by HASS.Agent's kind.
 KINDS = {"off": "shutdown", "restart": "restart", "sleep": "sleep", "screen_off": "monitorsleep", "lock": "lock"}
-# What's asked before shutting down or restarting in a conversation.
+# What's asked before shutting down or restarting in a conversation, or for Claude.
 ASKED = {"off": "Shut down the PC?", "restart": "Restart the PC?"}
 # What's said as each button is pressed - kept for the log, and said if the chime's off.
 PRESSED = {"off": "Shutting down the PC.", "restart": "Restarting the PC.", "sleep": "Putting your PC to sleep.",
@@ -253,7 +254,7 @@ class PCPower:
             name: Which PC, as the user said it, or None - needed only with several.
             defer: Whether to leave pressing the button until the confirmation has been given
                 - the chime - as at the PC, checked first so the reply is still true.
-            ask: Whether shutting down or restarting asks first, as in a conversation.
+            ask: Whether shutting down or restarting asks first, as in a conversation or for Claude.
 
         Returns:
             {"success", "message"}, with "chime" for a success which is confirmed by the

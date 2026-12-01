@@ -857,9 +857,12 @@ class ActionExecutor:
             return ActionResult(False, self._unavailable(needs if isinstance(needs, str) else needs[0]))
 
         # Only the parameters the tool takes are passed on, so a stray one the model
-        # made up can't stop it running.
+        # made up can't stop it running. A tool which takes from_model is told whether the
+        # model asked for it, which is never the model's to say.
         accepted = list(inspect.signature(method).parameters)[1:]
-        params = {name: value for name, value in action.params.items() if name in accepted}
+        params = {name: value for name, value in action.params.items() if name in accepted and name != "from_model"}
+        if "from_model" in accepted:
+            params["from_model"] = action.from_model
         reply = method(self, **params)
         self._keep_or_note(method, reply)
         return reply if isinstance(reply, ActionResult) else ActionResult.from_reply(reply)
@@ -3214,26 +3217,29 @@ class ActionExecutor:
     # The PC - see pc.py
 
     @tool(
-        "Turn the user's PC on, shut it down, restart it, put it or its screen to sleep, lock it, or say whether "
-        "it's on. What happens is confirmed for you, so just reply 'Okay.' In a conversation, shutting down and "
-        "restarting ask the user first, for you.",
+        "Turn the user's Windows PC on, shut it down, restart it, put it or its screen to sleep, lock it, or say "
+        "whether it's on. Only ever for the PC, never the Mac or any other computer: the Mac's done by saying it "
+        "at the Mac ('restart the Mac'). What happens is confirmed for you, so just reply 'Okay.' Shutting down "
+        "and restarting ask the user first, for you, so never ask yourself.",
         needs="pc",
         required=["action"],
         action={"type": "string", "enum": ["on", "off", "restart", "sleep", "screen_off", "lock", "status"]},
         name={"type": "string", "description": "Which PC, as the user said it - only when they've been asked which."},
     )
-    def pc_power(self, action: Optional[str] = None, name: Optional[str] = None):
+    def pc_power(self, action: Optional[str] = None, name: Optional[str] = None, from_model: bool = False):
         at_pc = self.at_pc()
         # With no PC named, at a PC it's that one.
         if at_pc and not name:
             name = self.pc_name()
         # Outside a conversation a deliberate wake word or press came first. In one here none need, so a remark not
-        # meant for Nova could shut the PC down: there shutting down and restarting ask first.
+        # meant for Nova could shut the PC down: there shutting down and restarting ask first. So they do whenever
+        # Claude chose them, which can take the wrong computer, or a yes to its own question for one to this
+        # (1 Dec: "restart the Mac", misheard, restarted the PC).
         talking = self.conversation is not None and self.conversation.on_at(self.satellite)
-        return self.pc.act(action or "", name or None, defer=at_pc, ask=talking)
+        return self.pc.act(action or "", name or None, defer=at_pc, ask=talking or from_model)
 
     # Only ever run by the conversation, on the user's yes to pc_power's question - so Claude,
-    # which isn't offered it, can't shut the PC down in a conversation without one.
+    # which isn't offered it, can't shut the PC down without one.
     @tool(
         "Shut down or restart the PC, once the user has said yes.",
         needs="pc",

@@ -134,9 +134,10 @@ def test_every_tool_has_a_description_and_only_takes_what_it_declares():
     import inspect
     for name, method in ActionExecutor.tools().items():
         declared = set(method.tool["parameters"])
-        taken = set(list(inspect.signature(method).parameters)[1:])
+        # Bar from_model, which execute gives and the model never may.
+        taken = set(list(inspect.signature(method).parameters)[1:]) - {"from_model"}
         assert method.tool["description"], name
-        assert declared == taken, name
+        assert declared == taken and "from_model" not in declared, name
         assert set(method.tool["required"]) <= declared, name
 
 
@@ -2958,19 +2959,28 @@ def test_a_power_word_at_one_of_two_pcs_is_that_ones():
     assert pc.asked[-1] == ("act", "off", "Gaming PC")
 
 
-def test_pc_power_asks_first_only_in_a_conversation_here():
+def test_pc_power_asks_first_only_in_a_conversation_here_or_when_claude_chose_it():
     # Outside one a deliberate wake word or press came first; in one none need, so a stray remark could shut it down.
+    # Claude's call always asks: it can take the wrong computer, or a yes to its own question for one to this.
     pc = FakePC()
     conversation = OpenConversation(lambda: {"enabled": True})
     executor = ActionExecutor(pc=pc, satellite="pc", conversation=conversation)
-    result = executor.execute(Action("pc_power", {"action": "off"}, from_model=True))
+    result = executor.execute(Action("pc_power", {"action": "off"}))
     assert (result.ok, result.ask_first, result.confirm) == (True, None, "chime")
     conversation.start("bedroom")
+    executor.execute(Action("pc_power", {"action": "off"}))
     executor.execute(Action("pc_power", {"action": "off"}, from_model=True))
     conversation.end("said", satellite="bedroom")
     conversation.start("pc")
     executor.execute(Action("pc_power", {"action": "restart"}))
-    assert pc.asking == [False, False, True]
+    assert pc.asking == [False, False, True, True]
+
+
+def test_claude_cant_say_it_didnt_choose_the_pcs_power_itself():
+    # Whether the model asked is the dispatcher's to say, never a parameter the model can give.
+    pc = FakePC()
+    ActionExecutor(pc=pc).execute(Action("pc_power", {"action": "off", "from_model": False}, from_model=True))
+    assert pc.asking == [True]
 
 
 def test_claude_cant_press_the_pcs_button_itself():

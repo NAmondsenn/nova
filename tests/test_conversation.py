@@ -1004,6 +1004,9 @@ class FakePCHome:
     def __init__(self):
         entries = [Entry("button.desk_off", "mqtt", "desk", None, "desk_off", "Shutdown", (), False),
                    Entry("button.desk_again", "mqtt", "desk", None, "desk_again", "Restart", (), False),
+                   Entry("button.desk_sleep", "mqtt", "desk", None, "desk_sleep", "Sleep", (), False),
+                   Entry("button.desk_lock", "mqtt", "desk", None, "desk_lock", "Lock", (), False),
+                   Entry("button.desk_dark", "mqtt", "desk", None, "desk_dark", "MonitorSleep", (), False),
                    Entry("sensor.desk_cpu", "mqtt", "desk", None, "desk_cpu", "CPU Load", (), False)]
         self.registry_read = Snapshot(entries={entry.entity_id: entry for entry in entries},
                                       devices={"desk": {"name": "Desk PC", "maker": "HASS.Agent Team"}},
@@ -1035,10 +1038,13 @@ class AskingActions(ActionExecutor):
         return super().execute(action)
 
 
-def _pc_conversation(tmp_path, *replies):
-    """A conversation with the real local rules and actions, and the PC on a fake Home Assistant."""
+def _pc_conversation(tmp_path, *replies, satellite=None):
+    """A conversation with the real local rules and actions, and the PC on a fake Home Assistant - said at the
+    satellite given, if one is, where conversations are switched on but none is open."""
     home = FakePCHome()
-    actions = AskingActions(home=home, pc=PCPower(home, ChoiceStore(str(tmp_path / "pcs.json"), {"wake": {}})))
+    talk = OpenConversation(lambda: {"enabled": True}) if satellite else None
+    actions = AskingActions(home=home, pc=PCPower(home, ChoiceStore(str(tmp_path / "pcs.json"), {"wake": {}})),
+                            satellite=satellite, conversation=talk)
     llm = FakeLLM(*replies)
     return _conversation(intents=LocalIntents(), llm=llm, actions=actions), home, llm
 
@@ -1051,12 +1057,69 @@ def test_shut_down_the_pc_just_chimes(tmp_path):
     assert home.pressed == ["button.desk_off"] and llm.asked == []
 
 
-def test_claudes_restart_just_chimes_too(tmp_path):
+def test_restart_my_pc_just_chimes_at_the_mac_too(tmp_path):
+    conversation, home, llm = _pc_conversation(tmp_path, satellite="macbook")
+    reply = conversation.handle("Restart my PC.")
+    assert reply.say == "" and reply.sounds == [("success_chime.wav", "general")] and not reply.listen_again
+    assert home.pressed == ["button.desk_again"] and llm.asked == []
+
+
+def _misheard_at_the_mac(tmp_path, action="restart"):
+    """1 Dec: "To restart the Mac", misheard at the Mac, went to Claude - which asked its own question, and on
+    "Yeah" called pc_power. Gives the conversation once Claude has called it."""
     conversation, home, llm = _pc_conversation(
-        tmp_path, _answer("Okay.", Action("pc_power", {"action": "restart"}, from_model=True)))
-    reply = conversation.handle("could you reboot the thing on my desk")
-    assert reply.say == "" and reply.sounds == [("success_chime.wav", "general")]
-    assert home.pressed == ["button.desk_again"]
+        tmp_path, _answer("Do you want me to restart the Mac now?"),
+        _answer("Okay.", Action("pc_power", {"action": action}, from_model=True)), satellite="macbook")
+    conversation.handle("To restart the Mac")
+    reply = conversation.handle("Yeah", follow_up=True)
+    return conversation, home, llm, reply
+
+
+@pytest.mark.parametrize("action, asked, button", [("restart", "Restart the PC?", "button.desk_again"),
+                                                   ("off", "Shut down the PC?", "button.desk_off")])
+def test_claudes_restart_asks_first_outside_a_conversation_too(tmp_path, action, asked, button):
+    # Claude can take the wrong computer, or a yes to its own question for one to this: only a yes to Nova's
+    # question, which names the PC, presses its button.
+    conversation, home, llm, reply = _misheard_at_the_mac(tmp_path, action)
+    assert (reply.say, reply.listen_again) == (asked, True)
+    assert home.pressed == []
+    reply = conversation.handle("yes", follow_up=True)
+    assert reply.sounds == [("success_chime.wav", "general")] and home.pressed == [button]
+    assert llm.asked == ["To restart the Mac", "Yeah"]
+
+
+def test_a_no_to_claudes_restart_presses_nothing(tmp_path):
+    conversation, home, llm, reply = _misheard_at_the_mac(tmp_path)
+    assert conversation.handle("no", follow_up=True).say == "Okay, I'll leave it."
+    assert home.pressed == []
+
+
+def test_anything_else_or_nothing_said_to_claudes_restart_presses_nothing(tmp_path):
+    conversation, home, llm, reply = _misheard_at_the_mac(tmp_path)
+    llm.replies = [_answer("It's sunny."), _answer("Okay.")]
+    assert conversation.handle("what's the weather", follow_up=True).say == "It's sunny."
+    conversation.handle("yes", follow_up=True)
+    assert home.pressed == []
+
+    # Nothing said: the next wake word starts afresh, so a yes then is nobody's.
+    conversation, home, llm, reply = _misheard_at_the_mac(tmp_path)
+    llm.replies = [_answer("Okay.")]
+    conversation.start()
+    conversation.handle("yes")
+    assert home.pressed == [] and llm.asked[-1] == "yes"
+
+
+@pytest.mark.parametrize("action, button", [("sleep", "button.desk_sleep"), ("lock", "button.desk_lock"),
+                                            ("screen_off", "button.desk_dark")])
+def test_claudes_other_power_words_still_just_chime(tmp_path, action, button):
+    conversation, home, llm = _pc_conversation(
+        tmp_path, _answer("Okay.", Action("pc_power", {"action": action}, from_model=True)), satellite="macbook")
+    reply = conversation.handle("could you do the thing on my desk")
+    assert reply.say == "" and reply.sounds == [("success_chime.wav", "general")] and not reply.listen_again
+    assert home.pressed == [button]
+    conversation, home, llm = _pc_conversation(
+        tmp_path, _answer("Okay.", Action("pc_power", {"action": "status"}, from_model=True)), satellite="macbook")
+    assert conversation.handle("is the thing on my desk on").say == "Your PC's on." and home.pressed == []
 
 
 def _pc_talk(tmp_path, *replies, at_pc=False, **settings):
