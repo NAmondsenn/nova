@@ -1805,6 +1805,25 @@ def test_a_restart_before_a_later_try_set_its_copy_aside_without_navidrome_says_
     assert read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless" and read(music, ENDLESS_REL) == b"clean try 1"
 
 
+def test_a_swap_whose_original_the_old_nova_put_back_before_it_stopped_sets_it_aside_again(make_swapper, music,
+                                                                                           store):
+    # Saved as putting the original back; it was put back, and the swap wasn't forgotten. The held record
+    # has nothing at its path, and the original is a clean copy in the library.
+    store.save_swap(_saved(
+        stage="putting_back", tries=1, quiet=True, reason="SoulSync didn't bring another copy in time",
+        held=[{"original": ENDLESS_REL, "held": ENDLESS_REL, "sidecars": []}]))
+    swapper = make_swapper()
+
+    swapper.resume()
+
+    assert _gone(music) and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
+    assert store.swaps() == []
+    [entry] = store.listed("only_clean")
+    assert entry["reason"] == "SoulSync didn't bring another copy in time"
+    assert [saved["held"] for saved in entry["held"]] == [ENDLESS_REL]
+    assert swapper.fakes.soulsync.requested == []
+
+
 def test_a_restart_between_moving_a_later_copy_and_saving_it_leaves_everything_held(make_swapper, music, store):
     _second_try_saved(store, music)
     # Moved, as set_aside would have, before the swap could save where.

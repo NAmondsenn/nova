@@ -663,6 +663,11 @@ class Swapper:
 
     def _resume(self, swap: Dict, folder: MusicFolder) -> Optional[Outcome]:
         """One saved swap, carried on or left out - None if it ended with nothing to say."""
+        if self._original_back_in_place(swap, folder):
+            parts = self._parts(partial=True)
+            if isinstance(parts, str):
+                return self._end(swap, "couldnt", parts)
+            return self._carry_on(swap, parts)
         stage = swap.get("stage")
         if stage == SETTING_ASIDE:
             rel = (swap.get("copy") or {}).get("rel")
@@ -691,6 +696,39 @@ class Swapper:
             return self._leave_out(swap, (folder, self._soulsync(), None, self._library()), parts,
                                    unwish=stage == WATCHING)
         return self._carry_on(swap, parts)
+
+    def _original_back_in_place(self, swap: Dict, folder: MusicFolder) -> bool:
+        """
+        Sets a swap saved by the Nova before 0044 to set its original aside again, if that Nova put it
+        back before it stopped: it's gone from .nova-held and is at its own path, a clean copy in the
+        library. Listing it as held would give paths with nothing at them.
+
+        Args:
+            swap: The saved swap, changed in place.
+            folder: The music folder.
+
+        Returns:
+            Whether it was.
+        """
+        held = swap.get("held") or []
+        if not held or not isinstance(held[0], dict) or not held[0].get("original") or not held[0].get("held"):
+            return False
+        if os.path.lexists(os.path.join(folder.root, HELD, held[0]["held"])):
+            return False
+        if not os.path.lexists(os.path.join(folder.root, held[0]["original"])):
+            return False
+        logger.info(f"The original of {swap.get('name')} was put back before the swap stopped, so it's set aside again")
+        rel = held[0]["original"]
+        swap["held"] = held[1:]
+        swap["copy"] = {"id": swap.get("song_id"), "title": swap.get("title") or "", "artist": swap.get("artist") or "",
+                        "rel": rel}
+        swap["pending"] = []
+        swap["stage"] = SETTING_ASIDE
+        if not swap.get("rejected"):
+            swap["rejected"] = {"kind": "left_out", "reason": swap.get("reason") or WENT_WRONG, "listed": None,
+                                "ids": []}
+        self._save(swap)
+        return True
 
     def _tell(self, swap: Dict, outcome: Optional[Outcome]):
         """Says how a download's swap carried on after a restart ended. The library check's say nothing."""
