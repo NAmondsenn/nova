@@ -1208,6 +1208,19 @@ def test_hide_open_window():
     assert _not_computers(_computer("Hide Steam."))
 
 
+def test_hide_finder_at_a_mac_is_its_own_though_never_listed_as_open():
+    # Finder always runs on a Mac but is never among its windows, so Claude was asked, and it did more.
+    brain = ComputerBrain()
+    brain.rooms.machine = lambda name: "mac" if name == "pc" else "pi"
+    hooks = ComputerHooks.for_satellite(brain, "pc")
+    found = LocalIntents(home=HOME, names_satellite=SATELLITE_WORDS.__contains__, computer=hooks).match("Hide Finder.")
+    assert found["actions"] == [Action("hide_on_computer", {"name": "finder"})]
+    # Never closed, and a PC has no Finder.
+    closed = LocalIntents(home=HOME, names_satellite=SATELLITE_WORDS.__contains__, computer=hooks).match("Close Finder.")
+    assert closed is None or _not_computers(closed["actions"])
+    assert _not_computers(_computer("Hide Finder."))
+
+
 def test_close_open_window():
     assert _computer("Close Discord.") == [Action("close_on_computer", {"name": "discord"})]
     assert _computer("Quit Firefox.") == [Action("close_on_computer", {"name": "firefox"})]

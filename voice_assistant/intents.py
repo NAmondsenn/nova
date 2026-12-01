@@ -1217,7 +1217,13 @@ class LocalIntents:
         return self._window_in_front("hide_on_computer", found)
 
     def _hide_app(self, found) -> Optional[Dict]:
-        return self._window_of("hide_on_computer", found)
+        hidden = self._window_of("hide_on_computer", found)
+        if hidden is None and self.computer is not None and not found["where"]:
+            # Finder is never listed among a Mac's windows, so it's named here, or Claude was asked.
+            app, _ = self._computer_words(found, "app")
+            if self.computer.hides_finder(app):
+                return self._computer_action("hide_on_computer", {"name": app}, None)
+        return hidden
 
     def _window_in_front(self, tool: str, found) -> Optional[Dict]:
         """The action on the window in front, as the computer's - a PC's or a Mac's - when said at it, or a named one's."""

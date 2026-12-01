@@ -390,6 +390,13 @@ def test_hooks_name_an_app_or_window_on_the_computer_meant():
     assert found.opens_somewhere() and found.at_pc() and found.opens_here()
 
 
+def test_hooks_say_finder_is_hidden_only_on_a_mac():
+    brain = FakeBrain()
+    assert hooks(brain, machine="mac").hides_finder("Finder") and not hooks(brain, machine="mac").hides_finder("files")
+    assert not hooks(brain).hides_finder("finder")
+    assert not hooks(FakeBrain(target=None), machine="mac").hides_finder("finder")
+
+
 def test_hooks_without_a_computer_fall_through():
     brain = FakeBrain(target=None)
     brain.computers.set_apps("pc", apps("Fortnite"))

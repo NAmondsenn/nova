@@ -301,6 +301,9 @@ class ComputerHooks:
     # Whether the satellite spoken at is a Mac, whose bare power words it does itself, rather than
     # through Home Assistant as the PC's are.
     at_mac: Callable[[], bool] = lambda: False
+    # Whether the words are Finder and the computer meant is a Mac: Finder always runs there but
+    # is never listed as open, so "hide Finder" is the Mac's even so (as ComputerControl.hide has it).
+    hides_finder: Callable[[str], bool] = lambda said: False
 
     @classmethod
     def for_satellite(cls, brain: Any, satellite: str) -> "ComputerHooks":
@@ -348,6 +351,10 @@ class ComputerHooks:
                 return True
             return name == satellite and match_window(said, windows) is not None
 
+        def hides_finder(said: str) -> bool:
+            name = target(None)
+            return plain(said) == "finder" and name is not None and brain.rooms.machine(name) == "mac"
+
         def opens_somewhere() -> bool:
             # Even one which isn't connected, so "Your PC's off." is said rather than Claude asked.
             return target(None) is not None
@@ -366,7 +373,8 @@ class ComputerHooks:
 
         return cls(at_pc=lambda: brain.rooms.machine(satellite) in COMPUTER_MACHINES, names_app=names_app,
                    names_window=names_window, opens_somewhere=opens_somewhere, opens_here=opens_here,
-                   app_called=app_called, mic_here=mic_here, at_mac=lambda: brain.rooms.machine(satellite) == "mac")
+                   app_called=app_called, mic_here=mic_here, at_mac=lambda: brain.rooms.machine(satellite) == "mac",
+                   hides_finder=hides_finder)
 
 
 class ComputerControl:
