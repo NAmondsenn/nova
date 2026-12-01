@@ -470,7 +470,7 @@ Then open `https://nova.<your domain>`. Until you log in, it shows only a login 
 
 ### A clock display
 
-A small touchscreen clock can sit beside a satellite as Nova's face: the time and weather, your next events, and what's playing, with a glowing orb while Nova listens and a sound wave while it speaks. Hold a finger on it to talk, swipe or tap for the next page, and its volume buttons change Nova's volume. The brain serves the page, on a port of its own (`display.port`, off until you set one), to a kiosk app on the clock with a key made on the settings page. See [docs/clock-display.md](docs/clock-display.md) to set one up.
+A small touchscreen clock can sit beside a satellite as Nova's face: the time and weather, your next events, and what's playing, with a glowing orb while Nova listens and a sound wave while it speaks. Hold a finger on it to talk, swipe or tap for the next page, and its volume buttons change Nova's volume. Its first page also has a button for each light in the satellite's room, two at most: a tap switches one, and sliding along it sets how bright. The brain serves the page, on a port of its own (`display.port`, off until you set one), to a kiosk app on the clock with a key made on the settings page. See [docs/clock-display.md](docs/clock-display.md) to set one up.
 
 ### The wake word model
 

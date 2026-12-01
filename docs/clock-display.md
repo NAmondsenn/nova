@@ -1,6 +1,6 @@
 # Setting up the clock display
 
-A small touchscreen clock that sits with a satellite and shows Nova's face: the time and weather, what's coming up in your calendar, and what's playing. Hold a finger on it to talk to Nova, swipe or tap to change page, and use its volume buttons to change Nova's volume. The satellite still does all the listening and speaking; the clock only shows pages and sends touches and button presses to the brain. The reasons for each choice are in [decisions/0013](decisions/0013-the-clock-display.md).
+A small touchscreen clock that sits with a satellite and shows Nova's face: the time and weather, what's coming up in your calendar, and what's playing. Hold a finger on it to talk to Nova, swipe or tap to change page, and use its volume buttons to change Nova's volume. If the satellite's room has lights in Home Assistant, the first page has a button for each, two at most: tap one to switch the light, or slide a finger along it to set how bright ([decisions/0045](decisions/0045-light-buttons-on-the-clock.md)). The satellite still does all the listening and speaking; the clock only shows pages and sends touches and button presses to the brain. The reasons for each choice are in [decisions/0013](decisions/0013-the-clock-display.md).
 
 The clock's background is the picture behind your Home Assistant dashboard. Nova finds it in Home Assistant while it runs (the default dashboard first, then the others) and gives it to the clock, so no picture is kept in Nova or set up on the clock. A new one is picked up within the hour, or within ten minutes if the last read failed for a moment (a picture Home Assistant gives that isn't usable clears the old one and waits the hour). To change it, change the dashboard's background in Home Assistant. It must be the dashboard's own background (not a single view's): an uploaded picture or a `/local/` file, as JPEG, PNG or WebP up to 2 MB. A web address or other media source is ignored, and a `/local/` name with a space is refused. While Home Assistant can't be reached the clock keeps the picture it has; with none there, or none read yet since Nova started, the page stays dark.
 
@@ -52,6 +52,11 @@ Only the clock itself can show these:
 - Each page - Home, Coming up, Now playing - fits the screen, at 800 wide, with nothing cut off.
 - The background is the dashboard's picture, with the text easy to read over it. Changing the dashboard's background in Home Assistant changes it on the clock within the hour. With no dashboard background, the page stays dark.
 - Home is tiles: the date and time, the weather, and Next and Later tiles for what's coming up. A long event title is cut off with "..." inside its tile and never spills out. With no events or no weather, the tile says so.
+- Home's light buttons, if the satellite's room has lights in Home Assistant (the room is the one its Nova device is in there): one for each, two at most, under the weather tile, each with the light's name and "On · 60%", "On" or "Off". Next and Later are narrower to make room. With no lights in the room, Home is the four tiles alone.
+- A tap on a light button switches the light, and the button changes at once. Sliding a finger along one sets how bright, the pale fill following the finger, and the light changes when the finger lifts. A light which only switches takes taps alone.
+- A touch on a light button never turns the page, and holding one never shows the blob.
+- A light switched by voice, on the phone or at the wall changes on the clock within about five seconds.
+- With Home Assistant stopped, a tapped button goes back to how it was, at once or within ten seconds. A light Home Assistant can't reach is greyed and says "Unavailable".
 - Now playing shows the time at the top right.
 - A swipe left or right changes page, and a tap moves to the next. Neither makes Nova listen.
 - Quick taps, one after another and at the very edge of the screen too, never show the blob.
