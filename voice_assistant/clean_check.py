@@ -1,14 +1,14 @@
 """
 Clean Check Module
-The library check (decision 0022, section 5): every song in Navidrome heard against its lyrics,
-one at a time, in the background, and each one heard clean swapped quietly for an explicit copy.
+The library check (decision 0022, section 5, and 0044): every song in Navidrome judged by comparison
+with Deezer's releases or heard against its lyrics, one at a time, in the background, and each one
+judged clean or unsure swapped quietly for an explicit copy.
 
-Only songs which are new, or whose file has changed since they were last judged, are heard. A
-song whose lyrics have too few swears is passed over without being listened to - Ears reads the
-lyrics first. A song heard clean before whose swap couldn't be made is swapped again without
-being heard - after 7 days, if its original was put back, or 30 if the new copy wasn't heard
-explicit; one which only came down clean is left. A download's hearing goes ahead: the check
-waits while one is being heard.
+Only songs which are new, or whose file has changed since they were last judged (or were judged before
+0044's method), are judged. A song whose lyrics have too few swears is passed over without being
+listened to - Ears reads the lyrics first. A song judged clean before whose swap couldn't be made is
+swapped again without being judged. After the songs, each Left out song last tried 30 days ago is asked
+for again. A download's hearing goes ahead: the check waits while one is being heard.
 
 The check says nothing aloud and sends nothing to the phone; how it went is on the settings
 page. Its progress is saved after each song, so a restart carries it on from the song it was
@@ -21,7 +21,7 @@ import os
 import re
 import threading
 import time
-from typing import Callable, Dict, List, Optional, Set
+from typing import Callable, Dict, List, Optional
 
 import requests
 
@@ -36,17 +36,9 @@ logger = logging.getLogger(__name__)
 # How many albums Navidrome is asked for at a time - the most getAlbumList2 gives.
 PAGE = 500
 
-# How long a song whose swap ended with the original put back, as the new copy wasn't heard
-# explicit, is left alone before a swap is tried once more: 30 days, in seconds.
-REJECTED_FOR = 30 * 24 * 3600
-
 # How long a Left out song waits, from when it was listed or last asked for, before SoulSync is asked for
 # it again (decision 0044, section 5): 30 days, in seconds.
 LEFT_OUT_RETRY_AFTER = 30 * 24 * 3600
-
-# How long a song whose swap couldn't be made, and whose original was put back - SoulSync didn't
-# bring another copy in time, say - is left alone before a swap is tried once more: 7 days.
-PUT_BACK_FOR = 7 * 24 * 3600
 
 # Seconds between looks at whether a download is still being heard, while the check waits.
 BUSY_POLL = 5
@@ -474,7 +466,6 @@ class CleanCheck:
         Raises:
             requests.RequestException, NavidromeError or ValueError if Navidrome couldn't be asked.
         """
-        left_be = self._left_be()
         songs, seen, offset = [], set(), 0
         while True:
             albums = library._call("getAlbumList2", type="alphabeticalByName", size=PAGE,
@@ -486,7 +477,7 @@ class CleanCheck:
                     if song.get("id") in seen:
                         continue
                     seen.add(song.get("id"))
-                    todo = self._todo(library, song, left_be)
+                    todo = self._todo(library, song)
                     if todo:
                         kept = {key: song[key] for key in KEPT if key in song}
                         songs.append({**kept, "swap": True} if todo == "swap" else kept)
@@ -494,56 +485,7 @@ class CleanCheck:
                 return songs
             offset += PAGE
 
-    def _left_be(self) -> Set[str]:
-        """
-        The ids of the songs the check neither hears nor swaps, whatever their files say - see the two below.
-
-        The Left out list (stored as "only_clean") is not among them. An entry which holds its copies
-        (decision 0044) names only files in .nova-held, so anything Navidrome lists under those ids is
-        a new file to hear; one without (from before 0044) means the original is still in the library,
-        and it's swapped once more.
-        """
-        return self._rejected() | self._put_back_lately()
-
-    def _rejected(self) -> Set[str]:
-        """
-        The ids of the songs whose swap ended less than REJECTED_FOR ago with the new copy set aside
-        as not heard explicit and the original put back: the original, and every copy set aside.
-        Whatever Navidrome says of their files - it records the original afresh once it's back - the
-        check leaves them be, or it would fetch the same unsure copy every night; after REJECTED_FOR
-        a swap may bring a better one.
-        """
-        ids = set()
-        # Only a rejected swap's entries keep copies, on the unsure and couldn't swap lists - one which
-        # set aside the last try's clean copies, too, if it ended couldn't swap - and one from before
-        # entries had times, or without one, counts as old.
-        recent = self._now() - REJECTED_FOR
-        for kind in ("unsure", "couldnt"):
-            for entry in self._store.listed(kind):
-                at = entry.get("at")
-                if entry.get("kept") and isinstance(at, (int, float)) and at > recent:
-                    ids.add(entry.get("song_id"))
-                    ids.update(entry["kept"])
-        return ids
-
-    def _put_back_lately(self) -> Set[str]:
-        """
-        The ids of the songs whose swap ended "couldn't swap" with the original put back less than
-        PUT_BACK_FOR ago: the original, and any copies kept. Whatever Navidrome says of their files
-        - it records the original afresh once it's back - the check leaves them be, or it would
-        fetch again the next night what most likely won't come then either. An entry without a
-        time counts as old.
-        """
-        ids = set()
-        recent = self._now() - PUT_BACK_FOR
-        for entry in self._store.listed("couldnt"):
-            at = entry.get("at")
-            if entry.get("original_back") and isinstance(at, (int, float)) and at > recent:
-                ids.add(entry.get("song_id"))
-                ids.update(entry.get("kept") or ())
-        return ids
-
-    def _todo(self, library: NavidromeLibrary, song: Dict, left_be: Set[str]) -> Optional[str]:
+    def _todo(self, library: NavidromeLibrary, song: Dict) -> Optional[str]:
         """
         What a song needs: "hear" if it's new or its file changed, "swap" if it was heard clean
         with this file and its swap couldn't be made, or None. One whose file Navidrome won't
@@ -552,15 +494,11 @@ class CleanCheck:
         Args:
             library: Navidrome.
             song: The song.
-            left_be: The ids of the songs which only came down clean, or whose swap was rejected
-                or put back lately - neither heard nor swapped, whatever their files say.
 
         Raises:
             requests.ConnectionError: Navidrome couldn't be reached for the file, so the caller
                 waits and tries again rather than hearing the song as not judged.
         """
-        if song["id"] in left_be:
-            return None
         try:
             file = library.song_file(song["id"])
         except NavidromeError as e:
@@ -613,11 +551,6 @@ class CleanCheck:
                 # Its swap's own outcome goes on the page's lists.
                 logger.info(f"The library check leaves {name} to the swap already under way")
                 return DONE
-            left_be = self._left_be()
-            if song["id"] in left_be:
-                # Queued before its swap ended, or its file changed when the original was put back.
-                logger.info(f"The library check leaves {name}, whose swap has ended")
-                return DONE
             needs = "hear"
             if song.get("swap"):
                 if self._closing.is_set():
@@ -625,7 +558,7 @@ class CleanCheck:
                 # The queue can be hours old, or from before a restart: a new copy may have landed
                 # in its place since, which has never been heard, or it may have come down only clean.
                 try:
-                    needs = self._todo(library, song, left_be)
+                    needs = self._todo(library, song)
                 except requests.ConnectionError:
                     return UNREACHED
                 if needs is None:
