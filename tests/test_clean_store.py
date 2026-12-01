@@ -695,3 +695,18 @@ def test_a_verdict_is_due_to_be_judged_again_once_unless_explicit_by_comparison_
         store.set_verdict(song_id, 1, UPDATED, verdict, song_id)
     reloaded = CleanStore(str(tmp_path / "clean_songs.json"))
     assert not any(reloaded.rejudge_due(song_id) for song_id in cases) and not reloaded.rejudge_due("unknown")
+
+
+def test_a_later_add_of_the_same_name_never_drops_the_held_copies_an_entry_listed(tmp_path):
+    store = CleanStore(str(tmp_path / "clean_songs.json"))
+    first = {"original": "A/a.mp3", "held": "A/a.mp3", "sidecars": [], "id": "s1"}
+    second = {"original": "A/a.mp3", "held": "A/a (2).mp3", "sidecars": [], "id": "t1"}
+    store.add("swapped", "Artist - Title", "put back on his word", song_id="s1", held=[first, second])
+
+    # A plain swap of another song of the same name, with no held copies, and one which holds the first again.
+    store.add("swapped", "Artist - Title", "", song_id="s2")
+    store.add("swapped", "Artist - Title", "", song_id="s1", held=[first])
+
+    [entry] = store.listed("swapped")
+    assert [saved["held"] for saved in entry["held"]] == ["A/a.mp3", "A/a (2).mp3"]
+    assert entry["song_id"] == "s1" and entry["reason"] == ""

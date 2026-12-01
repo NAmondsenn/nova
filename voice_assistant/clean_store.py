@@ -283,6 +283,14 @@ class CleanStore:
             def same(other: Dict) -> bool:
                 return other.get("song_id") == extra["song_id"] if by_song else other.get("name") == name
 
+            # An entry which holds copies in .nova-held is their only record, so one of the same name which
+            # replaces it takes them over rather than dropping them.
+            replaced = [e for e in self._state["lists"][kind] if same(e)]
+            lost = [saved for e in replaced for saved in e.get("held") or () if isinstance(saved, dict)]
+            if lost:
+                have = [saved for saved in entry.get("held") or () if isinstance(saved, dict)]
+                known = {(saved.get("original"), saved.get("held")) for saved in have}
+                entry["held"] = have + [saved for saved in lost if (saved.get("original"), saved.get("held")) not in known]
             entries = [entry] + [e for e in self._state["lists"][kind] if not same(e)]
             lists = dict(self._state["lists"])
             lists[kind] = copy.deepcopy(_capped(entries))
