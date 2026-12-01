@@ -12,6 +12,9 @@
 // the clock's own clock, set right by the difference from Nova's when it was last known,
 // with a small mark that Nova is offline; touches and buttons do nothing until it's back.
 //
+// Home has a button for each light in the clock's room, two at most, which Nova's state
+// names: a tap switches one and a drag along it sets how bright - see docs/decisions/0045.
+//
 // Anything from Nova - an event's title, a song's - is put on the page as text, never
 // as HTML, and styles are only ever set through the CSSOM, since the page's
 // Content-Security-Policy allows nothing inline. The clock has 1 GB of RAM and a slow
@@ -63,6 +66,10 @@ const NOVA_GOES = 700;
 // How many events Home's Later tile is given, after the Next tile's - as many as fit on
 // its two lines are shown.
 const LATER = 3;
+
+// How many light buttons Home has, for as many of the room's lights as Nova sends - see
+// docs/decisions/0045.
+const LIGHTS = 2;
 
 // How long Nova's state says to wait before going back to Home once the music stops,
 // for a state without one, in seconds - the settings page's own default.
@@ -131,6 +138,12 @@ let holding = Promise.resolve();
 // with nothing on its way - and which tap that was, so only the last one's answer counts.
 let micAsked = null;
 let micTaps = 0;
+
+// What each light button last asked of its light and hasn't yet been answered - {id, on}
+// for a tap, {id, brightness} for a drag - shown until Nova answers, and null with nothing
+// on its way; and how many times each has asked, so only the last one's answer counts.
+const lightAsked = new Array(LIGHTS).fill(null);
+const lightAsks = new Array(LIGHTS).fill(0);
 
 const $ = (id) => document.getElementById(id);
 
@@ -278,6 +291,7 @@ function show(next) {
   drawTime();
   drawWeather();
   drawEvents();
+  drawLights();
   drawMusic();
   drawOverlays();
   drawMarks();
@@ -633,6 +647,120 @@ function setBrightness(level) {
   window.fully.setScreenBrightness(Math.round(level * 255 / 100));
 }
 
+// Home's light buttons
+
+// The light a button is for as it's to be shown - as Nova's state has it, with whatever
+// the button has asked and not yet been answered laid over it - or null for a button with
+// no light.
+function lightShown(index) {
+  const lights = state && Array.isArray(state.lights) ? state.lights : [];
+  const light = index < LIGHTS ? lights[index] : null;
+  if (!light) return null;
+  const asked = lightAsked[index];
+  if (!asked || asked.id !== light.id) return light;
+  if (asked.brightness !== undefined) return { ...light, on: true, brightness: asked.brightness };
+  return { ...light, on: asked.on, brightness: asked.on ? light.brightness : null };
+}
+
+// Draws how a light is set on its button: the fill as wide as it's bright - all the way
+// for one that's on but only switches, or hasn't said how bright - and the words under
+// its name, e.g. "On · 60%".
+function drawLight(index, light) {
+  const lit = light.reachable && light.on;
+  const level = lit && light.dims && light.brightness !== null ? light.brightness : null;
+  const fill = `scaleX(${lit ? (level === null ? 1 : level / 100) : 0})`;
+  const style = $(`light-${index}-fill`).style;
+  if (style.transform !== fill) style.transform = fill;
+  let says = "Off";
+  if (!light.reachable) says = "Unavailable";
+  else if (lit) says = level === null ? "On" : `On · ${level}%`;
+  setText($(`light-${index}-state`), says);
+  const button = $(`light-${index}`);
+  button.classList.toggle("on", lit);
+  button.setAttribute("aria-pressed", String(lit));
+}
+
+// A button for each light Nova's state names, and Home's tiles moved over for them only
+// while there's one - a button a finger is dragging along is left as the finger has it.
+function drawLights() {
+  let shown = 0;
+  for (let index = 0; index < LIGHTS; index += 1) {
+    const light = lightShown(index);
+    const button = $(`light-${index}`);
+    button.hidden = !light;
+    if (!light) continue;
+    shown += 1;
+    setText($(`light-${index}-name`), light.name);
+    button.classList.toggle("lamp", /lamp/i.test(light.name));
+    button.classList.toggle("away", !light.reachable);
+    if (touch && touch.dragging && touch.light === index) continue;
+    drawLight(index, light);
+  }
+  $("home").classList.toggle("has-lights", shown > 0);
+  $("home").classList.toggle("one-light", shown === 1);
+}
+
+// Which light button a touch began on, or null for anywhere else - and for anywhere at
+// all while Nova's blob covers the page, when a touch is the page's as it always was.
+function lightAt(target) {
+  if (novaShown !== "idle") return null;
+  for (let index = 0; index < LIGHTS; index += 1) {
+    const button = $(`light-${index}`);
+    if (!button.hidden && button.contains(target)) return index;
+  }
+  return null;
+}
+
+// Whether a light's button can be worked now - not while Nova's out of reach, nor a
+// light Home Assistant can't reach.
+function lightWorks(light) {
+  return online === true && Boolean(light) && light.reachable;
+}
+
+// A finger moving on a light's button: once it's dragging along a light which dims, the
+// fill and the words follow it, and Nova is asked only when it lifts.
+function dragLight() {
+  const light = lightShown(touch.light);
+  if (!lightWorks(light) || !light.dims) return;
+  if (!touch.dragging && !NovaGestures.isDrag(touch.points)) return;
+  touch.dragging = true;
+  const at = touch.points[touch.points.length - 1];
+  drawLight(touch.light, { ...light, on: true, brightness: NovaGestures.dimTo(at.x, touch.box) });
+}
+
+// A finger lifted from a light's button: a tap switches the light, a drag along one
+// which dims sets how bright it is, and anything else leaves it as it was.
+function endLightTouch(index, points, box) {
+  const light = lightShown(index);
+  const what = lightWorks(light) ? NovaGestures.onLight(points, box, light.dims) : { kind: "none" };
+  if (what.kind === "tap") askLight(index, { id: light.id, on: !light.on });
+  else if (what.kind === "dim") askLight(index, { id: light.id, brightness: what.percent });
+  else drawLights();
+}
+
+// Asks Nova to switch or dim a light - shown at once, before Nova answers, and put back
+// as Nova has it if Nova or Home Assistant can't be reached or turns it down. Each ask
+// says what it wants rather than "the other way", so two taps racing can't cross. Nova's
+// answer is kept in the state, so the button doesn't flick back before the next state
+// comes - but never over a brightness a newer state already has.
+function askLight(index, wanted) {
+  const asking = ++lightAsks[index];
+  lightAsked[index] = wanted;
+  drawLights();
+  ask(API + "light", { body: wanted }).then((answer) => {
+    if (asking !== lightAsks[index] || answer.status !== 200 || !state || !Array.isArray(state.lights)) return;
+    const light = state.lights.find((each) => each.id === wanted.id);
+    if (!light) return;
+    light.on = answer.data.on;
+    if (answer.data.brightness !== null) light.brightness = answer.data.brightness;
+    else if (!light.on) light.brightness = null;
+  }).catch(() => {}).finally(() => {
+    if (asking !== lightAsks[index]) return;
+    lightAsked[index] = null;
+    drawLights();
+  });
+}
+
 // Pages
 
 function showPage(index) {
@@ -690,7 +818,10 @@ function dropTouch(going = false) {
   if (!touch) return;
   clearTimeout(touch.timer);
   if (touch.held) endHold(going);
+  const dragging = touch.dragging;
   touch = null;
+  // A drag given up - a second finger, the page hidden - puts the button back as Nova has it.
+  if (dragging) drawLights();
 }
 
 document.addEventListener("touchstart", (event) => {
@@ -707,15 +838,20 @@ document.addEventListener("touchstart", (event) => {
     return;
   }
   const finger = event.changedTouches[0];
+  const light = lightAt(event.target);
   touch = { id: finger.identifier, points: [pointOf(finger)], held: false, abandoned: false, timer: null,
-    onMic: $("mic").contains(event.target) };
-  touch.timer = setTimeout(checkHold, NovaGestures.HOLD_MS);
+    onMic: $("mic").contains(event.target), light, dragging: false,
+    box: light === null ? null : $(`light-${light}`).getBoundingClientRect() };
+  // A touch which begins on a light's button is the light's: never a hold, so no timer.
+  if (light === null) touch.timer = setTimeout(checkHold, NovaGestures.HOLD_MS);
 }, { passive: false });
 
 document.addEventListener("touchmove", (event) => {
   event.preventDefault();
   const finger = trackedIn(event.changedTouches);
-  if (finger) touch.points.push(pointOf(finger));
+  if (!finger) return;
+  touch.points.push(pointOf(finger));
+  if (touch.light !== null && !touch.abandoned) dragLight();
 }, { passive: false });
 
 document.addEventListener("touchend", (event) => {
@@ -723,9 +859,14 @@ document.addEventListener("touchend", (event) => {
   const finger = trackedIn(event.changedTouches);
   if (!finger) return;
   touch.points.push(pointOf(finger));
-  const { points, held, abandoned, onMic } = touch;
+  const { points, held, abandoned, onMic, light, box } = touch;
   dropTouch();
   if (held || abandoned) return;
+  // A touch on a light's button is the light's, whatever it was - never a page turn.
+  if (light !== null) {
+    endLightTouch(light, points, box);
+    return;
+  }
   const gesture = NovaGestures.classify(points);
   // A tap on the microphone is the microphone's, not a page turn; a hold or a swipe
   // starting there is what it would be anywhere else.

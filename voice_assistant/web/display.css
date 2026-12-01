@@ -194,6 +194,108 @@ html, body {
   flex: none;
 }
 
+/* Home's light buttons - see docs/decisions/0045. One for each light in the clock's room,
+ * two at most, under the weather tile; Next and Later narrow to make room, and only while
+ * there's a light to show, so a clock without any keeps Home as it was. Each is a tile in
+ * small: a fill as wide as the light is bright, drawn as a scaleX so a finger dragging
+ * along it redraws nothing on the clock's slow chip, with its icon, name and state over
+ * it. No transition on the fill, which has to stay under the finger. */
+
+.has-lights .next-tile { width: 215px; }
+.has-lights .later-tile { left: 265px; width: 235px; }
+
+.light {
+  position: absolute;
+  left: 520px;
+  width: 250px;
+  height: 65px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 0;
+  padding: 0 16px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 22px;
+  background: rgba(8, 18, 12, 0.55);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+#light-0 { top: 300px; }
+#light-1 { top: 385px; }
+
+/* A room's only light has the height of both. */
+.one-light #light-0 { height: 150px; }
+
+.light-fill {
+  position: absolute;
+  inset: 0;
+  background: rgba(255, 255, 255, 0.2);
+  transform: scaleX(0);
+  transform-origin: left center;
+}
+
+.light-icon {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(232, 240, 228, 0.6);
+}
+
+/* Lit, in a bulb's own amber. */
+.light.on .light-icon {
+  background: rgba(255, 207, 122, 0.24);
+  color: #ffcf7a;
+}
+
+.light-icon svg {
+  width: 24px;
+  height: 24px;
+  fill: currentColor;
+}
+
+/* A bulb, or a lamp for a light named as one. */
+.light:not(.lamp) .icon-lamp,
+.light.lamp .icon-bulb {
+  display: none;
+}
+
+.light-words {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+
+.light-name {
+  display: block;
+  font-size: 19px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.light-state {
+  display: block;
+  margin-top: 2px;
+  font-size: 14px;
+  color: rgba(232, 240, 228, 0.72);
+}
+
+/* Out of Home Assistant's reach - there, but not to be pressed. */
+.light.away {
+  opacity: 0.5;
+}
+
 /* Coming up */
 
 h1 {
