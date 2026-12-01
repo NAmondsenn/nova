@@ -110,14 +110,16 @@ class FakeSwapper:
     def __init__(self):
         self.swaps = []
         self.retries = []
+        self.fetches = []
         self.cancels = []
         # The songs it is swapping or asking for again just now.
         self.busy = set()
         # Set by a test to run as a song is asked for again.
         self.on_retry = None
 
-    def swap(self, song, wanted, satellite, quiet):
+    def swap(self, song, wanted, satellite, quiet, fetch=True):
         self.swaps.append((song["id"], wanted, satellite, quiet))
+        self.fetches.append(fetch)
         return Outcome("swapped")
 
     def busy_with(self, song_id):
@@ -578,7 +580,7 @@ def test_a_swap_stopped_as_nova_stops_leaves_its_song_to_be_heard_again(make_che
     swapper = FakeSwapper()
     check = make_check(ears=FakeEars({"a1": CLEAN}), swapper=swapper)
 
-    def stopping(song, wanted, satellite, quiet):
+    def stopping(song, wanted, satellite, quiet, fetch=True):
         check.close()
         return Outcome("stopped")
 
@@ -1196,3 +1198,25 @@ def test_the_pages_stop_is_what_cuts_a_retrys_watch_short(make_check, store):
     assert cancel() is False
     check._stop_asked.set()
     assert cancel() is True
+
+
+def test_a_clean_copy_left_beside_an_explicit_one_is_only_taken_out_never_fetched_for(make_check, store):
+    store.set_verdict("d1", 4096, "2026-11-16T10:00:00Z", CLEAN, "Travis Scott - SICKO MODE (Clean)")
+    store.mark_take_out("d1")
+    check = make_check(library=FakeLibrary({"Astro": [SICKO]}))
+
+    check.start()
+    finished(check)
+
+    assert check.fakes.swapper.swaps == [("d1", Wanted("SICKO MODE", "Travis Scott", "track"), None, True)]
+    assert check.fakes.swapper.fetches == [False]
+
+
+def test_any_other_clean_song_is_swapped_with_a_fetch(make_check, store):
+    store.set_verdict("d1", 4096, "2026-11-16T10:00:00Z", CLEAN, "Travis Scott - SICKO MODE (Clean)")
+    check = make_check(library=FakeLibrary({"Astro": [SICKO]}))
+
+    check.start()
+    finished(check)
+
+    assert check.fakes.swapper.fetches == [True]

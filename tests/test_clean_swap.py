@@ -1202,6 +1202,14 @@ def test_clean_copies_taken_out_beside_a_kept_explicit_one_are_never_listed_as_l
     assert outcome == "swapped"
     assert store.listed("only_clean") == [] and store.swaps() == []
     assert [entry["song_id"] for entry in store.listed("swapped")] == [f"id-{ENDLESS_REL}"]
+    # The sibling left in the library is noted, so the check only takes it out and never fetches again.
+    assert store.take_out_only(f"id-{other}") and not store.take_out_only(f"id-{ENDLESS_REL}")
+
+    # Taken out later - with SoulSync forgetting it this time - the note is cleared.
+    again = make_swapper()
+    sibling = next(song for song in again.fakes.library.find_songs("endless", "Gunna") if song["id"] == f"id-{other}")
+    assert again.swap(sibling, ENDLESS_WANTED, None, quiet=True, fetch=False) == "swapped"
+    assert not store.take_out_only(f"id-{other}") and again.fakes.soulsync.requested == []
 
 
 @pytest.mark.parametrize("kind", ["explicit", "too_few"])

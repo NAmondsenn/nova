@@ -588,8 +588,9 @@ class CleanCheck:
                     return DONE
             # Asked for by its title without the clean note, as SoulSync names the explicit copy.
             wanted = Wanted(_without_clean_note(song.get("title") or ""), song.get("artist") or None, "track")
+            # A clean copy left beside an explicit one, which couldn't be taken out then, is only taken out now.
             outcome = self._swapper.swap({key: value for key, value in song.items() if key != "swap"},
-                                         wanted, None, quiet=True)
+                                         wanted, None, quiet=True, fetch=not self._store.take_out_only(song["id"]))
             if outcome == "stopped" and self._closing.is_set():
                 # Heard again at the next start: by then its saved swap has been carried on, and
                 # the check leaves it to that - or, if nothing had moved yet, ended, and the

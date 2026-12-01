@@ -1167,8 +1167,18 @@ class Swapper:
             return self._end(swap, "swapped", "")
         if swap.get("fetch") is False:
             # Only clean copies beside an explicit one which is in the library were to be taken out: whatever
-            # stopped that, the song is swapped, and any copy left in the library is swapped by the next check.
+            # stopped that, the song is swapped, and any copy left in the library is noted below, for the next check to take out.
             logger.info(f"{swap['name']} still has an explicit copy, though taking its clean ones out stopped: {reason}")
+            # The copies still in the library are noted, so the library check takes them out without asking
+            # SoulSync for another explicit copy, which is already there.
+            left = [copy["id"] for copy in swap.get("pending") or () if isinstance(copy, dict) and copy.get("id")]
+            if swap.get("stage") == SETTING_ASIDE and (swap.get("copy") or {}).get("id"):
+                left.append(swap["copy"]["id"])
+            for song_id in left:
+                try:
+                    self.store.mark_take_out(song_id)
+                except OSError as e:
+                    logger.error(f"Couldn't note that {swap['name']} has a clean copy to take out: {type(e).__name__}")
             return self._end(swap, "swapped", "")
         held = swap.get("held") or []
         if not held:
@@ -1244,6 +1254,13 @@ class Swapper:
                     self.store.discard("unsure", copy_id)
                 except (OSError, ValueError) as e:
                     logger.error(f"Couldn't take {swap['name']} off the unsure list: {type(e).__name__}")
+            if kind == "swapped" and swap.get("fetch") is False:
+                # Taken out, whether or not it was noted for the check to take out.
+                for saved in swap.get("held") or ():
+                    try:
+                        self.store.clear_take_out((saved or {}).get("id") or "")
+                    except OSError as e:
+                        logger.error(f"Couldn't clear a note of {swap['name']}: {type(e).__name__}")
             if kind == "swapped" and swap.get("song_id"):
                 # A Left out song asked for again which came down explicit leaves that list for this one.
                 try:

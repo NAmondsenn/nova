@@ -223,6 +223,37 @@ class CleanStore:
             word = self._state["words"].get(path) if isinstance(path, str) else None
         return word is not None and word.get("size") == size and not isinstance(size, bool)
 
+    def mark_take_out(self, song_id: str):
+        """
+        Notes that a clean copy was left in the library beside an explicit one, so the check takes it out with
+        no new fetch (swap with fetch False) instead of asking SoulSync again as for a song with no explicit copy.
+
+        Args:
+            song_id: Navidrome's id for the clean copy.
+
+        Raises:
+            OSError if it couldn't be saved; the store is as it was.
+        """
+        with self._lock:
+            if song_id not in self._state["take_out"]:
+                self._keep("take_out", {**self._state["take_out"], song_id: True})
+
+    def take_out_only(self, song_id: str) -> bool:
+        """Whether the clean copy is only to be taken out, an explicit copy being in the library already."""
+        with self._lock:
+            return song_id in self._state["take_out"]
+
+    def clear_take_out(self, song_id: str):
+        """
+        Forgets that a copy is only to be taken out, once it has been. One not noted is no error.
+
+        Raises:
+            OSError if it couldn't be saved; the store is as it was.
+        """
+        with self._lock:
+            if song_id in self._state["take_out"]:
+                self._keep("take_out", {k: v for k, v in self._state["take_out"].items() if k != song_id})
+
     def give_word(self, path: str, size: int, name: str):
         """
         Records that he says this file is explicit, so no check takes it out until the file changes.
@@ -435,7 +466,7 @@ class CleanStore:
             is left as it is and never saved over.
         """
         state = {"verdicts": {}, "lists": {kind: [] for kind in KINDS}, "swaps": [], "check": {}, "schedule": {},
-                 "words": {}}
+                 "words": {}, "take_out": {}}
         try:
             saved = storage.load_json(self.path, {})
         except ValueError as e:
@@ -454,7 +485,7 @@ class CleanStore:
             self._set_aside()
             return state
 
-        for part in ("verdicts", "check", "schedule", "words"):
+        for part in ("verdicts", "check", "schedule", "words", "take_out"):
             if part in saved:
                 if isinstance(saved[part], dict):
                     state[part] = saved[part]
