@@ -1,7 +1,8 @@
 // Nova.app's executable, Contents/MacOS/Nova, which install.sh builds on the Mac with
 // `swiftc -O -swift-version 5`. It runs the venv's Python inside this very process, so macOS
 // names the process Nova (Activity Monitor, the microphone indicator and its prompt) and keys
-// the microphone and Accessibility grants to Nova.app, rather than to Python.
+// the microphone and Accessibility grants to Nova.app, rather than to Python. install.sh signs
+// it with Nova's own certificate, so those grants outlast a rebuild (decision 0043).
 //
 // It finds the base Python from the venv's pyvenv.cfg ("home = <base>/bin"), loads the
 // framework's library beside that folder (<base>/Python), sets PYTHONEXECUTABLE to the
