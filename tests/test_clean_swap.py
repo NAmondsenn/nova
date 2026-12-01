@@ -2029,3 +2029,94 @@ def test_an_ear_verdict_for_a_changed_file_is_heard_again(make_ears, store):
 
     assert ears.hear(ENDLESS).kind == "explicit"
     assert len(ears.fakes[1].timeouts) == 1
+
+
+# Asking again for a Left out song (decision 0044, section 5)
+
+LONG_AGO = 1_700_000_000.0
+
+
+def _left_out_entry(make_swapper, store, music, forgotten=False):
+    """
+    The Left out entry of a clean Endless whose swap ended - with SoulSync's row not forgotten, or forgotten and
+    nothing coming - as its list holds it, listed long ago.
+    """
+    first = make_swapper(admin="default" if forgotten else None)
+    if forgotten:
+        first.fakes.soulsync.lands = [None]
+    first.swap(_endless(first.fakes.library), ENDLESS_WANTED, None, quiet=True)
+    [entry] = store.listed("only_clean")
+    assert entry["forgotten"] is forgotten and _gone(music)
+    extra = {key: value for key, value in entry.items() if key not in ("name", "reason", "at")}
+    store.add("only_clean", entry["name"], entry["reason"], at=LONG_AGO, **extra)
+    return store.listed("only_clean")[0]
+
+
+def test_asking_again_for_a_left_out_song_forgets_its_original_and_swaps_in_an_explicit_copy(make_swapper, music,
+                                                                                         store):
+    entry = _left_out_entry(make_swapper, store, music)
+    swapper = make_swapper(ears=FakeEars(["explicit"]))
+    fakes = swapper.fakes
+    fakes.soulsync.lands = [(30, ENDLESS_REL, b"explicit endless")]
+
+    outcome = swapper.retry(entry)
+
+    assert outcome == "swapped"
+    # Nothing moved first - the original was already held - but SoulSync's row for it is forgotten, then asked for.
+    assert fakes.admin.forgot == [("endless", "Gunna", ENDLESS_REL)]
+    assert fakes.soulsync.requested == ["deezer-1"]
+    assert read(music, ENDLESS_REL) == b"explicit endless"
+    assert read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
+    # Off the Left out list and on Swapped, and no swap is left saved.
+    assert store.listed("only_clean") == []
+    assert [saved["name"] for saved in store.listed("swapped")] == ["Gunna - endless"]
+    assert store.swaps() == []
+
+
+def test_a_left_out_song_asked_for_again_which_comes_down_clean_stays_left_out_with_its_try_moved_on(
+        make_swapper, music, store):
+    entry = _left_out_entry(make_swapper, store, music)
+    swapper = _every_try_clean(make_swapper)
+
+    outcome = swapper.retry(entry)
+
+    assert outcome == "only_clean"
+    assert _gone(music)
+    [again] = store.listed("only_clean")
+    # Its held copies grow, the original first; it was first listed long ago, and was tried just now.
+    assert [saved["held"] for saved in again["held"]] == [
+        ENDLESS_REL, "Gunna/The Last Wun/endless (2).mp3", "Gunna/The Last Wun/endless (3).mp3",
+        "Gunna/The Last Wun/endless (4).mp3"]
+    assert (again["at"], again["tried"], again["forgotten"]) == (LONG_AGO, swapper.fakes.clock.now(), True)
+    assert read(music, SECOND_HELD) == b"clean try 1" and read(music, FOURTH_HELD) == b"clean try 3"
+    assert store.listed("swapped") == [] and store.swaps() == []
+
+
+def test_a_left_out_song_whose_original_was_forgotten_isnt_forgotten_again(make_swapper, music, store):
+    entry = _left_out_entry(make_swapper, store, music, forgotten=True)
+    swapper = make_swapper()
+    swapper.fakes.soulsync.lands = [None]
+
+    outcome = swapper.retry(entry)
+
+    assert outcome == "left_out" and outcome.reason == clean_swap.NOT_IN_TIME
+    assert swapper.fakes.admin.forgot == [] and swapper.fakes.soulsync.requested == ["deezer-1"]
+    assert swapper.fakes.soulsync.unwished == ["deezer-1"]
+    [again] = store.listed("only_clean")
+    assert again["at"] == LONG_AGO and again["tried"] == swapper.fakes.clock.now() and again["held"] == entry["held"]
+
+
+def test_without_the_admin_profile_a_left_out_song_isnt_asked_for_and_its_try_isnt_used(make_swapper, music, store):
+    entry = _left_out_entry(make_swapper, store, music)
+    swapper = make_swapper(admin=None)
+
+    assert swapper.retry(entry) is None
+
+    assert swapper.fakes.soulsync.found == [] and store.listed("only_clean") == [entry] and store.swaps() == []
+
+
+def test_an_entry_which_holds_nothing_is_never_asked_for_again(make_swapper, store):
+    swapper = make_swapper()
+
+    assert swapper.retry({"name": "Old - Entry", "song_id": "o1", "title": "Entry", "artist": "Old"}) is None
+    assert swapper.fakes.soulsync.found == []

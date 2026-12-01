@@ -109,10 +109,19 @@ class FakeSwapper:
 
     def __init__(self):
         self.swaps = []
+        self.retries = []
+        # Set by a test to run as a song is asked for again.
+        self.on_retry = None
 
     def swap(self, song, wanted, satellite, quiet):
         self.swaps.append((song["id"], wanted, satellite, quiet))
         return Outcome("swapped")
+
+    def retry(self, entry):
+        self.retries.append(entry["song_id"])
+        if self.on_retry:
+            self.on_retry(entry)
+        return Outcome("only_clean", "still clean")
 
 
 # The time every list entry is stamped with, so a list can be compared whole.
@@ -1027,3 +1036,76 @@ def test_put_back_without_a_usable_music_folder_moves_nothing(make_check, left_o
 
     assert result["success"] is False and result["message"].startswith("Couldn't put Gunna - endless back:")
     assert os.path.exists(os.path.join(music, HELD, ORIGINAL)) and store.listed("only_clean")
+
+
+# Asking again for Left out songs (decision 0044, section 5)
+
+NOW = 1763290000.0
+DAY = 24 * 3600
+
+
+def left_out_entry(store, song_id, name, at, **extra):
+    store.add("only_clean", name, "every try came down clean", song_id=song_id, at=at,
+              held=[{"original": f"A/{song_id}.mp3", "held": f"A/{song_id}.mp3", "sidecars": [], "id": song_id}],
+              **extra)
+
+
+def test_the_check_asks_again_for_each_left_out_song_last_tried_30_days_ago_after_the_library(make_check, store):
+    left_out_entry(store, "l1", "A - Listed Long Ago", NOW - 31 * DAY)
+    left_out_entry(store, "l2", "A - Tried Lately", NOW - 90 * DAY, tried=NOW - 29 * DAY)
+    left_out_entry(store, "l3", "A - Listed Lately", NOW - 5 * DAY)
+    left_out_entry(store, "l4", "A - Tried Long Ago", NOW - 90 * DAY, tried=NOW - 30 * DAY)
+    store.add("only_clean", "Old - Entry", "kept", song_id="l5", at=NOW - 90 * DAY)
+    check = make_check()
+    order = []
+    check.fakes.ears.on_hear = lambda song: order.append(f"heard {song['id']}")
+    check.fakes.swapper.on_retry = lambda entry: order.append(f"retried {entry['song_id']}")
+
+    check.start()
+    finished(check)
+
+    # Those without copies held (from before 0044) are swapped, not asked for again; the others are
+    # asked for when their last try - or, with none, their listing - is 30 days ago or more.
+    assert sorted(check.fakes.swapper.retries) == ["l1", "l4"]
+    assert order[-2:] == ["retried l1", "retried l4"] or order[-2:] == ["retried l4", "retried l1"]
+    assert all(item.startswith("heard") for item in order[:-2])
+
+
+def test_asking_again_waits_for_a_download_being_heard_and_ends_with_a_stop(make_check, store):
+    for number in (1, 2, 3):
+        left_out_entry(store, f"l{number}", f"A - Song {number}", NOW - 40 * DAY)
+    check = make_check(library=FakeLibrary({}), ears=FakeEars(busy=[True, False]))
+    # Stop pressed as the first is asked for: the second and third are left for the next check.
+    check.fakes.swapper.on_retry = lambda entry: check.stop()
+
+    check.start()
+    state = finished(check)
+
+    # The list is newest first, so l3 is asked for first.
+    assert check.fakes.swapper.retries == ["l3"]
+    assert check.fakes.waits == [clean_check.BUSY_POLL]
+    assert state["running"] is False and state["current"] is None
+
+
+def test_a_check_which_stops_before_its_songs_are_done_asks_for_none_again(make_check, store):
+    left_out_entry(store, "l1", "A - Song", NOW - 40 * DAY)
+    check = make_check()
+    check.fakes.ears.on_hear = lambda song: check.stop()
+
+    check.start()
+    finished(check)
+
+    assert check.fakes.swapper.retries == []
+
+
+def test_a_left_out_song_put_back_or_swapped_meanwhile_isnt_asked_for(make_check, store):
+    left_out_entry(store, "l1", "A - First", NOW - 40 * DAY)
+    left_out_entry(store, "l2", "A - Second", NOW - 40 * DAY)
+    check = make_check(library=FakeLibrary({}))
+    # Whichever is asked for first, the other is put back as it is.
+    check.fakes.swapper.on_retry = lambda entry: store.discard("only_clean", "l1" if entry["song_id"] == "l2" else "l2")
+
+    check.start()
+    finished(check)
+
+    assert len(check.fakes.swapper.retries) == 1

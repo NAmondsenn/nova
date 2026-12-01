@@ -40,6 +40,10 @@ PAGE = 500
 # explicit, is left alone before a swap is tried once more: 30 days, in seconds.
 REJECTED_FOR = 30 * 24 * 3600
 
+# How long a Left out song waits, from when it was listed or last asked for, before SoulSync is asked for
+# it again (decision 0044, section 5): 30 days, in seconds.
+LEFT_OUT_RETRY_AFTER = 30 * 24 * 3600
+
 # How long a song whose swap couldn't be made, and whose original was put back - SoulSync didn't
 # bring another copy in time, say - is left alone before a swap is tried once more: 7 days.
 PUT_BACK_FOR = 7 * 24 * 3600
@@ -382,7 +386,50 @@ class CleanCheck:
                 continue
             failures = 0
             self._update(queue=self._progress["queue"][1:], done=self._progress.get("done", 0) + 1)
+        if not self._progress["queue"] and not self._ending():
+            self._retry_left_out()
         self._ended()
+
+    def _due_for_retry(self) -> List[str]:
+        """
+        The ids of the Left out songs to ask SoulSync for again: those which hold their copies and whose last
+        try - or, with none yet, when they were listed - is 30 days or more ago. An entry with no time counts
+        as old.
+        """
+        due = []
+        for entry in self._store.listed("only_clean"):
+            if not entry.get("held") or not entry.get("song_id"):
+                continue
+            tried = next((entry[key] for key in ("tried", "at")
+                          if isinstance(entry.get(key), (int, float)) and not isinstance(entry.get(key), bool)), 0)
+            if self._now() - tried >= LEFT_OUT_RETRY_AFTER:
+                due.append(entry["song_id"])
+        return due
+
+    def _retry_left_out(self):
+        """
+        Asks again for each Left out song which is due (decision 0044, section 5), one at a time, after the
+        library's songs. A download which is being heard goes first, and a stop ends it before the next song.
+        """
+        for song_id in self._due_for_retry():
+            if self._ending() or not self._downloads_heard():
+                return
+            # Read afresh: it may have been put back, or swapped, while the one before was asked for.
+            entry = next((e for e in self._store.listed("only_clean") if e.get("song_id") == song_id), None)
+            if entry is None or song_id not in self._due_for_retry() or self._being_swapped(song_id):
+                continue
+            name = entry.get("name") or song_id
+            with self._lock:
+                self._progress["current"] = f"{name} (asking for it again)"
+            try:
+                outcome = self._swapper.retry(entry)
+            except Exception:
+                # One song's surprise mustn't end the check.
+                logger.exception(f"The library check couldn't ask for {name} again")
+                continue
+            if outcome is not None:
+                logger.info(f"The library check asked for {name} again and it ended {outcome}"
+                            + (f": {outcome.reason}" if outcome.reason else ""))
 
     def _listed(self, library: NavidromeLibrary) -> Optional[List[Dict]]:
         """

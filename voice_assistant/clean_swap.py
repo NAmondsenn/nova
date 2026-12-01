@@ -25,6 +25,7 @@ import os
 import threading
 import time
 import uuid
+from copy import deepcopy
 from dataclasses import asdict, replace
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
@@ -565,6 +566,62 @@ class Swapper:
         finally:
             with self._running_lock:
                 self._starting.discard(song["id"])
+
+    def retry(self, entry: Dict) -> Optional[Outcome]:
+        """
+        Asks again for a song which is Left out (decision 0044, section 5): its original is already
+        in .nova-held, so nothing is moved first. SoulSync forgets the original's row, if it hasn't,
+        then the song is fetched through the wishlist and every copy judged, as a swap does.
+
+        An explicit copy ends it "swapped": the entry leaves the Left out list for Swapped, and the
+        copies held stay held. Otherwise it ends as a swap does, with every new copy set aside too, and
+        the entry stays on the Left out list with its time of trying moved on, so it isn't asked again
+        for another 30 days.
+
+        Args:
+            entry: A Left out entry as the store keeps it - with its song_id, name, title, artist,
+                album, forgotten and held (the original first).
+
+        Returns:
+            How it ended, or None if it didn't start: the entry isn't one which can be retried, the music
+            folder, Navidrome, SoulSync or its admin profile isn't set up (the try isn't used up), or a
+            swap already handles the song.
+        """
+        held = [saved for saved in entry.get("held") or () if isinstance(saved, dict)]
+        song_id, title = entry.get("song_id"), entry.get("title")
+        name = entry.get("name") or title or ""
+        if not (held and held[0].get("original") and held[0].get("held") and song_id and title):
+            return None
+        forgotten = bool(entry.get("forgotten"))
+        parts = self._parts(admin_needed=not forgotten)
+        if isinstance(parts, str):
+            logger.info(f"{name} isn't asked for again now: {parts}")
+            return None
+        with self._running_lock:
+            if song_id in self._starting or self._swapping(song_id):
+                return None
+            self._starting.add(song_id)
+        try:
+            swap = {"key": uuid.uuid4().hex, "stage": FETCHING if forgotten else FORGETTING, "song_id": song_id,
+                    "name": name, "named": name, "satellite": None, "quiet": True, "title": title,
+                    "artist": entry.get("artist") or "", "album": entry.get("album"),
+                    "copy": {"id": song_id, "title": title, "artist": entry.get("artist") or "",
+                             "rel": held[0]["original"]},
+                    "held": deepcopy(held), "tries": 0, "forgotten": forgotten,
+                    "retry": {"at": entry.get("at")}}
+            with self._running_lock:
+                self._running.add(swap["key"])
+            try:
+                if not self._save(swap):
+                    return None
+                logger.info(f"Asking for {name} again, which has been left out since it was last tried")
+                return self._carry_on(swap, parts)
+            finally:
+                with self._running_lock:
+                    self._running.discard(swap["key"])
+        finally:
+            with self._running_lock:
+                self._starting.discard(song_id)
 
     def _swapping(self, song_id: str) -> bool:
         """Whether a saved swap handles the song: as the song it swaps, or a copy a later try brought."""
@@ -1144,6 +1201,12 @@ class Swapper:
                     self.store.discard("unsure", copy_id)
                 except (OSError, ValueError) as e:
                     logger.error(f"Couldn't take {swap['name']} off the unsure list: {type(e).__name__}")
+            if kind == "swapped" and swap.get("song_id"):
+                # A Left out song asked for again which came down explicit leaves that list for this one.
+                try:
+                    self.store.discard("only_clean", swap["song_id"])
+                except (OSError, ValueError) as e:
+                    logger.error(f"Couldn't take {swap['name']} off the Left out list: {type(e).__name__}")
             if LISTS[kind] != "couldnt" and swap.get("song_id"):
                 # A put-back which failed was listed as couldn't swap at once: it mustn't stay on two lists.
                 try:
@@ -1156,6 +1219,10 @@ class Swapper:
                     self.store.discard("unsure", swap["song_id"])
                 except (OSError, ValueError) as e:
                     logger.error(f"Couldn't take {swap['name']} off the unsure list: {type(e).__name__}")
+            if swap.get("retry") and LISTS[kind] == "only_clean":
+                # Asked for again and still left out: when it was tried is kept apart from when it was
+                # first listed, which the weekly note counts by and which is not a new entry.
+                extra.update(tried=self._now(), **({"at": swap["retry"]["at"]} if swap["retry"].get("at") else {}))
             self._list(swap["name"], swap.get("song_id"), LISTS[kind], listed or reason, **extra)
         return Outcome(kind, reason)
 
