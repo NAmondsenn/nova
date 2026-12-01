@@ -904,6 +904,19 @@ def test_put_back_returns_the_copy_with_the_songs_own_id_even_when_a_try_is_list
     assert os.path.exists(os.path.join(music, HELD, "Artist/One/try.mp3"))
 
 
+def test_put_back_keeps_the_try_copies_listed_as_held_and_out_of_the_weeks_count(left_out, store, music):
+    left_out.put_back("e1")
+
+    # On the Swapped list, whose entries the page shows with their reason: the original is back, the copies
+    # the tries brought are still in .nova-held and still listed. Its time is 0, so the weekly note, which
+    # counts what went on the lists that week, doesn't count a put back as a swap.
+    [entry] = store.listed("swapped")
+    assert entry["song_id"] == "e1" and entry["at"] == 0
+    assert entry["reason"].startswith("put back on his word")
+    assert [saved["held"] for saved in entry["held"]] == ["Artist/One/try.mp3"]
+    assert os.path.exists(os.path.join(music, HELD, "Artist/One/try.mp3"))
+
+
 def test_put_back_moves_nothing_when_a_file_sits_at_the_original_path(left_out, store, music):
     os.makedirs(os.path.join(music, "Artist/One"), exist_ok=True)
     with open(os.path.join(music, ORIGINAL), "wb") as file:

@@ -2106,6 +2106,8 @@ def test_asking_again_for_a_left_out_song_forgets_its_original_and_swaps_in_an_e
     assert store.listed("only_clean") == []
     assert [saved["name"] for saved in store.listed("swapped")] == ["Gunna - endless"]
     assert store.swaps() == []
+    # The held copies stay listed, with the original first, on the Swapped entry.
+    assert [saved["held"] for saved in store.listed("swapped")[0]["held"]] == [ENDLESS_REL]
 
 
 def test_a_left_out_song_asked_for_again_which_comes_down_clean_stays_left_out_with_its_try_moved_on(

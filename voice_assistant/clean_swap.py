@@ -1240,6 +1240,9 @@ class Swapper:
                     self.store.discard("unsure", swap["song_id"])
                 except (OSError, ValueError) as e:
                     logger.error(f"Couldn't take {swap['name']} off the unsure list: {type(e).__name__}")
+            if kind == "swapped" and (swap.get("retry") or swap.get("fetch") is False) and swap.get("held"):
+                # The copies stay held, and listed - it's the only record of where they are.
+                extra.setdefault("held", deepcopy(swap["held"]))
             if swap.get("retry") and LISTS[kind] == "only_clean":
                 # Asked for again and still left out: when it was tried is kept apart from when it was
                 # first listed, which the weekly note counts by and which is not a new entry.

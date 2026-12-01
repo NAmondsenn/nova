@@ -294,6 +294,12 @@ class CleanCheck:
             # The clean verdict kept for its id would take it out again if the scan gave the file that id.
             self._store.drop_verdict(entry["song_id"])
             self._store.discard("only_clean", entry["song_id"])
+            # The tries' copies stay in .nova-held, so they stay listed - the only record of where they are.
+            original = original_of(entry)
+            tries = [saved for saved in entry["held"] if saved != original]
+            if tries:
+                self._store.add("swapped", name, "put back on his word; the copies its tries brought are in "
+                                ".nova-held", song_id=entry["song_id"], held=tries, at=0)
         except OSError as e:
             logger.error(f"Couldn't take {name} off the Left out list: {type(e).__name__}")
             notes.append("Nova couldn't take it off the Left out list")
