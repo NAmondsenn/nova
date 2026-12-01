@@ -250,7 +250,39 @@ def test_a_song_heard_saying_too_little_isnt_taken_for_clean(make_ears, store):
     ears = make_ears(listener=FakeListener([" ".join(["la"] * 29)]))
 
     assert ears.hear(ENDLESS) == Verdict("not_judged", 10, 0, "heard too little")
-    assert store.verdict("e1") is None
+    assert not store.known("e1", 4096, "2026-11-16T10:00:00Z")
+
+
+def test_a_file_which_fails_to_be_checked_three_times_counts_as_doubt(make_ears, store):
+    ears = make_ears(listener=FakeListener([ListenError("listening took too long")]))
+
+    first, second = ears.hear(ENDLESS), ears.hear(ENDLESS)
+    assert (first.kind, second.kind) == ("not_judged", "not_judged")
+    third = ears.hear(ENDLESS)
+
+    assert third.kind == "unsure" and "3 times" in third.reason
+    assert store.known("e1", 4096, "2026-11-16T10:00:00Z")
+    assert store.verdict("e1")["verdict"]["kind"] == "unsure"
+    assert [entry["song_id"] for entry in store.listed("unsure")] == ["e1"]
+
+
+def test_failures_are_counted_for_the_same_file_only(make_ears, store):
+    library = FakeLibrary()
+    ears = make_ears(library=library, listener=FakeListener([ListenError("listening took too long")]))
+    ears.hear(ENDLESS)
+    ears.hear(ENDLESS)
+    library.files["e1"] = {"path": "a.mp3", "size": 9999, "updated": "2026-11-17T10:00:00Z"}
+
+    assert ears.hear(ENDLESS).kind == "not_judged"
+
+
+def test_navidrome_out_of_reach_and_no_lyrics_are_never_counted_as_failures(make_ears, store):
+    error = NavidromeError("Couldn't ask Navidrome for the song's file: ConnectionError")
+    ears = make_ears(library=FakeLibrary(files={"e1": error}))
+    assert [ears.hear(ENDLESS).kind for _ in range(4)] == ["not_judged"] * 4
+
+    ears = make_ears(lyrics={"e1": None})
+    assert [ears.hear(ENDLESS).kind for _ in range(4)] == ["not_judged"] * 4
 
 
 @pytest.mark.parametrize("failure, reason", [
@@ -262,7 +294,8 @@ def test_listening_that_fails_part_way_isnt_judged_and_the_next_song_is_heard(ma
     ears = make_ears(listener=FakeListener([failure, EXPLICIT_HEARD]))
 
     assert ears.hear(ENDLESS) == Verdict("not_judged", 10, 0, reason)
-    assert store.verdict("e1") is None
+    # Counted as a failure, but not a verdict: the file is still to be checked.
+    assert not store.known("e1", 4096, "2026-11-16T10:00:00Z")
     assert ears.hear(SICKO) == Verdict("explicit", 10, 5)
 
 

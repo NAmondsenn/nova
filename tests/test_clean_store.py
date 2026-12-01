@@ -603,3 +603,17 @@ def test_a_record_saved_before_how_existed_reads_as_heard(tmp_path):
     assert store.known("abc", 4096, UPDATED)
     assert store.verdict("bad")["how"] == "heard"
     assert store.verdict("bad")["detail"] == ""
+
+
+def test_failures_are_counted_for_a_file_and_leave_it_unknown_until_judged(tmp_path):
+    path = str(tmp_path / "clean_songs.json")
+    store = CleanStore(path)
+    failed = Verdict("not_judged", 10, 0, "listening took too long")
+
+    assert store.note_failure("abc", 4096, UPDATED, failed, "X") == 1
+    assert CleanStore(path).note_failure("abc", 4096, UPDATED, failed, "X") == 2
+    assert not CleanStore(path).known("abc", 4096, UPDATED)
+    # Another file of the song starts again.
+    assert store.note_failure("abc", 5000, UPDATED, failed, "X") == 1
+    store.set_verdict("abc", 5000, UPDATED, Verdict("unsure", 10, 0), "X")
+    assert store.known("abc", 5000, UPDATED)

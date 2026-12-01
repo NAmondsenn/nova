@@ -57,6 +57,13 @@ TIMEOUT_MORE = 60
 # judged clean when no other copy could be anything else.
 BEST_FIRST = ("explicit", "too_few", "unsure", "not_judged", "clean")
 
+# How many times the same file may fail to be checked - its listening or decoding going wrong, for a
+# song whose lyrics have swears - before it counts as doubt, and so as clean (decision 0044).
+FAILURES_ALLOWED = 3
+# What a not judged verdict's detail says when the failure counts towards that: the listening went wrong,
+# not Navidrome being out of reach, which is tried again without counting.
+LISTEN_FAILED = "listening failed"
+
 # A song of more than this many seconds isn't compared with Deezer's releases: its decoded samples
 # alone would be 60 MB a minute, and a mix that long is no single release anyway.
 LONG_SONG = 15 * 60
@@ -197,6 +204,7 @@ class Ears:
             # Held from the file to the verdict, so the size and time kept are the file heard.
             with self.listener.lock:
                 verdict, file = self._hear(song)
+                verdict = self._count_failure(song, file, verdict)
                 self._keep(song, file, verdict)
                 return verdict
         finally:
@@ -271,15 +279,17 @@ class Ears:
             if samples is None:
                 samples = decode(library.audio(song["id"]))
             heard = self.listener.transcribe(samples, timeout=TIMEOUT_TIMES * len(samples) / RATE + TIMEOUT_MORE)
-        except (NavidromeError, ListenError) as e:
+        except NavidromeError as e:
             return self._not_judged(lyrics, thresholds, str(e)), file
+        except ListenError as e:
+            return self._not_judged(lyrics, thresholds, str(e), counts=True), file
         except MusicFolderError as e:
             return self._not_judged(lyrics, thresholds, e.reason), file
         except requests.RequestException as e:
             # Its kind alone: the error itself can hold a signed address.
             return self._not_judged(lyrics, thresholds, f"couldn't reach Navidrome ({type(e).__name__})"), file
         if len(heard.split()) < HEARD_ENOUGH:
-            return self._not_judged(lyrics, thresholds, "heard too little"), file
+            return self._not_judged(lyrics, thresholds, "heard too little", counts=True), file
         return judge(lyrics, heard, thresholds), file
 
     def _compare(self, library: NavidromeLibrary, song: Dict) -> Tuple[Optional[str], str, Optional[object], bool]:
@@ -355,11 +365,43 @@ class Ears:
             return None
 
     @staticmethod
-    def _not_judged(lyrics: Optional[str], thresholds: Thresholds, reason: str) -> Verdict:
-        """Not judged, with why - and how many swears the lyrics have, once they're known."""
+    def _not_judged(lyrics: Optional[str], thresholds: Thresholds, reason: str, counts: bool = False) -> Verdict:
+        """
+        Not judged, with why - and how many swears the lyrics have, once they're known.
+
+        Args:
+            lyrics: The song's lyrics, or None.
+            thresholds: The settings to judge by.
+            reason: Why.
+            counts: Whether it's the listening which failed, which counts towards doubt - see
+                _count_failure.
+        """
         if lyrics is None:
             return Verdict("not_judged", 0, 0, reason)
-        return replace(judge(lyrics, None, thresholds), reason=reason)
+        return replace(judge(lyrics, None, thresholds), reason=reason, detail=LISTEN_FAILED if counts else "")
+
+    def _count_failure(self, song: Dict, file: Optional[Dict], verdict: Verdict) -> Verdict:
+        """
+        Counts a failure to listen to a song whose lyrics have enough swears to judge it by, for its
+        file: the third such failure counts as doubt, and so as clean, so a song which can never be
+        heard isn't left in for good. Anything else is given back as it is.
+
+        Returns:
+            The verdict, or an "unsure" one in its place on the third failure.
+        """
+        if verdict.kind != "not_judged" or verdict.detail != LISTEN_FAILED or file is None:
+            return verdict
+        name = song_name(song)
+        try:
+            failures = self.store.note_failure(song["id"], file["size"], file["updated"], verdict, name)
+        except (OSError, TypeError, ValueError) as e:
+            logger.error(f"Couldn't count that {name} failed to be checked: {type(e).__name__}")
+            return replace(verdict, detail="")
+        if failures < FAILURES_ALLOWED:
+            logger.info(f"{name} couldn't be checked ({verdict.reason}): try {failures} of {FAILURES_ALLOWED}")
+            return replace(verdict, detail="")
+        logger.info(f"{name} couldn't be checked {failures} times, so it counts as doubt")
+        return Verdict("unsure", verdict.expected, 0, f"couldn't be checked {failures} times: {verdict.reason}")
 
     def _keep(self, song: Dict, file: Optional[Dict], verdict: Verdict):
         """
@@ -374,7 +416,7 @@ class Ears:
         try:
             self.store.set_verdict(song["id"], file["size"], file["updated"], verdict, name)
             if verdict.kind == "unsure":
-                self.store.add("unsure", name, f"heard {verdict.heard} of its {verdict.expected} swears",
+                self.store.add("unsure", name, verdict.reason or f"heard {verdict.heard} of its {verdict.expected} swears",
                                song_id=song["id"])
         except (OSError, TypeError, ValueError) as e:
             logger.error(f"Couldn't keep what was heard of {name}: {type(e).__name__}")

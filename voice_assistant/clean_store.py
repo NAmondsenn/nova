@@ -103,6 +103,36 @@ class CleanStore:
             verdicts[song_id] = record
             self._keep("verdicts", verdicts)
 
+    def note_failure(self, song_id: str, size: int, updated: str, verdict: Verdict, name: str) -> int:
+        """
+        Counts one more time a file couldn't be checked, e.g. its listening or decoding failed, for a
+        song whose lyrics have swears - decision 0044 counts the third as doubt. The song stays unknown
+        to known(), so the check tries it again, until the verdict is set.
+
+        Args:
+            song_id: Navidrome's id for the song.
+            size: The file's size now.
+            updated: Navidrome's updatedAt for it now.
+            verdict: The "not_judged" verdict of this try, with why.
+            name: What the song is called, e.g. "Gunna - Endless".
+
+        Returns:
+            How many tries have failed for this very file (same size and updated), this one included.
+
+        Raises:
+            OSError if it couldn't be saved; the store is as it was.
+        """
+        with self._lock:
+            record = self._state["verdicts"].get(song_id) or {}
+            same = record.get("size") == size and record.get("updated") == updated
+            earlier = record.get("failures") if same and isinstance(record.get("failures"), int) else 0
+            failures = earlier + 1
+            verdicts = dict(self._state["verdicts"])
+            verdicts[song_id] = {"size": size, "updated": updated, "name": name, "verdict": _plain(verdict),
+                                 "how": "heard", "detail": "", "failures": failures}
+            self._keep("verdicts", verdicts)
+        return failures
+
     def known(self, song_id: str, size: int, updated: str) -> bool:
         """
         Args:
@@ -112,11 +142,12 @@ class CleanStore:
 
         Returns:
             True if it was judged with exactly this size and updated, so the file is the one
-            which was heard. A changed file is not known.
+            which was heard. A changed file is not known, nor is one only counted as failed.
         """
         with self._lock:
             record = self._state["verdicts"].get(song_id)
-        return record is not None and record.get("size") == size and record.get("updated") == updated
+        return (record is not None and record.get("size") == size and record.get("updated") == updated
+                and not record.get("failures"))
 
     def listed(self, kind: str) -> List[Dict]:
         """
@@ -334,6 +365,8 @@ class CleanStore:
                 record.pop("how", None)
             if not isinstance(record.get("detail"), str):
                 record.pop("detail", None)
+            if not isinstance(record.get("failures"), int) or isinstance(record.get("failures"), bool):
+                record.pop("failures", None)
         state["verdicts"] = verdicts
         state["check"] = self._typed(state["check"], CHECK_TYPES, "check")
         state["schedule"] = self._typed(state["schedule"], SCHEDULE_TYPES, "schedule")
