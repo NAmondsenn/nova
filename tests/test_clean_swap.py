@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 import requests
 
-from voice_assistant import clean_store, clean_swap
+from voice_assistant import clean_compare, clean_store, clean_swap, deezer
 from voice_assistant.clean_ear import Verdict
 from voice_assistant.clean_store import CleanStore
 from voice_assistant.clean_swap import Ears, Outcome, Swapper, listening_library
@@ -113,6 +113,42 @@ def decoded(monkeypatch):
     return seen
 
 
+class FakeDeezer:
+    """Stands in for Deezer and the comparison process: the releases it lists, and what the comparison says."""
+
+    def __init__(self):
+        self.versions = []
+        self.error = None
+        self.verdict = None
+        self.asked = []
+        self.compared = []
+
+    def find(self, artist, title, length_seconds):
+        self.asked.append((artist, title, length_seconds))
+        if self.error:
+            raise self.error
+        return self.versions
+
+    def preview(self, url):
+        return b"preview of " + url.encode()
+
+    def run(self, song, previews, thresholds=None, timeout=0):
+        self.compared.append([kind for kind, _ in previews])
+        return {"verdict": self.verdict,
+                "previews": [{"median": 0.98 if kind == 1 else 0.6, "matches": kind == 1, "differs": kind != 1}
+                             for kind, _ in previews]}
+
+
+@pytest.fixture(autouse=True)
+def deezer_says(monkeypatch):
+    """Nothing real is asked of Deezer: by default it lists no releases, so the comparison says nothing."""
+    fake = FakeDeezer()
+    monkeypatch.setattr(deezer, "versions", fake.find)
+    monkeypatch.setattr(deezer, "preview", fake.preview)
+    monkeypatch.setattr(clean_compare, "run", fake.run)
+    return fake
+
+
 # The time every list entry is stamped with, so a list can be compared whole.
 AT = 1763000000
 
@@ -143,7 +179,8 @@ def test_a_song_heard_saying_enough_of_its_swears_is_explicit_and_kept(make_ears
 
     assert ears.hear(ENDLESS) == Verdict("explicit", 10, 5)
     assert store.verdict("e1") == {"size": 4096, "updated": "2026-11-16T10:00:00Z", "name": "Gunna - endless",
-                                   "verdict": {"kind": "explicit", "expected": 10, "heard": 5, "reason": ""}}
+                                   "verdict": {"kind": "explicit", "expected": 10, "heard": 5, "reason": ""},
+                                   "how": "heard", "detail": ""}
     assert store.known("e1", 4096, "2026-11-16T10:00:00Z")
     assert decoded == [b"made-up audio of e1"]
 
@@ -173,16 +210,25 @@ def test_a_song_with_too_few_swears_isnt_listened_to(make_ears, store, decoded):
     ears = make_ears(lyrics={"e1": "what the fuck, oh shit"})
 
     assert ears.hear(ENDLESS) == Verdict("too_few", 2, 0)
-    assert decoded == [] and ears.fakes[0].audio_asked == [] and ears.fakes[1].timeouts == []
+    # Compared with Deezer's releases, which said nothing, but never listened to.
+    assert decoded == [b"made-up audio of e1"] and ears.fakes[1].timeouts == []
     # Judged all the same, so a check passes it over until its file changes.
     assert store.verdict("e1")["verdict"]["kind"] == "too_few"
+
+
+def test_a_song_whose_lyrics_have_no_swear_is_neither_compared_nor_listened_to(make_ears, store, decoded,
+                                                                                 deezer_says):
+    ears = make_ears(lyrics={"e1": "la la la, love and rain"})
+
+    assert ears.hear(ENDLESS) == Verdict("too_few", 0, 0)
+    assert decoded == [] and deezer_says.asked == [] and ears.fakes[1].timeouts == []
 
 
 def test_a_song_without_lyrics_isnt_judged_or_kept(make_ears, store, decoded):
     ears = make_ears(lyrics={"e1": None})
 
     assert ears.hear(ENDLESS) == Verdict("not_judged", 0, 0, "no lyrics")
-    assert decoded == []
+    assert decoded == [b"made-up audio of e1"] and ears.fakes[1].timeouts == []
     # Not kept, so it's tried again: LRCLIB may have them next time.
     assert store.verdict("e1") is None
 
@@ -1802,3 +1848,99 @@ def test_a_restart_between_moving_a_later_copy_and_saving_it_puts_the_last_saved
 ])
 def test_a_swaps_outcome_is_said_as_the_spec_has_it(outcome, said):
     assert swap_said("endless by Gunna", outcome) == said
+
+
+# Compared with Deezer first (decision 0044, section 1)
+
+
+RELEASE = deezer.Version(1, "endless", "The Last Wun", "https://cdn.dzcdn.net/e.mp3", 11)
+EDITED = deezer.Version(3, "endless", "The Last Wun", "https://cdn.dzcdn.net/c.mp3", 12)
+
+
+def test_a_song_the_comparison_calls_explicit_isnt_listened_to(make_ears, store, decoded, deezer_says):
+    deezer_says.versions = [RELEASE, EDITED]
+    deezer_says.verdict = "explicit"
+    ears = make_ears()
+
+    verdict = ears.hear(ENDLESS)
+
+    assert (verdict.kind, verdict.how) == ("explicit", "compared")
+    assert verdict.expected == 10
+    assert deezer_says.asked == [("Gunna", "endless", 120.0)]
+    assert deezer_says.compared == [[1, 3]]
+    assert ears.fakes[1].timeouts == []
+    # The song was decoded once, and the comparison's numbers are kept with the verdict.
+    assert decoded.count(b"made-up audio of e1") == 1
+    record = store.verdict("e1")
+    assert (record["how"], record["verdict"]["kind"]) == ("compared", "explicit")
+    assert "explicit release 0.98 matches" in record["detail"] and "edited release 0.60 differs" in record["detail"]
+
+
+def test_a_song_the_comparison_calls_clean_is_clean_whatever_the_ear_would_hear(make_ears, deezer_says):
+    deezer_says.versions = [RELEASE, EDITED]
+    deezer_says.verdict = "clean"
+    ears = make_ears(listener=FakeListener([EXPLICIT_HEARD]))
+
+    assert ears.hear(ENDLESS).kind == "clean"
+    assert ears.fakes[1].timeouts == []
+
+
+def test_a_song_with_no_lyrics_is_compared_too(make_ears, deezer_says):
+    deezer_says.versions = [RELEASE, EDITED]
+    deezer_says.verdict = "clean"
+    ears = make_ears(lyrics={"e1": None})
+
+    verdict = ears.hear(ENDLESS)
+
+    assert (verdict.kind, verdict.how, verdict.expected) == ("clean", "compared", 0)
+
+
+@pytest.mark.parametrize("trouble", [deezer.DeezerError("couldn't search Deezer"),
+                                     clean_compare.CompareError("couldn't compare the song")])
+def test_a_comparison_which_fails_falls_back_to_the_ear(make_ears, deezer_says, monkeypatch, trouble, caplog):
+    deezer_says.versions = [RELEASE]
+    if isinstance(trouble, deezer.DeezerError):
+        deezer_says.error = trouble
+    else:
+        monkeypatch.setattr(clean_compare, "run", lambda *args, **kwargs: (_ for _ in ()).throw(trouble))
+    ears = make_ears(listener=FakeListener([CLEAN_HEARD]))
+
+    with caplog.at_level(logging.INFO):
+        verdict = ears.hear(ENDLESS)
+
+    assert (verdict.kind, verdict.how) == ("clean", "heard")
+    assert str(trouble) in caplog.text
+
+
+def test_a_comparison_which_says_nothing_with_too_few_swears_leaves_the_song_in(make_ears, deezer_says):
+    deezer_says.versions = [RELEASE]
+    ears = make_ears(lyrics={"e1": "what the fuck, oh shit"})
+
+    assert ears.hear(ENDLESS) == Verdict("too_few", 2, 0)
+    assert ears.fakes[1].timeouts == []
+
+
+def test_a_comparison_which_says_nothing_leaves_it_to_the_ear(make_ears, store, deezer_says):
+    deezer_says.versions = [RELEASE]
+    ears = make_ears()
+
+    verdict = ears.hear(ENDLESS)
+
+    assert (verdict.kind, verdict.how) == ("explicit", "heard")
+    assert store.verdict("e1")["how"] == "heard"
+
+
+def test_an_ear_verdict_for_the_same_file_is_reused_not_heard_again(make_ears, store, deezer_says):
+    store.set_verdict("e1", 4096, "2026-11-16T10:00:00Z", Verdict("unsure", 10, 2), "Gunna - endless")
+    ears = make_ears()
+
+    assert ears.hear(ENDLESS) == Verdict("unsure", 10, 2)
+    assert ears.fakes[1].timeouts == []
+
+
+def test_an_ear_verdict_for_a_changed_file_is_heard_again(make_ears, store):
+    store.set_verdict("e1", 9999, "2026-11-16T10:00:00Z", Verdict("unsure", 10, 2), "Gunna - endless")
+    ears = make_ears()
+
+    assert ears.hear(ENDLESS).kind == "explicit"
+    assert len(ears.fakes[1].timeouts) == 1

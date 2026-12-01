@@ -11,10 +11,11 @@ import os
 import threading
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 import requests
 
-from voice_assistant import clean_check
+from voice_assistant import clean_check, clean_swap, deezer
 from voice_assistant.clean_check import CleanCheck
 from voice_assistant.clean_ear import Verdict
 from voice_assistant.clean_store import CleanStore
@@ -179,8 +180,10 @@ def test_a_check_hears_only_new_or_changed_songs_and_quietly_swaps_a_clean_one(m
     assert state["current"] is None and state["last_finished"] == 1763290000.0
 
 
-def test_a_song_with_too_few_swears_is_passed_over_without_listening(make_check, make_config, store):
-    # Ears reads the lyrics before fetching any sound: one swear is nothing to bleep.
+def test_a_song_with_too_few_swears_is_passed_over_without_listening(make_check, make_config, store, monkeypatch):
+    # One swear is nothing to bleep: Deezer's releases are asked about it (none here), the ear never.
+    monkeypatch.setattr(clean_swap, "decode", lambda audio: np.zeros(16000, dtype=np.float32))
+    monkeypatch.setattr(deezer, "versions", lambda *args, **kwargs: [])
     library = FakeLibrary({"Gunna": [ENDLESS]})
     listener = SimpleNamespace(lock=threading.RLock(), transcribe=lambda *args, **kwargs: pytest.fail("listened"))
     ears = Ears(make_config(), lambda: library, listener,
@@ -190,7 +193,7 @@ def test_a_song_with_too_few_swears_is_passed_over_without_listening(make_check,
     check.start()
 
     assert finished(check)["done"] == 1
-    assert library.audio_asked == [] and check.fakes.swapper.swaps == []
+    assert check.fakes.swapper.swaps == []
     assert store.verdict("e1")["verdict"]["kind"] == "too_few"
 
 

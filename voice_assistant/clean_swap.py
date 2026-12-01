@@ -30,7 +30,7 @@ from typing import Callable, Dict, List, Optional, Set, Tuple, Union
 
 import requests
 
-from voice_assistant import music
+from voice_assistant import clean_compare, deezer, music
 from voice_assistant.clean_ear import Thresholds, Verdict, count_lyric_swears, judge
 from voice_assistant.clean_store import CleanStore
 from voice_assistant.downloads import NAVIDROME_ERRORS, POLL_EVERY, SCAN_AFTER, Wanted, song_limit, swap_said
@@ -210,7 +210,12 @@ class Ears:
         return best
 
     def _hear(self, song: Dict) -> Tuple[Verdict, Optional[Dict]]:
-        """The verdict, and the song's file as Navidrome gave it - None if it couldn't."""
+        """
+        The verdict, and the song's file as Navidrome gave it - None if it couldn't.
+
+        A song whose lyrics have a swear, or which has no lyrics, is compared with Deezer's
+        releases of it first (decision 0044, section 1); only when that says nothing is it heard.
+        """
         library = self._library()
         if library is None:
             return Verdict("not_judged", 0, 0, "Navidrome isn't set up"), None
@@ -219,10 +224,22 @@ class Ears:
         try:
             file = library.song_file(song["id"])
             lyrics, _source = self._lyrics(library).for_song(song)
-            # Lyrics first, so a song with nothing to bleep is never listened to.
-            if lyrics is None or count_lyric_swears(lyrics) < thresholds.minimum:
+            swears = 0 if lyrics is None else count_lyric_swears(lyrics)
+            # Lyrics with no swear at all are left in, whatever Deezer's releases are.
+            if lyrics is not None and swears == 0:
                 return judge(lyrics, None, thresholds), file
+            # Decoded once, for the comparison and for the ear.
             samples = decode(library.audio(song["id"]))
+            kind, detail = self._compare(song, samples)
+            if kind:
+                return Verdict(kind, swears, 0, how="compared", detail=detail), file
+            # The comparison said nothing: with fewer swears than the minimum, or no lyrics, that
+            # leaves the song as it would be without one, and nothing is listened to.
+            if lyrics is None or swears < thresholds.minimum:
+                return judge(lyrics, None, thresholds), file
+            kept = self._heard_before(song, file)
+            if kept is not None:
+                return kept, file
             heard = self.listener.transcribe(samples, timeout=TIMEOUT_TIMES * len(samples) / RATE + TIMEOUT_MORE)
         except (NavidromeError, ListenError) as e:
             return self._not_judged(lyrics, thresholds, str(e)), file
@@ -234,6 +251,55 @@ class Ears:
         if len(heard.split()) < HEARD_ENOUGH:
             return self._not_judged(lyrics, thresholds, "heard too little"), file
         return judge(lyrics, heard, thresholds), file
+
+    def _compare(self, song: Dict, samples) -> Tuple[Optional[str], str]:
+        """
+        Lines a song up with Deezer's releases of it - found by artist and length, their
+        previews fetched and decoded - and says what they make of it.
+
+        Args:
+            song: The song, with its 'title' and 'artist'.
+            samples: The song decoded.
+
+        Returns:
+            "explicit" or "clean" with the releases and numbers it went by, or None with why not.
+            Nothing which goes wrong here fails the song: it is logged plainly and the ear judges.
+        """
+        name = song_name(song)
+        try:
+            found = [version for version in deezer.versions(song.get("artist") or "", song.get("title") or "",
+                                                            len(samples) / RATE)
+                     if version.explicit_content_lyrics in (1, 3)]
+            if not found:
+                logger.info(f"Compared {name}: Deezer has no explicit or edited release of it")
+                return None, "no releases on Deezer"
+            previews = [(version.explicit_content_lyrics, decode(deezer.preview(version.preview)))
+                        for version in found]
+            answer = clean_compare.run(samples, previews, clean_compare.Thresholds.from_config(self.config))
+        except (deezer.DeezerError, clean_compare.CompareError, ListenError) as e:
+            logger.info(f"Couldn't compare {name} with Deezer: {e}")
+            return None, str(e)
+        detail = "; ".join(
+            f"{'explicit' if kind == 1 else 'edited'} release {preview.get('median', 0):.2f} "
+            + ("matches" if preview.get("matches") else "differs" if preview.get("differs") else "another recording")
+            for (kind, _), preview in zip(previews, answer.get("previews") or []))
+        logger.info(f"Compared {name} with Deezer: {answer.get('verdict') or 'nothing said'} ({detail})")
+        return answer.get("verdict"), detail
+
+    def _heard_before(self, song: Dict, file: Dict) -> Optional[Verdict]:
+        """The verdict an earlier hearing of this very file (same size and time) gave, so it is not heard again."""
+        record = self.store.verdict(song["id"])
+        if (not record or record.get("how") != "heard" or record.get("size") != file["size"]
+                or record.get("updated") != file["updated"]):
+            return None
+        saved = record.get("verdict") or {}
+        if saved.get("kind") not in ("explicit", "clean", "unsure"):
+            return None
+        try:
+            return Verdict(saved["kind"], int(saved.get("expected", 0)), int(saved.get("heard", 0)),
+                           str(saved.get("reason") or ""))
+        except (TypeError, ValueError):
+            return None
 
     @staticmethod
     def _not_judged(lyrics: Optional[str], thresholds: Thresholds, reason: str) -> Verdict:
