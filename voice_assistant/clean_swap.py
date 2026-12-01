@@ -26,7 +26,7 @@ import threading
 import time
 import uuid
 from dataclasses import asdict, replace
-from typing import Callable, Dict, List, Optional, Set, Tuple, Union
+from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 import requests
 
@@ -133,6 +133,11 @@ def listening_library(config) -> Callable[[], Optional[NavidromeLibrary]]:
     return library
 
 
+def best_heard(heard: List[Tuple[Verdict, Dict]]) -> Tuple[Verdict, Dict]:
+    """The verdict which says most of a song's copies, by BEST_FIRST - the first of them on a tie - and its copy."""
+    return min(heard, key=lambda pair: BEST_FIRST.index(pair[0].kind))
+
+
 class Ears:
     """Hears one song at a time against its lyrics, and keeps what it made of each."""
 
@@ -188,10 +193,23 @@ class Ears:
                 with self._count_lock:
                     self._downloads -= 1
 
+    def hear_each(self, copies: List[Dict], download: bool = False) -> List[Tuple[Verdict, Dict]]:
+        """
+        Hears every copy of a song that landed, in turn - one explicit doesn't spare the others, as
+        each clean or unsure one must still be set aside (decision 0044).
+
+        Args:
+            copies: The new copies, as Navidrome lists them; at least one.
+            download: Whether they're a download's.
+
+        Returns:
+            Each copy with its verdict, in the order given.
+        """
+        return [(self.hear(copy, download), copy) for copy in copies]
+
     def hear_copies(self, copies: List[Dict], download: bool = False) -> Tuple[Verdict, Dict]:
         """
-        Hears the copies of a song that landed, in turn, until one is explicit or has nothing to
-        bleep - which is the download - and says which verdict says most of them.
+        Hears every copy of a song that landed and says which verdict says most of them.
 
         Args:
             copies: The new copies, as Navidrome lists them; at least one.
@@ -201,14 +219,7 @@ class Ears:
             The verdict best for the download, by BEST_FIRST, and the copy it's of - the first
             of them, if every copy heard was clean.
         """
-        best: Optional[Tuple[Verdict, Dict]] = None
-        for copy in copies:
-            verdict = self.hear(copy, download)
-            if best is None or BEST_FIRST.index(verdict.kind) < BEST_FIRST.index(best[0].kind):
-                best = (verdict, copy)
-            if verdict.kind in ("explicit", "too_few"):
-                break
-        return best
+        return best_heard(self.hear_each(copies, download))
 
     def _hear(self, song: Dict) -> Tuple[Verdict, Optional[Dict]]:
         """
@@ -415,7 +426,8 @@ class Swapper:
         """Ends every swap at its next step, as Nova stops. Each is saved, to be carried on at the next start."""
         self._stopping.set()
 
-    def swap(self, song: Dict, wanted: Wanted, satellite: Optional[str], quiet: bool) -> Outcome:
+    def swap(self, song: Dict, wanted: Wanted, satellite: Optional[str], quiet: bool,
+             others: Sequence[Dict] = (), fetch: bool = True) -> Outcome:
         """
         Swaps a copy of a song heard clean: sets it aside, has Navidrome and SoulSync forget it,
         asks SoulSync for it again and hears what comes - up to clean_check.swap_tries more
@@ -427,6 +439,10 @@ class Swapper:
                 for and SoulSync's artist - and as it's named if a restart says how it ended.
             satellite: The satellite which asked for the download, or None.
             quiet: True for the library check, whose swaps say nothing, even after a restart.
+            others: Other copies which landed with it, judged clean or unsure too: each is set aside
+                and forgotten in turn, as the copies of a try are.
+            fetch: False when an explicit copy is already in the library, which needs no other:
+                the copies are only taken out, and the swap ends "swapped" once they are.
 
         Returns:
             "swapped" for an explicit copy (or one with nothing to bleep); "only_clean" when every
@@ -450,7 +466,7 @@ class Swapper:
                 return Outcome("couldnt", ALREADY_SWAPPING)
             self._starting.add(song["id"])
         try:
-            return self._start(song, name, wanted, satellite, quiet, parts)
+            return self._start(song, name, wanted, satellite, quiet, parts, others, fetch)
         finally:
             with self._running_lock:
                 self._starting.discard(song["id"])
@@ -464,15 +480,20 @@ class Swapper:
         return False
 
     def _start(self, song: Dict, name: str, wanted: Wanted, satellite: Optional[str], quiet: bool,
-               parts: Parts) -> Outcome:
+               parts: Parts, others: Sequence[Dict], fetch: bool) -> Outcome:
         """Saves a new swap of a song and runs it - see swap."""
         try:
             rel = parts[3].song_file(song["id"])["path"]
+            pending = [_copy(other, parts[3].song_file(other["id"])["path"]) for other in others]
         except NavidromeError as e:
             return self._list(name, song["id"], "couldnt", str(e))
         swap = {"key": uuid.uuid4().hex, "stage": SETTING_ASIDE, "song_id": song["id"], "name": name,
                 "named": wanted.name, "satellite": satellite, "quiet": quiet, "title": wanted.title,
                 "artist": wanted.artist, "album": _album(song), "copy": _copy(song, rel), "held": [], "tries": 0}
+        if pending:
+            swap["pending"] = pending
+        if not fetch:
+            swap["fetch"] = False
         # Saved before anything moves, so a restart part way never loses where a song went -
         # and if it can't be saved, nothing moves.
         with self._running_lock:
@@ -679,6 +700,9 @@ class Swapper:
                     # Another clean copy the same try brought, set aside in its turn.
                     swap["copy"] = swap["pending"].pop(0)
                     self._next(swap, SETTING_ASIDE)
+                elif swap.get("fetch") is False:
+                    # An explicit copy is in the library already: these were only to be taken out.
+                    return self._end(swap, "swapped", "")
                 else:
                     self._next(swap, FETCHING)
             elif stage == FETCHING:
@@ -741,11 +765,18 @@ class Swapper:
         original left out; and when they're all clean or unsure - doubt counts as clean - with
         tries to spare, each is set aside in turn, and None is returned to fetch again.
         """
-        verdict, copy = self.ears.hear_copies(new, download=not swap["quiet"])
+        heard = self.ears.hear_each(new, download=not swap["quiet"])
         if self._stopping.is_set():
             # Heard as the worker was closed: not judged, but only because Nova is stopping.
             return STOPPED
+        verdict, copy = best_heard(heard)
         if verdict.kind in ("explicit", "too_few"):
+            # Any other copy which landed with it, clean or unsure, is set aside: no clean song stays in.
+            bad = [other for other_verdict, other in heard if other_verdict.kind in ("clean", "unsure")]
+            if bad:
+                return self._set_aside_all(swap, parts, bad, bad[0], "clean copy",
+                                           rejected={"kind": "swapped", "reason": "", "listed": None,
+                                                     "ids": [other.get("id") for other in bad]})
             return self._end(swap, "swapped", "")
         if verdict.kind not in ("clean", "unsure"):
             # Not judged: with nothing to say it's explicit, it can't be kept.
@@ -900,6 +931,9 @@ class Swapper:
                 soulsync.unwish(swap["track_id"])
             else:
                 logger.warning(f"{swap['name']} couldn't be taken off SoulSync's wishlist, as it isn't set up")
+        if rejected and given is None and rejected.get("kind") == "swapped":
+            # The clean copies which landed beside an explicit one are set aside: the song is swapped.
+            return self._end(swap, "swapped", "")
         held = swap.get("held") or []
         if not held:
             return self._end(swap, "couldnt", reason)

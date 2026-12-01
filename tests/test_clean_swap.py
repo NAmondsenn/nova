@@ -354,14 +354,15 @@ def test_a_download_waiting_for_another_song_to_be_heard_is_already_known(make_e
 
 # Hearing several copies, for a download
 
-def test_of_several_copies_the_first_heard_explicit_decides(make_ears):
+def test_of_several_copies_the_best_heard_decides_and_every_one_is_heard(make_ears):
     ears = make_ears(listener=FakeListener([CLEAN_HEARD, EXPLICIT_HEARD, CLEAN_HEARD]))
     copies = [ENDLESS, SICKO, {**ENDLESS, "id": "e2"}]
 
     verdict, copy = ears.hear_copies(copies, download=True)
 
     assert (verdict.kind, copy) == ("explicit", SICKO)
-    assert ears.fakes[1].timeouts == [420, 420]  # the third isn't heard
+    # The third is heard too: a clean copy beside an explicit one must be found to be set aside.
+    assert ears.fakes[1].timeouts == [420, 420, 420]
 
 
 def test_of_several_copies_all_clean_the_first_is_given(make_ears):
@@ -554,11 +555,13 @@ class FakeEars:
         self.kinds = list(kinds)
         self.heard = []
 
-    def hear_copies(self, copies, download=False):
+    def hear_each(self, copies, download=False):
+        """Each set of copies is heard as the next kind given - a tuple of kinds, one for each copy."""
         self.heard.append(([copy["id"] for copy in copies], download))
-        kind = self.kinds.pop(0) if len(self.kinds) > 1 else self.kinds[0]
-        reason = "listening took too long" if kind == "not_judged" else ""
-        return Verdict(kind, 10, self.HEARD.get(kind, 0), reason), copies[0]
+        kinds = self.kinds.pop(0) if len(self.kinds) > 1 else self.kinds[0]
+        kinds = kinds if isinstance(kinds, tuple) else (kinds,) * len(copies)
+        return [(Verdict(kind, 10, self.HEARD.get(kind, 0), "listening took too long" if kind == "not_judged" else ""),
+                 copy) for kind, copy in zip(kinds, copies)]
 
 
 @pytest.fixture
@@ -1010,6 +1013,52 @@ def test_every_new_copy_a_try_brought_is_set_aside_when_none_is_explicit(make_sw
     assert read(music, f"{HELD}/{other}") == b"unjudged b"
     assert read(music, SECOND_HELD) == b"unjudged a"
     assert store.swaps() == []
+
+
+def test_a_clean_copy_landing_beside_an_explicit_one_is_set_aside_and_the_explicit_one_kept(make_swapper, music,
+                                                                                            store):
+    other = "Gunna/The Last Wun/endless 2.mp3"
+    swapper = make_swapper(ears=FakeEars([("clean", "explicit")]))
+    fakes = swapper.fakes
+    fakes.soulsync.lands = [[(30, other, b"clean a"), (30, ENDLESS_REL, b"explicit b")]]
+
+    outcome = swapper.swap(_endless(fakes.library), ENDLESS_WANTED, None, quiet=True)
+
+    assert outcome == "swapped" and fakes.soulsync.requested == ["deezer-1"]
+    assert read(music, ENDLESS_REL) == b"explicit b" and _gone(music, other)
+    assert read(music, f"{HELD}/{other}") == b"clean a" and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
+    assert store.swaps() == [] and store.listed("only_clean") == []
+
+
+@pytest.mark.parametrize("kinds", [("unsure", "clean"), ("clean", "unsure"), ("not_judged", "clean")])
+def test_every_clean_or_unsure_copy_which_landed_together_is_set_aside_when_none_is_explicit(make_swapper, music,
+                                                                                            store, kinds):
+    swapper = make_swapper(ears=FakeEars([kinds]))
+    fakes = swapper.fakes
+    other = "Gunna/The Last Wun/endless 2.mp3"
+    fakes.soulsync.lands = [[(30, ENDLESS_REL, b"copy a"), (30, other, b"copy b")]]
+
+    swapper.swap(_endless(fakes.library), ENDLESS_WANTED, None, quiet=True)
+
+    assert _gone(music) and _gone(music, other)
+    assert {read(music, f"{HELD}/{other}"), read(music, SECOND_HELD)} == {b"copy a", b"copy b"}
+
+
+def test_clean_copies_given_with_no_fetch_are_taken_out_and_nothing_is_asked_for(make_swapper, music, store):
+    swapper = make_swapper()
+    fakes = swapper.fakes
+    other = "Gunna/The Last Wun/endless 2.mp3"
+    put(music, other, b"clean b")
+    songs = {song["id"]: song for song in fakes.library.find_songs("endless", "Gunna")}
+
+    outcome = swapper.swap(songs[f"id-{ENDLESS_REL}"], ENDLESS_WANTED, None, quiet=True, others=[songs[f"id-{other}"]],
+                           fetch=False)
+
+    assert outcome == "swapped", outcome.reason
+    assert _gone(music) and _gone(music, other)
+    assert read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless" and read(music, f"{HELD}/{other}") == b"clean b"
+    assert fakes.soulsync.found == [] and fakes.soulsync.requested == []
+    assert len(fakes.admin.forgot) == 2 and store.swaps() == []
 
 
 @pytest.mark.parametrize("kind", ["explicit", "too_few"])

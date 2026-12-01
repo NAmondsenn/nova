@@ -203,6 +203,8 @@ class FakeSwapper:
     def __init__(self):
         self.outcomes = {}
         self.swaps = []
+        # The other copies and fetch flag of a swap given either.
+        self.extra = []
         self.stopped = False
         self.resumed = []
         # What a resume waits for before it starts; the saved swaps it carries on; and what
@@ -213,8 +215,10 @@ class FakeSwapper:
         self.release = threading.Event()
         self.release.set()
 
-    def swap(self, song, wanted, satellite, quiet):
+    def swap(self, song, wanted, satellite, quiet, others=(), fetch=True):
         self.swaps.append((song["id"], wanted, satellite, quiet))
+        if others or not fetch:
+            self.extra.append((song["id"], [other["id"] for other in others], fetch))
         return self.outcomes.get(song["id"], Outcome("swapped"))
 
     def stop(self):
@@ -422,12 +426,32 @@ def test_a_clean_song_is_swapped_by_the_title_asked_for_and_soulsyncs_artist(wat
     assert said[-1] == ("kitchen", "endless by Gunna has been downloaded.")
 
 
-def test_of_two_copies_landed_the_one_heard_explicit_is_the_download(watching, clock, said, ears, swapper):
+def test_of_two_copies_landed_the_explicit_one_is_the_download_and_the_clean_one_is_taken_out(
+        watching, clock, said, ears, swapper):
     ears.kinds["2"] = "clean"
     downloads = watching(FakeSoulSync(), FakeLibrary(clock, songs=[[], [GOOBA_CLEAN, GOOBA]]))
 
     assert downloads._watch(GOOBA_WANTED, "kitchen") == "Gooba by 6ix9ine has been downloaded."
-    assert ears.heard == [("2", True), ("1", True)] and swapper.swaps == []
+    # Both are heard, whichever comes first; the clean one goes, with nothing asked for in its place.
+    assert ears.heard == [("2", True), ("1", True)]
+    assert [swap[0] for swap in swapper.swaps] == ["2"] and swapper.extra == [("2", [], False)]
+
+
+def test_of_two_copies_landed_one_not_judged_and_one_clean_the_clean_one_is_taken_out(watching, clock, said, ears,
+                                                                                      swapper):
+    ears.kinds.update({"2": "clean", "1": "not_judged"})
+    downloads = watching(FakeSoulSync(), FakeLibrary(clock, songs=[[], [GOOBA_CLEAN, GOOBA]]))
+
+    assert downloads._watch(GOOBA_WANTED, "kitchen") == GOOBA_UNCHECKED[1]
+    assert [swap[0] for swap in swapper.swaps] == ["2"] and swapper.extra == [("2", [], False)]
+
+
+def test_of_two_copies_landed_unsure_and_clean_both_are_swapped_together(watching, clock, said, ears, swapper):
+    ears.kinds.update({"2": "clean", "1": "unsure"})
+    downloads = watching(FakeSoulSync(), FakeLibrary(clock, songs=[[], [GOOBA_CLEAN, GOOBA]]))
+
+    assert downloads._watch(GOOBA_WANTED, "kitchen") == "Gooba by 6ix9ine has been downloaded."
+    assert [swap[0] for swap in swapper.swaps] == ["2"] and swapper.extra == [("2", ["1"], True)]
 
 
 def test_hearing_that_fails_unforeseen_still_says_its_downloaded_unchecked(watching, clock, said, ears, caplog):
@@ -465,7 +489,7 @@ def test_a_swap_nova_stopped_says_nothing(watching, clock, said, ears, swapper):
     ears.kinds["1"] = "clean"
     downloads = watching(FakeSoulSync(), FakeLibrary(clock, songs=[[], [GOOBA]]))
 
-    def stopped(song, wanted, satellite, quiet):
+    def stopped(song, wanted, satellite, quiet, **kwargs):
         downloads.stop()
         return Outcome("stopped")
 
@@ -809,7 +833,7 @@ def test_part_of_an_album_by_its_time_limit_is_heard_too(watching, clock, said, 
                                    AlbumRequest(None, [], 3, 3)], ids=["named", "counted"])
 def test_a_track_which_came_down_both_clean_and_not_isnt_counted_clean(watching, clock, said, ears, swapper, album):
     # Two copies of The Chain landed, the one heard clean first - the album has the explicit one,
-    # so nothing is swapped.
+    # so the clean one is only taken out.
     both = [DREAMS, GO_YOUR_OWN_WAY, _track(5, "The Chain (Clean)"), THE_CHAIN]
     ears.kinds["r5"] = "clean"
     downloads = watching(FakeSoulSync(album=album), FakeLibrary(clock, tracks=[[], both]))
@@ -817,7 +841,8 @@ def test_a_track_which_came_down_both_clean_and_not_isnt_counted_clean(watching,
     downloads._watch(RUMOURS_WANTED, "kitchen")
 
     assert said[-1] == ("kitchen", "Rumours by Fleetwood Mac has been downloaded.")
-    assert ("r5", True) in ears.heard and ("r3", True) in ears.heard and swapper.swaps == []
+    assert ("r5", True) in ears.heard and ("r3", True) in ears.heard
+    assert [swap[0] for swap in swapper.swaps] == ["r5"] and swapper.extra == [("r5", [], False)]
 
 
 def test_part_of_an_album_by_the_time_limit_says_how_much(watching, clock, said):

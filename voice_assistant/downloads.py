@@ -1063,8 +1063,7 @@ class Downloads:
         Returns:
             The sentence, or "" if Nova stopped part way.
         """
-        verdict, copy = self._hear(copies)
-        outcome = self._outcome(verdict, copy, sought, satellite)
+        outcome = self._outcome(self._hear(copies), sought, satellite)
         if outcome == "stopped":
             return ""
         if outcome == "downloaded":
@@ -1089,13 +1088,12 @@ class Downloads:
             The last message said, or "" if Nova stopped first.
         """
         self._tell(satellite, f"{wanted.name} requested.")
-        verdict, copy = self._hear(had)
-        outcome = self._outcome(verdict, copy, sought, satellite)
+        outcome = self._outcome(self._hear(had), sought, satellite)
         if outcome == "stopped":
             return ""
         if outcome == "downloaded":
             return self._tell(satellite, f"You've already got {wanted.name}.")
-        if verdict.kind == "not_judged":
+        if outcome == "not_judged":
             # Section 5's "couldn't check it for a clean version", with nothing new downloaded.
             return self._tell(satellite, f"You've already got {wanted.name}, but I couldn't check it for a clean "
                                          f"version.")
@@ -1173,44 +1171,62 @@ class Downloads:
         """
         if self._stopping.is_set():
             return "stopped"
-        verdict, copy = self._hear(copies)
+        heard = self._hear(copies)
+        copy = copies[0]
         swap_as = Wanted(_without_clean_note(copy.get("title") or ""), copy.get("artist") or None, "track")
-        return self._outcome(verdict, copy, swap_as, satellite)
+        return self._outcome(heard, swap_as, satellite)
 
-    def _hear(self, copies: List[Dict]) -> Tuple[Verdict, Dict]:
+    def _hear(self, copies: List[Dict]) -> List[Tuple[Verdict, Dict]]:
         """
-        Hears the copies of a song which landed, as a download's, which goes ahead of the
+        Hears every copy of a song which landed, as a download's, which goes ahead of the
         library check. Whatever goes wrong is "not judged", so the download is still said.
         """
         if self._ears is None:
-            return Verdict("not_judged", 0, 0, "listening isn't set up"), copies[0]
+            return [(Verdict("not_judged", 0, 0, "listening isn't set up"), copies[0])]
         try:
-            return self._ears.hear_copies(copies, download=True)
+            return self._ears.hear_each(copies, download=True)
         except Exception:
             logger.exception(f"Hearing {copies[0].get('title')} failed")
-            return Verdict("not_judged", 0, 0, "the listening failed"), copies[0]
+            return [(Verdict("not_judged", 0, 0, "the listening failed"), copies[0])]
 
-    def _outcome(self, verdict: Verdict, copy: Dict, swap_as: Wanted, satellite: Optional[str]) -> str:
+    def _outcome(self, heard: List[Tuple[Verdict, Dict]], swap_as: Wanted, satellite: Optional[str]) -> str:
         """
-        How a song which landed ends: "downloaded" if it's explicit or has nothing to
-        bleep; "not_judged", kept as it is; or, heard clean or unsure - the same, doubt
-        counting as clean (0044, section 3) - how its swap ended: "swapped", "only_clean",
-        "couldnt", "not_judged" or "stopped".
+        How a song which landed ends. A copy which is explicit or has nothing to bleep is the
+        download ("downloaded"), and any other copy which landed with it, heard clean or unsure -
+        the same, doubt counting as clean (0044, section 3) - is taken out. With none, but a copy
+        not judged, it's "not_judged", kept as it is, and the clean copies are taken out. With only
+        clean and unsure copies, how their swap ended: "swapped", "only_clean", "left_out",
+        "couldnt" or "stopped".
 
         Args:
-            verdict: What was heard of it.
-            copy: The copy the verdict is of, to swap.
+            heard: Each copy which landed and what was heard of it.
             swap_as: The song as SoulSync is asked for it again.
             satellite: The satellite that asked, or None.
         """
-        if verdict.kind in ("explicit", "too_few"):
-            return "downloaded"
-        if verdict.kind == "not_judged":
-            return verdict.kind
+        bad = [copy for verdict, copy in heard if verdict.kind in ("clean", "unsure")]
+        kept = any(verdict.kind in ("explicit", "too_few") for verdict, _ in heard)
+        unchecked = any(verdict.kind == "not_judged" for verdict, _ in heard)
+        if kept or unchecked:
+            if bad:
+                self._take_out(bad, swap_as, satellite)
+            return "downloaded" if kept else "not_judged"
         if self._swapper is None:
-            logger.warning(f"{copy.get('title')} came down clean, and there's nothing to swap it with")
+            logger.warning(f"{bad[0].get('title')} came down clean, and there's nothing to swap it with")
             return "couldnt"
-        return self._swapper.swap(copy, swap_as, satellite, quiet=False)
+        return self._swapper.swap(bad[0], swap_as, satellite, quiet=False, others=bad[1:])
+
+    def _take_out(self, copies: List[Dict], swap_as: Wanted, satellite: Optional[str]):
+        """Takes out the clean copies which landed beside one which stays, with no other copy asked for."""
+        if self._swapper is None:
+            logger.warning(f"{copies[0].get('title')} came down clean beside another copy, and there's nothing "
+                           f"to take it out with")
+            return
+        try:
+            outcome = self._swapper.swap(copies[0], swap_as, satellite, quiet=False, others=copies[1:], fetch=False)
+        except Exception:
+            logger.exception(f"Taking out the clean copies of {copies[0].get('title')} failed")
+            return
+        logger.info(f"Taking out the clean copies of {copies[0].get('title')} ended {outcome}")
 
     def _heard_clean(self, track: Dict) -> bool:
         """
