@@ -77,6 +77,8 @@ class FakeLyrics:
         found = self.by_id.get(song["id"], LYRICS)
         if isinstance(found, Exception):
             raise found
+        if found == "unreachable":
+            return None, "unreachable"
         return found, "navidrome"
 
 
@@ -251,6 +253,15 @@ def test_a_song_without_lyrics_whose_comparison_said_nothing_is_kept_as_nothing_
     # Kept with the file's size and time: the check doesn't ask Deezer about the file again until it changes.
     assert store.known("e1", 4096, "2026-11-16T10:00:00Z")
     assert store.verdict("e1")["verdict"]["kind"] == "not_judged"
+
+
+def test_a_song_whose_lyrics_couldnt_be_asked_for_isnt_kept_as_one_without(make_ears, store, deezer_says):
+    ears = make_ears(lyrics={"e1": "unreachable"})
+
+    verdict = ears.hear(ENDLESS)
+
+    assert (verdict.kind, verdict.reason) == ("not_judged", "no lyrics")
+    assert store.verdict("e1") is None
 
 
 def test_a_song_without_lyrics_whose_comparison_failed_is_tried_again(make_ears, store, deezer_says):

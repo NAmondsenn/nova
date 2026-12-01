@@ -32,6 +32,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 import requests
 
 from voice_assistant import clean_compare, deezer, music
+from voice_assistant import lyrics as lyrics_module
 from voice_assistant.clean_ear import Thresholds, Verdict, count_lyric_swears, judge
 from voice_assistant.clean_store import CleanStore, original_of
 from voice_assistant.downloads import NAVIDROME_ERRORS, POLL_EVERY, SCAN_AFTER, Wanted, song_limit, swap_said
@@ -268,12 +269,14 @@ class Ears:
             file = library.song_file(song["id"])
             if self.store.on_his_word(file.get("path"), file.get("size")):
                 return Verdict("explicit", 0, 0, ON_HIS_WORD, how="word"), file
-            lyrics, _source = self._lyrics(library).for_song(song)
+            lyrics, source = self._lyrics(library).for_song(song)
             swears = 0 if lyrics is None else count_lyric_swears(lyrics)
             # Lyrics with no swear at all are left in, whatever Deezer's releases are.
             if lyrics is not None and swears == 0:
                 return judge(lyrics, None, thresholds), file
             kind, detail, samples, settled = self._compare(library, song)
+            # LRCLIB not answering isn't "no lyrics": nothing is kept of the song as one without, so the next check asks again.
+            settled = settled and source != lyrics_module.COULDNT_ASK
             if kind:
                 return Verdict(kind, swears, 0, how="compared", detail=detail), file
             # The comparison said nothing: with fewer swears than the minimum, or no lyrics, that

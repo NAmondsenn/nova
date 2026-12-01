@@ -168,21 +168,28 @@ def test_a_song_of_no_known_length_takes_nothing_from_lrclib():
     requests.ConnectionError("lrclib.net down"),
     FakeResponse({"message": "Internal error"}, status=500),
     FakeResponse(ValueError("not json")),
+])
+def test_lrclib_not_answering_gives_no_lyrics_and_says_it_couldnt_be_asked(answer, caplog):
+    # Not "none": there may be lyrics, so nothing should be kept of the song as one without.
+    lrclib = FakeLrclib(answer)
+    with caplog.at_level(logging.WARNING):
+        assert Lyrics(FakeLibrary(None), session=lrclib).for_song(ENDLESS) == (None, "unreachable")
+    assert "lrclib.net down" not in caplog.text
+
+
+@pytest.mark.parametrize("answer", [
     FakeResponse({"code": 404, "name": "TrackNotFound"}),
     FakeResponse([]),
     FakeResponse(["not a record", {"duration": "long", "plainLyrics": "words"}]),
 ])
-def test_lrclib_failing_gives_no_lyrics_rather_than_an_error(answer, caplog):
-    lrclib = FakeLrclib(answer)
-    with caplog.at_level(logging.WARNING):
-        assert Lyrics(FakeLibrary(None), session=lrclib).for_song(ENDLESS) == (None, "none")
-    assert "lrclib.net down" not in caplog.text
+def test_lrclib_answering_with_nothing_gives_none(answer):
+    assert Lyrics(FakeLibrary(None), session=FakeLrclib(answer)).for_song(ENDLESS) == (None, "none")
 
 
-def test_lrclib_isnt_asked_with_no_network(monkeypatch):
+def test_lrclib_isnt_asked_with_no_network_and_that_isnt_an_answer(monkeypatch):
     monkeypatch.setattr(network, "online", lambda: False)
     lrclib = FakeLrclib(_found({"duration": 150, "plainLyrics": "words"}))
-    assert Lyrics(FakeLibrary(None), session=lrclib).for_song(ENDLESS) == (None, "none")
+    assert Lyrics(FakeLibrary(None), session=lrclib).for_song(ENDLESS) == (None, "unreachable")
     assert lrclib.asked == []
 
 

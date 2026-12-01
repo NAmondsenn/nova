@@ -38,6 +38,14 @@ APOSTROPHES = re.compile("['\u2019]")
 USER_AGENT = "Nova (https://github.com/NAmondsenn/nova)"
 
 
+# The source for_song gives when LRCLIB couldn't be asked, as "none" is for when it was and had nothing.
+COULDNT_ASK = "unreachable"
+
+
+class _CouldntAsk(Exception):
+    """LRCLIB couldn't be asked, so its having no lyrics is not known."""
+
+
 class Lyrics:
     """A song's lyrics, from Navidrome or else LRCLIB."""
 
@@ -60,7 +68,8 @@ class Lyrics:
 
         Returns:
             The lyrics and "navidrome" or "lrclib" - or (None, "none") where neither has
-            them, or LRCLIB couldn't be asked.
+            them, or (None, COULDNT_ASK) where LRCLIB couldn't be asked, so there may be some:
+            that isn't a settled answer, and nothing should be kept of it.
 
         Raises:
             NavidromeError: If Navidrome couldn't be asked. The song's sound comes from it
@@ -69,7 +78,10 @@ class Lyrics:
         found = self.library.lyrics(song["id"])
         if found:
             return found, "navidrome"
-        found = self._from_lrclib(song)
+        try:
+            found = self._from_lrclib(song)
+        except _CouldntAsk:
+            return None, COULDNT_ASK
         if found:
             return found, "lrclib"
         return None, "none"
@@ -77,12 +89,17 @@ class Lyrics:
     def _from_lrclib(self, song: Dict) -> Optional[str]:
         """
         LRCLIB's lyrics for the result with the song's title and artist nearest its
-        length, within LRCLIB_WINDOW seconds - None where there's none, or LRCLIB
-        couldn't be asked.
+        length, within LRCLIB_WINDOW seconds - None where there's none.
+
+        Raises:
+            _CouldntAsk: There is no network, or LRCLIB timed out, couldn't be reached, answered with a
+                server error or answered with something which isn't JSON.
         """
         length = song.get("duration")
-        if not _is_number(length) or not network.online():
+        if not _is_number(length):
             return None
+        if not network.online():
+            raise _CouldntAsk()
         # Its first artist alone: Navidrome joins several into one name - "Travis Scott •
         # Drake" - which LRCLIB has under "Travis Scott" alone.
         names = [entry.get("name") for entry in song.get("artists") or []
@@ -99,7 +116,11 @@ class Lyrics:
             results = response.json()
         except (requests.RequestException, ValueError) as e:
             logger.warning(f"Couldn't search LRCLIB for lyrics: {type(e).__name__}")
-            return None
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            # A refusal of the search itself (4xx) is an answer, however unhelpful: there's none for it.
+            if isinstance(status, int) and 400 <= status < 500:
+                return None
+            raise _CouldntAsk() from None
         if not isinstance(results, list):
             return None
         near = [result for result in results
