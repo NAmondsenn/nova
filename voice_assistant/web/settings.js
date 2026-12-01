@@ -2666,7 +2666,7 @@ function showClean(state) {
     for (const [kind, heading] of CLEAN_LISTS) {
       if (!state[kind].length) continue;
       const list = element("ul", undefined, "list batteries");
-      list.append(...state[kind].map(cleanRow));
+      list.append(...state[kind].map((song) => cleanRow(song, kind)));
       // h4, as the lists sit under the block's own h3, "Clean songs".
       shown.push(element("h4", heading, "subheading"), list);
     }
@@ -2689,13 +2689,24 @@ function cleanProgress(state) {
   return `Last check: ${day === "Today" || day === "Yesterday" ? day.toLowerCase() : day} at ${clockTime(finished)}`;
 }
 
-// A song on one of the lists, by name, with why it's there if the list says.
-function cleanRow(song) {
+// A song on one of the lists, by name, with why it's there if the list says. A Left out song
+// has Put back beside it: its original goes back in the library on his word that it's
+// explicit, so it's asked first, and the answer - or why nothing moved - is said in a toast.
+function cleanRow(song, kind) {
   const row = element("li");
   const what = element("span", undefined, "what");
   what.append(element("span", song.name, "name"));
   if (song.reason) what.append(element("span", song.reason, "sub"));
   row.append(what);
+  if (kind === "only_clean" && song.song_id) {
+    const back = element("button", "Put back", "button quiet");
+    back.type = "button";
+    back.addEventListener("click", () => {
+      if (!confirm(`Put back "${song.name}"? Its original goes back in the music folder as it was, and no check will take it out again unless the file changes.`)) return undefined;
+      return change("/api/clean/put-back", { song_id: song.song_id }, loadClean);
+    });
+    row.append(back);
+  }
   return row;
 }
 

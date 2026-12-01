@@ -29,6 +29,10 @@ logger = logging.getLogger(__name__)
 # The lists the settings page shows: songs swapped for an explicit copy, songs which only come
 # down clean, songs it couldn't decide on, and songs it couldn't swap.
 KINDS = ("swapped", "only_clean", "unsure", "couldnt")
+# What a verdict's reason starts with when it was given by hand and not by Nova's own checks: the hand
+# checks of 20 Nov 2026 ("checked by hand 20 Nov 2026: matches an explicit copy") and a Put back on his
+# word. No check judges such a verdict again (decision 0044, sections 6 and 7).
+GIVEN_BY_HAND = ("checked by hand", "marked explicit on his word")
 # A list never grows past this; the oldest entries fall off the end - bar those which hold copies in .nova-held.
 LIST_LIMIT = 200
 
@@ -148,6 +152,67 @@ class CleanStore:
             record = self._state["verdicts"].get(song_id)
         return (record is not None and record.get("size") == size and record.get("updated") == updated
                 and not record.get("failures"))
+
+    def drop_verdict(self, song_id: str):
+        """
+        Forgets what was judged of a song, so the next check judges its file afresh. One not there is no error.
+
+        Args:
+            song_id: Navidrome's id for the song.
+
+        Raises:
+            OSError if it couldn't be saved; the store is as it was.
+        """
+        with self._lock:
+            if song_id in self._state["verdicts"]:
+                verdicts = dict(self._state["verdicts"])
+                del verdicts[song_id]
+                self._keep("verdicts", verdicts)
+
+    def given_by_hand(self, song_id: str) -> bool:
+        """
+        Args:
+            song_id: Navidrome's id for the song.
+
+        Returns:
+            True if its stored verdict was given by hand ("checked by hand ...", "marked explicit on his
+            word ..."), which no check judges again.
+        """
+        record = self.verdict(song_id) or {}
+        reason = (record.get("verdict") or {}).get("reason")
+        return isinstance(reason, str) and reason.startswith(GIVEN_BY_HAND)
+
+    def on_his_word(self, path: Any, size: Any) -> bool:
+        """
+        Args:
+            path: The file's path as Navidrome gives it, relative to its library.
+            size: The file's size now, in bytes.
+
+        Returns:
+            True if he put this file back from the Left out list and it hasn't changed since: the same
+            path and size. Keyed by the file rather than Navidrome's id, which may be new once the file is
+            scanned again, and not by Navidrome's updatedAt, which a scan moves on without the file changing.
+        """
+        with self._lock:
+            word = self._state["words"].get(path) if isinstance(path, str) else None
+        return word is not None and word.get("size") == size and not isinstance(size, bool)
+
+    def give_word(self, path: str, size: int, name: str):
+        """
+        Records that he says this file is explicit, so no check takes it out until the file changes.
+
+        Args:
+            path: The file's path as Navidrome gives it, relative to its library.
+            size: The file's size in bytes.
+            name: What the song is called, e.g. "Gunna - Endless".
+
+        Raises:
+            OSError if it couldn't be saved; the store is as it was.
+        """
+        with self._lock:
+            words = dict(self._state["words"])
+            words[path] = {"size": size, "name": name, "at": self._clock()}
+            self._keep("words", words)
 
     def listed(self, kind: str) -> List[Dict]:
         """
@@ -335,7 +400,8 @@ class CleanStore:
             and everything starts empty. One which can't be read at all starts empty too, but
             is left as it is and never saved over.
         """
-        state = {"verdicts": {}, "lists": {kind: [] for kind in KINDS}, "swaps": [], "check": {}, "schedule": {}}
+        state = {"verdicts": {}, "lists": {kind: [] for kind in KINDS}, "swaps": [], "check": {}, "schedule": {},
+                 "words": {}}
         try:
             saved = storage.load_json(self.path, {})
         except ValueError as e:
@@ -354,7 +420,7 @@ class CleanStore:
             self._set_aside()
             return state
 
-        for part in ("verdicts", "check", "schedule"):
+        for part in ("verdicts", "check", "schedule", "words"):
             if part in saved:
                 if isinstance(saved[part], dict):
                     state[part] = saved[part]
@@ -375,6 +441,9 @@ class CleanStore:
             if not isinstance(record.get("failures"), int) or isinstance(record.get("failures"), bool):
                 record.pop("failures", None)
         state["verdicts"] = verdicts
+        # A word with no size can't tell whether its file has changed, so it isn't kept.
+        state["words"] = {path: word for path, word in state["words"].items()
+                          if isinstance(word, dict) and isinstance(word.get("size"), int)}
         state["check"] = self._typed(state["check"], CHECK_TYPES, "check")
         state["schedule"] = self._typed(state["schedule"], SCHEDULE_TYPES, "schedule")
         if "lists" in saved:

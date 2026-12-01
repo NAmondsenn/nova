@@ -17,6 +17,7 @@ tries the same song again each minute for a while, then pauses, to carry on at t
 """
 
 import logging
+import os
 import re
 import threading
 import time
@@ -27,7 +28,7 @@ import requests
 from voice_assistant.clean_store import KINDS, CleanStore
 from voice_assistant.clean_swap import Ears, Swapper, song_name
 from voice_assistant.downloads import NAVIDROME_ERRORS, Wanted, _without_clean_note
-from voice_assistant.music_folder import MusicFolder
+from voice_assistant.music_folder import HELD_GONE, NEW_COPY, PUT_BACK, Held, MusicFolder
 from voice_assistant.navidrome import NavidromeError, NavidromeLibrary
 
 logger = logging.getLogger(__name__)
@@ -110,6 +111,8 @@ class CleanCheck:
         self._folder = folder_factory
         self._now = now
         self._lock = threading.Lock()
+        # One Put back at a time, so a double press can't move a song twice.
+        self._put_back_lock = threading.Lock()
         self._thread: Optional[threading.Thread] = None
         # The page's Stop: the check ends after the song it's on, and isn't carried on.
         self._stop_asked = threading.Event()
@@ -224,6 +227,86 @@ class CleanCheck:
         state["couldnt"] = state["couldnt"] + [entry for entry in left_out if not entry.get("held")]
         state["held"] = self._held()
         return state
+
+    def put_back(self, song_id: str) -> Dict:
+        """
+        Puts a Left out song's original back where it was, on his word that it is explicit (decision
+        0044, section 6): the original and its lyrics return to their own path through the music folder's
+        move, which never overwrites; Navidrome is asked to scan; the song comes off the Left out list; and
+        the file is recorded as explicit on his word, by its path and size, so no check takes it out again
+        until the file changes. The copies of the tries stay in .nova-held.
+
+        It is quick - a few file moves and one request to Navidrome, which doesn't wait for the scan - so
+        the settings page asks it on the request's own thread.
+
+        Args:
+            song_id: Navidrome's id for the song, as its Left out entry has it.
+
+        Returns:
+            {"success", "message"}. Nothing moves, and the entry stays, if something now sits at the
+            original's path, the original has left the holding folder, a retry is asking for the song, or
+            the music folder isn't usable.
+        """
+        with self._put_back_lock:
+            entry = next((e for e in self._store.listed("only_clean")
+                          if e.get("song_id") == song_id and e.get("held")), None)
+            if entry is None:
+                return {"success": False, "message": "That song isn't on the Left out list."}
+            name = entry.get("name") or "That song"
+            if self._being_swapped(song_id):
+                return {"success": False, "message": f"{name} is being asked for again, so it can't be put back "
+                                                     f"until that ends."}
+            try:
+                saved = entry["held"][0]
+                held = Held(saved["original"], saved["held"], [tuple(pair) for pair in saved.get("sidecars") or ()])
+                folder = self._folder()
+                problem = folder.usable() if folder is not None else "no music folder is set"
+                if problem:
+                    return {"success": False, "message": f"Couldn't put {name} back: {problem}."}
+                result = folder.put_back(held)
+            except (KeyError, TypeError, ValueError):
+                return {"success": False, "message": f"Couldn't put {name} back: what Nova saved of it isn't readable."}
+            if result == NEW_COPY:
+                logger.info(f"{name} wasn't put back: a file is already at its path")
+                return {"success": False, "message": f"A file is already at {held.original}, so nothing was moved. "
+                                                     f"Take it away first if you want {name} back."}
+            if result == HELD_GONE:
+                return {"success": False, "message": f"The original of {name} isn't in the holding folder any more, "
+                                                     f"so there is nothing to put back."}
+            if result != PUT_BACK:
+                return {"success": False, "message": f"Couldn't put {name} back: {result}."}
+            logger.info(f"{name} was put back on his word that it is explicit")
+            return {"success": True, "message": self._word_kept(folder, held, entry, name)}
+
+    def _word_kept(self, folder: MusicFolder, held: Held, entry: Dict, name: str) -> str:
+        """
+        Once the original is back: records it as explicit on his word, takes the song off the Left out
+        list, drops what was judged of its id, and asks Navidrome to scan. What fails is said, not raised.
+
+        Returns:
+            What the page says.
+        """
+        notes = []
+        try:
+            # By the file's path and size, which Navidrome gives however it numbers the song after its
+            # scan - its id may be new and its updatedAt moves on with every scan.
+            self._store.give_word(held.original, os.path.getsize(os.path.join(folder.root, held.original)), name)
+        except OSError as e:
+            logger.error(f"Couldn't keep that {name} is explicit on his word: {type(e).__name__}")
+            notes.append("Nova couldn't save that it's explicit, so a check may judge it again")
+        try:
+            # The clean verdict kept for its id would take it out again if the scan gave the file that id.
+            self._store.drop_verdict(entry["song_id"])
+            self._store.discard("only_clean", entry["song_id"])
+        except OSError as e:
+            logger.error(f"Couldn't take {name} off the Left out list: {type(e).__name__}")
+            notes.append("Nova couldn't take it off the Left out list")
+        library = self._library()
+        if library is None or not library.start_scan():
+            notes.append("Navidrome couldn't be asked to scan, so it shows at its next scan")
+        else:
+            notes.append("Navidrome is scanning")
+        return f"{name} is back in the library as explicit. " + ". ".join(notes) + "."
 
     def _held(self) -> int:
         """How many songs are in .nova-held, or 0 if the music folder isn't usable."""

@@ -185,6 +185,22 @@ def test_a_song_heard_saying_enough_of_its_swears_is_explicit_and_kept(make_ears
     assert decoded == [b"made-up audio of e1"]
 
 
+def test_a_file_he_put_back_on_his_word_is_explicit_and_neither_compared_nor_heard_until_it_changes(
+        make_ears, store, deezer_says, decoded):
+    ears = make_ears(listener=FakeListener([CLEAN_HEARD]))
+    store.give_word("Artist/Album/e1.mp3", 4096, "Gunna - endless")
+
+    verdict = ears.hear(ENDLESS)
+
+    assert verdict.kind == "explicit" and verdict.reason.startswith("marked explicit on his word")
+    assert (deezer_says.asked, decoded, ears.fakes[1].timeouts) == ([], [], [])
+    assert store.known("e1", 4096, "2026-11-16T10:00:00Z") and store.given_by_hand("e1")
+    # The file changed - another size - so his word no longer holds, and it's heard as any other.
+    ears.fakes[0].files["e1"] = {"path": "Artist/Album/e1.mp3", "size": 5000, "updated": "2026-11-17T10:00:00Z"}
+    assert ears.hear(ENDLESS).kind == "clean"
+    assert not store.given_by_hand("e1")
+
+
 def test_a_song_is_given_three_times_its_length_and_a_minute_to_be_heard(make_ears):
     ears = make_ears()
     ears.hear(ENDLESS)

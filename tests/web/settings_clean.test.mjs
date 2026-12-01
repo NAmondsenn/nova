@@ -230,3 +230,35 @@ test("the check is looked at every 10 seconds while it runs, and every minute ot
   await paused.context.loadClean();
   assert.equal(paused.context.cleanEvery(), 60000);
 });
+
+const LEFT_OUT = { ...CHECKING, running: false, phase: null, current: null,
+  only_clean: [{ name: "Gunna - endless", reason: "every try came down clean", song_id: "e1", held: [{ original: "a.mp3" }] },
+               { name: "Artist - Old", reason: "kept", song_id: "o1" }] };
+
+test("each Left out song with its copies held has a Put back button, and no other list does", async () => {
+  const shown = page({ ...LEFT_OUT, swapped: [{ name: "Travis Scott - SICKO MODE", reason: "", song_id: "d1" }] });
+  await shown.context.loadClean();
+  const rows = all(shown.node("clean-lists"), "li");
+  const buttons = rows.map((row) => all(row, "button").map((button) => button.textContent).join("+"));
+  // Swapped has none; of the two Left out rows only the one with a song id has it.
+  assert.equal(buttons.join(" | "), " | Put back | Put back");
+});
+
+test("Put back asks first, sends the song's id, and looks again", async () => {
+  const shown = page(LEFT_OUT);
+  await shown.context.loadClean();
+  const [button] = all(all(shown.node("clean-lists"), "li")[0], "button");
+  await button.click();
+  assert.equal(shown.confirms.length, 1);
+  assert.ok(shown.confirms[0].includes("Gunna - endless"));
+  assert.equal(shown.asked.join(", "), "GET /api/clean, POST /api/clean/put-back, GET /api/clean");
+});
+
+test("Put back sends nothing if he says no", async () => {
+  const shown = page(LEFT_OUT, { confirmed: false });
+  await shown.context.loadClean();
+  const [button] = all(all(shown.node("clean-lists"), "li")[0], "button");
+  await button.click();
+  assert.equal(shown.confirms.length, 1);
+  assert.equal(shown.asked.join(", "), "GET /api/clean");
+});

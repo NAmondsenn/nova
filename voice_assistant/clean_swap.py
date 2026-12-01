@@ -64,6 +64,10 @@ FAILURES_ALLOWED = 3
 # not Navidrome being out of reach, which is tried again without counting.
 LISTEN_FAILED = "listening failed"
 
+# The reason of the verdict a file put back from Left out is given: his word, which no check judges
+# again until the file changes (decision 0044, section 6). It starts with one of clean_store.GIVEN_BY_HAND.
+ON_HIS_WORD = "marked explicit on his word: he put it back from the Left out list"
+
 # A song of more than this many seconds isn't compared with Deezer's releases: its decoded samples
 # alone would be 60 MB a minute, and a mix that long is no single release anyway.
 LONG_SONG = 15 * 60
@@ -260,6 +264,8 @@ class Ears:
         thresholds = Thresholds.from_config(self.config)
         try:
             file = library.song_file(song["id"])
+            if self.store.on_his_word(file.get("path"), file.get("size")):
+                return Verdict("explicit", 0, 0, ON_HIS_WORD, how="word"), file
             lyrics, _source = self._lyrics(library).for_song(song)
             swears = 0 if lyrics is None else count_lyric_swears(lyrics)
             # Lyrics with no swear at all are left in, whatever Deezer's releases are.

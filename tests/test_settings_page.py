@@ -3710,9 +3710,14 @@ class FakeCleanCheck:
 
     def __init__(self):
         self.started = self.stopped = 0
+        self.put_back_asked = []
 
     def state(self):
         return dict(self.STATE)
+
+    def put_back(self, song_id):
+        self.put_back_asked.append(song_id)
+        return {"success": True, "message": "Gunna - endless is back in the library as explicit."}
 
     def start(self):
         self.started += 1
@@ -3814,6 +3819,26 @@ def test_the_page_shows_the_library_check_and_starts_and_stops_it(files, caplog)
         page.stop()
     assert f"Settings page: {LOGIN} asked to check the library for clean songs" in caplog.text
     assert f"Settings page: {LOGIN} asked to stop the library check" in caplog.text
+
+
+def test_the_page_puts_a_left_out_song_back_for_the_page_only(files, caplog):
+    caplog.set_level(logging.INFO)
+    check = FakeCleanCheck()
+    page = _page(clean_check=check)
+    page.start()
+    try:
+        assert _ask(page, "/api/clean/put-back", {"song_id": "e1"})[0] == 403
+        assert check.put_back_asked == []
+
+        answer = json.loads(_ask(page, "/api/clean/put-back", {"song_id": "e1"}, X_Nova="page")[2])
+        assert answer == {"success": True, "message": "Gunna - endless is back in the library as explicit."}
+        # A song id which isn't text is refused before anything is asked.
+        refused = json.loads(_ask(page, "/api/clean/put-back", {"song_id": 7}, X_Nova="page")[2])
+        assert refused["success"] is False
+        assert check.put_back_asked == ["e1"]
+    finally:
+        page.stop()
+    assert f"Settings page: {LOGIN} asked to put a Left out song back" in caplog.text
 
 
 # Updates

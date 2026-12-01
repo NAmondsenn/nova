@@ -2105,6 +2105,23 @@ class SettingsPage:
         logger.info(f"Settings page: {who} asked to stop the library check")
         return self.brain.clean_check.stop()
 
+    def put_back_clean(self, song_id, who: str) -> Dict:
+        """
+        A Left out song's Put back: its original returns to the music folder, on his word that it is
+        explicit. See CleanCheck.put_back.
+
+        Args:
+            song_id: Navidrome's id for the song, as the Left out list gives it.
+            who: The login pressing it, for the log.
+
+        Returns:
+            {"success": ..., "message": ...}, what the check says of it.
+        """
+        if not isinstance(song_id, str) or not song_id:
+            return {"success": False, "message": "That didn't make sense."}
+        logger.info(f"Settings page: {who} asked to put a Left out song back")
+        return self.brain.clean_check.put_back(song_id)
+
     def updates_state(self, names: Optional[List[str]]) -> Optional[Dict]:
         """
         The Updates section: each machine's version and state, how the brain's last update
@@ -3220,6 +3237,7 @@ ACTIONS: Dict[str, Callable[[SettingsPage, Dict, str], Dict]] = {
     "/api/football/unfollow": lambda page, body, who: page.unfollow_football(body["name"], who),
     "/api/clean/check": lambda page, body, who: page.start_clean_check(who),
     "/api/clean/stop": lambda page, body, who: page.stop_clean_check(who),
+    "/api/clean/put-back": lambda page, body, who: page.put_back_clean(body["song_id"], who),
     "/api/update": lambda page, body, who: page.start_update(who),
     "/api/run": lambda page, body, who: page.run(
         body["id"], who, body.get("satellite"), body.get("confirmed", False)),

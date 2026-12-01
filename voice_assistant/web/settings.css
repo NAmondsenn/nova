@@ -1412,6 +1412,22 @@ input[type="range"]:focus-visible::-moz-range-thumb {
   overflow-wrap: anywhere;
 }
 
+/* A Left out song's Put back sits beside its name, and drops below a long one on a phone. */
+#clean-lists li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+#clean-lists .what { flex: 1 1 200px; }
+
+#clean-lists .button {
+  min-width: 44px;
+  min-height: 44px;
+}
+
 /* The calendars under it are rows as the batteries are, then where new events go. */
 .calendars,
 .new-events { margin-top: 10px; }

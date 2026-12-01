@@ -645,3 +645,33 @@ def test_left_out_entries_which_hold_copies_are_never_dropped_by_the_cap(tmp_pat
     assert "held" in [entry["song_id"] for entry in entries]
     # The oldest plain ones went instead.
     assert "plain-0" not in [entry["song_id"] for entry in entries]
+
+
+def test_his_word_is_kept_by_path_and_size_and_survives_a_reload(tmp_path):
+    path = str(tmp_path / "clean_songs.json")
+    CleanStore(path).give_word("Gunna/Album/01 - Endless.mp3", 4096, "Gunna - Endless")
+
+    store = CleanStore(path)
+
+    assert store.on_his_word("Gunna/Album/01 - Endless.mp3", 4096)
+    assert not store.on_his_word("Gunna/Album/01 - Endless.mp3", 4097)
+    assert not store.on_his_word("Gunna/Album/02 - Other.mp3", 4096)
+    assert not store.on_his_word(None, 4096)
+
+
+def test_a_word_with_no_size_or_in_the_wrong_shape_is_left_out_on_loading(tmp_path):
+    path = str(tmp_path / "clean_songs.json")
+    storage.save_json(path, {"words": {"a.mp3": {"size": "big"}, "b.mp3": 3, "c.mp3": {"size": 7}}})
+
+    store = CleanStore(path)
+
+    assert [store.on_his_word(name, 7) for name in ("a.mp3", "b.mp3", "c.mp3")] == [False, False, True]
+
+
+def test_a_verdict_given_by_hand_is_told_from_one_nova_made(tmp_path):
+    store = CleanStore(str(tmp_path / "clean_songs.json"))
+    store.set_verdict("a", 1, UPDATED, Verdict("explicit", 19, 19, "checked by hand 20 Nov 2026: matches an explicit copy"), "A")
+    store.set_verdict("b", 1, UPDATED, Verdict("explicit", 19, 19, "marked explicit on his word 20 Nov 2026"), "B")
+    store.set_verdict("c", 1, UPDATED, Verdict("explicit", 10, 9, "heard"), "C")
+
+    assert [store.given_by_hand(song) for song in "abcd"] == [True, True, False, False]

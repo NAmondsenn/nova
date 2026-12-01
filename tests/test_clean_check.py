@@ -9,6 +9,7 @@ folder. Nothing real is asked and nothing is said.
 
 import os
 import threading
+from dataclasses import asdict
 from types import SimpleNamespace
 
 import numpy as np
@@ -50,6 +51,8 @@ class FakeLibrary:
         self.audio_asked = []
         # Set by a test to run as an album's songs are asked for.
         self.on_album = None
+        self.scans = 0
+        self.scan_refused = False
 
     def _call(self, endpoint, **params):
         assert endpoint == "getAlbumList2" and params["type"] == "alphabeticalByName"
@@ -71,6 +74,10 @@ class FakeLibrary:
 
     def song_file(self, song_id):
         return {"path": f"Artist/One/{song_id}.mp3", **self.files.get(song_id, FILE)}
+
+    def start_scan(self):
+        self.scans += 1
+        return not self.scan_refused
 
 
 class FakeEars:
@@ -914,3 +921,109 @@ def test_an_entry_left_out_before_decision_0044_is_shown_as_couldnt_swap_until_i
 
     assert [entry["name"] for entry in state["only_clean"]] == ["New - Entry"]
     assert [entry["name"] for entry in state["couldnt"]] == ["Old - Entry"]
+
+
+# Put back (decision 0044, section 6)
+
+ORIGINAL = "Artist/One/e1.mp3"
+
+
+@pytest.fixture
+def left_out(make_check, store, music):
+    """
+    A Left out song whose original, its lyrics and one try's copy are held, as a swap which found no
+    explicit copy leaves them - and a check over a library with no songs.
+    """
+    folder = MusicFolder(music)
+    for rel, data in ((ORIGINAL, b"the clean original"), ("Artist/One/e1.lrc", b"[00:01] words"),
+                      ("Artist/One/try.mp3", b"a clean try")):
+        os.makedirs(os.path.dirname(os.path.join(music, rel)), exist_ok=True)
+        with open(os.path.join(music, rel), "wb") as file:
+            file.write(data)
+    original = {**asdict(folder.set_aside(ORIGINAL)), "id": "e1"}
+    attempt = {**asdict(folder.set_aside("Artist/One/try.mp3")), "id": "t1"}
+    store.set_verdict("e1", 18, "2026-11-16T10:00:00Z", CLEAN, "Gunna - endless")
+    store.add("only_clean", "Gunna - endless", "every try came down clean", song_id="e1", held=[original, attempt])
+    check = make_check(library=FakeLibrary({}))
+    check.folder = folder
+    return check
+
+
+def test_put_back_returns_the_original_and_its_lyrics_scans_and_takes_it_off_the_list(left_out, store, music):
+    result = left_out.put_back("e1")
+
+    assert result["success"] is True
+    assert result["message"].startswith("Gunna - endless is back in the library as explicit.")
+    assert "Navidrome is scanning" in result["message"]
+    with open(os.path.join(music, ORIGINAL), "rb") as file:
+        assert file.read() == b"the clean original"
+    assert os.path.exists(os.path.join(music, "Artist/One/e1.lrc"))
+    # The try's copy stays held, and nothing is deleted.
+    assert os.path.exists(os.path.join(music, HELD, "Artist/One/try.mp3"))
+    assert left_out.fakes.library.scans == 1
+    assert store.listed("only_clean") == []
+    # His word, by the file's path and size, and the old clean verdict is gone: neither takes it out again.
+    assert store.on_his_word(ORIGINAL, len(b"the clean original"))
+    assert not store.on_his_word(ORIGINAL, 1)
+    assert store.verdict("e1") is None
+
+
+def test_put_back_moves_nothing_when_a_file_sits_at_the_original_path(left_out, store, music):
+    os.makedirs(os.path.join(music, "Artist/One"), exist_ok=True)
+    with open(os.path.join(music, ORIGINAL), "wb") as file:
+        file.write(b"a newer file")
+
+    result = left_out.put_back("e1")
+
+    assert result["success"] is False
+    assert result["message"].startswith(f"A file is already at {ORIGINAL}, so nothing was moved.")
+    with open(os.path.join(music, ORIGINAL), "rb") as file:
+        assert file.read() == b"a newer file"
+    assert os.path.exists(os.path.join(music, HELD, ORIGINAL))
+    assert [entry["song_id"] for entry in store.listed("only_clean")] == ["e1"]
+    assert left_out.fakes.library.scans == 0
+    assert not store.on_his_word(ORIGINAL, len(b"a newer file")) and store.verdict("e1") is not None
+
+
+def test_put_back_says_so_when_the_original_has_left_the_holding_folder(left_out, store, music):
+    os.rename(os.path.join(music, HELD, ORIGINAL), os.path.join(music, "elsewhere.mp3"))
+
+    result = left_out.put_back("e1")
+
+    assert result["success"] is False and "isn't in the holding folder any more" in result["message"]
+    assert [entry["song_id"] for entry in store.listed("only_clean")] == ["e1"]
+
+
+def test_put_back_is_only_for_a_left_out_entry_which_holds_its_original(left_out, store):
+    assert left_out.put_back("nope") == {"success": False, "message": "That song isn't on the Left out list."}
+    # One saved before 0044 has its original still in the library, so there is nothing to put back.
+    store.add("only_clean", "Old - Entry", "kept", song_id="o1")
+    assert left_out.put_back("o1") == {"success": False, "message": "That song isn't on the Left out list."}
+    assert {entry["song_id"] for entry in store.listed("only_clean")} == {"e1", "o1"}
+
+
+def test_put_back_is_refused_while_a_swap_is_asking_for_the_song(left_out, store, music):
+    store.save_swap({"key": "k", "song_id": "e1", "name": "Gunna - endless", "stage": "watching"})
+
+    result = left_out.put_back("e1")
+
+    assert result["success"] is False and "being asked for again" in result["message"]
+    assert os.path.exists(os.path.join(music, HELD, ORIGINAL))
+
+
+def test_put_back_says_when_navidrome_couldnt_be_asked_to_scan_and_still_puts_it_back(left_out, store, music):
+    left_out.fakes.library.scan_refused = True
+
+    result = left_out.put_back("e1")
+
+    assert result["success"] is True and "Navidrome couldn't be asked to scan" in result["message"]
+    assert os.path.exists(os.path.join(music, ORIGINAL)) and store.listed("only_clean") == []
+
+
+def test_put_back_without_a_usable_music_folder_moves_nothing(make_check, left_out, store, music, tmp_path):
+    check = make_check(library=FakeLibrary({}), folder=str(tmp_path / "nowhere"))
+
+    result = check.put_back("e1")
+
+    assert result["success"] is False and result["message"].startswith("Couldn't put Gunna - endless back:")
+    assert os.path.exists(os.path.join(music, HELD, ORIGINAL)) and store.listed("only_clean")
