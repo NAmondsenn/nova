@@ -92,6 +92,7 @@ NO_ADMIN_ASKED = f"{NO_ADMIN}, so no explicit copy was asked for"
 NO_NAVIDROME = "Navidrome isn't set up"
 STILL_LISTED = "Navidrome still lists it"
 NOT_IN_TIME = "SoulSync didn't bring another copy in time"
+STOPPED_WAITING = "the check was stopped before another copy came"
 NOT_SAVED = "Nova couldn't save the swap's progress"
 NAVIDROME_UNASKED = "Navidrome couldn't be asked"
 ALREADY_SWAPPING = "Nova is already swapping it"
@@ -516,6 +517,8 @@ class Swapper:
         self._left_for_later: Optional[str] = None
         # The songs swap is starting on and hasn't saved yet, so two can't start on one at once.
         self._starting: Set[str] = set()
+        # What says a swap's watch is to be given up, by the swap's key - only for a retry the page's Stop can reach.
+        self._cancel: Dict[str, Callable[[], bool]] = {}
 
     def stop(self):
         """Ends every swap at its next step, as Nova stops. Each is saved, to be carried on at the next start."""
@@ -568,7 +571,7 @@ class Swapper:
             with self._running_lock:
                 self._starting.discard(song["id"])
 
-    def retry(self, entry: Dict) -> Optional[Outcome]:
+    def retry(self, entry: Dict, cancel: Optional[Callable[[], bool]] = None) -> Optional[Outcome]:
         """
         Asks again for a song which is Left out (decision 0044, section 5): its original is already
         in .nova-held, so nothing is moved first. SoulSync forgets the original's row, if it hasn't,
@@ -582,6 +585,8 @@ class Swapper:
         Args:
             entry: A Left out entry as the store keeps it - with its song_id, name, title, artist,
                 album, forgotten and held (the original first).
+            cancel: Says whether to give up waiting for a copy, e.g. the page's Stop: the watch then ends as
+                if none came, with everything held and listed.
 
         Returns:
             How it ended, or None if it didn't start: the entry isn't one which can be retried, the music
@@ -613,6 +618,8 @@ class Swapper:
                     "retry": {"at": entry.get("at")}}
             with self._running_lock:
                 self._running.add(swap["key"])
+                if cancel is not None:
+                    self._cancel[swap["key"]] = cancel
             try:
                 if not self._save(swap):
                     return None
@@ -621,6 +628,7 @@ class Swapper:
             finally:
                 with self._running_lock:
                     self._running.discard(swap["key"])
+                    self._cancel.pop(swap["key"], None)
         finally:
             with self._running_lock:
                 self._starting.discard(song_id)
@@ -929,15 +937,16 @@ class Swapper:
                 if new is None:
                     break
                 if not new:
+                    why = STOPPED_WAITING if swap.pop("cancelled", False) else NOT_IN_TIME
                     if swap["tries"] > 1:
                         # Every try which landed came down clean, and the last didn't land: the song
                         # only comes down clean (seen live on 17 Nov), so it's left out.
                         landed = swap["tries"] - 1
                         swap["rejected"] = {"kind": "only_clean", "listed": None, "ids": [],
                                             "reason": f"{landed} {'copy' if landed == 1 else 'copies'} came "
-                                                      f"down clean, and {NOT_IN_TIME}"}
+                                                      f"down clean, and {why}"}
                         return self._leave_out(swap, parts, None, unwish=True)
-                    return self._leave_out(swap, parts, NOT_IN_TIME, unwish=True)
+                    return self._leave_out(swap, parts, why, unwish=True)
                 ended = self._judge(swap, library, new, parts)
                 if ended:
                     return ended
@@ -1094,6 +1103,10 @@ class Swapper:
             new = [song for song in listed or [] if song.get("id") not in before]
             if new:
                 return new
+            cancel = self._cancel.get(swap["key"])
+            if cancel is not None and cancel():
+                swap["cancelled"] = True
+                return []
             waited = self._now() - swap["asked_at"]
             if waited >= swap["limit"]:
                 return []

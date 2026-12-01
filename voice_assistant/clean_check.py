@@ -39,6 +39,9 @@ PAGE = 500
 # How long a Left out song waits, from when it was listed or last asked for, before SoulSync is asked for
 # it again (decision 0044, section 5): 30 days, in seconds.
 LEFT_OUT_RETRY_AFTER = 30 * 24 * 3600
+# How many Left out songs a check asks for again, the longest waiting first: each can take the song time
+# limit, and the rest wait for the next night.
+LEFT_OUT_RETRIES_PER_CHECK = 5
 
 # Seconds between looks at whether a download is still being heard, while the check waits.
 BUSY_POLL = 5
@@ -388,11 +391,11 @@ class CleanCheck:
             self._retry_left_out()
         self._ended()
 
-    def _due_for_retry(self) -> List[str]:
+    def _due_for_retry(self) -> List[Dict]:
         """
-        The ids of the Left out songs to ask SoulSync for again: those which hold their copies and whose last
-        try - or, with none yet, when they were listed - is 30 days or more ago. An entry with no time counts
-        as old.
+        The Left out entries to ask SoulSync for again: those which hold their copies and whose last try - or,
+        with none yet, when they were listed - is 30 days or more ago, the longest waiting first. An entry with
+        no time counts as old.
         """
         due = []
         for entry in self._store.listed("only_clean"):
@@ -401,26 +404,28 @@ class CleanCheck:
             tried = next((entry[key] for key in ("tried", "at")
                           if isinstance(entry.get(key), (int, float)) and not isinstance(entry.get(key), bool)), 0)
             if self._now() - tried >= LEFT_OUT_RETRY_AFTER:
-                due.append(entry["song_id"])
-        return due
+                due.append((tried, entry))
+        return [entry for _tried, entry in sorted(due, key=lambda pair: pair[0])]
 
     def _retry_left_out(self):
         """
-        Asks again for each Left out song which is due (decision 0044, section 5), one at a time, after the
-        library's songs. A download which is being heard goes first, and a stop ends it before the next song.
+        Asks again for the Left out songs which are due (decision 0044, section 5), one at a time, after the
+        library's songs: at most LEFT_OUT_RETRIES_PER_CHECK a night, the longest waiting first, as each can take
+        the song's time limit (10 minutes). A download which is being heard goes first, and a stop ends it
+        before the next song - and cuts short the watch of the one being asked for.
         """
-        for song_id in self._due_for_retry():
+        for song_id in [entry["song_id"] for entry in self._due_for_retry()][:LEFT_OUT_RETRIES_PER_CHECK]:
             if self._ending() or not self._downloads_heard():
                 return
             # Read afresh: it may have been put back, or swapped, while the one before was asked for.
-            entry = next((e for e in self._store.listed("only_clean") if e.get("song_id") == song_id), None)
-            if entry is None or song_id not in self._due_for_retry() or self._being_swapped(song_id):
+            entry = next((e for e in self._due_for_retry() if e["song_id"] == song_id), None)
+            if entry is None or self._being_swapped(song_id):
                 continue
             name = entry.get("name") or song_id
             with self._lock:
                 self._progress["current"] = f"{name} (asking for it again)"
             try:
-                outcome = self._swapper.retry(entry)
+                outcome = self._swapper.retry(entry, cancel=self._stop_asked.is_set)
             except Exception:
                 # One song's surprise mustn't end the check.
                 logger.exception(f"The library check couldn't ask for {name} again")

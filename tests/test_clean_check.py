@@ -110,6 +110,7 @@ class FakeSwapper:
     def __init__(self):
         self.swaps = []
         self.retries = []
+        self.cancels = []
         # The songs it is swapping or asking for again just now.
         self.busy = set()
         # Set by a test to run as a song is asked for again.
@@ -122,8 +123,9 @@ class FakeSwapper:
     def busy_with(self, song_id):
         return song_id in self.busy
 
-    def retry(self, entry):
+    def retry(self, entry, cancel=None):
         self.retries.append(entry["song_id"])
+        self.cancels.append(cancel)
         if self.on_retry:
             self.on_retry(entry)
         return Outcome("only_clean", "still clean")
@@ -1170,3 +1172,27 @@ def test_a_song_whose_comparison_failed_isnt_stamped_with_the_new_method_and_is_
 
     assert sorted(old_library.asked) == ["Heard Explicit", "Too Few"]
     assert all(store.verdict(song_id)["method"] == clean_store.METHOD for song_id in ("h1", "h4"))
+
+
+def test_a_check_asks_again_for_at_most_five_left_out_songs_the_longest_waiting_first(make_check, store):
+    for number in range(1, 8):
+        left_out_entry(store, f"l{number}", f"A - Song {number}", NOW - (30 + number) * DAY)
+    check = make_check(library=FakeLibrary({}))
+
+    check.start()
+    finished(check)
+
+    # l7 has waited longest; l2 and l1 wait for the next night.
+    assert check.fakes.swapper.retries == ["l7", "l6", "l5", "l4", "l3"]
+
+
+def test_the_pages_stop_is_what_cuts_a_retrys_watch_short(make_check, store):
+    left_out_entry(store, "l1", "A - Song", NOW - 40 * DAY)
+    check = make_check(library=FakeLibrary({}))
+
+    check.start()
+    finished(check)
+    [cancel] = check.fakes.swapper.cancels
+    assert cancel() is False
+    check._stop_asked.set()
+    assert cancel() is True

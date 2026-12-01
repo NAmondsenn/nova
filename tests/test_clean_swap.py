@@ -2182,3 +2182,24 @@ def test_the_swapper_says_a_song_is_in_hand_from_its_start_to_its_end(make_swapp
     swapper.retry(entry)
 
     assert seen == [True] and not swapper.busy_with(entry["song_id"]) and not swapper.busy_with("other")
+
+
+def test_a_retry_the_page_stops_ends_as_not_landed_with_everything_held_and_listed(make_swapper, music, store):
+    entry = _left_out_entry(make_swapper, store, music)
+    swapper = make_swapper()
+    swapper.fakes.soulsync.lands = [(300, ENDLESS_REL, b"explicit endless")]
+    asked = []
+
+    def cancel():
+        asked.append(swapper.fakes.clock.now())
+        return len(asked) > 1
+
+    outcome = swapper.retry(entry, cancel=cancel)
+
+    # Given up at the second look, before the copy landed: nothing was kept or deleted.
+    assert outcome == "left_out" and outcome.reason == clean_swap.STOPPED_WAITING
+    assert swapper.fakes.soulsync.unwished == ["deezer-1"]
+    assert _gone(music) and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
+    [again] = store.listed("only_clean")
+    assert again["held"] == entry["held"] and again["tried"] == swapper.fakes.clock.now()
+    assert store.swaps() == []
