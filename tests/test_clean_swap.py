@@ -1151,6 +1151,22 @@ def test_clean_copies_given_with_no_fetch_are_taken_out_and_nothing_is_asked_for
     assert len(fakes.admin.forgot) == 2 and store.swaps() == []
 
 
+def test_clean_copies_taken_out_beside_a_kept_explicit_one_are_never_listed_as_left_out(make_swapper, music, store):
+    # SoulSync won't forget them, so the swap goes no further: but an explicit copy is in the library, so the
+    # song is swapped, with the clean ones held - never Left out, which a retry or Put back would act on.
+    swapper = make_swapper(admin=FakeAdmin(forgets=False))
+    other = "Gunna/The Last Wun/endless 2.mp3"
+    put(music, other, b"clean b")
+    songs = {song["id"]: song for song in swapper.fakes.library.find_songs("endless", "Gunna")}
+
+    outcome = swapper.swap(songs[f"id-{ENDLESS_REL}"], ENDLESS_WANTED, None, quiet=True, others=[songs[f"id-{other}"]],
+                           fetch=False)
+
+    assert outcome == "swapped"
+    assert store.listed("only_clean") == [] and store.swaps() == []
+    assert [entry["song_id"] for entry in store.listed("swapped")] == [f"id-{ENDLESS_REL}"]
+
+
 @pytest.mark.parametrize("kind", ["explicit", "too_few"])
 def test_an_explicit_new_copy_is_still_swapped_in(make_swapper, music, store, kind):
     swapper = make_swapper(ears=FakeEars([kind]))

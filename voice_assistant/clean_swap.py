@@ -1149,6 +1149,11 @@ class Swapper:
         if rejected and given is None and rejected.get("kind") == "swapped":
             # The clean copies which landed beside an explicit one are set aside: the song is swapped.
             return self._end(swap, "swapped", "")
+        if swap.get("fetch") is False:
+            # Only clean copies beside an explicit one which is in the library were to be taken out: whatever
+            # stopped that, the song is swapped, and any copy left in the library is swapped by the next check.
+            logger.info(f"{swap['name']} still has an explicit copy, though taking its clean ones out stopped: {reason}")
+            return self._end(swap, "swapped", "")
         held = swap.get("held") or []
         if not held:
             return self._end(swap, "couldnt", reason)
