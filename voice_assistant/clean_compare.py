@@ -30,6 +30,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import threading
 import traceback
 from dataclasses import asdict, dataclass, field
 from typing import BinaryIO, List, Optional, Tuple
@@ -345,19 +346,39 @@ def run(song: np.ndarray, previews: List[Tuple[int, np.ndarray]], thresholds: Op
         CompareError: The process couldn't run, ran out of time or gave no usable answer.
     """
     request = {"previews": [kind for kind, _ in previews], "thresholds": asdict(thresholds or Thresholds())}
-    parts = [json.dumps(request).encode() + b"\n"]
-    for samples in [song] + [samples for _, samples in previews]:
-        data = np.asarray(samples, dtype="<f4").tobytes()
-        parts.append(struct.pack("<I", len(data)) + data)
     command = [sys.executable, "-m", "voice_assistant.clean_compare"]
     nice = shutil.which("nice")
     if nice:
         command = [nice, "-n", "19"] + command
+    # The blocks are written to the worker one at a time, not joined into one buffer first: a long
+    # song is hundreds of megabytes of samples, and a copy of it as bytes, and another joined, are
+    # more memory than the brain has to spare.
     try:
-        done = subprocess.run(command, input=b"".join(parts), capture_output=True, timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired) as e:
+        process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError as e:
         logger.warning(f"Couldn't compare a song with its previews: {type(e).__name__}")
         raise CompareError("couldn't compare the song") from e
+    # A worker which stops reading would block the writing for good, so the time limit kills it.
+    timer = threading.Timer(timeout, process.kill)
+    timer.start()
+    try:
+        process.stdin.write(json.dumps(request).encode() + b"\n")
+        for samples in [song] + [samples for _, samples in previews]:
+            data = np.ascontiguousarray(samples, dtype="<f4")
+            process.stdin.write(struct.pack("<I", data.nbytes))
+            process.stdin.write(data.data)
+        process.stdin.close()
+        # Closed already, so communicate has nothing to write and only reads the answer.
+        process.stdin = None
+        stdout, stderr = process.communicate(timeout=timeout)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+        process.kill()
+        process.communicate()
+        logger.warning(f"Couldn't compare a song with its previews: {type(e).__name__}")
+        raise CompareError("couldn't compare the song") from e
+    finally:
+        timer.cancel()
+    done = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
     try:
         answer = json.loads(done.stdout)
     except ValueError:

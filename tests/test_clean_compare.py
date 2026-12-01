@@ -198,44 +198,66 @@ def test_the_worker_gives_a_plain_error_for_a_cut_short_request():
     assert json.loads(out.getvalue()) == {"error": "couldn't compare the song"}
 
 
-def test_run_feeds_the_worker_under_nice_and_returns_its_answer(monkeypatch):
+class FakeWorker:
+    """Stands in for the worker process: notes each write it's given, and answers as serve would."""
+
+    def __init__(self, command, stdin, stdout, stderr):
+        self.command = command
+        self.writes = []
+        self.closed = False
+        self.stdin = self
+        self.returncode = 0
+        self.killed = False
+
+    def write(self, data):
+        self.writes.append(bytes(data))
+
+    def close(self):
+        self.closed = True
+
+    def kill(self):
+        self.killed = True
+
+    def communicate(self, timeout=None):
+        out = io.BytesIO()
+        clean_compare.serve(io.BytesIO(b"".join(self.writes)), out)
+        return out.getvalue(), b""
+
+
+def test_run_streams_the_blocks_to_the_worker_under_nice_and_returns_its_answer(monkeypatch):
     seen = {}
 
-    def fake_run(command, input, capture_output, timeout):
-        seen.update(command=command, input=input, timeout=timeout)
-        out = io.BytesIO()
-        clean_compare.serve(io.BytesIO(input), out)
+    def popen(command, stdin, stdout, stderr):
+        seen["worker"] = FakeWorker(command, stdin, stdout, stderr)
+        return seen["worker"]
 
-        class Done:
-            returncode, stdout, stderr = 0, out.getvalue(), b""
-        return Done
-
-    monkeypatch.setattr(clean_compare.subprocess, "run", fake_run)
+    monkeypatch.setattr(clean_compare.subprocess, "Popen", popen)
     monkeypatch.setattr(clean_compare.shutil, "which", lambda name: "/usr/bin/nice")
     answer = clean_compare.run(SONG, [(1, SLICE)], timeout=5)
-    assert seen["command"][:3] == ["/usr/bin/nice", "-n", "19"] and seen["command"][-2:] == ["-m", "voice_assistant.clean_compare"]
-    assert seen["timeout"] == 5
+    worker = seen["worker"]
+    assert worker.command[:3] == ["/usr/bin/nice", "-n", "19"]
+    assert worker.command[-2:] == ["-m", "voice_assistant.clean_compare"]
+    # The request line, then each block's length and its samples, one write each: never joined into one.
+    assert len(worker.writes) == 1 + 2 * 2 and worker.closed
+    assert max(len(write) for write in worker.writes) == SONG.nbytes
     assert answer["verdict"] is None and answer["previews"][0]["matches"] is True
 
 
 @pytest.mark.parametrize("failure", ["timeout", "oserror", "badreturn", "noanswer", "error"])
 def test_run_raises_a_plain_error_when_the_worker_fails(monkeypatch, failure):
-    class Done:
-        returncode, stdout, stderr = 0, b'{"error": "x"}\n', b"trace"
+    class Worker(FakeWorker):
+        def communicate(self, timeout=None):
+            if failure == "timeout" and not self.killed:
+                raise clean_compare.subprocess.TimeoutExpired(self.command, 1)
+            self.returncode = 1 if failure == "badreturn" else 0
+            return (b"garbage" if failure == "noanswer" else b'{"error": "x"}\n'), b"trace"
 
-    def fake_run(command, **kwargs):
-        if failure == "timeout":
-            raise clean_compare.subprocess.TimeoutExpired(command, 1)
+    def popen(command, **kwargs):
         if failure == "oserror":
             raise OSError("no python")
-        done = Done()
-        if failure == "badreturn":
-            done.returncode = 1
-        if failure == "noanswer":
-            done.stdout = b"garbage"
-        return done
+        return Worker(command, **kwargs)
 
-    monkeypatch.setattr(clean_compare.subprocess, "run", fake_run)
+    monkeypatch.setattr(clean_compare.subprocess, "Popen", popen)
     with pytest.raises(clean_compare.CompareError, match="couldn't compare the song"):
         clean_compare.run(SONG, [(1, SLICE)])
 
