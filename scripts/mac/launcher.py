@@ -33,6 +33,8 @@ Only one launcher runs at a time, by a lock on data/launcher.lock: opening Nova.
 Nova runs would otherwise start a second satellite beside the first.
 """
 
+import sys
+sys.exit("Check 202: a launcher which won't start, so the update is taken back")
 import fcntl
 import importlib.machinery
 import importlib.util
