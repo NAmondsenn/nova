@@ -729,10 +729,17 @@ function dragLight() {
 }
 
 // A finger lifted from a light's button: a tap switches the light, a drag along one
-// which dims sets how bright it is, and anything else leaves it as it was.
-function endLightTouch(index, points, box) {
+// which dims sets how bright it is, and anything else leaves it as it was. A drag the
+// fill has already followed is one wherever it ends - judged afresh from its two ends,
+// a finger which wandered back would see the fill it left thrown away.
+function endLightTouch(index, points, box, dragging) {
   const light = lightShown(index);
-  const what = lightWorks(light) ? NovaGestures.onLight(points, box, light.dims) : { kind: "none" };
+  let what = { kind: "none" };
+  if (lightWorks(light) && dragging && light.dims) {
+    what = { kind: "dim", percent: NovaGestures.dimTo(points[points.length - 1].x, box) };
+  } else if (lightWorks(light)) {
+    what = NovaGestures.onLight(points, box, light.dims);
+  }
   if (what.kind === "tap") askLight(index, { id: light.id, on: !light.on });
   else if (what.kind === "dim") askLight(index, { id: light.id, brightness: what.percent });
   else drawLights();
@@ -859,12 +866,12 @@ document.addEventListener("touchend", (event) => {
   const finger = trackedIn(event.changedTouches);
   if (!finger) return;
   touch.points.push(pointOf(finger));
-  const { points, held, abandoned, onMic, light, box } = touch;
+  const { points, held, abandoned, onMic, light, box, dragging } = touch;
   dropTouch();
   if (held || abandoned) return;
   // A touch on a light's button is the light's, whatever it was - never a page turn.
   if (light !== null) {
-    endLightTouch(light, points, box);
+    endLightTouch(light, points, box, dragging);
     return;
   }
   const gesture = NovaGestures.classify(points);

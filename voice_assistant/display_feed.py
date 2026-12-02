@@ -270,19 +270,14 @@ class DisplayFeed:
 
     def lights_changed(self):
         """
-        Reads the lights now, rather than when they're next due, and builds every
-        satellite's state - after a clock switches one, so every clock in the room shows
-        it as Home Assistant has it. With no clock asking there's nobody to read for.
+        Has the lights read at the thread's next pass, rather than when they're next due -
+        after a clock switches one, so every clock in the room shows it as Home Assistant
+        has it within a second or so. Only takes note: the clock which switched it is
+        waiting on its answer, and a read here would wait in turn for a whole pass under
+        way - the weather, the calendars, Spotify - and then on Home Assistant again.
         """
-        with self._changed:
-            satellites = list(self._states)
-        if not satellites:
-            return
-        with self._reading:
-            self._due["lights"] = self._now() + LIGHTS_EVERY
-            self._read_lights()
-        for satellite in satellites:
-            self._attempt(f"the state of the {satellite} satellite", lambda: self._build(satellite), ())
+        # One entry taken out, with no lock - _reading is held for as long as a pass reads.
+        self._due.pop("lights", None)
 
     def check(self):
         """

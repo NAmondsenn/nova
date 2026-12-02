@@ -374,7 +374,7 @@ class DisplayServer:
             logger.info(f"Clock display: {display['name']} set {light_id} to {brightness}%")
         else:
             logger.info(f"Clock display: {display['name']} switched {light_id} {'on' if on else 'off'}")
-        # Read again at once, so every clock in the room shows it as Home Assistant has it.
+        # Read again at the feed's next pass, so every clock in the room shows it as Home Assistant has it.
         self.feed.lights_changed()
         return 200, {"on": True if brightness is not None else on, "brightness": brightness}
 

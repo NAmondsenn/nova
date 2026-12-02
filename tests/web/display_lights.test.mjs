@@ -193,9 +193,13 @@ async function clock({ first = nova(), answer = (body) => ({ status: 200, data: 
       later(100);
       fire("touchmove", button(index), to, 332);
     },
-    lift(x, index = 0) {
+    move(x, y, index = 0) {
       later(100);
-      fire("touchend", button(index), x, 332);
+      fire("touchmove", button(index), x, y);
+    },
+    lift(x, index = 0, y = 332) {
+      later(100);
+      fire("touchend", button(index), x, y);
       later(1000);
     },
     press(target, ms) {
@@ -323,6 +327,17 @@ test("a drag along a light sets how bright it is, the fill following the finger"
   await settle();
   assert.equal(page.shown().fill, "scaleX(0.5)");
   assert.equal(page.page(), "home");
+});
+
+test("a drag which wanders is still a drag, set to where the fill was left", async () => {
+  const page = await clock();
+  // Along to 25%, then back and down a little - nearer the start than it's far from its line.
+  page.slide(540, 582.5);
+  page.move(560, 360);
+  assert.equal(page.shown().fill, "scaleX(0.16)");
+  page.lift(560, 0, 360);
+  assert.deepEqual(page.sent.map((each) => each.brightness), [16]);
+  assert.equal(page.shown().says, "On · 16%");
 });
 
 test("a drag switches a light that's off on, at where the finger lifts", async () => {

@@ -39,7 +39,7 @@
 
 **Interfaces:**
 - Consumes: `brain.home.lights()` (list of dicts with `id`, `name`, `area`, `on`, `reachable`, `brightness`, `colour_modes`), `brain.rooms.area(satellite) -> Optional[str]`, `home_assistant._dims(light) -> bool`.
-- Produces: `state["lights"]`, a list of at most `LIGHTS_SHOWN = 2` dicts `{"id": str, "name": str, "on": bool, "brightness": Optional[int], "dims": bool, "reachable": bool}`, the lights whose `area` is the satellite's room, by `name.lower()`. `DisplayFeed.lights_changed()`: reads the lights now whatever is due, then builds every known satellite's state. Constant `LIGHTS_EVERY = 5.0`.
+- Produces: `state["lights"]`, a list of at most `LIGHTS_SHOWN = 2` dicts `{"id": str, "name": str, "on": bool, "brightness": Optional[int], "dims": bool, "reachable": bool}`, the lights whose `area` is the satellite's room, by `name.lower()`. `DisplayFeed.lights_changed()`: has the lights read at the feed's next pass whatever is due, without reading or waiting itself (changed after the final review; it first read at once, which made a clock's tap wait on a whole pass). Constant `LIGHTS_EVERY = 5.0`.
 
 - [ ] **Step 1: Write the failing tests.** Give `FakeHome` a `lights()` (a list a test sets, counting asks, raising `self.lights_fail` if set) and `FakeBrain` a `rooms` whose `area("pi")` is "Office". Add `"lights"` to `KEYS`. Tests:
   - `test_the_rooms_lights_are_carried_by_name`: Office has "Lamp" (off) and "Desk light" (on, 60, dims), Kitchen has one: `[l["id"] for l in state["lights"]] == ["light.desk", "light.lamp"]`, the first is `{"id": "light.desk", "name": "Desk light", "on": True, "brightness": 60, "dims": True, "reachable": True}`.

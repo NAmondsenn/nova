@@ -799,16 +799,39 @@ def test_a_failed_read_keeps_the_last_lights(caplog):
     assert len(said) == 1 and said[0].exc_info is None and "10.0.0.9" not in said[0].getMessage()
 
 
-def test_lights_changed_reads_at_once():
+def test_lights_changed_has_them_read_at_the_next_pass():
     rig = _lit_rig(_light())
     version = rig.feed.state("pi")["version"]
+    asked = rig.brain.home.lights_asked
     rig.brain.home.all_lights = [_light(brightness=20)]
     rig.feed.lights_changed()
+    # Not read by whoever said so - a clock's tap never waits on Home Assistant a second time.
+    assert rig.brain.home.lights_asked == asked
+    # The next pass reads them, though no time has gone by.
+    rig.feed.check()
     state = rig.feed.state("pi")
+    assert rig.brain.home.lights_asked == asked + 1
     assert state["lights"][0]["brightness"] == 20 and state["version"] == version + 1
+    # And then every LIGHTS_EVERY again.
+    rig.later(display_feed.LIGHTS_EVERY - 1)
+    assert rig.brain.home.lights_asked == asked + 1
+
+
+def test_lights_changed_never_waits_for_a_read_under_way():
+    rig = _lit_rig(_light())
+    rig.feed.state("pi")
+    # The feed's thread holds this for a whole pass - the weather, the calendars, Spotify.
+    with rig.feed._reading:
+        saying = threading.Thread(target=rig.feed.lights_changed, daemon=True)
+        saying.start()
+        saying.join(2)
+        waited = saying.is_alive()
+    saying.join(2)
+    assert not waited
 
 
 def test_lights_changed_with_no_clock_asking_reads_nothing():
     rig = _lit_rig(_light())
     rig.feed.lights_changed()
+    rig.feed.check()
     assert rig.brain.home.lights_asked == 0
