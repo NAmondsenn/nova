@@ -113,6 +113,10 @@ class CleanStore:
             verdicts = dict(self._state["verdicts"])
             verdicts[song_id] = record
             self._keep("verdicts", verdicts)
+            # A song now judged explicit (or too_few, or settled not_judged) is no longer in doubt, so its old
+            # entry on the Unsure list goes: Love Bomb stayed listed after the re-judging found it explicit.
+            if record["verdict"].get("kind") not in ("clean", "unsure") and getattr(verdict, "settled", True):
+                self.discard("unsure", song_id)
 
     def note_failure(self, song_id: str, size: int, updated: str, verdict: Verdict, name: str) -> int:
         """

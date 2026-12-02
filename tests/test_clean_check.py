@@ -280,6 +280,21 @@ def test_a_song_neither_explicit_nor_clean_is_never_swapped(make_check, verdict)
     assert check.fakes.swapper.swaps == []
 
 
+@pytest.mark.parametrize("kind", ["explicit", "too_few"])
+def test_a_check_takes_a_song_already_judged_plainly_off_the_unsure_list(make_check, store, kind):
+    # The live store held Love Bomb and Different Species as explicit and still under Unsure.
+    judged_before(store)
+    store.set_verdict("a1", 4096, "2026-11-16T10:00:00Z", Verdict(kind, 10, 9), "Artist - Known")
+    store.add("unsure", "Artist - Known", "heard 2 of its 10 swears", song_id="a1")
+    store.add("unsure", "Artist - Other", "heard 2 of its 10 swears", song_id="z9")
+    check = make_check()
+
+    check.start()
+    finished(check)
+
+    assert [e["song_id"] for e in store.listed("unsure")] == ["z9"]
+
+
 def test_every_page_of_albums_is_listed_and_a_song_on_two_is_heard_once(make_check, monkeypatch):
     monkeypatch.setattr(clean_check, "PAGE", 2)
     library = FakeLibrary({"A": [KNOWN], "B": [CHANGED], "C": [ENDLESS, KNOWN]})
@@ -905,6 +920,14 @@ def test_put_back_returns_the_original_and_its_lyrics_scans_and_takes_it_off_the
     assert store.on_his_word(ORIGINAL, len(b"the clean original"))
     assert not store.on_his_word(ORIGINAL, 1)
     assert store.verdict("e1") is None
+
+
+def test_put_back_takes_the_song_off_the_unsure_list(left_out, store):
+    store.add("unsure", "Gunna - endless", "heard 2 of its 10 swears", song_id="e1")
+
+    left_out.put_back("e1")
+
+    assert store.listed("unsure") == []
 
 
 def test_put_back_returns_the_copy_with_the_songs_own_id_even_when_a_try_is_listed_first(left_out, store, music):

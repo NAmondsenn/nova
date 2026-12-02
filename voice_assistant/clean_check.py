@@ -309,6 +309,8 @@ class CleanCheck:
         try:
             # The clean verdict kept for its id would take it out again if the scan gave the file that id.
             self._store.drop_verdict(entry["song_id"])
+            # His word settles a song which was listed as unsure.
+            self._store.discard("unsure", entry["song_id"])
             # The tries' copies stay in .nova-held, so they stay listed - the only record of where they are -
             # and are listed before the Left out entry goes, so a list which can't be saved loses nothing.
             original = original_of(entry)
@@ -535,6 +537,13 @@ class CleanCheck:
             # Or judged before decision 0044's way of judging, which is done once more for each (section 7).
             return "hear"
         kind = ((self._store.verdict(song["id"]) or {}).get("verdict") or {}).get("kind")
+        if kind in ("explicit", "too_few"):
+            # A song judged before the store dropped Unsure entries on a new verdict (Love Bomb, found explicit
+            # by the one-off re-judging) may still be listed as unsure: it is plainly not, so the entry goes.
+            try:
+                self._store.discard("unsure", song["id"])
+            except OSError as e:
+                logger.error(f"Couldn't take {song_name(song)} off the Unsure list: {type(e).__name__}")
         if kind in ("clean", "unsure"):
             # Doubt counts as clean (decision 0044, section 3).
             return "swap"

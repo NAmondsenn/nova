@@ -73,6 +73,25 @@ def test_a_new_verdict_replaces_the_old(tmp_path):
     assert not store.known("abc", 1, UPDATED)
 
 
+@pytest.mark.parametrize("verdict, stays", [
+    (Verdict("explicit", 10, 9), False),
+    (Verdict("too_few", 2, 0), False),
+    (Verdict("not_judged", 0, 0, "no lyrics"), False),
+    (Verdict("clean", 10, 0), True),
+    (Verdict("unsure", 10, 2), True),
+    (Verdict("not_judged", 0, 0, "Deezer didn't answer", settled=False), True),
+])
+def test_a_verdict_which_isnt_clean_or_unsure_takes_the_song_off_the_unsure_list(tmp_path, verdict, stays):
+    # Love Bomb was re-judged explicit but stayed listed as unsure.
+    store = CleanStore(str(tmp_path / "clean_songs.json"))
+    store.add("unsure", "X", "heard 2 of its 10 swears", song_id="abc")
+    store.add("unsure", "Y", "heard 2 of its 10 swears", song_id="other")
+
+    store.set_verdict("abc", 1, UPDATED, verdict, "X")
+
+    assert sorted(e["song_id"] for e in store.listed("unsure")) == (["abc", "other"] if stays else ["other"])
+
+
 def test_known_needs_the_same_size_and_updated(tmp_path):
     path = str(tmp_path / "clean_songs.json")
     CleanStore(path).set_verdict("abc", 4096, UPDATED, Verdict("explicit", 10, 9), "X")
