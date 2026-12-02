@@ -123,7 +123,11 @@ def _r(kind):
     ([(3, "M"), (1, "R")], "clean"),
     ([(1, "G")], "clean"),                           # Gaps against an explicit release are the censor's.
     ([(1, "G"), (3, "N")], "clean"),
-    ([(1, "G"), (3, "G")], "clean"),
+    ([(1, "G"), (3, "G")], None),                    # Ice Melts: neither release is the file, so it is another cut.
+    ([(1, "G"), (3, "L")], None),
+    ([(1, "G"), (3, "R")], None),
+    ([(1, "G"), (3, "M")], "clean"),
+    ([(1, "G"), (3, "M"), (3, "G")], "clean"),       # An edit matching is still the evidence.
     ([(1, "L")], None),                              # A remaster's low point alone is not clean.
     ([(1, "R")], None),
     ([(1, "N"), (3, "N")], None),

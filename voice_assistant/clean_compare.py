@@ -251,8 +251,8 @@ def verdict(results: List[Tuple[int, Comparison]]) -> Optional[str]:
     Returns:
         "explicit" when some explicit preview matches, no edited one does, and some edited one
         is related but doesn't match. "clean" when no explicit preview matches and either some
-        explicit one is gapped, or some edited one matches and some explicit one is related
-        without matching. Else None, which says nothing and leaves it to the ear.
+        explicit one is gapped (and no edited one is related but differs without any matching),
+        or some edited one matches and some explicit one is related without matching. Else None, which says nothing and leaves it to the ear.
     """
     explicit = [result for kind, result in results if kind == 1]
     edited = [result for kind, result in results if kind == 3]
@@ -263,7 +263,11 @@ def verdict(results: List[Tuple[int, Comparison]]) -> Optional[str]:
     edited_unmatched = any(result.related and not result.matches for result in edited)
     if explicit_match and edited_unmatched and not edited_match:
         return "explicit"
-    if not explicit_match and (explicit_gapped or (edited_match and explicit_unmatched)):
+    # A gapped explicit preview is the censor's cut only if no edited release is related and yet
+    # differs: Drake's Ice Melts gaps against the explicit preview and differs from the edit too
+    # (0.94 each), so the file is another version or mix of the song, not either recording.
+    other_cut = edited_unmatched and not edited_match
+    if not explicit_match and ((explicit_gapped and not other_cut) or (edited_match and explicit_unmatched)):
         return "clean"
     return None
 
