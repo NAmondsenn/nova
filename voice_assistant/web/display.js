@@ -141,9 +141,12 @@ let micTaps = 0;
 
 // What each light button last asked of its light and hasn't yet been answered - {id, on}
 // for a tap, {id, brightness} for a drag - shown until Nova answers, and null with nothing
-// on its way; and how many times each has asked, so only the last one's answer counts.
+// asked. A button's asks are sent one at a time, so two taps reach Home Assistant in the
+// order they were made: whether one is on its way, and the one waiting its turn - only
+// ever the last, as one overtaken while it waited is no longer wanted.
 const lightAsked = new Array(LIGHTS).fill(null);
-const lightAsks = new Array(LIGHTS).fill(0);
+const lightSending = new Array(LIGHTS).fill(false);
+const lightWaiting = new Array(LIGHTS).fill(null);
 
 const $ = (id) => document.getElementById(id);
 
@@ -693,7 +696,7 @@ function drawLights() {
     setText($(`light-${index}-name`), light.name);
     button.classList.toggle("lamp", /lamp/i.test(light.name));
     button.classList.toggle("away", !light.reachable);
-    if (touch && touch.dragging && touch.light === index) continue;
+    if (touch && touch.dragging && touch.light === index && touch.lightId === light.id) continue;
     drawLight(index, light);
   }
   $("home").classList.toggle("has-lights", shown > 0);
@@ -721,7 +724,7 @@ function lightWorks(light) {
 // fill and the words follow it, and Nova is asked only when it lifts.
 function dragLight() {
   const light = lightShown(touch.light);
-  if (!lightWorks(light) || !light.dims) return;
+  if (!lightWorks(light) || light.id !== touch.lightId || !light.dims) return;
   if (!touch.dragging && !NovaGestures.isDrag(touch.points)) return;
   touch.dragging = true;
   const at = touch.points[touch.points.length - 1];
@@ -731,13 +734,16 @@ function dragLight() {
 // A finger lifted from a light's button: a tap switches the light, a drag along one
 // which dims sets how bright it is, and anything else leaves it as it was. A drag the
 // fill has already followed is one wherever it ends - judged afresh from its two ends,
-// a finger which wandered back would see the fill it left thrown away.
-function endLightTouch(index, points, box, dragging) {
+// a finger which wandered back would see the fill it left thrown away. The light is the
+// one the finger went down on: if a new state has since put another light on the button,
+// the touch does nothing, rather than work a light it never meant.
+function endLightTouch(index, points, box, dragging, id) {
   const light = lightShown(index);
+  const works = lightWorks(light) && light.id === id;
   let what = { kind: "none" };
-  if (lightWorks(light) && dragging && light.dims) {
+  if (works && dragging && light.dims) {
     what = { kind: "dim", percent: NovaGestures.dimTo(points[points.length - 1].x, box) };
-  } else if (lightWorks(light)) {
+  } else if (works) {
     what = NovaGestures.onLight(points, box, light.dims);
   }
   if (what.kind === "tap") askLight(index, { id: light.id, on: !light.on });
@@ -747,22 +753,37 @@ function endLightTouch(index, points, box, dragging) {
 
 // Asks Nova to switch or dim a light - shown at once, before Nova answers, and put back
 // as Nova has it if Nova or Home Assistant can't be reached or turns it down. Each ask
-// says what it wants rather than "the other way", so two taps racing can't cross. Nova's
-// answer is kept in the state, so the button doesn't flick back before the next state
-// comes - but never over a brightness a newer state already has.
+// says what it wants rather than "the other way", and waits its turn behind one already
+// on its way, so two taps can't cross.
 function askLight(index, wanted) {
-  const asking = ++lightAsks[index];
   lightAsked[index] = wanted;
   drawLights();
+  if (lightSending[index]) lightWaiting[index] = wanted;
+  else sendLight(index, wanted);
+}
+
+// Sends one ask, then the one which waited behind it, if any - and only once none is
+// left does the button go back to showing Nova's state. The last answer is kept in that
+// state, so the button doesn't flick back before the next state comes - but never over a
+// brightness a newer state already has. If Home Assistant took the change and the light
+// never made it, Nova sends the lights as they are a few seconds on.
+function sendLight(index, wanted) {
+  lightSending[index] = true;
   ask(API + "light", { body: wanted }).then((answer) => {
-    if (asking !== lightAsks[index] || answer.status !== 200 || !state || !Array.isArray(state.lights)) return;
+    if (lightWaiting[index] || answer.status !== 200 || !state || !Array.isArray(state.lights)) return;
     const light = state.lights.find((each) => each.id === wanted.id);
     if (!light) return;
     light.on = answer.data.on;
     if (answer.data.brightness !== null) light.brightness = answer.data.brightness;
     else if (!light.on) light.brightness = null;
   }).catch(() => {}).finally(() => {
-    if (asking !== lightAsks[index]) return;
+    lightSending[index] = false;
+    const next = lightWaiting[index];
+    lightWaiting[index] = null;
+    if (next) {
+      sendLight(index, next);
+      return;
+    }
     lightAsked[index] = null;
     drawLights();
   });
@@ -848,6 +869,7 @@ document.addEventListener("touchstart", (event) => {
   const light = lightAt(event.target);
   touch = { id: finger.identifier, points: [pointOf(finger)], held: false, abandoned: false, timer: null,
     onMic: $("mic").contains(event.target), light, dragging: false,
+    lightId: light === null ? null : (lightShown(light) || {}).id,
     box: light === null ? null : $(`light-${light}`).getBoundingClientRect() };
   // A touch which begins on a light's button is the light's: never a hold, so no timer.
   if (light === null) touch.timer = setTimeout(checkHold, NovaGestures.HOLD_MS);
@@ -866,12 +888,12 @@ document.addEventListener("touchend", (event) => {
   const finger = trackedIn(event.changedTouches);
   if (!finger) return;
   touch.points.push(pointOf(finger));
-  const { points, held, abandoned, onMic, light, box, dragging } = touch;
+  const { points, held, abandoned, onMic, light, box, dragging, lightId } = touch;
   dropTouch();
   if (held || abandoned) return;
   // A touch on a light's button is the light's, whatever it was - never a page turn.
   if (light !== null) {
-    endLightTouch(light, points, box, dragging);
+    endLightTouch(light, points, box, dragging, lightId);
     return;
   }
   const gesture = NovaGestures.classify(points);

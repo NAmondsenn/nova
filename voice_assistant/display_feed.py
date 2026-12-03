@@ -37,6 +37,12 @@ MUSIC_EVERY = 2.0
 ONLINE_MUSIC_EVERY = 5.0
 JELLYFIN_EVERY = 5.0
 LIGHTS_EVERY = 5.0
+
+# Seconds after a clock changes a light before what's read of the lights is sent to every
+# clock, changed or not. A clock shows a switch as soon as it's tapped; if Home Assistant
+# took it and the light never changed, nothing read would differ and the button would stay
+# wrong. Long enough that a light slow to say it has changed isn't shown flicking back.
+LIGHTS_SETTLE = 5.0
 WEATHER_EVERY = 600.0
 EVENTS_EVERY = 300.0
 
@@ -109,6 +115,17 @@ def plays_here(playing: Optional[Dict]) -> bool:
     return playing is not None and playing.get("here", True) is not False
 
 
+def _shown_brightness(light: Dict) -> Optional[int]:
+    """
+    How bright a light is for its button, in percent - None for one that's off, or doesn't
+    say. Never 0 for one that's on: Home Assistant's lowest, 1 in 255, rounds to it, and
+    the button would draw a lit light as empty.
+    """
+    if not light["on"] or light["brightness"] is None:
+        return None
+    return max(1, light["brightness"])
+
+
 def _seconds(value) -> Optional[float]:
     """A number of seconds as a float, or None for none."""
     return float(value) if value is not None else None
@@ -160,6 +177,11 @@ class DisplayFeed:
         self._jellyfin: List[Dict] = []
         # Every light, as HomeAssistant.lights gives them - each state takes its room's.
         self._lights: List[Dict] = []
+        # When a clock's change to a light will have settled, by the brain's time, or None -
+        # and the satellites whose next state is then a new version whatever it holds. Both
+        # guarded by _changed.
+        self._settles_at: Optional[float] = None
+        self._afresh: Set[str] = set()
         # The dashboard's background as (picture, type, token), or None - the token, a short
         # hash of the picture, goes in every state so a clock fetches the picture again only
         # when it changes.
@@ -275,9 +297,14 @@ class DisplayFeed:
         has it within a second or so. Only takes note: the clock which switched it is
         waiting on its answer, and a read here would wait in turn for a whole pass under
         way - the weather, the calendars, Spotify - and then on Home Assistant again.
+
+        Once the change has had LIGHTS_SETTLE to show in Home Assistant, the lights read
+        are sent to every clock whether or not they differ - see _tell_afresh.
         """
         # One entry taken out, with no lock - _reading is held for as long as a pass reads.
         self._due.pop("lights", None)
+        with self._changed:
+            self._settles_at = self._now() + LIGHTS_SETTLE
 
     def check(self):
         """
@@ -422,8 +449,8 @@ class DisplayFeed:
                 home = self._brain.home
                 found = self._attempt("what Jellyfin is playing", home.jellyfin_media, HOME_FAILURES) if home else []
                 self._jellyfin = [] if found is _FAILED else found
-            if self._is_due("lights", now, LIGHTS_EVERY):
-                self._read_lights()
+            if self._is_due("lights", now, LIGHTS_EVERY) and self._read_lights():
+                self._tell_afresh(now)
             self._read_background(now)
             for satellite in satellites:
                 self._read_music(satellite, now)
@@ -437,15 +464,33 @@ class DisplayFeed:
         if found is not _FAILED:
             self._weather = found
 
-    def _read_lights(self):
-        """Reads every light. A failed read keeps the last, so a blip doesn't take the buttons off Home."""
+    def _read_lights(self) -> bool:
+        """
+        Reads every light. A failed read keeps the last, so a blip doesn't take the buttons off Home.
+
+        Returns:
+            Whether the lights are now as Home Assistant has them - or there's no Home Assistant.
+        """
         home = self._brain.home
         if home is None:
             self._lights = []
-            return
+            return True
         found = self._attempt("the lights", home.lights, HOME_FAILURES)
         if found is not _FAILED:
             self._lights = found
+        return found is not _FAILED
+
+    def _tell_afresh(self, now: float):
+        """
+        Has every satellite's next state take a new version, if a clock's change to a
+        light has settled by now - so each clock is handed the lights just read, and a
+        button showing a switch Home Assistant took but the light didn't make is put right.
+        """
+        with self._changed:
+            if self._settles_at is None or now < self._settles_at:
+                return
+            self._settles_at = None
+            self._afresh = set(self._states)
 
     def _read_events(self, today: date):
         calendar = self._brain.calendar
@@ -537,10 +582,11 @@ class DisplayFeed:
                     version = self._forgotten.pop(satellite) + 1
                 elif last is None:
                     version = self._first_version
-                elif _settled(last) != _settled(built):
+                elif _settled(last) != _settled(built) or satellite in self._afresh:
                     version = last["version"] + 1
                 else:
                     version = last["version"]
+                self._afresh.discard(satellite)
                 self._states[satellite] = dict(built, version=version)
                 if last is None or version != last["version"]:
                     self._changed.notify_all()
@@ -580,7 +626,7 @@ class DisplayFeed:
         here = sorted((light for light in self._lights if light["area"] == room),
                       key=lambda light: (light["name"].lower(), light["id"]))
         return [{"id": light["id"], "name": light["name"], "on": light["on"],
-                 "brightness": light["brightness"] if light["on"] else None, "dims": _dims(light),
+                 "brightness": _shown_brightness(light), "dims": _dims(light),
                  "reachable": light["reachable"]} for light in here[:LIGHTS_SHOWN]]
 
     def _next_events(self, moment: datetime) -> List[Dict]:

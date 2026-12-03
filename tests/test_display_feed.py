@@ -835,3 +835,41 @@ def test_lights_changed_with_no_clock_asking_reads_nothing():
     rig.feed.lights_changed()
     rig.feed.check()
     assert rig.brain.home.lights_asked == 0
+
+
+def test_a_light_on_at_its_very_lowest_isnt_shown_at_nothing():
+    # Home Assistant's 1 in 255 rounds to 0 percent, which would draw a light that's on as empty.
+    rig = _lit_rig(_light(brightness=0))
+    assert rig.feed.state("pi")["lights"][0]["brightness"] == 1
+
+
+def test_the_clocks_are_told_afresh_once_a_change_has_settled():
+    # Home Assistant took the switch, but the light never changed: nothing read differs, yet the
+    # clock which showed it switched has to be handed the lights as they are.
+    rig = _lit_rig(_light())
+    version = rig.feed.state("pi")["version"]
+    rig.feed.lights_changed()
+    # Read at the next pass - too soon to say a slow light won't still change, so nothing is told.
+    assert rig.later(1)["version"] == version
+    # The read after it has settled is sent to every clock, changed or not - once.
+    state = rig.later(display_feed.LIGHTS_EVERY)
+    assert state["version"] == version + 1 and state["lights"][0]["on"] is True
+    assert rig.later(display_feed.LIGHTS_EVERY)["version"] == version + 1
+
+
+def test_telling_the_clocks_afresh_waits_for_a_read_which_works():
+    rig = _lit_rig(_light())
+    version = rig.feed.state("pi")["version"]
+    rig.feed.lights_changed()
+    rig.later(1)
+    rig.brain.home.lights_fail = requests.ConnectionError()
+    assert rig.later(display_feed.LIGHTS_EVERY)["version"] == version
+    rig.brain.home.lights_fail = None
+    assert rig.later(display_feed.LIGHTS_EVERY)["version"] == version + 1
+
+
+def test_reads_alone_never_tell_the_clocks_afresh():
+    rig = _lit_rig(_light())
+    version = rig.feed.state("pi")["version"]
+    for _ in range(3):
+        assert rig.later(display_feed.LIGHTS_EVERY)["version"] == version

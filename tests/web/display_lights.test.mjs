@@ -202,6 +202,15 @@ async function clock({ first = nova(), answer = (body) => ({ status: 200, data: 
       fire("touchend", button(index), x, y);
       later(1000);
     },
+    // A finger put down on a node and left there, and lifted again.
+    down(target = button(0)) {
+      fire("touchstart", target, 600, 330);
+      later(80);
+    },
+    up(target = button(0)) {
+      fire("touchend", target, 600, 330);
+      later(1000);
+    },
     press(target, ms) {
       fire("touchstart", target, 600, 330);
       later(ms);
@@ -298,21 +307,71 @@ test("a tap Nova or Home Assistant turns down, or can't hear, is put back", asyn
   }
 });
 
-test("two taps say what each wants, and only the last one's answer counts", async () => {
+test("a second tap waits for the first's answer, so they reach Home Assistant in order", async () => {
   const answers = [waiting(), waiting()];
   let asked = 0;
   const page = await clock({ answer: () => answers[asked++].promise });
   page.tap();
   page.tap();
-  assert.deepEqual(page.sent.map((each) => each.on), [false, true]);
-  assert.equal(page.shown().says, "On · 60%");
-  // The second is answered first, then the first - which changes nothing now.
-  answers[1].go({ status: 200, data: { on: true, brightness: null } });
   await settle();
+  // Shown at once, as each wants - but only the first is on its way.
+  assert.equal(page.shown().says, "On · 60%");
+  assert.deepEqual(page.sent.map((each) => each.on), [false]);
   answers[0].go({ status: 200, data: { on: false, brightness: null } });
+  await settle();
+  await settle();
+  assert.deepEqual(page.sent.map((each) => each.on), [false, true]);
+  // The first's answer doesn't show while the second is asked.
+  assert.equal(page.shown().says, "On · 60%");
+  answers[1].go({ status: 200, data: { on: true, brightness: null } });
   await settle();
   assert.equal(page.shown().says, "On · 60%");
   assert.equal(page.shown().on, true);
+});
+
+test("taps overtaken while they wait are never sent - only the last", async () => {
+  const answers = [waiting(), waiting()];
+  let asked = 0;
+  const page = await clock({ answer: () => answers[asked++].promise });
+  page.tap();
+  page.tap();
+  page.tap();
+  assert.equal(page.shown().says, "Off");
+  answers[0].go({ status: 200, data: { on: false, brightness: null } });
+  await settle();
+  await settle();
+  assert.deepEqual(page.sent.map((each) => each.on), [false, false]);
+  answers[1].go({ status: 200, data: { on: false, brightness: null } });
+  await settle();
+  assert.equal(page.shown().says, "Off");
+});
+
+test("each button waits only on itself", async () => {
+  const held = waiting();
+  const page = await clock({ first: nova({ lights: [light(), light(LAMP)] }), answer: () => held.promise });
+  page.tap(page.button(0));
+  page.tap(page.button(1));
+  await settle();
+  assert.deepEqual(page.sent.map((each) => each.id), ["light.desk", "light.lamp"]);
+});
+
+test("a button which becomes another light's under the finger does nothing", async () => {
+  const page = await clock({ first: nova({ lights: [light(), light(LAMP)] }) });
+  page.down(page.button(0));
+  // A light whose name comes first is added to the room, so the desk light moves down one.
+  await page.push({ lights: [light({ id: "light.arch", name: "Arch light" }), light()] });
+  page.up(page.button(0));
+  await settle();
+  assert.equal(page.sent.length, 0);
+  assert.equal(page.shown(0).name, "Arch light");
+  assert.equal(page.page(), "home");
+  // The same for a drag.
+  page.slide(540, 707.5);
+  await page.push({ lights: [light(), light(LAMP)] });
+  page.lift(707.5);
+  await settle();
+  assert.equal(page.sent.length, 0);
+  assert.equal(page.shown(0).says, "On · 60%");
 });
 
 test("a drag along a light sets how bright it is, the fill following the finger", async () => {
