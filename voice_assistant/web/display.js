@@ -665,15 +665,43 @@ function lightShown(index) {
   return { ...light, on: asked.on, brightness: asked.on ? light.brightness : null };
 }
 
+// The colour Nova's state gives a light, as [red, green, blue] whole numbers from 0 to
+// 255 - or null for none, and for anything which isn't three numbers.
+function colourOf(given) {
+  if (!Array.isArray(given) || given.length !== 3) return null;
+  if (!given.every((part) => typeof part === "number" && Number.isFinite(part))) return null;
+  return given.map((part) => Math.max(0, Math.min(255, Math.round(part))));
+}
+
+// A button's colours for a light set to one: its fill, its icon's ground, and the icon
+// itself a little towards white, so a deep blue still shows on the dark glass. With no
+// colour each is "", which leaves display.css's own pale fill and amber.
+function lightColours(colour) {
+  if (!colour) return ["", "", ""];
+  const [red, green, blue] = colour;
+  const paler = colour.map((part) => Math.round(part + (255 - part) * 0.25));
+  return [`rgba(${red}, ${green}, ${blue}, 0.5)`, `rgba(${red}, ${green}, ${blue}, 0.28)`,
+    `rgb(${paler[0]}, ${paler[1]}, ${paler[2]})`];
+}
+
+// What each button was last coloured, so a style is only set when it changes.
+const lightColoured = new Array(LIGHTS).fill("");
+
 // Draws how a light is set on its button: the fill as wide as it's bright - all the way
-// for one that's on but only switches, or hasn't said how bright - and the words under
-// its name, e.g. "On · 60%".
+// for one that's on but only switches, or hasn't said how bright - in the light's colour
+// if it's set to one, and the words under its name, e.g. "On · 60%".
 function drawLight(index, light) {
   const lit = light.reachable && light.on;
   const level = lit && light.dims && light.brightness !== null ? light.brightness : null;
   const fill = `scaleX(${lit ? (level === null ? 1 : level / 100) : 0})`;
   const style = $(`light-${index}-fill`).style;
   if (style.transform !== fill) style.transform = fill;
+  const colours = lightColours(lit ? colourOf(light.colour) : null);
+  if (lightColoured[index] !== colours[0]) {
+    lightColoured[index] = colours[0];
+    const icon = $(`light-${index}-icon`).style;
+    [style.backgroundColor, icon.backgroundColor, icon.color] = colours;
+  }
   let says = "Off";
   if (!light.reachable) says = "Unavailable";
   else if (lit) says = level === null ? "On" : `On · ${level}%`;

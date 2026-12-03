@@ -15,7 +15,9 @@
 5. **A clock's key works its own room's lights and nothing else.** `POST /display/api/light` takes `{"id", "on"}` or `{"id", "brightness"}` and only for a light in that clock's state now; anything else is not found. Nothing else in Home Assistant can be reached with a clock's key.
 6. **Read every five seconds.** The brain reads the lights from Home Assistant every 5 seconds while a clock is asking, and again within a second of a clock changing one, so a light changed by voice, the phone or the wall shows within about five seconds. A read which fails keeps the last lights, so Home's tiles don't jump. Five seconds after a clock's change, what's read is sent to every clock whether or not it differs, so a button showing a switch Home Assistant took but the light didn't make is put right within about six seconds - and no sooner, so a light slow to report isn't shown flicking back. A light on at Home Assistant's very lowest setting is shown at 1%, never 0%.
 
-**Not part of this.** Colour and warmth. More than two lights, or choosing which. Scenes and scripts. Any change to the other pages.
+7. **A light set to a colour shows it** (asked for on 3 December, once the buttons were on his clock: "the lamp is pink so the button kind of shows pink ... not just the normal light colour"; release 0.9.8). The fill and the icon take the colour Home Assistant has the light set to, at full brightness, as the fill's width already says how bright. A light set to a white, or one which gives no colour, keeps the pale fill and the amber icon. The colour is worked out from the hue and saturation Nova already reads, so only a light in Home Assistant's hue and saturation mode shows one.
+
+**Not part of this.** Setting a colour or a warmth from the clock. More than two lights, or choosing which. Scenes and scripts. Any change to the other pages.
 
 **Must not happen.** A touch on a button turning the page or starting a recording. A clock's key switching anything but a light in its room. Home's tiles moving about while Home Assistant blips. A light's or a room's name in the code.
 

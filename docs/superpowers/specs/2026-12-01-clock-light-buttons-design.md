@@ -52,6 +52,8 @@ His Home Assistant dashboards each have two slider buttons for the bedroom, Bedr
 
 **Showing a change.** As with the mic button: what was asked is shown until Nova answers, each request says what it wants (never "the other one"), and only the last answer counts.
 
+**Added 3 December (0.9.8), on his word once it was on the clock.** A light set to a colour shows it: each light in the state carries `"colour"`, `[red, green, blue]` from its hue and saturation at full brightness, or null for one that's off, out of reach or set to a white. The page fills the button with it at half strength, grounds the icon in it and draws the icon a quarter of the way to white. With no colour the styles are cleared and display.css's pale fill and amber stand.
+
 ## Hardware
 
 Nothing here is shaped by the hardware beyond the clock's slow chip, which is why the fill is a transform and the lights are polled rather than pushed.

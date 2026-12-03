@@ -13,6 +13,7 @@ The lights in a satellite's room are read from Home Assistant as well, for the b
 its clocks' Home page - see docs/decisions/0045.
 """
 
+import colorsys
 import functools
 import hashlib
 import logging
@@ -124,6 +125,20 @@ def _shown_brightness(light: Dict) -> Optional[int]:
     if not light["on"] or light["brightness"] is None:
         return None
     return max(1, light["brightness"])
+
+
+def _shown_colour(light: Dict) -> Optional[List[int]]:
+    """
+    The colour a light is set to, for its button's fill, as [red, green, blue] from 0 to
+    255 - at full brightness, as the fill's width says how bright. None for a light that's
+    off or out of reach, and for one set to a white, whose button keeps the page's own
+    pale fill.
+    """
+    if not light["on"] or not light["reachable"] or light["hue"] is None or light["saturation"] is None:
+        return None
+    hue = (light["hue"] % 360) / 360
+    saturation = max(0.0, min(1.0, light["saturation"] / 100))
+    return [round(part * 255) for part in colorsys.hsv_to_rgb(hue, saturation, 1.0)]
 
 
 def _seconds(value) -> Optional[float]:
@@ -627,7 +642,7 @@ class DisplayFeed:
                       key=lambda light: (light["name"].lower(), light["id"]))
         return [{"id": light["id"], "name": light["name"], "on": light["on"],
                  "brightness": _shown_brightness(light), "dims": _dims(light),
-                 "reachable": light["reachable"]} for light in here[:LIGHTS_SHOWN]]
+                 "reachable": light["reachable"], "colour": _shown_colour(light)} for light in here[:LIGHTS_SHOWN]]
 
     def _next_events(self, moment: datetime) -> List[Dict]:
         """

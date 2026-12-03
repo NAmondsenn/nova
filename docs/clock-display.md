@@ -54,6 +54,7 @@ Only the clock itself can show these:
 - Home is tiles: the date and time, the weather, and Next and Later tiles for what's coming up. A long event title is cut off with "..." inside its tile and never spills out. With no events or no weather, the tile says so.
 - Home's light buttons, if the satellite's room has lights in Home Assistant (the room is the one its Nova device is in there): one for each, two at most, under the weather tile, each with the light's name and "On · 60%", "On" or "Off". Next and Later are narrower to make room. With no lights in the room, Home is the four tiles alone.
 - A tap on a light button switches the light, and the button changes at once. Sliding a finger along one sets how bright, the pale fill following the finger, and the light changes when the finger lifts. A light which only switches takes taps alone.
+- A light set to a colour has its button's fill and icon in that colour, e.g. pink for a lamp set to pink; one set to a white has the pale fill and an amber icon. Changing the colour in Home Assistant changes the button within about five seconds.
 - A touch on a light button never turns the page, and holding one never shows the blob.
 - A light switched by voice, on the phone or at the wall changes on the clock within about five seconds.
 - With Home Assistant stopped, a tapped button goes back to how it was, at once or within ten seconds. A light Home Assistant can't reach is greyed and says "Unavailable".

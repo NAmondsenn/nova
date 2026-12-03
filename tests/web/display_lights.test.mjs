@@ -164,6 +164,8 @@ async function clock({ first = nova(), answer = (body) => ({ status: 200, data: 
   return {
     sent,
     button,
+    // Any other node of the page, by its id.
+    node: (id) => document.getElementById(id),
     // What a button shows: whether it's there, its words, how full it is and how it's drawn.
     shown(index = 0) {
       const node = button(index);
@@ -470,4 +472,51 @@ test("the second button works the second light", async () => {
   assert.deepEqual(page.sent.map((each) => [each.id, each.on]), [["light.lamp", true]]);
   assert.equal(page.shown(1).says, "On");
   assert.equal(page.shown(0).says, "On · 60%");
+});
+
+// A light's colour
+
+// How a button is coloured: its fill, and its icon's ground and drawing.
+const coloured = (page, index = 0) => {
+  const icon = page.node(`light-${index}-icon`).style;
+  return [page.node(`light-${index}-fill`).style.backgroundColor || "", icon.backgroundColor || "", icon.color || ""];
+};
+
+test("a light set to a colour fills and lights its button in it", async () => {
+  const page = await clock({ first: nova({ lights: [light({ colour: [255, 82, 206] }), light(LAMP)] }) });
+  assert.deepEqual(coloured(page, 0), ["rgba(255, 82, 206, 0.5)", "rgba(255, 82, 206, 0.28)", "rgb(255, 125, 218)"]);
+  // One with no colour keeps the page's own pale fill and amber.
+  assert.deepEqual(coloured(page, 1), ["", "", ""]);
+  assert.equal(page.shown(0).says, "On · 60%");
+});
+
+test("the colour goes when the light is switched off, and follows a new one", async () => {
+  const page = await clock({ first: nova({ lights: [light({ colour: [255, 82, 206] })] }) });
+  page.tap();
+  assert.deepEqual(coloured(page), ["", "", ""]);
+  await settle();
+  await page.push({ lights: [light({ colour: [0, 0, 255] })] });
+  assert.deepEqual(coloured(page), ["rgba(0, 0, 255, 0.5)", "rgba(0, 0, 255, 0.28)", "rgb(64, 64, 255)"]);
+  await page.push({ lights: [light({ colour: null })] });
+  assert.deepEqual(coloured(page), ["", "", ""]);
+});
+
+test("a drag keeps the light's colour under the finger", async () => {
+  const page = await clock({ first: nova({ lights: [light({ colour: [255, 82, 206] })] }) });
+  page.slide(540, 707.5);
+  assert.equal(coloured(page)[0], "rgba(255, 82, 206, 0.5)");
+  assert.equal(page.shown().fill, "scaleX(0.75)");
+});
+
+test("a colour which isn't three numbers is no colour", async () => {
+  for (const colour of ["red", [255, 82], [255, "82", 206], [255, 82, 206, 1], [300, -5, 82.6], {}]) {
+    const page = await clock({ first: nova({ lights: [light({ colour })] }) });
+    const drawn = coloured(page);
+    if (Array.isArray(colour) && colour.length === 3 && colour.every((part) => typeof part === "number")) {
+      // Kept to what a colour can be.
+      assert.deepEqual(drawn, ["rgba(255, 0, 83, 0.5)", "rgba(255, 0, 83, 0.28)", "rgb(255, 64, 126)"]);
+    } else {
+      assert.deepEqual(drawn, ["", "", ""]);
+    }
+  }
 });

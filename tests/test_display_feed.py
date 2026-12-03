@@ -17,7 +17,7 @@ TEN = datetime(2026, 11, 9, 10, 0).astimezone().timestamp()
 
 KEYS = {"version", "connected", "nova", "heard", "muted", "now", "utc_offset", "weather", "events", "music", "volume",
         "background", "lights"}
-LIGHT_KEYS = {"id", "name", "on", "brightness", "dims", "reachable"}
+LIGHT_KEYS = {"id", "name", "on", "brightness", "dims", "reachable", "colour"}
 MUSIC_KEYS = {"source", "room", "title", "artist", "album", "playing", "position", "duration", "at", "cover"}
 
 
@@ -33,11 +33,11 @@ def _song(track="Gooba", playing=True, position=12.0, cover="al-1"):
 
 
 def _light(entity="light.desk", name="Desk light", area="Office", on=True, brightness=60, modes=("brightness",),
-           reachable=True):
+           reachable=True, hue=None, saturation=None, kelvin=None):
     """One light as HomeAssistant.lights() gives it - the Office's desk light, on at 60%, unless told otherwise."""
     return {"id": entity, "name": name, "area": area, "on": on, "reachable": reachable,
-            "brightness": brightness if on else None, "colour_modes": list(modes), "hue": None, "saturation": None,
-            "kelvin": None, "min_kelvin": None, "max_kelvin": None, "aliases": []}
+            "brightness": brightness if on else None, "colour_modes": list(modes), "hue": hue, "saturation": saturation,
+            "kelvin": kelvin, "min_kelvin": None, "max_kelvin": None, "aliases": []}
 
 
 def _jellyfin(entity="media_player.office_tv", area="Office", state="playing", title="Arrival"):
@@ -738,9 +738,9 @@ def test_the_rooms_lights_are_carried_by_name():
     lights = rig.feed.state("pi")["lights"]
     assert [light["id"] for light in lights] == ["light.desk", "light.lamp"]
     assert lights[0] == {"id": "light.desk", "name": "Desk light", "on": True, "brightness": 60, "dims": True,
-                         "reachable": True}
+                         "reachable": True, "colour": None}
     assert lights[1] == {"id": "light.lamp", "name": "Lamp", "on": False, "brightness": None, "dims": False,
-                         "reachable": True}
+                         "reachable": True, "colour": None}
     assert all(set(light) == LIGHT_KEYS for light in lights)
 
 
@@ -873,3 +873,30 @@ def test_reads_alone_never_tell_the_clocks_afresh():
     version = rig.feed.state("pi")["version"]
     for _ in range(3):
         assert rig.later(display_feed.LIGHTS_EVERY)["version"] == version
+
+
+# A light's colour
+
+def test_a_light_set_to_a_colour_carries_it():
+    # Pink, as Home Assistant has hue 317 at 68 percent - its own rgb_color for that is 255, 82, 206.
+    rig = _lit_rig(_light(modes=("color_temp", "hs"), hue=317, saturation=68))
+    assert rig.feed.state("pi")["lights"][0]["colour"] == [255, 82, 206]
+    for hue, saturation, colour in ((0, 100, [255, 0, 0]), (120, 100, [0, 255, 0]), (240, 50, [128, 128, 255]),
+                                    (360, 100, [255, 0, 0]), (30, 0, [255, 255, 255])):
+        rig = _lit_rig(_light(modes=("hs",), hue=hue, saturation=saturation))
+        assert rig.feed.state("pi")["lights"][0]["colour"] == colour
+
+
+def test_a_white_an_off_or_an_unreachable_light_has_no_colour():
+    for light in (_light(modes=("color_temp", "hs"), kelvin=2700),
+                  _light(modes=("color_temp", "hs"), on=False, hue=317, saturation=68),
+                  _light(modes=("color_temp", "hs"), hue=317, saturation=68, reachable=False),
+                  _light(modes=("hs",), hue=317, saturation=None)):
+        assert _lit_rig(light).feed.state("pi")["lights"][0]["colour"] is None
+
+
+def test_a_colour_changing_makes_a_new_version():
+    rig = _lit_rig(_light(modes=("hs",), hue=317, saturation=68))
+    version = rig.feed.state("pi")["version"]
+    rig.brain.home.all_lights = [_light(modes=("hs",), hue=200, saturation=68)]
+    assert rig.later(display_feed.LIGHTS_EVERY)["version"] == version + 1
