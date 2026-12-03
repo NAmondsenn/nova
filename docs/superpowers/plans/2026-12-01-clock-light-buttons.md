@@ -19,7 +19,7 @@
 - No entity id, light name or room of his in the code or tests' fixtures beyond made-up ones ("light.desk", "Office").
 - CT 109 load: check `/proc/loadavg` first (wait above 3), every test run under `nice -n 19 timeout 600`, one run at a time, no repeats. Node: `~/tools/node/bin/node --max-old-space-size=768 --test --test-concurrency=1 tests/web/*.test.mjs`; never an equality assert on a stand-in node or a large object.
 - Python tests: `NOVA_TREE=/home/nathaniel/work/Home-Assistant-lights NOVA_CHECK=lights nice -n 19 timeout 600 bash /home/nathaniel/work/Home-Assistant/.superpowers/tools/pi_test.sh <args>`.
-- Release 0.9.6 (VERSION), decision record 0045.
+- Release 0.9.7 (VERSION), decision record 0045.
 
 ## Review focus
 
@@ -130,10 +130,10 @@ Behaviour:
 
 **Files:**
 - Create: `docs/decisions/0045-light-buttons-on-the-clock.md`
-- Modify: `docs/clock-display.md` (Home's description, and the hand checks), `VERSION` (0.9.6), `README.md` only where it lists what the clock shows
+- Modify: `docs/clock-display.md` (Home's description, and the hand checks), `VERSION` (0.9.7), `README.md` only where it lists what the clock shows
 
 - [ ] **Step 1: Write decision 0045** in 0044's shape, short: context, the decision (room's lights, two at most, tap and drag, the keyed route that only works lights in the clock's state), not part of this, must not happen (the spec's anti-goals), hardware.
 - [ ] **Step 2: Add to `docs/clock-display.md`**: Home's line, and hand checks: the buttons show the room's lights; a tap switches; a drag dims and the fill follows; a touch on a button never turns the page or shows the blob; a light switched by voice or phone changes on the clock within about five seconds; Home Assistant stopped: a tap goes back; a clock in a room with no lights looks as before.
-- [ ] **Step 3: Bump `VERSION`** to 0.9.6.
+- [ ] **Step 3: Bump `VERSION`** to 0.9.7.
 - [ ] **Step 4: The whole suite, once:** `pi_test.sh` with no arguments, then again with `TZ_OVERRIDE=UTC` only if a test touched times (none here should), ruff on the Pi's copy, and the web tests. Expected: all pass, ruff clean.
-- [ ] **Step 5: Commit.** `git commit -m "0045: light buttons on the clock, 0.9.6"`
+- [ ] **Step 5: Commit.** `git commit -m "0045: light buttons on the clock, 0.9.7"`

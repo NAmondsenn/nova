@@ -1,6 +1,6 @@
 # 0045: Light buttons on the clock
 
-1 December 2026 · Asked for by the user in chat (the bedroom's light buttons on the clock, like the ones on his Home Assistant dashboards) · Builds on 0013 · Design: [the spec](../superpowers/specs/2026-12-01-clock-light-buttons-design.md) · Plan: [the plan](../superpowers/plans/2026-12-01-clock-light-buttons.md) · Release 0.9.6
+1 December 2026 · Asked for by the user in chat (the bedroom's light buttons on the clock, like the ones on his Home Assistant dashboards) · Builds on 0013 · Design: [the spec](../superpowers/specs/2026-12-01-clock-light-buttons-design.md) · Plan: [the plan](../superpowers/plans/2026-12-01-clock-light-buttons.md) · Release 0.9.7
 
 **Context.** The clock beside a satellite shows the time, the weather, the calendar and what's playing (0013), and takes a hold to talk, a tap on the microphone and the volume buttons. It couldn't work the room's lights, so at the bedside that meant the phone or asking out loud. His Home Assistant dashboards each have a slider button for each bedroom light: a tap switches it, a drag along it sets how bright.
 

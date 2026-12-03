@@ -65,4 +65,4 @@ Nothing here is shaped by the hardware beyond the clock's slow chip, which is wh
 
 ## Release
 
-0.9.6. Decision record 0045. Main is pushed on his word and goes out with his Update Nova press; the clock reloads the page from the brain.
+0.9.7. Decision record 0045. Main is pushed on his word and goes out with his Update Nova press; the clock reloads the page from the brain.
