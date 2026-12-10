@@ -981,7 +981,8 @@ class NavidromeLibrary:
 class NavidromeChooser(NavidromeLibrary):
     """
     Chooses the songs to play for what was asked for, whoever then plays them: Nova's own
-    player, or another one which plays Navidrome's songs.
+    player, or another one which plays Navidrome's songs. It reads the covers and the playlists'
+    names either one shows, too.
     """
 
     def _find_song(self, query: str) -> Tuple[List[Dict], str]:
@@ -1127,6 +1128,78 @@ class NavidromeChooser(NavidromeLibrary):
         songs, said = self._find_playlist(name, exact, playlist_id)
         return songs[:MOST_SONGS], said
 
+    # The last cover fetched, by its id - see _cover_art.
+    _cover: Optional[Tuple[str, Tuple[bytes, str]]] = None
+
+    def _cover_art(self, art: Optional[str]) -> Optional[Tuple[bytes, str]]:
+        """
+        A song's cover, by its cover id, as an image and its type - or None, without one, or if
+        Navidrome couldn't be asked. The last one is kept, so the settings page only has it
+        fetched once a song.
+        """
+        if not art:
+            return None
+        if self._cover is not None and self._cover[0] == art:
+            return self._cover[1]
+        try:
+            if not network.online():
+                raise requests.ConnectionError("No network connection")
+            response = self._session.get(f"{self.url}/rest/getCoverArt",
+                                         params={**self._sign_in(), "id": art, "size": COVER_SIZE},
+                                         timeout=REQUEST_TIMEOUT)
+            response.raise_for_status()
+        except requests.RequestException as e:
+            self._failure_message(e)
+            return None
+        kind = response.headers.get("Content-Type", "")
+        if not kind.startswith("image/"):
+            return None
+        self._cover = (art, (response.content, kind))
+        return self._cover[1]
+
+    def playlist_covers(self, names: List[str]) -> Dict[str, Optional[Tuple[bytes, str]]]:
+        """
+        The covers of the user's playlists named - Navidrome's own, made from what's in each -
+        for the Nova view's playlist tiles. One ask for the playlists, then one for each cover;
+        the first which fails ends it, so a Navidrome which is down costs one wait, not one a cover.
+
+        Returns:
+            By name: the picture and its type, or None for a playlist with no cover. One which
+            couldn't be read is left out.
+        """
+        covers: Dict[str, Optional[Tuple[bytes, str]]] = {}
+        try:
+            found = self._call("getPlaylists").get("playlists", {}).get("playlist") or []
+            art = {playlist.get("name"): playlist.get("coverArt") for playlist in found}
+            for name in names:
+                if not art.get(name):
+                    covers[name] = None
+                    continue
+                if not network.online():
+                    raise requests.ConnectionError("No network connection")
+                response = self._session.get(f"{self.url}/rest/getCoverArt",
+                                             params={**self._sign_in(), "id": art[name], "size": COVER_SIZE},
+                                             timeout=REQUEST_TIMEOUT)
+                try:
+                    response.raise_for_status()
+                except requests.HTTPError:
+                    # Navidrome answered, but not with this cover: the rest are still asked for.
+                    continue
+                kind = response.headers.get("Content-Type", "")
+                covers[name] = (response.content, kind) if kind.startswith("image/") else None
+        except (requests.RequestException, NavidromeError) as e:
+            self._failure_message(e)
+        return covers
+
+    def playlists(self) -> List[str]:
+        """The names of the user's playlists, for the settings page to offer - none if Navidrome couldn't be asked."""
+        try:
+            found = self._call("getPlaylists").get("playlists", {}).get("playlist") or []
+        except (requests.RequestException, NavidromeError) as e:
+            self._failure_message(e)
+            return []
+        return sorted({playlist["name"] for playlist in found if playlist.get("name")}, key=str.lower)
+
 
 class NavidromePlayer(NavidromeChooser):
     """Finds music on Navidrome and plays it through the assistant's speaker."""
@@ -1175,7 +1248,7 @@ class NavidromePlayer(NavidromeChooser):
         self._repeat = "off"
         self._shuffle = False
         # The last cover fetched, by its id, so the settings page only has it fetched
-        # once a song - see cover.
+        # once a song - see _cover_art.
         self._cover: Optional[Tuple[str, Tuple[bytes, str]]] = None
         # Set by close, which ends _play_queue's thread. Without it, the thread waited
         # for something to play for ever, and held the whole of a satellite's old
@@ -1382,69 +1455,7 @@ class NavidromePlayer(NavidromeChooser):
         """
         with self._lock:
             song = self._queue[self._index] if self._index < len(self._queue) else {}
-        art = song.get("coverArt")
-        if not art:
-            return None
-        if self._cover is not None and self._cover[0] == art:
-            return self._cover[1]
-        try:
-            if not network.online():
-                raise requests.ConnectionError("No network connection")
-            response = self._session.get(f"{self.url}/rest/getCoverArt",
-                                         params={**self._sign_in(), "id": art, "size": COVER_SIZE},
-                                         timeout=REQUEST_TIMEOUT)
-            response.raise_for_status()
-        except requests.RequestException as e:
-            self._failure_message(e)
-            return None
-        kind = response.headers.get("Content-Type", "")
-        if not kind.startswith("image/"):
-            return None
-        self._cover = (art, (response.content, kind))
-        return self._cover[1]
-
-    def playlist_covers(self, names: List[str]) -> Dict[str, Optional[Tuple[bytes, str]]]:
-        """
-        The covers of the user's playlists named - Navidrome's own, made from what's in each -
-        for the Nova view's playlist tiles. One ask for the playlists, then one for each cover;
-        the first which fails ends it, so a Navidrome which is down costs one wait, not one a cover.
-
-        Returns:
-            By name: the picture and its type, or None for a playlist with no cover. One which
-            couldn't be read is left out.
-        """
-        covers: Dict[str, Optional[Tuple[bytes, str]]] = {}
-        try:
-            found = self._call("getPlaylists").get("playlists", {}).get("playlist") or []
-            art = {playlist.get("name"): playlist.get("coverArt") for playlist in found}
-            for name in names:
-                if not art.get(name):
-                    covers[name] = None
-                    continue
-                if not network.online():
-                    raise requests.ConnectionError("No network connection")
-                response = self._session.get(f"{self.url}/rest/getCoverArt",
-                                             params={**self._sign_in(), "id": art[name], "size": COVER_SIZE},
-                                             timeout=REQUEST_TIMEOUT)
-                try:
-                    response.raise_for_status()
-                except requests.HTTPError:
-                    # Navidrome answered, but not with this cover: the rest are still asked for.
-                    continue
-                kind = response.headers.get("Content-Type", "")
-                covers[name] = (response.content, kind) if kind.startswith("image/") else None
-        except (requests.RequestException, NavidromeError) as e:
-            self._failure_message(e)
-        return covers
-
-    def playlists(self) -> List[str]:
-        """The names of the user's playlists, for the settings page to offer - none if Navidrome couldn't be asked."""
-        try:
-            found = self._call("getPlaylists").get("playlists", {}).get("playlist") or []
-        except (requests.RequestException, NavidromeError) as e:
-            self._failure_message(e)
-            return []
-        return sorted({playlist["name"] for playlist in found if playlist.get("name")}, key=str.lower)
+        return self._cover_art(song.get("coverArt"))
 
     def get_volume(self) -> int:
         return self.volume.percent("music")
