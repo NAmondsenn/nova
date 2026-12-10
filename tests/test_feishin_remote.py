@@ -585,6 +585,53 @@ def test_feishin_quitting_mid_request_answers_closed(made):
     until(lambda: remote.states[-1] is None)
 
 
+def test_an_unanswered_song_opens_feishin_once_then_fails(made, monkeypatch):
+    # Feishin's server drops a request its renderer never answers (index.ts:191-202), as when its
+    # window is closed on the Mac: Nova opens Feishin once, tries the song again, then gives up,
+    # rather than waiting on every song with every later command queued behind it.
+    monkeypatch.setattr(feishin_remote, "ACK_WAIT", 0.2)
+    app = FakeFeishin()
+    opened = []
+    remote = started(made, app, open_app=lambda: opened.append(True) or True)
+    app.play_track = lambda sock, message: None
+    began = time.monotonic()
+    assert remote.do("play_songs", ids=[f"song-{n}" for n in range(100)], index=0, position=0) == (False, "failed")
+    assert time.monotonic() - began < 1.5
+    assert opened == [True]
+    assert [each["id"] for each in app.events()] == ["song-0", "song-0"]
+    began = time.monotonic()
+    assert remote.do("pause") == (True, None)
+    assert time.monotonic() - began < 0.2
+    assert app.events()[-1] == {"event": "pause"}
+
+
+def test_a_song_answered_after_feishin_is_opened_plays(made, monkeypatch):
+    monkeypatch.setattr(feishin_remote, "ACK_WAIT", 0.2)
+    app = FakeFeishin()
+    answering = FakeFeishin.play_track.__get__(app)
+    app.play_track = lambda sock, message: None
+    remote = started(made, app, open_app=lambda: setattr(app, "play_track", answering) or True)
+    assert remote.do("play_songs", ids=["song-a", "song-b"], index=0, position=0) == (True, None)
+    assert [(each["id"], each["playType"]) for each in app.events()] == [
+        ("song-a", "now"), ("song-a", "now"), ("song-b", "last")]
+    until(lambda: remote.states[-1]["queue"] == ["song-a", "song-b"])
+
+
+def test_adding_songs_has_a_deadline(made, monkeypatch):
+    monkeypatch.setattr(feishin_remote, "REQUEST_DEADLINE", 0.3)
+    app = FakeFeishin()
+    remote = started(made, app)
+    answering = FakeFeishin.play_track.__get__(app)
+
+    def slowly(sock, message):
+        threading.Timer(0.1, lambda: answering(sock, message)).start()
+    app.play_track = slowly
+    began = time.monotonic()
+    assert remote.do("add_songs", ids=["song-a"] * 20) == (False, "failed")
+    assert time.monotonic() - began < 0.6
+    assert 2 <= len(app.events()) < 20
+
+
 def test_stopping_stops_and_says_none(made):
     app = FakeFeishin()
     remote = started(made, app)

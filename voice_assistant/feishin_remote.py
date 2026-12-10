@@ -64,6 +64,11 @@ SILENT = 30.0
 # gives up on its own renderer after 15 (index.ts:188-202).
 ACK_WAIT = 16.0
 
+# The longest a play_songs or add_songs may take, in seconds, after which the rest of its songs
+# aren't sent and it answers "failed": under the 90 the brain waits, so one stuck request can't
+# keep every command after it waiting.
+REQUEST_DEADLINE = 75.0
+
 # How long to wait for the queue Feishin pushes after songs are added (it waits 250 ms for
 # more changes first) and for a jumped-to song to become the current one, in seconds.
 SETTLE_WAIT = 5.0
@@ -99,6 +104,9 @@ REPEAT_ORDER = ("off", "track", "all")
 
 # Feishin's play types for play-track (types.ts:122-130).
 NOW, LAST = "now", "last"
+
+# What a play-track Feishin never answered is taken as having said.
+TIMED_OUT = "timed out"
 
 # websocket-client's opcodes for a text frame and a close frame.
 _TEXT, _CLOSE = 1, 8
@@ -385,15 +393,9 @@ class FeishinRemote:
                 or not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < len(ids)
                 or not _number(position)):
             return False, "failed"
-        # The places in ids of the songs Feishin took. The first it takes replaces its queue.
-        landed = []
-        mark = 0
-        for place, id in enumerate(ids):
-            error, mark = self._play_track(id, LAST if landed else NOW)
-            if error == NO_SERVER:
-                return False, "signed_out"
-            if error is None:
-                landed.append(place)
+        problem, landed, mark = self._add_each(ids, replace=True)
+        if problem:
+            return False, problem
         if not landed:
             return False, "failed"
         items = self._settle(mark)
@@ -412,18 +414,65 @@ class FeishinRemote:
         """Adds these songs to the end of Feishin's queue."""
         if not isinstance(ids, list) or not ids or not all(isinstance(each, str) and each for each in ids):
             return False, "failed"
-        took = False
-        mark = 0
-        for id in ids:
-            error, mark = self._play_track(id, LAST)
-            if error == NO_SERVER:
-                return False, "signed_out"
-            took = took or error is None
-        if not took:
+        problem, landed, mark = self._add_each(ids, replace=False)
+        if problem:
+            return False, problem
+        if not landed:
             return False, "failed"
         # So a jump which follows finds these songs in the queue.
         self._settle(mark)
         return True, None
+
+    def _add_each(self, ids: List[str], replace: bool) -> Tuple[Optional[str], List[int], int]:
+        """
+        Has Feishin add these songs one by one, each answered before the next is sent.
+
+        A play-track Feishin doesn't answer is most likely its renderer not hearing it - on the Mac,
+        Feishin's window closed (index.ts:191-202 says as much) - so Feishin is opened, which brings
+        the window back, and that song tried once more; a second unanswered one ends the request.
+        So does REQUEST_DEADLINE, so one stuck request can't hold up every command after it.
+
+        Args:
+            ids: The song ids.
+            replace: Whether the first song Feishin takes replaces its queue (play_songs) rather
+                than going on the end of it (add_songs).
+
+        Returns:
+            Why it stopped part way, as one of protocol.FEISHIN_PROBLEMS, or None; the places in
+            ids of the songs Feishin took; and how many queues it had pushed when it answered the last.
+        """
+        deadline = time.monotonic() + REQUEST_DEADLINE
+        landed: List[int] = []
+        mark = 0
+        reopened = False
+        for place, id in enumerate(ids):
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    logger.warning(f"Feishin took over {REQUEST_DEADLINE:.0f} seconds over the songs, so the rest "
+                                   f"weren't sent")
+                    return "failed", landed, mark
+                error, mark = self._play_track(id, NOW if replace and not landed else LAST, min(ACK_WAIT, left))
+                if error != TIMED_OUT:
+                    break
+                if reopened:
+                    logger.warning("Feishin still isn't answering, so the rest of the songs weren't sent")
+                    return "failed", landed, mark
+                reopened = True
+                self._reopen()
+            if error == NO_SERVER:
+                return "signed_out", landed, mark
+            if error is None:
+                landed.append(place)
+        return None, landed, mark
+
+    def _reopen(self):
+        """Opens Feishin, which is already running, to bring its window back so it hears its remote again."""
+        try:
+            if self._open_app is not None:
+                self._open_app()
+        except Exception as error:
+            logger.warning(f"Couldn't open Feishin: {error}")
 
     def _jump(self, index) -> Tuple[bool, Optional[str]]:
         """Plays the song at this place in Feishin's whole queue."""
@@ -444,12 +493,17 @@ class FeishinRemote:
             self._wait_until(reached, CONFIRM_WAIT)
         return True, None
 
-    def _play_track(self, id: str, play_type: str) -> Tuple[Optional[str], int]:
+    def _play_track(self, id: str, play_type: str, wait: float) -> Tuple[Optional[str], int]:
         """
         Has Feishin add one song, and waits for it to say it has.
 
+        Args:
+            id: The song's id.
+            play_type: NOW or LAST.
+            wait: The longest to wait for its answer, in seconds.
+
         Returns:
-            Feishin's error (None if it took the song, "timed out" if it didn't answer), and how
+            Feishin's error (None if it took the song, TIMED_OUT if it didn't answer), and how
             many queues it had pushed when it answered.
         """
         request = f"nova-{next(self._requests)}"
@@ -460,7 +514,7 @@ class FeishinRemote:
             self._send({"event": "play-track", "id": id, "playType": play_type, "requestId": request})
             with self._lock:
                 self._changed.wait_for(lambda: self._acks[request] is not _WAITING
-                                       or self._generation != generation or not self._connected, ACK_WAIT)
+                                       or self._generation != generation or not self._connected, wait)
                 answer = self._acks[request]
         finally:
             with self._lock:
@@ -471,7 +525,7 @@ class FeishinRemote:
                     raise _Gone()
                 pushes = self._queue_pushes
             logger.warning("Feishin didn't say whether it took a song")
-            return "timed out", pushes
+            return TIMED_OUT, pushes
         error, pushes = answer
         if error is not None and error != NO_SERVER:
             logger.info(f"Feishin couldn't add a song: {str(error)[:100]}")
