@@ -716,7 +716,7 @@ def test_the_mac_requirements_are_pinned():
     pc = dict(line.split("==") for line in read(os.path.join(ROOT, "requirements-pc.txt")).splitlines()
               if line and not line.startswith("#"))
     for name in ("cffi", "numpy", "pycparser", "python-dotenv", "PyYAML", "sounddevice", "soundfile", "soxr",
-                 "typing_extensions", "zstandard"):
+                 "typing_extensions", "websocket-client", "zstandard"):
         assert pins[name] == pc[name]
 
 
