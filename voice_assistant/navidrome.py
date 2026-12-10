@@ -978,88 +978,11 @@ class NavidromeLibrary:
         return None
 
 
-class NavidromePlayer(NavidromeLibrary):
-    """Finds music on Navidrome and plays it through the assistant's speaker."""
-
-    name = "Navidrome"
-    # It's on the local network, so it carries on with the internet down.
-    needs_internet = False
-
-    def __init__(self, url: str, username: str, password: str, speaker, volume):
-        """
-        Args:
-            url: Navidrome's address, e.g. "http://navidrome.local:4533".
-            username: The Navidrome user to sign in as.
-            password: Its password.
-            speaker: The Speaker to play through.
-            volume: The VolumeControl, which keeps the music's own volume.
-        """
-        super().__init__(url, username, password)
-        self.speaker = speaker
-        self.volume = volume
-
-        self._lock = threading.Condition()
-        # What's playing and what's next, in the order it'll be played, and the
-        # order it was in before any shuffling.
-        self._queue: List[Dict] = []
-        self._unshuffled: List[Dict] = []
-        self._index = 0
-        # How far into its song the playing one began, in seconds - not 0 for music
-        # another player handed over part way through. See hand_over.
-        self._offset = 0.0
-        # Changed by anything which changes what plays next - skipping, a new
-        # request - so the song which was stopped for it doesn't move the queue on
-        # as well, as if it had finished by itself.
-        self._turn = 0
-        self._playback = None
-        self._paused = False
-        # While the assistant is talking, and whether the music carries on after it -
-        # see pause_for_speech.
-        self._talking = False
-        self._resume_after = False
-        self._interrupted = False
-        # Whether music was asked for while the assistant talked - see asked_for.
-        self._asked_while_talking = False
-        # How much of the music volume it plays at - see set_share.
-        self._share = 1.0
-        self._repeat = "off"
-        self._shuffle = False
-        # The last cover fetched, by its id, so the settings page only has it fetched
-        # once a song - see cover.
-        self._cover: Optional[Tuple[str, Tuple[bytes, str]]] = None
-        # Set by close, which ends _play_queue's thread. Without it, the thread waited
-        # for something to play for ever, and held the whole of a satellite's old
-        # session after it connected again.
-        self._closed = False
-
-        threading.Thread(target=self._play_queue, daemon=True, name="navidrome").start()
-
-    @classmethod
-    def from_config(cls, config, password: Optional[str], speaker, volume) -> Optional["NavidromePlayer"]:
-        """
-        The Navidrome config.yaml points at, or None if it isn't set up.
-
-        Args:
-            config: Configs loaded from config.yaml - navidrome.url and username.
-            password: NAVIDROME_PASSWORD from .env.
-            speaker: The Speaker to play through.
-            volume: The VolumeControl.
-
-        Returns:
-            A NavidromePlayer, or None without an address, a username and a password.
-        """
-        settings = config.section("navidrome")
-        url, username = (settings.get("url") or "").strip(), (settings.get("username") or "").strip()
-        if not url or not username:
-            logger.warning("music.player is navidrome, but navidrome.url or navidrome.username isn't set")
-            return None
-        if not password:
-            logger.warning("music.player is navidrome, but NAVIDROME_PASSWORD isn't in .env")
-            return None
-        logger.info(f"Navidrome at {url}, as {username}")
-        return cls(url, username, password, speaker, volume)
-
-    # Finding music
+class NavidromeChooser(NavidromeLibrary):
+    """
+    Chooses the songs to play for what was asked for, whoever then plays them: Nova's own
+    player, or another one which plays Navidrome's songs.
+    """
 
     def _find_song(self, query: str) -> Tuple[List[Dict], str]:
         """
@@ -1158,6 +1081,134 @@ class NavidromePlayer(NavidromeLibrary):
         random.shuffle(songs)
         return songs, "your liked songs"
 
+    def songs_for(self, query: Optional[str], search_type: Optional[str]) -> Tuple[List[Dict], str]:
+        """
+        The songs to queue for something asked for.
+
+        Args:
+            query: What to play, e.g. "Gooba by 6ix9ine", or None for the liked songs - or,
+                with none of those, random ones from the library.
+            search_type: "track", "artist", "album" or "playlist" (a genre or mood).
+
+        Returns:
+            The songs, at most MOST_SONGS, and what to say is playing - empty if nothing
+            was found. Raises what the finders do: requests.RequestException,
+            NavidromeError or ValueError, for Navidrome not being asked.
+        """
+        if not query:
+            songs, said = self._liked_songs()
+            if not songs:
+                songs = self._call("getRandomSongs", size=MOST_SONGS).get("randomSongs", {}).get("song") or []
+                said = "something from your library"
+        elif search_type == "artist":
+            songs, said = self._find_artist(query)
+        elif search_type == "album":
+            songs, said = self._find_album(query)
+        elif search_type == "playlist":
+            songs, said = self._find_genre(query)
+        else:
+            songs, said = self._find_song(query)
+        return songs[:MOST_SONGS], said
+
+    def playlist_songs(self, name: str, exact: bool = False, playlist_id: Optional[str] = None
+                       ) -> Tuple[List[Dict], str]:
+        """
+        The songs to queue for one of the user's playlists, shuffled.
+
+        Args:
+            name: The playlist name as the user said it.
+            exact: Whether only a playlist of just this name will do - see _find_playlist.
+            playlist_id: Only the playlist of this id - see _find_playlist.
+
+        Returns:
+            The songs, at most MOST_SONGS, and the playlist's name - empty if there is
+            none. Raises what songs_for does.
+        """
+        songs, said = self._find_playlist(name, exact, playlist_id)
+        return songs[:MOST_SONGS], said
+
+
+class NavidromePlayer(NavidromeChooser):
+    """Finds music on Navidrome and plays it through the assistant's speaker."""
+
+    name = "Navidrome"
+    # It's on the local network, so it carries on with the internet down.
+    needs_internet = False
+
+    def __init__(self, url: str, username: str, password: str, speaker, volume):
+        """
+        Args:
+            url: Navidrome's address, e.g. "http://navidrome.local:4533".
+            username: The Navidrome user to sign in as.
+            password: Its password.
+            speaker: The Speaker to play through.
+            volume: The VolumeControl, which keeps the music's own volume.
+        """
+        super().__init__(url, username, password)
+        self.speaker = speaker
+        self.volume = volume
+
+        self._lock = threading.Condition()
+        # What's playing and what's next, in the order it'll be played, and the
+        # order it was in before any shuffling.
+        self._queue: List[Dict] = []
+        self._unshuffled: List[Dict] = []
+        self._index = 0
+        # How far into its song the playing one began, in seconds - not 0 for music
+        # another player handed over part way through. See hand_over.
+        self._offset = 0.0
+        # Changed by anything which changes what plays next - skipping, a new
+        # request - so the song which was stopped for it doesn't move the queue on
+        # as well, as if it had finished by itself.
+        self._turn = 0
+        self._playback = None
+        self._paused = False
+        # While the assistant is talking, and whether the music carries on after it -
+        # see pause_for_speech.
+        self._talking = False
+        self._resume_after = False
+        self._interrupted = False
+        # Whether music was asked for while the assistant talked - see asked_for.
+        self._asked_while_talking = False
+        # How much of the music volume it plays at - see set_share.
+        self._share = 1.0
+        self._repeat = "off"
+        self._shuffle = False
+        # The last cover fetched, by its id, so the settings page only has it fetched
+        # once a song - see cover.
+        self._cover: Optional[Tuple[str, Tuple[bytes, str]]] = None
+        # Set by close, which ends _play_queue's thread. Without it, the thread waited
+        # for something to play for ever, and held the whole of a satellite's old
+        # session after it connected again.
+        self._closed = False
+
+        threading.Thread(target=self._play_queue, daemon=True, name="navidrome").start()
+
+    @classmethod
+    def from_config(cls, config, password: Optional[str], speaker, volume) -> Optional["NavidromePlayer"]:
+        """
+        The Navidrome config.yaml points at, or None if it isn't set up.
+
+        Args:
+            config: Configs loaded from config.yaml - navidrome.url and username.
+            password: NAVIDROME_PASSWORD from .env.
+            speaker: The Speaker to play through.
+            volume: The VolumeControl.
+
+        Returns:
+            A NavidromePlayer, or None without an address, a username and a password.
+        """
+        settings = config.section("navidrome")
+        url, username = (settings.get("url") or "").strip(), (settings.get("username") or "").strip()
+        if not url or not username:
+            logger.warning("music.player is navidrome, but navidrome.url or navidrome.username isn't set")
+            return None
+        if not password:
+            logger.warning("music.player is navidrome, but NAVIDROME_PASSWORD isn't in .env")
+            return None
+        logger.info(f"Navidrome at {url}, as {username}")
+        return cls(url, username, password, speaker, volume)
+
     # What the assistant asks for
 
     def play(self, query: Optional[str] = None, search_type: Optional[str] = None) -> Dict:
@@ -1179,18 +1230,7 @@ class NavidromePlayer(NavidromeLibrary):
                     if self._index < len(self._queue):
                         self._carry_on()
                         return {"success": True, "message": "Resumed playback", "silent": True}
-                songs, said = self._liked_songs()
-                if not songs:
-                    songs = self._call("getRandomSongs", size=MOST_SONGS).get("randomSongs", {}).get("song") or []
-                    said = "something from your library"
-            elif search_type == "artist":
-                songs, said = self._find_artist(query)
-            elif search_type == "album":
-                songs, said = self._find_album(query)
-            elif search_type == "playlist":
-                songs, said = self._find_genre(query)
-            else:
-                songs, said = self._find_song(query)
+            songs, said = self.songs_for(query, search_type)
         except (requests.RequestException, NavidromeError, ValueError) as e:
             return {"success": False, "message": self._failure_message(e)}
 
@@ -1201,7 +1241,7 @@ class NavidromePlayer(NavidromeLibrary):
                 # so whoever asked can offer to download it.
                 result["missing"] = True
             return result
-        self._start(songs[:MOST_SONGS])
+        self._start(songs)
         logger.info(f"Playing {said} ({len(songs)} song{'s' if len(songs) != 1 else ''} queued)")
         return {"success": True, "message": f"Playing {said}"}
 
@@ -1217,13 +1257,13 @@ class NavidromePlayer(NavidromeLibrary):
                 the id when it made it - and say it's missing if it's gone, not look by name.
         """
         try:
-            songs, said = self._find_playlist(name, exact, playlist_id)
+            songs, said = self.playlist_songs(name, exact, playlist_id)
         except (requests.RequestException, NavidromeError, ValueError) as e:
             return {"success": False, "message": self._failure_message(e)}
         if not songs:
             # Navidrome hasn't got it, which isn't the same as not being able to ask.
             return {"success": False, "message": f"I couldn't find a playlist called {name}.", "missing": True}
-        self._start(songs[:MOST_SONGS])
+        self._start(songs)
         return {"success": True, "message": f"Playing {said}"}
 
     def pause(self) -> Dict:
