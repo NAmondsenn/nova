@@ -356,6 +356,9 @@ def brain(monkeypatch):
 @pytest.fixture
 def make(tmp_path, monkeypatch, make_config):
     monkeypatch.setenv("NOVA_BACKEND_TOKEN", PASSWORD)
+    # Feishin's remote only where a test sets it up, whatever the machine running these has.
+    for name in ("FEISHIN_REMOTE_USER", "FEISHIN_REMOTE_PASSWORD", "FEISHIN_REMOTE_PORT"):
+        monkeypatch.delenv(name, raising=False)
     # Never the real data folder: running the satellite leaves a mark there.
     monkeypatch.setattr(satellite, "RUNNING_MARK", str(tmp_path / "running"))
     monkeypatch.setattr(satellite, "MIC_MUTE_FILE", str(tmp_path / "mic_muted_until.json"))
@@ -1402,7 +1405,7 @@ def test_the_away_report_is_sent_on_connecting(brain, make, tmp_path):
                              "unclean": True, "speaker": None,
                              "push_to_talk": False, "machine": "pi", "saves_notes": False,
                              "media_controls": False, "opens": False, "system_volume": False,
-                             "approves": False, "conversations": True, "fresh": True,
+                             "approves": False, "conversations": True, "fresh": True, "feishin": False,
                              "version": None, "updates": False, "update_format": None}]
 
 
@@ -6357,3 +6360,271 @@ def test_a_result_which_makes_no_sense_is_dropped_not_sent(brain, make, updates,
     assert wait_for(lambda: not (tmp_path / "update" / "result.json").exists())
     time.sleep(0.1)
     assert results(brain) == []
+
+
+# Music in Feishin, the music app on the computer - see docs/decisions/0046
+
+class FakeFeishinRemote:
+    """Stands in for FeishinRemote, keeping what it was made with and asked - each answered as the test says."""
+
+    made = []
+
+    def __init__(self, user, password, port=4333, connect=None, open_app=None, on_state=None):
+        self.user, self.password, self.port = user, password, port
+        self.open_app = open_app
+        self.on_state = on_state
+        self.started = self.stopped = 0
+        self.asked = []
+        self.answer = (True, None)
+        # Set by a test to hold do() until it's let go.
+        self.hold = None
+        FakeFeishinRemote.made.append(self)
+
+    def start(self):
+        self.started += 1
+
+    def stop(self):
+        self.stopped += 1
+
+    def do(self, action, **fields):
+        self.asked.append((action, fields))
+        if self.hold is not None:
+            self.hold.wait(5)
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+
+FEISHIN_APP = {"id": "eeeeeeeeeeee", "name": "Feishin", "kind": "app", "target": "shell:AppsFolder\\feishin"}
+
+FEISHIN_STATE = {"song": {"id": "song-1", "title": "Song", "artist": "Band", "album": "Album", "duration": 200.0},
+                 "playing": True, "position": 12, "volume": 30, "shuffle": False, "repeat": "off",
+                 "queue": ["song-1", "song-2"], "index": 0, "start": 0, "length": 2}
+
+
+@pytest.fixture
+def feishin(monkeypatch):
+    """Has satellites make a fake FeishinRemote, with the remote's login in the environment, and gives those made."""
+    FakeFeishinRemote.made = []
+    monkeypatch.setattr(satellite, "FeishinRemote", FakeFeishinRemote)
+    monkeypatch.setenv("FEISHIN_REMOTE_USER", "nova")
+    monkeypatch.setenv("FEISHIN_REMOTE_PASSWORD", "a-long-remote-password")
+    return FakeFeishinRemote.made
+
+
+def set_to_feishin(brain, made, on=True):
+    """The brain says this satellite plays its music in Feishin, or not, and waits for it to be taken."""
+    brain.say("state", volumes={}, muted=False, app={"feishin": on})
+    assert wait_for(lambda: (made._feishin is not None) is on)
+
+
+def feishin_answers(brain):
+    return brain.messages("feishin_done")
+
+
+def ask_feishin(brain, id, **fields):
+    brain.say("feishin", id=id, **fields)
+    assert wait_for(lambda: any(answer["id"] == id for answer in feishin_answers(brain)))
+    return next(answer for answer in feishin_answers(brain) if answer["id"] == id)
+
+
+def test_hello_says_feishin_only_with_a_password_on_pc_or_mac(brain, make, monkeypatch, feishin):
+    # A Pi has no Feishin, password or not.
+    made = pressable(brain, make)
+    assert brain.hellos[-1]["feishin"] is False
+    made.stop()
+    assert wait_for(lambda: made.exited)
+
+    # A PC without the remote's password can't drive it.
+    monkeypatch.setattr(satellite, "machine_kind", lambda: "pc")
+    monkeypatch.delenv("FEISHIN_REMOTE_PASSWORD")
+    made = pressable(brain, make)
+    assert brain.hellos[-1]["feishin"] is False
+    made.stop()
+    assert wait_for(lambda: made.exited)
+
+    # A PC or a Mac with it can.
+    monkeypatch.setenv("FEISHIN_REMOTE_PASSWORD", "a-long-remote-password")
+    for kind in ("pc", "mac"):
+        monkeypatch.setattr(satellite, "machine_kind", lambda: kind)
+        made = pressable(brain, make)
+        assert brain.hellos[-1]["feishin"] is True
+        made.stop()
+        assert wait_for(lambda: made.exited)
+    # And nothing is made until the brain says it plays its music there.
+    assert feishin == []
+
+
+def test_app_setting_starts_and_stops_the_remote(brain, make, pc, feishin, monkeypatch, caplog):
+    monkeypatch.setenv("FEISHIN_REMOTE_PORT", "4444")
+    made = pressable(brain, make)
+    set_to_feishin(brain, made)
+    (remote,) = feishin
+    assert (remote.user, remote.password, remote.port, remote.started) == ("nova", "a-long-remote-password", 4444, 1)
+    # Said again with every state, it's still the one remote.
+    set_to_feishin(brain, made)
+    brain.say("ping")
+    time.sleep(0.1)
+    assert len(feishin) == 1 and remote.stopped == 0
+
+    # Back to Nova's own player: stopped. Left out of the app's settings is Nova's too.
+    set_to_feishin(brain, made, on=False)
+    assert wait_for(lambda: remote.stopped == 1)
+    set_to_feishin(brain, made)
+    assert len(feishin) == 2 and feishin[1].started == 1
+    brain.say("state", volumes={}, muted=False, app={"shortcut": "ctrl+alt+n"})
+    assert wait_for(lambda: made._feishin is None and feishin[1].stopped == 1)
+
+    # One which isn't true or false changes nothing, and is logged.
+    set_to_feishin(brain, made)
+    with caplog.at_level(logging.WARNING):
+        brain.say("state", volumes={}, muted=False, app={"feishin": "yes"})
+        assert wait_for(lambda: app_warnings(caplog, "feishin"))
+    assert made._feishin is feishin[2] and feishin[2].stopped == 0
+
+    # Stopped with the satellite.
+    made.stop()
+    assert wait_for(lambda: made.exited)
+    assert feishin[2].stopped == 1
+
+
+def test_feishin_is_opened_from_this_computers_list_of_apps(brain, make, pc, feishin, monkeypatch):
+    monkeypatch.setattr(satellite, "pc_apps", types.SimpleNamespace(
+        catalogue=lambda: [dict(app) for app in PC_APPS + [FEISHIN_APP]]))
+    made = pressable(brain, make)
+    assert wait_for(lambda: len(made._apps) == 3)
+    set_to_feishin(brain, made)
+    assert feishin[0].open_app() is True
+    assert pc.started == [FEISHIN_APP["target"]]
+
+    # Not on this computer: it can't be opened.
+    with made._apps_lock:
+        made._apps = {app["id"]: app for app in PC_APPS}
+    assert feishin[0].open_app() is False
+    assert pc.started == [FEISHIN_APP["target"]]
+
+
+def test_without_a_password_the_setting_is_let_go(brain, make, pc, feishin, monkeypatch):
+    monkeypatch.delenv("FEISHIN_REMOTE_PASSWORD")
+    made = pressable(brain, make)
+    brain.say("state", volumes={}, muted=False, app={"feishin": True})
+    brain.say("ping")
+    time.sleep(0.2)
+    assert made._feishin is None and feishin == []
+    assert ask_feishin(brain, "feishin-1", action="pause") == {
+        "type": "feishin_done", "id": "feishin-1", "ok": False, "problem": "failed"}
+
+
+def test_feishin_message_answers_done_with_the_problem(brain, make, pc, feishin):
+    made = pressable(brain, make)
+    # Not set to Feishin: nothing is done.
+    assert ask_feishin(brain, "feishin-1", action="pause") == {
+        "type": "feishin_done", "id": "feishin-1", "ok": False, "problem": "failed"}
+    set_to_feishin(brain, made)
+    remote = feishin[0]
+
+    # Done, with what the action needs - and only that.
+    assert ask_feishin(brain, "feishin-2", action="play_songs", ids=["a", "b"], index=1, position=30) == {
+        "type": "feishin_done", "id": "feishin-2", "ok": True}
+    assert remote.asked == [("play_songs", {"ids": ["a", "b"], "index": 1, "position": 30})]
+
+    # Not done, and why.
+    remote.answer = (False, "remote_off")
+    assert ask_feishin(brain, "feishin-3", action="resume") == {
+        "type": "feishin_done", "id": "feishin-3", "ok": False, "problem": "remote_off"}
+
+    # Something which isn't an action of Feishin's is never asked of it, so never opens it.
+    assert ask_feishin(brain, "feishin-4", action="eject") == {
+        "type": "feishin_done", "id": "feishin-4", "ok": False, "problem": "failed"}
+    assert [action for action, _ in remote.asked] == ["play_songs", "resume"]
+
+    # One which fails here is said to have failed.
+    remote.answer = RuntimeError("broke")
+    assert ask_feishin(brain, "feishin-5", action="next") == {
+        "type": "feishin_done", "id": "feishin-5", "ok": False, "problem": "failed"}
+
+    # One which takes a while doesn't hold up the brain's other messages.
+    remote.answer = (True, None)
+    remote.hold = threading.Event()
+    brain.say("feishin", id="feishin-6", action="play_songs", ids=["c"], index=0, position=0)
+    assert wait_for(lambda: len(remote.asked) == 4)
+    brain.say("state", volumes={"general": 0.25}, muted=False, app={"feishin": True})
+    assert wait_for(lambda: made.state.volume("general") == 0.25)
+    assert not [answer for answer in feishin_answers(brain) if answer["id"] == "feishin-6"]
+    remote.hold.set()
+    assert wait_for(lambda: any(answer["id"] == "feishin-6" and answer["ok"] for answer in feishin_answers(brain)))
+
+    # Without an id there's nothing to answer.
+    brain.say("feishin", action="pause")
+    brain.say("ping")
+    time.sleep(0.1)
+    assert len(remote.asked) == 4
+
+
+def test_state_pushed_to_the_brain(brain, make, pc, feishin):
+    made = pressable(brain, make)
+    set_to_feishin(brain, made)
+    remote = feishin[0]
+    remote.on_state(FEISHIN_STATE)
+    assert wait_for(lambda: brain.messages("feishin_state"))
+    # Exactly this, as FeishinRemote measures it against the longest line.
+    assert brain.messages("feishin_state") == [{"type": "feishin_state", "state": FEISHIN_STATE}]
+    remote.on_state(None)
+    assert wait_for(lambda: len(brain.messages("feishin_state")) == 2)
+    assert brain.messages("feishin_state")[1] == {"type": "feishin_state", "state": None}
+    remote.on_state(FEISHIN_STATE)
+    assert wait_for(lambda: len(brain.messages("feishin_state")) == 3)
+
+    # A brain reached again hears it again, though Feishin hasn't changed.
+    brain.drop()
+    assert wait_for(lambda: not connected(made))
+    brain.received.clear()
+    brain.up = True
+    assert wait_for(lambda: connected(made))
+    assert wait_for(lambda: brain.messages("feishin_state"))
+    assert brain.messages("feishin_state") == [{"type": "feishin_state", "state": FEISHIN_STATE}]
+
+    # Set back to Nova: the brain hears there's no Feishin, and nothing more of that remote.
+    set_to_feishin(brain, made, on=False)
+    assert wait_for(lambda: len(brain.messages("feishin_state")) == 2)
+    assert brain.messages("feishin_state")[1] == {"type": "feishin_state", "state": None}
+    remote.on_state(FEISHIN_STATE)
+    brain.say("ping")
+    time.sleep(0.1)
+    assert len(brain.messages("feishin_state")) == 2
+
+
+def test_set_to_feishin_shows_no_now_playing_and_sends_no_media_keys(brain, make, windows, feishin, monkeypatch):
+    monkeypatch.setattr(satellite, "machine_kind", lambda: "pc")
+    made = tray_pressable(brain, make)
+    brain.say("now_playing", b"jpeg", state="playing", track="Song", artist="Band", album="Album", cover=True)
+    assert wait_for(lambda: made.media.shown)
+    assert made._app_state().music is True
+
+    # Set to Feishin: what was shown is cleared, cover and all, and the menu's music is greyed.
+    told = len(made.tray.changes)
+    set_to_feishin(brain, made)
+    assert wait_for(lambda: len(made.media.shown) == 2)
+    assert made.media.shown[1] == ("stopped", "", "", "", None)
+    assert made._app_state().music is False and len(made.tray.changes) > told
+    # Nothing more of Nova's is shown.
+    brain.say("now_playing", state="paused", track="Song", artist="Band", album="Album")
+    brain.say("ping")
+    time.sleep(0.1)
+    assert len(made.media.shown) == 2
+    # And no media key, nor the tray's Play / Pause or Next, reaches Nova's music.
+    made.media.on_button("pause")
+    made._menu_chosen("play_pause")
+    made._menu_chosen("next")
+    brain.say("ping")
+    time.sleep(0.1)
+    assert brain.messages("media") == []
+
+    # Back to Nova: as before.
+    set_to_feishin(brain, made, on=False)
+    assert made._app_state().music is True
+    brain.say("now_playing", state="playing", track="Other", artist="Band", album="Album")
+    assert wait_for(lambda: len(made.media.shown) == 3)
+    assert made.media.shown[2][:4] == ("playing", "Other", "Band", "Album")
+    made.media.on_button("pause")
+    assert wait_for(lambda: brain.messages("media") == [{"type": "media", "action": "pause"}])
