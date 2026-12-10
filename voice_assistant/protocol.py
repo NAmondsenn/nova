@@ -35,10 +35,14 @@ After the handshake, what a satellite sends the brain:
         away (the password), signed_out: it isn't signed in to a server, failed: anything else)
     feishin_state  {"state": null or {"song": {"id": ..., "title": ..., "artist": ..., "album": ...,
         "duration": ...} or null, "playing": ..., "position": ..., "volume": 0-100, "shuffle": ...,
-        "repeat": "off"|"track"|"all", "queue": [song ids], "index": ...}}  (what Feishin is doing,
-        said as it connects and each time it changes, from a satellite which said feishin; null for no
-        connection to Feishin. The queue is in a line of JSON, so MAX_LINE long at most; index is a
-        place in it, or 0 when it is empty. parse_feishin_state checks it)
+        "repeat": "off"|"track"|"all", "queue": [song ids], "index": ..., "start": ..., "length": ...}}
+        (what Feishin is doing, said as it connects and each time it changes, from a satellite which
+        said feishin; null for no connection to Feishin. The queue is a window on Feishin's whole
+        one, as a line of JSON is only MAX_LINE long: at most FEISHIN_WINDOW ids, which the satellite
+        trims, fewer and fewer, keeping the song which is current inside it, until the encoded
+        message fits. start is the place in the whole queue of the window's first id, length how
+        long the whole queue is, and index the current song's place in the window, or 0 when it is
+        empty - so its place in the whole queue is start + index. parse_feishin_state checks it)
     approval_answer  {"id": ..., "approved": true|false}  (the user's answer to an approval, once)
     shortcut_taken  {"taken": true|false}  (whether another program has the shortcut the satellite's
         app listens on, said each time that changes and as it connects)
@@ -106,7 +110,10 @@ and what the brain sends a satellite:
         app on the satellite's own computer, answered by feishin_done, sent only to a satellite which
         said feishin; "ids"?: [song ids], "index"?: ..., "position"?: ... with play_songs, which
         replaces Feishin's queue with those songs, starts at the index and seeks to the position;
-        "index" with jump; "position" with seek, in seconds; "percent"?: 0-100 with volume; "on"?:
+        "ids" with add_songs, which adds them to the end of Feishin's queue; at most FEISHIN_CHUNK
+        ids with either, so a longer queue goes as play_songs (the first chunk, index 0, position
+        0), then add_songs for each chunk after it, then jump and seek; "index" with jump, an
+        ABSOLUTE place in Feishin's whole queue; "position" with seek, in seconds; "percent"?: 0-100 with volume; "on"?:
         true|false with shuffle; "mode"?: "off"|"track"|"all" with repeat. It is a line of JSON, so
         MAX_LINE long at most - a long queue goes in more than one)
     approval  {"id": ..., "description": ...}  (ask for the user's OK to a big action, from
@@ -174,8 +181,14 @@ MEDIA_ACTIONS = ("play", "pause", "next", "previous")
 COMPUTER_ACTIONS = ("open", "open_url", "close", "close_front", "hide", "hide_front", "volume", "mic", "power")
 
 # The things a satellite can be told to do in Feishin, as feishin's action.
-FEISHIN_ACTIONS = ("play_songs", "pause", "resume", "next", "previous", "jump", "seek", "volume", "shuffle",
+FEISHIN_ACTIONS = ("play_songs", "add_songs", "pause", "resume", "next", "previous", "jump", "seek", "volume", "shuffle",
                    "repeat")
+
+# The most song ids one play_songs or add_songs may carry, and the most a feishin_state's queue
+# window may - a line of JSON is only MAX_LINE long, which this many Navidrome ids (22 characters
+# each) leave room in.
+FEISHIN_CHUNK = 100
+FEISHIN_WINDOW = 100
 
 # Why a feishin couldn't be done, as feishin_done's problem.
 FEISHIN_PROBLEMS = ("closed", "remote_off", "refused", "signed_out", "failed")
@@ -548,9 +561,11 @@ def parse_feishin_state(raw) -> Optional[Dict]:
     Returns:
         A copy of it with nothing but what the state holds - {"song": {"id", "title", "artist",
         "album", "duration"} or None, "playing", "position", "volume", "shuffle", "repeat", "queue",
-        "index"} - or None if any of it is missing or the wrong type, a position or duration is
-        negative or not a finite number, the volume isn't 0 to 100, the repeat isn't one of
-        FEISHIN_REPEATS, or the index isn't a place in the queue (0 for an empty one). The caller
+        "index", "start", "length"} - or None if any of it is missing or the wrong type, a position or
+        duration is negative or not a finite number, the volume isn't 0 to 100, the repeat isn't one
+        of FEISHIN_REPEATS, the queue holds more than FEISHIN_WINDOW ids, the index isn't a place in
+        the queue (0 for an empty one), the start or length is negative, or the window isn't within
+        the whole queue (start plus its ids more than length). The caller
         tells "no connection" (the raw state None) from this itself.
     """
     if not isinstance(raw, dict):
@@ -564,15 +579,20 @@ def parse_feishin_state(raw) -> Optional[Dict]:
         song = {key: song[key] for key in ("id", "title", "artist", "album", "duration")}
     queue = raw.get("queue")
     index = raw.get("index")
+    start = raw.get("start")
+    length = raw.get("length")
     volume = raw.get("volume")
     if (not isinstance(raw.get("playing"), bool) or not isinstance(raw.get("shuffle"), bool)
             or not _number(raw.get("position")) or not _whole(volume) or not 0 <= volume <= 100
             or raw.get("repeat") not in FEISHIN_REPEATS
             or not isinstance(queue, list) or not all(isinstance(each, str) for each in queue)
-            or not _whole(index) or not 0 <= index < max(len(queue), 1)):
+            or len(queue) > FEISHIN_WINDOW
+            or not _whole(index) or not 0 <= index < max(len(queue), 1)
+            or not _whole(start) or not _whole(length) or start < 0 or start + len(queue) > length):
         return None
     return {"song": song, "playing": raw["playing"], "position": raw["position"], "volume": volume,
-            "shuffle": raw["shuffle"], "repeat": raw["repeat"], "queue": list(queue), "index": index}
+            "shuffle": raw["shuffle"], "repeat": raw["repeat"], "queue": list(queue), "index": index,
+            "start": start, "length": length}
 
 
 def _flag(name: str, hello: Dict, key: str, meaning: str) -> bool:

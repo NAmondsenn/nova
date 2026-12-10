@@ -988,11 +988,15 @@ class RemoteSatellite:
             if it didn't answer in time, the message couldn't be sent or the satellite went.
 
         Raises:
-            ValueError: The action isn't one, or the message would be longer than a line may be,
-                which the satellite takes for a broken link. Nothing has been sent.
+            ValueError: The action isn't one, it carries more than protocol.FEISHIN_CHUNK ids, or
+                the message would be longer than a line may be, which the satellite takes for a
+                broken link. Nothing has been sent.
         """
         if action not in protocol.FEISHIN_ACTIONS:
             raise ValueError(f"Not something Feishin is asked to do: {action!r}")
+        ids = fields.get("ids")
+        if isinstance(ids, (list, tuple)) and len(ids) > protocol.FEISHIN_CHUNK:
+            raise ValueError(f"{len(ids)} songs is more than one request to Feishin carries")
         id = f"feishin-{next(_feishin_ids)}"
         if len(json.dumps({"type": "feishin", "id": id, "action": action, **fields})) >= protocol.MAX_LINE:
             raise ValueError("A request to Feishin is too long for one line")

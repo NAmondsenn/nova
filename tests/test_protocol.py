@@ -378,7 +378,7 @@ def _feishin_state(**changes):
     """Feishin's state as a satellite would send it, with these changed."""
     state = {"song": {"id": "s1", "title": "Song", "artist": "Artist", "album": "Album", "duration": 215.5},
              "playing": True, "position": 12.25, "volume": 40, "shuffle": False, "repeat": "off",
-             "queue": ["s0", "s1", "s2"], "index": 1}
+             "queue": ["s0", "s1", "s2"], "index": 1, "start": 4, "length": 20}
     state.update(changes)
     return state
 
@@ -387,8 +387,14 @@ def test_parse_feishin_state_accepts_the_full_shape():
     state = _feishin_state()
     assert protocol.parse_feishin_state(state) == state
     # Nothing playing: no song, an empty queue.
-    nothing = _feishin_state(song=None, playing=False, position=0, queue=[], index=0)
+    nothing = _feishin_state(song=None, playing=False, position=0, queue=[], index=0, start=0, length=0)
     assert protocol.parse_feishin_state(nothing) == nothing
+    # A window at the very end of a long queue, and one of the most ids a state may carry.
+    end = _feishin_state(start=17, length=20)
+    assert protocol.parse_feishin_state(end) == end
+    full = _feishin_state(queue=[f"s{n}" for n in range(protocol.FEISHIN_WINDOW)], index=99, start=0,
+                          length=protocol.FEISHIN_WINDOW)
+    assert protocol.parse_feishin_state(full) == full
     # Whole numbers where a satellite's JSON had them, and every repeat mode.
     for mode in ("off", "track", "all"):
         assert protocol.parse_feishin_state(_feishin_state(repeat=mode, position=3, volume=0))["repeat"] == mode
@@ -408,6 +414,17 @@ def test_parse_feishin_state_accepts_the_full_shape():
     {"index": "1"},
     {"index": True},
     {"queue": [], "index": 1},
+    {"start": -1},
+    {"start": "4"},
+    {"start": True},
+    {"start": 4.0},
+    {"length": 6},
+    {"length": -1},
+    {"length": "20"},
+    {"length": True},
+    {"length": None},
+    {"queue": [], "index": 0, "start": 0, "length": -1},
+    {"queue": [f"s{n}" for n in range(protocol.FEISHIN_WINDOW + 1)], "index": 0, "start": 0, "length": 500},
     {"repeat": "forever"},
     {"repeat": None},
     {"playing": 1},
@@ -436,11 +453,16 @@ def test_parse_feishin_state_rejects_what_is_not_a_state():
     missing = _feishin_state()
     del missing["queue"]
     assert protocol.parse_feishin_state(missing) is None
+    for key in ("start", "length"):
+        missing = _feishin_state()
+        del missing[key]
+        assert protocol.parse_feishin_state(missing) is None
 
 
 def test_feishin_actions_are_the_agreed_ones():
-    assert protocol.FEISHIN_ACTIONS == ("play_songs", "pause", "resume", "next", "previous", "jump", "seek",
-                                        "volume", "shuffle", "repeat")
+    assert protocol.FEISHIN_ACTIONS == ("play_songs", "add_songs", "pause", "resume", "next", "previous", "jump",
+                                        "seek", "volume", "shuffle", "repeat")
+    assert protocol.FEISHIN_CHUNK == 100 and protocol.FEISHIN_WINDOW == 100
 
 
 def test_a_hello_without_a_speaker_still_connects():

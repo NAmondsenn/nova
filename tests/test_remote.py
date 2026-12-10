@@ -1543,6 +1543,39 @@ def test_ask_feishin_returns_the_done_answer(pair):
     assert satellite._note_waits == {}
 
 
+def test_ask_feishin_add_songs_is_sent_with_its_ids(pair):
+    satellite, fake, serving = pair
+    results = []
+    thread = ask_feishin_in_thread(satellite, results, "add_songs", wait=5, ids=["a", "b"])
+    assert wait_for(lambda: fake.messages("feishin"))
+    [message] = fake.messages("feishin")
+    assert message["action"] == "add_songs" and message["ids"] == ["a", "b"]
+    fake.say("feishin_done", id=message["id"], ok=True)
+    thread.join(5)
+    assert results == [{"ok": True}]
+
+
+def test_ask_feishin_takes_a_chunk_of_ids_and_refuses_more(pair):
+    satellite, fake, serving = pair
+    results = []
+    ids = [f"{n:022d}" for n in range(protocol.FEISHIN_CHUNK)]
+    # A whole chunk of real-length ids fits a line, for each of the two actions which carry ids.
+    for action, fields in (("play_songs", {"index": 0, "position": 0.0}), ("add_songs", {})):
+        thread = ask_feishin_in_thread(satellite, results, action, wait=5, ids=ids, **fields)
+        assert wait_for(lambda: len(fake.messages("feishin")) == len(results) + 1)
+        fake.say("feishin_done", id=fake.messages("feishin")[-1]["id"], ok=True)
+        thread.join(5)
+    assert results == [{"ok": True}, {"ok": True}]
+    sent = len(fake.messages("feishin"))
+    # One more is too many, though short enough for a line.
+    for action, fields in (("play_songs", {"index": 0, "position": 0.0}), ("add_songs", {})):
+        with pytest.raises(ValueError):
+            satellite.ask_feishin(action, wait=0.2, ids=["x"] * (protocol.FEISHIN_CHUNK + 1), **fields)
+    fake.say("ping")
+    assert wait_for(lambda: fake.messages("pong"))
+    assert len(fake.messages("feishin")) == sent
+
+
 def test_ask_feishin_passes_on_the_problem(pair):
     satellite, fake, serving = pair
     results = []
@@ -1626,6 +1659,13 @@ def test_ask_feishin_refuses_a_message_too_long_for_a_line(pair):
     assert fake.messages("feishin") == []
 
 
+def test_ask_feishin_refuses_a_few_ids_too_long_for_a_line(pair):
+    satellite, fake, serving = pair
+    with pytest.raises(ValueError):
+        satellite.ask_feishin("add_songs", wait=0.2, ids=["x" * 100] * 50)
+    assert fake.messages("feishin") == []
+
+
 def test_the_satellite_says_it_can_drive_feishin():
     ours, theirs = socket.socketpair()
     try:
@@ -1638,7 +1678,7 @@ def test_the_satellite_says_it_can_drive_feishin():
 
 FEISHIN_STATE = {"song": {"id": "s1", "title": "Song", "artist": "Artist", "album": "Album", "duration": 215.5},
                  "playing": True, "position": 12.25, "volume": 40, "shuffle": False, "repeat": "off",
-                 "queue": ["s0", "s1"], "index": 1}
+                 "queue": ["s0", "s1"], "index": 1, "start": 5, "length": 30}
 
 
 def test_feishin_state_push_calls_the_listener():
