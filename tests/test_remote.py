@@ -1523,6 +1523,181 @@ def test_ask_computer_for_a_satellite_which_has_gone_isnt_waited_for(pair):
     assert fake.messages("computer") == []
 
 
+def ask_feishin_in_thread(satellite, results, *args, **kwargs):
+    thread = threading.Thread(target=lambda: results.append(satellite.ask_feishin(*args, **kwargs)))
+    thread.start()
+    return thread
+
+
+def test_ask_feishin_returns_the_done_answer(pair):
+    satellite, fake, serving = pair
+    results = []
+    thread = ask_feishin_in_thread(satellite, results, "play_songs", wait=5, ids=["a", "b"], index=1, position=3.5)
+    assert wait_for(lambda: fake.messages("feishin"))
+    [message] = fake.messages("feishin")
+    assert message["action"] == "play_songs" and message["ids"] == ["a", "b"]
+    assert message["index"] == 1 and message["position"] == 3.5
+    fake.say("feishin_done", id=message["id"], ok=True)
+    thread.join(5)
+    assert results == [{"ok": True}]
+    assert satellite._note_waits == {}
+
+
+def test_ask_feishin_passes_on_the_problem(pair):
+    satellite, fake, serving = pair
+    results = []
+    thread = ask_feishin_in_thread(satellite, results, "pause", wait=5)
+    assert wait_for(lambda: fake.messages("feishin"))
+    fake.say("feishin_done", id=fake.messages("feishin")[0]["id"], ok=False, problem="closed")
+    thread.join(5)
+    assert results == [{"ok": False, "problem": "closed"}]
+
+
+def test_ask_feishin_takes_an_unknown_problem_as_failed_and_drops_a_nonsense_answer(pair):
+    satellite, fake, serving = pair
+    results = []
+    thread = ask_feishin_in_thread(satellite, results, "pause", wait=5)
+    assert wait_for(lambda: fake.messages("feishin"))
+    id = fake.messages("feishin")[0]["id"]
+    # Not an answer: ok isn't true or false, so it is dropped and the wait goes on.
+    fake.say("feishin_done", id=id, ok="yes")
+    fake.say("ping")
+    assert wait_for(lambda: fake.messages("pong"))
+    assert results == []
+    fake.say("feishin_done", id=id, ok=False, problem="bad password")
+    thread.join(5)
+    assert results == [{"ok": False, "problem": "failed"}]
+
+
+def test_ask_feishin_none_when_the_satellite_goes(pair):
+    satellite, fake, serving = pair
+    results = []
+    started = time.monotonic()
+    thread = ask_feishin_in_thread(satellite, results, "next", wait=30)
+    assert wait_for(lambda: fake.messages("feishin"))
+    satellite._lost()
+    thread.join(5)
+    assert results == [None]
+    assert time.monotonic() - started < 1
+    # And one asked of a satellite which has gone isn't sent.
+    assert satellite.ask_feishin("next", wait=30) is None
+    assert len(fake.messages("feishin")) == 1
+
+
+def test_ask_feishin_none_when_there_is_no_answer_in_time_and_a_late_one_is_ignored(pair):
+    satellite, fake, serving = pair
+    assert satellite.ask_feishin("resume", wait=0.2) is None
+    fake.say("feishin_done", id=fake.messages("feishin")[0]["id"], ok=True)
+    fake.say("ping")
+    assert wait_for(lambda: fake.messages("pong"))
+    assert satellite._note_waits == {}
+
+
+def test_a_feishin_answer_is_no_answer_to_a_computer_request(pair):
+    satellite, fake, serving = pair
+    results = []
+    thread = ask_in_thread(satellite, results, "close_front", wait=0.3)
+    assert wait_for(lambda: fake.messages("computer"))
+    fake.say("feishin_done", id=fake.messages("computer")[0]["id"], ok=True)
+    thread.join(5)
+    assert results == [None]
+
+
+def test_ask_feishin_refuses_unknown_action(pair):
+    satellite, fake, serving = pair
+    with pytest.raises(ValueError):
+        satellite.ask_feishin("stop", wait=0.2)
+    # Not one of the computer's either.
+    with pytest.raises(ValueError):
+        satellite.ask_feishin("open", wait=0.2)
+    fake.say("ping")
+    assert wait_for(lambda: fake.messages("pong"))
+    assert fake.messages("feishin") == []
+    assert satellite._note_waits == {}
+
+
+def test_ask_feishin_refuses_a_message_too_long_for_a_line(pair):
+    # The satellite takes a line only protocol.MAX_LINE long and drops the link on a longer one.
+    satellite, fake, serving = pair
+    with pytest.raises(ValueError):
+        satellite.ask_feishin("play_songs", wait=0.2, ids=["x" * 22] * 400, index=0, position=0)
+    fake.say("ping")
+    assert wait_for(lambda: fake.messages("pong"))
+    assert fake.messages("feishin") == []
+
+
+def test_the_satellite_says_it_can_drive_feishin():
+    ours, theirs = socket.socketpair()
+    try:
+        assert RemoteSatellite(satellite_link.Stream(ours), dict(HELLO, feishin=True)).feishin is True
+        assert RemoteSatellite(satellite_link.Stream(ours), dict(HELLO)).feishin is False
+    finally:
+        ours.close()
+        theirs.close()
+
+
+FEISHIN_STATE = {"song": {"id": "s1", "title": "Song", "artist": "Artist", "album": "Album", "duration": 215.5},
+                 "playing": True, "position": 12.25, "volume": 40, "shuffle": False, "repeat": "off",
+                 "queue": ["s0", "s1"], "index": 1}
+
+
+def test_feishin_state_push_calls_the_listener():
+    satellite, fake, serving = connect(feishin=True)
+    try:
+        heard = []
+        satellite.on_feishin_state = heard.append
+        assert satellite.feishin_state is None
+        fake.say("feishin_state", state=FEISHIN_STATE)
+        assert wait_for(lambda: heard)
+        assert heard == [FEISHIN_STATE] and satellite.feishin_state == FEISHIN_STATE
+        # No connection to Feishin is said as None, and replaces what was known.
+        fake.say("feishin_state", state=None)
+        assert wait_for(lambda: len(heard) == 2)
+        assert heard[1] is None and satellite.feishin_state is None
+    finally:
+        disconnect(satellite, fake, serving)
+
+
+def test_a_malformed_feishin_state_is_dropped_and_the_last_kept(caplog):
+    satellite, fake, serving = connect(feishin=True)
+    try:
+        heard = []
+        satellite.on_feishin_state = heard.append
+        fake.say("feishin_state", state=FEISHIN_STATE)
+        assert wait_for(lambda: heard)
+        fake.say("feishin_state", state=dict(FEISHIN_STATE, position="soon"))
+        fake.say("feishin_state")
+        fake.say("ping")
+        assert wait_for(lambda: fake.messages("pong"))
+        assert heard == [FEISHIN_STATE] and satellite.feishin_state == FEISHIN_STATE
+        assert len([r for r in caplog.records if "feishin_state" in r.getMessage()]) == 2
+    finally:
+        disconnect(satellite, fake, serving)
+
+
+def test_a_feishin_state_from_a_satellite_which_didnt_say_it_drives_feishin_is_dropped(caplog):
+    satellite, fake, serving = connect()
+    try:
+        heard = []
+        satellite.on_feishin_state = heard.append
+        fake.say("feishin_state", state=FEISHIN_STATE)
+        fake.say("ping")
+        assert wait_for(lambda: fake.messages("pong"))
+        assert heard == [] and satellite.feishin_state is None
+        assert any("feishin_state" in r.getMessage() for r in caplog.records)
+    finally:
+        disconnect(satellite, fake, serving)
+
+
+def test_a_feishin_state_with_no_listener_is_still_kept():
+    satellite, fake, serving = connect(feishin=True)
+    try:
+        fake.say("feishin_state", state=FEISHIN_STATE)
+        assert wait_for(lambda: satellite.feishin_state == FEISHIN_STATE)
+    finally:
+        disconnect(satellite, fake, serving)
+
+
 def _ask_approval_on_thread(satellite, id="a1", description="Remove the dentist", wait=5):
     """Asks for an approval on a thread of its own, returning the thread and the list its result goes in."""
     results = []

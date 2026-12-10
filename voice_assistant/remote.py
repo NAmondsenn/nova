@@ -63,6 +63,10 @@ NOTE_WAIT = 5.0
 # seconds. Opening or closing a window is quick, so one that hasn't said by now is not going to.
 COMPUTER_WAIT = 5.0
 
+# How long to wait for a satellite to say it has done what a feishin request asked, in seconds.
+# Feishin answers at once; opening it first is why a caller which may need to passes longer.
+FEISHIN_WAIT = 10.0
+
 # How many withdrawn approvals' ids a satellite remembers.
 WITHDRAWN_REMEMBERED = 50
 
@@ -95,6 +99,9 @@ MOST_NEEDS_YOU_TEXT = 200
 
 # Numbers for the requests the brain makes of a satellite's computer, counted for the same reason.
 _computer_ids = itertools.count(1)
+
+# Numbers for the requests the brain makes of Feishin through a satellite, counted for the same reason.
+_feishin_ids = itertools.count(1)
 
 # Numbers for the answers the brain asks a satellite to send, said with listen and with
 # the stop_listening which ends one - "listen-1" on, never a satellite's "wake-1", and
@@ -594,6 +601,14 @@ class RemoteSatellite:
         self.system_volume: bool = bool(hello.get("system_volume", False))
         # Whether it can ask the user's OK to a big action - False from a satellite which doesn't say.
         self.approves: bool = bool(hello.get("approves", False))
+        # Whether its app can drive Feishin, the music app on its computer - False from a satellite
+        # which doesn't say. See docs/decisions/0046.
+        self.feishin: bool = bool(hello.get("feishin", False))
+        # What Feishin is doing as it last said, as protocol.parse_feishin_state gives it, or None
+        # for no connection to Feishin (or nothing said yet); and set by the brain: called with
+        # each new one, even None.
+        self.feishin_state: Optional[Dict] = None
+        self.on_feishin_state: Optional[Callable[[Optional[Dict]], None]] = None
         # Whether it knows a conversation's messages (open recordings, conversation on and
         # off) - False from a satellite which doesn't say, which is never sent them.
         self.can_converse: bool = bool(hello.get("conversations", False))
@@ -681,6 +696,8 @@ class RemoteSatellite:
             "apps": self._apps,
             "windows": self._windows,
             "computer_done": self._computer_done,
+            "feishin_done": self._feishin_done,
+            "feishin_state": self._feishin_state,
             "approval_answer": self._approval_answer,
             "update_result": self._update_result,
             "update_installing": self._update_installing,
@@ -955,6 +972,32 @@ class RemoteSatellite:
         """
         return self._ask(f"computer-{next(_computer_ids)}", "computer", b"", wait, action=action, **fields)
 
+    def ask_feishin(self, action: str, wait: float = FEISHIN_WAIT, **fields) -> Optional[Dict]:
+        """
+        Has the satellite do something in Feishin, and waits for it to say it has.
+        For a satellite whose feishin is True.
+
+        Args:
+            action: One of protocol.FEISHIN_ACTIONS.
+            wait: The longest to wait for its answer, in seconds.
+            **fields: What the action needs, e.g. ids=[...], index=0, position=0.0 for play_songs -
+                see protocol.py. All of it goes in the line of JSON.
+
+        Returns:
+            {"ok": True}, or {"ok": False, "problem": one of protocol.FEISHIN_PROBLEMS} - or None
+            if it didn't answer in time, the message couldn't be sent or the satellite went.
+
+        Raises:
+            ValueError: The action isn't one, or the message would be longer than a line may be,
+                which the satellite takes for a broken link. Nothing has been sent.
+        """
+        if action not in protocol.FEISHIN_ACTIONS:
+            raise ValueError(f"Not something Feishin is asked to do: {action!r}")
+        id = f"feishin-{next(_feishin_ids)}"
+        if len(json.dumps({"type": "feishin", "id": id, "action": action, **fields})) >= protocol.MAX_LINE:
+            raise ValueError("A request to Feishin is too long for one line")
+        return self._ask(id, "feishin", b"", wait, action=action, **fields)
+
     def ask_approval(self, id: str, description: str, wait: float) -> Optional[bool]:
         """
         Asks the user's OK on the satellite, and waits for the answer.
@@ -1182,6 +1225,38 @@ class RemoteSatellite:
         if waiting is not None:
             waiting.answer = answer
             waiting.arrived.set()
+
+    def _feishin_done(self, message: Dict, payload: bytes):
+        """The satellite's answer to a feishin request: whether it was done and, if not, why - else dropped."""
+        ok, problem = message.get("ok"), message.get("problem")
+        with self._notes_lock:
+            waiting = self._waiting_for("feishin-", message.get("id"))
+            # Not for an id never asked, nor one given up on, which a late answer is no reason to mind.
+            if waiting is None:
+                return
+            if not isinstance(ok, bool):
+                logger.warning(f"The {self.name} satellite sent a feishin answer which was dropped")
+                return
+            answer = {"ok": ok}
+            if not ok:
+                answer["problem"] = problem if problem in protocol.FEISHIN_PROBLEMS else "failed"
+            waiting.answer = answer
+            waiting.arrived.set()
+
+    def _feishin_state(self, message: Dict, payload: bytes):
+        """What Feishin is doing, from a satellite which said it can drive it - kept only if well formed."""
+        if not self.feishin:
+            logger.warning(f"The {self.name} satellite sent a feishin_state without saying it drives Feishin")
+            return
+        raw = message.get("state")
+        state = None if raw is None else protocol.parse_feishin_state(raw)
+        # A message with no state at all isn't "no connection", which is said as a null one.
+        if "state" not in message or (raw is not None and state is None):
+            logger.warning(f"The {self.name} satellite sent a feishin_state which was dropped")
+            return
+        self.feishin_state = state
+        if self.on_feishin_state is not None:
+            self.on_feishin_state(state)
 
     def _update_result(self, message: Dict, payload: bytes):
         """How the satellite's update went, kept only if it is well formed - else logged and dropped."""

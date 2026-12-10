@@ -116,7 +116,7 @@ def test_the_handshake_admits_a_satellite_which_knows_its_password():
                                 "push_to_talk": False, "machine": None, "saves_notes": False,
                                 "media_controls": False, "opens": False, "system_volume": False,
                                 "approves": False, "conversations": False, "fresh": False,
-                                "version": None, "updates": False, "update_format": None,
+                                "feishin": False, "version": None, "updates": False, "update_format": None,
                                 "nonces": outcome["brain"]["nonces"]}
     assert len(outcome["brain"]["nonces"]) == 2
     assert outcome["satellite"] == outcome["brain"]["nonces"]
@@ -362,6 +362,87 @@ def test_admit_reads_conversations_and_a_bad_one_is_false_not_refused():
         assert _admitted(conversations=said)["conversations"] is False
 
 
+def test_hello_feishin_flag_defaults_false():
+    # Sent only when true, so the hello of a satellite which can't drive Feishin is as it was.
+    assert _hello_sent(feishin=True)["feishin"] is True
+    for hello in (_hello_sent(), _hello_sent(feishin=False)):
+        assert "feishin" not in hello
+    assert _admitted()["feishin"] is False
+    assert _admitted(feishin=True)["feishin"] is True
+    # An extra, so a nonsense one is False and never the reason a satellite can't connect.
+    for said in ("yes", 1, 0, None, ["x"]):
+        assert _admitted(feishin=said)["feishin"] is False
+
+
+def _feishin_state(**changes):
+    """Feishin's state as a satellite would send it, with these changed."""
+    state = {"song": {"id": "s1", "title": "Song", "artist": "Artist", "album": "Album", "duration": 215.5},
+             "playing": True, "position": 12.25, "volume": 40, "shuffle": False, "repeat": "off",
+             "queue": ["s0", "s1", "s2"], "index": 1}
+    state.update(changes)
+    return state
+
+
+def test_parse_feishin_state_accepts_the_full_shape():
+    state = _feishin_state()
+    assert protocol.parse_feishin_state(state) == state
+    # Nothing playing: no song, an empty queue.
+    nothing = _feishin_state(song=None, playing=False, position=0, queue=[], index=0)
+    assert protocol.parse_feishin_state(nothing) == nothing
+    # Whole numbers where a satellite's JSON had them, and every repeat mode.
+    for mode in ("off", "track", "all"):
+        assert protocol.parse_feishin_state(_feishin_state(repeat=mode, position=3, volume=0))["repeat"] == mode
+    assert protocol.parse_feishin_state(_feishin_state(volume=100))["volume"] == 100
+    # What it keeps is a copy of what it took, without anything extra.
+    parsed = protocol.parse_feishin_state(dict(state, extra="x", song=dict(state["song"], extra="y")))
+    assert parsed == state
+
+
+@pytest.mark.parametrize("changes", [
+    {"position": "12"},
+    {"position": True},
+    {"position": -1},
+    {"position": float("nan")},
+    {"index": 3},
+    {"index": -1},
+    {"index": "1"},
+    {"index": True},
+    {"queue": [], "index": 1},
+    {"repeat": "forever"},
+    {"repeat": None},
+    {"playing": 1},
+    {"shuffle": "no"},
+    {"volume": 101},
+    {"volume": -1},
+    {"volume": "40"},
+    {"volume": True},
+    {"queue": "s1"},
+    {"queue": ["s0", 1, "s2"]},
+    {"queue": None},
+    {"song": "Song"},
+    {"song": {"id": "s1", "title": "Song", "artist": "Artist", "album": "Album"}},
+    {"song": {"id": "", "title": "Song", "artist": "Artist", "album": "Album", "duration": 1}},
+    {"song": {"id": "s1", "title": 5, "artist": "Artist", "album": "Album", "duration": 1}},
+    {"song": {"id": "s1", "title": "Song", "artist": "Artist", "album": "Album", "duration": "1"}},
+    {"song": {"id": "s1", "title": "Song", "artist": "Artist", "album": "Album", "duration": -1}},
+])
+def test_parse_feishin_state_rejects_bad_types(changes):
+    assert protocol.parse_feishin_state(_feishin_state(**changes)) is None
+
+
+def test_parse_feishin_state_rejects_what_is_not_a_state():
+    for raw in (None, "state", 5, [], {}, {"song": None}):
+        assert protocol.parse_feishin_state(raw) is None
+    missing = _feishin_state()
+    del missing["queue"]
+    assert protocol.parse_feishin_state(missing) is None
+
+
+def test_feishin_actions_are_the_agreed_ones():
+    assert protocol.FEISHIN_ACTIONS == ("play_songs", "pause", "resume", "next", "previous", "jump", "seek",
+                                        "volume", "shuffle", "repeat")
+
+
 def test_a_hello_without_a_speaker_still_connects():
     # As an older satellite's has none - and one which doesn't make sense is only
     # left out, never the reason a satellite can't connect.
@@ -376,7 +457,7 @@ def test_a_hello_without_a_speaker_still_connects():
                                               "media_controls": False, "opens": False,
                                               "system_volume": False, "approves": False,
                                               "conversations": False, "fresh": False,
-                                              "version": None, "updates": False, "update_format": None}
+                                              "feishin": False, "version": None, "updates": False, "update_format": None}
     # Up to 64 characters, of any language.
     assert _admitted(speaker="x" * 64)["speaker"] == "x" * 64
     assert _admitted(speaker="Cuisine de Zoë")["speaker"] == "Cuisine de Zoë"
