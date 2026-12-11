@@ -4595,6 +4595,34 @@ def test_bare_play_elsewhere_ignores_stale_feishin(make_executor, make_feishin):
     assert satellite.actions() == ["resume"] and pi.calls == []
 
 
+def test_named_music_volume_at_a_feishin_pc_is_feishins_not_windows(pc_and_pi, make_feishin):
+    # Feishin's volume is Nova's music volume there (0046 point 8, Ruling K): the music named, or its
+    # mute, goes to Feishin rather than to Windows' volume, said at the PC or named from the Pi.
+    player, satellite = make_feishin(_feishin_state(volume=50))
+    pc, pi, windows = pc_and_pi.pc, pc_and_pi.pi, pc_and_pi.windows
+    pc.actions.music = player
+    nova = (pc.volume.percent("general"), pc.volume.percent("music"))
+
+    assert pc.actions.execute(Action("set_volume", {"category": "music", "direction": "up"})).ok
+    assert pc.actions.execute(Action("set_volume", {"category": "music", "level": 35}, from_model=True)).ok
+    muted = pc.actions.execute(Action("set_volume", {"category": "music", "mute": True}))
+    assert (muted.ok, muted.sound) == (True, "mic_off.wav")
+    assert pc.actions.execute(Action("set_volume", {"category": "music", "mute": False})).ok
+    assert satellite.asked == [("volume", {"percent": 60}), ("volume", {"percent": 35}),
+                               ("volume", {"percent": 0}), ("volume", {"percent": 35})]
+    assert windows.asked == [] and (pc.volume.percent("general"), pc.volume.percent("music")) == nova
+
+    # Unnamed, it's Windows' volume, as at a PC with Nova's own player.
+    pc.actions.execute(Action("set_volume", {"direction": "up"}))
+    assert windows.asked == [("volume", {"direction": "up", "step": 10})] and len(satellite.asked) == 4
+
+    # Named from the Pi.
+    assert pi.actions.execute(Action("set_volume", {"category": "music", "level": 20, "where": "the pc"})).ok
+    pi.actions.execute(Action("set_volume", {"category": "music", "mute": True, "where": "the pc"}))
+    assert satellite.asked[4:] == [("volume", {"percent": 20}), ("volume", {"percent": 0})]
+    assert len(windows.asked) == 1 and pi.volume.percent("general") == 70
+
+
 def test_playlists_and_likes_work_on_a_feishin_satellite(make_executor, make_feishin):
     player, satellite = make_feishin(_feishin_state(ids=("s1", "s2"), index=1))
     changes = RecordingPlaylistChanges()

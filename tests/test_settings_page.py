@@ -552,22 +552,23 @@ def test_volume_by_voice_page_and_ha_reaches_feishin(files, monkeypatch, tmp_pat
     player = FeishinPlayer("http://navidrome.local:4533/", "nova", "secret", satellite, clock=Clock())
     player._session = FakeNavidrome(LIBRARY)
     session = FakeSession(music=player)
+    # Nova's own note of the music's level - its own player's - which none of this may touch.
+    session.volume.levels["music"] = 15
     page = _page(sessions={"bedroom": session})
 
     # The page's slider.
     assert page.set_volume("music", 25, LOGIN)["success"]
     assert satellite.asked == [("volume", {"percent": 25})] and session.booped == [0.25]
-    assert page.state()["volumes"]["music"] == 25
+    assert page.state()["volumes"]["music"] == 25 and session.volume.levels["music"] == 15
     # Home Assistant's music volume, which goes through the same two as the page (Session._device_controls).
     assert page_module.change_volume(session.volume, player, "music", 40)["success"]
-    assert satellite.asked[-1] == ("volume", {"percent": 40})
-    # By voice.
+    assert satellite.asked[-1] == ("volume", {"percent": 40}) and session.volume.levels["music"] == 15
+    # By voice (at a computer whose own volume Nova can reach, see test_actions' Feishin PC test).
     executor = ActionExecutor(music=player, volume=VolumeControl())
     own = executor.volume.percent("music")
     assert executor.execute(Action("set_volume", {"category": "music", "level": 35})).ok
     assert satellite.asked[-1] == ("volume", {"percent": 35})
-    # Nova's own note of the music's level is left alone: it's the level of Nova's own player.
-    assert session.volume.levels["music"] == 40 and executor.volume.percent("music") == own
+    assert executor.volume.percent("music") == own and own != 35
 
     # A change made in Feishin itself shows everywhere.
     satellite.push(state(volume=70))

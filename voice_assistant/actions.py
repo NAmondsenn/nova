@@ -1834,8 +1834,11 @@ class ActionExecutor:
                 return {"success": False, "message": problem}
             if target.actions is not self:
                 return self._volume_there(target, category, level, direction, amount, mute)
-            # The alarms are always Nova's own, which Windows' volume doesn't stand in for.
-            if category != "alarm" and getattr(target.satellite, "system_volume", False):
+            # The alarms are always Nova's own, which Windows' volume doesn't stand in for. Nor is
+            # the music named, or its mute, where a player with a volume of its own plays it -
+            # Feishin's is Nova's music volume there (0046 point 8), so it goes on below.
+            own_music = category == "music" and getattr(self.music, "plays_on_its_own", False)
+            if category != "alarm" and not own_music and getattr(target.satellite, "system_volume", False):
                 return self._system_volume(level, direction, amount, mute)
 
         if mute is not None:

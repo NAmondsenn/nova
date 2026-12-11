@@ -5414,9 +5414,23 @@ def test_a_move_from_feishin_which_fails_carries_feishin_on_rather_than_replacin
         raise OSError("speaker gone")
 
     pi.take_over = refuse
+    # Feishin says what it does once asked, as the satellite pushes it; marked moved away by then.
+    moved_away = []
+
+    def feishin(action, fields):
+        if action == "pause":
+            satellite.push(_feishin_state(ids=("s1", "s2", "s3"), index=1, playing=False))
+        elif action == "resume":
+            moved_away.append(not pc.has_music())
+            satellite.push(_feishin_state(ids=("s1", "s2", "s3"), index=1, playing=True))
+        return {"ok": True}
+
+    satellite.answer = feishin
     assert moving.brain.move_music("pc", "the Pi") == {
         "success": False, "message": "I couldn't move the music to the Pi, so it's staying on the PC."}
     assert satellite.actions() == ["pause", "resume"]
+    # Playing again, it's music for the rest of the house again: the moved-away mark has gone.
+    assert moved_away == [True] and pc.has_music()
 
 
 def test_move_with_nothing_playing_leaves_a_stale_feishin_queue(moving, monkeypatch):
