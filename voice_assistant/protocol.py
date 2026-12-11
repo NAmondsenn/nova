@@ -108,11 +108,14 @@ and what the brain sends a satellite:
         answered - the PC's power is HASS.Agent's - or with check: true only says whether it may)
     feishin  {"id": ..., "action": one of FEISHIN_ACTIONS, ...}  (something to do in Feishin, the music
         app on the satellite's own computer, answered by feishin_done, sent only to a satellite which
-        said feishin; "ids"?: [song ids], "index"?: ..., "position"?: ... with play_songs, which
-        replaces Feishin's queue with those songs, starts at the index and seeks to the position;
+        said feishin; "ids"?: [song ids], "index"?: ..., "position"?: ..., "paused"?: true|false with
+        play_songs, which replaces Feishin's queue with those songs, starts at the index and seeks to
+        the position (paused as soon as the first song is in when it starts further on, so the first
+        doesn't play meanwhile, and played once there - or with paused, left paused);
         "ids" with add_songs, which adds them to the end of Feishin's queue; at most FEISHIN_CHUNK
         ids with either, so a longer queue goes as play_songs (the first chunk, index 0, position
-        0), then add_songs for each chunk after it, then jump and seek; "index" with jump, an
+        0, paused when it's to start further on), then add_songs for each chunk after it, then
+        jump, seek and resume; "index" with jump, an
         ABSOLUTE place in Feishin's whole queue; "position" with seek, in seconds; "percent"?: 0-100 with volume; "on"?:
         true|false with shuffle; "mode"?: "off"|"track"|"all" with repeat. It is a line of JSON, so
         MAX_LINE long at most - a long queue goes in more than one)

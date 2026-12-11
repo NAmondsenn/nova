@@ -93,6 +93,8 @@ class FakeFeishin:
         self.sockets = []
         self.urls = []
         self.sent = []
+        # Whether it was playing as each of those came, so a test can see when the music sounded.
+        self.status_when_sent = []
         self.lock = threading.Lock()
         self.queue = []
         self.current = None
@@ -146,6 +148,7 @@ class FakeFeishin:
     def handle(self, sock, message):
         with self.lock:
             self.sent.append(message)
+            self.status_when_sent.append(self.status)
             event = message.get("event")
             if not sock.authed:
                 if event != "authenticate":
@@ -277,13 +280,49 @@ def test_play_songs_sends_now_then_last_then_jump_and_seek(made):
     app = FakeFeishin()
     remote = started(made, app)
     assert remote.do("play_songs", ids=["song-a", "song-b", "song-c"], index=1, position=42.5) == (True, None)
-    sent = app.events()
+    sent = [each for each in app.events() if each["event"] != "pause"]
     assert [(each["event"], each.get("id"), each.get("playType")) for each in sent[:3]] == [
         ("play-track", "song-a", "now"), ("play-track", "song-b", "last"), ("play-track", "song-c", "last")]
     # Each asks for Feishin's operation-ack (remote-types.ts:11-17, 94-99), so the songs land in order.
     assert len({each["requestId"] for each in sent[:3]}) == 3
-    assert sent[3:] == [{"event": "queue-jump", "uniqueId": "u2"}, {"event": "position", "position": 42.5}]
-    until(lambda: remote.states[-1]["song"]["id"] == "song-b" and remote.states[-1]["position"] == 42.5)
+    assert sent[3:] == [{"event": "queue-jump", "uniqueId": "u2"}, {"event": "position", "position": 42.5},
+                        {"event": "play"}]
+    until(lambda: remote.states[-1]["song"]["id"] == "song-b" and remote.states[-1]["position"] == 42.5
+          and remote.states[-1]["playing"])
+
+
+def test_play_songs_from_further_on_keeps_the_first_song_from_playing(made):
+    # Feishin plays the first song it takes at once: paused as soon as it's in, so it doesn't play while the rest
+    # go in, and played again only from the song and the place asked for.
+    app = FakeFeishin()
+    remote = started(made, app)
+    assert remote.do("play_songs", ids=["song-a", "song-b", "song-c", "song-d"], index=2, position=30) == (True, None)
+    sent = [each["event"] if each["event"] != "play-track" else each["playType"] for each in app.events()]
+    assert sent == ["now", "pause", "last", "last", "last", "queue-jump", "position", "play"]
+    # Paused for every song after the first and up to the jump - which plays the song jumped to, as Feishin's does,
+    # with the seek straight after it.
+    statuses = app.status_when_sent[-len(sent):]
+    assert statuses[2:6] == ["paused"] * 4
+    until(lambda: remote.states[-1]["song"]["id"] == "song-c" and remote.states[-1]["playing"])
+
+
+def test_play_songs_asked_to_stay_paused_is_left_paused(made):
+    app = FakeFeishin()
+    remote = started(made, app)
+    assert remote.do("play_songs", ids=["song-a", "song-b"], index=0, position=0, paused=True) == (True, None)
+    assert [each["event"] for each in app.events()] == ["play-track", "pause", "play-track"]
+    assert app.status == "paused"
+    assert remote.do("play_songs", ids=["song-a"], index=0, position=0, paused="yes") == (False, "failed")
+
+
+def test_play_songs_without_the_song_to_start_from_doesnt_seek_into_another(made):
+    app = FakeFeishin()
+    remote = started(made, app)
+    assert remote.do("play_songs", ids=["song-a", "missing"], index=1, position=30) == (True, None)
+    sent = [each["event"] for each in app.events()]
+    # The place was into the song Feishin hasn't got, so the first it took plays from its start.
+    assert sent == ["play-track", "pause", "play-track", "play"]
+    assert app.position == 0 and app.status == "playing"
 
 
 def test_play_songs_from_the_start_needs_no_jump_or_seek(made):
@@ -298,9 +337,10 @@ def test_play_songs_starts_from_the_next_song_feishin_has(made):
     remote = started(made, app)
     assert remote.do("play_songs", ids=["missing", "song-b", "song-c"], index=2, position=0) == (True, None)
     sent = app.events()
-    assert [(each.get("id"), each.get("playType")) for each in sent[:3]] == [
-        ("missing", "now"), ("song-b", "now"), ("song-c", "last")]
-    assert sent[3] == {"event": "queue-jump", "uniqueId": "u2"}
+    assert [(each.get("id"), each.get("playType"), each["event"]) for each in sent[:4]] == [
+        ("missing", "now", "play-track"), ("song-b", "now", "play-track"), (None, None, "pause"),
+        ("song-c", "last", "play-track")]
+    assert sent[4] == {"event": "queue-jump", "uniqueId": "u2"}
 
 
 def test_play_songs_none_of_which_feishin_has_fails(made):

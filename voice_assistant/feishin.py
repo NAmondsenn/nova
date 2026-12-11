@@ -776,16 +776,21 @@ class FeishinPlayer(NavidromeChooser):
         Puts these songs in Feishin in place of its queue, and plays from the one at the index, this
         many seconds in. A line on the link carries at most FEISHIN_CHUNK songs, so a longer queue
         goes as the first chunk from its start, the rest added a chunk at a time, then a jump to the
-        song and a seek.
+        song, a seek and carrying on. Starting further on than the first song, Feishin is kept
+        paused from the moment it has that first song until then, so the first never plays while
+        the rest go in (see FeishinRemote._play_songs).
 
         Returns:
-            None once it's playing, else what to say. Once Feishin plays, a chunk which couldn't be
-            added is only noted, unless the song to start at was in it - then Feishin is paused.
+            None once it's playing, else what to say. Once Feishin has the first chunk, a chunk which
+            couldn't be added is only noted, unless the song to start at was in it - then Feishin is
+            left paused.
         """
         if len(ids) <= FEISHIN_CHUNK:
             problem = self._ask("play_songs", SONGS_WAIT, ids=ids, index=index, position=position)
         else:
-            problem = self._ask("play_songs", SONGS_WAIT, ids=ids[:FEISHIN_CHUNK], index=0, position=0.0)
+            held = index > 0 or position > 0
+            problem = self._ask("play_songs", SONGS_WAIT, ids=ids[:FEISHIN_CHUNK], index=0, position=0.0,
+                                **({"paused": True} if held else {}))
             if problem:
                 return problem
             sent = FEISHIN_CHUNK
@@ -796,18 +801,20 @@ class FeishinPlayer(NavidromeChooser):
                     break
                 sent += FEISHIN_CHUNK
             if index >= sent:
-                # Feishin plays the first of them, but not the song asked for: paused, so a move
-                # which falls back to the player it came from never leaves both playing.
-                if self._ask("pause"):
-                    logger.warning("Couldn't pause Feishin after it took only part of the queue")
+                # Feishin hasn't the song asked for. Left paused, as it was kept, so a move which
+                # falls back to the player it came from never leaves both playing.
                 return problem
             problem = self._ask("jump", index=index) if index else None
             if not problem and position > 0:
                 problem = self._ask("seek", position=position)
             if problem:
-                # Playing, but from the start of the queue.
+                # It plays all the same, from the start of the queue.
                 logger.warning(f"Feishin plays, but not from where it was to: {problem}")
-                problem = None
+            if held:
+                problem = self._ask("resume")
+                if problem:
+                    return problem
+            problem = None
         if not problem:
             with self._lock:
                 self._moved_away = False

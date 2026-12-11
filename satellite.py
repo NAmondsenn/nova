@@ -235,7 +235,7 @@ MOST_WINDOWS = 200
 APPROVALS_KEPT = 50
 
 # What of a feishin message is passed on to Feishin's remote with its action - see protocol.py.
-FEISHIN_FIELDS = ("ids", "index", "position", "percent", "on", "mode")
+FEISHIN_FIELDS = ("ids", "index", "position", "paused", "percent", "on", "mode")
 
 # Said back when something asked of the computer can't be done.
 NOT_HERE = "That's not on this computer any more."

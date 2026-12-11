@@ -219,14 +219,16 @@ def test_a_long_queue_taken_over_jumps_and_seeks(make_player):
     handed = {"queue": LIBRARY[:250], "unshuffled": LIBRARY[:250], "index": 150, "position": 42.0,
               "repeat": "off", "shuffle": False}
     assert player.take_over(handed) == {"success": True, "message": "Playing"}
-    assert satellite.asked[:5] == [
-        ("play_songs", {"ids": [s["id"] for s in LIBRARY[:100]], "index": 0, "position": 0.0}),
+    # Kept paused from the first song in until the jump and seek, so the first song never plays meanwhile.
+    assert satellite.asked[:6] == [
+        ("play_songs", {"ids": [s["id"] for s in LIBRARY[:100]], "index": 0, "position": 0.0, "paused": True}),
         ("add_songs", {"ids": [s["id"] for s in LIBRARY[100:200]]}),
         ("add_songs", {"ids": [s["id"] for s in LIBRARY[200:250]]}),
         ("jump", {"index": 150}),
         ("seek", {"position": 42.0}),
+        ("resume", {}),
     ]
-    assert satellite.waits[:5] == [90, 90, 90, 10.0, 10.0]
+    assert satellite.waits[:6] == [90, 90, 90, 10.0, 10.0, 10.0]
 
 
 def test_a_long_take_over_feishin_cant_finish_is_paused(make_player):
@@ -245,18 +247,20 @@ def test_a_long_take_over_feishin_cant_finish_is_paused(make_player):
 
         return answer
 
-    # The chunk with song 150 in it not taken: Feishin plays the first chunk, not the song moved,
-    # so it's paused - the music going back where it came from never leaves two players sounding.
+    # The chunk with song 150 in it not taken: Feishin has the first chunk, not the song moved, so it's
+    # left paused, as it was kept - the music going back where it came from never leaves two players sounding.
     player, satellite = make_player()
     satellite.answer = failing(1)
     assert player.take_over(handed) == {"success": False, "message": NO_ANSWER}
-    assert satellite.actions() == ["play_songs", "add_songs", "pause"]
+    assert satellite.actions() == ["play_songs", "add_songs"]
+    assert satellite.asked[0][1]["paused"] is True
 
     # A later chunk not taken: song 150 is there, so it plays from it.
     player, satellite = make_player()
     satellite.answer = failing(2)
     assert player.take_over(handed) == {"success": True, "message": "Playing"}
-    assert satellite.actions() == ["play_songs", "add_songs", "add_songs", "jump", "seek", "repeat", "shuffle"]
+    assert satellite.actions() == ["play_songs", "add_songs", "add_songs", "jump", "seek", "resume", "repeat",
+                                   "shuffle"]
 
 
 def test_bare_play_resumes_any_feishin_queue(make_player):

@@ -350,7 +350,8 @@ class FeishinRemote:
     def _carry_out(self, action: str, fields: Dict) -> Tuple[bool, Optional[str]]:
         """Does an action once connected. Raises _Gone if the connection goes."""
         if action == "play_songs":
-            return self._play_songs(fields.get("ids"), fields.get("index", 0), fields.get("position", 0))
+            return self._play_songs(fields.get("ids"), fields.get("index", 0), fields.get("position", 0),
+                                    fields.get("paused", False))
         if action == "add_songs":
             return self._add_songs(fields.get("ids"))
         if action in ("pause", "resume", "next", "previous"):
@@ -387,13 +388,22 @@ class FeishinRemote:
         logger.warning(f"Not something Feishin is asked to do: {action!r}")
         return False, "failed"
 
-    def _play_songs(self, ids, index, position) -> Tuple[bool, Optional[str]]:
-        """Replaces Feishin's queue with these songs, starts at the index and seeks to the position."""
+    def _play_songs(self, ids, index, position, paused=False) -> Tuple[bool, Optional[str]]:
+        """
+        Replaces Feishin's queue with these songs, starts at the index and seeks to the position.
+
+        Feishin plays the first song it takes at once. Starting further on, or with paused, it's
+        paused as soon as that song is in, so it doesn't play while the rest go in (a second each,
+        or more), and played again only once it has jumped and sought - or, with paused, left
+        paused, for the brain to add more songs, jump and seek first. Feishin left part way, for
+        a problem, is left paused.
+        """
         if (not isinstance(ids, list) or not ids or not all(isinstance(each, str) and each for each in ids)
                 or not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < len(ids)
-                or not _number(position)):
+                or not _number(position) or not isinstance(paused, bool)):
             return False, "failed"
-        problem, landed, mark = self._add_each(ids, replace=True)
+        hold = paused or index > 0 or position > 0
+        problem, landed, mark = self._add_each(ids, replace=True, pause_first=hold)
         if problem:
             return False, problem
         if not landed:
@@ -401,13 +411,16 @@ class FeishinRemote:
         items = self._settle(mark)
         target = self._unique_for(ids, landed, items, index)
         if target is None:
+            # The position was into that song, so it isn't sought to in another.
             logger.info("Feishin didn't take the song to start from, so it plays from the first it took")
-        elif target != self._current_unique():
-            self._send({"event": "queue-jump", "uniqueId": target})
-        if target is not None:
+        else:
+            if target != self._current_unique():
+                self._send({"event": "queue-jump", "uniqueId": target})
             self._wait_until(lambda: self._current == target, SETTLE_WAIT)
-        if position:
-            self._send({"event": "position", "position": position})
+            if position:
+                self._send({"event": "position", "position": position})
+        if hold and not paused:
+            self._send({"event": "play"})
         return True, None
 
     def _add_songs(self, ids) -> Tuple[bool, Optional[str]]:
@@ -423,7 +436,7 @@ class FeishinRemote:
         self._settle(mark)
         return True, None
 
-    def _add_each(self, ids: List[str], replace: bool) -> Tuple[Optional[str], List[int], int]:
+    def _add_each(self, ids: List[str], replace: bool, pause_first: bool = False) -> Tuple[Optional[str], List[int], int]:
         """
         Has Feishin add these songs one by one, each answered before the next is sent.
 
@@ -436,6 +449,8 @@ class FeishinRemote:
             ids: The song ids.
             replace: Whether the first song Feishin takes replaces its queue (play_songs) rather
                 than going on the end of it (add_songs).
+            pause_first: Whether Feishin is paused as soon as it has taken that first song, which
+                it starts playing.
 
         Returns:
             Why it stopped part way, as one of protocol.FEISHIN_PROBLEMS, or None; the places in
@@ -464,6 +479,8 @@ class FeishinRemote:
                 return "signed_out", landed, mark
             if error is None:
                 landed.append(place)
+                if pause_first and replace and len(landed) == 1:
+                    self._send({"event": "pause"})
         return None, landed, mark
 
     def _reopen(self):

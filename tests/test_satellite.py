@@ -6524,9 +6524,9 @@ def test_feishin_message_answers_done_with_the_problem(brain, make, pc, feishin)
     remote = feishin[0]
 
     # Done, with what the action needs - and only that.
-    assert ask_feishin(brain, "feishin-2", action="play_songs", ids=["a", "b"], index=1, position=30) == {
-        "type": "feishin_done", "id": "feishin-2", "ok": True}
-    assert remote.asked == [("play_songs", {"ids": ["a", "b"], "index": 1, "position": 30})]
+    assert ask_feishin(brain, "feishin-2", action="play_songs", ids=["a", "b"], index=1, position=30, paused=True,
+                       extra="dropped") == {"type": "feishin_done", "id": "feishin-2", "ok": True}
+    assert remote.asked == [("play_songs", {"ids": ["a", "b"], "index": 1, "position": 30, "paused": True})]
 
     # Not done, and why.
     remote.answer = (False, "remote_off")
