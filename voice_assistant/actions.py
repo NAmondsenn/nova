@@ -971,7 +971,7 @@ class ActionExecutor:
         others = self._others_in_room()
         if not others or self._has_paused_music(self.music):
             return self.music
-        return next((player for player in others if self._has_paused_music(player)), self.music)
+        return next((player for player in others if self._has_paused_music(player, elsewhere=True)), self.music)
 
     def _song_player(self):
         """
@@ -984,16 +984,24 @@ class ActionExecutor:
         return playing or self._resumes()
 
     @staticmethod
-    def _has_paused_music(player) -> bool:
+    def _has_paused_music(player, elsewhere: bool = False) -> bool:
         """
         Whether a music player has music paused to carry on with - not music only held
         while the user is heard, which carries on by itself.
+
+        Args:
+            player: The music player.
+            elsewhere: True for another satellite's than the one spoken to. A player which
+                plays on its own, as Feishin does, keeps a queue paused however old, so for
+                another satellite it counts only if its has_music says it's fresh (0046 point 4).
         """
         if player.was_playing():
             return False
         now = player.now_playing()
         # Spotify says what the account plays anywhere, so only its own speaker's counts.
-        return bool(now) and not now.get("playing") and now.get("here", True)
+        if not (bool(now) and not now.get("playing") and now.get("here", True)):
+            return False
+        return not (elsewhere and getattr(player, "plays_on_its_own", False)) or player.has_music()
 
     @tool(
         "Play music. Correct any obvious mis-transcriptions of artist or song names "

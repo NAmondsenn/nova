@@ -539,6 +539,44 @@ def test_the_music_volume_is_the_players_own_so_a_playing_song_changes_too(files
     assert page.state()["volumes"]["music"] == 25
 
 
+def test_volume_by_voice_page_and_ha_reaches_feishin(files, monkeypatch, tmp_path):
+    # On a satellite set to Feishin, Nova's music volume is Feishin's own, set and read back (0046 point 8).
+    from test_feishin import LIBRARY, Clock, FakeNavidrome, FakeSatellite, state
+    from voice_assistant import network, volume as volume_module
+    from voice_assistant.feishin import FeishinPlayer
+    from voice_assistant.volume import VolumeControl
+
+    monkeypatch.setattr(network, "online", lambda: True)
+    monkeypatch.setattr(volume_module, "VOLUMES_FILE", str(tmp_path / "volumes.json"))
+    satellite = FakeSatellite(state(volume=30))
+    player = FeishinPlayer("http://navidrome.local:4533/", "nova", "secret", satellite, clock=Clock())
+    player._session = FakeNavidrome(LIBRARY)
+    session = FakeSession(music=player)
+    page = _page(sessions={"bedroom": session})
+
+    # The page's slider.
+    assert page.set_volume("music", 25, LOGIN)["success"]
+    assert satellite.asked == [("volume", {"percent": 25})] and session.booped == [0.25]
+    assert page.state()["volumes"]["music"] == 25
+    # Home Assistant's music volume, which goes through the same two as the page (Session._device_controls).
+    assert page_module.change_volume(session.volume, player, "music", 40)["success"]
+    assert satellite.asked[-1] == ("volume", {"percent": 40})
+    # By voice.
+    executor = ActionExecutor(music=player, volume=VolumeControl())
+    own = executor.volume.percent("music")
+    assert executor.execute(Action("set_volume", {"category": "music", "level": 35})).ok
+    assert satellite.asked[-1] == ("volume", {"percent": 35})
+    # Nova's own note of the music's level is left alone: it's the level of Nova's own player.
+    assert session.volume.levels["music"] == 40 and executor.volume.percent("music") == own
+
+    # A change made in Feishin itself shows everywhere.
+    satellite.push(state(volume=70))
+    assert page.state()["volumes"]["music"] == 70
+    assert page_module.volume_levels(session.volume, player)["music"] == 70
+    assert executor.execute(Action("set_volume", {"category": "music", "direction": "down"})).ok
+    assert satellite.asked[-1] == ("volume", {"percent": 60})
+
+
 def test_spotifys_volume_is_shown_as_last_set_without_asking_spotify(files):
     # Asking Spotify's servers every time the page - or Home Assistant - looks would be
     # slow, so Nova keeps its own note of the level, which follows each change.

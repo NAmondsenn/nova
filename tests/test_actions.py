@@ -4538,3 +4538,56 @@ def test_plan_days_across_month_and_year_edges():
     assert _plan_day(date(2025, 12, 31), date(2026, 1, 1)) == "yesterday"
     # The same month of an earlier year is not "the 5th".
     assert _plan_day(date(2025, 11, 5), date(2026, 11, 28)) == "5th November 2025"
+
+
+# Music in Feishin - see docs/decisions/0046
+
+@pytest.fixture
+def make_feishin(monkeypatch):
+    """A FeishinPlayer on a fake satellite, with a fake Navidrome - see test_feishin.py."""
+    from test_feishin import LIBRARY, Clock, FakeNavidrome, FakeSatellite
+    from voice_assistant import network
+    from voice_assistant.feishin import FeishinPlayer
+
+    monkeypatch.setattr(network, "online", lambda: True)
+
+    def factory(feishin_state=None, clock=None, answers=None):
+        satellite = FakeSatellite(feishin_state)
+        player = FeishinPlayer("http://navidrome.local:4533/", "nova", "secret", satellite, clock=clock or Clock())
+        player._session = FakeNavidrome(LIBRARY, answers)
+        return player, satellite
+
+    return factory
+
+
+def _feishin_state(**given):
+    from test_feishin import state
+    return state(**given)
+
+
+def test_bare_play_elsewhere_ignores_stale_feishin(make_executor, make_feishin):
+    from test_feishin import Clock
+    from voice_assistant.feishin import FRESH
+
+    # Yesterday's queue left paused in Feishin on the PC: "play" at the Pi in the same room isn't it.
+    clock = Clock()
+    pc, satellite = make_feishin(_feishin_state(playing=False), clock)
+    pi = FakePlayer()
+    assert make_executor(pi, room_players=lambda: [pi, pc]).execute(Action("play_music", {})).ok
+    assert pi.calls == ["play"] and satellite.asked == []
+
+    # Played within the hour, it's the room's paused music, and carried on from the Pi.
+    satellite.push(_feishin_state(playing=True))
+    clock.now += 60
+    satellite.push(_feishin_state(playing=False, position=60.0))
+    pi = FakePlayer()
+    make_executor(pi, room_players=lambda: [pi, pc]).execute(Action("play_music", {}))
+    assert pi.calls == [] and satellite.actions() == ["resume"]
+
+    # Stale again, but said at the PC itself: its own paused queue, however old.
+    clock.now += FRESH + 1
+    satellite.asked.clear()
+    pi = FakePlayer()
+    make_executor(pc, room_players=lambda: [pc, pi]).execute(Action("play_music", {}))
+    assert satellite.actions() == ["resume"] and pi.calls == []
+

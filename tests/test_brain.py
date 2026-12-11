@@ -5323,3 +5323,107 @@ def test_music_kept_for_a_restart_which_doesnt_happen_plays_on(moving, monkeypat
 
     assert player.playing is True
     assert brain.music_resume.take("bedroom") is None
+
+
+# Music in Feishin - see docs/decisions/0046
+
+def _feishin(monkeypatch, feishin_state=None, clock=None):
+    """A FeishinPlayer on a fake satellite, with a fake Navidrome - see test_feishin.py."""
+    from test_feishin import LIBRARY, Clock, FakeNavidrome, FakeSatellite
+    from voice_assistant import network
+    from voice_assistant.feishin import FeishinPlayer
+
+    monkeypatch.setattr(network, "online", lambda: True)
+    satellite = FakeSatellite(feishin_state)
+    player = FeishinPlayer("http://navidrome.local:4533/", "nova", "secret", satellite, clock=clock or Clock())
+    player._session = FakeNavidrome(LIBRARY)
+    return player, satellite
+
+
+def _feishin_state(**given):
+    from test_feishin import state
+    return state(**given)
+
+
+class HandingPlayer(MovingPlayer):
+    """A Navidrome player on the Pi whose hand_over gives a queue of the library's songs, as the real one does."""
+
+    def hand_over(self):
+        self.happened.append(("hand_over", self.name))
+        if not self.music:
+            return None
+        self.music = self.playing = False
+        songs = [{"id": f"s{n}", "title": f"Song {n}"} for n in (1, 2, 3)]
+        return {"queue": songs, "unshuffled": list(songs), "index": 1, "position": 42.0, "repeat": "all",
+                "shuffle": False}
+
+
+def test_update_keeps_no_music_for_feishin(moving, monkeypatch):
+    # Feishin plays on through an update and a restart: nothing is handed over, so it's never paused.
+    pc, satellite = _feishin(monkeypatch, _feishin_state(playing=True))
+    moving.add("pc", player=pc)
+    moving.add("bedroom", music=True, playing=True)
+
+    moving.brain.keep_music_for_update()
+
+    assert satellite.asked == [] and pc.is_playing()
+    assert moving.brain.music_resume.take("pc") is None
+    assert moving.brain.music_resume.take("bedroom") == {"queue": ["a song from bedroom"]}
+
+    # Music kept for it while it was on Nova's own player isn't sent to Feishin on its return - it's
+    # dropped, as Feishin's own queue carries on - and is taken out all the same.
+    moving.brain.music_resume.keep("pc", {"queue": [{"id": "s1"}], "index": 0, "position": 0.0})
+    moving.brain._resume_music(moving.brain.sessions["pc"])
+    assert satellite.asked == []
+    assert moving.brain.music_resume.take("pc") is None
+
+
+def test_move_pi_to_feishin_and_back(moving, monkeypatch):
+    pi = moving.add("bedroom", player=HandingPlayer("bedroom", moving.happened, music=True, playing=True))
+    pc, satellite = _feishin(monkeypatch)
+    moving.add("pc", player=pc)
+
+    # To Feishin: the queue sent, from the song and the place it was at, with its repeat and shuffle.
+    assert moving.brain.move_music("bedroom", "the PC") == {"success": True, "message": "Moved to the PC."}
+    assert satellite.asked == [("play_songs", {"ids": ["s1", "s2", "s3"], "index": 1, "position": 42.0}),
+                               ("repeat", {"mode": "all"}), ("shuffle", {"on": False})]
+
+    # Feishin plays it, and it moves back: handed over from where Feishin is, and Feishin paused.
+    satellite.push(_feishin_state(ids=("s1", "s2", "s3"), index=2, position=30.0, repeat="all"))
+    satellite.asked.clear()
+    assert moving.brain.move_music("pc", "the Pi") == {"success": True, "message": "Moved to the Pi."}
+    assert satellite.actions() == ["pause"]
+    taken = moving.moved()[-1]
+    assert taken[:2] == ("take_over", "bedroom") and pi.playing
+    assert [song["id"] for song in taken[2]["queue"]] == ["s1", "s2", "s3"]
+    assert (taken[2]["index"], taken[2]["position"], taken[2]["repeat"]) == (2, 30.0, "all")
+    # Its paused queue, left as it was, isn't music to find again until Feishin plays.
+    satellite.push(_feishin_state(ids=("s1", "s2", "s3"), index=2, position=30.0, playing=False))
+    assert not pc.has_music()
+
+
+def test_a_move_from_feishin_which_fails_carries_feishin_on_rather_than_replacing_its_queue(moving, monkeypatch):
+    # Feishin's own queue is still there, only paused - sending back the window it handed over would
+    # cut a longer queue short.
+    pc, satellite = _feishin(monkeypatch, _feishin_state(ids=("s1", "s2", "s3"), index=1, playing=True))
+    moving.add("pc", player=pc)
+    pi = moving.add("bedroom")
+
+    def refuse(state):
+        moving.happened.append(("take_over", "bedroom", state))
+        raise OSError("speaker gone")
+
+    pi.take_over = refuse
+    assert moving.brain.move_music("pc", "the Pi") == {
+        "success": False, "message": "I couldn't move the music to the Pi, so it's staying on the PC."}
+    assert satellite.actions() == ["pause", "resume"]
+
+
+def test_move_with_nothing_playing_leaves_a_stale_feishin_queue(moving, monkeypatch):
+    # Yesterday's queue, left paused in Feishin, isn't music to move from another room.
+    pc, satellite = _feishin(monkeypatch, _feishin_state(playing=False))
+    moving.add("pc", player=pc)
+    moving.add("bedroom")
+    assert moving.brain.move_music("bedroom", "the Mac") == {
+        "success": False, "message": "There's no music to move.", "nothing_to_move": True}
+    assert satellite.asked == []

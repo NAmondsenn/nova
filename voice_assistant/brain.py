@@ -1328,9 +1328,14 @@ class Brain:
             logger.warning(f"The {name} satellite couldn't take the music over: {e}")
             taken = {}
         if not (isinstance(taken, dict) and taken.get("success")):
-            # So he isn't left with none playing anywhere.
+            # So he isn't left with none playing anywhere. A player which plays on its own, as
+            # Feishin does, still has its whole queue, only paused, so it carries on with that -
+            # given back what it handed over, a longer queue would be cut to the part sent.
             try:
-                source.music_player.take_over(state)
+                if getattr(source.music_player, "plays_on_its_own", False):
+                    source.music_player.play(None)
+                else:
+                    source.music_player.take_over(state)
             except Exception as e:
                 logger.warning(f"The {source.satellite.name} satellite couldn't take its music back: {e}")
             return stays
@@ -1943,6 +1948,11 @@ class Brain:
             if state is None:
                 return
             player = session.music_player
+            if getattr(player, "plays_on_its_own", False):
+                # Kept while it had Nova's own player: Feishin carried on with its own queue,
+                # which this would replace.
+                logger.info(f"The {name} satellite's music plays on its own now, so what was kept for it is dropped")
+                return
             if not hasattr(player, "take_over"):
                 logger.warning(f"The {name} satellite can't carry on the music kept for it: its player can't take over")
                 return
@@ -2371,8 +2381,8 @@ class Brain:
         Keeps the music playing on each satellite, to carry on where it was once that
         satellite is back from an update's restart - see _resume_music. Only Navidrome music
         which is playing is kept, handed over after any pause on its way lands; paused music
-        isn't, and Spotify's plays on its own speaker and isn't stopped by a restart. A
-        failure is logged and that satellite skipped.
+        isn't, and Spotify's plays on its own speaker and isn't stopped by a restart, nor is
+        Feishin's. A failure is logged and that satellite skipped.
 
         Args:
             names: The satellites to keep it for - the one which is installing - or None for
@@ -2384,7 +2394,8 @@ class Brain:
                         if wanted is None or name in wanted]
         for name, session in sessions:
             player = session.music_player
-            if not hasattr(player, "hand_over"):
+            # Feishin plays on through the update by itself, with nothing to keep (0046 point 10).
+            if not hasattr(player, "hand_over") or getattr(player, "plays_on_its_own", False):
                 continue
             try:
                 session.music.wait()
