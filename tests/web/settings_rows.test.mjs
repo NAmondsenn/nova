@@ -1254,6 +1254,14 @@ test("a computer which can't says what it needs, and any other satellite shows n
   assert.equal(said("pi"), "undefined false");
 });
 
+test("a computer set to Feishin whose app can't keeps the choice, with what it needs beside it", async () => {
+  const stuck = { ...MUSIC_IN[1], music_in: "feishin", music_in_offered: true, music_in_missing: true };
+  const shown = page({ state: { ...STATE, satellites: [stuck], satellite: null } });
+  await shown.context.load();
+  assert.equal(musicIn(satelliteRow(shown, "mac")).querySelector("select").value, "feishin");
+  assert.equal(detailsOf(satelliteRow(shown, "mac")).includes(NEEDS), true);
+});
+
 test("the music choice is sent as it is changed, and the rows drawn again", async () => {
   const shown = page({ state: { ...STATE, satellites: MUSIC_IN, satellite: null } });
   await shown.context.load();

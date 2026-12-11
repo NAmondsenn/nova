@@ -2836,6 +2836,15 @@ def test_page_offers_it_only_for_a_computer_that_can(files, tmp_path, make_confi
     assert offered()["pi"] == ("nova", False)
 
 
+def test_a_computer_set_to_feishin_whose_app_cant_still_has_the_choice(files, tmp_path, make_config):
+    # Set to Feishin, it has Feishin's player whatever its hello says, so the choice must stay on the page to
+    # go back to Nova - with the line saying what Feishin needs beside it.
+    page = _computers(tmp_path, make_config)
+    page.brain.rooms.set_music_in("mac", "feishin")
+    mac = next(each for each in page.state()["satellites"] if each["name"] == "mac")
+    assert (mac["music_in"], mac["music_in_offered"], mac["music_in_missing"]) == ("feishin", True, True)
+
+
 def test_route_saves_and_tells_the_satellite(files, tmp_path, make_config, caplog):
     page = _computers(tmp_path, make_config)
     pc = page.brain.sessions["pc"]

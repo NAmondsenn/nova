@@ -1208,8 +1208,10 @@ function showSatellites(state) {
       }));
     readySound.append(element("span", "Sound when it's ready"), readySoundBox);
     actions.append(readySound);
-    // Where a computer plays Nova's music, when its app can drive Feishin and Navidrome is the player: the brain says
-    // so, and says why not for a connected one. Sent as it's changed, and the rows drawn again whatever it says.
+    // Where a computer plays Nova's music, when its app can drive Feishin and Navidrome is the player, or it is set to
+    // Feishin already: the brain says so, and says why not for a connected one whose app can't, beside the choice when
+    // it's set to Feishin, so there's always a way back to Nova. Sent as it's changed, and the rows drawn again
+    // whatever it says.
     if (satellite.music_in_offered) {
       const musicIn = element("label", undefined, "choice");
       const wrap = element("span", undefined, "select");
@@ -1228,7 +1230,8 @@ function showSatellites(state) {
       wrap.append(select, icon("i-chevron"));
       musicIn.append(element("span", "Play music in"), wrap);
       actions.append(musicIn);
-    } else if (satellite.music_in_missing) {
+    }
+    if (satellite.music_in_missing) {
       actions.append(element("span",
         "Feishin needs its remote control turned on and its password in Nova's .env on this computer.", "detail"));
     }

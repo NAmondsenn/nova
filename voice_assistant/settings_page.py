@@ -787,10 +787,12 @@ class SettingsPage:
             # "spoken" is what the brain calls it (as Brain.spoken_name, from the names already read), so the Updates section names it as the Satellites do.
             # A computer, with Navidrome playing, whose app says it can drive Feishin. One which isn't connected
             # can't say, so it is offered as the machine it was last known as, and checked when it connects: the
-            # setting is only kept until then. "Missing" is a connected one whose app can't, for the page to say what's
-            # needed.
+            # setting is only kept until then. One set to Feishin is always offered, as it has Feishin's player
+            # whatever its app says, and this is the way back to Nova's. "Missing" is a connected one whose app
+            # can't, for the page to say what's needed.
             computer = navidrome and rooms.machine(name) in COMPUTER_MACHINES
             can_feishin = session is not None and bool(session.satellite.feishin)
+            set_to_feishin = rooms.music_in(name) == "feishin"
             found.append({"name": name, "spoken": spoken[name], "connected": session is not None,
                           "activity": session.activity if session is not None else "idle",
                           "muted": session is not None and session.muted, "default": name == default,
@@ -804,7 +806,7 @@ class SettingsPage:
                           "opens_on": rooms.opens_things(name),
                           "ready_sound": rooms.ready_sound(name),
                           "music_in": rooms.music_in(name),
-                          "music_in_offered": computer and (session is None or can_feishin),
+                          "music_in_offered": computer and (session is None or can_feishin or set_to_feishin),
                           "music_in_missing": computer and session is not None and not can_feishin,
                           "apps_found": len(computers.apps(name)), "app_names": rooms.app_names(name),
                           # As saved: the PCs it is one of come from home_choices_state, as Home Assistant is slow to ask.
