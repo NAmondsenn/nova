@@ -209,8 +209,8 @@ On the PC and the Mac, Nova's music can play in [Feishin](https://github.com/jef
    FEISHIN_REMOTE_PORT=4333
    ```
 
-   Both the user and the password are needed. Then restart the Nova app (Restart Nova in its menu).
-5. On the settings page, under Satellites, set the computer's "Play music in" to Feishin. If the row says "Feishin needs its remote control turned on and its password in Nova's .env on this computer.", one of the steps above is missing.
+   Both the user and the password are needed: a missing password shows on the settings page (step 5), but a missing user only shows when music is asked for, as "Feishin turned Nova down." Then restart the Nova app (Restart Nova in its menu).
+5. On the settings page, under Satellites, set the computer's "Play music in" to Feishin. If the row says "Feishin needs its remote control turned on and its password in Nova's .env on this computer.", the password isn't in Nova's `.env` on that computer, or the Nova app wasn't restarted after it was added.
 
 While a computer is set to Feishin:
 
