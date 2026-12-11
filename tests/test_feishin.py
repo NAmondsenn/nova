@@ -229,6 +229,36 @@ def test_a_long_queue_taken_over_jumps_and_seeks(make_player):
     assert satellite.waits[:5] == [90, 90, 90, 10.0, 10.0]
 
 
+def test_a_long_take_over_feishin_cant_finish_is_paused(make_player):
+    handed = {"queue": LIBRARY[:250], "unshuffled": LIBRARY[:250], "index": 150, "position": 42.0,
+              "repeat": "off", "shuffle": False}
+
+    def failing(which):
+        added = []
+
+        def answer(action, fields):
+            if action == "add_songs":
+                added.append(fields)
+                if len(added) == which:
+                    return {"ok": False, "problem": "failed"}
+            return {"ok": True}
+
+        return answer
+
+    # The chunk with song 150 in it not taken: Feishin plays the first chunk, not the song moved,
+    # so it's paused - the music going back where it came from never leaves two players sounding.
+    player, satellite = make_player()
+    satellite.answer = failing(1)
+    assert player.take_over(handed) == {"success": False, "message": NO_ANSWER}
+    assert satellite.actions() == ["play_songs", "add_songs", "pause"]
+
+    # A later chunk not taken: song 150 is there, so it plays from it.
+    player, satellite = make_player()
+    satellite.answer = failing(2)
+    assert player.take_over(handed) == {"success": True, "message": "Playing"}
+    assert satellite.actions() == ["play_songs", "add_songs", "add_songs", "jump", "seek", "repeat", "shuffle"]
+
+
 def test_bare_play_resumes_any_feishin_queue(make_player):
     clock = Clock()
     player, satellite = make_player(state(playing=False), clock=clock)
@@ -237,6 +267,36 @@ def test_bare_play_resumes_any_feishin_queue(make_player):
     assert not player.has_music()
     assert player.play() == {"success": True, "message": "Resumed playback", "silent": True}
     assert satellite.asked == [("resume", {})]
+
+
+def test_bare_play_opens_a_closed_feishin_and_carries_on(make_player):
+    player, satellite = make_player(None)
+    assert player.play() == {"success": True, "message": "Resumed playback", "silent": True}
+    # Feishin's own queue, not the liked songs in place of it - with time to open Feishin.
+    assert satellite.asked == [("resume", {})] and satellite.waits == [90]
+
+
+def test_bare_play_opening_feishin_with_nothing_queued_plays_the_liked_songs(make_player):
+    answers = {"getStarred2": {"starred2": {"song": [song(7)]}}}
+    player, satellite = make_player(None, answers=answers)
+
+    def opened(action, fields):
+        if action == "resume":
+            satellite.push(state(ids=(), playing=False))
+        return {"ok": True}
+
+    satellite.answer = opened
+    assert player.play() == {"success": True, "message": "Playing your liked songs"}
+    assert satellite.asked == [("resume", {}), ("play_songs", {"ids": ["s7"], "index": 0, "position": 0.0})]
+
+    # The same once Nova has finished talking.
+    player, satellite = make_player(None, answers=answers)
+    satellite.answer = opened
+    player.pause_for_speech()
+    assert player.play() == {"success": True, "message": "Resumed playback", "silent": True}
+    assert satellite.asked == []
+    player.resume_after_speech()
+    assert satellite.actions() == ["resume", "play_songs"]
 
 
 def test_bare_play_with_no_queue_plays_the_liked_songs(make_player):
@@ -513,8 +573,13 @@ def test_feishin_gone_reports_no_music(make_player):
     assert not player.has_music() and not player.is_playing()
     assert player.now_playing() is None and player.song_at("this") is None and player.cover() is None
     assert player.current_track() == {"success": False, "message": "Nothing playing"}
-    assert player.skip() == {"success": False, "message": LINES["closed"]}
-    assert player.repeat("all") == {"success": False, "message": LINES["closed"]}
+    # Nothing is playing, and Nova didn't try to open Feishin, so it doesn't say it couldn't.
+    assert player.skip() == {"success": False, "message": "There's nothing playing to skip."}
+    assert player.previous() == {"success": False, "message": "There's nothing to go back to."}
+    assert player.restart() == {"success": False, "message": "There's nothing playing to start again."}
+    assert player.repeat("all") == {"success": False, "message": "Feishin isn't open."}
+    assert player.shuffle(True) == {"success": False, "message": "Feishin isn't open."}
+    assert player.set_volume(40) == {"success": False, "message": "Feishin isn't open."}
     player.pause_for_speech()
     player.resume_after_speech()
     assert satellite.asked == []

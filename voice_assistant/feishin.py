@@ -55,6 +55,8 @@ PROBLEMS = {
     "failed": "Feishin didn't answer.",
 }
 NO_ANSWER = PROBLEMS["failed"]
+# For a setting asked of Feishin while it isn't running - it isn't opened just for that.
+NOT_OPEN = "Feishin isn't open."
 
 # Going back this far into a song starts it again, as on Nova's own player.
 RESTART_AFTER = 3.0
@@ -152,7 +154,8 @@ class FeishinPlayer(NavidromeChooser):
 
         Args:
             query: What to play, e.g. "Gooba by 6ix9ine", or None to carry on with Feishin's
-                queue, however long ago it played - or, with none, to play the liked songs.
+                queue, however long ago it played, opening Feishin if it's closed - or, with
+                Feishin's queue empty, to play the liked songs.
             search_type: "track", "artist", "album" or "playlist" (a genre or mood).
 
         Returns:
@@ -160,11 +163,16 @@ class FeishinPlayer(NavidromeChooser):
         """
         if not query:
             state = self._state()
-            if state is not None and state["length"]:
-                problem = self._send_or_keep(lambda: self._ask("resume"))
+            # Closed, Feishin is opened and carries on with the queue it kept.
+            if self.satellite.connected and (state is None or state["length"]):
+                if self._keep_if_talking(self._carry_on_later):
+                    return {"success": True, "message": "Resumed playback", "silent": True}
+                problem, empty = self._resume()
                 if problem:
                     return {"success": False, "message": problem}
-                return {"success": True, "message": "Resumed playback", "silent": True}
+                if not empty:
+                    return {"success": True, "message": "Resumed playback", "silent": True}
+                # Opened with nothing queued: the liked songs, as with no queue at all.
         try:
             songs, said = self.songs_for(query, search_type)
         except (requests.RequestException, NavidromeError, ValueError) as e:
@@ -214,7 +222,7 @@ class FeishinPlayer(NavidromeChooser):
         state, problem = self._controllable()
         if problem:
             return problem
-        if state["song"] is None:
+        if state is None or state["song"] is None:
             return {"success": False, "message": "There's nothing playing to skip."}
         return self._done(self._ask("next"), {"success": True, "message": "Skipped", "silent": True})
 
@@ -222,7 +230,7 @@ class FeishinPlayer(NavidromeChooser):
         state, problem = self._controllable()
         if problem:
             return problem
-        if state["song"] is None:
+        if state is None or state["song"] is None:
             return {"success": False, "message": "There's nothing to go back to."}
         with self._lock:
             place = self._place(state)
@@ -235,7 +243,7 @@ class FeishinPlayer(NavidromeChooser):
         state, problem = self._controllable()
         if problem:
             return problem
-        if state["song"] is None:
+        if state is None or state["song"] is None:
             return {"success": False, "message": "There's nothing playing to start again."}
         return self._done(self._ask("seek", position=0.0),
                           {"success": True, "message": "Starting it again", "silent": True})
@@ -245,13 +253,13 @@ class FeishinPlayer(NavidromeChooser):
         messages = {"off": "Repeat off", "track": "Repeating this track", "all": "Repeating everything"}
         if mode not in messages:
             return {"success": False, "message": f"I don't know how to repeat '{mode}'."}
-        _, problem = self._controllable()
+        problem = self._settable()
         if problem:
             return problem
         return self._done(self._ask("repeat", mode=mode), {"success": True, "message": messages[mode], "chime": True})
 
     def shuffle(self, enabled: bool) -> Dict:
-        _, problem = self._controllable()
+        problem = self._settable()
         if problem:
             return problem
         return self._done(self._ask("shuffle", on=bool(enabled)),
@@ -343,7 +351,7 @@ class FeishinPlayer(NavidromeChooser):
         if not math.isfinite(wanted):
             return {"success": False, "message": "Sorry, I didn't catch what to set it to."}
         wanted = round(max(0.0, min(100.0, wanted)))
-        _, problem = self._controllable()
+        problem = self._settable()
         if problem:
             return problem
         problem = self._ask("volume", percent=wanted)
@@ -608,15 +616,24 @@ class FeishinPlayer(NavidromeChooser):
 
     def _controllable(self) -> Tuple[Optional[Dict], Optional[Dict]]:
         """
-        Feishin's state, for a control - or what to say instead: no answer from a satellite which
-        has gone, and Feishin not open, which the control doesn't open it for.
+        Feishin's state, for skipping and going back - None with Feishin not open, which is nothing
+        playing, as a control doesn't open it - or what to say instead: no answer from a satellite
+        which has gone.
         """
         if not self.satellite.connected:
             return None, {"success": False, "message": NO_ANSWER}
-        state = self._state()
-        if state is None:
-            return None, {"success": False, "message": PROBLEMS["closed"]}
-        return state, None
+        return self._state(), None
+
+    def _settable(self) -> Optional[Dict]:
+        """
+        What to say instead of setting Feishin's repeat, shuffle or volume - no answer from a
+        satellite which has gone, and Feishin not open, which it isn't opened for - or None to set it.
+        """
+        if not self.satellite.connected:
+            return {"success": False, "message": NO_ANSWER}
+        if self._state() is None:
+            return {"success": False, "message": NOT_OPEN}
+        return None
 
     # The library
 
@@ -693,11 +710,44 @@ class FeishinPlayer(NavidromeChooser):
         Returns:
             What send said went wrong, or None - always None when it's kept.
         """
+        if self._keep_if_talking(send):
+            return None
+        return send()
+
+    def _keep_if_talking(self, send: Callable[[], Optional[str]]) -> bool:
+        """Keeps send for resume_after_speech while the assistant talks, saying whether it did."""
         with self._lock:
             if self._talking:
                 self._kept = send
-                return None
-        return send()
+            return self._talking
+
+    def _resume(self) -> Tuple[Optional[str], bool]:
+        """
+        Has Feishin carry on - opened first, if it's closed, with the queue it kept.
+
+        Returns:
+            What went wrong, or None; and whether Feishin, once done, says its queue is empty.
+        """
+        opening = self._state() is None
+        # Opening Feishin takes a while.
+        problem = self._ask("resume", SONGS_WAIT if opening else None)
+        if problem:
+            return problem, False
+        state = self._state()
+        return None, state is not None and not state["length"]
+
+    def _carry_on_later(self) -> Optional[str]:
+        """A bare "play" kept while the assistant talked: carries on, or plays the liked songs if Feishin has nothing."""
+        problem, empty = self._resume()
+        if problem or not empty:
+            return problem
+        try:
+            songs, _ = self.songs_for(None, None)
+        except (requests.RequestException, NavidromeError, ValueError) as e:
+            return self._failure_message(e)
+        if not songs:
+            return "I couldn't find anything to play on Navidrome."
+        return self._send_queue([song["id"] for song in songs if song.get("id")], 0, 0.0)
 
     def _play_songs(self, ids: List[str]) -> Optional[str]:
         """Replaces Feishin's queue with these songs, from the first - or keeps them, as _send_or_keep."""
@@ -712,7 +762,7 @@ class FeishinPlayer(NavidromeChooser):
 
         Returns:
             None once it's playing, else what to say. Once Feishin plays, a chunk which couldn't be
-            added is only noted, unless the song to start at was in it.
+            added is only noted, unless the song to start at was in it - then Feishin is paused.
         """
         if len(ids) <= FEISHIN_CHUNK:
             problem = self._ask("play_songs", SONGS_WAIT, ids=ids, index=index, position=position)
@@ -728,6 +778,10 @@ class FeishinPlayer(NavidromeChooser):
                     break
                 sent += FEISHIN_CHUNK
             if index >= sent:
+                # Feishin plays the first of them, but not the song asked for: paused, so a move
+                # which falls back to the player it came from never leaves both playing.
+                if self._ask("pause"):
+                    logger.warning("Couldn't pause Feishin after it took only part of the queue")
                 return problem
             problem = self._ask("jump", index=index) if index else None
             if not problem and position > 0:
