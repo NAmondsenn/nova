@@ -85,6 +85,8 @@ class Pi:
         # Which of the satellite's own sounds, by name, play on until they're stopped.
         self.held_sounds = set()
         self.finishes_nothing = False
+        # How a feishin request is answered, as feishin_done's fields - None for not at all.
+        self.feishin_answer = None
         self._held_ids = set()
         self._streams = 0
         # Whether announcements are refused, as they are while the satellite has them
@@ -125,6 +127,8 @@ class Pi:
             self.say("played", id=message["id"], stopped=False, position=self._samples.get(message["id"], 0))
         elif kind == "listen" and self.answers:
             self.send_audio(self.answers.pop(0))
+        elif kind == "feishin" and self.feishin_answer is not None:
+            self.say("feishin_done", id=message["id"], **self.feishin_answer)
 
     def say(self, kind, payload=b"", **fields):
         with self.lock:
@@ -1762,9 +1766,9 @@ def computer_music(brain, connect, make_session, monkeypatch):
     monkeypatch.setattr(session_module, "make_player", music.make_player)
     happened = []
 
-    def make(music_in, media_controls=False):
+    def make(music_in, media_controls=False, drives=True):
         pc, pc_link = connect("pc", "pc.local", media_controls=media_controls)
-        pc.push_to_talk, pc.machine, pc.feishin = True, "pc", True
+        pc.push_to_talk, pc.machine, pc.feishin = True, "pc", drives
         monkeypatch.setattr(NavidromePlayer, "from_config",
                             lambda config, password, speaker, volume: NovaPlayer(pc, happened))
         brain.rooms.seen("pc", True, "pc")
@@ -1812,6 +1816,38 @@ def test_swap_to_nova_leaves_feishin_alone(brain, computer_music):
     assert session.music.player is nova and session.actions.music is nova
     time.sleep(0.1)
     assert pc_link.messages("feishin") == []
+
+
+def test_feishin_paused_for_nova_talking_is_carried_on_as_it_is_swapped_out(brain, computer_music):
+    session, pc, pc_link, happened = computer_music("feishin")
+    pc_link.feishin_answer = {"ok": True}
+    pc_link.say("feishin_state", state=FEISHIN_PLAYING)
+    assert wait_for(lambda: session.music_player.is_playing())
+    session.music.hold()
+    session.music.wait()
+    assert [message["action"] for message in pc_link.messages("feishin")] == ["pause"]
+
+    brain.rooms.set_music_in("pc", "nova")
+    session._swap_player()
+
+    # Carried on before the swap is over, so it's sent while the satellite still drives Feishin - and
+    # going to Nova leaves Feishin playing.
+    assert [message["action"] for message in pc_link.messages("feishin")] == ["pause", "resume"]
+    session.music.release()
+    session.music.wait()
+    assert happened == ["nova made", "nova paused", "nova resumed"]
+    time.sleep(0.1)
+    assert [message["action"] for message in pc_link.messages("feishin")] == ["pause", "resume"]
+
+
+def test_a_computer_set_to_feishin_whose_app_cant_drive_it_still_never_plays_nova_music(brain, computer_music):
+    # Its hello without the flag - the remote's login lost, say: Feishin's player, which says what's wrong,
+    # and its state says Feishin, as the player and the state ask the same question.
+    session, pc, pc_link, happened = computer_music("feishin", drives=False)
+    assert isinstance(session.music_player, FeishinPlayer) and happened == []
+    session.send_state()
+    assert wait_for(lambda: pc_link.messages("state"))
+    assert pc_link.messages("state")[-1]["app"]["feishin"] is True
 
 
 def test_a_closed_session_swaps_nothing(brain, computer_music):

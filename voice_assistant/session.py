@@ -30,7 +30,7 @@ import numpy as np
 from voice_assistant import paths, storage
 from voice_assistant.actions import UNAVAILABLE, ActionExecutor
 from voice_assistant.clock_ringing import heard_in
-from voice_assistant.computers import COMPUTER_MACHINES, MIC_MUTE_MINUTES, ComputerControl, ComputerHooks
+from voice_assistant.computers import MIC_MUTE_MINUTES, ComputerControl, ComputerHooks
 from voice_assistant.config import CHOICES
 from voice_assistant.conversation import NOT_CAUGHT, Conversation
 from voice_assistant.cut_in import CutIn, after_own_words
@@ -43,7 +43,7 @@ from voice_assistant.long_recordings import note_long_recording
 from voice_assistant.media_controls import EVERY as MEDIA_EVERY
 from voice_assistant.media_controls import NowPlayingFeed
 from voice_assistant.logging_setup import transcripts_logged
-from voice_assistant.music import MusicHold, _chosen, in_feishin, make_player
+from voice_assistant.music import MusicHold, in_feishin, make_player
 from voice_assistant.network import online
 from voice_assistant.notes import MOST_TEXT, TOO_LONG
 from voice_assistant.recording import FRAME, RATE, AudioFeed, record_until_silence
@@ -303,11 +303,11 @@ def plays_in_feishin(brain, name: str) -> bool:
 
     Returns:
         Whether that satellite's music is to play in Feishin: he set it so on the settings page, it is a PC
-        or a Mac and Navidrome is the player, as Feishin is a Navidrome client. Whether its app can drive
-        Feishin is for the app to say in its hello, which is checked where the player is made.
+        or a Mac and Navidrome is the player, as Feishin is a Navidrome client - music.in_feishin, which
+        decides the player made as well, so the two always agree. Whether its app can drive Feishin, as its
+        hello says, only decides whether the settings page offers the setting.
     """
-    return (brain.rooms.music_in(name) == "feishin" and brain.rooms.machine(name) in COMPUTER_MACHINES
-            and _chosen(brain.config) == "navidrome")
+    return in_feishin(brain.config, brain.rooms.machine(name), brain.rooms.music_in(name))
 
 
 class Session:
@@ -498,10 +498,10 @@ class Session:
         # for a change of the setting to swap it at once - see _swap_player, whose
         # lock is held while either changes and while close() closes the player.
         self._swapping = threading.Lock()
-        music_in = brain.rooms.music_in(satellite.name)
-        self._in_feishin = in_feishin(config, satellite, music_in)
+        music_in, machine = brain.rooms.music_in(satellite.name), brain.rooms.machine(satellite.name)
+        self._in_feishin = in_feishin(config, machine, music_in)
         self.music_player = make_player(config, self.speaker, self.volume, spotify_speaker=satellite.speaker_name,
-                                        satellite=satellite, music_in=music_in)
+                                        satellite=satellite, music_in=music_in, machine=machine)
 
         # Keeps the music paused while there's something to say - see MusicHold.
         self.music = MusicHold(self.music_player, online=online)
@@ -1210,7 +1210,9 @@ class Session:
         The old player is closed before the new one is made. Going to Feishin, that stops Nova's
         own music here first, so the two never both sound; going to Nova, it only stops listening
         to Feishin, which plays on, and Nova's player starts empty. A Feishin player made takes
-        the satellite's state for itself only after the last has let go of it.
+        the satellite's state for itself only after the last has let go of it. Feishin swapped out
+        while it's paused for Nova talking is carried on, as nothing else would bring it back (see
+        MusicHold.swap), before this returns.
 
         Every holder of the player is pointed at the new one: music_player, which the room, the
         brain, the settings page, Home Assistant and the displays read at each use, MusicHold
@@ -1222,17 +1224,21 @@ class Session:
         with self._swapping:
             if self._closed.is_set():
                 return
-            music_in = self.brain.rooms.music_in(self.satellite.name)
-            feishin = in_feishin(self.config, self.satellite, music_in)
+            name = self.satellite.name
+            music_in, machine = self.brain.rooms.music_in(name), self.brain.rooms.machine(name)
+            feishin = in_feishin(self.config, machine, music_in)
             if feishin == self._in_feishin:
                 return
             if self.music_player is not None:
                 self.music_player.close()
             player = make_player(self.config, self.speaker, self.volume, spotify_speaker=self.satellite.speaker_name,
-                                 satellite=self.satellite, music_in=music_in)
+                                 satellite=self.satellite, music_in=music_in, machine=machine)
             self.music_player, self._in_feishin = player, feishin
             self.music.swap(player)
             self.actions.music = player
+            # Feishin, paused for Nova talking as it was swapped out, is let go of by the swap: waited for
+            # here, so it's carried on before the satellite is told to stop driving Feishin.
+            self.music.wait()
             if self._now_playing is not None:
                 # Afresh: going to Feishin the satellite clears what Nova's music showed, so what was
                 # sent last isn't what it shows coming back.

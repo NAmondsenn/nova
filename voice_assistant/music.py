@@ -58,25 +58,30 @@ def means_liked_songs(name: str) -> bool:
                for liked in LIKED_SONGS_NAMES)
 
 
-def in_feishin(config, satellite, music_in: str) -> bool:
+def in_feishin(config, machine: Optional[str], music_in: str) -> bool:
     """
-    Whether a satellite's music plays in Feishin - see docs/decisions/0046.
+    Whether a satellite's music plays in Feishin - see docs/decisions/0046. The one test of it: the
+    player made (make_player) and what the satellite is told (session.plays_in_feishin) both ask this.
+
+    Whether its app said in its hello that it can drive Feishin isn't part of it. That only decides
+    whether the settings page offers the setting: once it's set, Nova never plays the music itself
+    there, so an app which can't drive Feishin, its remote's login lost say, has Feishin's player,
+    which says what's wrong, rather than Nova's own.
 
     Args:
         config: Configs loaded from config.yaml.
-        satellite: The RemoteSatellite the player is for, or None.
+        machine: What kind of machine the satellite runs on, as SatelliteRooms.machine gives it.
         music_in: Its "Play music in", as SatelliteRooms.music_in gives it.
 
     Returns:
-        True only when all four hold: it is set to Feishin, Navidrome is the player (Feishin is a Navidrome
-        client), it is a PC or a Mac, and its app said in its hello that it can drive Feishin.
+        True only when it is set to Feishin, it is a PC or a Mac, and Navidrome is the player, as
+        Feishin is a Navidrome client.
     """
-    return (music_in == "feishin" and _chosen(config) == "navidrome"
-            and getattr(satellite, "machine", None) in COMPUTER_MACHINES and bool(getattr(satellite, "feishin", False)))
+    return music_in == "feishin" and machine in COMPUTER_MACHINES and _chosen(config) == "navidrome"
 
 
 def make_player(config, speaker, volume, spotify_speaker: Optional[str] = None, satellite=None,
-                music_in: str = "nova"):
+                music_in: str = "nova", machine: Optional[str] = None):
     """
     The music player music.player in config.yaml names - or, for a satellite whose music plays in
     Feishin (see in_feishin), a FeishinPlayer, which plays Navidrome's songs there.
@@ -87,8 +92,10 @@ def make_player(config, speaker, volume, spotify_speaker: Optional[str] = None, 
         volume: The VolumeControl, which keeps Navidrome's volume.
         spotify_speaker: The Spotify Connect speaker Spotify plays on, as the
             satellite said - None for spotify.device_name.
-        satellite: The RemoteSatellite the player is for - None for none in particular.
+        satellite: The RemoteSatellite the player is for - None for none in particular, which is
+            never Feishin's.
         music_in: The satellite's "Play music in", "nova" or "feishin".
+        machine: What kind of machine it runs on, as SatelliteRooms.machine gives it.
 
     Returns:
         The player, or None if it isn't set up - the assistant carries on without music. A satellite
@@ -104,7 +111,7 @@ def make_player(config, speaker, volume, spotify_speaker: Optional[str] = None, 
         return None
 
     try:
-        if in_feishin(config, satellite, music_in):
+        if satellite is not None and in_feishin(config, machine, music_in):
             from voice_assistant.feishin import FeishinPlayer
             return FeishinPlayer.from_config(config, os.getenv("NAVIDROME_PASSWORD"), satellite)
         if choice == "navidrome":
@@ -239,11 +246,18 @@ class MusicHold:
         while something is being said is paused for it at once, and comes back with the rest when the hold
         is let go; the last one is left to its owner to close.
 
+        A last one which plays on its own (Feishin), swapped out while held, is let go of then: nothing
+        else would ever bring it back, and leaving it is what going from it to Nova means. Nova's own
+        player swapped out is stopped by its owner closing it, so it isn't brought back. Both start in
+        turn with any pause still on its way, so wait() waits for them.
+
         Args:
             player: The new music player, or None.
         """
         with self._lock:
-            self.player = player
+            last, self.player = self.player, player
+            if self._holds and getattr(last, "plays_on_its_own", False):
+                self._start_change(last.resume_after_speech)
             if self._holds and player and self._reachable():
                 self._start_change(player.pause_for_speech)
 
