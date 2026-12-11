@@ -15,7 +15,7 @@ names were kept needs to read the file - it throws the whole of it away otherwis
 
 import logging
 import threading
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from voice_assistant import shortcut
 from voice_assistant.machine import MACHINES
@@ -27,11 +27,15 @@ logger = logging.getLogger(__name__)
 # but only as the first way set up: see seen.
 APPROVING_MACHINES = ("pc", "mac")
 
+# Where a satellite plays Nova's music: in Nova's own player, or in Feishin on the computer. See
+# docs/decisions/0046.
+MUSIC_IN = ("nova", "feishin")
+
 
 def _blank() -> Dict:
     """Returns the entry of a satellite nothing is known of, with every field the file keeps."""
     return {"push_to_talk": False, "area": None, "machine": None, "saves_notes": False, "called": [],
-            "opens_things": True, "ready_sound": True, "app_names": {}, "pc_device": None,
+            "opens_things": True, "ready_sound": True, "music_in": "nova", "app_names": {}, "pc_device": None,
             "approves": False, "can_approve": None, "shortcut": shortcut.DEFAULT}
 
 
@@ -77,6 +81,8 @@ class SatelliteRooms:
         # Sessions each run on a thread of their own, and all say what they find.
         self._lock = threading.Lock()
         self._known: Dict[str, Dict] = {}
+        # Told as a satellite's "Play music in" changes, see on_music_in_change.
+        self._music_in_listeners: List[Callable[[str, str], None]] = []
         try:
             stored = load_json(path, {})
             if not isinstance(stored, dict) or not all(
@@ -98,6 +104,8 @@ class SatelliteRooms:
                               "opens_things": each.get("opens_things") is not False,
                               # On unless he turned it off, so a file from before has it on.
                               "ready_sound": each.get("ready_sound") is not False,
+                              # Nova's own player unless he chose Feishin, so a file from before has that.
+                              "music_in": each["music_in"] if each.get("music_in") in MUSIC_IN else "nova",
                               "app_names": _aliases(each.get("app_names")),
                               "pc_device": each.get("pc_device") if isinstance(each.get("pc_device"), str) else None,
                               "approves": each.get("approves") is True,
@@ -229,6 +237,49 @@ class SatelliteRooms:
         """
         self._set_field(name, "ready_sound", on)
 
+    def on_music_in_change(self, callback: Callable[[str, str], None]):
+        """
+        Has callback told whenever a satellite's "Play music in" changes - the session of a connected
+        satellite swaps its player then.
+
+        Args:
+            callback: Called with the satellite's name and the new value, "nova" or "feishin", after the
+                change is saved and with no lock held, on the thread which changed it. One which raises is
+                logged and doesn't stop the others.
+        """
+        with self._lock:
+            self._music_in_listeners.append(callback)
+
+    def set_music_in(self, name: str, value: str):
+        """
+        Notes where a satellite plays Nova's music, as the settings page saves it, and tells the listeners
+        if that is a change.
+
+        Args:
+            name: The satellite's name.
+            value: "nova" or "feishin".
+
+        Raises:
+            ValueError: If it is neither, and nothing is saved.
+            OSError: If it couldn't be saved - nothing is changed or announced then.
+        """
+        if not isinstance(value, str) or value not in MUSIC_IN:
+            raise ValueError(f"music_in is one of {', '.join(MUSIC_IN)}, not {value!r}")
+        with self._lock:
+            before = self._known.get(name, {}).get("music_in", "nova")
+            updated = {**self._known.get(name, _blank()), "music_in": value}
+            save_json(self.path, {**self._known, name: updated}, indent=2)
+            self._known[name] = updated
+            listeners = list(self._music_in_listeners)
+        if value == before:
+            return
+        for callback in listeners:
+            try:
+                callback(name, value)
+            except Exception:
+                # One session failing to swap must not stop another, or the page saying it saved.
+                logger.exception(f"A listener to the {name} satellite's music_in change failed")
+
     def set_can_approve(self, name: str, on: bool):
         """
         Notes whether he lets a satellite ask for his approval, as the settings page saves it.
@@ -346,6 +397,11 @@ class SatelliteRooms:
         """Returns whether a satellite plays a sound when it is ready - True unless he turned it off, and for one not known."""
         with self._lock:
             return self._known.get(name, {}).get("ready_sound", True)
+
+    def music_in(self, name: str) -> str:
+        """Returns where a satellite plays Nova's music, "nova" or "feishin" - "nova" unless he chose, and for one not known."""
+        with self._lock:
+            return self._known.get(name, {}).get("music_in", "nova")
 
     def approves(self, name: str) -> bool:
         """Returns whether a satellite said it can ask for approval - False for one not known."""

@@ -1208,6 +1208,30 @@ function showSatellites(state) {
       }));
     readySound.append(element("span", "Sound when it's ready"), readySoundBox);
     actions.append(readySound);
+    // Where a computer plays Nova's music, when its app can drive Feishin and Navidrome is the player: the brain says
+    // so, and says why not for a connected one. Sent as it's changed, and the rows drawn again whatever it says.
+    if (satellite.music_in_offered) {
+      const musicIn = element("label", undefined, "choice");
+      const wrap = element("span", undefined, "select");
+      const select = element("select");
+      for (const [value, words] of [["nova", "Nova"], ["feishin", "Feishin"]]) {
+        const option = element("option", words);
+        option.value = value;
+        select.append(option);
+      }
+      select.value = satellite.music_in === "feishin" ? "feishin" : "nova";
+      select.addEventListener("change", () =>
+        change("/api/satellites/music-in", { name: satellite.name, value: select.value }, () => {
+          delete drawn.satellites;
+          return load();
+        }));
+      wrap.append(select, icon("i-chevron"));
+      musicIn.append(element("span", "Play music in"), wrap);
+      actions.append(musicIn);
+    } else if (satellite.music_in_missing) {
+      actions.append(element("span",
+        "Feishin needs its remote control turned on and its password in Nova's .env on this computer.", "detail"));
+    }
     // The keys a push-to-talk computer listens on, typed as "Ctrl+Alt+N" and sent as it's left, as the
     // names are: the brain says why if it isn't one, and the rows are drawn again whatever it says. An
     // empty box is none. A wake-word satellite has no keys to press, so none is drawn for it.

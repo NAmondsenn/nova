@@ -1649,7 +1649,8 @@ def test_a_push_to_talk_satellite_is_sent_its_app(brain, connect, make_session):
     # The shortcut is the default until he saves another.
     # Home is the brain's own network until he sets one.
     assert pc_link.messages("state")[-1]["app"] == {"shortcut": "ctrl+alt+n", "page": "https://nova.example",
-                                                    "mic_mute_minutes": 45, "home_network": "192.0.2.0/24"}
+                                                    "mic_mute_minutes": 45, "home_network": "192.0.2.0/24",
+                                                    "feishin": False}
 
     # Each read as it is sent, so a save reaches the PC with no restart.
     brain.rooms.set_shortcut("pc", "ctrl+shift+f5")
@@ -1662,7 +1663,46 @@ def test_a_push_to_talk_satellite_is_sent_its_app(brain, connect, make_session):
     session.send_state()
     assert wait_for(lambda: len(pc_link.messages("state")) == 3)
     assert pc_link.messages("state")[-1]["app"] == {"shortcut": "", "page": "", "mic_mute_minutes": 45,
-                                                    "home_network": "192.0.2.0/24"}
+                                                    "home_network": "192.0.2.0/24", "feishin": False}
+
+
+@pytest.mark.parametrize("machine, player, setting, sent", [
+    # Only the setting on a PC or a Mac, with Navidrome playing, is a yes.
+    ("pc", "navidrome", "feishin", True),
+    ("mac", "navidrome", "feishin", True),
+    ("pc", "navidrome", "nova", False),
+    ("pc", "spotify", "feishin", False),
+    ("pi", "navidrome", "feishin", False),
+    (None, "navidrome", "feishin", False),
+])
+def test_a_computers_state_always_says_whether_it_plays_music_in_feishin(
+        brain, connect, make_session, machine, player, setting, sent):
+    pc, pc_link = connect("pc", "pc.local")
+    pc.push_to_talk = True
+    brain.rooms.seen("pc", True, machine)
+    brain.rooms.set_music_in("pc", setting)
+    brain.config.apply({("music", "player"): player})
+    session = make_session(pc)
+    session.send_state()
+    assert wait_for(lambda: pc_link.messages("state"))
+    # Said true or false every time, as the app leaves what it has when the state has no app, so a "false"
+    # left out could never stop a remote which is running.
+    assert pc_link.messages("state")[-1]["app"]["feishin"] is sent
+
+
+def test_a_change_of_music_in_reaches_the_computer_in_its_next_state(brain, connect, make_session):
+    pc, pc_link = connect("pc", "pc.local")
+    pc.push_to_talk = True
+    brain.rooms.seen("pc", True, "pc")
+    brain.config.apply({("music", "player"): "navidrome"})
+    session = make_session(pc)
+    session.send_state()
+    brain.rooms.set_music_in("pc", "feishin")
+    session.send_state()
+    brain.rooms.set_music_in("pc", "nova")
+    session.send_state()
+    assert wait_for(lambda: len(pc_link.messages("state")) == 3)
+    assert [each["app"]["feishin"] for each in pc_link.messages("state")] == [False, True, False]
 
 
 def test_a_wake_word_satellite_is_sent_no_app(brain, connect, make_session):

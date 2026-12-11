@@ -68,6 +68,7 @@ from voice_assistant.music import _chosen, why_no_player
 from voice_assistant.ntfy import RETOPIC
 from voice_assistant.page_password import LOGIN_DAYS, Logins, PagePassword, WrongTries
 from voice_assistant.passkeys import LONGEST_NAME, MOST_PASSKEYS, Passkey
+from voice_assistant.satellite_rooms import MUSIC_IN
 from voice_assistant.spotify_controller import SpotifySignIn, SpotifySignInError, brains_speaker, spotify_oauth
 from voice_assistant.undo import UndoShelf
 from voice_assistant.webauthn import NotVerified, b64url, check_registration, from_b64url, rp_id
@@ -771,6 +772,8 @@ class SettingsPage:
         # With Navidrome as the player, Spotify plays nowhere, so none is said. Spotify
         # is the player when none is chosen, as with no config at all.
         spotify = self.brain.config is None or _chosen(self.brain.config) == "spotify"
+        # Feishin is a Navidrome client, so it is offered only with Navidrome as the player.
+        navidrome = self.brain.config is not None and _chosen(self.brain.config) == "navidrome"
         computers = self.brain.computers
         opening = set(computers.known())
         spoken = {name: satellite_names.spoken(name, rooms.machine(name), rooms.called(name)) for name in names}
@@ -782,6 +785,12 @@ class SettingsPage:
             speaker = (session.satellite.speaker_name or brains_speaker(self.brain.config)
                        if session is not None and spotify else None)
             # "spoken" is what the brain calls it (as Brain.spoken_name, from the names already read), so the Updates section names it as the Satellites do.
+            # A computer, with Navidrome playing, whose app says it can drive Feishin. One which isn't connected
+            # can't say, so it is offered as the machine it was last known as, and checked when it connects: the
+            # setting is only kept until then. "Missing" is a connected one whose app can't, for the page to say what's
+            # needed.
+            computer = navidrome and rooms.machine(name) in COMPUTER_MACHINES
+            can_feishin = session is not None and bool(session.satellite.feishin)
             found.append({"name": name, "spoken": spoken[name], "connected": session is not None,
                           "activity": session.activity if session is not None else "idle",
                           "muted": session is not None and session.muted, "default": name == default,
@@ -794,6 +803,9 @@ class SettingsPage:
                           "opens": name in opening or rooms.machine(name) in COMPUTER_MACHINES,
                           "opens_on": rooms.opens_things(name),
                           "ready_sound": rooms.ready_sound(name),
+                          "music_in": rooms.music_in(name),
+                          "music_in_offered": computer and (session is None or can_feishin),
+                          "music_in_missing": computer and session is not None and not can_feishin,
                           "apps_found": len(computers.apps(name)), "app_names": rooms.app_names(name),
                           # As saved: the PCs it is one of come from home_choices_state, as Home Assistant is slow to ask.
                           "pc_device": rooms.pc_device(name),
@@ -2531,6 +2543,46 @@ class SettingsPage:
         return {"success": True,
                 "message": f"{name} plays a sound when it's ready." if on else f"{name} won't play a sound when it's ready."}
 
+    def set_music_in(self, name, value, who: str) -> Dict:
+        """
+        Has a satellite play Nova's music in Feishin or in Nova's own player, and tells it at once if it's
+        connected, with no restart: its state says which, and the session swaps its player when it hears
+        of the change. See SatelliteRooms.set_music_in. Feishin is only for a PC or a Mac with Navidrome as the
+        player; Nova is always allowed.
+
+        Args:
+            name: The satellite, as the page sent it.
+            value: "nova" or "feishin".
+            who: The Tailscale login asking, for the log.
+
+        Returns:
+            Dict with 'success' and a 'message'.
+        """
+        if not (isinstance(name, str) and isinstance(value, str) and value in MUSIC_IN):
+            return {"success": False, "message": "That didn't make sense."}
+        names = self._satellite_names()
+        if names is None:
+            return {"success": False, "message": SATELLITES_UNREADABLE}
+        if name not in names:
+            return {"success": False, "message": f"There's no satellite called {name}."}
+        rooms = self.brain.rooms
+        if value == "feishin":
+            if rooms.machine(name) not in COMPUTER_MACHINES:
+                return {"success": False, "message": "Feishin is only for a PC or a Mac."}
+            if self.brain.config is None or _chosen(self.brain.config) != "navidrome":
+                return {"success": False, "message": "Feishin plays Navidrome's music, and Spotify is the player."}
+        try:
+            rooms.set_music_in(name, value)
+        except OSError as e:
+            logger.error(f"Settings page: couldn't save where the {name} satellite plays music: {e}")
+            return {"success": False, "message": "That couldn't be saved."}
+        # Only the one it's for, and only if it's connected: one which isn't is sent it as it connects.
+        session = self.brain.session_for(name)
+        if session is not None:
+            session.send_state()
+        logger.info(f"Settings page: {who} set the {name} satellite to play its music in {value}")
+        return {"success": True, "message": f"{name} plays its music in {'Feishin' if value == 'feishin' else 'Nova'} now."}
+
     def set_shortcut(self, name, text, who: str) -> Dict:
         """
         Sets the keys a computer listens on to start Nova listening, and sends it them at once.
@@ -3252,6 +3304,7 @@ ACTIONS: Dict[str, Callable[[SettingsPage, Dict, str], Dict]] = {
     "/api/satellites/called": lambda page, body, who: page.set_called(body["name"], body["called"], who),
     "/api/satellites/opens": lambda page, body, who: page.set_opens(body["name"], body["on"], who),
     "/api/satellites/ready-sound": lambda page, body, who: page.set_ready_sound(body["name"], body["on"], who),
+    "/api/satellites/music-in": lambda page, body, who: page.set_music_in(body["name"], body["value"], who),
     "/api/satellites/shortcut": lambda page, body, who: page.set_shortcut(body["name"], body["text"], who),
     "/api/satellites/app-names": lambda page, body, who: page.set_app_names(body["name"], body["text"], who),
     "/api/satellites/pc": lambda page, body, who: page.set_pc(body["name"], body["device"], who),

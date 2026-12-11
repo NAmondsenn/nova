@@ -65,7 +65,7 @@ LOGIN = "you@example.com"
 # What the page says of a satellite nothing is known of: not what machine it is, what else it's called, whether it
 # saves notes or opens things, or which PC it is.
 UNKNOWN = {"machine": None, "called": [], "saves_notes": False, "opens": False, "opens_on": True, "ready_sound": True, "apps_found": 0,
-           "app_names": {}, "pc_device": None, "shortcut": "ctrl+alt+n", "shortcut_taken": False}
+           "music_in": "nova", "music_in_offered": False, "music_in_missing": False, "app_names": {}, "pc_device": None, "shortcut": "ctrl+alt+n", "shortcut_taken": False}
 
 
 class FakeVolume:
@@ -209,7 +209,7 @@ class FakeSession:
     def __init__(self, music=None, actions=None, home=None, activity="idle", speaker=None):
         self.volume = FakeVolume()
         # The Spotify speaker its satellite said as it connected - None for one which didn't.
-        self.satellite = SimpleNamespace(speaker_name=speaker)
+        self.satellite = SimpleNamespace(speaker_name=speaker, feishin=False)
         self.music_player, self.actions, self.home = music, actions, home
         self.activity = activity
         self.muted = False
@@ -280,6 +280,9 @@ class FakeRooms:
 
     def ready_sound(self, name):
         return True
+
+    def music_in(self, name):
+        return "nova"
 
     def app_names(self, name):
         return {}
@@ -2760,6 +2763,95 @@ def test_the_page_shows_and_saves_the_sound_when_a_satellite_is_ready(files, tmp
     assert page.brain.rooms.ready_sound("pc") is True
     assert page.set_ready_sound("ghost", True, LOGIN)["success"] is False
     assert page.set_ready_sound("pc", "false", LOGIN) == {"success": False, "message": "That didn't make sense."}
+
+
+def _computers(tmp_path, make_config):
+    """A page over a Pi, a PC and a Mac, which all say they are connected, with Navidrome (or another) playing."""
+    rooms = _rooms(tmp_path, ("pi", "pi", False), ("pc", "pc", True), ("mac", "mac", True))
+    sessions = {"pi": FakeSession(), "pc": FakeSession(), "mac": FakeSession()}
+    return _page(sessions=sessions, rooms=rooms, config=make_config(music={"player": "navidrome"}))
+
+
+def test_page_offers_it_only_for_a_computer_that_can(files, tmp_path, make_config):
+    page = _computers(tmp_path, make_config)
+    page.brain.sessions["pc"].satellite.feishin = True
+    page.brain.sessions["pi"].satellite.feishin = True
+
+    def offered():
+        return {each["name"]: (each["music_in"], each["music_in_offered"]) for each in page.state()["satellites"]}
+
+    # A PC which says it drives Feishin; a Mac which doesn't (its remote is off or no password); a Pi, which never does
+    # whatever it says.
+    assert offered() == {"pi": ("nova", False), "pc": ("nova", True), "mac": ("nova", False)}
+    page.brain.rooms.set_music_in("pc", "feishin")
+    assert offered()["pc"] == ("feishin", True)
+    # Feishin is a Navidrome client: with Spotify as the player nothing is offered.
+    page.brain.config = make_config(music={"player": "spotify"})
+    assert offered()["pc"] == ("feishin", False)
+    # A computer which isn't connected can't say, so it is offered as the machine it was last known as, and the app
+    # checks when it connects.
+    page.brain.config = make_config(music={"player": "navidrome"})
+    page.brain.sessions.pop("mac")
+    assert offered()["mac"] == ("nova", True)
+    page.brain.sessions.pop("pi")
+    assert offered()["pi"] == ("nova", False)
+
+
+def test_route_saves_and_tells_the_satellite(files, tmp_path, make_config, caplog):
+    page = _computers(tmp_path, make_config)
+    pc = page.brain.sessions["pc"]
+    page.brain.sessions["pc"].satellite.feishin = True
+    heard = []
+    page.brain.rooms.on_music_in_change(lambda name, value: heard.append((name, value)))
+    with caplog.at_level(logging.INFO):
+        assert page.set_music_in("pc", "feishin", LOGIN) == {"success": True, "message": "pc plays its music in Feishin now."}
+    assert page.brain.rooms.music_in("pc") == "feishin" and heard == [("pc", "feishin")]
+    assert f"Settings page: {LOGIN} set the pc satellite to play its music in feishin" in caplog.text
+    # The satellite is sent its state at once, with no restart, and only that one.
+    assert (pc.states_sent, page.brain.sessions["mac"].states_sent) == (1, 0)
+    assert page.set_music_in("pc", "nova", LOGIN)["message"] == "pc plays its music in Nova now."
+    assert page.brain.rooms.music_in("pc") == "nova" and pc.states_sent == 2
+    # One which isn't connected is sent it as it connects.
+    page.brain.sessions.pop("pc")
+    assert page.set_music_in("pc", "feishin", LOGIN)["success"] is True
+
+
+def test_the_route_refuses_what_makes_no_sense_or_cant_be(files, tmp_path, make_config, caplog, monkeypatch):
+    page = _computers(tmp_path, make_config)
+    nonsense = {"success": False, "message": "That didn't make sense."}
+    for name, value in [("pc", "spotify"), ("pc", None), ("pc", True), (["pc"], "feishin"), (None, "nova"), ("pc", "Feishin")]:
+        assert page.set_music_in(name, value, LOGIN) == nonsense
+    assert page.set_music_in("ghost", "feishin", LOGIN) == {"success": False, "message": "There's no satellite called ghost."}
+    # A Pi has no Feishin, and Feishin plays only Navidrome's music; going back to Nova is always allowed.
+    assert page.set_music_in("pi", "feishin", LOGIN) == {
+        "success": False, "message": "Feishin is only for a PC or a Mac."}
+    assert page.set_music_in("pi", "nova", LOGIN)["success"] is True
+    page.brain.config = make_config(music={"player": "spotify"})
+    assert page.set_music_in("pc", "feishin", LOGIN) == {
+        "success": False, "message": "Feishin plays Navidrome's music, and Spotify is the player."}
+    assert page.set_music_in("pc", "nova", LOGIN)["success"] is True
+    assert page.brain.rooms.music_in("pc") == "nova" and page.brain.sessions["pc"].states_sent == 1
+    page.brain.config = make_config(music={"player": "navidrome"})
+
+    def full(*args, **kwargs):
+        raise OSError("No space left on device")
+
+    with monkeypatch.context() as full_disk, caplog.at_level(logging.ERROR):
+        full_disk.setattr(page.brain.rooms, "set_music_in", full)
+        assert page.set_music_in("pc", "feishin", LOGIN) == {"success": False, "message": "That couldn't be saved."}
+    assert "couldn't save" in caplog.text
+
+
+def test_the_music_in_route_needs_the_pages_own_header(served, tmp_path, make_config):
+    served.brain.rooms = _rooms(tmp_path, ("pc", "pc", True))
+    served.brain.known = ["pc"]
+    served.brain.config = make_config(music={"player": "navidrome"})
+    body = {"name": "pc", "value": "feishin"}
+    assert _ask(served, "/api/satellites/music-in", body)[0] == 403
+    assert served.brain.rooms.music_in("pc") == "nova"
+    said = json.loads(_ask(served, "/api/satellites/music-in", body, X_Nova="page")[2])
+    assert said == {"success": True, "message": "pc plays its music in Feishin now."}
+    assert served.brain.rooms.music_in("pc") == "feishin"
 
 
 def test_set_opens_saves_the_switch(files, tmp_path, caplog):

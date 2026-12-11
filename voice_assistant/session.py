@@ -30,7 +30,7 @@ import numpy as np
 from voice_assistant import paths, storage
 from voice_assistant.actions import UNAVAILABLE, ActionExecutor
 from voice_assistant.clock_ringing import heard_in
-from voice_assistant.computers import MIC_MUTE_MINUTES, ComputerControl, ComputerHooks
+from voice_assistant.computers import COMPUTER_MACHINES, MIC_MUTE_MINUTES, ComputerControl, ComputerHooks
 from voice_assistant.config import CHOICES
 from voice_assistant.conversation import NOT_CAUGHT, Conversation
 from voice_assistant.cut_in import CutIn, after_own_words
@@ -42,7 +42,7 @@ from voice_assistant.long_recordings import note_long_recording
 from voice_assistant.media_controls import EVERY as MEDIA_EVERY
 from voice_assistant.media_controls import NowPlayingFeed
 from voice_assistant.logging_setup import transcripts_logged
-from voice_assistant.music import MusicHold, make_player
+from voice_assistant.music import MusicHold, _chosen, make_player
 from voice_assistant.network import online
 from voice_assistant.notes import MOST_TEXT, TOO_LONG
 from voice_assistant.recording import FRAME, RATE, AudioFeed, record_until_silence
@@ -292,6 +292,21 @@ class _Moving:
         self._quiet = 0 if probability >= self._detector.threshold else self._quiet + 1
         self._waited(self._quiet * FRAME / RATE)
         return probability
+
+
+def plays_in_feishin(brain, name: str) -> bool:
+    """
+    Args:
+        brain: What every session shares.
+        name: A satellite's name.
+
+    Returns:
+        Whether that satellite's music is to play in Feishin: he set it so on the settings page, it is a PC
+        or a Mac and Navidrome is the player, as Feishin is a Navidrome client. Whether its app can drive
+        Feishin is for the app to say in its hello, which is checked where the player is made.
+    """
+    return (brain.rooms.music_in(name) == "feishin" and brain.rooms.machine(name) in COMPUTER_MACHINES
+            and _chosen(brain.config) == "navidrome")
 
 
 class Session:
@@ -699,11 +714,13 @@ class Session:
         """
         Returns:
             What the satellite's app needs - {"shortcut", "page", "mic_mute_minutes",
-            "home_network"} - as the settings are now so a save reaches it with no restart, or
+            "home_network", "feishin"} - as the settings are now so a save reaches it with no restart, or
             None for a satellite which listens for a wake word, which has no app. The shortcut
             is as shortcut.written gives it, "" for none, and the page is "" while no address is
             set. The home network is computer.home_network, or while that's blank the brain's
-            own networks: only the Mac reads it, to say when it's away.
+            own networks: only the Mac reads it, to say when it's away. Feishin is always there, true
+            or false: the app leaves what it has when a state says nothing of it, so a false left out
+            could never stop a remote which is running.
         """
         if not self.satellite.push_to_talk:
             return None
@@ -716,7 +733,7 @@ class Session:
         home = home.strip() if isinstance(home, str) else ""
         return {"shortcut": self.brain.rooms.shortcut(self.satellite.name),
                 "page": page.strip() if isinstance(page, str) else "", "mic_mute_minutes": minutes,
-                "home_network": home or self.brain.own_networks}
+                "home_network": home or self.brain.own_networks, "feishin": plays_in_feishin(self.brain, self.satellite.name)}
 
     @property
     def shortcut_taken(self) -> bool:
