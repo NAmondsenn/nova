@@ -36,6 +36,7 @@ from voice_assistant.config import Config
 from voice_assistant.computers import ComputerControl, Computers
 from voice_assistant.conversation import Reply
 from voice_assistant.devices import RangLately
+from voice_assistant.feishin import FeishinPlayer
 from voice_assistant.lists import Lists
 from voice_assistant.media_watch import MediaWatcher
 from voice_assistant.navidrome import NavidromePlayer
@@ -274,7 +275,7 @@ def brain(tmp_path, monkeypatch, make_config):
     # Speech told apart by how loud it is, which the made-up recordings here are made for.
     monkeypatch.setattr(session_module, "make_detector", lambda config: LoudnessDetector())
     # No music, unless a test gives some.
-    monkeypatch.setattr(session_module, "make_player", lambda config, speaker, volume, spotify_speaker=None: None)
+    monkeypatch.setattr(session_module, "make_player", lambda config, speaker, volume, spotify_speaker=None, **kwargs: None)
     config = make_config(assistant={"name": "Nova", "wake_word": "Hey Nova"})
     # A satellite rings where it was set, and is in a room of its own, as the Brain's are until
     # Home Assistant says otherwise.
@@ -1703,6 +1704,143 @@ def test_a_change_of_music_in_reaches_the_computer_in_its_next_state(brain, conn
     session.send_state()
     assert wait_for(lambda: len(pc_link.messages("state")) == 3)
     assert [each["app"]["feishin"] for each in pc_link.messages("state")] == [False, True, False]
+
+
+class NovaPlayer:
+    """Nova's own player as a swap sees it: noting what's done to it, and whether Feishin's player had the
+    satellite's state as it was closed."""
+
+    name = "Navidrome"
+    needs_internet = False
+
+    def __init__(self, satellite, happened):
+        self.satellite = satellite
+        self.happened = happened
+        self.happened.append("nova made")
+
+    def now_playing(self):
+        return None
+
+    def cover(self):
+        return None
+
+    def was_playing(self):
+        return False
+
+    def pause_for_speech(self):
+        self.happened.append("nova paused")
+
+    def resume_after_speech(self):
+        self.happened.append("nova resumed")
+
+    def cancel_resume(self):
+        pass
+
+    def take_over(self, state):
+        self.happened.append("nova took over")
+
+    def close(self):
+        self.happened.append("nova closed" if self.satellite.on_feishin_state is None
+                             else "nova closed with Feishin's player hooked in")
+
+
+FEISHIN_PLAYING = {"song": {"id": "s1", "title": "Song", "artist": "Band", "album": "Album", "duration": 180.0},
+                   "playing": True, "position": 12.0, "volume": 40, "shuffle": False, "repeat": "off",
+                   "queue": ["s1", "s2"], "index": 0, "start": 0, "length": 2}
+
+
+@pytest.fixture
+def computer_music(brain, connect, make_session, monkeypatch):
+    """
+    Makes the session of a PC whose app drives Feishin, with Navidrome the player and "Play music in" as
+    given: the real make_player, with Nova's own player a NovaPlayer noting what happens to it.
+    """
+    monkeypatch.setattr(session_module, "MEDIA_EVERY", 0.05)
+    monkeypatch.setenv("NAVIDROME_PASSWORD", "secret")
+    brain.config.apply({("music", "player"): "navidrome", ("navidrome", "url"): "http://navidrome.local:4533",
+                        ("navidrome", "username"): "nova"})
+    monkeypatch.setattr(session_module, "make_player", music.make_player)
+    happened = []
+
+    def make(music_in, media_controls=False):
+        pc, pc_link = connect("pc", "pc.local", media_controls=media_controls)
+        pc.push_to_talk, pc.machine, pc.feishin = True, "pc", True
+        monkeypatch.setattr(NavidromePlayer, "from_config",
+                            lambda config, password, speaker, volume: NovaPlayer(pc, happened))
+        brain.rooms.seen("pc", True, "pc")
+        brain.rooms.set_music_in("pc", music_in)
+        return make_session(pc), pc, pc_link, happened
+
+    return make
+
+
+def test_swap_to_feishin_stops_nova_music_first(brain, computer_music):
+    session, pc, pc_link, happened = computer_music("nova")
+    nova = session.music_player
+    assert isinstance(nova, NovaPlayer)
+
+    brain.rooms.set_music_in("pc", "feishin")
+    session._swap_player()
+
+    # Nova's own music stopped for good before Feishin's player took the satellite's state, so the two never
+    # both sound.
+    assert happened == ["nova made", "nova closed"]
+    player = session.music_player
+    assert isinstance(player, FeishinPlayer) and pc.on_feishin_state == player._heard
+    # Every holder of the player has the new one.
+    assert session.music.player is player and session.actions.music is player
+    assert session._room_players() == [player]
+    # Asked again with nothing changed, it's left as it is.
+    session._swap_player()
+    assert session.music_player is player and happened == ["nova made", "nova closed"]
+
+
+def test_swap_to_nova_leaves_feishin_alone(brain, computer_music):
+    session, pc, pc_link, happened = computer_music("feishin")
+    feishin = session.music_player
+    assert isinstance(feishin, FeishinPlayer) and happened == []
+    pc_link.say("feishin_state", state=FEISHIN_PLAYING)
+    assert wait_for(lambda: feishin.is_playing())
+
+    brain.rooms.set_music_in("pc", "nova")
+    session._swap_player()
+
+    # Feishin is asked nothing - it plays on - and no longer heard; Nova's player starts empty.
+    nova = session.music_player
+    assert isinstance(nova, NovaPlayer) and happened == ["nova made"]
+    assert pc.on_feishin_state is None
+    assert session.music.player is nova and session.actions.music is nova
+    time.sleep(0.1)
+    assert pc_link.messages("feishin") == []
+
+
+def test_a_closed_session_swaps_nothing(brain, computer_music):
+    session, pc, pc_link, happened = computer_music("nova")
+    session.close()
+    brain.rooms.set_music_in("pc", "feishin")
+    session._swap_player()
+    # No player made for a session which has gone, to be left running.
+    assert happened == ["nova made", "nova closed"]
+    assert pc.on_feishin_state is None
+
+
+def test_no_now_playing_sent_for_feishin(brain, computer_music):
+    session, pc, pc_link, happened = computer_music("feishin", media_controls=True)
+    pc_link.say("feishin_state", state=FEISHIN_PLAYING)
+    assert wait_for(lambda: session.music_player.is_playing())
+    running(session)
+    # Feishin's own media session shows its music and has the keys: Nova sends nothing, and a press which
+    # arrives anyway reaches nothing.
+    pc_link.say("media", action="pause")
+    time.sleep(0.3)
+    assert now_playing(pc_link) == []
+    assert pc_link.messages("feishin") == []
+
+    # Back to Nova, its player's music is shown again.
+    brain.rooms.set_music_in("pc", "nova")
+    session._swap_player()
+    assert wait_for(lambda: now_playing(pc_link))
+    assert now_playing(pc_link)[0][0]["state"] == "stopped"
 
 
 def test_a_wake_word_satellite_is_sent_no_app(brain, connect, make_session):
@@ -3437,7 +3575,7 @@ def with_music(brain, monkeypatch, make_session):
     """Makes a session with a stub player saying what it is playing, and actions that keep what they were asked."""
     def make(playing=None):
         player = StubPlayer(playing)
-        monkeypatch.setattr(session_module, "make_player", lambda config, speaker, volume, spotify_speaker=None: player)
+        monkeypatch.setattr(session_module, "make_player", lambda config, speaker, volume, spotify_speaker=None, **kwargs: player)
         session = make_session()
         session.actions = RecordingActions()
         return session, player
@@ -3548,7 +3686,7 @@ def with_media_controls(brain, connect, monkeypatch, make_session):
     def make(playing=None, media_controls=True, player=True, name="pc"):
         made = ButtonPlayer(playing) if player else None
         monkeypatch.setattr(session_module, "make_player",
-                            lambda config, speaker, volume, spotify_speaker=None: made)
+                            lambda config, speaker, volume, spotify_speaker=None, **kwargs: made)
         satellite, pi = connect(name, f"{name}.local", media_controls=media_controls)
         session = make_session(satellite)
         session.actions = RecordingActions()
@@ -4144,7 +4282,7 @@ def test_closing_a_session_ends_every_thread_it_started(connect, make_session, m
     # A satellite which connects again gets a new session, and the old one's threads
     # held the whole of it - Navidrome's waited for something to play for ever.
     satellite, pi = connect()
-    monkeypatch.setattr(session_module, "make_player", lambda config, speaker, volume, spotify_speaker=None: NavidromePlayer(
+    monkeypatch.setattr(session_module, "make_player", lambda config, speaker, volume, spotify_speaker=None, **kwargs: NavidromePlayer(
         "http://navidrome.local:4533", "nova", "secret", speaker, volume))
     before = set(threading.enumerate())
     session = make_session(satellite)

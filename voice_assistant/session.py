@@ -34,6 +34,7 @@ from voice_assistant.computers import COMPUTER_MACHINES, MIC_MUTE_MINUTES, Compu
 from voice_assistant.config import CHOICES
 from voice_assistant.conversation import NOT_CAUGHT, Conversation
 from voice_assistant.cut_in import CutIn, after_own_words
+from voice_assistant.feishin import FeishinPlayer
 from voice_assistant.ha_device import DeviceControls, NovaDevice
 from voice_assistant.home_assistant import HomeAssistant
 from voice_assistant.intents import LocalIntents
@@ -42,7 +43,7 @@ from voice_assistant.long_recordings import note_long_recording
 from voice_assistant.media_controls import EVERY as MEDIA_EVERY
 from voice_assistant.media_controls import NowPlayingFeed
 from voice_assistant.logging_setup import transcripts_logged
-from voice_assistant.music import MusicHold, _chosen, make_player
+from voice_assistant.music import MusicHold, _chosen, in_feishin, make_player
 from voice_assistant.network import online
 from voice_assistant.notes import MOST_TEXT, TOO_LONG
 from voice_assistant.recording import FRAME, RATE, AudioFeed, record_until_silence
@@ -492,8 +493,15 @@ class Session:
 
         # Navidrome or Spotify, whichever music.player says - or None, and the
         # assistant carries on without music. See music.py. Spotify plays on the
-        # satellite's own speaker, if it said one as it connected.
-        self.music_player = make_player(config, self.speaker, self.volume, spotify_speaker=satellite.speaker_name)
+        # satellite's own speaker, if it said one as it connected. A computer set to
+        # play its music in Feishin has a FeishinPlayer, and whether it has is kept,
+        # for a change of the setting to swap it at once - see _swap_player, whose
+        # lock is held while either changes and while close() closes the player.
+        self._swapping = threading.Lock()
+        music_in = brain.rooms.music_in(satellite.name)
+        self._in_feishin = in_feishin(config, satellite, music_in)
+        self.music_player = make_player(config, self.speaker, self.volume, spotify_speaker=satellite.speaker_name,
+                                        satellite=satellite, music_in=music_in)
 
         # Keeps the music paused while there's something to say - see MusicHold.
         self.music = MusicHold(self.music_player, online=online)
@@ -1130,6 +1138,9 @@ class Session:
         # brain closed before it ran - replaced by its satellite connecting again, say
         # - never starts its device, which would otherwise stay connected for good, with
         # the same MQTT client id as the new session's. One closed after is stopped.
+        # A "Play music in" changed while the session was being made, before the brain could find it
+        # to swap its player, is caught up with.
+        self._swap_player()
         with self._closing:
             if self._closed.is_set():
                 return
@@ -1182,9 +1193,51 @@ class Session:
         self._stop_looking_up.set()
         if self.device:
             self.device.stop()
-        if self.music_player:
-            self.music_player.close()
+        # After any swap under way, so the player it made is the one closed. A Feishin player
+        # closed leaves Feishin playing (0046, point 10).
+        with self._swapping:
+            if self.music_player:
+                self.music_player.close()
         self.speaker.close()
+
+    def _swap_player(self):
+        """
+        Gives the session the player its satellite's "Play music in" asks for now, at once, with
+        no restart: the brain calls this as the setting changes (see Brain._music_in_changed), and
+        run() once as it starts. Nothing happens if the player is the one wanted already, or once
+        the session is closed.
+
+        The old player is closed before the new one is made. Going to Feishin, that stops Nova's
+        own music here first, so the two never both sound; going to Nova, it only stops listening
+        to Feishin, which plays on, and Nova's player starts empty. A Feishin player made takes
+        the satellite's state for itself only after the last has let go of it.
+
+        Every holder of the player is pointed at the new one: music_player, which the room, the
+        brain, the settings page, Home Assistant and the displays read at each use, MusicHold
+        and the actions. Nothing holds the player across a request, so one already under way with
+        the old player isn't waited for: a closed Nova player plays nothing more, its thread
+        having ended, and a closed Feishin player only reaches Feishin, which going to Nova leaves
+        alone anyway. Swaps and close() are one at a time, so no player is made for a closed session.
+        """
+        with self._swapping:
+            if self._closed.is_set():
+                return
+            music_in = self.brain.rooms.music_in(self.satellite.name)
+            feishin = in_feishin(self.config, self.satellite, music_in)
+            if feishin == self._in_feishin:
+                return
+            if self.music_player is not None:
+                self.music_player.close()
+            player = make_player(self.config, self.speaker, self.volume, spotify_speaker=self.satellite.speaker_name,
+                                 satellite=self.satellite, music_in=music_in)
+            self.music_player, self._in_feishin = player, feishin
+            self.music.swap(player)
+            self.actions.music = player
+            if self._now_playing is not None:
+                # Afresh: going to Feishin the satellite clears what Nova's music showed, so what was
+                # sent last isn't what it shows coming back.
+                self._now_playing = NowPlayingFeed(self.satellite.send_now_playing)
+        logger.info(f"The {self.satellite.name} satellite's music plays in {'Feishin' if feishin else 'Nova'} now")
 
     # Answering the user
 
@@ -3286,17 +3339,21 @@ class Session:
         """
         Keeps the satellite's media controls showing what its music is doing, and acts on
         their buttons, on a thread of its own until the session ends: reads the player
-        every MEDIA_EVERY seconds, and straight after each button. One which fails is
-        logged once, until it works again. What's playing is never logged.
+        every MEDIA_EVERY seconds, and straight after each button - or nothing while the
+        music plays in Feishin. One which fails is logged once, until it works again.
+        What's playing is never logged.
         """
         failing = False
         pressed: Optional[str] = None
         while self.satellite.connected and not self._closed.is_set():
             try:
-                if pressed is not None:
-                    self._media_from_windows(pressed)
-                self._now_playing.update(self.music_player.now_playing(), self.music_player.cover,
-                                         force=pressed is not None)
+                player = self.music_player
+                # Feishin's own media session shows its music and has the keys (0046, point 6), so
+                # nothing is sent for it, and a press sent before the satellite heard is let go.
+                if not isinstance(player, FeishinPlayer):
+                    if pressed is not None:
+                        self._media_from_windows(pressed)
+                    self._now_playing.update(player.now_playing(), player.cover, force=pressed is not None)
                 failing = False
             except Exception as e:
                 if not failing:

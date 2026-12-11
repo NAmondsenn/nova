@@ -298,7 +298,7 @@ class Satellite:
 
     def __init__(self, brain, name="bedroom", password=BEDROOM, unclean=False, away=NOTHING_AWAY, push_to_talk=False,
                  machine=None, saves_notes=False, media_controls=False, opens=False, approves=False,
-                 version=None, update_format=None, fresh=False):
+                 version=None, update_format=None, fresh=False, feishin=False):
         self.socket = socket.create_connection(("127.0.0.1", brain.port), timeout=5)
         self.stream = self.socket.makefile("rwb")
         self.lock = threading.Lock()
@@ -310,7 +310,8 @@ class Satellite:
             self.nonces = protocol.greet(self.stream, name, f"{name}-pi", password, 48000, unclean,
                                          push_to_talk=push_to_talk, machine=machine, saves_notes=saves_notes,
                                          media_controls=media_controls, opens=opens, approves=approves,
-                                         version=version, update_format=update_format, fresh=fresh)
+                                         version=version, update_format=update_format, fresh=fresh,
+                                         feishin=feishin)
         except BaseException:
             # As satellite_link does, so the brain sees it hang up.
             self.socket.close()
@@ -2263,7 +2264,7 @@ def _real_sessions(monkeypatch):
     """Has the brain make real Sessions, with speech told apart by how loud it is and no music player."""
     monkeypatch.setattr(brain_module, "Session", session_module.Session)
     monkeypatch.setattr(session_module, "make_detector", lambda config: LoudnessDetector())
-    monkeypatch.setattr(session_module, "make_player", lambda config, speaker, volume, spotify_speaker=None: None)
+    monkeypatch.setattr(session_module, "make_player", lambda config, speaker, volume, spotify_speaker=None, **kwargs: None)
 
 
 class PausingPlayer:
@@ -2291,12 +2292,41 @@ class PausingPlayer:
         pass
 
 
+def test_a_change_of_play_music_in_swaps_that_satellites_player_at_once(brain, connect, monkeypatch):
+    # One listener for the brain, which finds the session by name: only the satellite changed swaps.
+    _real_sessions(monkeypatch)
+    made = []
+
+    class ClosingPlayer(PausingPlayer):
+        def close(self):
+            self.done.append("close")
+
+    def make_player(config, speaker, volume, spotify_speaker=None, satellite=None, music_in="nova"):
+        made.append((satellite.name, music_in))
+        return ClosingPlayer()
+
+    monkeypatch.setattr(session_module, "make_player", make_player)
+    brain.config.apply({("music", "player"): "navidrome"})
+    serving(brain)
+    connect(brain, "bedroom", BEDROOM, push_to_talk=True, machine="pc", feishin=True)
+    connect(brain, "kitchen", KITCHEN, push_to_talk=True, machine="mac", feishin=True)
+    bedroom, kitchen = connected(brain, "bedroom"), connected(brain, "kitchen")
+    before, kitchens = bedroom.music_player, kitchen.music_player
+    assert sorted(made) == [("bedroom", "nova"), ("kitchen", "nova")]
+
+    brain.rooms.set_music_in("bedroom", "feishin")
+
+    assert made[-1] == ("bedroom", "feishin") and len(made) == 3
+    assert bedroom.music_player is not before and before.done[-1] == "close"
+    assert kitchen.music_player is kitchens
+
+
 def test_a_satellite_with_media_controls_is_told_what_plays_and_its_buttons_work(brain, connect, monkeypatch):
     # Through a real connection and a real session, from the hello on - see docs/decisions/0031.
     _real_sessions(monkeypatch)
     players = {}
 
-    def make_player(config, speaker, volume, spotify_speaker=None):
+    def make_player(config, speaker, volume, spotify_speaker=None, **kwargs):
         players[len(players)] = PausingPlayer()
         return players[len(players) - 1]
 

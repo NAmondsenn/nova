@@ -348,6 +348,9 @@ class Brain:
         # Home Assistant - which outlasts its connection. Made before any session, as
         # each says its room to it.
         self.rooms = SatelliteRooms(os.path.join(paths.DATA_DIR, "satellite_rooms.json"))
+        # One listener for every satellite, as listeners are never taken off: it finds the
+        # session by name each time.
+        self.rooms.on_music_in_change(self._music_in_changed)
         # Which satellites ignore the wake word while Nova speaks on another - see
         # _quiet_others_forever, which _quiet_nudge wakes.
         self.quiet_others = QuietOthers()
@@ -1247,6 +1250,20 @@ class Brain:
         with self._lock:
             session = self.sessions.get(name) if name else None
         return session if session is not None and session.satellite.connected else None
+
+    def _music_in_changed(self, name: str, value: str):
+        """
+        A satellite's "Play music in" changed on the settings page: its session, if it's
+        connected, swaps its player at once - see Session._swap_player. One which isn't gets
+        the player wanted as it connects.
+
+        Args:
+            name: The satellite's name.
+            value: "nova" or "feishin" - which the session reads for itself.
+        """
+        session = self.session_for(name)
+        if session is not None:
+            session._swap_player()
 
     def move_music(self, spoken_at: str, said: str) -> Dict:
         """
