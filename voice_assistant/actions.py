@@ -37,7 +37,7 @@ from voice_assistant.wrapped import describe as describe_wrapped
 from voice_assistant.google_calendar import named_by_address
 from voice_assistant.home_assistant import CANT_REACH, HomeAssistant, NotAllowed
 from voice_assistant.lists import NO_ANSWER, names_list
-from voice_assistant.navidrome import NavidromeError, NavidromeLibrary
+from voice_assistant.navidrome import NavidromeChooser, NavidromeError, NavidromeLibrary
 from voice_assistant.satellite_names import listed
 from voice_assistant.notes import NO_NOTES
 from voice_assistant.open_conversation import OpenConversation
@@ -114,6 +114,10 @@ LET_ME_THINK = "Let me think about that."
 NEW_MUSIC_MISSING = "Your new-music playlist isn't made yet; Nova makes it each morning from what's arrived."
 NO_NEW_MUSIC_PLAYLIST = "No new-music playlist is set. It goes in Settings, under Music."
 NEW_MUSIC_NOT_ON_SPOTIFY = "New music plays from Navidrome, and Spotify is your music player right now."
+
+# What's said for a song Feishin plays which Nova's library hasn't got - Feishin signed in to
+# another server - rather than changing another song (0046).
+NOT_IN_LIBRARY = "I can't find that song in your library."
 
 # Which computer the computer tools act on, when the user says.
 ON_A_COMPUTER = {
@@ -450,6 +454,15 @@ def _things(items: Any) -> List[str]:
 def _playlist_names(playlists: Any) -> List[str]:
     """The playlists the model gave - a list of names, or a single name on its own: ["gym", "car"] or "gym"."""
     return _things([playlists] if isinstance(playlists, str) else playlists)
+
+
+def _plays_navidrome(player: Any) -> bool:
+    """
+    Whether a music player plays Navidrome's library, which has the playlists, likes and new music
+    Nova changes - Nova's own player or Feishin's (0046), told by what it can do rather than its
+    name, and never Spotify's.
+    """
+    return getattr(player, "name", None) == "Navidrome" or isinstance(player, NavidromeChooser)
 
 
 def _today() -> date:
@@ -1191,7 +1204,7 @@ class ActionExecutor:
         # Only Navidrome has it: Nova makes the playlist there, and Spotify's own aren't asked for. The one
         # Nova made plays, by the id it recorded, and none of his own of the same name; only before it has
         # made one under this name is it asked for by exact name, never a near miss.
-        if getattr(self.music, "name", None) != "Navidrome":
+        if not _plays_navidrome(self.music):
             return {"success": False, "message": NEW_MUSIC_NOT_ON_SPOTIFY}
         playlist_id = self.new_music.playlist_id(playlist) if self.new_music else None
         if playlist_id:
@@ -1453,15 +1466,19 @@ class ActionExecutor:
         if needs_song:
             player = self._song_player()
         else:
-            player = next((each for each in [self.music] + self._others_in_room()
-                           if getattr(each, "name", None) == "Navidrome"), None)
-        if getattr(player, "name", None) != "Navidrome":
+            player = next((each for each in [self.music] + self._others_in_room() if _plays_navidrome(each)), None)
+        if not _plays_navidrome(player):
             return None, None, {"success": False, "message": "Changing playlists only works with Navidrome."}
         if not needs_song:
             return player, None, None
         last = which == "last"
         song = player.song_at("last" if last else "this")
         if song is None:
+            # Feishin can play a song Nova's library hasn't got (signed in somewhere else), which
+            # isn't nothing playing.
+            has_song_at = getattr(player, "has_song_at", None)
+            if has_song_at is not None and has_song_at("last" if last else "this"):
+                return None, None, {"success": False, "message": NOT_IN_LIBRARY}
             nothing = "There isn't a last song." if last else "Nothing's playing."
             return None, None, {"success": False, "message": nothing}
         return player, song, None

@@ -4565,6 +4565,9 @@ def _feishin_state(**given):
     return state(**given)
 
 
+NOT_IN_LIBRARY = "I can't find that song in your library."
+
+
 def test_bare_play_elsewhere_ignores_stale_feishin(make_executor, make_feishin):
     from test_feishin import Clock
     from voice_assistant.feishin import FRESH
@@ -4591,3 +4594,55 @@ def test_bare_play_elsewhere_ignores_stale_feishin(make_executor, make_feishin):
     make_executor(pc, room_players=lambda: [pc, pi]).execute(Action("play_music", {}))
     assert satellite.actions() == ["resume"] and pi.calls == []
 
+
+def test_playlists_and_likes_work_on_a_feishin_satellite(make_executor, make_feishin):
+    player, satellite = make_feishin(_feishin_state(ids=("s1", "s2"), index=1))
+    changes = RecordingPlaylistChanges()
+    executor = make_executor(player, playlist_changes=changes)
+    # Add to a playlist, take off one, make one with the song on it, and like it.
+    for action in PLAYLIST_ACTIONS:
+        assert executor.execute(action).ok, action.tool
+    executor.execute(Action("like_song", {"song": "last"}, from_model=True))
+    executor.execute(Action("make_playlist", {"name": "Empty"}, from_model=True))
+    assert [(call[0], call[1]) for call in changes.calls] == [("add", player), ("remove", player), ("make", player),
+                                                              ("like", player), ("like", player), ("make", player)]
+    songs = [call[3] if call[0] == "make" else call[2] for call in changes.calls]
+    # The library's own songs, by Feishin's ids - the one playing, then the one before it.
+    assert [song and song["id"] for song in songs] == ["s2", "s2", "s2", "s2", "s1", None]
+    # Nothing is asked of Feishin itself: the playlists and likes are Navidrome's.
+    assert satellite.asked == []
+
+
+def test_a_feishin_song_not_in_the_library_is_said_so_and_nothing_changed(make_executor, make_feishin):
+    # Feishin signed in somewhere else: its song isn't one of Nova's, so no other song is touched.
+    player, _ = make_feishin(_feishin_state(ids=("elsewhere-1", "elsewhere-2"), index=1))
+    changes = RecordingPlaylistChanges()
+    executor = make_executor(player, playlist_changes=changes)
+    for action in PLAYLIST_ACTIONS:
+        result = executor.execute(action)
+        assert (result.ok, result.say) == (False, NOT_IN_LIBRARY), action.tool
+        last = executor.execute(Action(action.tool, {**action.params, "song": "last"}, from_model=True))
+        assert (last.ok, last.say) == (False, NOT_IN_LIBRARY), action.tool
+    assert changes.calls == []
+
+    # With nothing in Feishin it's nothing playing, and before its first song there's no last one.
+    empty, _ = make_feishin(_feishin_state(ids=()))
+    result = make_executor(empty, playlist_changes=changes).execute(PLAYLIST_ACTIONS[3])
+    assert (result.ok, result.say) == (False, "Nothing's playing.")
+    first, _ = make_feishin(_feishin_state(ids=("s1", "s2"), index=0))
+    result = make_executor(first, playlist_changes=changes).execute(
+        Action("like_song", {"song": "last"}, from_model=True))
+    assert (result.ok, result.say) == (False, "There isn't a last song.")
+    assert changes.calls == []
+
+
+def test_find_new_music_plays_in_feishin(make_executor, make_feishin, make_config):
+    from test_feishin import song
+
+    answers = {"getPlaylists": {"playlists": {"playlist": [{"id": "pl7", "name": "New Music", "owner": "nova"}]}},
+               "getPlaylist": {"playlist": {"entry": [song(1), song(2)]}}}
+    player, satellite = make_feishin(answers=answers)
+    config = make_config(new_music={"playlist": "New Music"})
+    result = make_executor(player, config=config, new_music=FakeNewMusic({"New Music": "pl7"})).execute(FIND_NEW)
+    assert (result.ok, result.say) == (True, "Playing New Music")
+    assert satellite.asked[0][0] == "play_songs" and sorted(satellite.asked[0][1]["ids"]) == ["s1", "s2"]

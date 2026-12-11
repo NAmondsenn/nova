@@ -289,15 +289,21 @@ class FeishinPlayer(NavidromeChooser):
         Raises:
             ValueError: If which is anything but "this" or "last".
         """
-        if which not in ("this", "last"):
-            raise ValueError(f"No song is called {which!r}")
-        state = self._state()
-        if state is None or state["song"] is None:
-            return None
-        if which == "this":
-            return self._song(state["song"]["id"])
-        place = state["index"] - 1
-        return self._song(state["queue"][place]) if 0 <= place < len(state["queue"]) else None
+        song_id = self._id_at(which)
+        return None if song_id is None else self._song(song_id)
+
+    def has_song_at(self, which: str) -> bool:
+        """
+        Whether Feishin has a song there, whether or not the library has it - so a song_at of None
+        for one it hasn't got is said as that, not as nothing playing.
+
+        Args:
+            which: "this" or "last", as song_at takes it.
+
+        Raises:
+            ValueError: If which is anything but "this" or "last".
+        """
+        return self._id_at(which) is not None
 
     # For the settings page
 
@@ -600,6 +606,18 @@ class FeishinPlayer(NavidromeChooser):
         with self._lock:
             self._note(state)
         return state
+
+    def _id_at(self, which: str) -> Optional[str]:
+        """Feishin's id of the song playing ("this") or the one before it in its queue ("last"), or None."""
+        if which not in ("this", "last"):
+            raise ValueError(f"No song is called {which!r}")
+        state = self._state()
+        if state is None or state["song"] is None:
+            return None
+        if which == "this":
+            return state["song"]["id"]
+        place = state["index"] - 1
+        return state["queue"][place] if 0 <= place < len(state["queue"]) else None
 
     def _place(self, state: Dict) -> float:
         """
