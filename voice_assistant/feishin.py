@@ -16,8 +16,8 @@ Music the user starts in Feishin himself counts as the satellite's music. A paus
 music for the rest of the house (has_music) if Feishin played within FRESH seconds and it hasn't
 been moved away since, so yesterday's queue left paused is never woken from another room.
 
-While Nova talks, Feishin is paused, and anything asked for meanwhile is kept and sent once it
-has finished - never under the reply. It has no set_share or asked_for: Feishin's audio isn't in
+While Nova talks, Feishin is paused, and anything asked for meanwhile - music, a skip, going back -
+is kept and sent once it has finished, never under the reply. It has no set_share or asked_for: Feishin's audio isn't in
 the satellite's echo canceller's copy, so in an open conversation it stays paused to the end
 (see ActionExecutor._until_the_conversation_ends) rather than playing on quietly.
 """
@@ -113,6 +113,8 @@ class FeishinPlayer(NavidromeChooser):
         self._interrupted = False
         self._resume_after = False
         self._kept: Optional[Callable[[], Optional[str]]] = None
+        # Skips and goings back asked for meanwhile, as (action, fields), done in turn after it.
+        self._steps: List[Tuple[str, Dict]] = []
         # Whether songs are going into Feishin (see _send_queue), and whether it was paused meanwhile - by
         # the user, or for Nova to talk - so it isn't carried on once they're in.
         self._loading = False
@@ -232,7 +234,7 @@ class FeishinPlayer(NavidromeChooser):
             return problem
         if state is None or state["song"] is None:
             return {"success": False, "message": "There's nothing playing to skip."}
-        return self._done(self._ask("next"), {"success": True, "message": "Skipped", "silent": True})
+        return self._step("next", {}, {"success": True, "message": "Skipped", "silent": True})
 
     def previous(self) -> Dict:
         state, problem = self._controllable()
@@ -243,9 +245,8 @@ class FeishinPlayer(NavidromeChooser):
         with self._lock:
             place = self._place(state)
         if place > RESTART_AFTER or state["start"] + state["index"] == 0:
-            return self._done(self._ask("seek", position=0.0),
-                              {"success": True, "message": "Starting it again", "silent": True})
-        return self._done(self._ask("previous"), {"success": True, "message": "Previous track", "silent": True})
+            return self._step("seek", {"position": 0.0}, {"success": True, "message": "Starting it again", "silent": True})
+        return self._step("previous", {}, {"success": True, "message": "Previous track", "silent": True})
 
     def restart(self) -> Dict:
         state, problem = self._controllable()
@@ -397,6 +398,7 @@ class FeishinPlayer(NavidromeChooser):
             self._talking = True
             self._interrupted = self._resume_after = playing
             self._kept = None
+            self._steps = []
         if playing:
             problem = self._ask("pause")
             if problem:
@@ -406,18 +408,18 @@ class FeishinPlayer(NavidromeChooser):
         """Sends what was asked for while the assistant talked, or else carries on with what it paused."""
         with self._lock:
             self._talking = False
-            kept, resume = self._kept, self._resume_after
-            self._kept, self._resume_after = None, False
-            if resume and kept is None and self._loading:
+            kept, resume, steps = self._kept, self._resume_after, self._steps
+            self._kept, self._resume_after, self._steps = None, False, []
+            if resume and kept is None and not steps and self._loading:
                 # Carried on once they're in, from the song asked for, rather than now from the first.
                 self._load_stopped = False
                 return
-        if kept is not None:
-            problem = kept()
-        elif resume:
-            problem = self._ask("resume")
-        else:
-            return
+        problem = kept() if kept is not None else None
+        for action, fields in steps:
+            problem = problem or self._ask(action, **fields)
+        # Skipped or gone back while paused, Feishin is carried on after, as it was playing.
+        if kept is None and resume:
+            problem = problem or self._ask("resume")
         if problem:
             logger.warning(f"Couldn't start Feishin again after Nova talked: {problem}")
 
@@ -451,6 +453,7 @@ class FeishinPlayer(NavidromeChooser):
         with self._lock:
             self._resume_after = False
             self._kept = None
+            self._steps = []
 
     def was_playing(self) -> bool:
         """Whether Feishin was playing when the user started speaking."""
@@ -533,6 +536,7 @@ class FeishinPlayer(NavidromeChooser):
             # Nothing's left here to carry on after the reply, to have been playing, or to have been asked for.
             self._resume_after = self._interrupted = False
             self._kept = None
+            self._steps = []
         logger.info(f"Handed Feishin's music over ({len(songs)} songs)")
         return {"queue": songs, "unshuffled": list(songs), "index": index, "position": position,
                 "repeat": state["repeat"], "shuffle": state["shuffle"]}
@@ -753,11 +757,29 @@ class FeishinPlayer(NavidromeChooser):
         return send()
 
     def _keep_if_talking(self, send: Callable[[], Optional[str]]) -> bool:
-        """Keeps send for resume_after_speech while the assistant talks, saying whether it did."""
+        """
+        Keeps send for resume_after_speech while the assistant talks, saying whether it did. Music asked for
+        is what plays then, so a skip or going back kept before it is dropped.
+        """
         with self._lock:
             if self._talking:
                 self._kept = send
+                self._steps = []
             return self._talking
+
+    def _step(self, action: str, fields: Dict, reply: Dict) -> Dict:
+        """
+        Skips, goes back or starts the song again in Feishin - or, while the assistant talks, keeps it for
+        resume_after_speech, as a play is kept, since Feishin would start playing under the reply.
+
+        Returns:
+            The reply, if it's done or kept, else what went wrong.
+        """
+        with self._lock:
+            if self._talking:
+                self._steps.append((action, fields))
+                return reply
+        return self._done(self._ask(action, **fields), reply)
 
     def _resume(self) -> Tuple[Optional[str], bool]:
         """

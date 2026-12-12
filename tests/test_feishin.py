@@ -482,6 +482,40 @@ def test_nova_talking_while_a_long_queue_goes_in_carries_it_on_after(make_player
                                    "repeat", "shuffle"]
 
 
+def test_skip_and_previous_while_talking_wait_for_the_hold(make_player):
+    # As a play is: not under the reply, which skipping would start in Feishin, but once it has finished.
+    player, satellite = make_player(state(index=1, position=1.0))
+    player.pause_for_speech()
+    assert player.skip() == {"success": True, "message": "Skipped", "silent": True}
+    assert player.previous() == {"success": True, "message": "Previous track", "silent": True}
+    assert satellite.actions() == ["pause"]
+    player.resume_after_speech()
+    # In the order said, then carried on, as it was playing.
+    assert satellite.actions() == ["pause", "next", "previous", "resume"]
+
+    # Paused by the user before Nova talked: skipped, and left paused.
+    player, satellite = make_player(state(index=1, playing=False))
+    player.pause_for_speech()
+    player.skip()
+    player.resume_after_speech()
+    assert satellite.actions() == ["next"]
+
+    # A song asked for after it is what plays, so a skip before it is dropped; and "pause" drops them all.
+    answers = {"search3": {"searchResult3": {"song": [song(1)]}}}
+    player, satellite = make_player(state(), answers=answers)
+    player.pause_for_speech()
+    player.skip()
+    player.play("Song 1 by Band")
+    player.resume_after_speech()
+    assert satellite.actions() == ["pause", "play_songs"]
+    player, satellite = make_player(state())
+    player.pause_for_speech()
+    player.skip()
+    player.cancel_resume()
+    player.resume_after_speech()
+    assert satellite.actions() == ["pause"]
+
+
 def test_carrying_on_while_talking_waits_for_the_hold(make_player):
     player, satellite = make_player(state(playing=False))
     player.pause_for_speech()
