@@ -397,11 +397,12 @@ def _secrets_set(path: str) -> Dict[str, bool]:
     return found
 
 
-def volume_levels(volume, music) -> Dict[str, int]:
+def volume_levels(volume, music) -> Dict[str, Optional[int]]:
     """
     Each of Nova's volumes, as a percentage - for the page, and for Home Assistant
     every second. The music's is Navidrome's own, but Spotify's would mean asking
-    Spotify's servers every time, so Nova's own note of it is used instead.
+    Spotify's servers every time, so Nova's own note of it is used instead. The
+    music's is None while its player can't say (Feishin, until it says one).
 
     Args:
         volume: The VolumeControl.

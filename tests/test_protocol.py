@@ -399,6 +399,8 @@ def test_parse_feishin_state_accepts_the_full_shape():
     for mode in ("off", "track", "all"):
         assert protocol.parse_feishin_state(_feishin_state(repeat=mode, position=3, volume=0))["repeat"] == mode
     assert protocol.parse_feishin_state(_feishin_state(volume=100))["volume"] == 100
+    # Feishin says its volume only once it changes, so until then it isn't known.
+    assert protocol.parse_feishin_state(_feishin_state(volume=None))["volume"] is None
     # What it keeps is a copy of what it took, without anything extra.
     parsed = protocol.parse_feishin_state(dict(state, extra="x", song=dict(state["song"], extra="y")))
     assert parsed == state

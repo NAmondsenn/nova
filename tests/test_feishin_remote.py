@@ -131,8 +131,10 @@ class FakeFeishin:
 
     def state(self):
         # The SongState of index.ts:145 and types.ts:278-286, as sendInitialState sends it.
-        state = {"position": self.position, "repeat": self.repeat, "shuffle": self.shuffle,
-                 "status": self.status, "volume": self.volume}
+        state = {"position": self.position, "repeat": self.repeat, "shuffle": self.shuffle, "status": self.status}
+        # The server knows the volume only once the player has pushed one, which it does as it changes.
+        if self.volume is not None:
+            state["volume"] = self.volume
         if self.song() is not None:
             state["song"] = self.song()
         return state
@@ -453,6 +455,7 @@ def test_a_state_feishin_hasnt_filled_in_is_still_one(made):
     # Before its player has said anything the server's SongState is {} (index.ts:145), and a song
     # may come without a duration: the state still parses, the duration 0.
     app = FakeFeishin()
+    app.volume = None
     remote = started(made, app)
     sock = app.socket
     sock.push("state", {})
@@ -466,7 +469,11 @@ def test_a_state_feishin_hasnt_filled_in_is_still_one(made):
     state = remote.states[-1]
     assert state["song"]["duration"] == 0
     assert state["index"] == 0
+    # Its volume isn't known until it says one, which it does only once it changes - not taken for any level.
+    assert state["volume"] is None
     assert protocol.parse_feishin_state(state) == state
+    sock.push("volume", 35)
+    until(lambda: remote.states[-1]["volume"] == 35)
     sock.push("queue-state", {"currentUniqueId": None, "items": []})
     until(lambda: remote.states[-1]["queue"] == [])
     assert remote.states[-1]["index"] == 0 and remote.states[-1]["length"] == 0

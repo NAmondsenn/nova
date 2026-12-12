@@ -1766,8 +1766,15 @@ function steadily(spacing, deliver) {
   };
 }
 
-// Draws a slider at a level, with its fill and the number beside it.
+// Draws a slider at a level, with its fill and the number beside it. A level not known (null: Feishin's music, until
+// it says one) has no number and no fill, and the slider sits half way, still there to set one.
 function drawLevel(slider, output, percent) {
+  if (percent === null || percent === undefined) {
+    slider.value = 50;
+    output.textContent = "";
+    slider.style.setProperty("--level", "0%");
+    return;
+  }
   slider.value = percent;
   output.textContent = `${percent}%`;
   slider.style.setProperty("--level", `${percent}%`);

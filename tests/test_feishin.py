@@ -354,6 +354,18 @@ def test_shuffle_and_repeat_reply_as_navidrome(make_player):
                                ("shuffle", {"on": True}), ("shuffle", {"on": False})]
 
 
+def test_volume_unknown_until_feishin_says_one(make_player):
+    # Feishin says its volume only once it changes, so until then it isn't known rather than taken for a level.
+    player, satellite = make_player(state(volume=None))
+    assert player.get_volume() is None
+    # Setting it still works, and is known from then on - even from a state which hasn't caught up yet.
+    assert player.set_volume(40)["success"] is True
+    satellite.push(state(volume=None, position=1.0))
+    assert player.get_volume() == 40
+    satellite.push(state(volume=45))
+    assert player.get_volume() == 45
+
+
 def test_volume_is_feishins(make_player):
     player, satellite = make_player(state(volume=30))
     assert player.get_volume() == 30

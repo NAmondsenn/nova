@@ -578,6 +578,20 @@ def test_volume_by_voice_page_and_ha_reaches_feishin(files, monkeypatch, tmp_pat
     assert satellite.asked[-1] == ("volume", {"percent": 60})
 
 
+def test_feishins_volume_not_yet_known_is_said_as_none(files, monkeypatch):
+    # Feishin says its volume only once it changes: until then the page is told it isn't known, not a level.
+    from test_feishin import LIBRARY, Clock, FakeNavidrome, FakeSatellite, state
+    from voice_assistant import network
+    from voice_assistant.feishin import FeishinPlayer
+
+    monkeypatch.setattr(network, "online", lambda: True)
+    satellite = FakeSatellite(state(volume=None))
+    player = FeishinPlayer("http://navidrome.local:4533/", "nova", "secret", satellite, clock=Clock())
+    player._session = FakeNavidrome(LIBRARY)
+    page = _page(sessions={"bedroom": FakeSession(music=player)})
+    assert page.state()["volumes"]["music"] is None
+
+
 def test_spotifys_volume_is_shown_as_last_set_without_asking_spotify(files):
     # Asking Spotify's servers every time the page - or Home Assistant - looks would be
     # slow, so Nova keeps its own note of the level, which follows each change.

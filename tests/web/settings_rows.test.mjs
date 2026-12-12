@@ -647,6 +647,17 @@ test("the default satellite being away needs attention, and the volume, journeys
   assert.equal(shown.view().voice, null);
 });
 
+test("a music volume not known yet shows no number, and its slider still sets one", async () => {
+  // Feishin says its volume only once it changes, so until then the brain says null for it.
+  const shown = page({ state: { ...STATE, volumes: { general: 60, music: null } } });
+  await shown.context.load();
+  const tiles = shown.node("volumes").children;
+  const music = tiles.find((tile) => tile.querySelector("input") && tile.querySelector("input").id === "volume-music");
+  assert.equal(music.querySelector("output").textContent, "");
+  const general = tiles.find((tile) => tile.querySelector("input").id === "volume-general");
+  assert.equal(general.querySelector("output").textContent, "60%");
+});
+
 test("Journeys says its count of asks above its settings, and where its places come from under them", async () => {
   const shown = page({ state: { ...STATE, journeys: { requests: 21, cap: 3000 },
                                 settings: [number("journeys.buffer_minutes", 10)] } });

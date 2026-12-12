@@ -48,6 +48,10 @@ logger = logging.getLogger(__name__)
 
 DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 
+# The level music muted while its level wasn't known (Feishin's, until it says one) comes back at, as a
+# percentage: half way, as there's nothing better to go on.
+UNMUTE_UNKNOWN = 50
+
 # What's said when a tool is asked for but the part of the assistant it needs
 # isn't set up, keyed by the ActionExecutor attribute it needs.
 UNAVAILABLE = {
@@ -2051,8 +2055,11 @@ class ActionExecutor:
             return offline
         if mute:
             current = self.music.get_volume()
-            # Muted twice, it's still the level before the first which comes back.
-            if current:
+            # Muted twice, it's still the level before the first which comes back. One not known (Feishin's,
+            # until it says one) comes back as UNMUTE_UNKNOWN, rather than unmuting being refused.
+            if current is None and self._level_before_mute is None:
+                self._level_before_mute = UNMUTE_UNKNOWN
+            elif current:
                 self._level_before_mute = current
             return self._with_mute_sound(True, self.music.set_volume(0))
         if self._level_before_mute is None:

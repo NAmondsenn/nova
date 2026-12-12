@@ -422,6 +422,15 @@ def test_the_volume_is_the_musics_while_nova_plays_else_the_voices():
     assert rig.later(2)["volume"] == {"category": "general", "percent": 60}
 
 
+def test_a_music_volume_not_known_shows_the_voices():
+    # Feishin's, until it says one: there's no level to show, so the clock shows the voice's, as it does when the
+    # music can't be read.
+    rig = Rig()
+    rig.session.music_player.song = _song()
+    rig.session.music_player.level = None
+    assert rig.feed.state("pi")["volume"] == {"category": "general", "percent": 60}
+
+
 def test_poke_shows_a_volume_change_at_once():
     rig = Rig()
     before = rig.feed.state("pi")["version"]

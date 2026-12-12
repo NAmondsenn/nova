@@ -4623,6 +4623,22 @@ def test_named_music_volume_at_a_feishin_pc_is_feishins_not_windows(pc_and_pi, m
     assert len(windows.asked) == 1 and pi.volume.percent("general") == 70
 
 
+def test_feishins_volume_not_yet_known_can_be_set_and_muted_but_not_stepped(pc_and_pi, make_feishin):
+    # Feishin says its volume only once it changes: a step up or down can't be worked out until then, but
+    # setting it, muting and unmuting can.
+    player, satellite = make_feishin(_feishin_state(volume=None))
+    pc = pc_and_pi.pc
+    pc.actions.music = player
+    stepped = pc.actions.execute(Action("set_volume", {"category": "music", "direction": "up"}))
+    assert (stepped.ok, stepped.say) == (False, "I can't tell how loud the music is.")
+    assert satellite.asked == []
+    assert pc.actions.execute(Action("set_volume", {"category": "music", "mute": True})).ok
+    assert pc.actions.execute(Action("set_volume", {"category": "music", "mute": False})).ok
+    assert pc.actions.execute(Action("set_volume", {"category": "music", "level": 35}, from_model=True)).ok
+    # Unmuted to the middle, as the level before is unknown, rather than said not to be muted.
+    assert satellite.asked == [("volume", {"percent": 0}), ("volume", {"percent": 50}), ("volume", {"percent": 35})]
+
+
 def test_playlists_and_likes_work_on_a_feishin_satellite(make_executor, make_feishin):
     player, satellite = make_feishin(_feishin_state(ids=("s1", "s2"), index=1))
     changes = RecordingPlaylistChanges()

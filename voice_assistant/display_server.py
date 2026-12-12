@@ -304,8 +304,10 @@ class DisplayServer:
             playing = None
         # Spotify's music on another of the account's devices isn't Nova's here, and the
         # button would step this satellite's speaker, not the one playing - so it's the voice's.
+        # A step from a music level not known (Feishin's, until it says one) can't be worked out, so
+        # that's the voice's too.
         category = ("music" if music is not None and plays_here(playing) and playing.get("playing") is True
-                    else "general")
+                    and volume_levels(session.volume, music)["music"] is not None else "general")
         level = volume_levels(session.volume, music)[category]
         step = session.volume.step if direction == "up" else -session.volume.step
         percent = int(max(0, min(100, round(level + step))))

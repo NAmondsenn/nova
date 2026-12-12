@@ -61,9 +61,6 @@ NOT_OPEN = "Feishin isn't open."
 # Going back this far into a song starts it again, as on Nova's own player.
 RESTART_AFTER = 3.0
 
-# What Feishin's volume is until it says otherwise: it only says when it changes.
-FEISHIN_VOLUME = 30
-
 # How many of the library's songs are kept, by id, and how long a song which couldn't be looked up
 # is left before it's tried again, in seconds - so the settings page, which asks every second,
 # doesn't ask Navidrome every second for a song it hasn't got, or while it's down.
@@ -108,7 +105,8 @@ class FeishinPlayer(NavidromeChooser):
         self._last_played: Optional[float] = None
         # Set when the music is handed over to another satellite, until Feishin plays again.
         self._moved_away = False
-        self._volume = FEISHIN_VOLUME
+        # Feishin's volume, None until it says one (it only says once it changes) or it's set here.
+        self._volume: Optional[int] = None
         # While Nova talks: whether Feishin was playing as it began, whether it's to carry on after,
         # and a request kept until then - see pause_for_speech.
         self._talking = False
@@ -338,8 +336,12 @@ class FeishinPlayer(NavidromeChooser):
             return None
         return self._cover_art((self._song(state["song"]["id"]) or {}).get("coverArt"))
 
-    def get_volume(self) -> int:
-        """Feishin's volume, as it last said - FEISHIN_VOLUME until it has changed (Feishin only says then)."""
+    def get_volume(self) -> Optional[int]:
+        """
+        Feishin's volume, as it last said or was last set here - None until then, as Feishin says its
+        volume only once it changes. A change up or down can't be worked out from None, so is said to be
+        unknown (ActionExecutor._change_music_volume); setting it and muting work all the same.
+        """
         with self._lock:
             return self._volume
 
@@ -591,7 +593,8 @@ class FeishinPlayer(NavidromeChooser):
         if playing and not was_playing:
             self._moved_away = False
         self._latest, self._heard_at = state, now
-        if state is not None:
+        # A state with no volume yet leaves one set here as it was.
+        if state is not None and state["volume"] is not None:
             self._volume = state["volume"]
 
     def _state(self) -> Optional[Dict]:

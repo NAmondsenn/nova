@@ -234,6 +234,14 @@ def test_state_is_published_only_when_it_changes(started, nova):
     assert sorted(client.published[before:]) == [(f"{BASE}/status", "listening", 1, True),
                                                   (f"{BASE}/volume/alarm", "55", 1, True)]
 
+    # A music volume not known (Feishin's, until it says one) is unknown to Home Assistant, not a level.
+    before = len(client.published)
+    nova.levels["music"] = None
+    device.publish_state()
+    assert client.published[before:] == [(f"{BASE}/volume/music", "None", 1, True)]
+    nova.levels["music"] = 40
+    device.publish_state()
+
     # After a dropped connection all of it is sent again, in case the broker itself
     # restarted and lost what it was keeping.
     client.drops()

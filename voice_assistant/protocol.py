@@ -34,7 +34,7 @@ After the handshake, what a satellite sends the brain:
         opened, remote_off: its remote control isn't on, refused: its remote turned the satellite
         away (the password), signed_out: it isn't signed in to a server, failed: anything else)
     feishin_state  {"state": null or {"song": {"id": ..., "title": ..., "artist": ..., "album": ...,
-        "duration": ...} or null, "playing": ..., "position": ..., "volume": 0-100, "shuffle": ...,
+        "duration": ...} or null, "playing": ..., "position": ..., "volume": 0-100 or null, "shuffle": ...,
         "repeat": "off"|"track"|"all", "queue": [song ids], "index": ..., "start": ..., "length": ...}}
         (what Feishin is doing, said as it connects and each time it changes, from a satellite which
         said feishin; null for no connection to Feishin. The queue is a window on Feishin's whole
@@ -42,7 +42,8 @@ After the handshake, what a satellite sends the brain:
         trims, fewer and fewer, keeping the song which is current inside it, until the encoded
         message fits. start is the place in the whole queue of the window's first id, length how
         long the whole queue is, and index the current song's place in the window, or 0 when it is
-        empty - so its place in the whole queue is start + index. parse_feishin_state checks it)
+        empty - so its place in the whole queue is start + index. The volume is null until Feishin
+        says one, which it does only once it changes. parse_feishin_state checks it)
     approval_answer  {"id": ..., "approved": true|false}  (the user's answer to an approval, once)
     shortcut_taken  {"taken": true|false}  (whether another program has the shortcut the satellite's
         app listens on, said each time that changes and as it connects)
@@ -565,7 +566,8 @@ def parse_feishin_state(raw) -> Optional[Dict]:
         A copy of it with nothing but what the state holds - {"song": {"id", "title", "artist",
         "album", "duration"} or None, "playing", "position", "volume", "shuffle", "repeat", "queue",
         "index", "start", "length"} - or None if any of it is missing or the wrong type, a position or
-        duration is negative or not a finite number, the volume isn't 0 to 100, the repeat isn't one
+        duration is negative or not a finite number, the volume isn't 0 to 100 or None (not known
+        yet: Feishin says its volume only once it changes), the repeat isn't one
         of FEISHIN_REPEATS, the queue holds more than FEISHIN_WINDOW ids, the index isn't a place in
         the queue (0 for an empty one), the start or length is negative, or the window isn't within
         the whole queue (start plus its ids more than length). The caller
@@ -586,7 +588,8 @@ def parse_feishin_state(raw) -> Optional[Dict]:
     length = raw.get("length")
     volume = raw.get("volume")
     if (not isinstance(raw.get("playing"), bool) or not isinstance(raw.get("shuffle"), bool)
-            or not _number(raw.get("position")) or not _whole(volume) or not 0 <= volume <= 100
+            or not _number(raw.get("position"))
+            or (volume is not None and (not _whole(volume) or not 0 <= volume <= 100))
             or raw.get("repeat") not in FEISHIN_REPEATS
             or not isinstance(queue, list) or not all(isinstance(each, str) for each in queue)
             or len(queue) > FEISHIN_WINDOW

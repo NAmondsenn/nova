@@ -86,10 +86,6 @@ SEEK_SLACK = 2.0
 # line - JSON writes a character outside ASCII as six.
 MOST_TEXT = 150
 
-# Feishin's volume until it says otherwise: it only pushes its volume when it changes
-# (use-remote-push.tsx), and starts at 30 (player.store.ts:360).
-DEFAULT_VOLUME = 30
-
 # The close code Feishin turns a client away with: a wrong password, or none in 10 seconds.
 REFUSED = 4004
 
@@ -258,7 +254,9 @@ class FeishinRemote:
         self._song: Optional[Dict] = None
         self._playing = False
         self._position = 0
-        self._volume = DEFAULT_VOLUME
+        # None until Feishin says one: it only pushes its volume when it changes (use-remote-push.tsx),
+        # so at first nothing says what it is.
+        self._volume: Optional[int] = None
         self._shuffle = False
         self._repeat = "off"
         self._items: List[Tuple[str, str]] = []
