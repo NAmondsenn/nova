@@ -1,0 +1,19 @@
+# What the tests and ruff need, and nothing else: tests/conftest.py stands in for the
+# hardware and network packages, so the whole of requirements.txt isn't wanted. GitHub's
+# checks (.github/workflows/checks.yml) install exactly this file, and the README's
+# "Developing" section points here, so there is one list to keep.
+#
+# Pinned to what the brain and the Pi run (requirements-backend.txt, requirements.lock).
+pytest==9.1.1
+ruff==0.17.1
+numpy==2.4.6
+soxr==1.1.0
+soundfile==0.14.0
+PyYAML==6.0.3
+requests==2.34.2
+python-dotenv==1.2.2
+# Passkeys (webauthn.py) and the tests' own authenticator.
+cryptography==50.0.2
+# The plan-writing tests build Claude's real connection errors.
+anthropic==0.120.2
+httpx==0.28.1

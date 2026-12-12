@@ -5,7 +5,8 @@ The tests only exercise the assistant's own logic, so they're meant to run anywh
 including machines without the Pi's full set of packages installed. Where one of the
 third party packages the modules import at the top isn't available, a minimal stand-in
 is registered in its place. Nothing here is used when the real package is installed,
-and no test ever reaches the network either way.
+and no test ever reaches the network either way. The packages with no stand-in, which
+have to be really installed, are listed in requirements-dev.txt.
 """
 
 import json

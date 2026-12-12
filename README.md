@@ -568,10 +568,10 @@ If something isn't working, [docs/troubleshooting.md](docs/troubleshooting.md) g
 
 ## Developing
 
-The tests run anywhere - on a PC without a microphone, speaker or any of the heavy packages - since `tests/conftest.py` stands in for whatever isn't installed. The few tests which start a fresh Python are the exception, so `python-dotenv` has to be really installed:
+The tests run anywhere - on a PC without a microphone, speaker or any of the heavy packages - since `tests/conftest.py` stands in for the hardware and network ones. The few packages they do need are listed in `requirements-dev.txt`:
 
 ```bash
-pip install pytest ruff numpy soxr soundfile pyyaml requests python-dotenv
+pip install -r requirements-dev.txt
 ```
 ```bash
 python -m pytest
