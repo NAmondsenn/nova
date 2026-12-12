@@ -3,7 +3,8 @@
 # checks (.github/workflows/checks.yml) install exactly this file, and the README's
 # "Developing" section points here, so there is one list to keep.
 #
-# Pinned to what the brain and the Pi run (requirements-backend.txt, requirements.lock).
+# pytest and ruff apart, pinned to what the brain and the Pi run (requirements-backend.txt,
+# requirements.lock).
 pytest==9.1.1
 ruff==0.17.1
 numpy==2.4.6

@@ -1,5 +1,6 @@
 """
-requirements-dev.txt, the one list of packages the tests need, covers what they import.
+requirements-dev.txt, the one list of packages the tests need, covers what they import
+as they load.
 
 GitHub's checks install only that file, while the Pi and the brain have every package,
 so one missing from it shows nowhere but on GitHub: from 21 November 2026 the checks
@@ -16,6 +17,9 @@ ROOT = Path(__file__).resolve().parent.parent
 IMPORTED_AS = {"PyYAML": "yaml", "python-dotenv": "dotenv"}
 # Installed along with another package, so never listed itself.
 COMES_WITH = {"urllib3": "requests"}
+# Stood in for by conftest.py, but not well enough: test_plan_writing.py builds anthropic's
+# own connection error, which the stand-in can't.
+REAL_ONE_NEEDED = {"anthropic"}
 
 
 def _listed():
@@ -33,9 +37,10 @@ def _stood_in():
     return set(re.findall(r'_module_missing\("(\w+)"\)', (ROOT / "tests" / "conftest.py").read_text()))
 
 
-def _is_ours(name):
-    """Whether a module is part of Nova or its tests rather than a package to install."""
-    return any((folder / name).is_dir() or (folder / f"{name}.py").is_file() for folder in (ROOT, ROOT / "tests"))
+def _files():
+    """Nova's code, its tests, and the scripts, some of which the tests load as they're collected."""
+    return [*ROOT.glob("*.py"), *(path for folder in ("voice_assistant", "tests", "scripts")
+                                  for path in (ROOT / folder).rglob("*.py"))]
 
 
 def _imported_at_the_top(path):
@@ -50,16 +55,18 @@ def _imported_at_the_top(path):
 
 
 def test_every_package_the_tests_import_is_listed_or_stood_in_for():
-    listed, stood_in = _listed(), _stood_in()
+    listed, stood_in, files = _listed(), _stood_in(), _files()
+    # Nova's own modules, which the tests and scripts also import by a bare name.
+    ours = {path.stem for path in files}
     missing = {}
-    files = [*ROOT.glob("*.py"), *(ROOT / "voice_assistant").rglob("*.py"), *(ROOT / "tests").rglob("*.py")]
     for path in files:
         for name in _imported_at_the_top(path):
-            if (name in sys.stdlib_module_names or _is_ours(name) or name in listed or name in stood_in
-                    or COMES_WITH.get(name) in listed):
+            if (name in sys.stdlib_module_names or name in ours or (ROOT / name).is_dir() or name in listed
+                    or name in stood_in or COMES_WITH.get(name) in listed):
                 continue
             missing.setdefault(name, []).append(str(path.relative_to(ROOT)))
     assert not missing, f"Not in requirements-dev.txt and with no stand-in in conftest.py: {missing}"
+    assert REAL_ONE_NEEDED <= listed, f"Not in requirements-dev.txt: {REAL_ONE_NEEDED - listed}"
 
 
 def test_the_checks_on_github_and_the_readme_install_from_the_one_list():
