@@ -583,3 +583,20 @@ ruff check .
 Both also run on GitHub for every push (`.github/workflows/checks.yml`), along with a check of both locks - `requirements.lock`, the satellite's, and `requirements-backend.txt`, the brain's - for packages with known security problems, which is also run once a week, as those turn up without the code changing. The scripts in `scripts/manual/` need real hardware or accounts, so they're run by hand, and `scripts/soak_monitor.py` keeps an eye on a long-running assistant - [docs/release-checklist.md](docs/release-checklist.md) names each and says when to use it. Before changing the speech-to-text model, record yourself with `scripts/record_samples.py`, to measure the models on. `scripts/record_wake_samples.py` records "Hey Nova", a film and you talking, to train a voice check on - a check that it's your voice saying "Hey Nova", to tell it from a film's - and `scripts/train_voice_check.py` trains it on those and on the wake clips you've labelled, saving it in the satellite's data folder, never in the repository.
 
 When picking work back up after a break, start with [docs/roadmap.md](docs/roadmap.md).
+
+## Licence
+
+Nova's own code is under the [MIT licence](LICENSE).
+
+The speech models and the voice aren't part of Nova and aren't covered by that licence. `setup.sh` and openWakeWord download them to your own machine, and each keeps its own terms:
+
+| What | Used for | Its licence |
+|---|---|---|
+| The voice `en_US-hfc_female-medium` | Nova's speech | Its [model card](https://huggingface.co/rhasspy/piper-voices/blob/v1.0.0/en/en_US/hfc_female/medium/MODEL_CARD) names a CC BY-NC-SA 4.0 dataset, so treat it as non-commercial use only |
+| openWakeWord's own models ("Hey Jarvis" and the rest) | The wake word, until you add your own | CC BY-NC-SA 4.0: non-commercial use only |
+| Nemotron Speech Streaming | Speech to text | [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/) |
+| Parakeet TDT 110M | Speech to text, the other choice | CC BY 4.0, by NVIDIA |
+| Silero VAD | Telling speech from silence | MIT |
+| Piper | The program which speaks | MIT; the espeak-ng inside it is GPL-3.0-or-later |
+
+A wake word model you train with openWakeWord's notebooks carries CC BY-NC-SA 4.0 too.
