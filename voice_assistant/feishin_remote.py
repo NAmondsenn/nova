@@ -101,6 +101,11 @@ REPEAT_ORDER = ("off", "track", "all")
 # Feishin's play types for play-track (types.ts:122-130).
 NOW, LAST = "now", "last"
 
+# What's sent to Feishin at once while it's connected, without waiting for a list of songs going in
+# first, which can take 5 to 20 seconds: "pause" said then, or Nova pausing it to listen, must stop
+# the music now, not once the songs are in.
+QUICK = ("pause", "resume", "next", "previous", "volume", "seek")
+
 # What a play-track Feishin never answered is taken as having said.
 TIMED_OUT = "timed out"
 
@@ -255,8 +260,12 @@ class FeishinRemote:
         self._clock = time.monotonic
         self._lock = threading.Lock()
         self._changed = threading.Condition(self._lock)
-        # One command at a time, so a list of songs isn't mixed with another.
+        # One command at a time, so a list of songs isn't mixed with another - but for QUICK ones while
+        # connected. Whether play_songs is putting songs in, and whether a QUICK pause (True) or resume
+        # (False) came meanwhile, which has the last word over what it was to leave playing.
         self._doing = threading.Lock()
+        self._loading = False
+        self._paused_meanwhile: Optional[bool] = None
         self._wake = threading.Event()
         self._halt: Optional[threading.Event] = None
         self._thread: Optional[threading.Thread] = None
@@ -326,6 +335,18 @@ class FeishinRemote:
         Returns:
             Whether it was done, and if not why, as one of protocol.FEISHIN_PROBLEMS.
         """
+        if action in QUICK:
+            with self._lock:
+                connected = self._connected
+                if connected and self._loading and action in ("pause", "resume"):
+                    self._paused_meanwhile = action == "pause"
+            # Not connected, it may need Feishin opened, which is one at a time like the rest.
+            if connected:
+                try:
+                    return self._carry_out(action, fields)
+                except _Gone:
+                    logger.info("Feishin's remote went part way through a request")
+                    return False, "closed"
         with self._doing:
             problem = self._ready()
             if problem:
@@ -422,6 +443,16 @@ class FeishinRemote:
                 or not _number(position) or not isinstance(paused, bool)):
             return False, "failed"
         hold = paused or index > 0 or position > 0
+        with self._lock:
+            self._loading, self._paused_meanwhile = True, None
+        try:
+            return self._load(ids, index, position, paused, hold)
+        finally:
+            with self._lock:
+                self._loading, self._paused_meanwhile = False, None
+
+    def _load(self, ids: List[str], index: int, position, paused: bool, hold: bool) -> Tuple[bool, Optional[str]]:
+        """play_songs, once checked, with hold its pausing as soon as the first song is in."""
         problem, landed, mark = self._add_each(ids, replace=True, pause_first=hold)
         if problem:
             return False, problem
@@ -438,7 +469,13 @@ class FeishinRemote:
             self._wait_until(lambda: self._current == target, SETTLE_WAIT)
             if position:
                 self._send({"event": "position", "position": position})
-        if hold and not paused:
+        with self._lock:
+            meanwhile = self._paused_meanwhile
+        # A pause asked for meanwhile stands, and is said again, as the jump may have started it playing; a
+        # resume asked for meanwhile plays it - unless it's to be left paused for the brain.
+        if meanwhile is True:
+            self._send({"event": "pause"})
+        elif not paused and (hold or meanwhile is False):
             self._send({"event": "play"})
         return True, None
 
@@ -498,8 +535,12 @@ class FeishinRemote:
                 return "signed_out", landed, mark
             if error is None:
                 landed.append(place)
-                if pause_first and replace and len(landed) == 1:
-                    self._send({"event": "pause"})
+                if replace and len(landed) == 1:
+                    with self._lock:
+                        # Paused before Feishin had it, it started playing all the same.
+                        pause = pause_first or self._paused_meanwhile is True
+                    if pause:
+                        self._send({"event": "pause"})
         return None, landed, mark
 
     def _reopen(self):

@@ -104,6 +104,8 @@ class FakeFeishin:
         self.shuffle = False
         self.repeat = "none"
         self.unique = 0
+        # Set by a test to an Event: each song asked for is taken only once it's set, as a slow server's is.
+        self.slow = None
 
     def connect(self, url):
         self.urls.append(url)
@@ -166,7 +168,9 @@ class FakeFeishin:
                     sock.close_with(4004)
                 return
             before = self.current
-            if event == "play-track":
+            if event == "play-track" and self.slow is not None:
+                threading.Thread(target=self.play_track_later, args=(sock, message), daemon=True).start()
+            elif event == "play-track":
                 self.play_track(sock, message)
             elif event == "queue-jump":
                 if any(item["uniqueId"] == message["uniqueId"] for item in self.queue):
@@ -200,6 +204,11 @@ class FakeFeishin:
                 # index.ts:899-909: the song is pushed when it changes, and the queue with it.
                 self.broadcast("song", self.song())
                 self.broadcast("queue-state", self.queue_state())
+
+    def play_track_later(self, sock, message):
+        self.slow.wait(10)
+        with self.lock:
+            self.play_track(sock, message)
 
     def play_track(self, sock, message):
         def ack(error=None):
@@ -306,6 +315,47 @@ def test_play_songs_from_further_on_keeps_the_first_song_from_playing(made):
     statuses = app.status_when_sent[-len(sent):]
     assert statuses[2:6] == ["paused"] * 4
     until(lambda: remote.states[-1]["song"]["id"] == "song-c" and remote.states[-1]["playing"])
+
+
+def test_a_pause_during_a_slow_play_songs_reaches_feishin_at_once(made, monkeypatch):
+    # A long queue takes Feishin a while to take in: "pause", or Nova pausing it to listen, doesn't wait for it,
+    # and the queue going in isn't started again once it's in.
+    monkeypatch.setattr(feishin_remote, "ACK_WAIT", 5.0)
+    app = FakeFeishin()
+    remote = started(made, app)
+    app.slow = threading.Event()
+    done = []
+    loading = threading.Thread(target=lambda: done.append(remote.do(
+        "play_songs", ids=["song-a", "song-b", "song-c", "song-d"], index=2, position=30)))
+    loading.start()
+    until(lambda: any(each["event"] == "play-track" for each in app.events()))
+    begun = time.monotonic()
+    assert remote.do("pause") == (True, None)
+    assert time.monotonic() - begun < 0.5
+    assert app.events()[-1] == {"event": "pause"}
+    app.slow.set()
+    loading.join(10)
+    assert done == [(True, None)]
+    # Jumped and sought, then left paused rather than played.
+    assert [each["event"] for each in app.events()][-3:] == ["queue-jump", "position", "pause"]
+    assert app.status == "paused"
+
+
+def test_a_pause_before_the_first_song_lands_still_pauses_it(made, monkeypatch):
+    # Feishin plays the first song it takes whatever came before, so a pause sent first is said again then.
+    monkeypatch.setattr(feishin_remote, "ACK_WAIT", 5.0)
+    app = FakeFeishin()
+    remote = started(made, app)
+    app.slow = threading.Event()
+    loading = threading.Thread(target=remote.do, args=("play_songs",),
+                               kwargs={"ids": ["song-a", "song-b"], "index": 0, "position": 0})
+    loading.start()
+    until(lambda: any(each["event"] == "play-track" for each in app.events()))
+    assert remote.do("pause") == (True, None)
+    app.slow.set()
+    loading.join(10)
+    assert [each["event"] for each in app.events()] == ["play-track", "pause", "pause", "play-track", "pause"]
+    assert app.status == "paused"
 
 
 def test_play_songs_asked_to_stay_paused_is_left_paused(made):

@@ -431,6 +431,57 @@ def test_request_while_talking_waits_for_the_hold(make_player):
     assert satellite.asked == [("pause", {}), ("play_songs", {"ids": ["s1"], "index": 0, "position": 0.0})]
 
 
+LONG = {"queue": LIBRARY[:250], "unshuffled": LIBRARY[:250], "index": 150, "position": 42.0, "repeat": "off",
+        "shuffle": False}
+
+
+def test_a_pause_while_a_long_queue_goes_in_keeps_it_paused(make_player):
+    # Kept paused while the songs go in, the state says paused: "pause" is still sent, and once they're in it isn't
+    # carried on - said paused again, as the jump may have started it.
+    player, satellite = make_player(state(playing=False))
+
+    def answer(action, fields):
+        if action == "add_songs" and "pause" not in satellite.actions():
+            assert player.pause()["success"]
+        return {"ok": True}
+
+    satellite.answer = answer
+    assert player.take_over(LONG)["success"]
+    assert satellite.actions() == ["play_songs", "add_songs", "pause", "add_songs", "jump", "seek", "pause",
+                                   "repeat", "shuffle"]
+
+
+def test_nova_talking_while_a_long_queue_goes_in_carries_it_on_after(make_player):
+    # Paused for Nova to talk while the songs go in: carried on once Nova has finished, not under the reply.
+    player, satellite = make_player(state(playing=False))
+
+    def answer(action, fields):
+        if action == "add_songs" and "pause" not in satellite.actions():
+            player.pause_for_speech()
+        return {"ok": True}
+
+    satellite.answer = answer
+    assert player.take_over(LONG)["success"]
+    assert "resume" not in satellite.actions() and satellite.actions()[-3] == "pause"
+    assert player.was_playing()
+    player.resume_after_speech()
+    assert satellite.actions()[-1] == "resume"
+
+    # Nova finished before they're all in: carried on once they are, from the song moved, not before.
+    player, satellite = make_player(state(playing=False))
+
+    def answer(action, fields):
+        if action == "add_songs" and "pause" not in satellite.actions():
+            player.pause_for_speech()
+            player.resume_after_speech()
+        return {"ok": True}
+
+    satellite.answer = answer
+    assert player.take_over(LONG)["success"]
+    assert satellite.actions() == ["play_songs", "add_songs", "pause", "add_songs", "jump", "seek", "resume",
+                                   "repeat", "shuffle"]
+
+
 def test_carrying_on_while_talking_waits_for_the_hold(make_player):
     player, satellite = make_player(state(playing=False))
     player.pause_for_speech()

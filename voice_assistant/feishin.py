@@ -113,6 +113,10 @@ class FeishinPlayer(NavidromeChooser):
         self._interrupted = False
         self._resume_after = False
         self._kept: Optional[Callable[[], Optional[str]]] = None
+        # Whether songs are going into Feishin (see _send_queue), and whether it was paused meanwhile - by
+        # the user, or for Nova to talk - so it isn't carried on once they're in.
+        self._loading = False
+        self._load_stopped = False
         # The library's songs by id, and when one which couldn't be looked up was tried.
         self._songs: Dict[str, Dict] = {}
         self._tried: Dict[str, float] = {}
@@ -210,7 +214,13 @@ class FeishinPlayer(NavidromeChooser):
         gone - nothing is asked, so a pause never opens Feishin, and it's paused already.
         """
         state = self._state()
-        if state is not None and state["playing"]:
+        with self._lock:
+            # Songs going in are kept paused from the first, so the state says paused: it's asked all the same,
+            # so they aren't started once they're in.
+            loading = self._loading
+            if loading:
+                self._load_stopped = True
+        if (state is not None and state["playing"]) or loading:
             problem = self._ask("pause")
             if problem:
                 return {"success": False, "message": problem}
@@ -379,8 +389,11 @@ class FeishinPlayer(NavidromeChooser):
         under it. Music the user had paused himself stays paused afterwards.
         """
         state = self._state()
-        playing = state is not None and state["playing"]
         with self._lock:
+            # Songs going in are as good as playing: kept paused until Nova has finished, then carried on.
+            playing = (state is not None and state["playing"]) or self._loading
+            if self._loading:
+                self._load_stopped = True
             self._talking = True
             self._interrupted = self._resume_after = playing
             self._kept = None
@@ -395,6 +408,10 @@ class FeishinPlayer(NavidromeChooser):
             self._talking = False
             kept, resume = self._kept, self._resume_after
             self._kept, self._resume_after = None, False
+            if resume and kept is None and self._loading:
+                # Carried on once they're in, from the song asked for, rather than now from the first.
+                self._load_stopped = False
+                return
         if kept is not None:
             problem = kept()
         elif resume:
@@ -788,37 +805,51 @@ class FeishinPlayer(NavidromeChooser):
             couldn't be added is only noted, unless the song to start at was in it - then Feishin is
             left paused.
         """
-        if len(ids) <= FEISHIN_CHUNK:
-            problem = self._ask("play_songs", SONGS_WAIT, ids=ids, index=index, position=position)
-        else:
-            held = index > 0 or position > 0
-            problem = self._ask("play_songs", SONGS_WAIT, ids=ids[:FEISHIN_CHUNK], index=0, position=0.0,
-                                **({"paused": True} if held else {}))
-            if problem:
-                return problem
-            sent = FEISHIN_CHUNK
-            while sent < len(ids):
-                problem = self._ask("add_songs", SONGS_WAIT, ids=ids[sent:sent + FEISHIN_CHUNK])
-                if problem:
-                    logger.warning(f"Feishin took {sent} of {len(ids)} songs: {problem}")
-                    break
-                sent += FEISHIN_CHUNK
-            if index >= sent:
-                # Feishin hasn't the song asked for. Left paused, as it was kept, so a move which
-                # falls back to the player it came from never leaves both playing.
-                return problem
-            problem = self._ask("jump", index=index) if index else None
-            if not problem and position > 0:
-                problem = self._ask("seek", position=position)
-            if problem:
-                # It plays all the same, from the start of the queue.
-                logger.warning(f"Feishin plays, but not from where it was to: {problem}")
-            if held:
-                problem = self._ask("resume")
-                if problem:
-                    return problem
-            problem = None
+        with self._lock:
+            self._loading, self._load_stopped = True, False
+        try:
+            problem = self._load(ids, index, position)
+        finally:
+            with self._lock:
+                self._loading = False
         if not problem:
             with self._lock:
                 self._moved_away = False
         return problem
+
+    def _load(self, ids: List[str], index: int, position: float) -> Optional[str]:
+        """_send_queue's sending, while it's marked as loading."""
+        if len(ids) <= FEISHIN_CHUNK:
+            return self._ask("play_songs", SONGS_WAIT, ids=ids, index=index, position=position)
+        held = index > 0 or position > 0
+        problem = self._ask("play_songs", SONGS_WAIT, ids=ids[:FEISHIN_CHUNK], index=0, position=0.0,
+                            **({"paused": True} if held else {}))
+        if problem:
+            return problem
+        sent = FEISHIN_CHUNK
+        while sent < len(ids):
+            problem = self._ask("add_songs", SONGS_WAIT, ids=ids[sent:sent + FEISHIN_CHUNK])
+            if problem:
+                logger.warning(f"Feishin took {sent} of {len(ids)} songs: {problem}")
+                break
+            sent += FEISHIN_CHUNK
+        if index >= sent:
+            # Feishin hasn't the song asked for. Left paused, as it was kept, so a move which
+            # falls back to the player it came from never leaves both playing.
+            return problem
+        problem = self._ask("jump", index=index) if index else None
+        if not problem and position > 0:
+            problem = self._ask("seek", position=position)
+        if problem:
+            # It plays all the same, from the start of the queue.
+            logger.warning(f"Feishin plays, but not from where it was to: {problem}")
+        with self._lock:
+            stopped = self._load_stopped
+        if stopped:
+            # Paused meanwhile, by the user or for Nova talking (which carries it on after): said again,
+            # as the jump may have started it.
+            if self._ask("pause"):
+                logger.warning("Couldn't keep Feishin paused once its songs were in")
+        elif held:
+            return self._ask("resume")
+        return None
