@@ -791,7 +791,8 @@ class SettingsPage:
             # setting is only kept until then. One set to Feishin is always offered, as it has Feishin's player
             # whatever its app says, and this is the way back to Nova's. "Missing" is a connected one whose app
             # can't, for the page to say what's needed.
-            computer = navidrome and rooms.machine(name) in COMPUTER_MACHINES
+            # Only the app on a computer which records on a press drives Feishin (see music.in_feishin).
+            computer = navidrome and rooms.machine(name) in COMPUTER_MACHINES and rooms.push_to_talk(name)
             can_feishin = session is not None and bool(session.satellite.feishin)
             set_to_feishin = rooms.music_in(name) == "feishin"
             found.append({"name": name, "spoken": spoken[name], "connected": session is not None,
@@ -2572,6 +2573,8 @@ class SettingsPage:
         if value == "feishin":
             if rooms.machine(name) not in COMPUTER_MACHINES:
                 return {"success": False, "message": "Feishin is only for a PC or a Mac."}
+            if not rooms.push_to_talk(name):
+                return {"success": False, "message": "Feishin is only for the Nova app on a PC or a Mac."}
             if self.brain.config is None or _chosen(self.brain.config) != "navidrome":
                 return {"success": False, "message": "Feishin plays Navidrome's music, and Spotify is the player."}
         try:

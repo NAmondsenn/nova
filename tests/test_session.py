@@ -1766,16 +1766,24 @@ def computer_music(brain, connect, make_session, monkeypatch):
     monkeypatch.setattr(session_module, "make_player", music.make_player)
     happened = []
 
-    def make(music_in, media_controls=False, drives=True):
+    def make(music_in, media_controls=False, drives=True, push_to_talk=True):
         pc, pc_link = connect("pc", "pc.local", media_controls=media_controls)
-        pc.push_to_talk, pc.machine, pc.feishin = True, "pc", drives
+        pc.push_to_talk, pc.machine, pc.feishin = push_to_talk, "pc", drives
         monkeypatch.setattr(NavidromePlayer, "from_config",
                             lambda config, password, speaker, volume: NovaPlayer(pc, happened))
-        brain.rooms.seen("pc", True, "pc")
+        brain.rooms.seen("pc", push_to_talk, "pc")
         brain.rooms.set_music_in("pc", music_in)
         return make_session(pc), pc, pc_link, happened
 
     return make
+
+
+def test_a_wake_word_computer_set_to_feishin_keeps_novas_player(brain, computer_music):
+    # Only a push-to-talk computer has the app which drives Feishin, and only it is sent app.feishin: one which
+    # listens for a wake word could never be told to, so it keeps Nova's own player rather than one that can't play.
+    session, pc, pc_link, happened = computer_music("feishin", push_to_talk=False)
+    assert isinstance(session.music_player, NovaPlayer)
+    assert session_module.plays_in_feishin(brain, "pc") is False
 
 
 def test_swap_to_feishin_stops_nova_music_first(brain, computer_music):

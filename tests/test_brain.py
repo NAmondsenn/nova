@@ -2301,7 +2301,8 @@ def test_a_change_of_play_music_in_swaps_that_satellites_player_at_once(brain, c
         def close(self):
             self.done.append("close")
 
-    def make_player(config, speaker, volume, spotify_speaker=None, satellite=None, music_in="nova", machine=None):
+    def make_player(config, speaker, volume, spotify_speaker=None, satellite=None, music_in="nova", machine=None,
+                    push_to_talk=False):
         made.append((satellite.name, music_in))
         return ClosingPlayer()
 

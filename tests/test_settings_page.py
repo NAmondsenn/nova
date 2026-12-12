@@ -2819,8 +2819,13 @@ def test_the_page_shows_and_saves_the_sound_when_a_satellite_is_ready(files, tmp
 
 
 def _computers(tmp_path, make_config):
-    """A page over a Pi, a PC and a Mac, which all say they are connected, with Navidrome (or another) playing."""
+    """
+    A page over a Pi, a PC and a Mac, which all say they are connected, with Navidrome (or another) playing. The
+    PC and the Mac record on a press, as the app which drives Feishin does.
+    """
     rooms = _rooms(tmp_path, ("pi", "pi", False), ("pc", "pc", True), ("mac", "mac", True))
+    for name, machine in (("pc", "pc"), ("mac", "mac")):
+        rooms.seen(name, True, machine, True)
     sessions = {"pi": FakeSession(), "pc": FakeSession(), "mac": FakeSession()}
     return _page(sessions=sessions, rooms=rooms, config=make_config(music={"player": "navidrome"}))
 
@@ -2857,6 +2862,19 @@ def test_a_computer_set_to_feishin_whose_app_cant_still_has_the_choice(files, tm
     page.brain.rooms.set_music_in("mac", "feishin")
     mac = next(each for each in page.state()["satellites"] if each["name"] == "mac")
     assert (mac["music_in"], mac["music_in_offered"], mac["music_in_missing"]) == ("feishin", True, True)
+
+
+def test_a_wake_word_computer_is_never_offered_feishin(files, tmp_path, make_config):
+    # Only the app on a push-to-talk computer drives Feishin: a computer which listens for a wake word has none.
+    page = _computers(tmp_path, make_config)
+    page.brain.rooms.seen("pc", False, "pc", True)
+    page.brain.sessions["pc"].satellite.feishin = True
+    page.brain.rooms.set_music_in("pc", "feishin")
+    pc = next(each for each in page.state()["satellites"] if each["name"] == "pc")
+    assert (pc["music_in_offered"], pc["music_in_missing"]) == (False, False)
+    assert page.set_music_in("pc", "feishin", LOGIN) == {
+        "success": False, "message": "Feishin is only for the Nova app on a PC or a Mac."}
+    assert page.set_music_in("pc", "nova", LOGIN)["success"] is True
 
 
 def test_route_saves_and_tells_the_satellite(files, tmp_path, make_config, caplog):
@@ -2906,6 +2924,8 @@ def test_the_route_refuses_what_makes_no_sense_or_cant_be(files, tmp_path, make_
 
 def test_the_music_in_route_needs_the_pages_own_header(served, tmp_path, make_config):
     served.brain.rooms = _rooms(tmp_path, ("pc", "pc", True))
+    # Its app, which records on a press.
+    served.brain.rooms.seen("pc", True, "pc", True)
     served.brain.known = ["pc"]
     served.brain.config = make_config(music={"player": "navidrome"})
     body = {"name": "pc", "value": "feishin"}

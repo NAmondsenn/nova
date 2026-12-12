@@ -303,11 +303,12 @@ def plays_in_feishin(brain, name: str) -> bool:
 
     Returns:
         Whether that satellite's music is to play in Feishin: he set it so on the settings page, it is a PC
-        or a Mac and Navidrome is the player, as Feishin is a Navidrome client - music.in_feishin, which
+        or a Mac which records on a press (the app) and Navidrome is the player, as Feishin is a Navidrome
+        client - music.in_feishin, which
         decides the player made as well, so the two always agree. Whether its app can drive Feishin, as its
         hello says, only decides whether the settings page offers the setting.
     """
-    return in_feishin(brain.config, brain.rooms.machine(name), brain.rooms.music_in(name))
+    return in_feishin(brain.config, brain.rooms.machine(name), brain.rooms.music_in(name), brain.rooms.push_to_talk(name))
 
 
 class Session:
@@ -499,9 +500,11 @@ class Session:
         # lock is held while either changes and while close() closes the player.
         self._swapping = threading.Lock()
         music_in, machine = brain.rooms.music_in(satellite.name), brain.rooms.machine(satellite.name)
-        self._in_feishin = in_feishin(config, machine, music_in)
+        push_to_talk = brain.rooms.push_to_talk(satellite.name)
+        self._in_feishin = in_feishin(config, machine, music_in, push_to_talk)
         self.music_player = make_player(config, self.speaker, self.volume, spotify_speaker=satellite.speaker_name,
-                                        satellite=satellite, music_in=music_in, machine=machine)
+                                        satellite=satellite, music_in=music_in, machine=machine,
+                                        push_to_talk=push_to_talk)
 
         # Keeps the music paused while there's something to say - see MusicHold.
         self.music = MusicHold(self.music_player, online=online)
@@ -1226,13 +1229,15 @@ class Session:
                 return
             name = self.satellite.name
             music_in, machine = self.brain.rooms.music_in(name), self.brain.rooms.machine(name)
-            feishin = in_feishin(self.config, machine, music_in)
+            push_to_talk = self.brain.rooms.push_to_talk(name)
+            feishin = in_feishin(self.config, machine, music_in, push_to_talk)
             if feishin == self._in_feishin:
                 return
             if self.music_player is not None:
                 self.music_player.close()
             player = make_player(self.config, self.speaker, self.volume, spotify_speaker=self.satellite.speaker_name,
-                                 satellite=self.satellite, music_in=music_in, machine=machine)
+                                 satellite=self.satellite, music_in=music_in, machine=machine,
+                                 push_to_talk=push_to_talk)
             self.music_player, self._in_feishin = player, feishin
             self.music.swap(player)
             self.actions.music = player

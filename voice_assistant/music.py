@@ -58,7 +58,7 @@ def means_liked_songs(name: str) -> bool:
                for liked in LIKED_SONGS_NAMES)
 
 
-def in_feishin(config, machine: Optional[str], music_in: str) -> bool:
+def in_feishin(config, machine: Optional[str], music_in: str, push_to_talk: bool = False) -> bool:
     """
     Whether a satellite's music plays in Feishin - see docs/decisions/0046. The one test of it: the
     player made (make_player) and what the satellite is told (session.plays_in_feishin) both ask this.
@@ -72,16 +72,20 @@ def in_feishin(config, machine: Optional[str], music_in: str) -> bool:
         config: Configs loaded from config.yaml.
         machine: What kind of machine the satellite runs on, as SatelliteRooms.machine gives it.
         music_in: Its "Play music in", as SatelliteRooms.music_in gives it.
+        push_to_talk: Whether it records on a press, as SatelliteRooms.push_to_talk gives it.
 
     Returns:
-        True only when it is set to Feishin, it is a PC or a Mac, and Navidrome is the player, as
-        Feishin is a Navidrome client.
+        True only when it is set to Feishin, it is a PC or a Mac which records on a press, and
+        Navidrome is the player, as Feishin is a Navidrome client. Only the app on such a computer
+        drives Feishin, and only it is told to (Session._app): one which listens for a wake word
+        could never play there, so it keeps Nova's own player.
     """
-    return music_in == "feishin" and machine in COMPUTER_MACHINES and _chosen(config) == "navidrome"
+    return (music_in == "feishin" and machine in COMPUTER_MACHINES and push_to_talk
+            and _chosen(config) == "navidrome")
 
 
 def make_player(config, speaker, volume, spotify_speaker: Optional[str] = None, satellite=None,
-                music_in: str = "nova", machine: Optional[str] = None):
+                music_in: str = "nova", machine: Optional[str] = None, push_to_talk: bool = False):
     """
     The music player music.player in config.yaml names - or, for a satellite whose music plays in
     Feishin (see in_feishin), a FeishinPlayer, which plays Navidrome's songs there.
@@ -96,6 +100,7 @@ def make_player(config, speaker, volume, spotify_speaker: Optional[str] = None, 
             never Feishin's.
         music_in: The satellite's "Play music in", "nova" or "feishin".
         machine: What kind of machine it runs on, as SatelliteRooms.machine gives it.
+        push_to_talk: Whether it records on a press, as SatelliteRooms.push_to_talk gives it.
 
     Returns:
         The player, or None if it isn't set up - the assistant carries on without music. A satellite
@@ -111,7 +116,7 @@ def make_player(config, speaker, volume, spotify_speaker: Optional[str] = None, 
         return None
 
     try:
-        if satellite is not None and in_feishin(config, machine, music_in):
+        if satellite is not None and in_feishin(config, machine, music_in, push_to_talk):
             from voice_assistant.feishin import FeishinPlayer
             return FeishinPlayer.from_config(config, os.getenv("NAVIDROME_PASSWORD"), satellite)
         if choice == "navidrome":

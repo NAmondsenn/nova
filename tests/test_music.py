@@ -184,13 +184,23 @@ def test_make_player_gives_feishin_only_when_all_three_hold(make_config, monkeyp
                                on_feishin_state=None)
 
     made = make_player(config, speaker=None, volume=None, satellite=computer if satellite else None,
-                       music_in=music_in, machine=machine)
+                       music_in=music_in, machine=machine, push_to_talk=True)
 
     if wanted == "feishin":
         assert isinstance(made, FeishinPlayer) and made.satellite is computer
         made.close()
     else:
         assert made == wanted
+
+
+def test_feishin_only_for_a_push_to_talk_computer(make_config):
+    # Only the app on a push-to-talk computer drives Feishin: one listening for a wake word keeps Nova's player.
+    from voice_assistant.music import in_feishin
+
+    config = make_config(music={"player": "navidrome"})
+    assert in_feishin(config, "pc", "feishin", push_to_talk=True) is True
+    assert in_feishin(config, "pc", "feishin", push_to_talk=False) is False
+    assert in_feishin(config, "mac", "feishin") is False
 
 
 def test_a_player_swapped_in_while_the_music_is_held_is_held_and_let_go_with_it():
