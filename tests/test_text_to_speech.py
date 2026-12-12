@@ -270,6 +270,9 @@ def test_a_wav_can_still_be_written_for_trying_the_voice(tts, tmp_path):
     ("Lunch at 12:00 PM today.", "Lunch at noon today."),
     ("It's 12 a.m. now.", "It's midnight now."), ("Until 12 a.m.", "Until midnight."),
     ("It's 12:30 AM.", "It's 12:30 AM."), ("12 amps", "12 amps"),
+    # Twelve minutes past is still minutes: "3:12 PM" was said as "3 noon".
+    ("It's 3:12 PM.", "It's 3:12 PM."), ("Your alarm is set for 7:12 AM.", "Your alarm is set for 7:12 AM."),
+    ("Leave by 10:12 a.m. tomorrow.", "Leave by 10:12 a.m. tomorrow."), ("It was 1.12 pm", "It was 1.12 pm"),
     # A dash between numbers Piper reads as "dash": Claude's "England won 3-2" was "three
     # dash two", though told not to write one. Two numbers are a score or a range, a
     # longer run a formation.
