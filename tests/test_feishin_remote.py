@@ -537,6 +537,22 @@ def test_a_window_is_trimmed_to_fit_a_line():
     assert protocol.parse_feishin_state(state) is not None
 
 
+def test_names_too_long_for_a_line_even_with_no_queue_are_cut_to_fit():
+    # A character outside the Basic Multilingual Plane, as an emoji is, is twelve characters of JSON: names
+    # of the longest kept can't all fit even with the queue gone, so they're cut, the queue kept as it can be.
+    emoji = "\U0001F3B5" * feishin_remote.MOST_TEXT
+    song = {"id": "song-a", "title": emoji, "artist": emoji, "album": emoji, "duration": 1}
+    state = feishin_remote.window({"song": song, "playing": True, "position": 1, "volume": 50, "shuffle": False,
+                                   "repeat": "off"}, ["song-a", "song-b"], 0)
+    line = json.dumps({"type": "feishin_state", "state": state}) + "\n"
+    assert len(line.encode()) <= protocol.MAX_LINE
+    assert protocol.parse_feishin_state(state) is not None
+    assert state["song"]["id"] == "song-a" and state["song"]["title"].startswith("\U0001F3B5")
+    assert len(state["song"]["title"]) < feishin_remote.MOST_TEXT
+    # Said from what Feishin pushes, as well.
+    assert feishin_remote._song({"id": "song-a", "name": emoji, "artistName": emoji, "album": emoji})["title"] == emoji
+
+
 def test_drop_reports_no_state_and_reconnects(made):
     app = FakeFeishin()
     remote = started(made, app)

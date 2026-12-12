@@ -189,7 +189,11 @@ def window(state: Dict, ids: List[str], current: Optional[int]) -> Dict:
     Returns:
         A copy of the state with queue, index, start and length: at most protocol.FEISHIN_WINDOW
         ids, a quarter of them before the current song where there are that many, fewer and
-        fewer until the feishin_state message fits protocol.MAX_LINE.
+        fewer until the feishin_state message fits protocol.MAX_LINE. If it doesn't with none,
+        the song's title, artist and album are cut shorter and shorter, to nothing: a character
+        outside the Basic Multilingual Plane, an emoji say, is twelve characters of JSON, so
+        names of MOST_TEXT can be too long between them. A song id too long for a line is left
+        to the satellite, which never sends such a state.
     """
     length = len(ids)
     at = current if current is not None and 0 <= current < length else 0
@@ -198,10 +202,27 @@ def window(state: Dict, ids: List[str], current: Optional[int]) -> Dict:
         start = max(0, min(at - size // 4, length - size))
         shown = {**state, "queue": ids[start:start + size], "index": at - start if size else 0,
                  "start": start, "length": length}
-        # The line is the JSON and its newline; json.dumps writes only ASCII, so its length is its size.
-        if size == 0 or len(json.dumps({"type": "feishin_state", "state": shown})) + 1 <= protocol.MAX_LINE:
+        if _fits(shown):
             return shown
+        if size == 0:
+            break
         size -= 1
+    song = shown.get("song")
+    if not isinstance(song, dict):
+        return shown
+    most = MOST_TEXT
+    while most:
+        most //= 2
+        cut = {**shown, "song": {**song, **{key: song[key][:most] for key in ("title", "artist", "album")}}}
+        if _fits(cut):
+            return cut
+    return cut
+
+
+def _fits(state: Dict) -> bool:
+    """Whether the feishin_state message of this state fits a line."""
+    # The line is the JSON and its newline; json.dumps writes only ASCII, so its length is its size.
+    return len(json.dumps({"type": "feishin_state", "state": state})) + 1 <= protocol.MAX_LINE
 
 
 class FeishinRemote:

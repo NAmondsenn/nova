@@ -6594,6 +6594,23 @@ def test_state_pushed_to_the_brain(brain, make, pc, feishin):
     assert len(brain.messages("feishin_state")) == 2
 
 
+def test_a_feishin_state_too_long_for_a_line_is_never_sent(brain, make, pc, feishin, caplog):
+    # The brain takes a line longer than MAX_LINE for a broken link and drops it, and this satellite would send
+    # the same again as it reconnects: dropped here instead, and said once.
+    made = pressable(brain, make)
+    set_to_feishin(brain, made)
+    remote = feishin[0]
+    long = dict(FEISHIN_STATE, song=dict(FEISHIN_STATE["song"], id="x" * protocol.MAX_LINE))
+    with caplog.at_level(logging.WARNING):
+        remote.on_state(long)
+        remote.on_state(long)
+        remote.on_state(FEISHIN_STATE)
+        assert wait_for(lambda: brain.messages("feishin_state"))
+    assert brain.messages("feishin_state") == [{"type": "feishin_state", "state": FEISHIN_STATE}]
+    assert sum("too long" in record.getMessage() for record in caplog.records) == 1
+    assert connected(made)
+
+
 def test_set_to_feishin_shows_no_now_playing_and_sends_no_media_keys(brain, make, windows, feishin, monkeypatch):
     monkeypatch.setattr(satellite, "machine_kind", lambda: "pc")
     made = tray_pressable(brain, make)

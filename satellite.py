@@ -548,6 +548,8 @@ class Satellite:
         self._feishin: Optional[FeishinRemote] = None
         self._feishin_said: Optional[Dict] = None
         self._feishin_lock = threading.Lock()
+        # Whether the last state Feishin said was too long for a line, so one which keeps being is said once.
+        self._feishin_too_long = False
         # Windows Hello or Touch ID, for the user's OK to a big action - only on Windows or a
         # Mac, and only where it can be had and is set up, else None and the hello says it
         # doesn't approve. The ids of the approvals asked, so one the brain sends twice is
@@ -1664,8 +1666,16 @@ class Satellite:
         with self._feishin_lock:
             if self._feishin is not remote:
                 return
+            # Exactly this message, as the remote trims the queue and the names until it fits a line. One
+            # which still doesn't (a song id that long) is never sent: the brain would take it for a broken
+            # link, and it would be sent again as the satellite connects, and again.
+            if len(json.dumps({"type": "feishin_state", "state": state})) + 1 > protocol.MAX_LINE:
+                if not self._feishin_too_long:
+                    logger.warning("What Feishin is doing is too long to tell the brain, so it wasn't told")
+                self._feishin_too_long = True
+                return
+            self._feishin_too_long = False
             self._feishin_said = state
-            # Exactly this message, as the remote trims the queue until it fits a line.
             if self.link is not None:
                 self.link.send("feishin_state", state=state)
 
