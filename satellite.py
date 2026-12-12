@@ -1650,11 +1650,15 @@ class Satellite:
         if on:
             logger.info("Playing music in Feishin now")
             remote.start()
-            # Cover and all, so none of it is shown again when the music is Nova's once more.
+            # Cover and all, so none of it is shown again when the music is Nova's once more. The media
+            # keys let go too, so a Mac sends them to Feishin rather than to Nova, which would drop them.
             if self.media is not None:
                 self.media.show("stopped", "", "", "", cover=None)
+                self.media.release_keys()
         else:
             logger.info("Playing music in Nova now")
+            if self.media is not None:
+                self.media.take_keys()
             threading.Thread(target=remote.stop, daemon=True, name="feishin-stop").start()
         return True
 

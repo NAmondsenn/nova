@@ -165,12 +165,19 @@ class _MediaPlayer:
             return HANDLED
         return handle
 
-    def release(self) -> None:
-        """Lets go of the commands and takes the music out of Now Playing, as the satellite stops."""
+    def release_keys(self) -> None:
+        """
+        Lets go of the commands, disabled with no target, so macOS sends the media keys to another
+        app's music - Feishin's, while Nova's music plays there. listen takes them again.
+        """
         targets, self._targets = self._targets, []
         for command, target in targets:
             command.removeTarget_(target)
             command.setEnabled_(False)
+
+    def release(self) -> None:
+        """Lets go of the commands and takes the music out of Now Playing, as the satellite stops."""
+        self.release_keys()
         self.clear()
 
 
@@ -217,6 +224,10 @@ class MacMedia:
         # cover); whether one is being handed over now; and whether close has been called.
         self._changed = threading.Condition()
         self._wanted: Optional[Tuple[str, str, str, str, Optional[bytes]]] = None
+        # Whether the media keys are wanted, set by release_keys and take_keys, and whether they're taken,
+        # which only MacMedia's thread changes.
+        self._keys_wanted = True
+        self._keys_taken = True
         self._busy = False
         self._closing = False
         self._worker: Optional[threading.Thread] = None
@@ -274,6 +285,28 @@ class MacMedia:
             self._wanted = (state, track, artist, album, cover)
             self._changed.notify_all()
 
+    def release_keys(self):
+        """
+        Lets go of the media keys and Now Playing's buttons, for another app's music to have them -
+        Feishin's, while the satellite's music plays there (docs/decisions/0046, point 6). Left
+        taken, macOS can send them to Nova, which passes them on to nothing. Without waiting, in
+        order with what's shown.
+        """
+        self._want_keys(False)
+
+    def take_keys(self):
+        """Takes the media keys back, as the music is Nova's again - see release_keys."""
+        self._want_keys(True)
+
+    def _want_keys(self, wanted: bool):
+        if not self._ready:
+            return
+        with self._changed:
+            if self._closing:
+                return
+            self._keys_wanted = wanted
+            self._changed.notify_all()
+
     def close(self):
         """Lets go of the media keys and clears Now Playing, as the satellite stops."""
         if self._worker is None:
@@ -285,31 +318,58 @@ class MacMedia:
         self._worker.join(CLOSE_WAIT)
 
     def _settle(self, timeout: float) -> bool:
-        """Waits until everything shown has been handed to the main thread; whether it was in time."""
+        """Waits until everything shown, and the keys, have been handed to the main thread; whether it was in time."""
         with self._changed:
-            return self._changed.wait_for(lambda: self._wanted is None and not self._busy, timeout)
+            return self._changed.wait_for(
+                lambda: self._wanted is None and self._keys_wanted == self._keys_taken and not self._busy, timeout)
 
     def _serve(self):
-        """MacMedia's thread: hands each newest show to the main thread, and at close the release."""
+        """
+        MacMedia's thread: hands each newest show to the main thread, then the keys let go or taken if
+        that's wanted, and at close the release.
+        """
         while True:
             with self._changed:
-                self._changed.wait_for(lambda: self._wanted is not None or self._closing)
+                self._changed.wait_for(lambda: self._wanted is not None or self._keys_wanted != self._keys_taken
+                                       or self._closing)
                 wanted, self._wanted = self._wanted, None
-                self._busy = wanted is not None
-            if wanted is None:
+                keys = self._keys_wanted
+                if wanted is None and self._closing:
+                    closing = True
+                else:
+                    closing = False
+                    self._busy = True
+            if closing:
                 self._on_main(self._backend.release, "Couldn't let go of the Mac's media keys")
                 return
-            state, track, artist, album, cover = wanted
-            if state == "stopped":
-                work = self._backend.clear
-            else:
-                def work():
-                    self._backend.set_now_playing(track, artist, album, cover, state == "playing")
-            if self._on_main(work, "Couldn't show Nova's music in the Mac's Now Playing", once=True):
-                self._failing = False
+            if wanted is not None:
+                self._show_now(*wanted)
+            if keys != self._keys_taken:
+                if keys:
+                    done = self._on_main(lambda: self._backend.listen(self._command),
+                                         "Couldn't take the Mac's media keys back")
+                else:
+                    done = self._on_main(self._backend.release_keys, "Couldn't let go of the Mac's media keys")
+                with self._changed:
+                    if done:
+                        self._keys_taken = keys
+                    elif self._keys_wanted == keys:
+                        # Not tried again until it's wanted otherwise, so a main thread which refuses isn't
+                        # asked over and over.
+                        self._keys_wanted = self._keys_taken
             with self._changed:
                 self._busy = False
                 self._changed.notify_all()
+
+    def _show_now(self, state: str, track: str, artist: str, album: str, cover: Optional[bytes]):
+        """Shows what the music is doing, on the main thread."""
+        if state == "stopped":
+            work = self._backend.clear
+        else:
+            def work():
+                self._backend.set_now_playing(track, artist, album, cover, state == "playing")
+        if self._on_main(work, "Couldn't show Nova's music in the Mac's Now Playing", once=True):
+            self._failing = False
 
     def _on_main(self, work: Callable[[], None], failed: str, once: bool = False) -> bool:
         """

@@ -2562,11 +2562,18 @@ class FakeWindowsMedia:
     def __init__(self, on_button):
         self.on_button = on_button
         self.shown = []
+        self.keys = []
         self.closed = False
         FakeWindowsMedia.made.append(self)
 
     def show(self, state, track, artist, album, cover=UNCHANGED):
         self.shown.append((state, track, artist, album, "unchanged" if cover is UNCHANGED else cover))
+
+    def release_keys(self):
+        self.keys.append("release")
+
+    def take_keys(self):
+        self.keys.append("take")
 
     def close(self):
         self.closed = True
@@ -6624,6 +6631,8 @@ def test_set_to_feishin_shows_no_now_playing_and_sends_no_media_keys(brain, make
     assert wait_for(lambda: len(made.media.shown) == 2)
     assert made.media.shown[1] == ("stopped", "", "", "", None)
     assert made._app_state().music is False and len(made.tray.changes) > told
+    # The media keys let go, so the Mac sends them to Feishin.
+    assert made.media.keys == ["release"]
     # Nothing more of Nova's is shown.
     brain.say("now_playing", state="paused", track="Song", artist="Band", album="Album")
     brain.say("ping")
@@ -6637,9 +6646,9 @@ def test_set_to_feishin_shows_no_now_playing_and_sends_no_media_keys(brain, make
     time.sleep(0.1)
     assert brain.messages("media") == []
 
-    # Back to Nova: as before.
+    # Back to Nova: as before, the keys taken back.
     set_to_feishin(brain, made, on=False)
-    assert made._app_state().music is True
+    assert made._app_state().music is True and made.media.keys == ["release", "take"]
     brain.say("now_playing", state="playing", track="Other", artist="Band", album="Album")
     assert wait_for(lambda: len(made.media.shown) == 3)
     assert made.media.shown[2][:4] == ("playing", "Other", "Band", "Album")
