@@ -66,9 +66,9 @@ def speakable(text: str) -> str:
     # score ("won 2-0 - 3 points clear") would join three numbers.
     text = re.sub(rf"\b\d+(?:{DASH}\d+){{2,}}\b", lambda match: " ".join(re.split(DASH, match.group())), text)
     text = re.sub(rf"\b(\d+)\s*{DASH}\s*(\d+)\b", r"\1 to \2", text)
-    # The full stop of "a.m." goes too, unless it also ends the sentence. A 12 after a colon,
-    # a dot or a digit is the minutes of "3:12 PM", so is left as it is.
-    text = re.sub(r"(?<![:.\d])\b12(?::00)?\s*([AaPp])\.?\s?[Mm]\b(?:\.(?=\s+[a-z]))?",
+    # The full stop of "a.m." goes too, unless it also ends the sentence. A 12 after a colon
+    # or a dot is the minutes of "3:12 PM", so is left as it is.
+    text = re.sub(r"(?<![:.])\b12(?::00)?\s*([AaPp])\.?\s?[Mm]\b(?:\.(?=\s+[a-z]))?",
                   lambda match: "midnight" if match.group(1) in "Aa" else "noon", text)
     text = re.sub(r"\b(\d{1,2}):00(?=\s*[AaPp]\.?\s?[Mm]\b)", r"\1", text)
     text = re.sub(r"\b(\d{1,2}):00\b", r"\1 o'clock", text)
