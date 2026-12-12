@@ -56,8 +56,9 @@ def _imported_at_the_top(path):
 
 def test_every_package_the_tests_import_is_listed_or_stood_in_for():
     listed, stood_in, files = _listed(), _stood_in(), _files()
-    # Nova's own modules, which the tests and scripts also import by a bare name.
-    ours = {path.stem for path in files}
+    # The tests' and scripts' own modules, which they import by a bare name. Not those inside
+    # voice_assistant, which are only ever imported through it: one could share a package's name.
+    ours = {path.stem for path in files if ROOT / "voice_assistant" not in path.parents}
     missing = {}
     for path in files:
         for name in _imported_at_the_top(path):
