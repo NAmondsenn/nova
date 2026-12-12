@@ -3278,7 +3278,9 @@ class Session:
         """
         What Home Assistant sees and does of the satellite - see ha_device.py. The music
         is only there with a player: without one, Home Assistant is given no player to
-        show, and none of its controls.
+        show, and none of its controls. Each reads the player at its use, as a change of
+        "Play music in" swaps it (_swap_player) - and finds none, nothing playing, if the
+        swap couldn't make one.
         """
         player = self.music_player
         return DeviceControls(
@@ -3304,10 +3306,10 @@ class Session:
             set_conversation=self._conversation_from_home_assistant,
             # Read by the device on a thread of its own, never the one that publishes the
             # state every second, as the player may be asking Navidrome or Spotify.
-            now_playing=(lambda: self.music_player.now_playing()) if player else None,
-            cover=(lambda: self.music_player.cover()) if player else None,
-            playlists=(lambda: self.music_player.playlists()) if player else None,
-            playlist_covers=((lambda names: self.music_player.playlist_covers(names))
+            now_playing=(lambda: self._with_player(lambda music: music.now_playing(), None)) if player else None,
+            cover=(lambda: self._with_player(lambda music: music.cover(), None)) if player else None,
+            playlists=(lambda: self._with_player(lambda music: music.playlists(), [])) if player else None,
+            playlist_covers=((lambda names: self._with_player(lambda music: music.playlist_covers(names), {}))
                              if player and hasattr(player, "playlist_covers") else None),
             # Only a wake-word satellite - the room's own speaker, whose Nova view shows them - gets
             # playlist tiles; a push-to-talk one like the PC doesn't, so the two devices, both named
@@ -3317,6 +3319,11 @@ class Session:
             play_playlist=self._playlist_from_home_assistant if player else None,
             # The Ask Nova box, whose replies are said here and never sent back.
             ask=self.ask)
+
+    def _with_player(self, read: Callable, none):
+        """What read gives of the music player now - or none, with no player since a swap couldn't make one."""
+        player = self.music_player
+        return none if player is None else read(player)
 
     def _playback_from_home_assistant(self, action):
         """
@@ -3331,7 +3338,8 @@ class Session:
         """
         if action == "play_pause":
             logger.info("Play/pause from Home Assistant")
-            playing = self.music_player.now_playing()
+            player = self.music_player
+            playing = player.now_playing() if player is not None else None
             if playing and playing.get("playing"):
                 self.actions.control_playback("pause")
             else:
@@ -3360,8 +3368,9 @@ class Session:
             try:
                 player = self.music_player
                 # Feishin's own media session shows its music and has the keys (0046, point 6), so
-                # nothing is sent for it, and a press sent before the satellite heard is let go.
-                if not isinstance(player, FeishinPlayer):
+                # nothing is sent for it, and a press sent before the satellite heard is let go - as
+                # with no player at all, once a swap couldn't make one.
+                if player is not None and not isinstance(player, FeishinPlayer):
                     if pressed is not None:
                         self._media_from_windows(pressed)
                     self._now_playing.update(player.now_playing(), player.cover, force=pressed is not None)

@@ -1887,6 +1887,26 @@ def test_no_now_playing_sent_for_feishin(brain, computer_music):
     assert now_playing(pc_link)[0][0]["state"] == "stopped"
 
 
+def test_a_swap_ending_with_no_player_leaves_the_controls_answering(brain, computer_music, monkeypatch, caplog):
+    # Swapped to Feishin with no player to be had (Navidrome's password gone, say): the media controls and Home
+    # Assistant's controls, made with the first player, find none, rather than failing on it every time.
+    session, pc, pc_link, happened = computer_music("nova", media_controls=True)
+    controls = session._device_controls()
+    running(session)
+    monkeypatch.setattr(FeishinPlayer, "from_config", lambda config, password, satellite: None)
+    brain.rooms.set_music_in("pc", "feishin")
+    with caplog.at_level(logging.ERROR):
+        session._swap_player()
+        assert session.music_player is None
+        pc_link.say("media", action="next")
+        time.sleep(0.3)
+        assert (controls.now_playing(), controls.cover(), controls.playlists()) == (None, None, [])
+        controls.playback("play_pause")
+        controls.playback("next")
+    assert "media controls" not in caplog.text
+    assert [record for record in caplog.records if record.levelno >= logging.ERROR] == []
+
+
 def test_a_wake_word_satellite_is_sent_no_app(brain, connect, make_session):
     bedroom, bedroom_pi = connect()
     make_session(bedroom).send_state()

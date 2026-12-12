@@ -1091,8 +1091,11 @@ class ActionExecutor:
             search_type: What the query names, as play_music takes it.
 
         Returns:
-            What the music player says.
+            What the music player says - or that there's no music, with no player (one a change of
+            "Play music in" couldn't make, say).
         """
+        if not self.music:
+            return {"success": False, "message": UNAVAILABLE["music"]}
         return self._music_offline() or self.music.play(query or None, search_type=search_type)
 
     @tool(
@@ -1304,6 +1307,10 @@ class ActionExecutor:
                     player.cancel_resume()
                 results.append(result)
             return results[0]
+        # Home Assistant's buttons and the media keys come here directly, not as a tool needing music, so
+        # they find none once a change of "Play music in" couldn't make a player.
+        if action != "pause" and not self.music:
+            return {"success": False, "message": UNAVAILABLE["music"]}
         if action == "skip":
             return self.music.skip()
         if action == "previous":
