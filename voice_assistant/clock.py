@@ -350,10 +350,8 @@ class Clock(ClockRequests, Ringing, SatelliteCopies, ClockWords):
             what: What it holds, as said - "alarms".
             error: Why it couldn't be read.
         """
-        aside = f"{path}.unreadable-{time.strftime('%Y%m%d-%H%M%S')}"
         try:
-            os.replace(path, aside)
-            kept = f"kept as {aside}"
+            kept = f"kept as {storage.move_aside(path)}"
         except OSError as e:
             kept = f"not kept aside, as {e}, so the next change writes over it"
         logger.error(f"Could not read the saved {what}, so none are set; the file is {kept}: {error}")

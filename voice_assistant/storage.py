@@ -102,27 +102,40 @@ def private_folder(path: str):
     os.chmod(path, 0o700)
 
 
-def keep_aside(path: str, copy: bool = False) -> Optional[str]:
+def move_aside(path: str, copy: bool = False) -> str:
     """
     Keeps a file which couldn't be made sense of beside it, as <file>.unreadable-<when>, so the
-    next save can't write over what it held - a hand edit gone wrong, or a disk fault. Never raises.
+    next save can't write over what it held - a hand edit gone wrong, or a disk fault.
 
     Args:
         path: The file.
         copy: True to leave the file where it is as well, for one which was partly read.
 
     Returns:
-        Where it's kept, or None if it couldn't be.
+        Where it's kept.
+
+    Raises:
+        OSError if it couldn't be - for a caller which says why.
     """
     kept = f"{path}.unreadable-{time.strftime('%Y%m%d-%H%M%S')}"
+    if copy:
+        shutil.copy2(path, kept)
+    else:
+        os.replace(path, kept)
+    return kept
+
+
+def keep_aside(path: str, copy: bool = False) -> Optional[str]:
+    """
+    As move_aside, but never raises.
+
+    Returns:
+        Where it's kept, or None if it couldn't be.
+    """
     try:
-        if copy:
-            shutil.copy2(path, kept)
-        else:
-            os.replace(path, kept)
+        return move_aside(path, copy=copy)
     except OSError:
         return None
-    return kept
 
 
 def load_json(path: str, default: Any = None) -> Any:
