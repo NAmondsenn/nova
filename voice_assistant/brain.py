@@ -34,9 +34,9 @@ from voice_assistant.approvals import Approvals
 from voice_assistant.batteries import HOME_FAILURES, BatteryChoices, BatteryWatcher
 from voice_assistant.brain_update import BrainUpdate
 from voice_assistant.choices import ChoiceStore
-from voice_assistant.clean_check import CleanCheck
+from voice_assistant.clean_check import CleanCheck, keep_switched_on
 from voice_assistant.clean_schedule import CleanSchedule
-from voice_assistant.clean_store import CleanStore
+from voice_assistant.clean_store import CleanStore, switched_on
 from voice_assistant.clean_swap import Ears, Swapper, listening_library
 from voice_assistant.clock import Clock, spoken_clock_time
 from voice_assistant.computers import Computers
@@ -561,6 +561,8 @@ class Brain:
         # the library check share: the worker takes a song at a time, and Navidrome limits
         # sign-ins.
         self.clean_store = CleanStore(paths.CLEAN_SONGS_FILE)
+        # On, once, for an install which kept clean songs out before the switch came - see keep_switched_on.
+        keep_switched_on(config, self.clean_store)
         self.listener = Listener(os.path.join(paths.PROJECT_DIRECTORY, config.section("backend").get("model") or ""))
         heard_through = listening_library(config)
 
@@ -574,7 +576,8 @@ class Brain:
             heard_through, self.clean_store, say=self._say_download)
         # The settings page's "Check library": every song heard in the background, the
         # clean ones swapped quietly - see clean_check.py.
-        self.clean_check = CleanCheck(self.ears, self.swapper, self.clean_store, heard_through, music_folder)
+        self.clean_check = CleanCheck(self.ears, self.swapper, self.clean_store, heard_through, music_folder,
+                                      switched_on=lambda: switched_on(self.config.section("clean_check")))
         # That check started each night, and a weekly note of clean songs sent to the phone - see
         # clean_schedule.py - with the settings as they are at each look, and the page's address
         # Wrapped's notification links to. Started by run().

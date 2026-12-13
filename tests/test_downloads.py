@@ -268,9 +268,13 @@ def said():
     return []
 
 
+# The settings page's "Keep clean songs out of the library", on: what lands is heard.
+CLEAN_SONGS_ON = {"enabled": True}
+
+
 @pytest.fixture
 def config(make_config):
-    return make_config(music={"song_download_minutes": 10, "album_download_minutes": 30})
+    return make_config(music={"song_download_minutes": 10, "album_download_minutes": 30}, clean_check=CLEAN_SONGS_ON)
 
 
 @pytest.fixture
@@ -280,7 +284,7 @@ def set_up(make_config, monkeypatch):
     monkeypatch.setenv("NAVIDROME_PASSWORD", "made-up-password")
     return make_config(music={"song_download_minutes": 10, "album_download_minutes": 30},
                        soulsync={"url": "http://soulsync.local:8008"},
-                       navidrome={"url": "http://navidrome.local:4533", "username": "nova"})
+                       navidrome={"url": "http://navidrome.local:4533", "username": "nova"}, clean_check=CLEAN_SONGS_ON)
 
 
 @pytest.fixture
@@ -467,6 +471,32 @@ def test_a_copy_heard_clean_while_deezer_couldnt_be_compared_with_stays_and_is_s
 
     assert downloads._watch(GOOBA_WANTED, "kitchen") == GOOBA_UNCHECKED[1]
     assert swapper.swaps == []
+
+
+@pytest.mark.parametrize("kind", ["clean", "unsure"])
+def test_with_clean_songs_switched_off_what_lands_isnt_heard_and_is_simply_downloaded(watching, make_config, clock,
+                                                                                     said, ears, swapper, kind):
+    # Nothing goes to Deezer or LRCLIB, and nothing is swapped.
+    ears.kinds["1"] = kind
+    settings = make_config(music={"song_download_minutes": 10}, clean_check={"enabled": False})
+    downloads = watching(FakeSoulSync(), FakeLibrary(clock, songs=[[], [GOOBA]]), settings)
+
+    assert downloads._watch(GOOBA_WANTED, "kitchen") == "Gooba by 6ix9ine has been downloaded."
+    assert ears.heard == [] and swapper.swaps == []
+
+
+def test_with_clean_songs_switched_off_a_copy_heard_clean_before_is_simply_had(watching, make_config, clock, said,
+                                                                               store, ears, swapper):
+    # No swap of the copy it has, which would mean judging it again.
+    heard_clean(store, ENDLESS_CLEAN)
+    settings = make_config(music={"song_download_minutes": 10}, clean_check={"enabled": False})
+    soulsync = FakeSoulSync(song=ENDLESS_FOUND)
+
+    watching(soulsync, FakeLibrary(clock, songs=[[ENDLESS_CLEAN]], names=ENDLESS_NAMES), settings)._watch(
+        ENDLESS_ASKED, "kitchen")
+
+    assert said == [("kitchen", "You've already got endless (Clean) by Gunna.")]
+    assert ears.heard == [] and swapper.swaps == []
 
 
 def test_hearing_that_fails_unforeseen_still_says_its_downloaded_unchecked(watching, clock, said, ears, caplog):

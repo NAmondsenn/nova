@@ -2,7 +2,7 @@
 Clean Store Module
 What Nova has heard of each song, the lists the settings page shows, the swaps in progress and
 the library check's progress and what the nightly check and weekly note have done, kept in one JSON file in the data folder (decision 0022,
-sections 4 and 5).
+sections 4 and 5) - and the steps an update takes once.
 
 A swap's saved state says which file was moved where, so a restart can carry it on or put the
 song back. Losing it could leave a song in the holding folder for good, so every save is atomic
@@ -47,6 +47,17 @@ CHECK_TYPES = {"running": (bool,), "paused": (bool,), "done": (int,), "total": (
 # The same for the nightly check's and weekly note's record (see clean_schedule.py), so a hand-edited
 # "night_done": 20261117 can't break them.
 SCHEDULE_TYPES = {"night_done": (str,), "week_sent": (str,), "note_at": (int, float)}
+
+
+def switched_on(settings: Dict) -> bool:
+    """
+    Whether keeping clean songs out of the library is switched on - the settings page's "Keep clean songs out of
+    the library", clean_check.enabled. Anything but true is off, so a setting missing keeps every song.
+
+    Args:
+        settings: The clean_check section of the settings, as they are now.
+    """
+    return isinstance(settings, dict) and settings.get("enabled") is True
 
 
 class CleanStore:
@@ -275,6 +286,32 @@ class CleanStore:
             words[path] = {"size": size, "name": name, "at": self._clock()}
             self._keep("words", words)
 
+    def judged_any(self) -> bool:
+        """Whether Nova has judged a song, listed one or begun a swap: the clean songs check has run here."""
+        with self._lock:
+            return bool(self._state["verdicts"] or self._state["swaps"] or any(self._state["lists"].values()))
+
+    def done_once(self, name: str) -> bool:
+        """
+        Args:
+            name: A step an update takes once, e.g. "switch_kept_on".
+
+        Returns:
+            Whether it has been taken.
+        """
+        with self._lock:
+            return self._state["once"].get(name) is True
+
+    def note_once(self, name: str):
+        """
+        Notes a step an update takes once as taken, so it isn't taken again.
+
+        Raises:
+            OSError if it couldn't be saved; the store is as it was.
+        """
+        with self._lock:
+            self._keep("once", {**self._state["once"], name: True})
+
     def listed(self, kind: str) -> List[Dict]:
         """
         Args:
@@ -470,7 +507,7 @@ class CleanStore:
             is left as it is and never saved over.
         """
         state = {"verdicts": {}, "lists": {kind: [] for kind in KINDS}, "swaps": [], "check": {}, "schedule": {},
-                 "words": {}, "take_out": {}}
+                 "words": {}, "take_out": {}, "once": {}}
         try:
             saved = storage.load_json(self.path, {})
         except ValueError as e:
@@ -489,7 +526,7 @@ class CleanStore:
             self._set_aside()
             return state
 
-        for part in ("verdicts", "check", "schedule", "words", "take_out"):
+        for part in ("verdicts", "check", "schedule", "words", "take_out", "once"):
             if part in saved:
                 if isinstance(saved[part], dict):
                     state[part] = saved[part]

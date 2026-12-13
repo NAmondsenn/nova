@@ -5,8 +5,9 @@ week (decision 0022, section 8). SoulSync's own automations bring hundreds of so
 aren't Nova's downloads, so only a check hears them.
 
 Every night at the settings page's "Nightly check at" (05:30 by default, after SoulSync's 04:00
-daily mixes and Monday's 03:00 discovery) the check is started as the page's Check library button
-starts it: one already running is left to run, and one paused is carried on. A night missed while
+daily mixes and Monday's 03:00 discovery), while "Keep clean songs out of the library" is on, the
+check is started as the page's Check library button starts it: one already running is left to
+run, and one paused is carried on. A night missed while
 Nova was off isn't made up: started after the night's time, Nova counts that night as done. So
 is a night whose time came with "Check new songs every night" off, so switching it on in the day
 doesn't start a check then - listening takes the brain's CPU while Nova is in use - and one more
@@ -38,7 +39,7 @@ from datetime import datetime, timedelta
 from datetime import time as day_time
 from typing import Callable, Dict, Optional
 
-from voice_assistant.clean_store import KINDS, CleanStore
+from voice_assistant.clean_store import KINDS, CleanStore, switched_on
 from voice_assistant.config import WEEKDAYS
 
 logger = logging.getLogger(__name__)
@@ -203,7 +204,8 @@ class CleanSchedule:
             return
         # Kept before the check is started, so nothing can have it started twice in a night.
         self._keep(night_done=today)
-        if settings.get("nightly", True) is False:
+        # Keeping clean songs out switched off is no check at all, as is the night's own switch.
+        if settings.get("nightly", True) is False or not switched_on(settings):
             return
         if first:
             logger.info("Nova started after the night's library check was due, so the next is tomorrow night's")

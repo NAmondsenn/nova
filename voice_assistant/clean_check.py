@@ -25,7 +25,9 @@ import time
 from typing import Callable, Dict, List, Optional
 
 import requests
+import yaml
 
+from voice_assistant import paths, storage
 from voice_assistant.clean_ear import uncompared
 from voice_assistant.clean_store import KINDS, CleanStore, original_of
 from voice_assistant.clean_swap import Ears, Swapper, song_name
@@ -73,6 +75,8 @@ UNREACHED = "unreached"
 
 # Why a check ended early, as the page says it.
 NO_NAVIDROME = "Navidrome isn't set up, so the library can't be checked."
+SWITCHED_OFF = ("Keeping clean songs out is switched off. Switch on \"Keep clean songs out of the library\" in "
+                "Settings, under Music, to check the library.")
 WENT_WRONG = "Something went wrong part way through the check, so it stopped."
 PAUSED = "Navidrome couldn't be reached, so the check stopped here and carries on next time."
 # Songs in a row couldn't be heard, so every song after would fail the same way (see Ears.listening_broken).
@@ -87,13 +91,64 @@ def out_of_reach(error: Exception) -> bool:
     return isinstance(error, requests.HTTPError) and isinstance(status, int) and status >= 500
 
 
+# The step keep_switched_on takes once, as the clean songs file notes it.
+SWITCH_KEPT_ON = "switch_kept_on"
+
+
+def keep_switched_on(config, store: CleanStore, path: Optional[str] = None):
+    """
+    Keeps clean songs out for an install which already did before the switch came, once, as it updates: the
+    switch ships off, so a new install sends nothing to Deezer or LRCLIB until it's asked to, but one whose clean
+    songs file shows the check has run (a verdict, a list entry or a swap) is switched on in its own settings file,
+    unless that names the switch already. Noted in the clean songs file once done, so switching it off on the page
+    later, which takes the line out as off is the default, is never undone. What fails is logged, and the switch
+    stays as it is - off keeps every song - to be tried again at the next start.
+
+    Args:
+        config: The running settings, which are switched on too.
+        store: The clean songs file.
+        path: The install's own settings file, ~/.config/nova/config.yaml unless given.
+    """
+    if store.done_once(SWITCH_KEPT_ON):
+        return
+    path = path or paths.CONFIG_FILE
+    if store.judged_any():
+        try:
+            with open(path) as file:
+                settings = yaml.safe_load(file) or {}
+        except FileNotFoundError:
+            settings = {}
+        except (OSError, yaml.YAMLError) as e:
+            logger.error(f"Couldn't read {path} to keep clean songs out as before: {type(e).__name__}")
+            return
+        if not isinstance(settings, dict) or not isinstance(settings.get("clean_check") or {}, dict):
+            logger.error(f"Couldn't keep clean songs out as before: {path} isn't settings as Nova writes them")
+            return
+        if "enabled" not in (settings.get("clean_check") or {}):
+            settings["clean_check"] = {**(settings.get("clean_check") or {}), "enabled": True}
+            # The settings page's own header: imported here, as the page imports most of Nova.
+            from voice_assistant.settings_page import SETTINGS_HEADER
+            try:
+                storage.save_text(path, SETTINGS_HEADER + yaml.safe_dump(settings, sort_keys=False, allow_unicode=True))
+            except OSError as e:
+                logger.error(f"Couldn't keep clean songs out as before, in {path}: {type(e).__name__}")
+                return
+            config.apply({("clean_check", "enabled"): True})
+            logger.info("Keeping clean songs out is switched on, as it was before the switch came")
+    try:
+        store.note_once(SWITCH_KEPT_ON)
+    except OSError as e:
+        logger.error(f"Couldn't note that the clean songs switch was kept: {type(e).__name__}")
+
+
 class CleanCheck:
     """Checks the whole library for clean songs, one at a time, on a thread of its own."""
 
     def __init__(self, ears: Ears, swapper: Swapper, store: CleanStore,
                  library_factory: Callable[[], Optional[NavidromeLibrary]],
                  folder_factory: Callable[[], Optional[MusicFolder]] = lambda: None,
-                 wait: Optional[Callable[[float], bool]] = None, now: Callable[[], float] = time.time):
+                 wait: Optional[Callable[[float], bool]] = None, now: Callable[[], float] = time.time,
+                 switched_on: Callable[[], bool] = lambda: False):
         """
         Args:
             ears: Hears each song - the brain's own, so the check and the downloads take turns.
@@ -106,8 +161,11 @@ class CleanCheck:
                 says whether the check is stopping: by default the wait of the event stop and
                 close set.
             now: The wall clock, in seconds - for when the last check finished.
+            switched_on: Whether keeping clean songs out is switched on now (clean_store.switched_on): off, no
+                check starts or carries on, and one running ends after the song it's on.
         """
         self._ears = ears
+        self._switched_on = switched_on
         self._swapper = swapper
         self._store = store
         self._library = library_factory
@@ -137,6 +195,8 @@ class CleanCheck:
         """
         if self._library() is None:
             return {"success": False, "message": NO_NAVIDROME}
+        if not self._switched_on():
+            return {"success": False, "message": SWITCHED_OFF}
         with self._lock:
             if self._thread is not None:
                 return {"success": False, "message": "The library check is already running."}
@@ -195,6 +255,10 @@ class CleanCheck:
             progress = self._progress
             if self._thread is not None or self._closing.is_set() \
                     or not (progress.get("running") or progress.get("paused")):
+                return
+            if not self._switched_on():
+                # Kept as it is, to carry on if it's switched on again.
+                logger.info("The library check isn't carried on, as keeping clean songs out is switched off")
                 return
             self._progress = {**progress, "running": True, "paused": False, "error": None}
             logger.info(f"Carrying on the library check, {progress.get('done', 0)} of "
@@ -388,6 +452,9 @@ class CleanCheck:
             logger.info(f"The library check has {len(queue)} songs to hear or swap")
         failures = 0
         while self._progress["queue"]:
+            if not self._switched_on():
+                # Switched off on the page: as its Stop, after the song it was on.
+                self._stop_asked.set()
             if self._ending() or not self._downloads_heard():
                 break
             song = self._progress["queue"][0]
@@ -415,7 +482,7 @@ class CleanCheck:
             if broken:
                 self._pause(LISTENING_BROKEN.format(reason=broken))
                 return
-        if not self._progress["queue"] and not self._ending():
+        if not self._progress["queue"] and not self._ending() and self._switched_on():
             self._retry_left_out()
         self._ended()
 

@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import requests
+import yaml
 
 from voice_assistant import clean_check, clean_store, clean_swap, deezer
 from voice_assistant.clean_check import CleanCheck
@@ -170,7 +171,7 @@ def music(tmp_path):
 @pytest.fixture
 def make_check(store, music):
     """A CleanCheck with the fakes given, or ones over one album of the five songs."""
-    def make(library="five", ears=None, swapper=None, folder=None, waits=None):
+    def make(library="five", ears=None, swapper=None, folder=None, waits=None, switch=None):
         if library == "five":
             library = FakeLibrary({"One": [KNOWN, CHANGED, ONLY_CLEAN, SICKO, ENDLESS]})
         ears = ears or FakeEars()
@@ -181,9 +182,11 @@ def make_check(store, music):
             waits.append(seconds)
             return False
 
+        # The settings page's "Keep clean songs out of the library", on unless a test says.
+        switch = switch if switch is not None else {"on": True}
         check = CleanCheck(ears, swapper, store, lambda: library, lambda: MusicFolder(folder or music),
-                           wait=wait, now=lambda: 1763290000.0)
-        check.fakes = SimpleNamespace(library=library, ears=ears, swapper=swapper, waits=waits)
+                           wait=wait, now=lambda: 1763290000.0, switched_on=lambda: switch["on"])
+        check.fakes = SimpleNamespace(library=library, ears=ears, swapper=swapper, waits=waits, switch=switch)
         return check
 
     return make
@@ -502,6 +505,35 @@ def test_a_check_wont_start_without_navidrome(store, music):
     check = CleanCheck(FakeEars(), FakeSwapper(), store, lambda: None, lambda: MusicFolder(music))
     assert check.start() == {"success": False, "message": "Navidrome isn't set up, so the library can't be checked."}
     assert check._thread is None
+
+
+def test_with_clean_songs_switched_off_the_check_wont_start_and_says_where_the_switch_is(make_check):
+    check = make_check(switch={"on": False})
+
+    assert check.start() == {"success": False, "message": clean_check.SWITCHED_OFF}
+    assert "Keep clean songs out of the library" in clean_check.SWITCHED_OFF
+    assert check._thread is None and check.fakes.ears.heard == []
+
+
+def test_with_clean_songs_switched_off_a_check_saved_by_a_restart_isnt_carried_on(make_check, store):
+    store.save_check({"running": True, "done": 3, "total": 5, "current": None, "queue": [SICKO, ENDLESS],
+                      "last_finished": None})
+    check = make_check(switch={"on": False})
+
+    check.resume()
+
+    assert check._thread is None and check.fakes.ears.heard == []
+
+
+def test_switching_clean_songs_off_ends_a_check_after_the_song_its_on(make_check):
+    check = make_check()
+    check.fakes.ears.on_hear = lambda song: check.fakes.switch.update(on=False)
+
+    check.start()
+    state = finished(check)
+
+    assert check.fakes.ears.heard == ["a1"] and check.fakes.swapper.retries == []
+    assert state["running"] is False and state["paused"] is False
 
 
 def test_stop_ends_the_check_after_the_song_its_on(make_check, store):
@@ -1333,3 +1365,51 @@ def test_any_other_clean_song_is_swapped_with_a_fetch(make_check, store):
     finished(check)
 
     assert check.fakes.swapper.fetches == [True]
+
+
+# The switch, kept on for an install which already kept clean songs out
+
+@pytest.fixture
+def own_settings(tmp_path):
+    """The install's own settings file, naming one setting, as setup.sh and the page leave it."""
+    path = tmp_path / "config.yaml"
+    path.write_text("# This install's own settings\nmusic:\n  player: navidrome\n")
+    return path
+
+
+def test_an_install_which_already_judged_songs_keeps_clean_songs_out_after_the_update(store, own_settings,
+                                                                                    make_config):
+    store.set_verdict("a1", 4096, "2026-11-16T10:00:00Z", EXPLICIT, "Artist - Known")
+    config = make_config(clean_check={"enabled": False})
+
+    clean_check.keep_switched_on(config, store, str(own_settings))
+
+    saved = yaml.safe_load(own_settings.read_text())
+    assert saved == {"music": {"player": "navidrome"}, "clean_check": {"enabled": True}}
+    assert config.section("clean_check")["enabled"] is True
+    # Once only: switched off on the page afterwards - the line dropped, as off is the default - it stays off.
+    own_settings.write_text("music:\n  player: navidrome\n")
+    clean_check.keep_switched_on(make_config(clean_check={"enabled": False}), store, str(own_settings))
+    assert yaml.safe_load(own_settings.read_text()) == {"music": {"player": "navidrome"}}
+
+
+def test_a_new_install_starts_with_clean_songs_switched_off(store, own_settings, make_config):
+    config = make_config(clean_check={"enabled": False})
+
+    clean_check.keep_switched_on(config, store, str(own_settings))
+
+    assert yaml.safe_load(own_settings.read_text()) == {"music": {"player": "navidrome"}}
+    assert config.section("clean_check")["enabled"] is False
+    # Switched on and off again later, after it has judged songs: still the user's choice.
+    store.set_verdict("a1", 4096, "2026-11-16T10:00:00Z", EXPLICIT, "Artist - Known")
+    clean_check.keep_switched_on(config, store, str(own_settings))
+    assert yaml.safe_load(own_settings.read_text()) == {"music": {"player": "navidrome"}}
+
+
+def test_an_install_which_named_the_switch_itself_is_left_as_it_said(store, own_settings, make_config):
+    store.set_verdict("a1", 4096, "2026-11-16T10:00:00Z", EXPLICIT, "Artist - Known")
+    own_settings.write_text("clean_check:\n  enabled: false\n")
+
+    clean_check.keep_switched_on(make_config(clean_check={"enabled": False}), store, str(own_settings))
+
+    assert yaml.safe_load(own_settings.read_text()) == {"clean_check": {"enabled": False}}

@@ -514,6 +514,11 @@ wrapped:
   link: ""
 
 clean_check:
+  # The switch for all of keeping clean songs out of the library, on the settings page: the nightly
+  # check, its Check library button and the judging of each download. On, each song judged has its
+  # artist and title sent to Deezer and LRCLIB. Off for a new install; an install which already kept
+  # clean songs out before the switch came is switched on once, as it updates.
+  enabled: false
   # Nova judges a song clean or explicit by comparing it with Deezer's releases and, where that says
   # nothing, by listening to it against its lyrics - see docs/decisions/0044 and 0022. A song whose
   # lyrics have fewer swears than this is left in (nothing to censor), unless the comparison says

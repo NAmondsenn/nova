@@ -3928,6 +3928,25 @@ def test_the_clean_song_settings_are_under_music_and_used_straight_away(files):
     assert running.section("clean_check")["swap_tries"] == 3
 
 
+def test_keeping_clean_songs_out_is_one_switch_under_music_off_by_default_and_used_straight_away(files):
+    page, running = _running(files)
+    settings = page.state()["settings"]
+    shown = {setting["key"]: setting for setting in settings}
+    switch = shown["clean_check.enabled"]
+
+    assert switch["label"].startswith("Keep clean songs out of the library")
+    # It says what leaves the house when it's on.
+    assert "artist and title" in switch["label"] and "Deezer" in switch["label"] and "LRCLIB" in switch["label"]
+    assert (switch["kind"], switch["value"], switch["used"]) == ("yes/no", False, NOW)
+    # The first of the clean songs' settings, as it switches the rest.
+    keys = [setting["key"] for setting in settings]
+    assert keys.index("clean_check.enabled") < min(keys.index(key) for key in keys
+                                                    if key.startswith("clean_check.") and key != "clean_check.enabled")
+
+    assert page.save_settings({"clean_check.enabled": True}, LOGIN)["success"]
+    assert running.section("clean_check")["enabled"] is True
+
+
 def test_the_nightly_check_and_weekly_note_are_under_music_and_used_straight_away(files):
     page, running = _running(files)
     shown = {setting["key"]: setting for setting in page.state()["settings"]}

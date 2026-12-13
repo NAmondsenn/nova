@@ -74,7 +74,7 @@ class FakeNtfy:
         return self.takes
 
 
-DEFAULTS = {"nightly": True, "nightly_time": "05:30", "weekly_note": True, "weekly_day": "Monday",
+DEFAULTS = {"enabled": True, "nightly": True, "nightly_time": "05:30", "weekly_note": True, "weekly_day": "Monday",
             "weekly_time": "09:30"}
 
 
@@ -188,6 +188,21 @@ def test_switched_off_there_is_no_nightly_check(make, store):
 
     assert check.started == 0
     # The night is done all the same, so switching it on in the day doesn't start a check then.
+    assert store.schedule()["night_done"] == "2026-11-17"
+
+
+@pytest.mark.parametrize("enabled", [False, None])
+def test_with_clean_songs_switched_off_there_is_no_nightly_check(make, store, enabled):
+    # "Keep clean songs out of the library" is the whole feature's switch; a setting missing counts as off.
+    settings = {**DEFAULTS, "enabled": enabled}
+    if enabled is None:
+        del settings["enabled"]
+    schedule, clock, check, _, _ = make(at(17, 5, 0), settings=settings)
+    schedule.look()
+    clock.now = at(17, 5, 30)
+    schedule.look()
+
+    assert check.started == 0
     assert store.schedule()["night_done"] == "2026-11-17"
 
 

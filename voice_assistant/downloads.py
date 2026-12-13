@@ -12,8 +12,8 @@ has it, and only what wasn't in Navidrome when it was asked for counts, so an ol
 clean copy isn't taken for the explicit one just asked for. Nothing here plays or
 deletes a file. See docs/decisions/0012-music-fetched-by-voice.md.
 
-What lands is heard before anything is said of it, and a clean copy is swapped for an
-explicit one (clean_swap.py): its labels - "(clean)" on an album, Navidrome's explicit
+What lands is heard before anything is said of it, while "Keep clean songs out of the library"
+is on, and a clean copy is swapped for an explicit one (clean_swap.py): its labels - "(clean)" on an album, Navidrome's explicit
 mark - are never believed, as SoulSync's tagging gets them wrong both ways. What the
 library already has is judged by what Nova heard of it, too. See
 docs/decisions/0022-clean-songs-by-ear.md.
@@ -33,7 +33,7 @@ from voice_assistant import music
 from voice_assistant.actions import Action
 from voice_assistant.approvals import NO_WAY, TRUST_MINUTES
 from voice_assistant.clean_ear import Verdict, uncompared
-from voice_assistant.clean_store import CleanStore
+from voice_assistant.clean_store import CleanStore, switched_on
 from voice_assistant.navidrome import (BRACKETED, CLEAN_VERSIONS, DASH, NavidromeError, NavidromeLibrary,
                                        _says_version, likeness, normalise, split_by)
 from voice_assistant.soulsync import AlbumRequest, SongRequest, SoulSync, SoulSyncError
@@ -1064,6 +1064,8 @@ class Downloads:
         Returns:
             The sentence, or "" if Nova stopped part way.
         """
+        if not self._judging():
+            return f"{wanted.name} has been downloaded."
         outcome = self._outcome(self._hear(copies), sought, satellite)
         if outcome == "stopped":
             return ""
@@ -1173,10 +1175,19 @@ class Downloads:
         """
         if self._stopping.is_set():
             return "stopped"
+        if not self._judging():
+            return "downloaded"
         heard = self._hear(copies)
         copy = copies[0]
         swap_as = Wanted(_without_clean_note(copy.get("title") or ""), copy.get("artist") or None, "track")
         return self._outcome(heard, swap_as, satellite)
+
+    def _judging(self) -> bool:
+        """
+        Whether what lands is judged, from the settings as they are now: "Keep clean songs out of the library"
+        switched off, nothing is heard and nothing goes to Deezer or LRCLIB - a download is simply downloaded.
+        """
+        return switched_on(self.config.section("clean_check"))
 
     def _hear(self, copies: List[Dict]) -> List[Tuple[Verdict, Dict]]:
         """
@@ -1238,7 +1249,8 @@ class Downloads:
         as kept in the store, never by its name or Navidrome's mark. A copy whose size Navidrome now
         gives differently has changed since, so isn't known.
         """
-        if self._store is None or not track.get("id"):
+        if self._store is None or not track.get("id") or not self._judging():
+            # Switched off, a copy judged clean before is had, as a swap would judge it again.
             return False
         record = self._store.verdict(track["id"]) or {}
         if (record.get("verdict") or {}).get("kind") not in ("clean", "unsure"):

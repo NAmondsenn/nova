@@ -510,7 +510,8 @@ def test_the_repositorys_config_has_the_download_settings(tmp_path):
 
 def test_the_repositorys_config_has_the_clean_check_settings(tmp_path):
     clean_check = Config(path=str(tmp_path / "none.yaml")).section("clean_check")
-    assert clean_check == {"lyric_minimum": 3, "explicit_share": 0.35, "clean_share": 0.15,
+    # Off for a new install: nothing goes to Deezer or LRCLIB until it's switched on.
+    assert clean_check == {"enabled": False, "lyric_minimum": 3, "explicit_share": 0.35, "clean_share": 0.15,
                            "compare_same": 0.93, "compare_gap": 0.15, "compare_gap_seconds": 0.16,
                            "compare_lowest": 0.85, "compare_related": 0.85, "swap_tries": 2,
                            "music_folder": "/mnt/music", "soulsync_admin": "", "nightly": True,
