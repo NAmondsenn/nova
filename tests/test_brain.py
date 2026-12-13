@@ -1309,7 +1309,9 @@ def test_a_second_connection_replaces_the_first(brain, connect, caplog):
         assert old.happened == [("made", "bedroom", 1), ("closed", "bedroom", 1), ("made", "bedroom", 2)]
         # Going, it leaves the second's session be - checked once it has gone
         # altogether, which being let go doesn't promise.
-        assert wait_for(lambda: any(record.message == "The bedroom satellite went" for record in caplog.records))
+        # getMessage(), not .message: pytest sets .message only as it formats a record, after it has put
+        # it in caplog.records, and the brain logs on threads of its own.
+        assert wait_for(lambda: any(record.getMessage() == "The bedroom satellite went" for record in caplog.records))
     assert brain.session_for("bedroom") is new and not new.closed.is_set()
     assert wait_for(lambda: second.messages("phrase"))
     assert not second.gone.is_set()
@@ -2232,11 +2234,13 @@ def test_how_long_a_satellite_took_to_be_caught_up_is_logged(brain, connect, cap
     with caplog.at_level(logging.INFO, logger="voice_assistant.brain"):
         satellite = connect(brain)
         assert wait_for(lambda: satellite.messages("away_settled"))
-        assert wait_for(lambda: any("caught up" in record.message for record in caplog.records))
+        # getMessage(), not .message: pytest sets .message only as it formats a record, after it has put
+        # it in caplog.records, and the brain logs on threads of its own.
+        assert wait_for(lambda: any("caught up" in record.getMessage() for record in caplog.records))
 
-    logged = [record for record in caplog.records if "caught up" in record.message]
+    logged = [record for record in caplog.records if "caught up" in record.getMessage()]
     assert logged[0].levelno == logging.INFO
-    assert re.fullmatch(r"The bedroom satellite was caught up \d+\.\d\d seconds after its hello", logged[0].message)
+    assert re.fullmatch(r"The bedroom satellite was caught up \d+\.\d\d seconds after its hello", logged[0].getMessage())
 
 
 def test_a_satellite_isnt_told_its_settled_when_what_it_said_cant_be_saved(make_brain, connect, tmp_path,
@@ -5311,7 +5315,9 @@ def test_a_satellite_that_cant_take_its_music_back_is_logged_and_drops_it(moving
     serving(brain)
     with caplog.at_level(logging.WARNING, logger="voice_assistant.brain"):
         connect(brain)
-        assert wait_for(lambda: any("no song" in record.message for record in caplog.records))
+        # getMessage(), not .message: pytest sets .message only as it formats a record, after it has put
+        # it in caplog.records, and the brain logs on threads of its own.
+        assert wait_for(lambda: any("no song" in record.getMessage() for record in caplog.records))
     assert brain.music_resume.take("bedroom") is None
 
 
