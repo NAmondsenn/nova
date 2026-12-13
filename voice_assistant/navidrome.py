@@ -1100,10 +1100,14 @@ class NavidromeChooser(NavidromeLibrary):
     names either one shows, too.
     """
 
-    def _find_song(self, query: str) -> Tuple[List[Dict], str]:
+    def _find_song(self, query: str, offering: bool = False) -> Tuple[List[Dict], str]:
         """
         A song, followed by more by the same artist, shuffled - as Spotify carries on
         with something similar once the song asked for has finished.
+
+        The nearest is played, so a title misheard still finds its song - unless a download
+        can be offered instead, when one by another artist than the one named, or which has
+        only some of the title's words, isn't the song asked for, and none is found.
         """
         title, artist = split_by(query)
         found = self._search(f"{title} {artist}" if artist else title, songs=20).get("song") or []
@@ -1111,6 +1115,9 @@ class NavidromeChooser(NavidromeLibrary):
             found = self._search(title, songs=20).get("song") or []
         song = best(found, "title", title, artist)
         if not song:
+            return [], ""
+        if offering and ((artist and artist_likeness(song.get("artist", ""), artist) < 2)
+                         or likeness(song.get("title", ""), title) < 2):
             return [], ""
         more = [other for other in self._search(song.get("artist", ""), songs=50).get("song") or []
                 if other.get("id") != song.get("id")]
@@ -1197,7 +1204,8 @@ class NavidromeChooser(NavidromeLibrary):
         random.shuffle(songs)
         return songs, "your liked songs"
 
-    def songs_for(self, query: Optional[str], search_type: Optional[str]) -> Tuple[List[Dict], str]:
+    def songs_for(self, query: Optional[str], search_type: Optional[str],
+                  offering: bool = False) -> Tuple[List[Dict], str]:
         """
         The songs to queue for something asked for.
 
@@ -1205,6 +1213,8 @@ class NavidromeChooser(NavidromeLibrary):
             query: What to play, e.g. "Gooba by 6ix9ine", or None for the liked songs - or,
                 with none of those, random ones from the library.
             search_type: "track", "artist", "album" or "playlist" (a genre or mood).
+            offering: Whether a download of a song Navidrome hasn't got can be offered, when only
+                the song itself will do - see _find_song.
 
         Returns:
             The songs, at most MOST_SONGS, and what to say is playing - empty if nothing
@@ -1223,7 +1233,7 @@ class NavidromeChooser(NavidromeLibrary):
         elif search_type == "playlist":
             songs, said = self._find_genre(query)
         else:
-            songs, said = self._find_song(query)
+            songs, said = self._find_song(query, offering)
         return songs[:MOST_SONGS], said
 
     def playlist_songs(self, name: str, exact: bool = False, playlist_id: Optional[str] = None
@@ -1397,7 +1407,7 @@ class NavidromePlayer(NavidromeChooser):
 
     # What the assistant asks for
 
-    def play(self, query: Optional[str] = None, search_type: Optional[str] = None) -> Dict:
+    def play(self, query: Optional[str] = None, search_type: Optional[str] = None, offering: bool = False) -> Dict:
         """
         Plays something, or carries on with what was playing.
 
@@ -1405,6 +1415,7 @@ class NavidromePlayer(NavidromeChooser):
             query: What to play, e.g. "Gooba by 6ix9ine", or None to carry on - or,
                 with nothing to carry on with, to play the liked songs.
             search_type: "track", "artist", "album" or "playlist" (a genre or mood).
+            offering: Whether a download can be offered for a song Navidrome hasn't got - see songs_for.
 
         Returns:
             Dict with 'success' and a 'message' - silent when carrying on, since the
@@ -1416,7 +1427,7 @@ class NavidromePlayer(NavidromeChooser):
                     if self._index < len(self._queue):
                         self._carry_on()
                         return {"success": True, "message": "Resumed playback", "silent": True}
-            songs, said = self.songs_for(query, search_type)
+            songs, said = self.songs_for(query, search_type, offering)
         except (requests.RequestException, NavidromeError, ValueError) as e:
             return {"success": False, "message": self._failure_message(e)}
 

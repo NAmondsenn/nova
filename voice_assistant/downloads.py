@@ -494,9 +494,13 @@ class Downloads:
         # couldn't find X on Navidrome." would sound as if it never will be.
         if self._is_waiting(wanted):
             return {"success": True, "message": f"I'm already getting {wanted.name}."}
-        if not self.config.section("music").get("offer_downloads", True) or self.problem():
+        if not self.offers():
             return None
         return self._offered(query, search_type, wanted)
+
+    def offers(self) -> bool:
+        """Whether what Navidrome hasn't got is offered for download: switched on, and downloading set up."""
+        return bool(self.config.section("music").get("offer_downloads", True)) and not self.problem()
 
     @staticmethod
     def _offered(query: str, search_type: Optional[str], wanted: Wanted) -> Dict:

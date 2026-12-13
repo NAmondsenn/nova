@@ -554,6 +554,22 @@ def test_play_still_finds_a_song_by_part_of_its_title(make_player):
     assert player.play("Endless", search_type="track")["message"] == "Playing Endless Love by Gunna"
 
 
+def test_with_a_download_to_offer_a_song_by_another_artist_or_sharing_a_word_of_the_title_is_missing(make_player):
+    player = make_player({"search3": lambda params: {"searchResult3": {"song": [
+        {"id": "1", "title": "Halo", "artist": "Someone Else"},
+        {"id": "2", "title": "Bad Habits", "artist": "Ed Sheeran"}]}}})
+
+    assert player.play("Halo by Beyonce", search_type="track", offering=True) == {
+        "success": False, "message": "I couldn't find Halo by Beyonce on Navidrome.", "missing": True}
+    assert player.play("Bad Guy", offering=True)["missing"]
+    assert player.speaker_started == []
+    # The song asked for still plays, by its artist and every word of its title.
+    assert player.play("Halo by Someone Else", search_type="track", offering=True)["message"] == (
+        "Playing Halo by Someone Else")
+    # With none to offer, the nearest plays, as a title misheard should.
+    assert player.play("Halo by Beyonce", search_type="track")["message"] == "Playing Halo by Someone Else"
+
+
 def test_a_clean_version_is_always_one_of_the_songs_found(make_library):
     library = make_library(_songs_found([
         {"id": "7", "title": "Dreams - Radio Edit", "artist": "Fleetwood Mac"},

@@ -20,6 +20,7 @@ from voice_assistant.computers import ComputerControl
 from voice_assistant.approvals import NO_WAY, pending_said
 from voice_assistant.downloads import ON_ITS_WAY, Downloads, Wanted
 from voice_assistant.home_assistant import NotAllowed
+from voice_assistant.navidrome import NavidromeChooser
 from voice_assistant.google_calendar import Removal
 from voice_assistant.open_conversation import OpenConversation
 from voice_assistant.undo import (NOTHING_TO_UNDO, SOMETHING_ELSE_SINCE, TOO_LATE, UNDO_CHANGE_KEPT,
@@ -3170,6 +3171,32 @@ def test_play_says_what_it_says_today_with_no_offer(make_executor, downloads):
     downloads.config.apply({("music", "offer_downloads"): False})
     result = make_executor(FakeNavidromePlayer(), downloads=downloads).execute(GOOBA_PLAYED)
     assert (result.say, result.ask_first) == ("I couldn't find Gooba by 6ix9ine on Navidrome.", None)
+
+
+class ChoosingPlayer(NavidromeChooser):
+    """Nova's own Navidrome player, as far as play goes: noting whether a download could be offered instead."""
+
+    name = "Navidrome"
+    needs_internet = False
+
+    def __init__(self):
+        super().__init__("http://navidrome.local:4533", "nova", "secret")
+        self.offering = []
+
+    def play(self, query=None, search_type=None, offering=False):
+        self.offering.append(offering)
+        return {"success": False, "message": f"I couldn't find {query} on Navidrome.", "missing": True}
+
+
+def test_navidrome_counts_another_artists_song_as_missing_only_when_a_download_can_be_offered(make_executor,
+                                                                                              downloads):
+    # So "play Halo by Beyonce" offers hers, rather than playing another artist's Halo.
+    player = ChoosingPlayer()
+    assert make_executor(player, downloads=downloads).execute(GOOBA_PLAYED).ask_first is not None
+    downloads.config.apply({("music", "offer_downloads"): False})
+    make_executor(player, downloads=downloads).execute(GOOBA_PLAYED)
+    make_executor(player).execute(GOOBA_PLAYED)
+    assert player.offering == [True, False, False]
 
 
 def test_downloading_needs_downloads(make_executor):

@@ -1101,14 +1101,19 @@ class ActionExecutor:
             player = self._resumes()
             return self._music_offline() or self._until_the_conversation_ends(
                 player, player.play(None, search_type=search_type))
-        reply = self.play_without_offer(query, search_type)
+        # With a download to offer, Nova's Navidrome player counts a song by another artist, or one
+        # sharing only a word of the title, as missing, so the song asked for is offered.
+        offering = (isinstance(self.music, NavidromeChooser) and self.downloads is not None
+                    and self.downloads.offers())
+        reply = self.play_without_offer(query, search_type, offering)
         # Navidrome hasn't got it - not merely couldn't be asked - so it's offered for
         # download instead, if it can be.
         if reply.get("missing") and self.downloads is not None:
             return self.downloads.offer(query, search_type) or reply
         return self._until_the_conversation_ends(self.music, reply)
 
-    def play_without_offer(self, query: Optional[str] = None, search_type: Optional[str] = None) -> Dict:
+    def play_without_offer(self, query: Optional[str] = None, search_type: Optional[str] = None,
+                           offering: bool = False) -> Dict:
         """
         Plays something as play_music does, but never offers to download what Navidrome
         hasn't got - for the settings page, where nobody is listening for a yes.
@@ -1116,6 +1121,8 @@ class ActionExecutor:
         Args:
             query: What to play, or None to carry on.
             search_type: What the query names, as play_music takes it.
+            offering: Whether play_music will offer a download of what Navidrome hasn't got - only
+                for a Navidrome player, which then plays only the song asked for (see NavidromeChooser.songs_for).
 
         Returns:
             What the music player says - or that there's no music, with no player (one a change of
@@ -1123,6 +1130,8 @@ class ActionExecutor:
         """
         if not self.music:
             return {"success": False, "message": self._no_music()}
+        if offering:
+            return self._music_offline() or self.music.play(query or None, search_type=search_type, offering=True)
         return self._music_offline() or self.music.play(query or None, search_type=search_type)
 
     @tool(

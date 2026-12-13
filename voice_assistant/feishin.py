@@ -152,7 +152,7 @@ class FeishinPlayer(NavidromeChooser):
 
     # What the assistant asks for
 
-    def play(self, query: Optional[str] = None, search_type: Optional[str] = None) -> Dict:
+    def play(self, query: Optional[str] = None, search_type: Optional[str] = None, offering: bool = False) -> Dict:
         """
         Plays something in Feishin, or carries on with what Feishin has queued.
 
@@ -161,6 +161,8 @@ class FeishinPlayer(NavidromeChooser):
                 queue, however long ago it played, opening Feishin if it's closed - or, with
                 Feishin's queue empty, to play the liked songs.
             search_type: "track", "artist", "album" or "playlist" (a genre or mood).
+            offering: Whether a download can be offered for a song Navidrome hasn't got, as
+                NavidromePlayer.play has it.
 
         Returns:
             Dict with 'success' and a 'message', as NavidromePlayer.play's.
@@ -178,7 +180,7 @@ class FeishinPlayer(NavidromeChooser):
                     return {"success": True, "message": "Resumed playback", "silent": True}
                 # Opened with nothing queued: the liked songs, as with no queue at all.
         try:
-            songs, said = self.songs_for(query, search_type)
+            songs, said = self.songs_for(query, search_type, offering)
         except (requests.RequestException, NavidromeError, ValueError) as e:
             return {"success": False, "message": self._failure_message(e)}
         if not songs:
