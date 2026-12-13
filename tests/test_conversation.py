@@ -1229,6 +1229,27 @@ def test_a_yes_to_want_a_reminder_sets_it():
     assert journeys.reminded == [FakeJourneys.PARAMS] and len(llm.asked) == 1
 
 
+def test_a_reminder_to_leave_from_where_the_user_is_never_tells_claude_when_it_rings():
+    # When it rings, less the arrival on the calendar, says how far the user is from there.
+    conversation, journeys, llm = _journey_conversation()
+    journeys.remind = lambda *args, **kwargs: {"success": True, "message": "I'll remind you at 8:10 AM.",
+                                               "private": True}
+    conversation.handle("when should I leave for work to be there for nine")
+    assert conversation.handle("yes please", follow_up=True).say == "I'll remind you at 8:10 AM."
+    assert llm.remembered[-1] == ("yes please", "I set the reminder to leave.")
+    assert "8:10" not in str((llm.remembered, llm.recorded, llm.tool_answers))
+
+
+def test_a_journey_refused_from_where_the_user_is_isnt_told_to_claude_as_said():
+    # Claude's history had "I said how long the journey takes" for a journey that wasn't said.
+    refused = "I couldn't find a way to the Metrocentre."
+    llm = FakeLLM(_answer("Okay.", Action("journey", {"place": "the metrocentre"}, from_model=True)))
+    actions = FakeActions({"journey": ActionResult(False, refused, private=True)})
+    reply = _conversation(llm=llm, actions=actions).handle("how long to get to the metrocentre from here")
+    assert reply.say == refused
+    assert llm.tool_answers == [["I couldn't work that journey out."]]
+
+
 def test_a_no_to_want_a_reminder_leaves_it():
     conversation, journeys, llm = _journey_conversation()
     conversation.handle("when should I leave for work to be there for nine")

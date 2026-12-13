@@ -29,7 +29,7 @@ class ClockRequests:
 
     def set_timer(self, duration_seconds: Optional[int] = None, label: Optional[str] = None,
                   is_reminder: bool = False, at: Optional[str] = None,
-                  satellite: Optional[str] = None) -> Dict:
+                  satellite: Optional[str] = None, private: bool = False) -> Dict:
         """
         Start a countdown timer, or a reminder if it carries a label.
 
@@ -45,6 +45,9 @@ class ClockRequests:
                          to name it instead of a nameless reminder being set.
             at: A clock time to count down to instead - see seconds_until.
             satellite: The satellite it was set from, which it rings on.
+            private: Whether when it rings is the user's alone, never told to Claude - a
+                     reminder to leave from where they are, which says how far away they
+                     are (see describe_all).
 
         Returns:
             Dict with 'success' and a spoken 'message' - and once set, the timer's 'id',
@@ -98,6 +101,8 @@ class ClockRequests:
                 "due_at": due_at,
                 "satellite": satellite,
             }
+            if private:
+                self._timers[timer_id]["private"] = True
             # Saved immediately, so the timer survives a restart moments later.
             self._save()
 
@@ -178,12 +183,13 @@ class ClockRequests:
 
         Used to give something else (the LLM) visibility of what's actually
         running, so it can be matched against even when speech-to-text mangles
-        a label.
+        a label. A private one is named without its time - see set_timer.
         """
         with self._lock:
             timers = sorted(self._timers.values(), key=lambda t: t["due_at"])
             alarms = sorted(self._alarms.values(), key=lambda a: a["due_at"])
-        return [self._list_entry(timer) for timer in timers] + [self._describe_alarm(a) for a in alarms]
+        return ([self._describe(timer) if timer.get("private") else self._list_entry(timer) for timer in timers]
+                + [self._describe_alarm(a) for a in alarms])
 
     def list_timers(self) -> Dict:
         """

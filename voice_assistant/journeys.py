@@ -97,8 +97,11 @@ TIME_GONE = "That time's already gone."
 NO_TRANSIT_TIME = " I can't say which one to catch, so I can't give a time to leave."
 WHEN_THERE = " When do you need to be there?"
 OFFER = " Want a reminder?"
-# What Claude's history has in place of a journey worked out from where the user is - see told_claude.
+# What Claude's history has in place of a journey worked out from where the user is - see told_claude -
+# of one refused once it was known to be from there, and of the reminder to leave for one.
 FROM_WHERE_YOU_ARE = "I said how long the journey takes from where you are."
+NOT_WORKED_OUT = "I couldn't work that journey out."
+LEAVE_REMINDER_SET = "I set the reminder to leave."
 
 
 class OverCap(Exception):
@@ -195,7 +198,7 @@ def _minutes(seconds: int) -> int:
     return max(1, -(-int(seconds) // 60))
 
 
-def told_claude(said: str) -> str:
+def told_claude(said: str, worked_out: bool = True) -> str:
     """
     What Claude's history has in place of a journey worked out from where the user is, as
     devices.told_claude is for where a device is: that it was said, and the question it ended
@@ -203,10 +206,14 @@ def told_claude(said: str) -> str:
 
     Args:
         said: The answer, as it was said.
+        worked_out: Whether it was - not, for one refused once it was known to be from where
+            the user is, which Claude would otherwise be told was said.
 
     Returns:
         e.g. "I said how long the journey takes from where you are. When do you need to be there?"
     """
+    if not worked_out:
+        return NOT_WORKED_OUT
     asked = next((question for question in (WHEN_THERE, OFFER) if said.endswith(question.strip())), "")
     return FROM_WHERE_YOU_ARE + asked
 
@@ -654,16 +661,19 @@ class Journeys:
 
         Returns:
             Dict with 'success' and the 'message' to say: "I'll remind you at 8:15." - or the
-            clock's own refusal, a clash or a satellite which is gone, as it was given.
+            clock's own refusal, a clash or a satellite which is gone, as it was given. 'private'
+            is True on one from where the user is, as ask's answer was: when it rings, less the
+            arrival, is how far away they are.
         """
         now = (now or datetime.now()).astimezone()
+        private = origin.startswith("person.")
         rings = leave_by - self._setting("reminder_minutes") * 60
         # A moment which is here or all but is a minute on, so it still rings - the clock won't set one gone.
         # Rounded up: the time to leave is on a whole minute and now isn't, so rounding down could ring a moment
         # before the minute, and say the one before.
         seconds = max(60, math.ceil(rings - now.timestamp()))
         reply = self.clock.set_timer(duration_seconds=seconds, label=_label(place), is_reminder=True,
-                                     satellite=satellite)
+                                     satellite=satellite, private=private)
         if not reply.get("success"):
             return reply
         if watch:
@@ -674,7 +684,10 @@ class Journeys:
             self.store.keep(lambda state: state["watches"].update({str(reply["id"]): watched}),
                             "journey being watched")
         ringing = datetime.fromtimestamp(now.timestamp() + seconds).astimezone()
-        return {"success": True, "message": f"I'll remind you at {_when(ringing, now)}."}
+        answer = {"success": True, "message": f"I'll remind you at {_when(ringing, now)}."}
+        if private:
+            answer["private"] = True
+        return answer
 
 
 class JourneyWatcher:

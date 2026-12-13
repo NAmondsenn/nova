@@ -26,6 +26,7 @@ from voice_assistant.actions import (LET_ME_THINK, PC_NOT_IN_A_ROUTINE, Action, 
 from voice_assistant.clock_ringing import Where, heard_in
 from voice_assistant.devices import told_claude
 from voice_assistant.intents import told_to_stop
+from voice_assistant.journeys import LEAVE_REMINDER_SET
 from voice_assistant.journeys import told_claude as journey_told_claude
 from voice_assistant.logging_setup import TRANSCRIPT
 from voice_assistant.timeline import Timeline
@@ -254,7 +255,9 @@ class Conversation:
                 logger.info(f"{chosen.tool} {'run' if answer else 'not run'} on the user's answer")
                 # Kept for Claude even when nothing's said now - "Asked SoulSync for Gooba. It
                 # usually takes a few minutes..." - as the API refuses an exchange with no reply.
-                self.llm.remember(text, said)
+                # A private one's stand-in in its place, as for any turn - see _stand_ins.
+                stand_ins = _stand_ins([chosen], [result]) if result is not None else {}
+                self.llm.remember(text, stand_ins.get(0, said))
                 if result is None:
                     return Reply(say=said)
                 if result.ok and result.confirm == "later":
@@ -717,14 +720,21 @@ def _stand_ins(actions: List[Action], results: List[ActionResult]) -> Dict[int, 
     """
     What Claude's history has in place of each private answer, by its action's place in the
     turn - e.g. {0: "I said where your phone is."}, or for a journey worked out from where the
-    user is, that it was said and the question it asked (see journeys.told_claude).
+    user is, that it was said and the question it asked, or that it couldn't be (see
+    journeys.told_claude), and for the reminder to leave for one, only that it was set.
 
     Args:
         actions: The actions the turn ran.
         results: What each said, in the same order.
     """
-    return {index: journey_told_claude(result.say) if action.tool == "journey"
-            else told_claude(str(action.params.get("device") or "phone"))
+    def stand_in(action: Action, result: ActionResult) -> str:
+        if action.tool == "journey":
+            return journey_told_claude(result.say, result.ok)
+        if action.tool == "set_leave_reminder":
+            return LEAVE_REMINDER_SET
+        return told_claude(str(action.params.get("device") or "phone"))
+
+    return {index: stand_in(action, result)
             for index, (action, result) in enumerate(zip(actions, results)) if result.private}
 
 

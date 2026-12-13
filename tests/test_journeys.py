@@ -1098,6 +1098,18 @@ def test_the_reminder_minutes_are_read_at_each_use(store, real_clock):
     assert abs(due - params["leave_by"]) < 3
 
 
+def test_a_reminder_to_leave_from_where_the_user_is_is_private_and_its_time_kept_from_claude(store, real_clock):
+    # When it rings, less the arrival Claude can read on the calendar, is the journey from where
+    # the user is - so the reply is theirs alone, and the timers Claude is told of keep only its name.
+    answer, params, now = remind(store, real_clock, watch=False, mode="walking", origin="person.sam")
+    assert answer["success"] and answer["private"] is True
+    from_home, params, now = remind(store, real_clock, leave_in=7200)
+    assert from_home["success"] and "private" not in from_home
+    private, public = real_clock.describe_all()
+    assert private == "Leave for Work reminder"
+    assert public.startswith("Leave for Work for ")
+
+
 def test_the_clocks_refusal_is_passed_on(store):
     class RefusingClock:
         def set_timer(self, **asked):
