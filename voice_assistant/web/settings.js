@@ -2507,7 +2507,8 @@ function showHome() {
   const routines = document.getElementById("home-routines");
   // Without Home Assistant, the lights say how to connect it, and there are no scripts or scenes.
   if (!home.available || !home.success) {
-    const why = home.available ? home.message : NO_HOME;
+    // The brain's own reason - no satellite yet, or it's away - else how to connect Home Assistant.
+    const why = home.message || NO_HOME;
     drawIfChanged("lights", why, () => {
       for (const id of Object.keys(lights)) delete lights[id];
       document.getElementById("lights").replaceChildren(emptyRow(why));

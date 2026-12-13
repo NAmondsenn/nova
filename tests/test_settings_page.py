@@ -714,6 +714,41 @@ def test_the_page_says_why_theres_no_music(spotify, make_config, monkeypatch):
     assert shown["available"] and "why" not in shown and shown["spotify"] == {"signed_in": False}
 
 
+NO_SATELLITES = "No satellite has been added yet. Add one under Satellites."
+
+
+def test_a_brain_with_nothing_set_up_answers_every_read_plainly(files):
+    page = _page(sessions={}, known=[])
+    page.start()
+    try:
+        answers = {}
+        for path in ("/api/state", "/api/live", "/api/music", "/api/home", "/api/batteries", "/api/football",
+                     "/api/calendars", "/api/home-choices", "/api/approvals", "/api/plans", "/api/cover"):
+            status, _, body = _ask(page, path)
+            answers[path] = (status, json.loads(body))
+    finally:
+        page.stop()
+    assert {path: status for path, (status, _) in answers.items()} == {
+        **{path: 200 for path in answers}, "/api/cover": 404}
+    # Each part with nothing to show says why, in a sentence.
+    for path, (_, body) in answers.items():
+        if body.get("available") is False:
+            assert body.get("message") or body.get("why"), path
+    assert answers["/api/music"][1]["why"] == NO_SATELLITES
+    assert answers["/api/home"][1] == {"available": False, "message": page_module.NO_HOME}
+
+
+def test_the_devices_section_says_why_it_has_nothing(files):
+    home = FakeHome()
+    assert _page(sessions={}, known=[], home=home).home_state() == {"available": False, "message": NO_SATELLITES}
+    # Added, but away - not that Home Assistant is missing.
+    assert _page(sessions={}, known=["bedroom"], home=home).home_state() == {
+        "available": False, "message": "No satellite is connected just now."}
+    assert _page(sessions={}, known=["bedroom"], home=home).home_state("kitchen") == {
+        "available": False, "message": "There's no satellite called kitchen."}
+    assert _page().home_state() == {"available": False, "message": page_module.NO_HOME}
+
+
 def test_without_novas_config_the_page_says_theres_no_player_the_same_way_everywhere():
     # Nothing's known of what should have played, so neither player is blamed - and the
     # page's own words, the music section's and a button's, are the same sentence.
@@ -733,7 +768,7 @@ def test_the_page_tells_a_satellite_which_is_away_from_one_which_doesnt_exist(sp
 
 
 def test_the_spotify_sign_in_is_offered_with_no_satellite_connected(spotify, make_config):
-    page = _page(running=spotify, sessions={})
+    page = _page(running=spotify, sessions={}, known=["bedroom"])
     assert page.music_state() == {"available": False, "why": "No satellite is connected just now.",
                                   "spotify": {"signed_in": False}}
     # Connected, with Spotify not signed in to.
@@ -1215,7 +1250,7 @@ def test_the_lights_and_scenes_come_from_home_assistant_and_go_back_to_it(files)
     # Only a yes or no switches a light.
     assert not page.set_light("light.kitchen", LOGIN, on="off")["success"]
     assert page.home_state()["area"] == "Bedroom"
-    assert _page().home_state() == {"available": False}
+    assert _page().home_state() == {"available": False, "message": page_module.NO_HOME}
     assert not _page().run("scene.relax", LOGIN)["success"]
 
 
@@ -2585,7 +2620,7 @@ def test_a_satellite_which_isnt_connected_is_said_so(files):
     away = _page(sessions={}, known=["bedroom"])
     assert away.set_volume("general", 20, LOGIN) == {"success": False, "message": "bedroom isn't connected."}
     assert away.music_state() == {"available": False, "why": "No satellite is connected just now."}
-    assert away.home_state() == {"available": False}
+    assert away.home_state() == {"available": False, "message": page_module.NO_HOME}
     assert away.cover() is None and away.state()["volumes"] == {}
 
 
@@ -2721,7 +2756,8 @@ def test_a_satellite_which_doesnt_exist_is_handled_everywhere(served):
     assert _ask(served, "/api/cover?satellite=ghost")[0] == 404
     assert json.loads(_ask(served, "/api/music?satellite=ghost")[2]) == {"available": False,
                                                                        "why": "There's no satellite called ghost."}
-    assert json.loads(_ask(served, "/api/home?satellite=ghost")[2]) == {"available": False}
+    assert json.loads(_ask(served, "/api/home?satellite=ghost")[2]) == {"available": False,
+                                                                      "message": page_module.NO_HOME}
     assert json.loads(_ask(served, "/api/live?satellite=ghost")[2]) == {"activity": "idle", "stoppable": False}
     assert served.brain.clock.alarms == []
 

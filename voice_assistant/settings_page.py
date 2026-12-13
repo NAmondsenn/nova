@@ -279,6 +279,8 @@ NO_PLAYER = "Nova has no music player set up. Choose one in Settings, under Musi
 # words for it too, in settings.js.
 NO_HOME = "Nova isn't connected to Home Assistant. Add its address under Everything else, and its token in Keys."
 CANT_REACH_HOME = "Nova can't reach Home Assistant just now."
+# Music and Devices with no satellite at all - a first visit, which isn't something broken.
+NO_SATELLITES = "No satellite has been added yet. Add one under Satellites."
 # What the page says when Google no longer takes Nova's sign-in, or its client.
 SIGN_IN_AGAIN = "Nova needs signing in to Google again."
 CHECK_GOOGLES_KEYS = "Google didn't accept the client ID or secret - check both under Keys."
@@ -1044,12 +1046,8 @@ class SettingsPage:
         music = session.music_player if session is not None else None
         if session is None:
             # Said before anything about the player, which a satellite can't be blamed
-            # for not having while it's away - and a name nobody has isn't away.
-            names = self._satellite_names() if satellite else None
-            if names is not None and satellite not in names:
-                shown = {"available": False, "why": f"There's no satellite called {satellite}."}
-            else:
-                shown = {"available": False, "why": "No satellite is connected just now."}
+            # for not having while it's away.
+            shown = {"available": False, "why": self._no_session(satellite)}
         elif music is None:
             shown = {"available": False, "why": self._why_no_player()}
         else:
@@ -1059,6 +1057,15 @@ class SettingsPage:
         if self._spotify is not None:
             shown["spotify"] = {"signed_in": self._spotify.signed_in()}
         return shown
+
+    def _no_session(self, satellite: Optional[str]) -> str:
+        """Why there's no session for a part of the page: no satellite added yet, a name nobody has, or it's away."""
+        names = self._satellite_names()
+        if names == []:
+            return NO_SATELLITES
+        if satellite and names is not None and satellite not in names:
+            return f"There's no satellite called {satellite}."
+        return "No satellite is connected just now."
 
     def _why_no_player(self) -> str:
         """Why the satellite has no player, or - with Nova's config not known - that it hasn't."""
@@ -1219,7 +1226,10 @@ class SettingsPage:
         session, _ = self._session(satellite)
         home = session.home if session is not None else None
         if home is None:
-            return {"available": False}
+            # Home Assistant first, as Batteries and Football say it; a satellite only matters once it's there.
+            if self.brain.home is None:
+                return {"available": False, "message": NO_HOME}
+            return {"available": False, "message": self._no_session(satellite) if session is None else NO_HOME}
         return {"available": True, "area": home.area, **home.overview()}
 
     def batteries_state(self) -> Dict:

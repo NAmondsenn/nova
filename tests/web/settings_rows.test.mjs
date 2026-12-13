@@ -589,6 +589,17 @@ test("the lights, football, the sign-ins and the setting-based parts are read, a
   assert.equal(`${shown.line("devices")}|${shown.line("football")}|${shown.line("calendars")}`, "||");
 });
 
+test("Devices with nothing to show says the brain's own reason, and how to connect Home Assistant when it gives none", async () => {
+  const shown = page({ home: { available: false, message: "No satellite has been added yet. Add one under Satellites." } });
+  await shown.context.load();
+  await shown.context.loadHome();
+  assert.equal(shown.node("lights").textContent, "No satellite has been added yet. Add one under Satellites.");
+  shown.given.home = { available: false };
+  await shown.context.loadHome();
+  assert.equal(shown.node("lights").textContent,
+               "Nova isn't connected to Home Assistant. Add its address under Everything else, and its token in Keys.");
+});
+
 test("the Conversation line is read from whether conversations are on and what cuts in, and left empty when they can't be known", async () => {
   const talkOver = { key: "conversation.talk_over", label: labelOf("conversation.talk_over"), used: "Used straight away",
                      kind: "text", value: "wake_word_or_press", choices: ["voice", "wake_word_or_press"] };
