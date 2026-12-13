@@ -30,6 +30,8 @@ from voice_assistant.volume import VolumeControl
 # What follows a part's need for Home Assistant when it isn't set up, written out here rather than imported,
 # so that a change to the words is a change to a test too.
 NO_HOME = "which isn't set up. Add its address on the settings page, in Everything else, and its token in Keys."
+# And SoulSync's.
+NO_SOULSYNC = "which isn't set up. Add its address on the settings page, in Music, and its key in Keys."
 
 
 class FakeSpotify:
@@ -3244,7 +3246,7 @@ def test_downloading_needs_downloads(make_executor):
     assert "download_music" not in offered and "downloads_waiting" not in offered
     for tool_name in ("download_music", "request_download", "offer_download", "downloads_waiting"):
         result = executor.execute(Action(tool_name, {"query": "Gooba"}))
-        assert (result.ok, result.say) == (False, "Downloading music isn't set up.")
+        assert (result.ok, result.say) == (False, f"Downloading music needs SoulSync, {NO_SOULSYNC}")
 
 
 def test_a_download_is_asked_for_from_the_satellite_and_said_later(make_executor, downloads):
@@ -3339,7 +3341,7 @@ def test_tool_listed_only_with_listening():
     assert schema["input_schema"]["properties"]["about"]["enum"] == ["summary", "artists", "songs", "albums", "genres", "when"]
     assert schema["input_schema"]["required"] == []
     assert "get_listening" not in {tool["name"] for tool in ActionExecutor().tool_schemas()}
-    assert ActionExecutor().execute(Action("get_listening")).say == "Listening stats need SoulSync."
+    assert ActionExecutor().execute(Action("get_listening")).say == f"Listening stats need SoulSync, {NO_SOULSYNC}"
 
 
 def test_get_listening_hands_what_it_was_given_to_the_words(monkeypatch):
@@ -3542,7 +3544,7 @@ def test_whats_new_is_read_by_claude_and_needs_downloads(make_executor):
     assert "this week" in schema["description"]
     assert schema["input_schema"]["required"] == []
     assert "whats_new" not in {schema["name"] for schema in make_executor().tool_schemas()}
-    assert make_executor().execute(Action("whats_new")).say == "Downloading music isn't set up."
+    assert make_executor().execute(Action("whats_new")).say == f"Downloading music needs SoulSync, {NO_SOULSYNC}"
 
 
 def test_whats_new_when_navidrome_isnt_set_up_or_cant_be_asked(make_executor, monkeypatch):

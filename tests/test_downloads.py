@@ -1193,8 +1193,8 @@ def test_one_which_has_landed_isnt_downloading(watching, clock):
 # Set up or not
 
 def test_without_soulsync_or_navidrome_it_isnt_set_up(make_config, monkeypatch):
-    assert NOT_SET_UP == ("Downloading music isn't set up. SoulSync's address goes in Settings, under Music, "
-                          "and its key under Keys.")
+    assert NOT_SET_UP == ("Downloading music needs SoulSync, which isn't set up. Add its address on the settings "
+                          "page, in Music, and its key in Keys.")
     monkeypatch.setenv("SOULSYNC_API_KEY", "made-up-key")
     monkeypatch.setenv("NAVIDROME_PASSWORD", "made-up-password")
     config = make_config(soulsync={"url": "http://soulsync.local:8008"},

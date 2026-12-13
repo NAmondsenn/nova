@@ -74,6 +74,10 @@ WISHLIST_REASON = "Asked for by voice through Nova"
 # has many: Thriller had eight releases of the album and two of the single.
 FIND_ALBUM_LIMIT = 25
 
+# Where SoulSync is set up, said after "... needs SoulSync, which isn't set up." by everything which
+# needs it, so that each says the same: its address is a row in Music.
+SET_UP = "Add its address on the settings page, in Music, and its key in Keys."
+
 # The reasons said after "I couldn't download X."
 NOT_ANSWERING = "SoulSync isn't answering."
 # An error with no message of SoulSync's own, or an answer that isn't SoulSync's: its REST API switched off, its

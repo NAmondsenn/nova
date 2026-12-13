@@ -36,7 +36,7 @@ from voice_assistant.clean_ear import Verdict, uncompared
 from voice_assistant.clean_store import CleanStore, switched_on
 from voice_assistant.navidrome import (BRACKETED, CLEAN_VERSIONS, DASH, NavidromeError, NavidromeLibrary,
                                        _says_version, likeness, normalise, split_by)
-from voice_assistant.soulsync import AlbumRequest, SongRequest, SoulSync, SoulSyncError
+from voice_assistant.soulsync import SET_UP as SET_UP_SOULSYNC, AlbumRequest, SongRequest, SoulSync, SoulSyncError
 
 if TYPE_CHECKING:
     # Only for the types: clean_swap imports this module.
@@ -56,8 +56,7 @@ POLL_EVERY = 15
 # last look sees what it found.
 SCAN_AFTER = 60
 
-NOT_SET_UP = ("Downloading music isn't set up. SoulSync's address goes in Settings, under Music, "
-              "and its key under Keys.")
+NOT_SET_UP = f"Downloading music needs SoulSync, which isn't set up. {SET_UP_SOULSYNC}"
 
 # Said after "I couldn't download X." when SoulSync queued none of an album - it only
 # queues the tracks it hasn't got and isn't already getting - and Navidrome had none

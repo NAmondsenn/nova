@@ -28,7 +28,7 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import Callable, Dict, List, Optional, Tuple
 
-from voice_assistant.soulsync import SoulSync, SoulSyncError
+from voice_assistant.soulsync import SET_UP as SET_UP_SOULSYNC, SoulSync, SoulSyncError
 
 # Logger setup
 logger = logging.getLogger(__name__)
@@ -47,7 +47,7 @@ PICTURES_OF = 5
 
 # What is said when there is nothing to answer from.
 NOT_YET = "I haven't got your listening stats from SoulSync yet."
-NOT_SET_UP = "SoulSync isn't set up, so Nova can't read your listening stats."
+NOT_SET_UP = f"Listening stats need SoulSync, which isn't set up. {SET_UP_SOULSYNC}"
 SHAPE_CHANGED = "SoulSync's stats have changed shape, so Nova can't read them."
 FAILED = "SoulSync couldn't give your listening stats."
 

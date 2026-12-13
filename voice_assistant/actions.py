@@ -39,6 +39,7 @@ from voice_assistant.home_assistant import CANT_REACH, SET_UP as SET_UP_HOME, Ho
 from voice_assistant.lists import NO_ANSWER, names_list
 from voice_assistant.navidrome import NavidromeChooser, NavidromeError, NavidromeLibrary
 from voice_assistant.satellite_names import listed
+from voice_assistant.soulsync import SET_UP as SET_UP_SOULSYNC
 from voice_assistant.notes import NO_NOTES
 from voice_assistant.open_conversation import OpenConversation
 from voice_assistant.undo import LastChange
@@ -67,11 +68,11 @@ UNAVAILABLE = {
     "lists": f"Lists need Home Assistant, which isn't set up. {SET_UP_HOME}",
     "pc": f"Your PC's power needs Home Assistant, which isn't set up. {SET_UP_HOME}",
     "calendar": "The calendar isn't set up yet.",
-    "downloads": "Downloading music isn't set up.",
+    "downloads": f"Downloading music needs SoulSync, which isn't set up. {SET_UP_SOULSYNC}",
     "football": f"Football needs Home Assistant, which isn't set up. {SET_UP_HOME}",
     "journeys": f"Journeys need Home Assistant, which isn't set up. {SET_UP_HOME}",
-    "listening": "Listening stats need SoulSync.",
-    "wrapped": "Wrapped isn't set up.",
+    "listening": f"Listening stats need SoulSync, which isn't set up. {SET_UP_SOULSYNC}",
+    "wrapped": f"Wrapped needs SoulSync, which isn't set up. {SET_UP_SOULSYNC}",
     "notes": NO_NOTES,
     "computer": "There's no computer here to open things on.",
     "microphone": "The microphone can't be muted from here.",
