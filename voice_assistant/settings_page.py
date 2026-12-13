@@ -280,6 +280,9 @@ NO_PLAYER = "Music needs a music player, which isn't set up. Choose Navidrome or
 # the page's own words for it too, in settings.js. "This" is the section, or what was pressed in it.
 NO_HOME = "This needs Home Assistant, which isn't set up. Add its address in Everything else, and its token in Keys."
 CANT_REACH_HOME = "Nova can't reach Home Assistant just now."
+# What a sign-in to Spotify is answered with when Spotify isn't the player, or hasn't its keys - only
+# a race meets it, as the page offers no sign-in then.
+NO_SPOTIFY = "Signing in needs Spotify, which isn't set up. Choose it in Music, and add its client ID and secret in Keys."
 # Music and Devices with no satellite at all - a first visit, which isn't something broken.
 NO_SATELLITES = "No satellite has been added yet. Add one under Satellites."
 # What the page says when Google no longer takes Nova's sign-in, or its client.
@@ -1955,7 +1958,7 @@ class SettingsPage:
             Dict with 'success', and the 'url' of Spotify's page to sign in on.
         """
         if self._spotify is None:
-            return {"success": False, "message": "Nova isn't set up to sign in to Spotify."}
+            return {"success": False, "message": NO_SPOTIFY}
         url = self._spotify.start()
         logger.info(f"Settings page: {who} started signing in to Spotify")
         return {"success": True, "url": url}
@@ -1974,7 +1977,7 @@ class SettingsPage:
             Dict with 'success' and a 'message'.
         """
         if self._spotify is None:
-            return {"success": False, "message": "Nova isn't set up to sign in to Spotify."}
+            return {"success": False, "message": NO_SPOTIFY}
         try:
             self._spotify.finish(address)
         except SpotifySignInError as e:

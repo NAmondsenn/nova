@@ -137,7 +137,9 @@ def test_a_lost_login_fails_clearly_instead_of_waiting_for_a_browser(make_contro
 def test_without_a_cached_login_it_says_so(make_controller):
     controller = make_controller(cached=None)
     assert controller.sp is None
-    assert controller.play("Drake") == {"success": False, "message": spotify_controller.NOT_SIGNED_IN}
+    # Never signed in, which is Spotify not set up rather than a sign-in to make again.
+    said = "Music needs a Spotify sign-in, which isn't set up. Sign in to Spotify on the settings page, in Music."
+    assert controller.play("Drake") == {"success": False, "message": said}
 
 
 class FakePlayback:
@@ -521,9 +523,9 @@ def test_a_session_uses_a_sign_in_made_after_it_started(make_controller, monkeyp
 
 
 def test_nova_says_spotify_is_signed_in_to_on_the_settings_page(make_controller):
-    assert spotify_controller.NOT_SIGNED_IN == "Spotify needs signing in again on the settings page."
+    assert spotify_controller.SIGN_IN_AGAIN == "Spotify needs signing in again on the settings page, in Music."
     controller = make_controller(cached=SAVED, refreshed=None)
-    with pytest.raises(RuntimeError, match=spotify_controller.NOT_SIGNED_IN):
+    with pytest.raises(RuntimeError, match=spotify_controller.SIGN_IN_AGAIN):
         controller.sp.kwargs["auth_manager"].get_access_token(as_dict=False)
 
 
@@ -658,8 +660,8 @@ class Refusing(FakeSpotifyAPI):
 @pytest.mark.parametrize("error, says", [
     # A sign-in Spotify no longer accepts - withdrawn in the account - fails as the token is refreshed.
     (spotify_controller.SpotifyOauthError("error: invalid_grant", error="invalid_grant"),
-     spotify_controller.NOT_SIGNED_IN),
-    (RuntimeError(spotify_controller.NOT_SIGNED_IN), spotify_controller.NOT_SIGNED_IN),
+     spotify_controller.SIGN_IN_AGAIN),
+    (RuntimeError(spotify_controller.SIGN_IN_AGAIN), spotify_controller.SIGN_IN_AGAIN),
     (SpotifyRefusal(403, "PREMIUM_REQUIRED"), "Spotify only lets Nova play music on a Premium account."),
     (SpotifyRefusal(429), "Spotify is asking me to slow down. Try again in a minute."),
 ])

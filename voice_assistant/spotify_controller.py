@@ -48,8 +48,10 @@ CACHE_SECONDS = 600
 
 # Said when there's no Spotify login to use, rather than a bare "not authenticated" -
 # signing in is done on the settings page, which the brain serves (see SpotifySignIn),
-# or by running this module on the brain (see the bottom).
-NOT_SIGNED_IN = "Spotify needs signing in again on the settings page."
+# or by running this module on the brain (see the bottom). The first when there has never
+# been one, which is Spotify not set up; the second when the one there was has stopped working.
+NOT_SIGNED_IN = "Music needs a Spotify sign-in, which isn't set up. Sign in to Spotify on the settings page, in Music."
+SIGN_IN_AGAIN = "Spotify needs signing in again on the settings page, in Music."
 
 # Said when Spotify refuses a command as the account hasn't Premium, which playing on a speaker needs,
 # and when it's asked too often - see _said_for.
@@ -276,7 +278,7 @@ class _RefreshingAuth:
         finally:
             _refreshing.began = None
         if not token_info:
-            raise RuntimeError(NOT_SIGNED_IN)
+            raise RuntimeError(SIGN_IN_AGAIN)
         return token_info if as_dict else token_info["access_token"]
 
 
@@ -287,12 +289,12 @@ def _said_for(error: Exception, sentence: str) -> str:
 
     Args:
         error: What the command raised. A refused sign-in is spotipy's SpotifyOauthError, raised as
-            the token is refreshed, or NOT_SIGNED_IN with no token at all; a refused request is its
+            the token is refreshed, or SIGN_IN_AGAIN with no token left; a refused request is its
             SpotifyException, known here by its http_status and reason.
         sentence: What to say otherwise, e.g. "Sorry, I couldn't pause the music."
     """
-    if isinstance(error, SpotifyOauthError) or (isinstance(error, RuntimeError) and str(error) == NOT_SIGNED_IN):
-        return NOT_SIGNED_IN
+    if isinstance(error, SpotifyOauthError) or (isinstance(error, RuntimeError) and str(error) == SIGN_IN_AGAIN):
+        return SIGN_IN_AGAIN
     status = getattr(error, "http_status", None)
     if status == 403 and getattr(error, "reason", None) == "PREMIUM_REQUIRED":
         return PREMIUM_NEEDED
@@ -354,7 +356,7 @@ class SpotifyController:
         # again - a clock display looks every five seconds.
         self._now_playing_failing = False
         if not self._authenticate():
-            logger.warning("Spotify isn't signed in to - sign in on the settings page, under Music.")
+            logger.warning("Spotify isn't signed in to - sign in on the settings page, in Music.")
 
         logger.info(f"Spotify controller initialised (target device: '{self.device_name}')")
 

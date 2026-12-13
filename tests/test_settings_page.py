@@ -782,6 +782,15 @@ def _finish_spotify(page, address="http://127.0.0.1:8888/callback?code=the-code"
     return page.finish_spotify_sign_in(f"{address}&state={state}", LOGIN)
 
 
+def test_a_spotify_sign_in_without_spotify_set_up_says_where_to_set_it_up(make_config):
+    # Only a race reaches it, as the page offers no sign-in then.
+    page = _page(running=make_config(music={"player": "navidrome"}), sessions={})
+    said = "Signing in needs Spotify, which isn't set up. Choose it in Music, and add its client ID and secret in Keys."
+    assert page.start_spotify_sign_in(LOGIN) == {"success": False, "message": said}
+    assert page.finish_spotify_sign_in("http://127.0.0.1:8888/callback?code=the-code", LOGIN) == {
+        "success": False, "message": said}
+
+
 def _raises(error):
     def get_access_token(self, code=None, as_dict=True, check_cache=True):
         raise error
