@@ -127,7 +127,8 @@ STOP_CONVERSATION = rf"(?:(?:okay|ok|alright|no|just|nova) )*{_STOP}(?: (?:{_STO
 # Asking for the plan being talked through to be written up, only in a conversation, and for the latest plans
 # to be read out.
 WRITE_UP_PLAN = r"(?:write (?:that|it|this) up|save (?:this|that|it) as a plan|make a note of this plan)"
-LIST_PLANS = r"(?:what plans (?:do i have|have i got)|what are my plans|list my plans|read me my plans)"
+# Only those which say "plans" as a thing he has: "what are my plans?" is the calendar's question.
+LIST_PLANS = r"(?:what plans (?:do i have|have i got)|list my plans|read me my plans)"
 # What moves an open conversation up to the bigger model, which may have more said after it - "think
 # harder about the route to Leeds" - and what takes it back to the usual one, which is the whole of it.
 BIGGER_MODEL = r"think harder|use the bigger model|use the big model"
@@ -404,7 +405,7 @@ class LocalIntents:
                  find_my_names: Optional[Callable[[], List[str]]] = None,
                  rang_lately: Optional[Callable[[], bool]] = None,
                  conversation: Optional[OpenConversation] = None, satellite: Optional[str] = None,
-                 music_playing: Optional[Callable[[], bool]] = None):
+                 music_playing: Optional[Callable[[], bool]] = None, plans_ready: Optional[Callable[[], bool]] = None):
         """
         Args:
             clock: The Clock, to check there's exactly one timer before cancelling
@@ -444,6 +445,8 @@ class LocalIntents:
             music_playing: Says whether Nova's music was playing in the user's room as they spoke -
                 ActionExecutor.music_playing - so a lone "so" or "cause", how "stop" and "pause" were
                 heard, only pauses it then, and otherwise is left to Claude. Without it, never.
+            plans_ready: Says whether plans are set up - Plans.ready - so the plans phrases are only
+                taken then, and otherwise left to Claude, as the calendar's. Without it, never.
         """
         self.clock = clock
         self.ntfy = ntfy
@@ -459,6 +462,7 @@ class LocalIntents:
         self.conversation = conversation
         self.satellite = satellite
         self.music_playing = music_playing
+        self.plans_ready = plans_ready
         # How the wake word's last word starts a lone word it's been run into - and, for
         # "Nova", how Nemotron heard it so: "Nova, pause." said in one breath was "Novopause.".
         ending = (wake_word.split() or [""])[-1].lower()
@@ -774,6 +778,9 @@ class LocalIntents:
         return self._result("Okay.", [Action("write_up_plan")])
 
     def _list_plans(self, found) -> Optional[Dict]:
+        # Plans are optional: without them, the words are Claude's, who has the calendar.
+        if self.plans_ready is None or not self.plans_ready():
+            return None
         return self._result("Okay.", [Action("list_plans")])
 
     def _use_bigger_model(self, found) -> Optional[Dict]:

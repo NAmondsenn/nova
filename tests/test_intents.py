@@ -1435,7 +1435,7 @@ def test_a_plan_asked_for_in_more_words_is_still_claudes(text):
 
 
 def test_the_other_plan_requests_go_where_they_did():
-    assert _talk("What plans do I have?") == [Action("list_plans")]
+    assert _talk("What plans do I have?", plans_ready=lambda: True) == [Action("list_plans")]
     assert _talk("Save this as a plan.", on_at="pc") == [Action("write_up_plan")]
     assert _talk("Save this as a plan.") is None
 
@@ -1698,8 +1698,7 @@ def test_other_updates_are_left_alone(phrase):
 
 WRITE_UP_PHRASES = ["write that up", "write it up", "write this up", "save this as a plan", "save that as a plan",
                     "make a note of this plan"]
-LIST_PLANS_PHRASES = ["what plans do I have", "what plans have I got", "what are my plans", "list my plans",
-                      "read me my plans"]
+LIST_PLANS_PHRASES = ["what plans do I have", "what plans have I got", "list my plans", "read me my plans"]
 
 
 @pytest.mark.parametrize("phrase", WRITE_UP_PHRASES)
@@ -1720,9 +1719,23 @@ def test_write_up_is_only_the_whole_request():
 
 @pytest.mark.parametrize("phrase", LIST_PLANS_PHRASES)
 def test_list_plans_phrases_are_taken_anywhere(phrase):
-    assert _talk(phrase) == [Action("list_plans")]
-    assert _talk(phrase + "?", on_at="pc") == [Action("list_plans")]
-    assert _talk(phrase, on_at="bedroom") == [Action("list_plans")]
+    ready = {"plans_ready": lambda: True}
+    assert _talk(phrase, **ready) == [Action("list_plans")]
+    assert _talk(phrase + "?", on_at="pc", **ready) == [Action("list_plans")]
+    assert _talk(phrase, on_at="bedroom", **ready) == [Action("list_plans")]
+
+
+@pytest.mark.parametrize("phrase", LIST_PLANS_PHRASES)
+def test_list_plans_phrases_are_claudes_while_plans_arent_set_up(phrase):
+    # Plans are optional, and off for a stranger, who heard "Plans aren't set up yet." for a question
+    # about their calendar.
+    assert _talk(phrase, plans_ready=lambda: False) is None
+    assert _talk(phrase) is None
+
+
+def test_what_are_my_plans_is_the_calendars_question():
+    # An everyday way to ask what's on - and "what are my plans today?" already went to Claude.
+    assert _talk("What are my plans?", plans_ready=lambda: True) is None
 
 
 def test_list_plans_is_only_the_whole_request():

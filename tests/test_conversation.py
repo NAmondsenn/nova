@@ -2011,8 +2011,8 @@ def test_list_plans_is_taken_locally_as_the_answer_to_a_question_in_a_conversati
     talk.start("pc")
     llm = FakeLLM()
     actions = FakeActions()
-    conversation = _conversation(intents=LocalIntents(conversation=talk, satellite="pc"), llm=llm, actions=actions,
-                                 conversing=lambda: True)
+    conversation = _conversation(intents=LocalIntents(conversation=talk, satellite="pc", plans_ready=lambda: True),
+                                 llm=llm, actions=actions, conversing=lambda: True)
     conversation.handle("What plans do I have?", follow_up=True)
     assert actions.run == ["list_plans"] and llm.asked == []
 
