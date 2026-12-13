@@ -3765,8 +3765,15 @@ class _Handler(BaseHTTPRequestHandler):
         if self.login and self.login in page.allow:
             return True
         logger.warning(f"Settings page: turned away {self.login or 'someone not on the tailnet'}")
-        self._send(403, b"This page is only for the Tailscale logins in settings_page.allow.",
-                   "text/plain; charset=utf-8")
+        # What to do next, as this is the first thing a new install's user meets. Their own
+        # login gives nothing away: Tailscale has already told them it's theirs.
+        if self.login:
+            said = (f"Tailscale says you are {self.login}, and that login isn't let in. Add it to "
+                    f"settings_page.allow in ~/.config/nova/config.yaml on the brain, then restart Nova.")
+        else:
+            said = ("This request didn't come through Tailscale. Open the page at the brain's https address "
+                    "on your tailnet (tailscale status shows its name).")
+        self._send(403, said.encode(), "text/plain; charset=utf-8")
         return False
 
     def _let_in_through_npm(self, page: SettingsPage, path: Optional[str]) -> bool:

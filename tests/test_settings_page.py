@@ -1597,9 +1597,14 @@ def _ask(page, path, body=None, login=LOGIN, **headers):
 def test_only_the_users_own_login_gets_in(served):
     status, headers, body = _ask(served, "/")
     assert status == 200 and b"<title>Nova</title>" in body
-    assert _ask(served, "/", login="someone@else.com")[0] == 403
+    # Told who Tailscale says they are, and where to add it, as the login is often typed another way.
+    assert _ask(served, "/", login="Someone@github")[::2] == (403, (
+        b"Tailscale says you are someone@github, and that login isn't let in. Add it to settings_page.allow "
+        b"in ~/.config/nova/config.yaml on the brain, then restart Nova."))
     # Not through Tailscale at all.
-    assert _ask(served, "/api/state", login=None)[0] == 403
+    assert _ask(served, "/api/state", login=None)[::2] == (403, (
+        b"This request didn't come through Tailscale. Open the page at the brain's https address on your "
+        b"tailnet (tailscale status shows its name)."))
 
 
 def test_the_page_comes_with_its_safety_headers(served):
