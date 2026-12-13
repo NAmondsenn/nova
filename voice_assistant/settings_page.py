@@ -367,6 +367,7 @@ APPROVE_SCRIPT = "/approve.js"
 # lets a PC in, and a PC can be one which approves.
 SATELLITE_KEYS = ("/api/satellites/add", "/api/satellites/password", "/api/satellites/remove")
 ONLY_TAILNET = "Approvals are only at the page's Tailscale address."
+SATELLITES_ONLY_TAILNET = "Satellites are added, removed and given passwords only at the page's Tailscale address."
 # The phone's page, at the address its notification opens.
 APPROVE_PAGE = re.compile(r"/approve/[0-9a-f]{32}")
 REQUEST_ID = re.compile(r"[0-9a-f]{32}")
@@ -3745,7 +3746,8 @@ class _Handler(BaseHTTPRequestHandler):
         bare = path.split("?")[0]
         if not bare.startswith(APPROVAL_PATHS) and bare != APPROVE_SCRIPT and bare not in SATELLITE_KEYS:
             return False
-        self._send_json({"success": False, "message": ONLY_TAILNET}, 403)
+        said = SATELLITES_ONLY_TAILNET if bare in SATELLITE_KEYS else ONLY_TAILNET
+        self._send_json({"success": False, "message": said}, 403)
         return True
 
     def _let_in(self, page: SettingsPage, path: Optional[str]) -> bool:

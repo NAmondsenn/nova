@@ -5614,6 +5614,7 @@ def test_plans_files_served(plans_served):
 NEEDS_OK = "That needs your OK first, so nothing was changed."
 CANT_ASK = "Nova can't reach your phone or the PC to ask: set the phone's ntfy topic or wake the PC first."
 ONLY_TAILNET = "Approvals are only at the page's Tailscale address."
+SATELLITES_ONLY_TAILNET = "Satellites are added, removed and given passwords only at the page's Tailscale address."
 REQUEST_ID = "0123456789abcdef0123456789abcdef"
 
 
@@ -6159,16 +6160,20 @@ def test_approvals_are_refused_through_npm(files, tmp_path, monkeypatch):
                  ("/api/settings", {"changes": {"ntfy.quiet_from": "22:00", "approvals.wait_minutes": 1}}),
                  # Where the phone's approvals go is guarded as they are.
                  ("/api/settings", {"changes": {"ntfy.phone": "another-topic"}}),
-                 ("/api/settings", {"changes": {"ntfy.url": "http://elsewhere.test"}}),
-                 # A satellite's password lets a PC in, and a PC can approve.
-                 ("/api/satellites/add", {"name": "laptop"}), ("/api/satellites/password", {"name": "pc"}),
-                 ("/api/satellites/remove", {"name": "pc"}), ("/api/satellites/password?x=1", {"name": "pc"})]
+                 ("/api/settings", {"changes": {"ntfy.url": "http://elsewhere.test"}})]
+        # A satellite's password lets a PC in, and a PC can approve - refused with a sentence of their own,
+        # as adding a satellite has nothing to do with approvals to the one who pressed it.
+        satellites = [("/api/satellites/add", {"name": "laptop"}), ("/api/satellites/password", {"name": "pc"}),
+                      ("/api/satellites/remove", {"name": "pc"}), ("/api/satellites/password?x=1", {"name": "pc"})]
         for path in gets:
             status, _, body = _through_npm(page, path, cookie=token)
             assert (status, json.loads(body)) == (403, {"success": False, "message": ONLY_TAILNET}), path
         for path, body in posts:
             status, _, said = _through_npm(page, path, body, cookie=token, X_Nova="page")
             assert (status, json.loads(said)) == (403, {"success": False, "message": ONLY_TAILNET}), path
+        for path, body in satellites:
+            status, _, said = _through_npm(page, path, body, cookie=token, X_Nova="page")
+            assert (status, json.loads(said)) == (403, {"success": False, "message": SATELLITES_ONLY_TAILNET}), path
         assert request.outcome is None and world.passkeys.all() == keys
         assert page.brain.satellites() == ["bedroom", "pc"]
         assert (files / "config.yaml").read_text() == config and world.rooms.can_approve("pc")
