@@ -2747,6 +2747,81 @@ def test_only_a_feed_ended_is_changed_to_pressed(brain, connect, make_session, m
     assert _record(make_session(satellite), brain, QuietWordsTranscription(), feed=feed).notes["ended_by"] == "silence"
 
 
+# A recording which ran to its limit, with the user still talking
+
+def _cut_short(session, brain, reply, feed=None):
+    """A request answered with the reply given. Returns what was said, and the recording's timeline."""
+    brain.stt.texts.append("Write this down: the bins go out on")
+    session.conversation = ScriptedConversation(reply)
+    timeline = FakeTimeline()
+    session._handle_interaction(AudioFeed() if feed is None else feed, timeline=timeline)
+    return brain.tts.said, timeline
+
+
+def test_a_request_cut_off_at_the_limit_is_said_to_have_been(brain, make_session, monkeypatch):
+    # It was answered as if it were whole, with no word that only its start had been heard.
+    _recordings(monkeypatch, ended_by="limit")
+    said, _ = _cut_short(make_session(), brain, Reply(say="It's on Tuesday."))
+    assert said == ["That was as long as I can listen for, so I only caught the start. It's on Tuesday."]
+    assert session_module.CUT_SHORT == "That was as long as I can listen for, so I only caught the start."
+
+
+def test_a_request_which_ended_on_the_quiet_isnt_said_to_have_been_cut_off(brain, make_session, monkeypatch):
+    _recordings(monkeypatch, ended_by="silence")
+    said, _ = _cut_short(make_session(), brain, Reply(say="It's on Tuesday."))
+    assert said == ["It's on Tuesday."]
+
+
+def test_a_request_the_satellite_cut_off_at_its_own_limit_is_said_to_have_been(brain, make_session, monkeypatch):
+    # The satellite's limit comes a moment before the brain's, whose recorder then only knows the feed ended.
+    _recordings(monkeypatch, ended_by="feed ended")
+    session = make_session()
+    limit, let_go = AudioFeed(), AudioFeed()
+    limit.end(limit=True)
+    let_go.end()
+
+    said, timeline = _cut_short(session, brain, Reply(say="Okay."), feed=limit)
+    assert said == [f"{session_module.CUT_SHORT} Okay."] and timeline.notes["ended_by"] == "limit"
+    # A feed which only ended - the satellite going, say - wasn't cut off at a limit.
+    said, timeline = _cut_short(session, brain, Reply(say="Okay."), feed=let_go)
+    assert said[1:] == ["Okay."] and timeline.notes["ended_by"] == "feed ended"
+
+
+def test_a_request_cut_off_which_is_answered_with_only_a_sound_is_still_said_to_have_been(brain, connect,
+                                                                                         make_session, monkeypatch):
+    _recordings(monkeypatch, ended_by="limit")
+    satellite, pi = connect()
+    said, _ = _cut_short(make_session(satellite), brain, Reply(sounds=[("success_chime.wav", "general")]))
+    assert said == [session_module.CUT_SHORT]
+
+
+def test_speech_from_whats_playing_cut_off_at_the_limit_is_still_said_nothing_to(brain, make_session, monkeypatch):
+    _recordings(monkeypatch, ended_by="limit")
+    said, _ = _cut_short(make_session(), brain, Reply(not_for_me=True))
+    assert said == []
+
+
+def test_a_note_dictated_in_a_request_cut_off_at_the_limit_says_so_itself(brain, connect, make_session,
+                                                                           monkeypatch):
+    # Saved cut short and confirmed as saved, the file was all that was left of it, and looked whole.
+    _recordings(monkeypatch, ended_by="limit")
+    session, asked = _at_the_pc(brain, connect, make_session)
+    brain.stt.texts.append("Write this down: the bins go out on")
+
+    class Noting(ScriptedConversation):
+        def handle(self, text, follow_up=False, timeline=None):
+            return Reply(say=_note(session, "Bins", "The bins go out on").say)
+
+    session.conversation = Noting()
+    session._handle_interaction(AudioFeed(), timeline=FakeTimeline(), pressed=True)
+    assert asked == [("Bins", "The bins go out on\n\n(Cut off here: that was as long as Nova can listen for.)")]
+    assert session_module.NOTE_CUT_SHORT == "(Cut off here: that was as long as Nova can listen for.)"
+    assert brain.tts.said == [f"{session_module.CUT_SHORT} Saved to your Downloads as Bins."]
+    # Only a note of that request: the next, heard whole, is as it was dictated.
+    assert _note(session, "Bins", "Green on Tuesday.").ok
+    assert asked[1] == ("Bins", "Green on Tuesday.")
+
+
 # The last 50 long recordings, kept for seeing whether the ends work - see long_recordings.py
 
 def _long_recordings(tmp_path):

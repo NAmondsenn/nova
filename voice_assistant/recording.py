@@ -416,6 +416,7 @@ class AudioFeed:
         self._arrivals: List[Tuple[int, float]] = []
         self._ended = False
         self._pressed = False
+        self._limit = False
         # Set when the satellite says the user pressed over a reply during this recording.
         self.cut_in = threading.Event()
         self._condition = threading.Condition()
@@ -454,17 +455,20 @@ class AudioFeed:
                 self._arrivals = [(end, arrived) for end, arrived in self._arrivals if end > self._dropped]
             self._condition.notify_all()
 
-    def end(self, pressed: bool = False):
+    def end(self, pressed: bool = False, limit: bool = False):
         """
         Says nothing more is coming. A reader which is waiting gets what's left, and
         so the recording stops.
 
         Args:
             pressed: True when the satellite ended it on a press of its key.
+            limit: True when the satellite ended it at the longest it sends for one
+                request, the brain not having heard the user stop.
         """
         with self._condition:
             if not self._ended:
                 self._pressed = pressed
+                self._limit = limit
             self._ended = True
             self._condition.notify_all()
 
@@ -479,6 +483,12 @@ class AudioFeed:
         """Whether it was ended on a press of the satellite's key - see end()."""
         with self._condition:
             return self._pressed
+
+    @property
+    def limit(self) -> bool:
+        """Whether the satellite ended it at its limit, with the user still talking - see end()."""
+        with self._condition:
+            return self._limit
 
     @property
     def position(self) -> int:

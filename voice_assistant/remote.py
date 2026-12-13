@@ -686,7 +686,8 @@ class RemoteSatellite:
             "ping": lambda message, payload: self.send("pong"),
             "wake": self._woken,
             "audio": self._audio,
-            "audio_end": lambda message, payload: self._end_feed(pressed=message.get("reason") == "pressed"),
+            "audio_end": lambda message, payload: self._end_feed(pressed=message.get("reason") == "pressed",
+                                                                 limit=message.get("reason") == "limit"),
             "played": lambda message, payload: self.speaker._played(message["id"], message.get("position")),
             "progress": lambda message, payload: self.speaker._progress(message["id"], message["position"]),
             "away": self._away,
@@ -1433,17 +1434,18 @@ class RemoteSatellite:
         if feed is not None:
             feed.cut_in.set()
 
-    def _end_feed(self, pressed: bool = False):
+    def _end_feed(self, pressed: bool = False, limit: bool = False):
         """
         Ends the feed of the recording being sent, if there is one.
 
         Args:
             pressed: True when the satellite ended it on a press of its key.
+            limit: True when the satellite ended it at the longest it sends for one request.
         """
         with self._feed_lock:
             feed, self._feed, self._feed_recording = self._feed, None, None
         if feed is not None:
-            feed.end(pressed=pressed)
+            feed.end(pressed=pressed, limit=limit)
 
     def _lost(self):
         """Ends everything waiting on the satellite, now it has gone. Safe to call more than once."""

@@ -256,6 +256,22 @@ def test_a_recording_the_satellite_ended_on_a_press_says_so(pair):
     assert feed.ended and not feed.pressed
 
 
+def test_a_recording_the_satellite_ended_at_its_limit_says_so(pair):
+    # With the user still talking, as the brain would have stopped it otherwise - which it tells them.
+    satellite, fake, serving = pair
+    feed = satellite.listen()
+    fake.say("audio_end", reason="limit")
+    assert wait_for(lambda: feed.ended) and feed.limit
+
+    # Not on a press, nor when the brain stops it.
+    feed = satellite.listen()
+    fake.say("audio_end", reason="pressed")
+    assert wait_for(lambda: feed.ended) and not feed.limit
+    feed = satellite.listen()
+    satellite.stop_listening(feed)
+    assert feed.ended and not feed.limit
+
+
 def test_a_wake_says_how_much_of_its_recording_is_from_before_it(pair):
     # In samples - or nothing, from a satellite which doesn't say, when the session
     # goes by its own setting.

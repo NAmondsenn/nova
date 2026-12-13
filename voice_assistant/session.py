@@ -95,6 +95,11 @@ CUT_IN_PRE_ROLL = 0.5
 # falling sound.
 CONVERSATION_LEFT = "I'll leave it there."
 UNASKED_ENDS = ("idle", "not for nova", "failed")
+# Said in front of the reply to a request whose recording ran to its limit - thresholds.recording_timeout, or a
+# conversation's longest_turn - with the user still talking, so its start isn't answered as if it were the
+# whole. And what a note saved in such a request ends with, as its file is read long after that was said.
+CUT_SHORT = "That was as long as I can listen for, so I only caught the start."
+NOTE_CUT_SHORT = "(Cut off here: that was as long as Nova can listen for.)"
 # What Home Assistant's switch has the session take as typed, so a conversation is started by
 # the one piece of code which starts one for the phrase - with its refusals, its words and its
 # sound - rather than a second copy of them.
@@ -371,6 +376,8 @@ class Session:
         self._held_lock = threading.Lock()
         # While a turn answers something typed in Home Assistant, rather than said - see _here.
         self._typing = False
+        # While the turn being worked out is one whose recording ran to its limit - see _save_note.
+        self._cut_short = False
         # The sessions of the user's room, this one first, whose music a conversation
         # here holds - just this one outside a conversation. See _converse.
         self._room_held: List["Session"] = [self]
@@ -1688,6 +1695,10 @@ class Session:
                 # answer: its file may yet land, and a copy on the list as well would be a duplicate.
                 return self._note_on_the_list(text, self.brain.not_connected(name))
             satellite = session.satellite
+        if self._cut_short:
+            # Dictated in a request which was cut off at the recording's limit: the file says so, as it
+            # would otherwise look whole. Not a line on the notepad list, which has no room for it.
+            text = f"{text.rstrip()}\n\n{NOTE_CUT_SHORT}"
         # The satellite refuses it too, but a runaway reply shouldn't have to cross the link first.
         if len(text) > MOST_TEXT:
             return self._note_not_saved(TOO_LONG, name)
@@ -2242,8 +2253,14 @@ class Session:
         # can tell, when its feed did - the press is what makes that worth saying.
         if report.get("ended_by") == "feed ended" and feed.pressed:
             report["ended_by"] = "pressed"
+        # And one the satellite ended at its own limit, which comes a moment before the brain's, ran
+        # to the limit as much as one the recorder ended there.
+        elif report.get("ended_by") == "feed ended" and feed.limit:
+            report["ended_by"] = "limit"
         # So the log of timings says which of the ways to end a recording did.
         timeline.note(ended_by=report.get("ended_by"))
+        # The user was still talking, so only the start of what they said was heard - see CUT_SHORT.
+        cut_short = report.get("ended_by") == "limit"
         # An answer the user ended with a press, having said nothing, is their changing
         # their mind, as one begun on a press is.
         pressed = pressed or feed.pressed
@@ -2329,7 +2346,7 @@ class Session:
         # Looked at first, as the conversation may be ended from elsewhere while the reply is worked out or
         # said - a mute, or Home Assistant's switch - after which nothing more is listened for.
         conversation_on = self._conversation_here()
-        heard_over, asked = self._reply_to(text, follow_up=follow_up, timeline=timeline)
+        heard_over, asked = self._reply_to(text, follow_up=follow_up, timeline=timeline, cut_short=cut_short)
         # In a conversation, its own next turn is the answer - see _converse.
         if heard_over is not None or not asked or conversation_on or self._conversation_here():
             return heard_over
@@ -2424,7 +2441,8 @@ class Session:
         finally:
             follow_up_timeline.save(self.latency_file)
 
-    def _reply_to(self, text: str, follow_up: bool, timeline: Timeline) -> Tuple[Optional[Dict], bool]:
+    def _reply_to(self, text: str, follow_up: bool, timeline: Timeline,
+                  cut_short: bool = False) -> Tuple[Optional[Dict], bool]:
         """
         Everything in a turn once the user's words are known, heard or typed: has the
         conversation work out the reply (see conversation.py), plays its sounds and says
@@ -2434,6 +2452,9 @@ class Session:
             text: What the user said or typed.
             follow_up: True when it answers a question the assistant just asked.
             timeline: The Timeline to mark each stage on.
+            cut_short: True when the recording ran to its limit with the user still talking, so
+                text is only the start of what they said: CUT_SHORT is said in front of the reply,
+                and a note saved in the turn says so too.
 
         Returns:
             (the wake word heard over the reply, or None) and whether the reply asked
@@ -2448,7 +2469,13 @@ class Session:
         conversing = self._conversation_here()
         # Everything between hearing the request and answering it - see conversation.py.
         with self._conversation_lock:
-            reply = self.conversation.handle(text, follow_up=follow_up, timeline=timeline)
+            # Only while this turn's own words are acted on, under the lock a routine run by itself
+            # holds too, so a note of its is never marked.
+            self._cut_short = cut_short
+            try:
+                reply = self.conversation.handle(text, follow_up=follow_up, timeline=timeline)
+            finally:
+                self._cut_short = False
 
         if reply.listen_again:
             # Known to be a question before it's said, so an answer typed back while it
@@ -2458,9 +2485,13 @@ class Session:
             self._play_sound(sound, volume=self.volume.get(category))
         if reply.shown:
             self._show(f"{self.assistant_name}: {reply.shown}")
+        say = reply.say
+        if cut_short and not reply.not_for_me:
+            # Whatever the reply, even only a sound - but never to speech from what's playing.
+            say = f"{CUT_SHORT} {say}".strip()
         heard_over = None
-        if reply.say:
-            heard_over = self._say(reply.say, timeline=timeline, listen=True)
+        if say:
+            heard_over = self._say(say, timeline=timeline, listen=True)
         # Once it's said, talked over or not - or when there was nothing to say.
         self._run_after(reply.after)
         if conversing:
