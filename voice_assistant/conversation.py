@@ -21,8 +21,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple, Union
 
-from voice_assistant.actions import (LET_ME_THINK, PC_NOT_IN_A_ROUTINE, Action, ActionExecutor, ActionResult, Choice,
-                                     confirm)
+from voice_assistant.actions import LET_ME_THINK, Action, ActionExecutor, ActionResult, Choice, confirm
 from voice_assistant.clock_ringing import Where, heard_in
 from voice_assistant.devices import told_claude
 from voice_assistant.intents import told_to_stop
@@ -51,6 +50,12 @@ LIGHTS_TIMEOUT = 1.5
 # Said when Claude takes what it heard for speech from what's playing, while it was told
 # nothing plays - as when nothing was caught at all.
 NOT_CAUGHT = "Sorry, I didn't catch that."
+
+# Said for a routine's step which would shut down or restart a computer - one rule, however the step is worded
+# and whether or not it would have asked first, as a routine may run by itself with nobody there.
+POWER_NOT_IN_A_ROUTINE = "A routine can't shut down or restart a computer. Ask me yourself."
+# The tools which do that - Claude's, the local rules' and the yes to Nova's question.
+POWER_TOOLS = ("pc_power", "press_pc_button", "mac_power")
 
 # Said for an action which raised - see Conversation._execute.
 COULDNT_DO = "Sorry, I couldn't do that."
@@ -603,16 +608,10 @@ class Conversation:
         # to have landed first.
         self.music.wait()
         refused = ActionExecutor.routine_refusals() if in_routine else {}
-        results = [ActionResult(False, refused[action.tool]) if action.tool in refused else self._execute(action)
-                   for action in actions]
-        if not in_routine:
-            return results
-        # Shutting down or restarting the PC asks first in a conversation, or whenever Claude chose it,
-        # and a routine's question is never answered (see handle), so it's left undone and said so
-        # rather than asked.
-        return [ActionResult(False, PC_NOT_IN_A_ROUTINE)
-                if result.ok and isinstance(result.ask_first, Action) and result.ask_first.tool == "press_pc_button"
-                else result for result in results]
+        return [ActionResult(False, refused[action.tool]) if action.tool in refused
+                else ActionResult(False, POWER_NOT_IN_A_ROUTINE) if in_routine and _power(action)
+                else self._execute(action)
+                for action in actions]
 
     def _execute(self, action: Action) -> ActionResult:
         """
@@ -662,6 +661,11 @@ class Conversation:
         if self.chime_enabled:
             return Reply(sounds=[("success_chime.wav", "general")])
         return Reply(shown=message)
+
+
+def _power(action: Action) -> bool:
+    """Whether an action would shut down or restart a computer."""
+    return action.tool in POWER_TOOLS and action.params.get("action") in ("off", "restart")
 
 
 def agreed(text: str) -> Optional[bool]:

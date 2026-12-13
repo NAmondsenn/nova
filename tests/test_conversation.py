@@ -1217,14 +1217,43 @@ def test_at_the_pc_the_yes_presses_once_the_chime_has_played(tmp_path):
     assert home.pressed == ["button.desk_off"]
 
 
+POWER_REFUSED = "A routine can't shut down or restart a computer. Ask me yourself."
+
+
 def test_a_routines_step_in_a_conversation_leaves_shutting_down_undone(tmp_path):
     # Its question would never be answered, as a routine's never is - and one run by itself has nobody there.
     routine = {"name": "Night", "phrases": ["night night"], "steps": ["shut down the pc", "restart the pc"]}
     conversation, home, llm = _pc_talk(tmp_path, routines=FakeRoutines(routine))
     reply = conversation.handle("night night")
-    assert reply.say == ("A routine can't shut down or restart the PC without asking you first. "
-                         "A routine can't shut down or restart the PC without asking you first.")
+    assert reply.say == f"{POWER_REFUSED} {POWER_REFUSED}"
     assert not reply.listen_again and home.pressed == [] and conversation.asked_first is None
+
+
+def test_a_routine_never_shuts_down_or_restarts_a_computer_however_its_step_is_worded(tmp_path):
+    # Worded as the local rules have it, the step shut the PC down at once with no question; worded any
+    # other way it went to Claude, asked, and was refused - with a sentence untrue of the first.
+    routine = {"name": "Night", "phrases": ["night night"],
+               "steps": ["shut down my pc", "power down my pc", "tell me a joke"]}
+    conversation, home, llm = _pc_conversation(
+        tmp_path, _answer("Okay.", Action("pc_power", {"action": "off"}, from_model=True)),
+        _answer("Why did the chicken cross the road?"))
+    conversation.routines = FakeRoutines(routine)
+    reply = conversation.handle("night night")
+    assert reply.say == f"{POWER_REFUSED} {POWER_REFUSED} Why did the chicken cross the road?"
+    assert home.pressed == [] and conversation.asked_first is None
+
+
+@pytest.mark.parametrize("action", ["off", "restart"])
+def test_a_routine_never_shuts_down_or_restarts_the_mac(action):
+    actions = FakeActions()
+    intents = FakeIntents({"bedtime": _answer("Okay.", Action("mac_power", {"action": action}))})
+    routine = {"name": "Night", "phrases": ["night night"], "steps": ["bedtime"]}
+    reply = _conversation(intents=intents, actions=actions, routines=FakeRoutines(routine)).handle("night night")
+    assert reply.say == POWER_REFUSED and actions.run == []
+    # Sleep and lock are still a routine's to do.
+    intents.handles["bedtime"] = _answer("Okay.", Action("mac_power", {"action": "sleep"}))
+    _conversation(intents=intents, actions=actions, routines=FakeRoutines(routine)).handle("night night")
+    assert actions.run == ["mac_power"]
 
 
 def test_with_the_chime_off_it_says_shutting_down(tmp_path):
