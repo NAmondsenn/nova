@@ -169,6 +169,19 @@ const FOUND_FOR = 2000;
 // What is said under a section's settings, by the section's id.
 const SETTINGS_HINTS = { journeys: "Places are your zones in Home Assistant." };
 
+// The words a choice is shown in, by its setting and then its word in config.yaml, which is
+// still what is saved. A choice not here reads well as its word with a capital ("Navidrome").
+const CHOICE_WORDS = {
+  "conversation.talk_over": {
+    voice_at_computers: "Your voice, at a computer with headphones",
+    voice: "Your voice, anywhere",
+    wake_word_or_press: "The wake word or a press",
+  },
+  "conversation.bigger_model": { "claude-sonnet-5-5": "Sonnet 5.5", "claude-opus-5-5": "Opus 5.5" },
+  "computer.search_site": { duckduckgo: "DuckDuckGo" },
+  "journeys.distance_unit": { km: "Kilometres" },
+};
+
 const DAY = 24 * 60 * 60 * 1000;
 
 // The screens wide enough for the list and a section side by side, as settings.css has them.
@@ -3391,7 +3404,7 @@ function choiceInput(setting) {
     select.append(none);
   }
   for (const choice of setting.choices) {
-    const option = element("option", capitalised(choice));
+    const option = element("option", CHOICE_WORDS[setting.key]?.[choice] || capitalised(choice));
     option.value = choice;
     select.append(option);
   }

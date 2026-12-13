@@ -368,6 +368,28 @@ test("a choice left empty says none is chosen yet, before the choices", async ()
   assert.equal(shown.input("music.player").value, "");
 });
 
+test("a choice is shown in proper words while what is saved stays the setting's own word", async () => {
+  const shown = page();
+  await arrived(shown);
+  const choice = (key, choices, value) => ({ ...SETTINGS[0], key, kind: "text", choices, value });
+  shown.answers.state = { ...STATE, settings: [
+    choice("conversation.talk_over", ["voice_at_computers", "voice", "wake_word_or_press"], "voice_at_computers"),
+    choice("conversation.bigger_model", ["claude-sonnet-5-5", "claude-opus-5-5"], "claude-sonnet-5-5"),
+    choice("computer.search_site", ["google", "duckduckgo", "bing"], "duckduckgo"),
+    choice("journeys.distance_unit", ["miles", "km"], "km"),
+  ] };
+  await shown.context.load();
+  const texts = (key) => shown.input(key).children.map((option) => option.textContent);
+  assert.deepEqual(texts("conversation.talk_over"),
+    ["Your voice, at a computer with headphones", "Your voice, anywhere", "The wake word or a press"]);
+  assert.deepEqual(texts("conversation.bigger_model"), ["Sonnet 5.5", "Opus 5.5"]);
+  assert.deepEqual(texts("computer.search_site"), ["Google", "DuckDuckGo", "Bing"]);
+  assert.deepEqual(texts("journeys.distance_unit"), ["Miles", "Kilometres"]);
+  // The option's value is still the word config.yaml holds, so a save writes that.
+  assert.equal(shown.input("conversation.talk_over").value, "voice_at_computers");
+  assert.equal(shown.input("computer.search_site").children[1].value, "duckduckgo");
+});
+
 test("the bar is hidden while nothing is changed", async () => {
   const shown = page();
   await arrived(shown);
