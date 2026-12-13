@@ -47,6 +47,10 @@ logger = logging.getLogger(__name__)
 KINDS = {"off": "shutdown", "restart": "restart", "sleep": "sleep", "screen_off": "monitorsleep", "lock": "lock"}
 # What's asked before shutting down or restarting in a conversation, or for Claude.
 ASKED = {"off": "Shut down the PC?", "restart": "Restart the PC?"}
+# What's asked before anything at all is done to the PC's power for Claude, when the user's own words
+# never asked for it - see ActionExecutor.offer_pc_power.
+OFFERED = {**ASKED, "on": "Turn the PC on?", "sleep": "Put the PC to sleep?",
+           "screen_off": "Turn the PC's screen off?", "lock": "Lock the PC?"}
 # What's said as each button is pressed - kept for the log, and said if the chime's off.
 PRESSED = {"off": "Shutting down the PC.", "restart": "Restarting the PC.", "sleep": "Putting your PC to sleep.",
            "screen_off": "Turning your PC's screen off.", "lock": "Locking your PC."}
@@ -245,7 +249,8 @@ class PCPower:
             return None, None, {"success": False, "message": f"Which PC, {', '.join(names[:-1])} or {names[-1]}?"}
         return fits[0], snapshot, None
 
-    def act(self, action: str, name: Optional[str] = None, defer: bool = False, ask: bool = False) -> Dict:
+    def act(self, action: str, name: Optional[str] = None, defer: bool = False, ask: bool = False,
+            offer: bool = False) -> Dict:
         """
         Does what was asked of the PC, confirming a success with the chime.
 
@@ -255,6 +260,7 @@ class PCPower:
             defer: Whether to leave pressing the button until the confirmation has been given
                 - the chime - as at the PC, checked first so the reply is still true.
             ask: Whether shutting down or restarting asks first, as in a conversation or for Claude.
+            offer: Whether anything at all asks first - see OFFERED.
 
         Returns:
             {"success", "message"}, with "chime" for a success which is confirmed by the
@@ -277,6 +283,8 @@ class PCPower:
                     return {"success": False, "message": "There's no Wake-on-LAN button for your PC in Home Assistant."}
                 return {"success": False, "message": "I don't know which Wake-on-LAN button wakes your PC yet. "
                                                      "Choose it on the settings page, under Calendars and lists."}
+            if offer:
+                return self._asking(action, name, OFFERED)
             return self._chimed(self._press(pc.wake, "Wake-on-LAN", "Turning your PC on."))
         if not pc.on:
             return {"success": False,
@@ -285,14 +293,19 @@ class PCPower:
         missing = self._missing(pc, action)
         if missing:
             return missing
-        if ask and action in ASKED:
-            return {"success": True, "message": ASKED[action],
-                    "ask_first": Action("press_pc_button", {"action": action, "name": name})}
+        if offer or (ask and action in ASKED):
+            return self._asking(action, name, OFFERED if offer else ASKED)
         button, kind = pc.buttons[KINDS[action]], KINDS[action]
         if defer:
             return {"success": True, "message": PRESSED[action], "chime": True,
                     "after_said": lambda: self._press(button, kind, PRESSED[action])}
         return self._chimed(self._press(button, kind, PRESSED[action]))
+
+    @staticmethod
+    def _asking(action: str, name: Optional[str], questions: Dict[str, str]) -> Dict:
+        """The question asked first, with what a yes runs."""
+        return {"success": True, "message": questions[action],
+                "ask_first": Action("press_pc_button", {"action": action, "name": name})}
 
     @staticmethod
     def _chimed(reply: Dict) -> Dict:

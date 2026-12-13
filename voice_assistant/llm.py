@@ -80,6 +80,12 @@ READ_FAILED = "That couldn't be read."
 # so "forget" or "together" isn't one. See LLMHandler._asked_to_download.
 DOWNLOAD_WORDS = re.compile(r"\b(?:download|get)\b", re.IGNORECASE)
 
+# The words which ask for something done to a computer's power - "put my PC to sleep", "reboot", "lock the
+# computer" - whole, so Claude's pc_power is only run when the user's own words asked for it, as a download
+# is. See LLMHandler._asked_for_power.
+POWER_WORDS = re.compile(r"\b(?:pc|computer|laptop|desktop|screen|monitor|shut|shutdown|restart|reboot|sleep|lock|"
+                         r"wake|boot|power)\b", re.IGNORECASE)
+
 # Claude's way to say what it heard was speech from what's playing - a line from a film,
 # picked up as if said to Nova - rather than a request. Offered with every request, as is
 # what the instructions say of it, so neither changes as a film starts or stops, and the
@@ -440,6 +446,22 @@ class LLMHandler:
         if self.history and not any(offer in (self.history[-1].get("assistant") or "") for offer in OFFERS):
             said.append(self.history[-1].get("user") or "")
         return any(DOWNLOAD_WORDS.search(words) for words in said)
+
+    def _asked_for_power(self, text: str) -> bool:
+        """
+        Whether the user's own words asked for something done to a computer's power, in what they just
+        said or in the exchange before it, so "the desk one" answering "Which PC?" still counts. Never the
+        assistant's own words - nor what Claude read from outside, a web page or an event's title, which
+        could otherwise put the PC to sleep or lock it unasked.
+
+        Args:
+            text: What the user just said.
+
+        Returns:
+            True if one of POWER_WORDS is among their words, now or in the exchange before.
+        """
+        said = [text] + ([self.history[-1].get("user") or ""] if self.history else [])
+        return any(POWER_WORDS.search(words) for words in said)
 
     @staticmethod
     def _action_from_tool_use(block) -> Action:
@@ -947,6 +969,7 @@ class LLMHandler:
             # Nor is anything downloaded unless the user's own words asked for it - see
             # _asked_to_download. Read now, before this exchange is in the history.
             asked_to_download = self._asked_to_download(text)
+            asked_for_power = self._asked_for_power(text)
 
             # What a read tool gives is for Claude alone, and never said as it is - so one
             # still in the final response, beside another tool, past MOST_READS or with no
@@ -985,6 +1008,15 @@ class LLMHandler:
             if not asked_to_download and any(action.tool == "download_music" for action in actions):
                 logger.info("Claude asked for a download the user's words didn't, so it's offered instead")
                 actions = [Action("offer_download", dict(action.params)) if action.tool == "download_music"
+                           else action for action in actions]
+
+            # Nor is anything done to a computer's power that the user's own words didn't ask for: it's
+            # asked first, by Nova's own offer_pc_power, for a plain yes. Its state is only read.
+            if not asked_for_power and any(action.tool == "pc_power" and action.params.get("action") != "status"
+                                           for action in actions):
+                logger.info("Claude asked for the PC's power the user's words didn't, so it's asked first")
+                actions = [Action("offer_pc_power", dict(action.params))
+                           if action.tool == "pc_power" and action.params.get("action") != "status"
                            else action for action in actions]
 
             # Without a note's text, which is never logged - see actions.NOT_LOGGED.

@@ -1167,6 +1167,27 @@ def test_claudes_other_power_words_still_just_chime(tmp_path, action, button):
     assert conversation.handle("is the thing on my desk on").say == "Your PC's on." and home.pressed == []
 
 
+@pytest.mark.parametrize("action, asked, button", [
+    ("sleep", "Put the PC to sleep?", "button.desk_sleep"), ("lock", "Lock the PC?", "button.desk_lock"),
+    ("screen_off", "Turn the PC's screen off?", "button.desk_dark"), ("off", "Shut down the PC?", "button.desk_off")])
+def test_claudes_power_command_the_users_words_didnt_ask_for_is_asked_first(tmp_path, action, asked, button):
+    # As Claude makes it once the user's own words never asked for the computer's power - see LLMHandler.
+    conversation, home, llm = _pc_conversation(
+        tmp_path, _answer("Okay.", Action("offer_pc_power", {"action": action})), satellite="macbook")
+    reply = conversation.handle("I'm off to bed")
+    assert (reply.say, reply.listen_again, home.pressed) == (asked, True, [])
+    reply = conversation.handle("yes", follow_up=True)
+    assert reply.sounds == [("success_chime.wav", "general")] and home.pressed == [button]
+
+
+def test_claudes_power_command_offered_and_answered_no_presses_nothing(tmp_path):
+    conversation, home, llm = _pc_conversation(
+        tmp_path, _answer("Okay.", Action("offer_pc_power", {"action": "lock"})), satellite="macbook")
+    conversation.handle("I'm off to bed")
+    assert conversation.handle("no", follow_up=True).say == "Okay, I'll leave it."
+    assert home.pressed == []
+
+
 def _pc_talk(tmp_path, *replies, at_pc=False, **settings):
     """As _pc_conversation, in an open conversation at the satellite the actions are for."""
     home = FakePCHome()

@@ -149,6 +149,25 @@ def test_the_request_which_made_an_offer_doesnt_count_for_its_answer(llm, asked,
     assert llm.process_query("yeah, get it")["actions"][0].tool == "download_music"
 
 
+@pytest.mark.parametrize("said", ["put my PC to sleep", "lock the computer", "could you reboot the thing on my desk",
+                                  "power down the desktop", "turn the screen off", "wake my pc up"])
+def test_a_computers_power_asked_for_in_words_is_claudes_to_do(llm, said):
+    llm.client = FakeClient(_reply("Okay.", _tool("pc_power", action="sleep")))
+    assert llm.process_query(said)["actions"] == [Action("pc_power", {"action": "sleep"}, from_model=True)]
+
+
+@pytest.mark.parametrize("action", ["on", "off", "restart", "sleep", "screen_off", "lock"])
+def test_a_computers_power_not_asked_for_in_words_is_only_offered(llm, action):
+    # Held to the user's own words, as a download is: text Claude read from outside - a web page,
+    # an event's title - mustn't be able to put the PC to sleep or lock it, unasked.
+    llm.client = FakeClient(_reply("Okay.", _tool("pc_power", action=action)))
+    assert llm.process_query("I'm off to bed, what's on tomorrow?")["actions"] == [
+        Action("offer_pc_power", {"action": action})]
+    # Its status is only read.
+    llm.client = FakeClient(_reply("Okay.", _tool("pc_power", action="status")))
+    assert llm.process_query("I'm off to bed")["actions"][0].tool == "pc_power"
+
+
 def test_only_a_download_is_offered_instead(llm):
     llm.client = FakeClient(_reply("Okay.", _tool("play_music", **GOOBA_DOWNLOAD),
                                    _tool("download_music", use_id="toolu_2", **GOOBA_DOWNLOAD)))

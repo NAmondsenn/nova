@@ -3017,7 +3017,7 @@ def test_claude_cant_press_the_pcs_button_itself():
     assert executor.execute(Action("press_pc_button", {"action": "off"})).confirm == "chime"
     ActionExecutor(pc=pc, at_pc=lambda: True, pc_name=lambda: "Desk PC").execute(
         Action("press_pc_button", {"action": "restart", "name": "Desk PC"}))
-    assert executor.execute(Action("press_pc_button", {"action": "sleep"})).ok is False
+    assert executor.execute(Action("press_pc_button", {"action": "status"})).ok is False
     assert pc.asked == [("act", "off", None), ("act", "restart", "Desk PC")] and pc.asking == [False, False]
 
 

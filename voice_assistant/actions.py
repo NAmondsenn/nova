@@ -94,6 +94,8 @@ MICROPHONE_MUTED = "The microphone's muted."
 # What's said when a routine's step asks for one: run by itself, at its time or from the settings page, a
 # routine would leave one on with nobody there and no turns to end it - and the room's other satellite quiet.
 NOT_IN_A_ROUTINE = "A routine can't start a conversation."
+# What may be done to the PC's power once the user has said yes to Nova's question - see press_pc_button.
+OFFERED_POWER = ("on", "off", "restart", "sleep", "screen_off", "lock")
 # What's said when one is asked for at a satellite which doesn't know a conversation's messages - one not
 # updated since the brain was - where its turns would be ordinary listens, and it would mute Windows'
 # microphone again at the end of each.
@@ -3245,20 +3247,34 @@ class ActionExecutor:
         talking = self.conversation is not None and self.conversation.on_at(self.satellite)
         return self.pc.act(action or "", name or None, defer=at_pc, ask=talking or from_model)
 
-    # Only ever run by the conversation, on the user's yes to pc_power's question - so Claude,
-    # which isn't offered it, can't shut the PC down without one.
+    # Only ever run by the conversation, on the user's yes to pc_power's or offer_pc_power's question - so
+    # Claude, which isn't offered it, can't shut the PC down without one.
     @tool(
-        "Shut down or restart the PC, once the user has said yes.",
+        "Do what was asked of the PC's power, once the user has said yes.",
         needs="pc",
         required=["action"],
         for_model=False,
-        action={"type": "string", "enum": ["off", "restart"]},
+        action={"type": "string", "enum": list(OFFERED_POWER)},
         name={"type": "string", "description": "Which PC, as the user said it, or left out."},
     )
     def press_pc_button(self, action: Optional[str] = None, name: Optional[str] = None):
-        if action not in ("off", "restart"):
+        if action not in OFFERED_POWER:
             return {"success": False, "message": "I didn't catch what to do with your PC."}
         return self.pc.act(action, name or None, defer=self.at_pc())
+
+    # Run in place of Claude's pc_power when the user's own words never asked for the computer's power (see
+    # LLMHandler.process_query), as a download is offered - so text Claude read from outside can't work it.
+    @tool(
+        "Ask before doing something to the PC's power, for a plain yes.",
+        needs="pc",
+        required=["action"],
+        for_model=False,
+        action={"type": "string", "enum": list(OFFERED_POWER)},
+        name={"type": "string", "description": "Which PC, as Claude gave it, or left out."},
+    )
+    def offer_pc_power(self, action: Optional[str] = None, name: Optional[str] = None):
+        at_pc = self.at_pc()
+        return self.pc.act(action or "", name or (self.pc_name() if at_pc else None), defer=at_pc, offer=True)
 
     # The Mac's power, done by the Mac itself - see computers.py and mac_power.py. Only ever run by the local
     # rules, said at the Mac, and the yes to its question: Claude, which isn't offered it, can't shut the Mac down.
