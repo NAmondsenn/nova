@@ -328,10 +328,21 @@ function unlock() {
   withSound((made) => made.start());
 }
 
+// On a phone, the tap which starts the story also asks for the whole screen, so the browser's bars are
+// out of the way; the phone's back gesture leaves it, and the story carries on. A computer's window is
+// left as it is. Only a tap may ask, and a refusal (an iPhone's browser has no full screen) changes nothing.
+function fillScreen() {
+  const page = document.documentElement;
+  if (document.fullscreenElement || typeof page.requestFullscreen !== "function") return;
+  if (typeof globalThis.matchMedia !== "function" || !globalThis.matchMedia("(hover: none) and (pointer: coarse)").matches) return;
+  page.requestFullscreen({ navigationUI: "hide" }).catch(() => {});
+}
+
 // A tap on a half of the story: on the right goes on, on the left goes back. The intro says "Tap to
 // start", and there is nowhere back from it, so a tap on either half goes on.
 function tapped(side) {
   const onIntro = cards[shown].kind === "intro";
+  if (onIntro) fillScreen();
   unlock();
   if (side > 0 || onIntro) go(shown + 1, true);
   else go(shown - 1, false);
