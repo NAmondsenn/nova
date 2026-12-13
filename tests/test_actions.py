@@ -30,6 +30,8 @@ from voice_assistant.volume import VolumeControl
 # What follows a part's need for Home Assistant when it isn't set up, written out here rather than imported,
 # so that a change to the words is a change to a test too.
 NO_HOME = "which isn't set up. Add its address on the settings page, in Everything else, and its token in Keys."
+# And the music's, without a player - the fallback, where the session gives none of its own.
+NO_PLAYER = "Music needs a music player, which isn't set up. Choose Navidrome or Spotify on the settings page, in Music."
 # And SoulSync's.
 NO_SOULSYNC = "which isn't set up. Add its address on the settings page, in Music, and its key in Keys."
 
@@ -156,7 +158,7 @@ def test_only_tools_which_can_work_are_offered(make_executor):
 
 def test_a_tool_asked_for_without_what_it_needs_says_so(make_executor):
     result = ActionExecutor().execute(Action("play_music", {"query": "Drake"}))
-    assert result.ok is False and result.say == "The music isn't available right now."
+    assert result.ok is False and result.say == NO_PLAYER
 
 
 def test_an_explicit_pause_keeps_the_music_paused_afterwards(make_executor):
@@ -696,7 +698,7 @@ def test_a_failure_on_another_satellite_is_said_and_not_raised(pair):
 def test_another_satellite_with_no_music_says_so(pair, make_executor):
     pair.pi.elsewhere = lambda said: (make_executor(None, satellite="pc"), None)
     result = pair.pi.execute(Action("play_music", {"query": "Drake", "on": "the PC"}))
-    assert (result.ok, result.say) == (False, "The music isn't available right now.")
+    assert (result.ok, result.say) == (False, NO_PLAYER)
 
 
 def test_playing_elsewhere_waits_for_what_is_on_its_way_to_that_satellite_first(pair):
@@ -3433,7 +3435,7 @@ def test_find_new_music_is_offered_with_the_music_and_not_without(make_executor,
     assert offered["find_new_music"]["input_schema"]["required"] == []
     assert "something new" in offered["find_new_music"]["description"]
     assert "find_new_music" not in {schema["name"] for schema in make_executor(config=config).tool_schemas()}
-    assert make_executor(config=config).execute(FIND_NEW).say == "The music isn't available right now."
+    assert make_executor(config=config).execute(FIND_NEW).say == NO_PLAYER
 
 
 def test_new_music_playlist_missing(make_executor, make_config):
@@ -3464,7 +3466,8 @@ def test_find_new_music_with_no_playlist_set(make_executor, make_config):
     player = FakePlaylistPlayer(["Discovery Shuffle"])
     for config in (make_config(new_music={"playlist": "  "}), make_config(), None):
         result = make_executor(player, config=config).execute(FIND_NEW)
-        assert (result.ok, result.say) == (False, "No new-music playlist is set. It goes in Settings, under Music.")
+        assert (result.ok, result.say) == (
+            False, "New music needs a playlist, which isn't set up. Name one on the settings page, in Music.")
     assert player.played == []
 
 
@@ -3549,7 +3552,8 @@ def test_whats_new_is_read_by_claude_and_needs_downloads(make_executor):
 
 def test_whats_new_when_navidrome_isnt_set_up_or_cant_be_asked(make_executor, monkeypatch):
     result = _whats_new(make_executor, None, monkeypatch=monkeypatch)
-    assert (result.ok, result.say) == (False, "Navidrome isn't set up yet.")
+    assert (result.ok, result.say) == (False, "That needs Navidrome, which isn't set up. Add its address and user on "
+                                              "the settings page, in Music, and its password in Keys.")
     result = _whats_new(make_executor, FakeNewestLibrary(error=requests.ConnectionError("http://nd/rest/x?t=abc123token")),
                         monkeypatch=monkeypatch)
     assert (result.ok, result.say) == (False, "I can't reach Navidrome right now.")
@@ -4001,7 +4005,7 @@ def test_with_no_music_the_playlist_tools_say_so_and_are_not_offered(make_execut
     executor = make_executor(playlist_changes=RecordingPlaylistChanges())
     assert not {"add_to_playlists", "take_off_playlists", "make_playlist", "like_song"} & {
         schema["name"] for schema in executor.tool_schemas()}
-    assert executor.execute(Action("like_song", {}, from_model=True)).say == "The music isn't available right now."
+    assert executor.execute(Action("like_song", {}, from_model=True)).say == NO_PLAYER
 
 
 def test_playlists_offline_say_so_without_asking(make_executor, monkeypatch):

@@ -34,8 +34,23 @@ PLAYERS = ("navidrome", "spotify")
 # runs, and makes a player with it as each satellite connects - see _note_no_music.
 _NOTED: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
 
-# Why there's no music on a new install, until a player is chosen.
-NOT_CHOSEN = "Music isn't set up yet. Choose Navidrome or Spotify in Settings, under Music."
+
+def _on_the_page(spoken: bool) -> str:
+    """Where a section of the settings page is, as said - on the page, which the page itself needn't say."""
+    return "on the settings page, " if spoken else ""
+
+
+def _not_chosen(spoken: bool = True) -> str:
+    """Why there's no music on a new install, until a player is chosen."""
+    return f"Music needs a music player, which isn't set up. Choose Navidrome or Spotify {_on_the_page(spoken)}in Music."
+
+
+# As it's said, where there are no settings to ask why - see actions.UNAVAILABLE.
+NOT_CHOSEN = _not_chosen()
+# Where all of Navidrome is set up, said after "... needs Navidrome, which isn't set up." where
+# what's missing of it isn't asked - _missing says the first piece alone.
+SET_UP_NAVIDROME = "Add its address and user on the settings page, in Music, and its password in Keys."
+
 
 # What people call their saved or starred songs when asking for them like a playlist -
 # and, since it arrives from speech, what speech-to-text makes of "liked songs": "light songs"
@@ -121,9 +136,8 @@ def make_player(config, speaker, volume, spotify_speaker: Optional[str] = None, 
     if choice not in PLAYERS:
         logger.warning(f"music.player is '{choice}', which isn't one of {', '.join(PLAYERS)} - no music")
         return None
-    missing = _missing(config, choice)
-    if missing:
-        _note_no_music(config, missing)
+    if _missing(config, choice):
+        _note_no_music(config, why_no_player(config))
         return None
 
     try:
@@ -140,13 +154,14 @@ def make_player(config, speaker, volume, spotify_speaker: Optional[str] = None, 
         return None
 
 
-def why_no_player(config) -> str:
+def why_no_player(config, spoken: bool = False) -> str:
     """
-    Why make_player gave no player, as the settings page tells the user - the first
-    thing it can see is missing, else a pointer to the log.
+    Why make_player gave no player, as the settings page tells the user - what isn't set
+    up and where it goes, for the first thing it can see is missing, else a pointer to the log.
 
     Args:
         config: Configs loaded from config.yaml, as make_player had them.
+        spoken: Whether it's said rather than shown on the page, so the page is named too.
 
     Returns:
         A sentence saying what to do, or where to look.
@@ -154,25 +169,26 @@ def why_no_player(config) -> str:
     choice = _chosen(config)
     if not choice:
         # A new install's: music is one of the parts which needn't be set up.
-        return NOT_CHOSEN
+        return _not_chosen(spoken)
     if choice not in PLAYERS:
         # Which make_player logged - so it isn't either one's to be blamed.
-        return "Nova's music player isn't Navidrome or Spotify. Choose one in Settings, under Music."
+        return f"Nova's music player isn't Navidrome or Spotify. Choose one {_on_the_page(spoken)}in Music."
     name = "Spotify" if choice == "spotify" else "Navidrome"
-    return _missing(config, choice) or f"Nova couldn't set up {name} - Recent problems, in Status, says why."
+    missing = _missing(config, choice, spoken)
+    if missing:
+        return f"Music needs {name}, which isn't set up. {missing}"
+    return f"Nova couldn't set up {name} - Recent problems, in Status, says why."
 
 
 def why_no_music(config) -> str:
     """
-    What Nova says when it's asked for music and has no player: why_no_player, saying first that music
-    isn't set up when something it needs is missing.
+    What Nova says when it's asked for music and has no player: why_no_player, said.
 
     Args:
         config: Configs loaded from config.yaml, as make_player had them.
     """
-    choice = _chosen(config)
-    missing = _missing(config, choice) if choice in PLAYERS else None
-    return f"Music isn't set up yet. {missing}" if missing else why_no_player(config)
+    return why_no_player(config, spoken=True)
+
 
 
 def _chosen(config) -> str:
@@ -195,9 +211,10 @@ def _note_no_music(config, why: str):
         logger.info(f"There's no music: {why}")
 
 
-def _missing(config, choice: str) -> Optional[str]:
+def _missing(config, choice: str, spoken: bool = True) -> Optional[str]:
     """
-    The first thing the chosen player needs which isn't set, as the page says it.
+    Where the first thing the chosen player needs which isn't set goes, said after
+    "... needs Navidrome, which isn't set up." - "its" is the player.
 
     make_player checks these before making the player, and why_no_player says them,
     so the two can't drift apart - a player which hasn't got one is never made, and
@@ -206,23 +223,25 @@ def _missing(config, choice: str) -> Optional[str]:
     Args:
         config: Configs loaded from config.yaml.
         choice: "navidrome" or "spotify".
+        spoken: Whether it's said rather than shown on the page, so the page is named too.
 
     Returns:
         A sentence saying what's missing and where it goes, or None if nothing is.
     """
+    page = _on_the_page(spoken)
     if choice == "spotify":
         if not os.getenv("SPOTIFY_CLIENT_ID") or not os.getenv("SPOTIFY_CLIENT_SECRET"):
-            return "Spotify's client ID and secret aren't set. Add them under Keys, then restart Nova."
+            return f"Add its client ID and secret {page}in Keys."
         if not os.getenv("SPOTIFY_REDIRECT_URI"):
             return "SPOTIFY_REDIRECT_URI isn't set. setup.sh puts it in Nova's .env - add it there, then restart Nova."
         return None
     settings = config.section("navidrome")
     if not (settings.get("url") or "").strip():
-        return "Navidrome's address isn't set. Add it in Settings, under Music."
+        return f"Add its address {page}in Music."
     if not (settings.get("username") or "").strip():
-        return "Navidrome's user isn't set. Add it in Settings, under Music."
+        return f"Add its user for Nova {page}in Music."
     if not os.getenv("NAVIDROME_PASSWORD"):
-        return "Navidrome's password isn't set. Add it under Keys, then restart Nova."
+        return f"Add its password {page}in Keys."
     return None
 
 

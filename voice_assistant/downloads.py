@@ -463,13 +463,14 @@ class Downloads:
         What stops a download being asked for, as it's said.
 
         Returns:
-            NOT_SET_UP without SoulSync's address or key, else what Navidrome is
-            missing, as the settings page says it - or None if nothing is.
+            NOT_SET_UP without SoulSync's address or key, else that Navidrome isn't set
+            up and where what it's missing goes - or None if nothing is.
         """
         address = (self.config.section("soulsync").get("url") or "").strip()
         if not address or not (os.getenv("SOULSYNC_API_KEY") or "").strip():
             return NOT_SET_UP
-        return music._missing(self.config, "navidrome")
+        missing = music._missing(self.config, "navidrome")
+        return f"Downloading music needs Navidrome, which isn't set up. {missing}" if missing else None
 
     def offer(self, query: Optional[str], search_type: Optional[str]) -> Optional[Dict]:
         """

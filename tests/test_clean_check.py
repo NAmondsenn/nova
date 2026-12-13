@@ -510,7 +510,8 @@ def test_a_check_wont_start_while_one_is_running(make_check):
 
 def test_a_check_wont_start_without_navidrome(store, music):
     check = CleanCheck(FakeEars(), FakeSwapper(), store, lambda: None, lambda: MusicFolder(music))
-    assert check.start() == {"success": False, "message": "Navidrome isn't set up, so the library can't be checked."}
+    assert check.start() == {"success": False, "message": "Checking the library needs Navidrome, which isn't set up. "
+                                                          "Add its address and user in Music, and its password in Keys."}
     assert check._thread is None
 
 
@@ -518,7 +519,8 @@ def test_with_clean_songs_switched_off_the_check_wont_start_and_says_where_the_s
     check = make_check(switch={"on": False})
 
     assert check.start() == {"success": False, "message": clean_check.SWITCHED_OFF}
-    assert "Keep clean songs out of the library" in clean_check.SWITCHED_OFF
+    assert clean_check.SWITCHED_OFF == ("Keeping clean songs out is switched off. Switch on \"Keep clean songs out of "
+                                        "the library\" in Music, to check the library.")
     assert check._thread is None and check.fakes.ears.heard == []
 
 

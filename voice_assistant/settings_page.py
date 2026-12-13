@@ -275,7 +275,7 @@ OLDER_NAMES = {"ANTHROPIC_API_KEY": ["Claude_API_Key"]}
 NO_GOOGLE = "Google's client ID and secret go under Keys, then restart Nova."
 # Said of the music when Nova's config isn't known, so neither player can be blamed - the
 # page's own words for it, in settings.js.
-NO_PLAYER = "Nova has no music player set up. Choose one in Settings, under Music."
+NO_PLAYER = "Music needs a music player, which isn't set up. Choose Navidrome or Spotify in Music."
 # What the page says of the parts which need Home Assistant, before it is set up, and to their buttons -
 # the page's own words for it too, in settings.js. "This" is the section, or what was pressed in it.
 NO_HOME = "This needs Home Assistant, which isn't set up. Add its address in Everything else, and its token in Keys."

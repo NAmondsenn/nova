@@ -1211,12 +1211,15 @@ def test_without_soulsync_or_navidrome_it_isnt_set_up(make_config, monkeypatch):
     monkeypatch.setenv("SOULSYNC_API_KEY", "made-up-key")
 
     config.apply({("navidrome", "url"): ""})
-    assert downloads.problem() == "Navidrome's address isn't set. Add it in Settings, under Music."
+    assert downloads.problem() == ("Downloading music needs Navidrome, which isn't set up. "
+                                   "Add its address on the settings page, in Music.")
     config.apply({("navidrome", "url"): "http://navidrome.local:4533", ("navidrome", "username"): ""})
-    assert downloads.problem() == "Navidrome's user isn't set. Add it in Settings, under Music."
+    assert downloads.problem() == ("Downloading music needs Navidrome, which isn't set up. "
+                                   "Add its user for Nova on the settings page, in Music.")
     config.apply({("navidrome", "username"): "nova"})
     monkeypatch.delenv("NAVIDROME_PASSWORD")
-    assert downloads.problem() == "Navidrome's password isn't set. Add it under Keys, then restart Nova."
+    assert downloads.problem() == ("Downloading music needs Navidrome, which isn't set up. "
+                                   "Add its password on the settings page, in Keys.")
 
 
 def test_soulsync_and_navidrome_are_made_from_the_settings_as_they_are_when_used(make_config, monkeypatch):

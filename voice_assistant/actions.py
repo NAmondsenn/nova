@@ -37,6 +37,7 @@ from voice_assistant.wrapped import describe as describe_wrapped
 from voice_assistant.google_calendar import named_by_address
 from voice_assistant.home_assistant import CANT_REACH, SET_UP as SET_UP_HOME, HomeAssistant, NotAllowed
 from voice_assistant.lists import NO_ANSWER, names_list
+from voice_assistant.music import NOT_CHOSEN, SET_UP_NAVIDROME
 from voice_assistant.navidrome import NavidromeChooser, NavidromeError, NavidromeLibrary
 from voice_assistant.satellite_names import listed
 from voice_assistant.soulsync import SET_UP as SET_UP_SOULSYNC
@@ -57,7 +58,7 @@ UNMUTE_UNKNOWN = 50
 # isn't set up, keyed by the ActionExecutor attribute it needs: what needs what, and
 # where on the settings page it's set up.
 UNAVAILABLE = {
-    "music": "The music isn't available right now.",
+    "music": NOT_CHOSEN,
     "clock": "Timers aren't available right now.",
     "volume": "Volume control isn't available right now.",
     "weather": f"The weather needs Home Assistant, which isn't set up. {SET_UP_HOME}",
@@ -117,7 +118,7 @@ LET_ME_THINK = "Let me think about that."
 # What's said when the new-music playlist isn't there - before Nova's first morning making it,
 # see new_music.py - or isn't set, and when Spotify, which has none of it, is the player.
 NEW_MUSIC_MISSING = "Your new-music playlist isn't made yet; Nova makes it each morning from what's arrived."
-NO_NEW_MUSIC_PLAYLIST = "No new-music playlist is set. It goes in Settings, under Music."
+NO_NEW_MUSIC_PLAYLIST = "New music needs a playlist, which isn't set up. Name one on the settings page, in Music."
 NEW_MUSIC_NOT_ON_SPOTIFY = "New music plays from Navidrome, and Spotify is your music player right now."
 
 # What's said for a song Feishin plays which Nova's library hasn't got - Feishin signed in to
@@ -1306,7 +1307,7 @@ class ActionExecutor:
         """What came into Navidrome in the last days, as whats_new says it."""
         library = self.downloads.library()
         if library is None:
-            return {"success": False, "message": "Navidrome isn't set up yet."}
+            return {"success": False, "message": f"That needs Navidrome, which isn't set up. {SET_UP_NAVIDROME}"}
         try:
             albums, whole = library.newest_albums(time.time() - days * 86400)
         except (requests.RequestException, NavidromeError, ValueError) as e:

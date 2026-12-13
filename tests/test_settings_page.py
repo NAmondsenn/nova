@@ -693,7 +693,7 @@ def spotify(files, monkeypatch, make_config):
 
 
 def test_the_page_says_why_theres_no_music(spotify, make_config, monkeypatch):
-    keys = "Spotify's client ID and secret aren't set. Add them under Keys, then restart Nova."
+    keys = "Music needs Spotify, which isn't set up. Add its client ID and secret in Keys."
     monkeypatch.delenv("SPOTIFY_CLIENT_SECRET")
     page = _page(running=spotify)
     assert page.music_state()["why"] == keys
@@ -706,7 +706,7 @@ def test_the_page_says_why_theres_no_music(spotify, make_config, monkeypatch):
     assert page.play("pause", LOGIN)["message"] == couldnt
     navidrome = make_config(music={"player": "navidrome"}, navidrome={"url": "", "username": "nova"})
     assert _page(running=navidrome).music_state() == {
-        "available": False, "why": "Navidrome's address isn't set. Add it in Settings, under Music."}
+        "available": False, "why": "Music needs Navidrome, which isn't set up. Add its address in Music."}
 
     # Not being signed in to Spotify isn't the player missing: the sign-in is shown, and
     # the player is, as it is whether or not it's signed in.
@@ -753,7 +753,7 @@ def test_without_novas_config_the_page_says_theres_no_player_the_same_way_everyw
     # Nothing's known of what should have played, so neither player is blamed - and the
     # page's own words, the music section's and a button's, are the same sentence.
     page = _page()
-    said = "Nova has no music player set up. Choose one in Settings, under Music."
+    said = "Music needs a music player, which isn't set up. Choose Navidrome or Spotify in Music."
     assert page.music_state() == {"available": False, "why": said}
     assert page.play("pause", LOGIN) == {"success": False, "message": said}
 
