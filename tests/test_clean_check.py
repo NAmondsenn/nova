@@ -263,6 +263,15 @@ def test_a_song_heard_unsure_is_swapped_as_a_clean_one_is(make_check):
     assert check.fakes.swapper.swaps == [("d1", Wanted("SICKO MODE", "Travis Scott", "track"), None, True)]
 
 
+@pytest.mark.parametrize("verdict", [Verdict("clean", 10, 1, settled=False), Verdict("unsure", 10, 2, settled=False)])
+def test_a_song_heard_clean_while_deezer_couldnt_be_compared_with_stays_in_the_library(make_check, verdict):
+    # The ear alone was wrong 43 times in 46 on clean and unsure: without the comparison, it moves nothing.
+    check = make_check(ears=FakeEars({"d1": verdict}), library=FakeLibrary({"Astro": [SICKO]}))
+    check.start()
+    finished(check)
+    assert check.fakes.swapper.swaps == []
+
+
 def test_a_song_judged_unsure_before_is_swapped_by_the_next_check_without_hearing_it(make_check, store):
     store.set_verdict("d1", 4096, "2026-11-16T10:00:00Z", Verdict("unsure", 10, 2), "Travis Scott - SICKO MODE")
     check = make_check(library=FakeLibrary({"Astro": [SICKO]}))

@@ -25,6 +25,7 @@ from typing import Callable, Dict, List, Optional
 
 import requests
 
+from voice_assistant.clean_ear import uncompared
 from voice_assistant.clean_store import KINDS, CleanStore, original_of
 from voice_assistant.clean_swap import Ears, Swapper, song_name
 from voice_assistant.downloads import NAVIDROME_ERRORS, Wanted, _without_clean_note
@@ -612,6 +613,10 @@ class CleanCheck:
                 if verdict.kind == "not_judged" and OUT_OF_REACH.match(verdict.reason):
                     return UNREACHED
                 if verdict.kind not in ("clean", "unsure"):
+                    return DONE
+                if uncompared(verdict):
+                    # The ear alone, with Deezer out of reach: Ears listed it as unsure, and the next check judges it again.
+                    logger.info(f"The library check leaves {name} in, as it couldn't be compared with Deezer")
                     return DONE
             # Asked for by its title without the clean note, as SoulSync names the explicit copy.
             wanted = Wanted(_without_clean_note(song.get("title") or ""), song.get("artist") or None, "track")

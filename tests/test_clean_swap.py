@@ -2077,6 +2077,22 @@ def test_a_comparison_which_fails_falls_back_to_the_ear(make_ears, deezer_says, 
     assert str(trouble) in caplog.text
 
 
+@pytest.mark.parametrize("heard", [CLEAN_HEARD, UNSURE_HEARD], ids=["clean", "unsure"])
+def test_a_song_heard_clean_while_deezer_couldnt_be_asked_is_listed_unsure_and_judged_again(make_ears, store,
+                                                                                            deezer_says, heard):
+    deezer_says.versions = [RELEASE]
+    deezer_says.error = deezer.DeezerError("couldn't search Deezer")
+    ears = make_ears(listener=FakeListener([heard]))
+
+    verdict = ears.hear(ENDLESS)
+
+    assert verdict.kind in ("clean", "unsure") and not verdict.settled
+    [entry] = store.listed("unsure")
+    assert entry["song_id"] == "e1" and "couldn't be compared with Deezer" in entry["reason"]
+    # Kept without the method's stamp, so the next check compares it again.
+    assert store.rejudge_due("e1")
+
+
 def test_a_comparison_which_says_nothing_with_too_few_swears_leaves_the_song_in(make_ears, deezer_says):
     deezer_says.versions = [RELEASE]
     ears = make_ears(lyrics={"e1": "what the fuck, oh shit"})

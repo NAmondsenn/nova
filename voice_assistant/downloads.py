@@ -32,7 +32,7 @@ import requests
 from voice_assistant import music
 from voice_assistant.actions import Action
 from voice_assistant.approvals import NO_WAY, TRUST_MINUTES
-from voice_assistant.clean_ear import Verdict
+from voice_assistant.clean_ear import Verdict, uncompared
 from voice_assistant.clean_store import CleanStore
 from voice_assistant.navidrome import (BRACKETED, CLEAN_VERSIONS, DASH, NavidromeError, NavidromeLibrary,
                                        _says_version, likeness, normalise, split_by)
@@ -1196,7 +1196,8 @@ class Downloads:
         How a song which landed ends. A copy which is explicit or has nothing to bleep is the
         download ("downloaded"), and any other copy which landed with it, heard clean or unsure -
         the same, doubt counting as clean (0044, section 3) - is taken out. With none, but a copy
-        not judged, it's "not_judged", kept as it is, and the clean copies are taken out. With only
+        not judged, or heard clean or unsure while it couldn't be compared with Deezer, it's
+        "not_judged", kept as it is, and the clean copies are taken out. With only
         clean and unsure copies, how their swap ended: "swapped", "only_clean", "left_out",
         "couldnt" or "stopped".
 
@@ -1205,9 +1206,10 @@ class Downloads:
             swap_as: The song as SoulSync is asked for it again.
             satellite: The satellite that asked, or None.
         """
-        bad = [copy for verdict, copy in heard if verdict.kind in ("clean", "unsure")]
+        bad = [copy for verdict, copy in heard if verdict.kind in ("clean", "unsure") and not uncompared(verdict)]
         kept = any(verdict.kind in ("explicit", "too_few") for verdict, _ in heard)
-        unchecked = any(verdict.kind == "not_judged" for verdict, _ in heard)
+        # Heard clean while it couldn't be compared with Deezer is never acted on: it isn't checked.
+        unchecked = any(verdict.kind == "not_judged" or uncompared(verdict) for verdict, _ in heard)
         if kept or unchecked:
             if bad:
                 self._take_out(bad, swap_as, satellite)

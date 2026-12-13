@@ -188,13 +188,16 @@ class FakeEars(Ears):
         super().__init__(None, lambda: None, SimpleNamespace(lock=threading.RLock()), lambda library: None, None)
         self.kinds = {}
         self.heard = []
+        # The ids of the copies heard while the comparison with Deezer couldn't be made.
+        self.uncompared = set()
 
     def hear(self, song, download=False):
         self.heard.append((song["id"], download))
         kind = self.kinds.get(song["id"], "explicit")
         if isinstance(kind, Exception):
             raise kind
-        return Verdict(kind, 10, self.HEARD.get(kind, 0), "listening took too long" if kind == "not_judged" else "")
+        return Verdict(kind, 10, self.HEARD.get(kind, 0), "listening took too long" if kind == "not_judged" else "",
+                       settled=song["id"] not in self.uncompared)
 
 
 class FakeSwapper:
@@ -452,6 +455,18 @@ def test_of_two_copies_landed_unsure_and_clean_both_are_swapped_together(watchin
 
     assert downloads._watch(GOOBA_WANTED, "kitchen") == "Gooba by 6ix9ine has been downloaded."
     assert [swap[0] for swap in swapper.swaps] == ["2"] and swapper.extra == [("2", ["1"], True)]
+
+
+@pytest.mark.parametrize("kind", ["clean", "unsure"])
+def test_a_copy_heard_clean_while_deezer_couldnt_be_compared_with_stays_and_is_said_unchecked(
+        watching, clock, said, ears, swapper, kind):
+    # The ear alone is wrong too often to take a song out on its word.
+    ears.kinds["1"] = kind
+    ears.uncompared.add("1")
+    downloads = watching(FakeSoulSync(), FakeLibrary(clock, songs=[[], [GOOBA]]))
+
+    assert downloads._watch(GOOBA_WANTED, "kitchen") == GOOBA_UNCHECKED[1]
+    assert swapper.swaps == []
 
 
 def test_hearing_that_fails_unforeseen_still_says_its_downloaded_unchecked(watching, clock, said, ears, caplog):

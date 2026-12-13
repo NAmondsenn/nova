@@ -161,3 +161,13 @@ def judge(lyrics: Optional[str], transcript: Optional[str], thresholds: Threshol
     if heard / expected <= thresholds.clean_share:
         return Verdict("clean", expected, heard)
     return Verdict("unsure", expected, heard)
+
+
+def uncompared(verdict: Verdict) -> bool:
+    """
+    Whether a verdict of clean or unsure was reached by ear alone while the comparison with Deezer
+    couldn't be made. The ear was wrong 43 times in 46 on those (decision 0044), so such a verdict
+    is never acted on: the song stays in the library, listed as unsure, and is judged again at the
+    next check, as its verdict is kept unsettled.
+    """
+    return verdict.kind in ("clean", "unsure") and not verdict.settled

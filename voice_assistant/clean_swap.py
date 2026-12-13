@@ -33,7 +33,7 @@ import requests
 
 from voice_assistant import clean_compare, deezer, music
 from voice_assistant import lyrics as lyrics_module
-from voice_assistant.clean_ear import Thresholds, Verdict, count_lyric_swears, judge
+from voice_assistant.clean_ear import Thresholds, Verdict, count_lyric_swears, judge, uncompared
 from voice_assistant.clean_store import CleanStore, original_of
 from voice_assistant.downloads import NAVIDROME_ERRORS, POLL_EVERY, SCAN_AFTER, Wanted, song_limit, swap_said
 from voice_assistant.listener import DECODE_PREVIEW, ListenError, Listener, decode
@@ -422,7 +422,9 @@ class Ears:
     def _keep(self, song: Dict, file: Optional[Dict], verdict: Verdict):
         """
         Keeps a verdict with the file's size and time, and puts an unsure song on the page's
-        list. A store that can't be saved to is logged: the verdict still stands for now.
+        list - and a song heard clean while the comparison with Deezer couldn't be made, which
+        stays in the library until it can be (see uncompared). A store that can't be saved to is
+        logged: the verdict still stands for now.
         """
         name = song_name(song)
         logger.info(f"Heard {name}: {verdict.kind}, {verdict.heard} of {verdict.expected} swears"
@@ -431,9 +433,11 @@ class Ears:
             return
         try:
             self.store.set_verdict(song["id"], file["size"], file["updated"], verdict, name)
-            if verdict.kind == "unsure":
-                self.store.add("unsure", name, verdict.reason or f"heard {verdict.heard} of its {verdict.expected} swears",
-                               song_id=song["id"])
+            if verdict.kind == "unsure" or uncompared(verdict):
+                reason = verdict.reason or f"heard {verdict.heard} of its {verdict.expected} swears"
+                if uncompared(verdict):
+                    reason += "; it couldn't be compared with Deezer, so it stays in until it can be"
+                self.store.add("unsure", name, reason, song_id=song["id"])
         except (OSError, TypeError, ValueError) as e:
             logger.error(f"Couldn't keep what was heard of {name}: {type(e).__name__}")
 
