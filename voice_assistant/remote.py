@@ -636,6 +636,9 @@ class RemoteSatellite:
         # the brain, and what was still ringing as it did, as {"rang": [ids],
         # "dismissed": [ids], "ringing": [ids]} - which it says as it connects.
         self.away_reports: "queue.Queue[Dict]" = queue.Queue()
+        # How many rings were left off the last copy sent, as too many for one message
+        # (see send_alarms).
+        self._alarms_left_off = 0
         # Each button of Windows' media controls pressed on it, in order - one of
         # protocol.MEDIA_ACTIONS - for its session to act on. Only from a satellite
         # which said it has them.
@@ -860,13 +863,29 @@ class RemoteSatellite:
         Sends the satellite its copy of the timers and alarms which ring on it, to ring
         from while it can't reach the brain.
 
+        The copy goes in the message's line, which the satellite reads only up to
+        protocol.MAX_LINE: past that it drops the connection, and would be sent the same
+        copy again as soon as it was back. So a copy too long for it - seven alarms every
+        day fill a week - is cut to the soonest rings which fit. The later ones are sent
+        as the sooner ones ring, as the copy is sent again then.
+
         Args:
-            entries: As clock.copy_for gives them.
+            entries: As clock.copy_for gives them, soonest first.
 
         Returns:
             Whether it was sent.
         """
-        return self.send("alarms", entries=entries)
+        fits = len(entries)
+        while fits and len(json.dumps({"type": "alarms", "entries": entries[:fits]}).encode()) + 1 > protocol.MAX_LINE:
+            fits -= 1
+        left_off = len(entries) - fits
+        # Said once for each change in how many are left off, not each time the copy is sent.
+        if left_off != self._alarms_left_off:
+            self._alarms_left_off = left_off
+            if left_off:
+                logger.info(f"The {self.name} satellite's copy of its timers and alarms is too long for one "
+                            f"message, so {left_off} of its later rings are left off it until sooner ones ring")
+        return self.send("alarms", entries=entries[:fits])
 
     def send_phrase(self, audio: bytes, rate: int) -> bool:
         """

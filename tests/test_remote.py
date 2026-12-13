@@ -992,6 +992,31 @@ def test_state_alarms_the_phrase_and_restarts_reach_the_satellite(pair):
                              ({"type": "restart"}, b"")]
 
 
+def test_a_copy_too_long_for_one_line_sends_the_soonest_rings_which_fit(pair, caplog):
+    # Sixty rings in a week - nine alarms every day, say - with long ids and times, as a
+    # reminder's are. Sent whole, the line was past what the satellite reads, so it
+    # dropped the connection and was sent the same copy again as soon as it was back.
+    satellite, fake, serving = pair
+    entries = [{"id": f"timer-{100 + n}@{1796454000 + n * 600}", "due": 1796454000.123456 + n * 600,
+                "kind": "timer", "sound": "reminder_sound.wav"} for n in range(60)]
+
+    with caplog.at_level(logging.INFO, logger="voice_assistant.remote"):
+        assert satellite.send_alarms(entries)
+
+    assert wait_for(lambda: fake.messages("alarms"))
+    [message] = fake.messages("alarms")
+    sent = len(message["entries"])
+    assert 0 < sent < 60
+    # The soonest, in order.
+    assert message["entries"][0] == entries[0]
+    assert message["entries"][-1] == entries[sent - 1]
+    assert f"{60 - sent} of its" in caplog.text
+    # And the connection carries on.
+    fake.say("ping")
+    assert wait_for(lambda: fake.messages("pong"))
+    assert satellite.connected
+
+
 def test_the_longest_request_goes_with_the_state_only_when_given(pair):
     satellite, fake, serving = pair
     volumes = {"general": 0.5, "alarm": 1.0, "music": 0.3}
