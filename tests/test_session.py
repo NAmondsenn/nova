@@ -4124,8 +4124,8 @@ def test_a_satellite_that_doesnt_say_uses_the_brains_name(brain, connect, make_s
 # What's playing in the satellite's room
 
 def _playing(*players):
-    """A media watcher which has read these players, each as (entity, name, area, device, source)."""
-    rows = [dict(zip(("entity_id", "name", "area", "device", "source"), player)) for player in players]
+    """A media watcher which has read these players, each as (entity, name, area, device, source), and title if given."""
+    rows = [dict(zip(("entity_id", "name", "area", "device", "source", "title"), player)) for player in players]
     watcher = MediaWatcher(SimpleNamespace(playing_media=lambda: rows), on_change=lambda: None)
     watcher.check()
     return watcher
@@ -4317,6 +4317,77 @@ def test_the_satellite_is_sent_a_surer_wake_word_while_something_plays_in_its_ro
     # Something playing in another room doesn't count here.
     brain.media = _playing(("media_player.radio", "Radio", "Kitchen", "devradio", None))
     assert _wake_confidence_sent(session, pi) == 0.5
+
+
+class _HasSong:
+    """A satellite's own player with a song, playing or paused - as Nova's own player or Feishin's says it."""
+
+    def __init__(self, title):
+        self.title = title
+
+    def current_track(self):
+        return {"success": True, "track": self.title, "artist": "Band"}
+
+    def close(self):
+        pass
+
+
+def _pi_beside_a_pc(brain, connect, make_session, pc=None):
+    """A Pi and a PC in one room, each on its own device in Home Assistant: the Pi's session, its link, and the PC's session."""
+    satellite, pi = connect()
+    bedroom = _in_room(make_session(satellite), "Bedroom", "devbedroom")
+    pc = _in_room(pc or make_session(connect("pc", "pc.local")[0]), "Bedroom", "devnovapc")
+    brain.connected_sessions = lambda: [bedroom, pc]
+    return bedroom, pi, pc
+
+
+def test_novas_music_shown_by_the_computers_own_player_leaves_the_pi_beside_it_the_usual_wake_word(
+        brain, connect, make_session):
+    # Windows shows Nova's music in its media controls, and so in the computer's own media player in Home
+    # Assistant, which is on a device of its own, not Nova's: it was taken for a film, and the Pi in the same
+    # room needed a surer wake word for as long as the music played.
+    bedroom, pi, pc = _pi_beside_a_pc(brain, connect, make_session)
+    pc.music_player = _HasSong("Song")
+    brain.media = _playing(("media_player.pc", "PC", "Bedroom", "devagent", None, "song "))
+    assert _wake_confidence_sent(bedroom, pi) == 0.5
+
+
+def test_feishins_music_shown_by_the_computers_own_player_leaves_the_pi_beside_it_the_usual_wake_word(
+        brain, connect, make_session, computer_music):
+    session, pc, pc_link, happened = computer_music("feishin")
+    pc_link.say("feishin_state", state=FEISHIN_PLAYING)
+    assert wait_for(lambda: session.music_player.is_playing())
+    bedroom, pi, _ = _pi_beside_a_pc(brain, connect, make_session, session)
+    brain.media = _playing(("media_player.pc", "PC", "Bedroom", "devagent", None, "Song"))
+    assert _wake_confidence_sent(bedroom, pi) == 0.5
+
+
+def test_a_film_on_the_computer_playing_novas_music_still_makes_the_pi_beside_it_surer(brain, connect, make_session):
+    bedroom, pi, pc = _pi_beside_a_pc(brain, connect, make_session)
+    pc.music_player = _HasSong("Song")
+    brain.media = _playing(("media_player.pc", "PC", "Bedroom", "devagent", None, "The Film"))
+    assert _wake_confidence_sent(bedroom, pi) == 0.75
+    # One which says nothing of what it plays, too.
+    brain.media = _playing(("media_player.pc", "PC", "Bedroom", "devagent", None, None))
+    assert _wake_confidence_sent(bedroom, pi) == 0.75
+
+
+def test_spotify_is_never_asked_its_song_for_the_wake_word(brain, connect, make_session, spotify, monkeypatch):
+    # Each state sent would be a request to Spotify's servers: Home Assistant's Spotify player shows the song instead.
+    asked = []
+    monkeypatch.setattr(spotify_controller.SpotifyController, "current_track", lambda self: asked.append(self))
+    bedroom, pi, pc = _pi_beside_a_pc(brain, connect, make_session)
+    brain.media = _playing(("media_player.pc", "PC", "Bedroom", "devagent", None, "Song"))
+    assert _wake_confidence_sent(bedroom, pi) == 0.75
+    assert asked == []
+
+
+def test_a_player_which_cant_say_its_song_leaves_the_state_to_be_sent(brain, connect, make_session, caplog):
+    bedroom, pi, pc = _pi_beside_a_pc(brain, connect, make_session)
+    pc.music_player = SimpleNamespace(current_track=lambda: 1 / 0, close=lambda: None)
+    brain.media = _playing(("media_player.pc", "PC", "Bedroom", "devagent", None, "Song"))
+    assert _wake_confidence_sent(bedroom, pi) == 0.75
+    assert "Couldn't read the song on the pc satellite" in caplog.text
 
 
 def test_the_wake_confidence_is_never_lower_while_something_plays(brain, connect, make_session):

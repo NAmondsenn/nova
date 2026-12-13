@@ -396,7 +396,7 @@ PEOPLE_TEMPLATE = """
 
 # Renders every media player that is playing as JSON - e.g. [{"entity_id":
 # "media_player.spotify_nathan", "name": "Spotify Nathan", "area": null, "device": null,
-# "source": "Voice-Assistant"}] - for media_watch.py, which decides in Python which of
+# "source": "Voice-Assistant", "title": "Song"}] - for media_watch.py, which decides in Python which of
 # them is in each satellite's room and isn't Nova's own, so nothing of Nova's is
 # written in here. A player with no area of its own is in its device's, which
 # area_name works out.
@@ -408,7 +408,8 @@ PLAYING_MEDIA_TEMPLATE = """
     'name': player.attributes.get('friendly_name') or player.entity_id,
     'area': area_name(player.entity_id),
     'device': device_id(player.entity_id),
-    'source': player.attributes.get('source')
+    'source': player.attributes.get('source'),
+    'title': player.attributes.get('media_title')
   }] -%}
 {%- endfor -%}
 {{ found.players | tojson }}
@@ -1461,8 +1462,9 @@ class HomeAssistant:
         Returns:
             One dict for each, with "entity_id" (e.g. "media_player.bedroom_tv"), "name"
             (its friendly name, else its entity id), "area" (its area's name, else its
-            device's, or None), "device" (its device's id, or None) and "source" (its
-            source attribute, e.g. a Spotify player's "Voice-Assistant", or None).
+            device's, or None), "device" (its device's id, or None), "source" (its
+            source attribute, e.g. a Spotify player's "Voice-Assistant", or None) and
+            "title" (what it says it's playing, e.g. a song's title, or None).
 
         Raises:
             requests.RequestException: If Home Assistant couldn't be asked, or turned
@@ -1472,7 +1474,7 @@ class HomeAssistant:
                 which has all three.
         """
         return [{"entity_id": player["entity_id"], "name": player["name"], "area": player["area"],
-                 "device": player["device"], "source": player["source"]}
+                 "device": player["device"], "source": player["source"], "title": player["title"]}
                 for player in json.loads(self._template(PLAYING_MEDIA_TEMPLATE, timeout=PLAYING_MEDIA_TIMEOUT))]
 
     def jellyfin_media(self) -> List[Dict]:

@@ -49,7 +49,7 @@ from voice_assistant.notes import MOST_TEXT, TOO_LONG
 from voice_assistant.recording import FRAME, RATE, AudioFeed, record_until_silence
 from voice_assistant.remote import RemoteSatellite
 from voice_assistant.settings_page import change_volume, volume_levels
-from voice_assistant.spotify_controller import brains_speaker
+from voice_assistant.spotify_controller import SpotifyController, brains_speaker
 from voice_assistant.timeline import Timeline
 from voice_assistant.vad import make_detector
 from voice_assistant.voice_check import DEFAULT_THRESHOLD as DEFAULT_VOICE_CHECK
@@ -814,8 +814,9 @@ class Session:
 
         Returns:
             The players' names, in order, e.g. ["Bedroom TV"]. Nova's own music - on any
-            satellite's device, or Spotify on any satellite's speaker - isn't counted. Empty
-            with no watcher, no Home Assistant, or while this satellite's room isn't known.
+            satellite's device, Spotify on any satellite's speaker, or a song a satellite's
+            player has shown by a computer's own media player - isn't counted. Empty with no
+            watcher, no Home Assistant, or while this satellite's room isn't known.
         """
         if self.brain.media is None or self.home is None:
             return []
@@ -824,7 +825,29 @@ class Session:
         devices = [session.home.device_id for session in sessions if session.home]
         # One which doesn't say plays on the brain's own - see SpotifyController.
         speakers = [session.satellite.speaker_name or brains_speaker(self.config) for session in sessions]
-        return self.brain.media.playing_in(self.home.area, devices, speakers)
+        songs = [session._own_song() for session in sessions]
+        return self.brain.media.playing_in(self.home.area, devices, speakers, songs)
+
+    def _own_song(self) -> Optional[str]:
+        """
+        The title of the song this satellite's own player has, playing or paused - Nova's own
+        player's or Feishin's - for playing_here: a computer shows it in its own media player in
+        Home Assistant, which would otherwise be taken for a film.
+
+        Returns:
+            The title, or None with no song - and for Spotify, which would have to be asked
+            over the internet each time: Home Assistant's Spotify player shows its song instead.
+        """
+        player = self.music_player
+        if player is None or isinstance(player, SpotifyController):
+            return None
+        try:
+            found = player.current_track()
+        except Exception:
+            # Only this song is left out: the state, and the satellite's wake word with it, still go.
+            logger.exception(f"Couldn't read the song on the {self.satellite.name} satellite, for what's playing")
+            return None
+        return found.get("track") if found.get("success") else None
 
     # For a clock display - see docs/decisions/0013
 

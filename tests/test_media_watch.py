@@ -10,9 +10,10 @@ import requests
 from voice_assistant.media_watch import MediaWatcher
 
 
-def _player(entity="media_player.bedroom_tv", name="Bedroom TV", area="Bedroom", device="devtv", source=None):
+def _player(entity="media_player.bedroom_tv", name="Bedroom TV", area="Bedroom", device="devtv", source=None,
+            title=None):
     """One player as HomeAssistant.playing_media() gives it - the Bedroom TV's, unless a test says otherwise."""
-    return {"entity_id": entity, "name": name, "area": area, "device": device, "source": source}
+    return {"entity_id": entity, "name": name, "area": area, "device": device, "source": source, "title": title}
 
 
 class FakeHome:
@@ -42,11 +43,11 @@ class Rig:
         self.changes += 1
 
 
-def _counted(*players, area="Bedroom", devices=("devnova",), speakers=()):
+def _counted(*players, area="Bedroom", devices=("devnova",), speakers=(), songs=()):
     """What counts for a satellite in the area given, after one check."""
     rig = Rig(*players)
     rig.watcher.check()
-    return rig.watcher.playing_in(area, devices, speakers)
+    return rig.watcher.playing_in(area, devices, speakers, songs)
 
 
 # What counts
@@ -114,6 +115,27 @@ def test_a_player_with_no_source_counts_whatever_the_speakers():
     assert _counted(_player(source=None), speakers=["Voice-Assistant"]) == ["Bedroom TV"]
 
 
+def test_a_player_showing_a_song_nova_has_at_a_satellite_doesnt_count():
+    # A computer shows Nova's music, and Feishin's, in its own media player, on a device which isn't Nova's.
+    computer = _player("media_player.pc", "PC", device="devagent", title=" Song")
+    assert _counted(computer, songs=["Other", "song "]) == []
+
+
+def test_a_player_showing_anything_else_counts_whatever_nova_plays():
+    film = _player("media_player.pc", "PC", device="devagent", title="The Film")
+    untitled = _player("media_player.kodi", "Kodi", device="devkodi", title=None)
+    assert _counted(film, untitled, songs=["Song", None, ""]) == ["Kodi", "PC"]
+
+
+def test_a_player_showing_the_song_spotify_plays_on_a_satellites_speaker_doesnt_count():
+    # Spotify's own player in Home Assistant, wherever it is, says what Nova plays there.
+    spotify = _player("media_player.spotify_nathan", "Spotify Nathan", area=None, device=None,
+                      source="Voice-Assistant", title="Song")
+    computer = _player("media_player.pc", "PC", device="devagent", title="Song")
+    assert _counted(spotify, computer, speakers=["Voice-Assistant"]) == []
+    assert _counted(computer, speakers=["Voice-Assistant"]) == ["PC"]
+
+
 def test_nothing_plays_before_the_first_check():
     rig = Rig(_player())
     assert rig.watcher.playing() == [] and rig.watcher.playing_in("Bedroom", [], []) == []
@@ -150,6 +172,15 @@ def test_a_player_moving_room_device_or_source_is_a_change(moved):
     rig = Rig(_player())
     rig.watcher.check()
     rig.home.players = [_player(**moved)]
+    rig.watcher.check()
+    assert rig.changes == 2
+
+
+def test_a_title_changing_is_a_change():
+    # A film started on a computer whose player showed Nova's song changes nothing else about the player.
+    rig = Rig(_player(title="Song"))
+    rig.watcher.check()
+    rig.home.players = [_player(title="The Film")]
     rig.watcher.check()
     assert rig.changes == 2
 

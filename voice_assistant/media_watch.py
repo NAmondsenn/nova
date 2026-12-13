@@ -6,8 +6,10 @@ Speech from a film or a video can sound enough like "Hey Nova" to wake it, so wh
 something plays in a satellite's room that satellite is told to be surer of its wake word.
 Home Assistant is the only source: any media player it puts in the room counts while it's
 playing, so a TV added later counts by itself, with no list kept anywhere. Nova's own
-music doesn't count - a player on any satellite's own device, or Spotify playing on one
-of the satellites' own speakers.
+music doesn't count - a player on any satellite's own device, Spotify playing on one
+of the satellites' own speakers, or a player showing a song Nova has at a satellite: a
+computer shows Nova's music, and Feishin's, in its own media player, which is on a device
+of its own rather than Nova's.
 """
 
 import logging
@@ -20,12 +22,20 @@ from voice_assistant.home_assistant import HomeAssistant
 logger = logging.getLogger(__name__)
 
 
+def _title(title) -> str:
+    """A player's title, or a song's, as the two are compared - in any case and spacing; empty for none."""
+    return title.strip().casefold() if isinstance(title, str) else ""
+
+
 def _what_counts(players: List[Dict]) -> List[Tuple]:
     """
-    What a list of players is compared by: each one's entity, room, device and source, in
-    order. Not its name - a player renamed while it plays changes nothing for the wake word.
+    What a list of players is compared by: each one's entity, room, device, source and title,
+    in order. Not its name - a player renamed while it plays changes nothing for the wake word.
+    The title does, as a film started on a computer whose player showed Nova's song changes
+    nothing else of it.
     """
-    return sorted((p["entity_id"], p["area"] or "", p["device"] or "", p["source"] or "") for p in players)
+    return sorted((p["entity_id"], p["area"] or "", p["device"] or "", p["source"] or "", _title(p.get("title")))
+                  for p in players)
 
 
 class MediaWatcher:
@@ -66,7 +76,7 @@ class MediaWatcher:
         return list(self._players)
 
     def playing_in(self, area: Optional[str], devices: Iterable[Optional[str]],
-                   speakers: Iterable[Optional[str]]) -> List[str]:
+                   speakers: Iterable[Optional[str]], songs: Iterable[Optional[str]] = ()) -> List[str]:
         """
         What counts as playing for one satellite.
 
@@ -74,25 +84,30 @@ class MediaWatcher:
             area: The satellite's room, e.g. "Bedroom", or None if it isn't known.
             devices: Every connected satellite's own device id - None for one not known.
             speakers: Every connected satellite's Spotify speaker, e.g. "Voice-Assistant".
+            songs: The title of the song each connected satellite's own player has, playing
+                or paused - None for one with none.
 
         Returns:
-            The names of the players in that room, on none of the satellites' devices, and
-            not Spotify playing on a satellite's own speaker, in order - e.g. ["Bedroom TV"].
-            Empty if the room isn't known.
+            The names of the players in that room, on none of the satellites' devices, not
+            Spotify playing on a satellite's own speaker, and not showing a song Nova has -
+            one of those songs, or what Spotify's player on a satellite's speaker shows - in
+            order, e.g. ["Bedroom TV"]. Empty if the room isn't known.
         """
         if not area:
             return []
         own_devices = {device for device in devices if device}
         own_speakers = {speaker.strip().lower() for speaker in speakers if speaker}
-        names = []
+        own_songs = {_title(song) for song in songs}
+        here = []
         for player in self._players:
             source = player["source"]
-            if player["area"] != area or player["device"] in own_devices:
-                continue
-            if isinstance(source, str) and source.strip().lower() in own_speakers:
-                continue
-            names.append(player["name"])
-        return sorted(names)
+            if player["device"] in own_devices or (isinstance(source, str) and source.strip().lower() in own_speakers):
+                # Nova's own, wherever it is - and its song is Nova's, wherever else it's shown.
+                own_songs.add(_title(player.get("title")))
+            elif player["area"] == area:
+                here.append(player)
+        own_songs.discard("")
+        return sorted(player["name"] for player in here if _title(player.get("title")) not in own_songs)
 
     def check(self):
         """

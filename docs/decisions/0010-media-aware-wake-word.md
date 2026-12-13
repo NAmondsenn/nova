@@ -17,3 +17,5 @@
 **Not now.** The voice check (planned 21 Oct) is separate and comes next.
 
 **Hardware.** None of this is shaped by hardware.
+
+**Since.** [0031](0031-windows-media-controls.md) shows Nova's music in Windows' media controls, so HASS.Agent's player showed it too and Nova's own music at the PC raised the wake word for the satellites in its room; music in Feishin ([0046](0046-music-in-feishin.md)) did the same. A player showing the song a satellite's own player has (Nova's or Feishin's, playing or paused), or the song Spotify's player on a satellite's speaker shows, is now Nova's own music too, compared by title. A film or a video on that computer still counts. One thing can't be told apart: HASS.Agent's player follows one of Windows' media sessions at a time, so while a film and Nova's music play on the computer together and it follows the music, the film isn't seen.

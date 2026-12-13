@@ -3273,11 +3273,11 @@ def test_people_come_with_their_trackers_devices(make_home):
 
 # What's playing
 
-def test_whats_playing_is_read_with_its_room_device_and_source(make_home):
+def test_whats_playing_is_read_with_its_room_device_source_and_title(make_home):
     rows = [{"entity_id": "media_player.spotify_nathan", "name": "Spotify Nathan", "area": None, "device": None,
-             "source": "Voice-Assistant"},
+             "source": "Voice-Assistant", "title": "Song"},
             {"entity_id": "media_player.bedroom_tv", "name": "Bedroom TV", "area": "Bedroom", "device": "devtv",
-             "source": None}]
+             "source": None, "title": None}]
     home = make_home({"/api/template": FakeResponse(json.dumps(rows))})
     assert home.playing_media() == rows
     (method, path, sent), = home._session.requests
@@ -3292,7 +3292,7 @@ def test_only_players_playing_are_rendered_with_what_the_watcher_needs(make_home
     # Exactly "playing": paused, idle, off and unavailable players are left in Home Assistant.
     assert "states.media_player | selectattr('state', 'eq', 'playing')" in template
     assert "area_name(player.entity_id)" in template and "device_id(player.entity_id)" in template
-    assert "attributes.get('source')" in template
+    assert "attributes.get('source')" in template and "attributes.get('media_title')" in template
     assert "attributes.get('friendly_name') or player.entity_id" in template
     assert "| tojson" in template
 
