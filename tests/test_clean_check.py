@@ -1467,6 +1467,30 @@ def test_a_new_install_starts_with_clean_songs_switched_off(store, own_settings,
     assert yaml.safe_load(own_settings.read_text()) == {"music": {"player": "navidrome"}}
 
 
+def test_while_the_update_can_be_taken_back_the_switch_is_on_but_not_written(store, own_settings, make_config,
+                                                                             tmp_path):
+    # The version before refuses a setting it doesn't know, so a take-back to it would never start again.
+    store.set_verdict("a1", 4096, "2026-11-16T10:00:00Z", EXPLICIT, "Artist - Known")
+    update = tmp_path / "update"
+    update.mkdir()
+    (update / "previous").write_text("0123abcd\n")
+    before = own_settings.read_text()
+    config = make_config(clean_check={"enabled": False})
+
+    clean_check.keep_switched_on(config, store, str(own_settings), update_folder=str(update))
+
+    assert own_settings.read_text() == before and not os.path.exists(str(own_settings) + ".bak")
+    assert config.section("clean_check")["enabled"] is True
+    assert not store.done_once(clean_check.SWITCH_KEPT_ON)
+
+    # The next start, once the new code has held and previous is gone, writes it and marks the step.
+    (update / "previous").unlink()
+    clean_check.keep_switched_on(make_config(clean_check={"enabled": False}), store, str(own_settings),
+                                 update_folder=str(update))
+    assert yaml.safe_load(own_settings.read_text())["clean_check"] == {"enabled": True}
+    assert store.done_once(clean_check.SWITCH_KEPT_ON)
+
+
 def test_an_install_which_named_the_switch_itself_is_left_as_it_said(store, own_settings, make_config):
     store.set_verdict("a1", 4096, "2026-11-16T10:00:00Z", EXPLICIT, "Artist - Known")
     own_settings.write_text("clean_check:\n  enabled: false\n")

@@ -40,6 +40,9 @@ from voice_assistant.batteries import Battery, BatteryChoices, BatteryWatcher
 from voice_assistant.config import Config
 from voice_assistant.displays import Displays
 from voice_assistant.downloads import Downloads
+from voice_assistant.clean_check import SWITCH_KEPT_ON
+from voice_assistant.clean_ear import Verdict
+from voice_assistant.clean_store import CleanStore
 from voice_assistant.clean_schedule import CleanSchedule
 from voice_assistant.computers import ComputerControl, ComputerHooks
 from voice_assistant.following import FollowWatcher
@@ -3331,6 +3334,28 @@ def test_football_is_set_up_with_home_assistant_and_not_without(make_brain, home
     # Not running until run() starts it.
     assert brain.football_watcher._thread is None
     assert not [thread for thread in threading.enumerate() if thread.name == "football"]
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_the_clean_songs_switch_saved_on_the_page_is_never_undone_at_the_next_start(make_brain, tmp_path, monkeypatch,
+                                                                                    value):
+    # An install which kept clean songs out, on the update's first start: switched on, but the step left for the
+    # start after, as the update can still be taken back.
+    monkeypatch.setattr(paths, "CONFIG_FILE", str(tmp_path / "config.yaml"))
+    CleanStore(str(tmp_path / "clean_songs.json")).set_verdict("a1", 4096, "2026-11-16T10:00:00Z",
+                                                               Verdict("explicit", 10, 5), "Artist - Known")
+    (tmp_path / "update").mkdir()
+    (tmp_path / "update" / "previous").write_text("0123abcd\n")
+    brain = make_brain(clean_check={"enabled": False})
+    assert brain.config.section("clean_check")["enabled"] is True
+    assert not brain.clean_store.done_once(SWITCH_KEPT_ON)
+
+    assert not os.path.exists(tmp_path / "config.yaml")
+
+    # Saved on the page meanwhile: the next start leaves it as he chose.
+    assert brain.apply_settings({("clean_check", "enabled"): value}) == []
+
+    assert brain.clean_store.done_once(SWITCH_KEPT_ON)
 
 
 def test_the_football_watcher_is_given_the_brains_football_and_settings_and_a_file_of_its_own(

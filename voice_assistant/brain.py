@@ -35,7 +35,7 @@ from voice_assistant.approvals import Approvals
 from voice_assistant.batteries import HOME_FAILURES, BatteryChoices, BatteryWatcher
 from voice_assistant.brain_update import BrainUpdate
 from voice_assistant.choices import ChoiceStore
-from voice_assistant.clean_check import CleanCheck, keep_switched_on
+from voice_assistant.clean_check import SWITCH_KEPT_ON, CleanCheck, keep_switched_on
 from voice_assistant.clean_schedule import CleanSchedule
 from voice_assistant.clean_store import CleanStore, switched_on
 from voice_assistant.clean_swap import Ears, Swapper, listening_library
@@ -719,6 +719,13 @@ class Brain:
             except Exception:
                 logger.exception("Keeping what's said in the logs couldn't be changed until Nova restarts")
                 unused.append(("logging", "log_transcripts"))
+        if ("clean_check", "enabled") in changes:
+            # His choice on the page, so the next start doesn't switch it on for an install from before the switch
+            # came - left for it while the update could be taken back (see keep_switched_on).
+            try:
+                self.clean_store.note_once(SWITCH_KEPT_ON)
+            except OSError as e:
+                logger.error(f"Couldn't note that the clean songs switch was chosen on the page: {type(e).__name__}")
         if ("voice", "speed") in changes and not self._change_speed(changes[("voice", "speed")]):
             unused.append(("voice", "speed"))
         if any(key in changes for key in SENT_IN_STATE):

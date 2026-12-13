@@ -94,9 +94,12 @@ def out_of_reach(error: Exception) -> bool:
 
 # The step keep_switched_on takes once, as the clean songs file notes it.
 SWITCH_KEPT_ON = "switch_kept_on"
+# The file in the data folder's update folder which holds the commit an update came from, while the update can
+# still be taken back (see brain_update.py): there from the updater's "ready" until the new code has run a minute.
+PREVIOUS = "previous"
 
 
-def keep_switched_on(config, store: CleanStore, path: Optional[str] = None):
+def keep_switched_on(config, store: CleanStore, path: Optional[str] = None, update_folder: Optional[str] = None):
     """
     Keeps clean songs out for an install which already did before the switch came, once, as it updates: the
     switch ships off, so a new install sends nothing to Deezer or LRCLIB until it's asked to, but one whose clean
@@ -105,14 +108,21 @@ def keep_switched_on(config, store: CleanStore, path: Optional[str] = None):
     later, which takes the line out as off is the default, is never undone. What fails is logged, and the switch
     stays as it is - off keeps every song - to be tried again at the next start.
 
+    While the update can still be taken back it is switched on in the running settings only, and neither written
+    nor noted: the version before refuses a setting it doesn't know, so a take-back to it would never start again.
+    The next start, once the update has held, writes it - unless it was saved on the page meanwhile, which notes
+    the step done (see Brain.apply_settings).
+
     Args:
         config: The running settings, which are switched on too.
         store: The clean songs file.
         path: The install's own settings file, ~/.config/nova/config.yaml unless given.
+        update_folder: The data folder's update folder, where PREVIOUS is, ~/.local/share/nova/update unless given.
     """
     if store.done_once(SWITCH_KEPT_ON):
         return
     path = path or paths.CONFIG_FILE
+    update_folder = update_folder or os.path.join(paths.DATA_DIR, "update")
     if store.judged_any():
         try:
             with open(path) as file:
@@ -126,6 +136,11 @@ def keep_switched_on(config, store: CleanStore, path: Optional[str] = None):
             logger.error(f"Couldn't keep clean songs out as before: {path} isn't settings as Nova writes them")
             return
         if "enabled" not in (settings.get("clean_check") or {}):
+            if os.path.lexists(os.path.join(update_folder, PREVIOUS)):
+                config.apply({("clean_check", "enabled"): True})
+                logger.info("Keeping clean songs out is switched on, as it was before the switch came; it's saved in "
+                            "the settings once the update can no longer be taken back")
+                return
             settings["clean_check"] = {**(settings.get("clean_check") or {}), "enabled": True}
             # The settings page's own header: imported here, as the page imports most of Nova.
             from voice_assistant.settings_page import SETTINGS_HEADER
