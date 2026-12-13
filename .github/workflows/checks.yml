@@ -4,9 +4,14 @@
 # requirements-dev.txt rather than the whole of requirements.txt, and takes a minute or two.
 # The web pages' scripts have tests of their own, under tests/web, run with Node.
 #
-# It also checks requirements.lock and requirements-backend.txt for packages with known
-# security problems, on every push and once a week, since those turn up without the code
-# changing at all.
+# It also checks every pinned list of packages - requirements.lock and requirements-backend.txt,
+# the satellite's and the brain's, requirements-pc.txt and requirements-mac.txt, the computers',
+# and requirements-dev.txt - for packages with known security problems, on every push and once
+# a week, since those turn up without the code changing at all. requirements.txt is left out:
+# it gives ranges rather than versions, so there's no one version of each to check.
+#
+# The actions are GitHub's own, and the token can only read, so each is pinned to its major
+# version rather than to a commit; .github/dependabot.yml offers each new major as it comes.
 name: Checks
 
 on:
@@ -30,7 +35,7 @@ jobs:
         # What Raspberry Pi OS Bookworm (3.11) and Trixie (3.13) come with.
         python-version: ["3.11", "3.13"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
@@ -58,11 +63,13 @@ jobs:
   security:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Check the locked packages (the satellite's and the brain's) for known vulnerabilities
+      # pip-audit only reads each package's name and version, so the PC's and the Mac's lists are
+      # checked here on Linux too.
+      - name: Check the pinned packages for known vulnerabilities
         run: |
           pip install pip-audit==2.9.0
-          pip-audit -r requirements.lock -r requirements-backend.txt --no-deps --disable-pip
+          pip-audit -r requirements.lock -r requirements-backend.txt -r requirements-pc.txt -r requirements-mac.txt -r requirements-dev.txt --no-deps --disable-pip

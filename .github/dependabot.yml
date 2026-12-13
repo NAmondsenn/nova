@@ -1,0 +1,8 @@
+# Offers a pull request when an action the checks use (.github/workflows/checks.yml) has a
+# new version, so they don't fall behind as GitHub retires the Node an old one runs on.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
