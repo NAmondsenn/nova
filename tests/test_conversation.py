@@ -1400,14 +1400,26 @@ def test_a_routines_step_in_a_conversation_leaves_shutting_down_undone(tmp_path)
 def test_a_routine_never_shuts_down_or_restarts_a_computer_however_its_step_is_worded(tmp_path):
     # Worded as the local rules have it, the step shut the PC down at once with no question; worded any
     # other way it went to Claude, asked, and was refused - with a sentence untrue of the first.
+    # A step whose words never asked for the PC's power comes back from Claude as a question, which is refused too.
     routine = {"name": "Night", "phrases": ["night night"],
-               "steps": ["shut down my pc", "power down my pc", "tell me a joke"]}
+               "steps": ["shut down my pc", "power down my pc", "turn everything off for the night", "tell me a joke"]}
     conversation, home, llm = _pc_conversation(
         tmp_path, _answer("Okay.", Action("pc_power", {"action": "off"}, from_model=True)),
-        _answer("Why did the chicken cross the road?"))
+        _answer("Okay.", Action("offer_pc_power", {"action": "off"})), _answer("Why did the chicken cross the road?"))
     conversation.routines = FakeRoutines(routine)
     reply = conversation.handle("night night")
-    assert reply.say == f"{POWER_REFUSED} {POWER_REFUSED} Why did the chicken cross the road?"
+    assert reply.say == f"{POWER_REFUSED} {POWER_REFUSED} {POWER_REFUSED} Why did the chicken cross the road?"
+    assert home.pressed == [] and conversation.asked_first is None
+
+
+@pytest.mark.parametrize("action", ["sleep", "screen_off", "lock", "on"])
+def test_a_routine_leaves_undone_anything_to_the_pcs_power_it_would_have_to_ask_about(tmp_path, action):
+    # A routine can't stop to ask, so the question would be left with nobody to answer it.
+    routine = {"name": "Night", "phrases": ["night night"], "steps": ["turn everything off for the night"]}
+    conversation, home, llm = _pc_conversation(tmp_path, _answer("Okay.", Action("offer_pc_power", {"action": action})))
+    conversation.routines = FakeRoutines(routine)
+    reply = conversation.handle("night night")
+    assert reply.say == "A routine can't stop to ask, so the PC was left as it was."
     assert home.pressed == [] and conversation.asked_first is None
 
 

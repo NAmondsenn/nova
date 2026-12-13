@@ -54,8 +54,11 @@ NOT_CAUGHT = "Sorry, I didn't catch that."
 # Said for a routine's step which would shut down or restart a computer - one rule, however the step is worded
 # and whether or not it would have asked first, as a routine may run by itself with nobody there.
 POWER_NOT_IN_A_ROUTINE = "A routine can't shut down or restart a computer. Ask me yourself."
-# The tools which do that - Claude's, the local rules' and the yes to Nova's question.
-POWER_TOOLS = ("pc_power", "press_pc_button", "mac_power")
+# The tools which do that - Claude's, the local rules', the yes to Nova's question and the question itself.
+POWER_TOOLS = ("pc_power", "press_pc_button", "mac_power", "offer_pc_power")
+# Said for anything else a routine's step would only have asked to do to the PC's power: nobody would be
+# listening for the answer, as a routine may run by itself.
+OFFER_NOT_IN_A_ROUTINE = "A routine can't stop to ask, so the PC was left as it was."
 
 # Said for an action which raised - see Conversation._execute.
 COULDNT_DO = "Sorry, I couldn't do that."
@@ -637,6 +640,7 @@ class Conversation:
         refused = ActionExecutor.routine_refusals() if in_routine else {}
         return [ActionResult(False, refused[action.tool]) if action.tool in refused
                 else ActionResult(False, POWER_NOT_IN_A_ROUTINE) if in_routine and _power(action)
+                else ActionResult(False, OFFER_NOT_IN_A_ROUTINE) if in_routine and action.tool == "offer_pc_power"
                 else self._execute(action)
                 for action in actions]
 
