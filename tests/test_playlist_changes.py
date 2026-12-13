@@ -34,6 +34,8 @@ class FakeLibrary:
         self.calls = []
         # A method's name to (which call of it fails, from 1, and what it raises).
         self.failures = {}
+        # The playlists Navidrome lists which other users own, as others_playlists gives them.
+        self.theirs = []
         self._made = 0
         self._counts = {}
 
@@ -54,6 +56,10 @@ class FakeLibrary:
     def all_playlists(self):
         self._ask("all_playlists")
         return [{"id": playlist_id, "name": playlist["name"]} for playlist_id, playlist in self.playlists.items()]
+
+    def others_playlists(self):
+        self._ask("others_playlists")
+        return list(self.theirs)
 
     def playlist_entries(self, playlist_id):
         self._ask("playlist_entries", playlist_id)
@@ -208,6 +214,15 @@ def test_one_name_done_and_one_missing_does_the_one_and_offers_the_other(library
     assert reply["ask_first"].params["name"] == "Jim"
     assert library.called("add_songs") == [(gym, ["s1"])]
     assert callable(reply["undo"])
+
+
+def test_a_playlist_another_navidrome_user_owns_is_said_to_be_theirs_not_offered_to_be_made(library):
+    # As with a Navidrome user of Nova's own, and his playlists, which it can play but not change.
+    library.theirs = [{"id": "his1", "name": "Gym", "owner": "someone"}]
+    for change in (Built().changes.add, Built().changes.remove):
+        reply = change(library, SONG, ["gym"])
+        assert reply == {"success": False, "message": "Gym belongs to another Navidrome user, so I can't change it."}
+    assert library.called("add_songs") == library.called("make_playlist") == []
 
 
 def test_two_names_missing_offer_nothing(library):

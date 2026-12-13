@@ -1942,6 +1942,9 @@ class PlaylistNavidrome:
     def all_playlists(self):
         return []
 
+    def others_playlists(self):
+        return []
+
     def make_playlist(self, name):
         self.made.append(name)
         return "p1"

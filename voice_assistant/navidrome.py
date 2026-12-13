@@ -123,6 +123,12 @@ BRACKETED = re.compile(r"\(([^)]*)\)|\[([^\]]*)\]")
 DASH = re.compile(" [-\u2013\u2014] ")
 
 
+# Said for "play my liked songs" when there are none: stars are each Navidrome user's own, so a user
+# made for Nova has none of yours.
+NO_LIKED_SONGS = ("The Navidrome user Nova signs in as hasn't liked any songs. Like some as that user, "
+                  "or have Nova sign in as you in Settings, under Music.")
+
+
 class NavidromeError(Exception):
     """Navidrome answered, but with an error - a wrong password, say."""
 
@@ -700,6 +706,14 @@ class NavidromeLibrary:
             self._call("updatePlaylist", playlistId=playlist_id, songIdToAdd=rest[start:start + PLAYLIST_SONGS_AT_ONCE])
         self._call("updatePlaylist", playlistId=playlist_id, public="true")
 
+    def others_playlists(self) -> List[Dict]:
+        """
+        The playlists Navidrome lists which belong to other users - which Nova can play, if they're
+        public, but never changes - so it can say that's why. Raises as all_playlists does.
+        """
+        playlists = self._call("getPlaylists").get("playlists", {}).get("playlist") or []
+        return [playlist for playlist in playlists if not self._owns(playlist)]
+
     def all_playlists(self) -> List[Dict]:
         """
         The playlists which belong to the user Nova signs in as - never another user's,
@@ -1236,6 +1250,16 @@ class NavidromeChooser(NavidromeLibrary):
             songs, said = self._find_song(query, offering)
         return songs[:MOST_SONGS], said
 
+    @staticmethod
+    def not_found(name: str, exact: bool = False, playlist_id: Optional[str] = None) -> Dict:
+        """
+        What's said when playlist_songs found none: the playlist isn't there - or, for the liked songs,
+        there are none. Navidrome hasn't got it, which isn't the same as not being able to ask.
+        """
+        if playlist_id is None and not exact and means_liked_songs(name):
+            return {"success": False, "message": NO_LIKED_SONGS, "missing": True}
+        return {"success": False, "message": f"I couldn't find a playlist called {name}.", "missing": True}
+
     def playlist_songs(self, name: str, exact: bool = False, playlist_id: Optional[str] = None
                        ) -> Tuple[List[Dict], str]:
         """
@@ -1458,8 +1482,7 @@ class NavidromePlayer(NavidromeChooser):
         except (requests.RequestException, NavidromeError, ValueError) as e:
             return {"success": False, "message": self._failure_message(e)}
         if not songs:
-            # Navidrome hasn't got it, which isn't the same as not being able to ask.
-            return {"success": False, "message": f"I couldn't find a playlist called {name}.", "missing": True}
+            return self.not_found(name, exact, playlist_id)
         self._start(songs)
         return {"success": True, "message": f"Playing {said}"}
 

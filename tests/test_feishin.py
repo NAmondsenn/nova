@@ -192,6 +192,13 @@ def test_nothing_found_says_so_as_navidrome_does(make_player):
     assert satellite.asked == []
 
 
+def test_liked_songs_with_none_liked_say_so_as_navidrome_does(make_player):
+    player, satellite = make_player(answers={"getStarred2": {"starred2": {}}})
+    assert player.play_playlist("liked songs")["message"].startswith(
+        "The Navidrome user Nova signs in as hasn't liked any songs.")
+    assert satellite.asked == []
+
+
 def test_a_playlist_plays_in_feishin(make_player):
     answers = {"getPlaylists": {"playlists": {"playlist": [{"id": "p1", "name": "Gym"}]}},
                "getPlaylist": {"playlist": {"entry": [song(1), song(2)]}}}

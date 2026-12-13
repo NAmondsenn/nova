@@ -276,6 +276,14 @@ def test_liked_songs_are_the_starred_ones(make_player):
     assert player.play()["message"] in ("Resumed playback", "Playing your liked songs")
 
 
+def test_liked_songs_with_none_liked_say_its_the_navidrome_user_nova_signs_in_as_who_has_none(make_player):
+    # Stars are each Navidrome user's own, so a user made for Nova has none of yours.
+    player = make_player({"getStarred2": {"starred2": {}}})
+    assert player.play_playlist("liked songs") == {"success": False, "missing": True, "message": (
+        "The Navidrome user Nova signs in as hasn't liked any songs. Like some as that user, "
+        "or have Nova sign in as you in Settings, under Music.")}
+
+
 def test_something_not_in_the_library_says_so(make_player):
     player = make_player({"search3": {"searchResult3": {}}})
     assert player.play("Gooba by 6ix9ine") == {"success": False, "missing": True,

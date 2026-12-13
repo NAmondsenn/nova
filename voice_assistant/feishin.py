@@ -205,8 +205,7 @@ class FeishinPlayer(NavidromeChooser):
         except (requests.RequestException, NavidromeError, ValueError) as e:
             return {"success": False, "message": self._failure_message(e)}
         if not songs:
-            # Navidrome hasn't got it, which isn't the same as not being able to ask.
-            return {"success": False, "message": f"I couldn't find a playlist called {name}.", "missing": True}
+            return self.not_found(name, exact, playlist_id)
         problem = self._play_songs([song["id"] for song in songs if song.get("id")])
         if problem:
             return {"success": False, "message": problem}

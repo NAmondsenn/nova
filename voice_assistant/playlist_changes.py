@@ -99,6 +99,10 @@ class _Request:
         """His playlists in Navidrome. Raises what NavidromeLibrary.all_playlists does."""
         return self._once("playlists", self.library.all_playlists)
 
+    def others(self) -> List[Dict]:
+        """The playlists in Navidrome which other users own. Raises what NavidromeLibrary.others_playlists does."""
+        return self._once("others", self.library.others_playlists)
+
     def new_music_id(self) -> Optional[str]:
         """The id of Nova's New Music playlist, if it's made one."""
         return self._once("new_music", self._new_music_id)
@@ -312,7 +316,11 @@ class PlaylistChanges:
                         outcome.liked, outcome.liked_undo = self._like(library, song, adding)
                     continue
                 playlist = closest_playlist(request.playlists(), name)
-                if playlist is None:
+                # Another Navidrome user's - his own, with a user of Nova's - is said to be, not offered as new.
+                theirs = closest_playlist(request.others(), name) if playlist is None else None
+                if theirs is not None:
+                    outcome.refusals.append(f"{theirs['name']} belongs to another Navidrome user, so I can't change it.")
+                elif playlist is None:
                     outcome.missing.append(name)
                 elif playlist["id"] not in done:
                     done.add(playlist["id"])
