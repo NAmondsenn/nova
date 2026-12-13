@@ -1308,7 +1308,8 @@ def test_a_satellite_which_goes_mid_song_leaves_the_song_and_its_place_to_be_han
     # Neither on through the queue nor stopped: the song, and how far it had got, wait for wherever it goes next.
     assert player.hand_over() == {"queue": SONGS, "unshuffled": SONGS, "index": 0, "position": 12.5,
                                   "repeat": "off", "shuffle": False}
-    assert caplog.text == ""
+    # The player's own lines only: another test's thread may still be logging as this one runs.
+    assert not [record for record in caplog.records if record.name == "voice_assistant.navidrome"]
     player.close()
 
 
