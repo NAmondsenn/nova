@@ -199,6 +199,19 @@ def test_adding_a_name_again_stamps_the_new_time(tmp_path):
     assert [e["at"] for e in store.listed("couldnt")] == [1763003600]
 
 
+@pytest.mark.parametrize("kind", ["couldnt", "unsure"])
+def test_an_entry_listed_again_for_the_same_reason_keeps_its_first_time(tmp_path, kind):
+    # A song which can't be swapped is tried, and listed, at every check: the weekly note counts it once.
+    now = [1763000000]
+    store = CleanStore(str(tmp_path / "clean_songs.json"), clock=lambda: now[0])
+    store.add(kind, "A", "the music folder doesn't exist", song_id="a1")
+    now[0] += 24 * 3600
+    store.add(kind, "B", "other", song_id="b1")
+    store.add(kind, "A", "the music folder doesn't exist", song_id="a1")
+
+    assert [(e["name"], e["at"]) for e in store.listed(kind)] == [("A", 1763000000), ("B", 1763086400)]
+
+
 def test_an_entry_saved_before_entries_had_times_is_left_without_one(tmp_path):
     # So it counts as old, as the weekly note counts only what has an "at" within its week.
     path = str(tmp_path / "clean_songs.json")

@@ -148,6 +148,9 @@ class FakeSwapper:
     def release(self, song_id):
         self.busy.discard(song_id)
 
+    def lacks(self):
+        return None
+
     def retry(self, entry, cancel=None):
         self.retries.append(entry["song_id"])
         self.cancels.append(cancel)
@@ -930,6 +933,25 @@ def test_without_the_folder_or_navidrome_a_clean_song_is_listed_unmoved_and_noth
                                  "at": AT}]
     assert state["swapped"] == [] and store.swaps() == []
     assert said == [] and not os.path.exists(os.path.join(music, HELD))
+
+
+def test_the_page_is_told_what_swapping_lacks(make_check, make_config, store, music, monkeypatch):
+    monkeypatch.setenv("SOULSYNC_API_KEY", "made-up-key")
+    monkeypatch.delenv("SOULSYNC_ADMIN_PASSWORD", raising=False)
+    folder = {"path": ""}
+    settings = make_config(soulsync={"url": ""}, clean_check={"soulsync_admin": ""})
+    swapper = Swapper(settings, FakeEars(), lambda: MusicFolder(folder["path"]), lambda: None, lambda: None,
+                      lambda: FakeLibrary({}), store, lambda satellite, message: None)
+    check = make_check(swapper=swapper)
+
+    assert check.state()["lacks"] == "no music folder is set"
+    folder["path"] = music
+    assert check.state()["lacks"] == clean_swap.NO_SOULSYNC
+    settings.apply({("soulsync", "url"): "http://soulsync.local:8008"})
+    assert check.state()["lacks"] == clean_swap.NO_ADMIN
+    settings.apply({("clean_check", "soulsync_admin"): "nova"})
+    monkeypatch.setenv("SOULSYNC_ADMIN_PASSWORD", "made-up-password")
+    assert check.state()["lacks"] is None
 
 
 def test_an_entry_left_out_before_decision_0044_is_shown_as_couldnt_swap_until_it_holds_its_copies(make_check,

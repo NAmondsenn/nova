@@ -340,7 +340,9 @@ class CleanStore:
             **extra: Anything else the page shows, e.g. song_id. The entry also gets "at", the
                 time it was added in epoch seconds, unless one is given here: the weekly note
                 counts the week's entries by it. Entries saved before this have none, and count
-                as old.
+                as old. A Couldn't swap or Unsure entry listed again for the same reason keeps its
+                first time: a song which can't be swapped is tried again at every check, and is
+                news only once.
 
         Raises:
             ValueError for any other kind. OSError if it couldn't be saved; the store is as it was.
@@ -358,6 +360,10 @@ class CleanStore:
             # An entry which holds copies in .nova-held is their only record, so one of the same name which
             # replaces it takes them over rather than dropping them.
             replaced = [e for e in self._state["lists"][kind] if same(e)]
+            if kind in ("couldnt", "unsure") and "at" not in extra:
+                first = next((e.get("at") for e in replaced if e.get("reason") == reason and "at" in e), None)
+                if first is not None:
+                    entry["at"] = first
             lost = [saved for e in replaced for saved in e.get("held") or () if isinstance(saved, dict)]
             if lost:
                 have = [saved for saved in entry.get("held") or () if isinstance(saved, dict)]

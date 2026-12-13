@@ -916,6 +916,27 @@ class Swapper:
             return NO_NAVIDROME
         return folder, soulsync, admin, library
 
+    def lacks(self) -> Optional[str]:
+        """
+        What swapping lacks now, said as the page's lists say it - the music folder, Navidrome, SoulSync or its
+        admin profile - or None. Without the first two a clean song is only listed; without the others it is
+        taken out but no explicit copy is asked for. Read from the settings and keys as they are, as the
+        settings page asks every minute: nothing is made, so nothing is logged.
+        """
+        folder = self._folder()
+        problem = folder.usable() if folder is not None else "no music folder is set"
+        if problem:
+            return problem
+        if self._library() is None:
+            return NO_NAVIDROME
+        if not (self.config.section("soulsync").get("url") or "").strip() \
+                or not (os.getenv("SOULSYNC_API_KEY") or "").strip():
+            return NO_SOULSYNC
+        if not (self.config.section("clean_check").get("soulsync_admin") or "").strip() \
+                or not os.getenv("SOULSYNC_ADMIN_PASSWORD"):
+            return NO_ADMIN
+        return None
+
     def _carry_on(self, swap: Dict, parts: Parts) -> Outcome:
         """
         Runs a swap on from its saved step. Something unforeseen leaves it saved as it is, to

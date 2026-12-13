@@ -274,8 +274,9 @@ class CleanCheck:
             since the epoch, or None); paused, when Navidrome couldn't be reached and the check
             carries on at the next start or Start; error (a sentence saying why the last check
             ended early, or None); the four lists - swapped, only_clean, unsure and couldnt,
-            newest first - and held, how many songs wait in the music folder's .nova-held (0 if
-            the folder isn't usable).
+            newest first - held, how many songs wait in the music folder's .nova-held (0 if
+            the folder isn't usable), and lacks, what swapping lacks now, e.g. "no music folder
+            is set", or None (see Swapper.lacks).
         """
         with self._lock:
             progress = dict(self._progress)
@@ -293,6 +294,7 @@ class CleanCheck:
         state["only_clean"] = [entry for entry in left_out if entry.get("held")]
         state["couldnt"] = state["couldnt"] + [entry for entry in left_out if not entry.get("held")]
         state["held"] = self._held()
+        state["lacks"] = self._swapper.lacks()
         return state
 
     def put_back(self, song_id: str) -> Dict:
