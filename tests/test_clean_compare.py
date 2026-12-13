@@ -12,8 +12,9 @@ import struct
 import numpy as np
 import pytest
 
-from voice_assistant import clean_compare
+from voice_assistant import clean_compare, listener
 from voice_assistant.clean_compare import Comparison, Thresholds, compare, features, verdict
+from voice_assistant.paths import PROJECT_DIRECTORY
 
 RATE = clean_compare.RATE
 
@@ -205,8 +206,10 @@ def test_the_worker_gives_a_plain_error_for_a_cut_short_request():
 class FakeWorker:
     """Stands in for the worker process: notes each write it's given, and answers as serve would."""
 
-    def __init__(self, command, stdin, stdout, stderr):
+    def __init__(self, command, stdin, stdout, stderr, **more):
         self.command = command
+        # What else it was started with: its environment and folder.
+        self.more = more
         self.writes = []
         self.closed = False
         self.stdin = self
@@ -231,8 +234,8 @@ class FakeWorker:
 def test_run_streams_the_blocks_to_the_worker_under_nice_and_returns_its_answer(monkeypatch):
     seen = {}
 
-    def popen(command, stdin, stdout, stderr):
-        seen["worker"] = FakeWorker(command, stdin, stdout, stderr)
+    def popen(command, stdin, stdout, stderr, **more):
+        seen["worker"] = FakeWorker(command, stdin, stdout, stderr, **more)
         return seen["worker"]
 
     monkeypatch.setattr(clean_compare.subprocess, "Popen", popen)
@@ -245,6 +248,26 @@ def test_run_streams_the_blocks_to_the_worker_under_nice_and_returns_its_answer(
     assert len(worker.writes) == 1 + 2 * 2 and worker.closed
     assert max(len(write) for write in worker.writes) == SONG.nbytes
     assert answer["verdict"] is None and answer["previews"][0]["matches"] is True
+
+
+def test_the_comparing_process_gets_none_of_novas_keys_and_starts_from_novas_folder(monkeypatch):
+    # It handles previews from the internet: a hole in it mustn't reach Claude's key or Navidrome's password.
+    monkeypatch.setenv("NAVIDROME_PASSWORD", "not for the worker")
+    monkeypatch.setenv("LANG", "en_GB.UTF-8")
+    seen = {}
+
+    def popen(command, **kwargs):
+        seen["worker"] = FakeWorker(command, **kwargs)
+        return seen["worker"]
+
+    monkeypatch.setattr(clean_compare.subprocess, "Popen", popen)
+    clean_compare.run(SONG, [(1, SLICE)], timeout=5)
+
+    environment = seen["worker"].more.get("env")
+    assert environment is not None and "NAVIDROME_PASSWORD" not in environment
+    assert set(environment) <= set(listener.WORKER_ENVIRONMENT) and environment["LANG"] == "en_GB.UTF-8"
+    # For "-m voice_assistant.clean_compare", wherever the brain was started from.
+    assert seen["worker"].more.get("cwd") == PROJECT_DIRECTORY
 
 
 @pytest.mark.parametrize("failure", ["timeout", "oserror", "badreturn", "noanswer", "error"])

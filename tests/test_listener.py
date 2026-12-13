@@ -446,6 +446,24 @@ def test_decode_without_nice_runs_ffmpeg_anyway(monkeypatch, caplog):
                       "-f", "f32le", "pipe:1"]]
 
 
+def test_ffmpeg_gets_none_of_novas_keys(monkeypatch):
+    # It parses bytes from the internet - Deezer's previews, and whatever Soulseek gave SoulSync.
+    monkeypatch.setenv("NAVIDROME_PASSWORD", "not for ffmpeg")
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    given = {}
+
+    def run(command, **kwargs):
+        given.update(kwargs)
+        return subprocess.CompletedProcess(command, 0, struct.pack("<f", 0.5), b"")
+
+    monkeypatch.setattr(listener.subprocess, "run", run)
+    decode(b"a preview", listener.DECODE_PREVIEW)
+
+    environment = given.get("env")
+    assert environment is not None and "NAVIDROME_PASSWORD" not in environment
+    assert set(environment) <= set(listener.WORKER_ENVIRONMENT) and environment["PATH"] == "/usr/bin:/bin"
+
+
 def test_decode_that_ffmpeg_fails_raises(monkeypatch):
     monkeypatch.setattr(listener.subprocess, "run", lambda command, **kwargs: subprocess.CompletedProcess(
         command, 1, b"", b"pipe:0: Invalid data found when processing input"))

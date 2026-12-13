@@ -37,6 +37,9 @@ from typing import BinaryIO, List, Optional, Tuple
 
 import numpy as np
 
+from voice_assistant.listener import worker_environment
+from voice_assistant.paths import PROJECT_DIRECTORY
+
 # Logger setup
 logger = logging.getLogger(__name__)
 
@@ -358,7 +361,10 @@ def run(song: np.ndarray, previews: List[Tuple[int, np.ndarray]], thresholds: Op
     # song is hundreds of megabytes of samples, and a copy of it as bytes, and another joined, are
     # more memory than the brain has to spare.
     try:
-        process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        # With none of Nova's keys, as it handles previews from the internet, and from the project folder, for
+        # "-m voice_assistant.clean_compare" wherever the brain was started.
+        process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   cwd=PROJECT_DIRECTORY, env=worker_environment())
     except OSError as e:
         logger.warning(f"Couldn't compare a song with its previews: {type(e).__name__}")
         raise CompareError("couldn't compare the song") from e

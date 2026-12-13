@@ -24,7 +24,7 @@ import struct
 import subprocess
 import sys
 import threading
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 import numpy as np
 
@@ -45,7 +45,13 @@ DECODE_PREVIEW = ["ffmpeg", "-v", "error", "-protocol_whitelist", "pipe", "-f", 
 # What of Nova's environment the worker is given: enough to run Python, and none of the
 # keys and passwords Nova reads into its own (NAVIDROME_PASSWORD, say). MALLOC_ARENA_MAX
 # too, the brain's unit's cap on glibc's arenas, so the worker's model is held to it as well.
+# ffmpeg and the comparing process are given the same: both handle bytes from the internet.
 WORKER_ENVIRONMENT = ("PATH", "HOME", "LANG", "LC_ALL", "PYTHONPATH", "MALLOC_ARENA_MAX")
+
+
+def worker_environment() -> Dict[str, str]:
+    """The cut-down environment a child process of the clean songs check is started with: WORKER_ENVIRONMENT's."""
+    return {name: os.environ[name] for name in WORKER_ENVIRONMENT if name in os.environ}
 
 # onnxruntime looking for a GPU as the worker's model loads - pve2 has none, so it's said
 # every time: '[W:onnxruntime:Default, device_discovery.cc:285 GetGpuDevices] Failed to
@@ -86,7 +92,7 @@ def decode(audio: bytes, command: Optional[List[str]] = None) -> np.ndarray:
     """
     try:
         done = subprocess.run(_niced(command or DECODE), input=audio, capture_output=True,
-                              timeout=DECODE_TIMEOUT)
+                              timeout=DECODE_TIMEOUT, env=worker_environment())
     except subprocess.TimeoutExpired as e:
         logger.warning(f"Couldn't decode a song to listen to: {type(e).__name__}")
         raise ListenError("couldn't decode the song") from e
@@ -221,9 +227,7 @@ class Listener:
                 # Its stderr is only ever logged: stdout is for its answers alone.
                 self._process = subprocess.Popen(
                     command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE, cwd=PROJECT_DIRECTORY,
-                    env={name: os.environ[name] for name in WORKER_ENVIRONMENT
-                         if name in os.environ})
+                    stderr=subprocess.PIPE, cwd=PROJECT_DIRECTORY, env=worker_environment())
             except OSError as e:
                 logger.warning(f"Couldn't start the listening worker: {type(e).__name__}")
                 raise ListenError("couldn't start listening", broken=True) from e
