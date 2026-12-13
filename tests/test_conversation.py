@@ -730,6 +730,16 @@ def test_an_end_command_with_other_words_in_front_ends_it_even_in_answer_to_a_qu
     assert actions.run == ["end_conversation"] and llm.asked == []
 
 
+def test_a_request_joined_to_the_end_command_is_asked_of_claude_whole():
+    # Which is offered both tools in a conversation, so it sets the timer and then ends it.
+    conversation, actions, llm = _ending_one()
+    llm.replies.append(_answer("Okay.", Action("set_timer", {"seconds": 600}, from_model=True),
+                               Action("end_conversation", from_model=True)))
+    conversation.handle("Set a timer for ten minutes and end the conversation.")
+    assert llm.asked == ["Set a timer for ten minutes and end the conversation."]
+    assert actions.run == ["set_timer", "end_conversation"]
+
+
 def test_stop_talking_over_a_reply_outside_a_conversation_is_claudes_as_ever():
     llm = FakeLLM(_answer("Okay."))
     conversation = _conversation(llm=llm)

@@ -124,9 +124,13 @@ END_CONVERSATION = (r"(?:(?:i said|like i said|okay|ok|alright|right|no|nova|tha
 # The commands which name the conversation, said last with other words heard in front of them: on 28 Nov "end
 # conversation mode" came with a video's words before it ("I don't know what's end conversation mode"), went to
 # Claude as a question and was answered, and the conversation went on answering the video. Not told not to
-# ("don't end the conversation"), nor after "play", which asks for a song of that name. The other end phrases
-# stay the whole of what's said: "that's all" and "we're done" end too many ordinary sentences.
-END_COMMAND_LAST = (r"(?!play )(?:.+ )?(?<!don't )(?<!dont )(?<!not )(?<!never )"
+# ("don't end the conversation", or "don t" as a curly apostrophe leaves it), nor after "play", which asks for a
+# song of that name. Nor joined to a request by "and", "then" or "plus" ("set a timer for ten minutes and end
+# the conversation"), which is left whole for Claude, as Assist's rules leave a joined request (THING_WORD):
+# taken here, only the end ran and the timer was dropped. The other end phrases stay the whole of what's said:
+# "that's all" and "we're done" end too many ordinary sentences.
+END_COMMAND_LAST = (r"(?!play )(?:.+ )?(?<!don't )(?<!dont )(?<!don t )(?<!not )(?<!never )"
+                    r"(?<!\band )(?<!\bthen )(?<!\bplus )"
                     r"(?:end (?:the )?conversation(?: mode)?|stop the conversation)")
 # Said with nothing else, in one, what means he's had enough of it - so it ends, rather than Claude answering
 # "Okay, I'll stop." and listening on. Over a reply they only stop the reply, before any rule is asked (see

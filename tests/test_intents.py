@@ -1559,6 +1559,27 @@ def test_told_not_to_end_it_or_anything_but_the_command_last_doesnt_end_it(text)
     assert _talk(text, on_at="pc") is None
 
 
+@pytest.mark.parametrize("text", ["Set a timer for ten minutes and end the conversation.",
+                                  "Write that up, then end conversation mode.",
+                                  "Set an alarm for seven tomorrow and end the conversation.",
+                                  "Save that as a note, then end conversation mode.",
+                                  "Yes, and end the conversation.", "Add milk to the list plus end the conversation."])
+def test_a_request_joined_to_the_end_command_is_left_whole_for_claude(text):
+    # The rule for an end command heard after other words took these, so only the end ran: "Okay.", the
+    # falling sound, and the timer, the write-up, the alarm or the yes was dropped with nothing said. Joined
+    # requests are Claude's, which has both tools in a conversation, as Assist's rules leave them too.
+    assert _talk(text, on_at="pc") is None
+
+
+def test_told_not_to_end_it_with_a_curly_apostrophe_doesnt_end_it():
+    # As a phone's keyboard types it into Ask Nova: the rules see a space where the apostrophe was.
+    assert _talk("Don\u2019t end the conversation.", on_at="pc") is None
+
+
+def test_a_word_which_only_ends_in_and_before_the_end_command_still_ends_it():
+    assert _talk("I don't understand, end the conversation.", on_at="pc") == [Action("end_conversation")]
+
+
 def test_bye_alone_isnt_an_end_phrase():
     # The speech-to-text blanks a lone "bye" as a word imagined in noise, so it can't be told from one.
     assert _talk("Bye.", on_at="pc") is None
