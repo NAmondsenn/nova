@@ -2435,7 +2435,7 @@ def test_the_new_music_settings_are_on_the_page_and_used_straight_away(files):
     assert (shown["new_music.days"]["value"], shown["new_music.days"]["min"], shown["new_music.days"]["max"],
             shown["new_music.days"]["whole"], shown["new_music.days"]["used"]) == (14, 1, 60, True, NOW)
     assert (shown["new_music.follow_top_artists"]["value"], shown["new_music.follow_top_artists"]["min"],
-            shown["new_music.follow_top_artists"]["max"], shown["new_music.follow_top_artists"]["whole"]) == (25, 0, 50,
+            shown["new_music.follow_top_artists"]["max"], shown["new_music.follow_top_artists"]["whole"]) == (0, 0, 50,
                                                                                                            True)
     assert shown["new_music.playlist"]["value"] == "New Music"
 

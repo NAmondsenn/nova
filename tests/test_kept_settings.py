@@ -142,3 +142,10 @@ def test_a_new_install_has_no_music_player_and_one_from_before_keeps_spotify(tmp
 
     assert Config(path=str(tmp_path / "none.yaml")).section("music")["player"] == ""
     assert kept_settings.OLD_DEFAULTS[("music", "player")] == "spotify"
+
+
+def test_a_new_install_follows_no_artists_until_asked_and_one_from_before_keeps_its_number(tmp_path):
+    from voice_assistant.config import Config
+
+    assert Config(path=str(tmp_path / "none.yaml")).section("new_music")["follow_top_artists"] == 0
+    assert kept_settings.OLD_DEFAULTS[("new_music", "follow_top_artists")] == 25

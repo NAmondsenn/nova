@@ -530,7 +530,7 @@ def test_the_repositorys_config_has_the_clean_check_settings(tmp_path):
 def test_the_repositorys_config_has_the_new_music_settings(tmp_path):
     new_music = Config(path=str(tmp_path / "none.yaml")).section("new_music")
     # Nova's own playlist of what arrived in the last fortnight, as SoulSync's discovery playlists never reach Navidrome.
-    assert new_music == {"follow_top_artists": 25, "playlist": "New Music", "days": 14}
+    assert new_music == {"follow_top_artists": 0, "playlist": "New Music", "days": 14}
     assert limit_problem("new_music", "follow_top_artists", 51) == "should be a whole number from 0 to 50"
     # Any name, as it's a playlist's in Navidrome.
     assert limit_problem("new_music", "playlist", "Daily Mix 1") is None

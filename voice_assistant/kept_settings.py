@@ -30,6 +30,8 @@ OLD_DEFAULTS: Dict[Tuple[str, str], Any] = {
     ("logging", "log_transcripts"): True,
     # The music player: Spotify until 1.0, none until one is chosen since.
     ("music", "player"): "spotify",
+    # Top artists followed on SoulSync each month: 25 until 1.0, none until asked since.
+    ("new_music", "follow_top_artists"): 25,
 }
 
 # Which of them an install has been through already, in its data folder: {"kept": ["section.name", ...]}.
