@@ -560,8 +560,10 @@ def test_a_song_is_given_up_on_after_ten_minutes(watching, clock, said):
     library = FakeLibrary(clock)
     downloads = watching(FakeSoulSync(), library)
 
-    assert downloads._watch(GOOBA_WANTED, "kitchen") == "I couldn't download Gooba by 6ix9ine."
-    assert said[-1] == ("kitchen", "I couldn't download Gooba by 6ix9ine.")
+    # SoulSync may well still be getting it, and carries on: where to look is said.
+    gone = "Gooba by 6ix9ine hasn't come down after 10 minutes. SoulSync may still get it: look in SoulSync."
+    assert downloads._watch(GOOBA_WANTED, "kitchen") == gone
+    assert said[-1] == ("kitchen", gone)
     assert 600 <= clock.given_up_at < 600 + POLL_EVERY
     # SoulSync never saying it's done, Navidrome is asked to scan once, in time for the last look.
     assert library.scans == [600 - SCAN_AFTER - POLL_EVERY]
@@ -600,7 +602,8 @@ def test_the_time_limits_are_read_as_they_are_now(watching, config, clock, said)
 
     downloads._watch(GOOBA_WANTED, "kitchen")
 
-    assert said[-1] == ("kitchen", "I couldn't download Gooba by 6ix9ine.")
+    assert said[-1] == ("kitchen", "Gooba by 6ix9ine hasn't come down after 2 minutes. SoulSync may still get it: "
+                                   "look in SoulSync.")
     assert 120 <= clock.given_up_at < 120 + POLL_EVERY
 
 
@@ -618,7 +621,8 @@ def test_a_song_is_looked_for_and_named_as_soulsync_found_it(watching, clock, sa
     # And given up on by that name too.
     watching(FakeSoulSync(song=ENDLESS_FOUND), FakeLibrary(clock, names=ENDLESS_NAMES))._watch(ENDLESS_ASKED,
                                                                                                "kitchen")
-    assert said[-1] == ("kitchen", "I couldn't download endless by Gunna.")
+    assert said[-1] == ("kitchen", "endless by Gunna hasn't come down after 10 minutes. SoulSync may still get it: "
+                                   "look in SoulSync.")
 
 
 def test_a_song_is_found_however_its_import_tagged_it(watching, clock, said):
@@ -900,7 +904,8 @@ def test_part_of_an_album_by_the_time_limit_says_how_much(watching, clock, said)
 
     # And with none of it by then:
     watching(FakeSoulSync(), FakeLibrary(clock))._watch(RUMOURS_WANTED, "kitchen")
-    assert said[-1] == ("kitchen", "I couldn't download Rumours by Fleetwood Mac.")
+    assert said[-1] == ("kitchen", "Rumours by Fleetwood Mac hasn't come down after 30 minutes. SoulSync may still "
+                                   "get it: look in SoulSync.")
 
 
 def test_an_album_with_nothing_new_by_then_is_scanned_once_before_its_time_is_up(watching, clock, said):
@@ -911,7 +916,7 @@ def test_an_album_with_nothing_new_by_then_is_scanned_once_before_its_time_is_up
     downloads._watch(RUMOURS_WANTED, "kitchen")
 
     assert library.scans == [1800 - SCAN_AFTER - POLL_EVERY]
-    assert said[-1] == ("kitchen", "I couldn't download Rumours by Fleetwood Mac.")
+    assert said[-1][1].startswith("Rumours by Fleetwood Mac hasn't come down after 30 minutes.")
 
 
 # When it goes wrong

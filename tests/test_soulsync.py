@@ -660,11 +660,26 @@ def test_soulsync_too_slow_to_answer_isnt_answering(soulsync, http):
     assert error.value.reason == "SoulSync isn't answering."
 
 
-def test_an_answer_which_isnt_json_is_an_error_with_no_reason(soulsync, http, caplog):
-    http.answers[SEARCH] = (502, None)
+@pytest.mark.parametrize("answer", [(502, None), (500, {"success": False}), (200, None)])
+def test_an_error_answered_without_a_reason_says_what_to_check(soulsync, http, caplog, answer):
+    # Its REST API switched off, its address pointing at something else, or SoulSync failing.
+    http.answers[SEARCH] = answer
     with pytest.raises(SoulSyncError) as error:
         soulsync.find_song("Gooba", "6ix9ine")
-    assert error.value.reason is None and "502" in caplog.text
+    assert error.value.reason == ("SoulSync answered with an error, so its address in Settings and its API switch "
+                                  "need checking.")
+    assert str(answer[0]) in caplog.text
+
+
+@pytest.mark.parametrize("failure", [requests.exceptions.InvalidURL("http://soulsync local/?key=the-key"),
+                                     requests.exceptions.SSLError("Authorization: Bearer the-key")])
+def test_an_address_which_cant_be_asked_says_so(soulsync, http, caplog, failure):
+    # A malformed address, or https to a SoulSync which answers plain http.
+    http.fail = failure
+    with pytest.raises(SoulSyncError) as error:
+        soulsync.find_song("Gooba", "6ix9ine")
+    assert error.value.reason == "SoulSync's address in Settings doesn't look right."
+    assert "the-key" not in caplog.text
 
 
 def test_with_no_network_soulsync_isnt_asked_at_all(soulsync, http, monkeypatch):

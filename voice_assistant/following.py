@@ -32,7 +32,7 @@ from typing import Callable, Dict, List, Optional, Set
 from voice_assistant import storage
 from voice_assistant.listening import ListeningUnavailable
 from voice_assistant.navidrome import normalise
-from voice_assistant.soulsync import KEY_REFUSED, NOT_ANSWERING, PROVIDERS, SoulSync, SoulSyncError
+from voice_assistant.soulsync import ADDRESS_WRONG, KEY_REFUSED, NOT_ANSWERING, PROVIDERS, SoulSync, SoulSyncError
 
 # Logger setup
 logger = logging.getLogger(__name__)
@@ -210,7 +210,7 @@ class FollowWatcher:
             try:
                 kind = self._follow_one(soulsync, artist, names, ids, rows_before, record)
             except SoulSyncError as e:
-                if e.reason in (NOT_ANSWERING, KEY_REFUSED):
+                if e.reason in (NOT_ANSWERING, KEY_REFUSED, ADDRESS_WRONG):
                     raise _Gone() from None
                 # SoulSync refused this one: tried again next month.
                 kind = "refused"

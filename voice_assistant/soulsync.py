@@ -76,6 +76,11 @@ FIND_ALBUM_LIMIT = 25
 
 # The reasons said after "I couldn't download X."
 NOT_ANSWERING = "SoulSync isn't answering."
+# An error with no message of SoulSync's own, or an answer that isn't SoulSync's: its REST API switched off, its
+# address pointing at something else, or SoulSync failing.
+ANSWERED_WITH_ERROR = "SoulSync answered with an error, so its address in Settings and its API switch need checking."
+# An address requests can't ask at all - malformed - or https to a SoulSync which answers plain http.
+ADDRESS_WRONG = "SoulSync's address in Settings doesn't look right."
 KEY_REFUSED = "SoulSync didn't accept its key, so SOULSYNC_API_KEY under Keys needs checking."
 NOT_FOUND = "SoulSync couldn't find it."
 MCP_OFF = "SoulSync's MCP is off, so it can't download albums. Turn it on in SoulSync's settings."
@@ -392,8 +397,11 @@ def _ask(send: Callable, url: str, timeout: float, **request) -> Tuple[int, Any]
         # Only the kind of error, never the error itself, which can hold the
         # request - and with it the key or the admin's password.
         logger.error(f"SoulSync request failed: {type(e).__name__}")
+        # An SSLError is a ConnectionError too, but SoulSync answered: not the way its address said.
+        if isinstance(e, requests.exceptions.SSLError):
+            raise SoulSyncError(ADDRESS_WRONG) from None
         raise SoulSyncError(NOT_ANSWERING if isinstance(e, (requests.ConnectionError, requests.Timeout))
-                            else None) from None
+                            else ADDRESS_WRONG) from None
     try:
         return response.status_code, response.json()
     except ValueError:
@@ -494,7 +502,9 @@ class SoulSync:
         if status >= 400 or error or not isinstance(answer, dict) or answer.get("success") is False:
             message = error.get("message") if isinstance(error, dict) else error if isinstance(error, str) else None
             logger.error(f"SoulSync answered with an error: HTTP {status}" + (f", {code}" if code else ""))
-            raise SoulSyncError(_said(message) if message else None)
+            if message:
+                raise SoulSyncError(_said(message))
+            raise SoulSyncError(ANSWERED_WITH_ERROR if status >= 400 or not isinstance(answer, dict) else None)
         return answer
 
     def _mcp(self, tool: str, arguments: Dict) -> Dict:

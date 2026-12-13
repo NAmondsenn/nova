@@ -1046,7 +1046,7 @@ class Downloads:
             satellite: The satellite that asked, or None.
         """
         if wanted.kind != "album":
-            return (self._heard_song(wanted, sought, new, satellite) if new else "") or _couldnt(wanted, None)
+            return (self._heard_song(wanted, sought, new, satellite) if new else "") or self._not_in_time(wanted)
         tracks = _album_tracks(request, new)
         if tracks and len(tracks) < request.queued:
             return self._heard_album(f"Only {len(tracks)} of the {request.queued} tracks of {wanted.name} came down.",
@@ -1054,7 +1054,16 @@ class Downloads:
         if tracks:
             # All of it, at the last look.
             return self._heard_album(f"{wanted.name} has been downloaded.", tracks, satellite)
-        return _couldnt(wanted, None)
+        return self._not_in_time(wanted)
+
+    def _not_in_time(self, wanted: Wanted) -> str:
+        """
+        What's said when the time limit passes with nothing of a request in Navidrome: SoulSync carries on,
+        and may well still get it, so where to look is said - "what's downloading?" no longer names it.
+        """
+        minutes = round(self._limit(wanted) / 60)
+        return (f"{wanted.name} hasn't come down after {minutes} minute{'' if minutes == 1 else 's'}. SoulSync may "
+                f"still get it: look in SoulSync.")
 
     def _heard_song(self, wanted: Wanted, sought: Wanted, copies: List[Dict], satellite: Optional[str]) -> str:
         """
