@@ -272,19 +272,19 @@ OLDER_NAMES = {"ANTHROPIC_API_KEY": ["Claude_API_Key"]}
 
 # Said in Calendars and lists, and to a sign-in, until Nova has Google's keys - read as it
 # starts, as the calendar is made then.
-NO_GOOGLE = "The calendar needs Google, which isn't set up. Add its client ID and secret in Keys."
+NO_GOOGLE = "The calendar needs Google, which isn't set up. Add its client ID and secret under Keys."
 # Said of the music when Nova's config isn't known, so neither player can be blamed - the
 # page's own words for it, in settings.js.
-NO_PLAYER = "Music needs a music player, which isn't set up. Choose Navidrome or Spotify in Music."
+NO_PLAYER = "Music needs a music player, which isn't set up. Choose Navidrome or Spotify under Music."
 # What the page says of the parts which need Home Assistant, before it is set up, and to their buttons -
 # the page's own words for it too, in settings.js. "This" is the section, or what was pressed in it.
-NO_HOME = "This needs Home Assistant, which isn't set up. Add its address in Everything else, and its token in Keys."
+NO_HOME = "This needs Home Assistant, which isn't set up. Add its address under Everything else, and its token under Keys."
 CANT_REACH_HOME = "Nova can't reach Home Assistant just now."
 # What a sign-in to Spotify is answered with when Spotify isn't the player, or hasn't its keys - only
 # a race meets it, as the page offers no sign-in then.
-NO_SPOTIFY = "Signing in needs Spotify, which isn't set up. Choose it in Music, and add its client ID and secret in Keys."
+NO_SPOTIFY = "Signing in needs Spotify, which isn't set up. Choose it under Music, and add its client ID and secret under Keys."
 # Music and Devices with no satellite at all - a first visit, which isn't something broken.
-NO_SATELLITES = "This needs a satellite, and none has been added. Add one in Satellites."
+NO_SATELLITES = "This needs a satellite, and none has been added. Add one under Satellites."
 # What the page says when Google no longer takes Nova's sign-in, or its client.
 SIGN_IN_AGAIN = "Nova needs signing in to Google again."
 CHECK_GOOGLES_KEYS = "Google didn't accept the client ID or secret - check both under Keys."
@@ -1409,8 +1409,8 @@ class SettingsPage:
         sending = []
         for device in sorted(devices, key=lambda each: (each.name.lower(), each.id)):
             if device.phone:
-                how = ("Through ntfy, to the topic in Notifications" if ntfy and ntfy.phone
-                       else "Through ntfy, once a topic for your phone is set in Notifications")
+                how = ("Through ntfy, to the topic under Notifications" if ntfy and ntfy.phone
+                       else "Through ntfy, once a topic for your phone is set under Notifications")
             elif device.notify:
                 how = "Through Home Assistant"
             else:
@@ -2712,7 +2712,7 @@ class SettingsPage:
         journeys = self.brain.journeys
         if journeys is None:
             return {"success": False, "message": "Journeys need Home Assistant, which isn't set up. "
-                                                 "Add its address in Everything else, and its token in Keys."}
+                                                 "Add its address under Everything else, and its token under Keys."}
         names = self._satellite_names()
         if names is None:
             return {"success": False, "message": SATELLITES_UNREADABLE}

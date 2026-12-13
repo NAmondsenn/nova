@@ -595,8 +595,8 @@ def test_a_list_read_under_way_as_another_account_signs_in_gives_the_list_kept(m
 def test_nova_says_google_is_signed_in_to_on_the_settings_page():
     # Never signed in, which is the calendar not set up; and a sign-in Google has stopped taking.
     assert NOT_SIGNED_IN == ("The calendar needs a Google sign-in, which isn't set up. "
-                             "Sign in to Google on the settings page, in Calendars and lists.")
-    assert NEEDS_SIGN_IN == "I need signing in to Google again. That's done on the settings page, in Calendars and lists."
+                             "Sign in to Google on the settings page, under Calendars and lists.")
+    assert NEEDS_SIGN_IN == "I need signing in to Google again. That's done on the settings page, under Calendars and lists."
 
 
 def test_the_command_on_the_brain_is_gone():

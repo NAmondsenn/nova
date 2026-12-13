@@ -180,8 +180,8 @@ TROUBLE = "Google had trouble"
 # Said with no sign-in to Google at all, which is the calendar not set up - and with one Google has
 # stopped taking.
 NOT_SIGNED_IN = ("The calendar needs a Google sign-in, which isn't set up. "
-                 "Sign in to Google on the settings page, in Calendars and lists.")
-NEEDS_SIGN_IN = "I need signing in to Google again. That's done on the settings page, in Calendars and lists."
+                 "Sign in to Google on the settings page, under Calendars and lists.")
+NEEDS_SIGN_IN = "I need signing in to Google again. That's done on the settings page, under Calendars and lists."
 # Said when Google answers that its Calendar API isn't switched on in the Google Cloud project
 # the client is in: the sign-in works without it, so it's met only at the first read, and
 # asking again never mends it.

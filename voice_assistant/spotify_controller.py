@@ -50,8 +50,8 @@ CACHE_SECONDS = 600
 # signing in is done on the settings page, which the brain serves (see SpotifySignIn),
 # or by running this module on the brain (see the bottom). The first when there has never
 # been one, which is Spotify not set up; the second when the one there was has stopped working.
-NOT_SIGNED_IN = "Music needs a Spotify sign-in, which isn't set up. Sign in to Spotify on the settings page, in Music."
-SIGN_IN_AGAIN = "Spotify needs signing in again on the settings page, in Music."
+NOT_SIGNED_IN = "Music needs a Spotify sign-in, which isn't set up. Sign in to Spotify on the settings page, under Music."
+SIGN_IN_AGAIN = "Spotify needs signing in again on the settings page, under Music."
 
 # Said when Spotify refuses a command as the account hasn't Premium, which playing on a speaker needs,
 # and when it's asked too often - see _said_for.
@@ -356,7 +356,7 @@ class SpotifyController:
         # again - a clock display looks every five seconds.
         self._now_playing_failing = False
         if not self._authenticate():
-            logger.warning("Spotify isn't signed in to - sign in on the settings page, in Music.")
+            logger.warning("Spotify isn't signed in to - sign in on the settings page, under Music.")
 
         logger.info(f"Spotify controller initialised (target device: '{self.device_name}')")
 

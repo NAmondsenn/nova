@@ -693,7 +693,7 @@ def spotify(files, monkeypatch, make_config):
 
 
 def test_the_page_says_why_theres_no_music(spotify, make_config, monkeypatch):
-    keys = "Music needs Spotify, which isn't set up. Add its client ID and secret in Keys."
+    keys = "Music needs Spotify, which isn't set up. Add its client ID and secret under Keys."
     monkeypatch.delenv("SPOTIFY_CLIENT_SECRET")
     page = _page(running=spotify)
     assert page.music_state()["why"] == keys
@@ -706,7 +706,7 @@ def test_the_page_says_why_theres_no_music(spotify, make_config, monkeypatch):
     assert page.play("pause", LOGIN)["message"] == couldnt
     navidrome = make_config(music={"player": "navidrome"}, navidrome={"url": "", "username": "nova"})
     assert _page(running=navidrome).music_state() == {
-        "available": False, "why": "Music needs Navidrome, which isn't set up. Add its address in Music."}
+        "available": False, "why": "Music needs Navidrome, which isn't set up. Add its address under Music."}
 
     # Not being signed in to Spotify isn't the player missing: the sign-in is shown, and
     # the player is, as it is whether or not it's signed in.
@@ -714,7 +714,7 @@ def test_the_page_says_why_theres_no_music(spotify, make_config, monkeypatch):
     assert shown["available"] and "why" not in shown and shown["spotify"] == {"signed_in": False}
 
 
-NO_SATELLITES = "This needs a satellite, and none has been added. Add one in Satellites."
+NO_SATELLITES = "This needs a satellite, and none has been added. Add one under Satellites."
 
 
 def test_a_brain_with_nothing_set_up_answers_every_read_plainly(files):
@@ -753,7 +753,7 @@ def test_without_novas_config_the_page_says_theres_no_player_the_same_way_everyw
     # Nothing's known of what should have played, so neither player is blamed - and the
     # page's own words, the music section's and a button's, are the same sentence.
     page = _page()
-    said = "Music needs a music player, which isn't set up. Choose Navidrome or Spotify in Music."
+    said = "Music needs a music player, which isn't set up. Choose Navidrome or Spotify under Music."
     assert page.music_state() == {"available": False, "why": said}
     assert page.play("pause", LOGIN) == {"success": False, "message": said}
 
@@ -785,7 +785,7 @@ def _finish_spotify(page, address="http://127.0.0.1:8888/callback?code=the-code"
 def test_a_spotify_sign_in_without_spotify_set_up_says_where_to_set_it_up(make_config):
     # Only a race reaches it, as the page offers no sign-in then.
     page = _page(running=make_config(music={"player": "navidrome"}), sessions={})
-    said = "Signing in needs Spotify, which isn't set up. Choose it in Music, and add its client ID and secret in Keys."
+    said = "Signing in needs Spotify, which isn't set up. Choose it under Music, and add its client ID and secret under Keys."
     assert page.start_spotify_sign_in(LOGIN) == {"success": False, "message": said}
     assert page.finish_spotify_sign_in("http://127.0.0.1:8888/callback?code=the-code", LOGIN) == {
         "success": False, "message": said}
@@ -967,7 +967,7 @@ def _google_address(started, code="the-google-code"):
 
 def test_the_calendars_section_says_what_google_needs_first(files):
     page = _page()
-    needs = "The calendar needs Google, which isn't set up. Add its client ID and secret in Keys."
+    needs = "The calendar needs Google, which isn't set up. Add its client ID and secret under Keys."
     assert page.calendars_state() == {"available": False, "message": needs}
     assert page.start_google_sign_in(LOGIN) == {"success": False, "message": needs}
     assert page.finish_google_sign_in("http://127.0.0.1:8085/?code=the-google-code", LOGIN) == {
@@ -2972,7 +2972,7 @@ def test_a_travels_change_which_cant_be_made_is_refused(files, tmp_path, monkeyp
 def test_without_journeys_no_satellite_travels_and_none_can_be_made_to(files):
     page = _page()
     assert [s["travels"] for s in page.state()["satellites"]] == [False]
-    said = "Journeys need Home Assistant, which isn't set up. Add its address in Everything else, and its token in Keys."
+    said = "Journeys need Home Assistant, which isn't set up. Add its address under Everything else, and its token under Keys."
     assert page.set_travels("bedroom", True, LOGIN) == {"success": False, "message": said}
 
 
@@ -3957,7 +3957,7 @@ def test_a_battery_change_needs_the_pages_own_header(files, tmp_path):
 # Football
 
 # What the page says of a part, or a button, without Home Assistant: its NO_HOME, written out.
-NOT_CONNECTED = "This needs Home Assistant, which isn't set up. Add its address in Everything else, and its token in Keys."
+NOT_CONNECTED = "This needs Home Assistant, which isn't set up. Add its address under Everything else, and its token under Keys."
 
 
 def _team(team_id, name, stale=False):
@@ -4500,10 +4500,10 @@ def test_sending_says_how_each_device_is_reached(files):
     # isn't one Nova can send to.
     assert page.home_choices_state()["sending"] == [
         {"name": "MacBook", "how": "Through Home Assistant"},
-        {"name": "S25 Ultra", "how": "Through ntfy, to the topic in Notifications"}]
+        {"name": "S25 Ultra", "how": "Through ntfy, to the topic under Notifications"}]
     page, home = _home_page(files)
     assert page.home_choices_state()["sending"][1] == {
-        "name": "S25 Ultra", "how": "Through ntfy, once a topic for your phone is set in Notifications"}
+        "name": "S25 Ultra", "how": "Through ntfy, once a topic for your phone is set under Notifications"}
 
 
 def test_the_lists_weather_and_pcs_are_shown_and_chosen_from_the_page(files, monkeypatch, caplog):

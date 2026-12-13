@@ -42,14 +42,14 @@ def _on_the_page(spoken: bool) -> str:
 
 def _not_chosen(spoken: bool = True) -> str:
     """Why there's no music on a new install, until a player is chosen."""
-    return f"Music needs a music player, which isn't set up. Choose Navidrome or Spotify {_on_the_page(spoken)}in Music."
+    return f"Music needs a music player, which isn't set up. Choose Navidrome or Spotify {_on_the_page(spoken)}under Music."
 
 
 # As it's said, where there are no settings to ask why - see actions.UNAVAILABLE.
 NOT_CHOSEN = _not_chosen()
 # Where all of Navidrome is set up, said after "... needs Navidrome, which isn't set up." where
 # what's missing of it isn't asked - _missing says the first piece alone.
-SET_UP_NAVIDROME = "Add its address and user on the settings page, in Music, and its password in Keys."
+SET_UP_NAVIDROME = "Add its address and user on the settings page, under Music, and its password under Keys."
 
 
 # What people call their saved or starred songs when asking for them like a playlist -
@@ -172,7 +172,7 @@ def why_no_player(config, spoken: bool = False) -> str:
         return _not_chosen(spoken)
     if choice not in PLAYERS:
         # Which make_player logged - so it isn't either one's to be blamed.
-        return f"Nova's music player isn't Navidrome or Spotify. Choose one {_on_the_page(spoken)}in Music."
+        return f"Nova's music player isn't Navidrome or Spotify. Choose one {_on_the_page(spoken)}under Music."
     name = "Spotify" if choice == "spotify" else "Navidrome"
     missing = _missing(config, choice, spoken)
     if missing:
@@ -231,17 +231,17 @@ def _missing(config, choice: str, spoken: bool = True) -> Optional[str]:
     page = _on_the_page(spoken)
     if choice == "spotify":
         if not os.getenv("SPOTIFY_CLIENT_ID") or not os.getenv("SPOTIFY_CLIENT_SECRET"):
-            return f"Add its client ID and secret {page}in Keys."
+            return f"Add its client ID and secret {page}under Keys."
         if not os.getenv("SPOTIFY_REDIRECT_URI"):
             return "SPOTIFY_REDIRECT_URI isn't set. setup.sh puts it in Nova's .env - add it there, then restart Nova."
         return None
     settings = config.section("navidrome")
     if not (settings.get("url") or "").strip():
-        return f"Add its address {page}in Music."
+        return f"Add its address {page}under Music."
     if not (settings.get("username") or "").strip():
-        return f"Add its user for Nova {page}in Music."
+        return f"Add its user for Nova {page}under Music."
     if not os.getenv("NAVIDROME_PASSWORD"):
-        return f"Add its password {page}in Keys."
+        return f"Add its password {page}under Keys."
     return None
 
 

@@ -138,7 +138,7 @@ def test_without_a_cached_login_it_says_so(make_controller):
     controller = make_controller(cached=None)
     assert controller.sp is None
     # Never signed in, which is Spotify not set up rather than a sign-in to make again.
-    said = "Music needs a Spotify sign-in, which isn't set up. Sign in to Spotify on the settings page, in Music."
+    said = "Music needs a Spotify sign-in, which isn't set up. Sign in to Spotify on the settings page, under Music."
     assert controller.play("Drake") == {"success": False, "message": said}
 
 
@@ -523,7 +523,7 @@ def test_a_session_uses_a_sign_in_made_after_it_started(make_controller, monkeyp
 
 
 def test_nova_says_spotify_is_signed_in_to_on_the_settings_page(make_controller):
-    assert spotify_controller.SIGN_IN_AGAIN == "Spotify needs signing in again on the settings page, in Music."
+    assert spotify_controller.SIGN_IN_AGAIN == "Spotify needs signing in again on the settings page, under Music."
     controller = make_controller(cached=SAVED, refreshed=None)
     with pytest.raises(RuntimeError, match=spotify_controller.SIGN_IN_AGAIN):
         controller.sp.kwargs["auth_manager"].get_access_token(as_dict=False)

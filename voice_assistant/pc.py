@@ -286,7 +286,7 @@ class PCPower:
                 if not snapshot.wake_buttons():
                     return {"success": False, "message": "There's no Wake-on-LAN button for your PC in Home Assistant."}
                 return {"success": False, "message": "Turning your PC on needs its Wake-on-LAN button, which isn't "
-                                                     "chosen. Choose it on the settings page, in Calendars and lists."}
+                                                     "chosen. Choose it on the settings page, under Calendars and lists."}
             if offer:
                 return self._asking(action, name, OFFERED)
             return self._chimed(self._press(pc.wake, "Wake-on-LAN", "Turning your PC on."))

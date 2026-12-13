@@ -276,7 +276,7 @@ def test_not_set_up_is_said_not_raised(http, config):
     with pytest.raises(ListeningUnavailable) as unavailable:
         listening.require()
     assert str(unavailable.value) == ("Listening stats need SoulSync, which isn't set up. Add its address on the "
-                                      "settings page, in Music, and its key in Keys.")
+                                      "settings page, under Music, and its key under Keys.")
     assert http.fetched == []
 
 

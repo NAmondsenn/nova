@@ -597,7 +597,7 @@ test("Devices with nothing to show says the brain's own reason, and how to conne
   shown.given.home = { available: false };
   await shown.context.loadHome();
   assert.equal(shown.node("lights").textContent,
-               "This needs Home Assistant, which isn't set up. Add its address in Everything else, and its token in Keys.");
+               "This needs Home Assistant, which isn't set up. Add its address under Everything else, and its token under Keys.");
 });
 
 test("the Conversation line is read from whether conversations are on and what cuts in, and left empty when they can't be known", async () => {

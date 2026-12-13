@@ -40,7 +40,7 @@ OFFLINE_MESSAGE = "Sorry, I can't reach the internet right now. Timers, alarms a
 KEY_NOT_WORKING = "Sorry, my Claude API key isn't working. Check it on the settings page, under Keys."
 # Said when there's no key at all, which is Claude not set up. A key saved there is read as Nova
 # starts, which the page says as it's saved.
-NO_KEY = "That needs Claude, which isn't set up. Add its key on the settings page, in Keys."
+NO_KEY = "That needs Claude, which isn't set up. Add its key on the settings page, under Keys."
 
 logger = logging.getLogger(__name__)
 

@@ -135,10 +135,10 @@ const MOST_PLAYLISTS = 12;
 const FEWEST_PROBLEMS = 3;
 
 // Said in the Music section when there's no player and Nova doesn't say why.
-const NO_PLAYER = "Music needs a music player, which isn't set up. Choose Navidrome or Spotify in Music.";
+const NO_PLAYER = "Music needs a music player, which isn't set up. Choose Navidrome or Spotify under Music.";
 // Said where Home Assistant is needed, with no answer of Nova's to say instead - settings_page.py's
 // NO_HOME, word for word.
-const NO_HOME = "This needs Home Assistant, which isn't set up. Add its address in Everything else, and its token in Keys.";
+const NO_HOME = "This needs Home Assistant, which isn't set up. Add its address under Everything else, and its token under Keys.";
 
 // What Nova's doing, in words. While it waits, it's waiting for its wake word, which
 // /api/state says.

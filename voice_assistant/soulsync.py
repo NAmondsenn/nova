@@ -76,7 +76,7 @@ FIND_ALBUM_LIMIT = 25
 
 # Where SoulSync is set up, said after "... needs SoulSync, which isn't set up." by everything which
 # needs it, so that each says the same: its address is a row in Music.
-SET_UP = "Add its address on the settings page, in Music, and its key in Keys."
+SET_UP = "Add its address on the settings page, under Music, and its key under Keys."
 
 # The reasons said after "I couldn't download X."
 NOT_ANSWERING = "SoulSync isn't answering."

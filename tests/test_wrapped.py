@@ -1559,5 +1559,5 @@ def test_get_wrapped_none_yet(tmp_path):
     assert _ask_for(store, which="year").say == "There's no yearly Wrapped yet."
     # Not offered without the store.
     assert "get_wrapped" not in {tool["name"] for tool in ActionExecutor().tool_schemas()}
-    said = "Wrapped needs SoulSync, which isn't set up. Add its address on the settings page, in Music, and its key in Keys."
+    said = "Wrapped needs SoulSync, which isn't set up. Add its address on the settings page, under Music, and its key under Keys."
     assert ActionExecutor().execute(Action("get_wrapped")).say == said

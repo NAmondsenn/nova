@@ -75,9 +75,9 @@ UNREACHED = "unreached"
 
 # Why a check ended early, as the page says it.
 NO_NAVIDROME = ("Checking the library needs Navidrome, which isn't set up. "
-                "Add its address and user in Music, and its password in Keys.")
-SWITCHED_OFF = ("Keeping clean songs out is switched off. Switch on \"Keep clean songs out of the library\" in "
-                "Music, to check the library.")
+                "Add its address and user under Music, and its password under Keys.")
+SWITCHED_OFF = ("Keeping clean songs out is switched off. Switch on \"Keep clean songs out of the library\" "
+                "under Music, to check the library.")
 WENT_WRONG = "Something went wrong part way through the check, so it stopped."
 PAUSED = "Navidrome couldn't be reached, so the check stopped here and carries on next time."
 # Songs in a row couldn't be heard, so every song after would fail the same way (see Ears.listening_broken).

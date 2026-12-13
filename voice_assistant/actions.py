@@ -65,12 +65,12 @@ UNAVAILABLE = {
     "home": f"That needs Home Assistant, which isn't set up. {SET_UP_HOME}",
     "memory": "I can't remember things right now.",
     "ntfy": ("Notifications need ntfy, which isn't set up. "
-             "Add your ntfy server on the settings page, in Notifications."),
+             "Add your ntfy server on the settings page, under Notifications."),
     "batteries": f"Battery levels need Home Assistant, which isn't set up. {SET_UP_HOME}",
     "lists": f"Lists need Home Assistant, which isn't set up. {SET_UP_HOME}",
     "pc": f"Your PC's power needs Home Assistant, which isn't set up. {SET_UP_HOME}",
     "calendar": ("The calendar needs Google, which isn't set up. "
-                 "Add its client ID and secret on the settings page, in Keys."),
+                 "Add its client ID and secret on the settings page, under Keys."),
     "downloads": f"Downloading music needs SoulSync, which isn't set up. {SET_UP_SOULSYNC}",
     "football": f"Football needs Home Assistant, which isn't set up. {SET_UP_HOME}",
     "journeys": f"Journeys need Home Assistant, which isn't set up. {SET_UP_HOME}",
@@ -86,7 +86,7 @@ UNAVAILABLE = {
     "conversation": "Conversations are switched off.",
     "conversation_open": "We're not in a conversation.",
     "plans": "Plans need your notes vault, which isn't set up. Add its git address and Nova's key for it on the "
-             "settings page, in Plans.",
+             "settings page, under Plans.",
     # Which only a race can reach too: the tool is offered only while it can move up.
     "think_harder": "I can't move up to the bigger model right now.",
     # Nothing to start an update with, as in a test or a brain without one.
@@ -94,7 +94,7 @@ UNAVAILABLE = {
 }
 
 # What's said of plans while the vault is set up but they're switched off - see _plans_unready.
-PLANS_OFF = "Writing up plans is switched off on the settings page, in Plans."
+PLANS_OFF = "Writing up plans is switched off on the settings page, under Plans."
 
 # What's said on starting a conversation, and on ending one he asked to end. Said through the
 # ordinary reply, so the session adds only the sounds.
@@ -123,7 +123,7 @@ LET_ME_THINK = "Let me think about that."
 # What's said when the new-music playlist isn't there - before Nova's first morning making it,
 # see new_music.py - or isn't set, and when Spotify, which has none of it, is the player.
 NEW_MUSIC_MISSING = "Your new-music playlist isn't made yet; Nova makes it each morning from what's arrived."
-NO_NEW_MUSIC_PLAYLIST = "New music needs a playlist, which isn't set up. Name one on the settings page, in Music."
+NO_NEW_MUSIC_PLAYLIST = "New music needs a playlist, which isn't set up. Name one on the settings page, under Music."
 NEW_MUSIC_NOT_ON_SPOTIFY = "New music plays from Navidrome, and Spotify is your music player right now."
 
 # What's said for a song Feishin plays which Nova's library hasn't got - Feishin signed in to
@@ -3506,7 +3506,7 @@ class ActionExecutor:
                 phone = self.ntfy.phone
                 if not phone:
                     trouble = ("Sending to your phone needs its ntfy topic, which isn't set up. "
-                               "Add it on the settings page, in Notifications.")
+                               "Add it on the settings page, under Notifications.")
         # Said at once if the phone is all there is to send to - else after the others have it,
         # which don't need ntfy.
         if trouble and not others:

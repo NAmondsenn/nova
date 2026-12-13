@@ -1194,7 +1194,7 @@ def test_one_which_has_landed_isnt_downloading(watching, clock):
 
 def test_without_soulsync_or_navidrome_it_isnt_set_up(make_config, monkeypatch):
     assert NOT_SET_UP == ("Downloading music needs SoulSync, which isn't set up. Add its address on the settings "
-                          "page, in Music, and its key in Keys.")
+                          "page, under Music, and its key under Keys.")
     monkeypatch.setenv("SOULSYNC_API_KEY", "made-up-key")
     monkeypatch.setenv("NAVIDROME_PASSWORD", "made-up-password")
     config = make_config(soulsync={"url": "http://soulsync.local:8008"},
@@ -1212,14 +1212,14 @@ def test_without_soulsync_or_navidrome_it_isnt_set_up(make_config, monkeypatch):
 
     config.apply({("navidrome", "url"): ""})
     assert downloads.problem() == ("Downloading music needs Navidrome, which isn't set up. "
-                                   "Add its address on the settings page, in Music.")
+                                   "Add its address on the settings page, under Music.")
     config.apply({("navidrome", "url"): "http://navidrome.local:4533", ("navidrome", "username"): ""})
     assert downloads.problem() == ("Downloading music needs Navidrome, which isn't set up. "
-                                   "Add its user for Nova on the settings page, in Music.")
+                                   "Add its user for Nova on the settings page, under Music.")
     config.apply({("navidrome", "username"): "nova"})
     monkeypatch.delenv("NAVIDROME_PASSWORD")
     assert downloads.problem() == ("Downloading music needs Navidrome, which isn't set up. "
-                                   "Add its password on the settings page, in Keys.")
+                                   "Add its password on the settings page, under Keys.")
 
 
 def test_soulsync_and_navidrome_are_made_from_the_settings_as_they_are_when_used(make_config, monkeypatch):

@@ -112,9 +112,9 @@ def test_why_theres_no_music_is_said(make_config, monkeypatch):
     spotify = make_config(music={"player": "spotify"})
     # None is the player when none is chosen.
     # As the settings page shows it, where the places are its own sections.
-    assert why_no_player(make_config()) == "Music needs a music player, which isn't set up. Choose Navidrome or Spotify in Music."
+    assert why_no_player(make_config()) == "Music needs a music player, which isn't set up. Choose Navidrome or Spotify under Music."
     monkeypatch.setenv("SPOTIFY_CLIENT_ID", "client-id")
-    assert why_no_player(spotify) == "Music needs Spotify, which isn't set up. Add its client ID and secret in Keys."
+    assert why_no_player(spotify) == "Music needs Spotify, which isn't set up. Add its client ID and secret under Keys."
     monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "client-secret")
     monkeypatch.delenv("SPOTIFY_REDIRECT_URI", raising=False)
     assert why_no_player(spotify) == ("Music needs Spotify, which isn't set up. SPOTIFY_REDIRECT_URI isn't set. "
@@ -123,29 +123,29 @@ def test_why_theres_no_music_is_said(make_config, monkeypatch):
     assert why_no_player(spotify) == "Nova couldn't set up Spotify - Recent problems, in Status, says why."
 
     navidrome = make_config(music={"player": "navidrome"}, navidrome={"url": "", "username": "nova"})
-    assert why_no_player(navidrome) == "Music needs Navidrome, which isn't set up. Add its address in Music."
+    assert why_no_player(navidrome) == "Music needs Navidrome, which isn't set up. Add its address under Music."
     no_user = make_config(music={"player": "navidrome"}, navidrome={"url": "http://nd:4533", "username": " "})
-    assert why_no_player(no_user) == "Music needs Navidrome, which isn't set up. Add its user for Nova in Music."
+    assert why_no_player(no_user) == "Music needs Navidrome, which isn't set up. Add its user for Nova under Music."
     with_address = make_config(music={"player": "navidrome"}, navidrome={"url": "http://nd:4533", "username": "nova"})
-    assert why_no_player(with_address) == "Music needs Navidrome, which isn't set up. Add its password in Keys."
+    assert why_no_player(with_address) == "Music needs Navidrome, which isn't set up. Add its password under Keys."
     monkeypatch.setenv("NAVIDROME_PASSWORD", "secret")
     assert why_no_player(with_address) == "Nova couldn't set up Navidrome - Recent problems, in Status, says why."
     # Not one of the two, so neither's to blame.
     assert why_no_player(make_config(music={"player": "winamp"})) == (
-        "Nova's music player isn't Navidrome or Spotify. Choose one in Music.")
+        "Nova's music player isn't Navidrome or Spotify. Choose one under Music.")
 
 
 def test_why_theres_no_music_said_aloud_names_the_settings_page(make_config, monkeypatch):
     for key in ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", "NAVIDROME_PASSWORD"):
         monkeypatch.delenv(key, raising=False)
     assert why_no_music(make_config()) == (
-        "Music needs a music player, which isn't set up. Choose Navidrome or Spotify on the settings page, in Music.")
+        "Music needs a music player, which isn't set up. Choose Navidrome or Spotify on the settings page, under Music.")
     assert why_no_music(make_config(music={"player": "spotify"})) == (
-        "Music needs Spotify, which isn't set up. Add its client ID and secret on the settings page, in Keys.")
+        "Music needs Spotify, which isn't set up. Add its client ID and secret on the settings page, under Keys.")
     navidrome = make_config(music={"player": "navidrome"}, navidrome={"url": "http://nd:4533", "username": "nova"})
-    assert why_no_music(navidrome) == "Music needs Navidrome, which isn't set up. Add its password on the settings page, in Keys."
+    assert why_no_music(navidrome) == "Music needs Navidrome, which isn't set up. Add its password on the settings page, under Keys."
     assert why_no_music(make_config(music={"player": "winamp"})) == (
-        "Nova's music player isn't Navidrome or Spotify. Choose one on the settings page, in Music.")
+        "Nova's music player isn't Navidrome or Spotify. Choose one on the settings page, under Music.")
 
 
 def test_a_new_install_has_no_music_player_until_one_is_chosen(tmp_path):
@@ -153,7 +153,7 @@ def test_a_new_install_has_no_music_player_until_one_is_chosen(tmp_path):
 
     config = Config(path=str(tmp_path / "none.yaml"))
     assert make_player(config, speaker=None, volume=None) is None
-    assert why_no_player(config) == "Music needs a music player, which isn't set up. Choose Navidrome or Spotify in Music."
+    assert why_no_player(config) == "Music needs a music player, which isn't set up. Choose Navidrome or Spotify under Music."
 
 
 def test_no_music_is_logged_once_at_info_however_often_a_satellite_connects(make_config, monkeypatch, caplog):
@@ -168,7 +168,7 @@ def test_no_music_is_logged_once_at_info_however_often_a_satellite_connects(make
 
     assert [record.levelname for record in caplog.records] == ["INFO", "INFO"]
     assert caplog.text.count("Music needs Spotify, which isn't set up.") == 1
-    assert caplog.text.count("Choose Navidrome or Spotify in Music.") == 1
+    assert caplog.text.count("Choose Navidrome or Spotify under Music.") == 1
 
 
 @pytest.mark.parametrize("player, navidrome, unset", [

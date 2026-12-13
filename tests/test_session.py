@@ -2492,11 +2492,11 @@ def test_asked_for_music_with_none_set_up_it_says_what_is_missing_and_where_it_g
     session = make_session()
     play = Action("play_music", {"query": "Drake"})
     assert session.actions.execute(play).say == (
-        "Music needs a music player, which isn't set up. Choose Navidrome or Spotify on the settings page, in Music.")
+        "Music needs a music player, which isn't set up. Choose Navidrome or Spotify on the settings page, under Music.")
 
     brain.config.data["music"] = {"player": "navidrome"}
     assert session.actions.execute(play).say == (
-        "Music needs Navidrome, which isn't set up. Add its address on the settings page, in Music.")
+        "Music needs Navidrome, which isn't set up. Add its address on the settings page, under Music.")
 
 
 class StoppingPlayer:

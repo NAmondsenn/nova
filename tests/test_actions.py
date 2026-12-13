@@ -29,15 +29,15 @@ from voice_assistant.volume import VolumeControl
 
 # What follows a part's need for Home Assistant when it isn't set up, written out here rather than imported,
 # so that a change to the words is a change to a test too.
-NO_HOME = "which isn't set up. Add its address on the settings page, in Everything else, and its token in Keys."
+NO_HOME = "which isn't set up. Add its address on the settings page, under Everything else, and its token under Keys."
 # And the music's, without a player - the fallback, where the session gives none of its own.
-NO_PLAYER = "Music needs a music player, which isn't set up. Choose Navidrome or Spotify on the settings page, in Music."
+NO_PLAYER = "Music needs a music player, which isn't set up. Choose Navidrome or Spotify on the settings page, under Music."
 # And Google's, for the calendar.
-NO_GOOGLE = "The calendar needs Google, which isn't set up. Add its client ID and secret on the settings page, in Keys."
+NO_GOOGLE = "The calendar needs Google, which isn't set up. Add its client ID and secret on the settings page, under Keys."
 # And ntfy's, for notifications both ways.
-NO_NTFY = "Notifications need ntfy, which isn't set up. Add your ntfy server on the settings page, in Notifications."
+NO_NTFY = "Notifications need ntfy, which isn't set up. Add your ntfy server on the settings page, under Notifications."
 # And SoulSync's.
-NO_SOULSYNC = "which isn't set up. Add its address on the settings page, in Music, and its key in Keys."
+NO_SOULSYNC = "which isn't set up. Add its address on the settings page, under Music, and its key under Keys."
 
 
 class FakeSpotify:
@@ -2495,7 +2495,7 @@ def test_a_partial_send_says_which_device_got_it():
 
 @pytest.mark.parametrize("ntfy, trouble", [
     (None, NO_NTFY),
-    (FakeNtfy(phone=""), "Sending to your phone needs its ntfy topic, which isn't set up. Add it on the settings page, in Notifications."),
+    (FakeNtfy(phone=""), "Sending to your phone needs its ntfy topic, which isn't set up. Add it on the settings page, under Notifications."),
 ])
 def test_the_rest_are_sent_to_when_the_phone_among_them_cant_be(ntfy, trouble):
     # "All" finds the phone and the Mac, and the Mac doesn't need ntfy.
@@ -3470,7 +3470,7 @@ def test_find_new_music_with_no_playlist_set(make_executor, make_config):
     for config in (make_config(new_music={"playlist": "  "}), make_config(), None):
         result = make_executor(player, config=config).execute(FIND_NEW)
         assert (result.ok, result.say) == (
-            False, "New music needs a playlist, which isn't set up. Name one on the settings page, in Music.")
+            False, "New music needs a playlist, which isn't set up. Name one on the settings page, under Music.")
     assert player.played == []
 
 
@@ -3556,7 +3556,7 @@ def test_whats_new_is_read_by_claude_and_needs_downloads(make_executor):
 def test_whats_new_when_navidrome_isnt_set_up_or_cant_be_asked(make_executor, monkeypatch):
     result = _whats_new(make_executor, None, monkeypatch=monkeypatch)
     assert (result.ok, result.say) == (False, "That needs Navidrome, which isn't set up. Add its address and user on "
-                                              "the settings page, in Music, and its password in Keys.")
+                                              "the settings page, under Music, and its password under Keys.")
     result = _whats_new(make_executor, FakeNewestLibrary(error=requests.ConnectionError("http://nd/rest/x?t=abc123token")),
                         monkeypatch=monkeypatch)
     assert (result.ok, result.say) == (False, "I can't reach Navidrome right now.")
@@ -4491,7 +4491,7 @@ def test_without_an_updater_the_tool_isnt_offered():
 # Plans
 
 # What's said of plans while the vault isn't set up, written out.
-NO_VAULT = "Plans need your notes vault, which isn't set up. Add its git address and Nova's key for it on the settings page, in Plans."
+NO_VAULT = "Plans need your notes vault, which isn't set up. Add its git address and Nova's key for it on the settings page, under Plans."
 
 
 class FakePlans:
@@ -4558,7 +4558,7 @@ def test_write_up_plan_without_plans_says_they_arent_set_up():
 def test_plans_with_the_vault_set_up_say_why_they_cant_be_written_up_instead():
     # Switched off on the page, which isn't the vault missing.
     executor, _ = _planning(ready=False, set_up=True)
-    off = (False, "Writing up plans is switched off on the settings page, in Plans.")
+    off = (False, "Writing up plans is switched off on the settings page, under Plans.")
     for tool_name in ("write_up_plan", "list_plans"):
         result = executor.execute(Action(tool_name))
         assert (result.ok, result.say) == off, tool_name
