@@ -295,6 +295,7 @@ class Conversation:
         # before anything else bar that, since "no" here means leave it alone, while "no"
         # said to something ringing means make it stop - opposite outcomes from the
         # same word, told apart only by the question having just been asked.
+        reminder_asked = self.reminder_answer_pending
         if self.reminder_answer_pending:
             self.reminder_answer_pending = False
             timeline.note(outcome="reminder_answer")
@@ -404,6 +405,10 @@ class Conversation:
         # Before anything is run or done with the turn: speech from a film has nothing ringing
         # silenced, as the user said nothing, nor kept to send to the phone.
         if result.get("not_for_me"):
+            if follow_up:
+                # Heard where the answer to Nova's question was waited for, it wasn't the answer: the
+                # question stands, with what a yes to it would do, for what the user says next.
+                self.asked_first, self.reminder_answer_pending = asked_first, reminder_asked
             return self._not_for_me(result["playing"], timeline, in_routine)
         actions = result.get("actions", [])
 

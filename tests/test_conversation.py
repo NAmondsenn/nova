@@ -1464,6 +1464,43 @@ def test_a_yes_to_want_a_reminder_sets_it():
     assert journeys.reminded == [FakeJourneys.PARAMS] and len(llm.asked) == 1
 
 
+def test_speech_from_whats_playing_heard_before_the_yes_leaves_the_question_standing():
+    # A film's line between Nova's question and the answer used the answer up: the yes that followed was a
+    # bare "yes" to Claude, and what it would have done was forgotten.
+    conversation, journeys, llm = _journey_conversation(
+        _answer("Okay.", Action("journey", {"place": "work", "leave": True, "arrive_at": "09:00"}, from_model=True)),
+        NOT_FOR_ME)
+    conversation.playing = lambda: ["Firefox"]
+    conversation.handle("when should I leave for work to be there for nine")
+    reply = conversation.handle("He was never going to make it.", follow_up=True)
+    assert reply.not_for_me and journeys.reminded == []
+    assert conversation.handle("yes please", follow_up=True).say == "I'll remind you at 8:10 AM."
+    assert journeys.reminded == [FakeJourneys.PARAMS] and len(llm.asked) == 2
+
+
+def test_speech_from_whats_playing_heard_before_the_answer_about_a_reminder_leaves_that_standing_too():
+    clock = FakeClock(ringing=True)
+    llm = FakeLLM(_answer("It's 7:36 PM."), NOT_FOR_ME)
+    ringing = {"insistent": False, "insistent_entries": [], "reminder": "walk the dogs", "reminder_sounding": False}
+    conversation = _conversation(clock=clock, llm=llm, ringing=ringing, playing=lambda: ["Firefox"])
+    assert conversation.handle("what time is it").say.endswith("Shall I turn it off?")
+    assert conversation.handle("He was never going to make it.", follow_up=True).not_for_me
+    # Still "leave it" - where a "no" said to something ringing, with no question asked, stops it.
+    assert conversation.handle("no", follow_up=True).say == "Okay, I'll leave it."
+    assert clock.dismissed == 0 and len(llm.asked) == 2
+
+
+def test_a_fresh_request_taken_for_speech_from_whats_playing_brings_no_old_question_back():
+    # Only an answer leaves the question as it was: said afresh, with the wake word, the question is over.
+    conversation, journeys, llm = _journey_conversation(
+        _answer("Okay.", Action("journey", {"place": "work", "leave": True, "arrive_at": "09:00"}, from_model=True)),
+        NOT_FOR_ME)
+    conversation.playing = lambda: ["Firefox"]
+    conversation.handle("when should I leave for work to be there for nine")
+    assert conversation.handle("He was never going to make it.").not_for_me
+    assert conversation.asked_first is None
+
+
 def test_a_reminder_to_leave_from_where_the_user_is_never_tells_claude_when_it_rings():
     # When it rings, less the arrival on the calendar, says how far the user is from there.
     conversation, journeys, llm = _journey_conversation()

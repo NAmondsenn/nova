@@ -5349,6 +5349,46 @@ def test_a_turn_after_a_question_is_its_answer(brain, connect, make_session):
     _ended(session)
 
 
+def test_a_noise_heard_before_the_answer_to_a_question_leaves_the_question_standing(brain, connect, make_session):
+    # Only the turn straight after a question was its answer, so a cough, words imagined in noise or a film's
+    # line heard first used it up: the real answer was then a fresh request, and what a yes would have done
+    # was forgotten.
+    session, pi = _in_a_conversation(brain, connect, make_session, Reply(say="Which room?", listen_again=True),
+                                     Reply(not_for_me=True), Reply(say="The kitchen lights are on."),
+                                     Reply(say="And off again."))
+    brain.stt.texts = ["Turn the lights on.", "", FakeTranscription("", imagined=True), "He was never going to.",
+                       "The kitchen.", "Now turn them off."]
+    pi.answers = [said(before=0, after=2) for _ in range(5)]
+    running(session)
+
+    pi.wake(said())
+    assert wait_for(lambda: len(brain.tts.said) >= 3, seconds=TURNS)
+    assert brain.tts.said == ["Which room?", "The kitchen lights are on.", "And off again."]
+    # Each still the answer - and the turn after it is answered is a fresh request, as ever.
+    assert session.conversation.heard == [("Turn the lights on.", False), ("He was never going to.", True),
+                                          ("The kitchen.", True), ("Now turn them off.", False)]
+    # Not started again until then, so what a yes would do is still there for it.
+    assert len(session.conversation.started) == 2
+    _ended(session)
+
+
+def test_an_answer_typed_after_a_noise_is_still_the_answer(brain, connect, make_session):
+    session, pi = _in_a_conversation(brain, connect, make_session, Reply(say="Which room?", listen_again=True),
+                                     Reply(say="The kitchen lights are on."))
+    brain.stt.texts = ["Turn the lights on.", ""]
+    pi.answers = [said(before=0, after=2)]
+    _sending_quiet(pi)
+    running(session)
+
+    pi.wake(said())
+    # The noise has been heard as nothing, and the wait for the answer has begun again.
+    assert wait_for(lambda: len(pi.messages("listen")) >= 2, seconds=TURNS)
+    session.ask("The kitchen")
+    assert wait_for(lambda: len(brain.tts.said) >= 2, seconds=TURNS)
+    assert session.conversation.heard == [("Turn the lights on.", False), ("The kitchen", True)]
+    _ended(session)
+
+
 def test_the_quiet_spell_ends_it_and_says_so(brain, connect, make_session):
     # A quiet spell of a little over a second.
     session, pi = _in_a_conversation(brain, connect, make_session, Reply(say="Okay."), idle_minutes=0.02)

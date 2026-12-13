@@ -1310,7 +1310,8 @@ class Session:
                     break
                 # Music asked for in the turn just answered plays from now, rather than once it's over.
                 self._let_music_play()
-                # Only the turn straight after a question is its answer.
+                # The turn straight after a question is its answer - or the one after that, when it
+                # came to nothing (see _still_asked).
                 follow_up, self._asked = self._asked, False
                 heard_over = self._open_turn(follow_up, listening_sound=begun)
         finally:
@@ -2307,6 +2308,8 @@ class Session:
             # Between a conversation's turns, nothing heard is said nothing of: the next begins.
             if not open_turn:
                 self._not_heard(pressed)
+            elif follow_up:
+                self._still_asked()
             return None
 
         # The words, once speech-to-text has caught up with the end of the recording,
@@ -2337,6 +2340,8 @@ class Session:
                 # Nemotron failing is said.
                 if "error" in (transcription or {}):
                     self._apologise()
+                if follow_up:
+                    self._still_asked()
             elif (transcription or {}).get("imagined"):
                 # Words imagined in noise - a cough heard as "Thank you." - are most
                 # likely a false wake word, so aren't apologised for. A press has no
@@ -2523,12 +2528,27 @@ class Session:
             self._noted_in_conversation(text, reply, number)
         # A question talked over goes unanswered.
         self._asked = bool(reply.listen_again) and heard_over is None
+        if follow_up and reply.not_for_me and number is not None and heard_over is None:
+            # Speech from what's playing, heard in a conversation where the answer to Nova's question
+            # was waited for: the conversation has kept the question (see Conversation.handle).
+            self._still_asked()
         if heard_over is not None:
             # Talked over, so the question goes unanswered - and anything typed for
             # it is a fresh request, after the one just begun.
             self._close_answer(keep=True)
             return heard_over, bool(reply.listen_again)
         return None, bool(reply.listen_again)
+
+    def _still_asked(self):
+        """
+        Leaves Nova's question standing after a turn of a conversation which was no answer to it - a
+        cough or a door heard as nothing, or speech from what's playing - so the user's real answer, a
+        moment later, is still its answer, spoken or typed, and what a yes would do is still done. Only
+        the turn straight after a question used to be its answer, so a noise heard first used it up.
+        It isn't a turn Nova answered, so a question nobody answers still ends with the quiet spell.
+        """
+        self._asked = True
+        self._open_answer()
 
     def _noted_in_conversation(self, text: str, reply, number: Optional[int] = None) -> None:
         """
