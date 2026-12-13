@@ -12,12 +12,19 @@
 # (--keep), and only when it worked is taken_back written and previous removed; a refused
 # one leaves previous for the brain to show. The "$$" is systemd's way of writing "$".
 Description=Take the brain's last update back after it failed to start
-# No starting of nova-backend happens until the two lines at the end, so this is
-# not itself restarted by the failure it answers.
+# No starting of nova-backend happens until the line at the end, so this is not
+# itself restarted by the failure it answers.
 
 [Service]
 Type=oneshot
 Environment=HOME=__HOME__
+# A brain which stopped with status 78 has said in its log what must be put right before
+# it can start - a setting, or something setup.sh installs (see NOT_STARTED_EXIT_STATUS in
+# backend.py) - so starting it again would only fail the same way, and run this again,
+# for ever. It's left stopped, unless an update came just before, which is taken back as
+# for any failed start: the new code may be what couldn't start.
+ExecCondition=/bin/sh -c '[ "$$(systemctl show --property=ExecMainStatus --value nova-backend.service)" != 78 ] \
+    || [ -e "__HOME__/.local/share/nova/update/previous" ]'
 ExecStart=-/usr/sbin/runuser -u __USER__ -- /bin/sh -c 'd="__HOME__/.local/share/nova/update"; \
     [ -f "$$d/previous" ] && [ ! -L "$$d/previous" ] || exit 0; \
     read -r from < "$$d/previous"; \
@@ -28,5 +35,7 @@ ExecStart=-/usr/sbin/runuser -u __USER__ -- /bin/sh -c 'd="__HOME__/.local/share
     rm -f "$$d/taken_back.tmp"; \
     echo "$$from" > "$$d/taken_back.tmp" && mv -f "$$d/taken_back.tmp" "$$d/taken_back"; \
     rm -f "$$d/previous"'
-ExecStart=/usr/bin/systemctl reset-failed nova-backend.service
-ExecStart=/usr/bin/systemctl start --no-block nova-backend.service
+# And after 78, only once that worked: a take-back refused leaves previous, and the same code.
+ExecStart=/bin/sh -c '[ "$$(systemctl show --property=ExecMainStatus --value nova-backend.service)" != 78 ] \
+    || [ ! -e "__HOME__/.local/share/nova/update/previous" ] || exit 0; \
+    systemctl reset-failed nova-backend.service && systemctl start --no-block nova-backend.service'

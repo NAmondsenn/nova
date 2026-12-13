@@ -100,6 +100,92 @@ def test_a_mistake_in_the_settings_is_logged_as_its_sentence_and_the_brain_isnt_
     assert record.exc_info is None
 
 
+def _start_with(monkeypatch, make_config, make_brain, config=None):
+    """Runs backend.main with the brain made by make_brain, and the settings given or a plain set."""
+    monkeypatch.setattr(backend, "Brain", make_brain)
+    monkeypatch.setattr(backend, "Config", config or (lambda: make_config(logging={"log_transcripts": False})))
+    monkeypatch.setattr(backend.paths, "load_secrets", lambda: None)
+    monkeypatch.setattr(backend, "setup_logging", lambda path: None)
+    monkeypatch.setattr(backend, "keep_old_defaults", lambda config: None)
+    monkeypatch.setattr(backend, "log_transcripts", lambda kept: None)
+    monkeypatch.setattr(backend.signal, "signal", lambda kind, handler: None)
+    with pytest.raises(SystemExit) as stopped:
+        backend.main([])
+    return stopped.value.code
+
+
+def test_a_brain_which_cant_start_until_something_is_put_right_isnt_started_again_and_again(
+        monkeypatch, make_config, tmp_path):
+    # It exited 1, which systemd restarts for: five failed starts, then the update's take-back.
+    def bad_settings():
+        raise ConfigError("config.yaml: 'thresholds.silence_treshold' isn't a setting.")
+
+    def no_voice(config):
+        from voice_assistant.text_to_speech import TextToSpeech
+        return TextToSpeech(config)
+
+    monkeypatch.setattr("voice_assistant.text_to_speech.paths.MODELS_DIR", str(tmp_path / "models"))
+    assert _start_with(monkeypatch, make_config, lambda config: None, config=bad_settings) == 78
+    assert _start_with(monkeypatch, make_config, no_voice) == 78
+    service = open(os.path.join(os.path.dirname(backend.__file__), "nova-backend.service")).read()
+    assert "\nRestartPreventExitStatus=78\n" in service
+
+
+def test_piper_not_installed_is_one_line_in_the_log_saying_how_to_install_it(monkeypatch, make_config,
+                                                                              tmp_path, caplog):
+    # It was a FileNotFoundError's traceback in the journal alone, saying to run setup.sh without --brain.
+    def no_voice(config):
+        from voice_assistant.text_to_speech import TextToSpeech
+        return TextToSpeech(config)
+
+    monkeypatch.setattr("voice_assistant.text_to_speech.paths.MODELS_DIR", str(tmp_path / "models"))
+    with caplog.at_level("ERROR", logger="backend"):
+        _start_with(monkeypatch, make_config, no_voice)
+
+    [record] = caplog.records
+    assert record.getMessage() == (
+        f"Piper, which Nova speaks with, isn't at {tmp_path}/models/piper/piper. Nova hasn't started: "
+        "run 'bash setup.sh --brain' as root to install it, then start it again.")
+    assert record.exc_info is None
+
+
+def test_nemotron_not_installed_is_one_line_in_the_log_too(monkeypatch, make_config, tmp_path, caplog):
+    # Nothing looked before sherpa-onnx was given the files, which can stop the process outright.
+    import sys
+    from types import SimpleNamespace
+
+    given = []
+    monkeypatch.setitem(sys.modules, "sherpa_onnx", SimpleNamespace(
+        OnlineRecognizer=SimpleNamespace(from_transducer=lambda **kwargs: given.append(kwargs))))
+
+    def no_model(config):
+        from voice_assistant.nemotron import Nemotron
+        return Nemotron(str(tmp_path / "nemotron"))
+
+    with caplog.at_level("ERROR", logger="backend"):
+        assert _start_with(monkeypatch, make_config, no_model) == 78
+
+    assert given == []
+    [record] = caplog.records
+    assert record.getMessage() == (
+        f"Nemotron, the speech model Nova hears with, isn't complete: {tmp_path}/nemotron/tokens.txt "
+        "isn't there. Nova hasn't started: run 'bash setup.sh --brain' as root to install it, then start "
+        "it again.")
+
+
+def test_an_error_nobody_expected_is_logged_with_its_traceback_and_systemd_tries_again(
+        monkeypatch, make_config, caplog):
+    # It went to the journal alone, as the log's hook only caught other threads' errors.
+    def broken(config):
+        raise RuntimeError("something unforeseen")
+
+    with caplog.at_level("ERROR", logger="backend"):
+        assert _start_with(monkeypatch, make_config, broken) == 1
+
+    [record] = caplog.records
+    assert record.exc_info is not None and "something unforeseen" in str(record.exc_info[1])
+
+
 def test_the_service_may_write_only_where_the_settings_page_saves_and_the_music_folder():
     """ProtectHome would otherwise stop it saving settings, keys and data, or setting clean songs aside."""
     service = open(os.path.join(os.path.dirname(backend.__file__), "nova-backend.service")).read()

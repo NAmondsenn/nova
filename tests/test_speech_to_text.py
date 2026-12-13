@@ -992,6 +992,20 @@ def test_parakeet_without_its_model_says_so_before_sherpa_onnx_sees_it(tmp_path,
     assert sherpa.made is None
 
 
+def test_nemotron_without_its_model_says_so_before_sherpa_onnx_sees_it(tmp_path, monkeypatch):
+    # As Parakeet does - and Nova can't hear at all without this one, so the brain doesn't start.
+    from voice_assistant import nemotron, paths
+
+    given = []
+    monkeypatch.setitem(sys.modules, "sherpa_onnx", SimpleNamespace(
+        OnlineRecognizer=SimpleNamespace(from_transducer=lambda **kwargs: given.append(kwargs))))
+    # Half unpacked: the tokens, and nothing else.
+    (tmp_path / "tokens.txt").write_text("")
+    with pytest.raises(paths.NotInstalled, match="encoder.int8.onnx isn't there"):
+        nemotron.Nemotron(str(tmp_path))
+    assert given == []
+
+
 class StuckSherpa(FakeSherpa):
     """FakeSherpa, each decode held until the test lets it go - noting when each starts and ends."""
 

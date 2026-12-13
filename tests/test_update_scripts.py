@@ -527,13 +527,72 @@ def _takeback_run(tmp_path, previous):
 def test_the_take_back_only_takes_a_commit_id_and_starts_the_brain_again(tmp_path):
     text = unit("nova-takeback.service")
     assert "\nType=oneshot\n" in text
-    assert "\nExecStart=/usr/bin/systemctl reset-failed nova-backend.service\n" in text
-    assert "\nExecStart=/usr/bin/systemctl start --no-block nova-backend.service\n" in text
-    assert text.index("reset-failed") < text.index("start --no-block")
+    # Started again after the take-back, and when - see _takeback_around.
+    assert text.index("runuser") < text.index("reset-failed nova-backend.service") < text.index("start --no-block")
     done, data, clone, one, two = _takeback_run(tmp_path, "ONE\n")
     assert done.returncode == 0, done.stderr
     assert git(clone, "rev-parse", "HEAD") == one
     assert (data / "taken_back").read_text().strip() == one and not (data / "previous").exists()
+
+
+def _takeback_around(tmp_path, status, previous, taken_back=True):
+    """
+    Runs what the take-back unit does around taking back - whether it goes on at all, then
+    whether it starts the brain again - with the brain's last exit status as given, and a
+    stand-in systemctl noting what it was asked. The step between, which takes back, is
+    stood in for by removing previous, as a take-back which worked does, or leaving it, as
+    one which was refused does.
+
+    Returns:
+        What systemctl was asked to do, beyond saying the status.
+    """
+    text = unit("nova-takeback.service").replace("\\\n", " ")
+    condition = next(row for row in text.splitlines() if row.startswith("ExecCondition=/bin/sh -c "))
+    again = next(row for row in text.splitlines()
+                 if row.startswith("ExecStart=/bin/sh -c ") and "start --no-block" in row)
+    bin_folder = tmp_path / "bin"
+    bin_folder.mkdir()
+    asked = tmp_path / "asked"
+    systemctl = bin_folder / "systemctl"
+    systemctl.write_text(f'#!/bin/sh\nif [ "$1" = show ]; then echo {status}; else echo "$*" >> {asked}; fi\n')
+    systemctl.chmod(0o755)
+    data = tmp_path / "home" / ".local" / "share" / "nova" / "update"
+    data.mkdir(parents=True)
+    if previous:
+        (data / "previous").write_text("0" * 40 + "\n")
+    env = dict(os.environ, PATH=f"{bin_folder}:{os.environ['PATH']}")
+
+    def run(line):
+        script = shlex.split(line.split("/bin/sh -c ", 1)[1])[0].replace("$$", "$")
+        script = script.replace("__HOME__", str(tmp_path / "home"))
+        return subprocess.run(["/bin/sh", "-c", script], capture_output=True, text=True, env=env).returncode
+
+    if run(condition) == 0:
+        if taken_back:
+            (data / "previous").unlink(missing_ok=True)
+        assert run(again) == 0
+    return asked.read_text().splitlines() if asked.exists() else []
+
+
+def test_a_brain_which_failed_for_any_other_reason_is_started_again_as_before(tmp_path):
+    assert _takeback_around(tmp_path, 1, previous=False) == [
+        "reset-failed nova-backend.service", "start --no-block nova-backend.service"]
+
+
+def test_a_brain_which_cant_start_until_something_is_put_right_is_left_stopped(tmp_path):
+    # Started again, it failed the same way at once, and ran this again, for ever.
+    assert _takeback_around(tmp_path, 78, previous=False) == []
+
+
+def test_an_update_which_couldnt_start_is_still_taken_back_whatever_it_said(tmp_path):
+    # The new code may be what refused the settings, so the old is started again.
+    assert _takeback_around(tmp_path, 78, previous=True) == [
+        "reset-failed nova-backend.service", "start --no-block nova-backend.service"]
+
+
+def test_an_update_whose_take_back_was_refused_is_left_stopped_too(tmp_path):
+    # The same code, started again, would fail the same way.
+    assert _takeback_around(tmp_path, 78, previous=True, taken_back=False) == []
 
 
 @pytest.mark.parametrize("hostile", ["--hard\n", "HEAD~1\n", "abc123\n", "$(touch pwned)\n", "ONE;touch pwned\n",

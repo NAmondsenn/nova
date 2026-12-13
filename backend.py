@@ -37,6 +37,13 @@ from voice_assistant.satellite_passwords import SatellitePasswords, name_problem
 # Named, as run as a program this file is __main__.
 logger = logging.getLogger("backend")
 
+# What the brain exits with when it can't start until something is put right - a setting,
+# or something setup.sh installs - having said what in its log. systemd doesn't start it
+# again for it (RestartPreventExitStatus in nova-backend.service), as it would only fail
+# the same way five times and then hand over to the update's take-back. 78 is EX_CONFIG
+# in sysexits.h.
+NOT_STARTED_EXIT_STATUS = 78
+
 
 def manage_satellites(argv: List[str]):
     """
@@ -85,6 +92,23 @@ def manage_satellites(argv: List[str]):
         print(f"Added {args.name}")
 
 
+def not_started(problem: Exception, what_to_do: str):
+    """
+    Logs why the brain can't start, and what to do about it, in one line - in backend.log
+    as well as the journal, where an uncaught error went alone, as a traceback - then
+    exits with NOT_STARTED_EXIT_STATUS.
+
+    Args:
+        problem: What's wrong, in a sentence: a ConfigError names the file and the
+            setting, a NotInstalled what isn't there.
+        what_to_do: To follow "Nova hasn't started: ", e.g. "put that right in the file".
+    """
+    said = str(problem).rstrip()
+    said += "" if said.endswith((".", "?")) else "."
+    logger.error(f"{said} Nova hasn't started: {what_to_do}, then start it again.")
+    sys.exit(NOT_STARTED_EXIT_STATUS)
+
+
 def main(argv: Optional[List[str]] = None):
     """
     Runs the brain, or - given add-satellite or remove-satellite - manages the
@@ -103,22 +127,24 @@ def main(argv: Optional[List[str]] = None):
     try:
         config = Config()
     except ConfigError as e:
-        # Its sentence names the file and the setting, so it's all that's logged - in
-        # backend.log as well as the journal, where an uncaught error went alone, as a
-        # traceback.
-        said = str(e).rstrip()
-        said += "" if said.endswith((".", "?")) else "."
-        logger.error(f"{said} Nova hasn't started: put that right in the file, then start it again.")
-        sys.exit(1)
+        not_started(e, "put that right in the file")
     # An install which ran before a default changed keeps what it had - before anything reads it.
     keep_old_defaults(config)
     # Whether what's said, and the replies, are kept in the logs - see logging_setup.py.
     log_transcripts(config.section("logging").get("log_transcripts", False))
-    brain = Brain(config)
-    # Ctrl+C and systemd's stop both end it properly - see Brain.shutdown.
-    signal.signal(signal.SIGINT, brain.shutdown)
-    signal.signal(signal.SIGTERM, brain.shutdown)
-    brain.run()
+    try:
+        brain = Brain(config)
+        # Ctrl+C and systemd's stop both end it properly - see Brain.shutdown.
+        signal.signal(signal.SIGINT, brain.shutdown)
+        signal.signal(signal.SIGTERM, brain.shutdown)
+        brain.run()
+    except paths.NotInstalled as e:
+        not_started(e, "run 'bash setup.sh --brain' as root to install it")
+    except Exception:
+        # Anything else may not happen again, so it's left for systemd to start it again -
+        # with the traceback in backend.log too, as setup_logging only catches other threads'.
+        logger.exception("Nova's brain stopped on an error it didn't expect")
+        sys.exit(1)
     # Cleaned up properly, but with the status systemd restarts it for.
     if brain.restarting:
         sys.exit(RESTART_EXIT_STATUS)

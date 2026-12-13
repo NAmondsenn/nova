@@ -95,19 +95,13 @@ class TextToSpeech:
         assistant_config = self.config.section("assistant")
         self.name = assistant_config.get("name", "Assistant")
 
-        # Verify Piper is installed, raising error if not.
+        # Verify Piper is installed, raising error if not - see backend.main for what's said.
         if not os.path.exists(self.piper_path):
-            raise FileNotFoundError(
-                f"Piper not found at {self.piper_path}. "
-                "Run setup.sh to install Piper TTS"
-            )
+            raise paths.NotInstalled(f"Piper, which Nova speaks with, isn't at {self.piper_path}.")
 
         # Same check but for the voice model.
         if not os.path.exists(self.model_path):
-            raise FileNotFoundError(
-                f"Voice model not found at {self.model_path}. "
-                "Run setup.sh to install Piper TTS"
-            )
+            raise paths.NotInstalled(f"The voice Nova speaks in isn't at {self.model_path}.")
 
         # The voice's own rate, from the settings file which comes with it.
         self.sample_rate = self._voice_rate(self.model_path + ".json")

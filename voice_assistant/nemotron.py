@@ -13,7 +13,13 @@ from the asr-models release of k2-fsa/sherpa-onnx on GitHub, into the models fol
 It's under NVIDIA's Open Model License.
 """
 
+import os
+
 import numpy as np
+
+from voice_assistant import paths
+# The same four files as Parakeet's folder.
+from voice_assistant.parakeet import FILES
 
 RATE = 16000
 
@@ -34,7 +40,17 @@ class Nemotron:
             folder: Where the model was unpacked, with tokens.txt and the int8
                 encoder, decoder and joiner in it.
             threads: How many processor threads it works with.
+
+        Raises:
+            paths.NotInstalled: One of the model's files isn't there.
         """
+        # Checked first, as Parakeet's are, since sherpa-onnx can stop the whole process
+        # over a missing file rather than raise - and Nova can't hear at all without this one.
+        for name in FILES:
+            if not os.path.isfile(os.path.join(folder, name)):
+                raise paths.NotInstalled(f"Nemotron, the speech model Nova hears with, isn't complete: "
+                                         f"{os.path.join(folder, name)} isn't there.")
+
         # Imported here rather than at the top, so the rest of Nova never needs it.
         import sherpa_onnx
 

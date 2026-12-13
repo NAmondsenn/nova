@@ -44,6 +44,13 @@ PAGE_LOGINS_FILE = os.path.join(DATA_DIR, "page_logins.json")
 CLEAN_SONGS_FILE = os.path.join(DATA_DIR, "clean_songs.json")
 
 
+class NotInstalled(FileNotFoundError):
+    """
+    Something setup.sh --brain installs into the models folder isn't there, said in a
+    sentence - which the brain can't start without, so backend.py logs it with what to do.
+    """
+
+
 def make_folders():
     """Makes the install's own folders, readable by this user only."""
     for folder in (CONFIG_DIR, DATA_DIR, LOGS_DIR):
