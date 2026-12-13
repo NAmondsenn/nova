@@ -3619,6 +3619,36 @@ def test_a_devices_notify_service_is_found_by_its_name(make_home):
     assert "thoroughfare" in template and "locality" in template and "| lower" in template
 
 
+def _notify_of(make_home, own_name, *services):
+    """The notify service app_devices gives a device of this name, with Home Assistant having these."""
+    home = make_home({"/api/template": FakeResponse(json.dumps([_rendered_app_device(own_name=own_name)])),
+                      "/api/services": [{"domain": "notify", "services": dict.fromkeys(services, {})}]})
+    return home.app_devices()[0]["notify"]
+
+
+@pytest.mark.parametrize("own_name, service", [
+    ("Sam\u2019s MacBook Pro", "mobile_app_sams_macbook_pro"),  # the apostrophe macOS writes by itself
+    ("Zo\u00eb\u2019s iPhone", "mobile_app_zoes_iphone"),
+    ("Ren\u00e9e's Pixel", "mobile_app_renee_s_pixel"),
+    ("Sam's iPhone", "mobile_app_sam_s_iphone"),
+    ("s25-ultra", "mobile_app_s25_ultra")])
+def test_a_devices_notify_service_is_found_whatever_apostrophe_or_accent_its_name_has(make_home, own_name, service):
+    # Home Assistant drops a curly apostrophe and plains an accented letter where Nova made
+    # each an underscore, so "ring the Mac" said the Mac hadn't got the app's notifications.
+    assert _notify_of(make_home, own_name, service, "mobile_app_tab_s11_ultra", "notify") == service
+
+
+def test_a_notify_service_is_only_taken_when_one_alone_fits(make_home):
+    # Two services which read the same without their underscores can't be told apart, so
+    # neither is guessed at - but one named just as Nova would name it is still that one.
+    both = ("mobile_app_sams_iphone", "mobile_app_sam_s_iphone")
+    assert _notify_of(make_home, "Sam\u2019s iPhone", *both) is None
+    assert _notify_of(make_home, "Sam's iPhone", *both) == "mobile_app_sam_s_iphone"
+    # Nor is a name with nothing to match by given the first service there is, nor another kind of service.
+    assert _notify_of(make_home, "\u2019", "mobile_app_", "mobile_app_s25_ultra") is None
+    assert _notify_of(make_home, "s25 ultra", "s25_ultra", "telegram_s25_ultra") is None
+
+
 def test_a_device_with_no_tracker_or_place_has_none(make_home):
     row = _rendered_app_device(tracker=None, place=None)
     home = make_home({"/api/template": FakeResponse(json.dumps([row])), "/api/services": []})

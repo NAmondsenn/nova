@@ -63,6 +63,7 @@ import logging
 import math
 import re
 import time
+import unicodedata
 from datetime import datetime
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from urllib.parse import quote, unquote
@@ -1623,8 +1624,9 @@ class HomeAssistant:
         Returns:
             One dict for each, with "device" (its id), "name" (the name the user gave it,
             else its own), "maker" and "model" (or None), "notify" (its notify service,
-            "mobile_app_" and its own name slugified, e.g. "mobile_app_s25_ultra" - or None
-            if Home Assistant hasn't got that service), "tracker" ({"state", "reported"}:
+            "mobile_app_" and its own name as Home Assistant slugified it, e.g.
+            "mobile_app_s25_ultra" - or None if Home Assistant hasn't got one which fits,
+            see _notify_service), "tracker" ({"state", "reported"}:
             e.g. "home", "not_home" or a zone's name, and when it last reported, in epoch
             seconds - or None with no tracker) and "place" ({"state", "thoroughfare",
             "locality"} from its geocoded location sensor, each part None if the sensor
@@ -1642,7 +1644,7 @@ class HomeAssistant:
                        if domain["domain"] == "notify"), set())
         found = []
         for device in rendered:
-            service = "mobile_app_" + _slug(device["own_name"] or "")
+            service = _notify_service(device["own_name"] or "", notify)
             place = device["place"]
             if place is not None:
                 # The Mac's app gives "Thoroughfare" and "Locality", the phone's "thoroughfare".
@@ -1652,7 +1654,7 @@ class HomeAssistant:
             found.append({"device": device["device"],
                           "name": device["name_by_user"] or device["own_name"] or device["device"],
                           "maker": device["maker"], "model": device["model"],
-                          "notify": service if service in notify else None,
+                          "notify": service,
                           "tracker": device["tracker"], "place": place})
         return found
 
@@ -2781,6 +2783,42 @@ def _seconds(value) -> Optional[float]:
 def _slug(name: str) -> str:
     """A name as Home Assistant slugifies it for a service, e.g. "s25-ultra" or "S25 Ultra" -> "s25_ultra"."""
     return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+
+
+def _letters_and_digits(name: str) -> str:
+    """
+    A name's letters and digits alone, its accents taken off - "Zoë’s iPhone" and
+    "zoes_iphone" are both "zoesiphone".
+    """
+    plain = unicodedata.normalize("NFKD", name)
+    return re.sub(r"[^a-z0-9]", "", "".join(char for char in plain if not unicodedata.combining(char)).lower())
+
+
+def _notify_service(own_name: str, services: Iterable[str]) -> Optional[str]:
+    """
+    The Home Assistant app's notify service for a device, found among those Home Assistant
+    has rather than made up from the name. Home Assistant's slug isn't _slug's for every
+    name: it drops the curly apostrophe macOS writes by itself, where a plain one parts the
+    words, and plains an accented letter - "Sam’s MacBook Pro" is mobile_app_sams_macbook_pro.
+    So a service is the device's when it reads the same by its letters and digits alone.
+
+    Args:
+        own_name: The device's own name, as the app registered it.
+        services: Every notify service Home Assistant has.
+
+    Returns:
+        The one "mobile_app_" service which fits, e.g. "mobile_app_s25_ultra" - or None
+        with none. With several, which only their underscores tell apart, the one named
+        just as _slug names it if the name is plain letters, which _slug has right - else
+        None, rather than a guess at whose it is.
+    """
+    wanted = _letters_and_digits(own_name)
+    fits = [service for service in services if service.startswith("mobile_app_")
+            and wanted and _letters_and_digits(service[len("mobile_app_"):]) == wanted]
+    if len(fits) > 1:
+        exact = "mobile_app_" + _slug(own_name)
+        fits = [exact] if own_name.isascii() and exact in fits else []
+    return fits[0] if fits else None
 
 
 def _members(state: Optional[Dict]) -> Optional[List]:
