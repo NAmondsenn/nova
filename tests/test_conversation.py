@@ -1473,6 +1473,13 @@ def test_only_a_question_about_a_computers_power_may_not_be_left_standing(tmp_pa
     assert journey.asked_first is not None and journey.question_may_stand()
 
 
+def test_a_question_about_forgetting_everything_may_not_be_left_standing_either():
+    # Its yes can't be undone, so it isn't left for a stray "yes" from the room or a film either.
+    from voice_assistant.conversation import _may_stand
+    assert not _may_stand(Action("forget_everything"))
+    assert _may_stand(Action("download_music", {"query": "a song"}))
+
+
 def test_in_a_conversation_claudes_restart_asks_first_too(tmp_path):
     conversation, home, llm = _pc_talk(
         tmp_path, _answer("Okay.", Action("pc_power", {"action": "restart"}, from_model=True)))

@@ -238,7 +238,7 @@ class Conversation:
         """
         Whether the question just asked may be left standing through a turn which was no answer to it -
         a noise, or speech from what's playing (see Session._still_asked) - as any may but one whose yes
-        would shut down or restart a computer.
+        would shut down or restart a computer, or forget everything.
         """
         return _may_stand(self.asked_first)
 
@@ -727,14 +727,15 @@ def _power(action: Action) -> bool:
 def _may_stand(asked: Union[Action, Choice, None]) -> bool:
     """
     Whether a question may be left standing when what's heard next is no answer to it. Not "Shut down
-    the PC?" or "Restart the PC?": left open through the noises of a conversation, for minutes, a stray
-    "yes" from the room or a film would do it. So the first thing heard uses that one up, whatever it is,
-    and it has to be asked for again.
+    the PC?" or "Restart the PC?", nor "Forget everything I know about you?", whose yes can't be undone:
+    left open through the noises of a conversation, for minutes, a stray "yes" from the room or a film
+    would do it. So the first thing heard uses such a question up, whatever it is, and it has to be
+    asked for again.
 
     Args:
         asked: What a yes to the question would do, or its set answers - or None for none which asks first.
     """
-    return not (isinstance(asked, Action) and _power(asked))
+    return not (isinstance(asked, Action) and (_power(asked) or asked.tool == "forget_everything"))
 
 
 def _lone_word(text: str) -> bool:
