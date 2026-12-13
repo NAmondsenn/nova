@@ -136,6 +136,57 @@ def test_push_fails_keeps_commit_and_reports(vault, origin):
     assert "2026-11-28-garage.md" in files_in(origin, "plans")
 
 
+def _empty(tmp_path):
+    """A brand-new repository with nothing in it, and a vault cloned from it."""
+    empty = str(tmp_path / "empty.git")
+    git("init", "--bare", "-q", "-b", "main", empty)
+    vault = Vault(str(tmp_path / "vault"), lambda: {"repository": empty, "key_file": "/nonexistent/key"})
+    assert vault.ensure_clone()
+    return empty, vault
+
+
+def test_a_brand_new_empty_repository_takes_the_first_plan(tmp_path, caplog):
+    # Every pull failed, as there was nothing on the remote to pull, so the push was never
+    # tried: "git failed" every ten minutes, for good.
+    empty, vault = _empty(tmp_path)
+    assert vault.pull()
+    assert not caplog.records
+
+    write(vault.plans_folder, "2026-12-13-garage.md", "# Garage")
+    assert vault.save("2026-12-13-garage.md", "Add plan: Garage")
+    assert files_in(empty, "plans") == {"2026-12-13-garage.md"}
+    assert not vault.ahead()
+    # And from then on as any other.
+    write(vault.plans_folder, "2026-12-13-shed.md", "# Shed")
+    assert vault.save("2026-12-13-shed.md", "Add plan: Shed")
+    assert files_in(empty, "plans") == {"2026-12-13-garage.md", "2026-12-13-shed.md"}
+
+
+def test_a_repository_which_cant_be_reached_still_fails_the_pull(vault, origin, tmp_path):
+    # Only a remote seen to have no branches at all counts as nothing to pull.
+    assert vault.ensure_clone()
+    os.rename(origin, origin + ".gone")
+    assert not vault.pull()
+    assert vault.last_error == "couldn't reach GitHub"
+    empty, new = _empty(tmp_path / "new")
+    os.rename(empty, empty + ".gone")
+    assert not new.pull()
+    assert new.last_error == "couldn't reach GitHub"
+
+
+def test_an_empty_repository_given_its_first_commit_elsewhere_is_pulled_as_usual(tmp_path):
+    empty, vault = _empty(tmp_path)
+    seed = str(tmp_path / "seed")
+    git("clone", "-q", empty, seed)
+    write(seed, "plans/old.md", "# Old")
+    git("add", ".", cwd=seed)
+    git("commit", "-q", "-m", "Start", cwd=seed)
+    git("push", "-q", "origin", "HEAD:main", cwd=seed)
+
+    assert vault.pull()
+    assert os.path.isfile(os.path.join(vault.plans_folder, "old.md"))
+
+
 def test_leftovers_untracked_only(vault):
     assert vault.ensure_clone()
     write(vault.plans_folder, "new.md", "# New")

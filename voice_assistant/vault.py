@@ -115,11 +115,24 @@ class Vault:
         Brings the clone up to date, keeping any commits of its own on top and any edits as they are.
 
         Returns:
-            Whether it worked. A failed rebase is abandoned so the clone is left as it was.
+            Whether it worked - or there was nothing to pull, as a brand-new repository has no
+            branch yet. A failed rebase is abandoned so the clone is left as it was.
         """
         try:
             if not self._ready():
                 return False
+            # A pull from a brand-new repository fails, as there's no branch there yet - so
+            # the first plan's push, which makes one, was never tried. The remote is only
+            # asked while the copy has never seen a branch there.
+            seen = self._call(["for-each-ref", "--count=1", "--format=%(refname)", "refs/remotes/origin/"])
+            if seen is None:
+                return False
+            if not seen.stdout.strip():
+                heads = self._call(["ls-remote", "--heads", "origin"])
+                if heads is None:
+                    return False
+                if not heads.stdout.strip():
+                    return True
             if self._call(["pull", "--rebase", "--autostash", "--quiet"]) is not None:
                 return True
             if os.path.isdir(os.path.join(self.folder, ".git", "rebase-merge")) \
