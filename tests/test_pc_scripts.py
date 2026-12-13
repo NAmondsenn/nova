@@ -7,7 +7,7 @@ user's logon choice; that deploy_pc.sh finds the old pythonw Nova and the new No
 what was running before it stops anything, and starts Nova again only then, in a command
 short enough for the computer's shell; that check_app.ps1 only looks; and that no task is
 registered above the ordinary level, an update registers none at all, and a task an earlier
-install left elevated is replaced by an install. The real proof is
+install left elevated is replaced by an install and shown by check_app.ps1. The real proof is
 the first deploy on the computer.
 """
 
@@ -168,14 +168,37 @@ def test_the_other_windows_files_are_plain_ascii(name):
 
 def test_check_app_only_looks():
     code = "\n".join(statements(read(CHECK_APP)))
+    # What it tells the reader to run is words it shows, not something it runs.
+    run = re.sub(r'Write-Host "[^"\n]*"', "Write-Host", code)
     # A cmdlet's noun starts with a capital, which "Start-menu" in its messages doesn't.
     changing = r"\b(Set|Remove|Stop|Start|Register|Unregister|Enable|Disable|Copy|Move|Rename|Clear|Invoke)-[A-Z]"
-    assert not re.search(changing, code)
+    assert not re.search(changing, run)
     for call in ("New-Item", "Out-File", "Add-Content", ".Save("):
         assert call not in code
     for name in ("Nova satellite", "Nova start", "Nova.lnk", "no_logon_start", "Nova.exe", "Get-ScheduledTaskInfo",
                  "LastTaskResult"):
         assert name in code
+
+
+def test_check_app_shows_all_three_tasks_and_their_run_level():
+    code = "\n".join(statements(read(CHECK_APP)))
+    assert "foreach ($name in @('Nova satellite', 'Nova start', 'Nova update'))" in code
+    assert '$level = "$($task.Principal.RunLevel)"' in code
+    shown = [line for line in code.splitlines() if line.strip().startswith('Write-Host "$($name): $($task.State)')]
+    assert len(shown) == 1 and "run level $level" in shown[0]
+
+
+def test_check_app_says_when_the_update_task_still_runs_elevated_and_what_to_run():
+    """An install from before updates ran at the ordinary level leaves the task elevated until someone removes it."""
+    code = "\n".join(statements(read(CHECK_APP)))
+    # Anything but the ordinary level is said, so a level it doesn't know is never passed over.
+    warned = re.search(r"if \(\$name -eq 'Nova update' -and \$level -notin @\('Limited', '0'\)\) \{\s*"
+                       r"Write-Host \"([^\"]*)\"", code)
+    assert warned
+    said = warned.group(1)
+    assert "highest privileges" in said and "administrator" in said
+    assert "In an administrator's PowerShell: Unregister-ScheduledTask 'Nova update' -Confirm:`$false" in said
+    assert "install Nova again" in said
 
 
 def test_check_app_fits_the_computers_shell():
