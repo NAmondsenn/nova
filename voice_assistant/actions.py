@@ -26,7 +26,7 @@ import requests
 
 from voice_assistant import network
 from voice_assistant.approvals import NO_WAY
-from voice_assistant.batteries import HOME_FAILURES, find, said
+from voice_assistant.batteries import HOME_FAILURES, find, said, said_all
 from voice_assistant.clock_ringing import heard_in
 from voice_assistant.computers import ONLY_AT_THE_MAC, safe_url, url_host
 from voice_assistant.devices import AppDevice, FindMyDevice, RangLately, find_my_for, ring_call, said_as, where
@@ -3058,6 +3058,9 @@ class ActionExecutor:
                 return {"success": False, "message": "Home Assistant hasn't got any batteries to tell you about."}
             return {"success": False, "message": "I can't find a battery called that."}
         now = time.time()
+        if set((device or "").lower().split()) <= {"all"}:
+            # Every battery in the house can be dozens, which said_all sums up.
+            return {"success": True, "message": said_all(found, now, self.batteries.stale_after)}
         return {"success": True, "message": " ".join(said(battery, now, self.batteries.stale_after)
                                                      for battery in found)}
 

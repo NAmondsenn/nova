@@ -1950,6 +1950,26 @@ def test_get_batteries_says_each_one_found():
     assert executor.execute(Action("get_batteries", {"device": "tab"})).say == "Your Tab S11 Ultra was on 88%, 3 days ago."
 
 
+def test_battery_levels_in_a_house_full_of_them_says_the_lowest_few_and_sums_up_the_rest():
+    # Home Assistant gives every door sensor, valve and remote a battery, so "battery levels"
+    # was a sentence for each of thirty, in its order, with the flat one somewhere in the middle.
+    levels = {"Hall Sensor": 87, "Landing Valve": 55, "Remote": 14, "Door Sensor": 9, "Loft Sensor": 61,
+              "Shed Sensor": 40, "MacBook Pro": 72, "Porch Sensor": 100}
+    executor = ActionExecutor(batteries=FakeBatteries([_battery(name, level, charging=None)
+                                                       for name, level in levels.items()]))
+    for asked in ({}, {"device": "all"}):
+        assert executor.execute(Action("get_batteries", asked)).say == (
+            "Your Door Sensor's on 9%. Your Remote's on 14%. Your Shed Sensor's on 40%. "
+            "The other 5 are on 55% or more."), asked
+    # Those asked for by name are each still said, however many - and in a house with a handful, all are.
+    assert executor.execute(Action("get_batteries", {"device": "sensor"})).say.count("Your ") == 5
+    few = ActionExecutor(batteries=FakeBatteries([_battery(name, level, charging=None)
+                                                  for name, level in list(levels.items())[:5]]))
+    assert few.execute(Action("get_batteries")).say == (
+        "Your Hall Sensor's on 87%. Your Landing Valve's on 55%. Your Remote's on 14%. Your Door Sensor's on 9%. "
+        "Your Loft Sensor's on 61%.")
+
+
 def test_get_batteries_finds_nothing_called_that():
     executor = ActionExecutor(batteries=FakeBatteries([_battery("MacBook Pro", 72)]))
     result = executor.execute(Action("get_batteries", {"device": "kettle"}))

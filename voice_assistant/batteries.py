@@ -49,6 +49,12 @@ _SAMSUNG_NOT_PHONES = ("sm-x", "sm-t", "sm-p", "sm-r", "sm-l")
 # "Pixel Tablet", "Lenovo Tab M10", "Xiaomi Pad 6", "Google Pixel Watch".
 _NOT_PHONE_WORDS = ("tab", "pad", "watch")
 
+# The most batteries "battery levels" says one by one - a house can have thirty or more,
+# as every door sensor and remote has one - and how many of the lowest it says when there
+# are more than that, before summing up the rest.
+MOST_SAID = 5
+LOWEST_SAID = 3
+
 # Words a person uses for a kind of device, and the test of which batteries each one means.
 _KIND_WORDS = {
     "phone": lambda b: b.phone,
@@ -300,6 +306,30 @@ def said(battery: Battery, now: float, stale_after: float) -> str:
         return f"Your {battery.name}'s on {level}."
     state = "charging" if battery.charging else "not charging"
     return f"Your {battery.name}'s on {level}, and {state}."
+
+
+def said_all(batteries: List[Battery], now: float, stale_after: float) -> str:
+    """
+    Says every battery's level, for "battery levels" - each one, in a house with a handful
+    of them, and otherwise the few which matter, as nobody takes in thirty by ear.
+
+    Args:
+        batteries: Every battery there is.
+        now: The current epoch time.
+        stale_after: How many seconds old a reading may be and still count as current.
+
+    Returns:
+        Each battery as said has it, in the order given, for MOST_SAID or fewer. For more,
+        the LOWEST_SAID lowest, lowest first, then the rest together: "Your Door Sensor's
+        on 9%. Your Remote's on 14%. Your Shed Sensor's on 40%. The other 5 are on 55% or
+        more."
+    """
+    if len(batteries) <= MOST_SAID:
+        return " ".join(said(battery, now, stale_after) for battery in batteries)
+    lowest_first = sorted(batteries, key=lambda battery: battery.level)
+    lowest, rest = lowest_first[:LOWEST_SAID], lowest_first[LOWEST_SAID:]
+    return (" ".join(said(battery, now, stale_after) for battery in lowest)
+            + f" The other {len(rest)} are on {round(rest[0].level)}% or more.")
 
 
 @dataclass
