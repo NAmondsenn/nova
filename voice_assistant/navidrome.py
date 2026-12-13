@@ -19,6 +19,7 @@ import random
 import re
 import secrets
 import subprocess
+import tempfile
 import threading
 import unicodedata
 from datetime import datetime, timezone
@@ -1827,14 +1828,19 @@ class NavidromePlayer(NavidromeChooser):
                 asked of ffmpeg after the input, which skips what's before as it decodes it,
                 since a download isn't something it could jump about in.
         """
-        response = ffmpeg = None
+        response = ffmpeg = messages = None
         try:
             response = self._open_song(song["id"])
             seek = ["-ss", f"{start:.3f}"] if start > 0 else []
+            # What ffmpeg says goes to a file, not a pipe: a badly damaged song has it say
+            # a line or two for every bad frame, and once a pipe nobody reads till the end
+            # was full, ffmpeg waited on it, the music stopped with no word, and the song's
+            # threads and ffmpeg were never freed.
+            messages = tempfile.TemporaryFile()
             ffmpeg = subprocess.Popen(
                 ["ffmpeg", "-loglevel", "error", "-i", "pipe:0", *seek, "-f", "f32le", "-ac", "2",
                  "-ar", str(self.speaker.sample_rate), "pipe:1"],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=messages)
             downloaded: "queue.Queue[Optional[bytes]]" = queue.Queue()
             threading.Thread(target=self._download, args=(response, downloaded), daemon=True,
                              name="navidrome-download").start()
@@ -1856,8 +1862,9 @@ class NavidromePlayer(NavidromeChooser):
                     yield np.frombuffer(data[:whole], dtype="<f4").reshape(-1, 2)
             if not decoded:
                 ffmpeg.wait()
+                messages.seek(0)
                 logger.error(f"Couldn't play '{song.get('title')}': "
-                             f"{ffmpeg.stderr.read(2000).decode(errors='replace').strip()}")
+                             f"{messages.read(2000).decode(errors='replace').strip()}")
         except (requests.RequestException, NavidromeError, OSError) as e:
             self._failure_message(e)
         finally:
@@ -1866,7 +1873,8 @@ class NavidromePlayer(NavidromeChooser):
                     ffmpeg.kill()
                 ffmpeg.wait()
                 ffmpeg.stdout.close()
-                ffmpeg.stderr.close()
+            if messages is not None:
+                messages.close()
             if response is not None:
                 response.close()
 

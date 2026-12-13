@@ -13,6 +13,7 @@ import os
 import random
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import wave
@@ -1642,6 +1643,45 @@ def test_a_song_is_decoded_from_where_it_was_taken_over(make_player, monkeypatch
     monkeypatch.setattr(player, "_open_song", lambda song_id: Download())
     audio = np.concatenate(list(NavidromePlayer._decode(player, {"id": "1", "title": "Tone"}, 0.75)))
     assert abs(len(audio) - 12000) < 2000
+
+
+# What ffmpeg says of a badly damaged file: two lines for each bad frame, some 2 MB of them, far more
+# than a pipe holds (64 KiB on most machines, 256 KiB on a Pi 5).
+DAMAGED = "import sys; sys.stderr.write('Header missing\\n' * 150000); sys.stderr.flush(); sys.exit(1)"
+
+
+def test_a_file_ffmpeg_says_a_great_deal_about_still_ends_and_is_logged_as_not_playable(make_player, monkeypatch,
+                                                                                       caplog):
+    # A real process in place of ffmpeg, as only a real one can fill a pipe and wait on it.
+    started = []
+    real_popen = subprocess.Popen
+    monkeypatch.setattr(subprocess, "Popen", lambda command, **kwargs: started.append(
+        real_popen([sys.executable, "-c", DAMAGED], **kwargs)) or started[-1])
+
+    class Download:
+        def iter_content(self, size):
+            return iter(())
+
+        def close(self):
+            pass
+
+    player = make_player()
+    monkeypatch.setattr(player, "_open_song", lambda song_id: Download())
+    pieces = []
+    decoding = threading.Thread(target=lambda: pieces.extend(
+        NavidromePlayer._decode(player, {"id": "1", "title": "Damaged"})), daemon=True)
+    with caplog.at_level(logging.ERROR, logger="voice_assistant.navidrome"):
+        decoding.start()
+        decoding.join(timeout=10)
+        try:
+            assert not decoding.is_alive(), "the song never ended"
+        finally:
+            for process in started:
+                if process.poll() is None:
+                    process.kill()
+            decoding.join(timeout=10)
+
+    assert pieces == [] and "Couldn't play 'Damaged': Header missing" in caplog.text
 
 
 def test_music_stopped_before_talking_stays_stopped(make_player):
