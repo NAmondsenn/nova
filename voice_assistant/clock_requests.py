@@ -701,16 +701,25 @@ class ClockRequests:
 
             # A repeating alarm needs to know which was meant before anything
             # happens - the two outcomes are too different to guess between.
+            # The occurrence skipped is named by its day: the evening before is the
+            # usual time to skip one, when "today's" would be the wrong one.
             if alarm["repeat"] and scope not in ("today", "all"):
                 return {"success": False,
                         "message": f"Your {self._describe_alarm(alarm)} repeats - would you like to "
-                                   f"skip it just for today, or stop it repeating altogether?"}
+                                   f"skip just {self._spoken_day(alarm['due_at'])}'s, "
+                                   f"or stop it repeating altogether?"}
 
             if alarm["repeat"] and scope == "today":
+                skipped = self._spoken_day(alarm["due_at"])
                 alarm["moved_on_from"] = alarm["due_at"]
                 alarm["due_at"] = self._following(alarm, alarm["due_at"])
                 self._save_alarms()
-                return {"success": True, "message": f"Skipped today's {self._describe_alarm(alarm)}."}
+                following = self._spoken_day(alarm["due_at"])
+                if following not in ("today", "tomorrow"):
+                    following = f"on {following}"
+                return {"success": True,
+                        "message": f"Skipped {skipped}'s {self._spoken_time_of_day(alarm['hour'], alarm['minute'])} "
+                                   f"alarm. It rings next {following}."}
 
             self._alarms.pop(alarm["id"], None)
             self._save_alarms()

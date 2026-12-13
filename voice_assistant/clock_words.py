@@ -386,6 +386,22 @@ class ClockWords:
             spoken += time.strftime(" on %A", due)
         return spoken
 
+    @staticmethod
+    def _spoken_day(due_at: float) -> str:
+        """
+        Names the day something is due, for speech: "today", "tomorrow", "Tuesday"
+        within the week, or the date as well, "Monday 21 December", from a week on -
+        where "Monday" alone would be read as the coming one.
+        """
+        due = datetime.fromtimestamp(due_at).date()
+        days = (due - datetime.fromtimestamp(time.time()).date()).days
+        if days == 0:
+            return "today"
+        if days == 1:
+            return "tomorrow"
+        name = due.strftime("%A")
+        return name if days < 7 else f"{name} {due.day} {due.strftime('%B')}"
+
     def _list_entry(self, timer: Dict) -> str:
         """
         Describes one timer or reminder for the "list timers" response: its name

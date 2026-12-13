@@ -720,6 +720,22 @@ def test_cancel_all_timers_while_one_rings_stops_everything(make_clock):
     assert clock.describe_all() == []
 
 
+def test_skipping_a_repeating_alarm_the_evening_before_names_the_day_skipped(make_clock, monkeypatch):
+    # The usual time to skip one: on a Monday evening, the weekday 7am skipped is
+    # Tuesday's, which was called today's - so nobody could tell what had been skipped.
+    monday_evening = datetime(2026, 6, 15, 22, 0).timestamp()
+    monkeypatch.setattr(clock_module.time, "time", lambda: monday_evening)
+    clock = make_clock()
+    clock.set_alarm(7, 0, "weekdays")
+
+    asked = clock.cancel_alarm("7am")["message"]
+    assert "skip just tomorrow's" in asked and "today" not in asked
+    assert clock.cancel_alarm("7am", scope="today")["message"] == \
+        "Skipped tomorrow's 7:00 AM alarm. It rings next on Wednesday."
+    [alarm] = clock._alarms.values()
+    assert alarm["due_at"] == datetime(2026, 6, 17, 7, 0).timestamp()
+
+
 def test_dismissing_a_ringing_repeating_alarm_keeps_tomorrows(make_clock):
     clock = make_clock()
     _ring_an_alarm(clock, "daily")

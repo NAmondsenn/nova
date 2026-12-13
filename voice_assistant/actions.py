@@ -1709,9 +1709,9 @@ class ActionExecutor:
         "Cancel an alarm, identified by its time of day ('cancel my 7am alarm'). If "
         "the user says 'cancel it'/'turn off my alarm' with only one alarm set or it's "
         "otherwise unambiguous, leave label out. If the matched alarm repeats and the "
-        "user didn't already say whether they mean just today or the whole schedule "
-        "('just for today', 'stop it repeating', 'cancel it completely'), leave scope "
-        "out too - the user gets asked which they meant rather than it being guessed.",
+        "user didn't already say whether they mean just the next one or the whole schedule "
+        "('just for today', 'just tomorrow's', 'stop it repeating', 'cancel it completely'), "
+        "leave scope out too - the user gets asked which they meant rather than it being guessed.",
         needs="clock",
         label={
             "type": "string",
