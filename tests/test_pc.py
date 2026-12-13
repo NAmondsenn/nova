@@ -63,13 +63,21 @@ class FakeHome:
         self.registry_read = snapshot
         self.state_list = _states(snapshot, on) if snapshot else []
         self.pressed = []
-        # What pressing raises, or None.
+        # What pressing raises, or None - and what reading the states does.
         self.fails = None
+        self.states_fail = None
+        # Whether the registry can't be read for want of an administrator's token.
+        self.not_administrator = False
 
     def snapshot(self):
         return self.registry_read
 
+    def needs_administrator(self):
+        return self.not_administrator
+
     def states(self):
+        if self.states_fail is not None:
+            raise self.states_fail
         return self.state_list
 
     def press(self, entity_id):
@@ -282,6 +290,38 @@ def test_the_hass_agent_integrations_own_device_isnt_a_second_pc(tmp_path):
     power, home = _power(tmp_path, snapshot, on=False)
     assert power.act("on") == {"success": True, "message": "Turning your PC on.", "chime": True}
     assert home.pressed == ["button.wake_desk_pc"]
+
+
+REFUSED_TOKEN = requests.HTTPError("401", response=type("Response", (), {"status_code": 401})())
+
+
+@pytest.mark.parametrize("failure, said", [
+    (requests.ConnectionError("down"), "I can't reach Home Assistant right now."),
+    (REFUSED_TOKEN, "Home Assistant didn't accept my token. Check it on the settings page, under Keys."),
+    (ValueError("not a list of states"), "Home Assistant had a problem with that.")])
+@pytest.mark.parametrize("registry_read", [True, False])
+def test_a_pc_command_says_why_home_assistant_couldnt_be_asked(tmp_path, failure, said, registry_read):
+    # With or without the registry's snapshot - which goes within minutes of Home Assistant
+    # going - the reason is the one the lights and lists give, not "can't reach" for a
+    # refused token, nor "can't check your PC's buttons" for a Home Assistant that's down.
+    power, home = _power(tmp_path, _snapshot(_pc()) if registry_read else None)
+    home.states_fail = failure
+    for action in ("status", "lock"):
+        assert power.act(action) == {"success": False, "message": said}, action
+    assert home.pressed == []
+
+
+def test_a_pc_command_without_the_registry_says_when_an_administrator_is_what_it_needs(tmp_path):
+    # "Just now" is untrue of a token which will never be an administrator's.
+    power, home = _power(tmp_path, None)
+    home.not_administrator = True
+    assert power.act("lock") == {
+        "success": False,
+        "message": "Home Assistant only lets an administrator do that. Nova's user there needs to be one."}
+    # While Home Assistant answers and it's only the registry's read that's failing, it's as before.
+    home.not_administrator = False
+    assert power.act("lock") == {"success": False, "message": "I can't check your PC's buttons just now."}
+    assert home.pressed == []
 
 
 def test_a_press_that_never_reached_home_assistant_says_so(tmp_path):

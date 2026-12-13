@@ -407,6 +407,21 @@ def test_a_cut_off_which_cant_start_raises_and_closes(connect, monkeypatch):
     assert connection.closed
 
 
+def test_a_read_turned_down_for_want_of_an_administrator_is_told_apart():
+    # So that what needs a snapshot can say what would mend it, rather than "just now".
+    socket = FakeSocket(fail=HomeSocketError("homeassistant/expose_entity/list failed: {'code': 'unauthorized'}",
+                                             code="unauthorized"))
+    registry = HomeRegistry(socket)
+    assert registry.needs_administrator is False
+    assert registry.refresh() is False and registry.needs_administrator is True
+    socket.fail = HomeSocketError("timed out")
+    assert registry.refresh() is False and registry.needs_administrator is False
+    socket.fail = HomeSocketError("unauthorized", code="unauthorized")
+    registry.refresh()
+    socket.fail = None
+    assert registry.refresh() is True and registry.needs_administrator is False
+
+
 def test_no_snapshot_until_a_read_works_and_none_while_reads_fail(caplog):
     socket = FakeSocket(fail=HomeSocketError("there's no network"))
     registry = HomeRegistry(socket)

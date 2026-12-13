@@ -370,6 +370,10 @@ class HomeRegistry:
         self._retry = retry
         self._snapshot: Optional[Snapshot] = None
         self._failing = False
+        # Whether the last read was turned down because Nova's user isn't an administrator -
+        # which waiting won't mend, so what needs a snapshot can say so (see
+        # home_assistant.HomeAssistant.needs_administrator).
+        self.needs_administrator = False
         # The scripts already said to be ones Nova can't see into, by entity id or by their
         # own action's name - see home_assistant.HomeAssistant._cant_see. Kept here as every
         # session's HomeAssistant shares the one registry, so each is said once while the
@@ -437,6 +441,7 @@ class HomeRegistry:
             # which can't be refreshed. An answer of a shape nobody foresaw is one too, and
             # mustn't end the thread - so it's logged with its traceback, the first time.
             self._snapshot = None
+            self.needs_administrator = isinstance(error, HomeSocketError) and error.code == "unauthorized"
             if not self._failing:
                 known = isinstance(error, (HomeSocketError, ValueError, KeyError, TypeError))
                 logger.warning(f"Couldn't read Home Assistant's registry: {error}",
@@ -446,6 +451,7 @@ class HomeRegistry:
         if self._failing:
             logger.info("Home Assistant's registry is being read again")
         self._failing = False
+        self.needs_administrator = False
         return True
 
     def snapshot(self) -> Optional[Snapshot]:

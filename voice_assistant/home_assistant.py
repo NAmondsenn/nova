@@ -691,6 +691,14 @@ class HomeAssistant:
         """The latest read of Home Assistant's registry, or None if there's none to go by."""
         return self.registry.snapshot() if self.registry else None
 
+    def needs_administrator(self) -> bool:
+        """
+        Whether there's no read of the registry because Nova's user isn't an administrator,
+        as Home Assistant said of the last one - for saying that, where there's no snapshot
+        to go by, rather than that something can't be checked just now.
+        """
+        return self.registry is not None and self.registry.needs_administrator
+
     def _request(self, method: str, path: str, timeout: Optional[float] = None, **kwargs) -> requests.Response:
         # Home Assistant is on the local network, so it's still asked with only the
         # internet down - but with no network at all, there's no reaching it. Found
@@ -2250,10 +2258,14 @@ class HomeAssistant:
         """
         # Which are exposed, and the key to each script's configuration, are the registry's.
         snapshot = self.snapshot()
-        if snapshot is None:
-            return {"success": False, "message": "I can't tell which scripts can be run by voice just now."}
         try:
             states = self.states()
+            if snapshot is None:
+                # Home Assistant answers, so it's only its registry Nova has no read of - for
+                # good, with a token which isn't an administrator's. Had it not answered, why
+                # is said below as it is for the lights.
+                return {"success": False, "message": NOT_ADMINISTRATOR if self.needs_administrator()
+                        else "I can't tell which scripts can be run by voice just now."}
             wanted = _script_name(name)
             found = {}
             for state in states:

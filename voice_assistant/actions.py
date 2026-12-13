@@ -3146,15 +3146,15 @@ class ActionExecutor:
             asked: The words, e.g. "phone" or "my wallet".
 
         Returns:
-            The devices and None - or no devices and what to say: Home Assistant can't be
-            reached, there's no device called that, or - for several of Find My's alone -
+            The devices and None - or no devices and what to say: why Home Assistant couldn't
+            be asked, there's no device called that, or - for several of Find My's alone -
             "Which one: Keys or Wallet?".
         """
         try:
             devices = [AppDevice.from_home(found) for found in self.home.app_devices()]
         except HOME_FAILURES as e:
             logger.warning(f"Couldn't read the Home Assistant app's devices: {e}")
-            return [], CANT_REACH
+            return [], HomeAssistant.failure_message(e)
         try:
             find_mys = [FindMyDevice.from_home(found) for found in self.home.find_my_devices()]
         except HOME_FAILURES as e:
@@ -3413,7 +3413,7 @@ class ActionExecutor:
                 found = find([AppDevice.from_home(app) for app in self.home.app_devices()], asked)
             except HOME_FAILURES as e:
                 logger.warning(f"Couldn't read the Home Assistant app's devices: {e}")
-                return {"success": False, "message": CANT_REACH}
+                return {"success": False, "message": HomeAssistant.failure_message(e)}
             if not found:
                 return {"success": False, "message": "I haven't got a device called that."}
         # Any phones among them go by ntfy, as the phone always has; the rest by notify.

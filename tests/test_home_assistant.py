@@ -157,6 +157,8 @@ class FakeRegistry:
         self.read = None
         # The scripts said already to be out of sight, as the HomeRegistry keeps them for every session.
         self.unseen_scripts = set()
+        # Whether its last read was turned down for want of an administrator's token.
+        self.needs_administrator = False
 
     def snapshot(self):
         return self.read
@@ -2124,7 +2126,25 @@ def test_without_the_registry_no_script_is_run_by_voice(make_home):
     home.registry.read = None
     assert home.run_script("goodnight") == {"success": False,
                                             "message": "I can't tell which scripts can be run by voice just now."}
-    assert _paths(home) == []
+    assert _paths(home) == ["/api/states"] and _ran(home) == []
+
+
+@pytest.mark.parametrize("failure, said", [
+    (requests.ConnectionError("down"), "I can't reach Home Assistant right now."),
+    (FakeResponse({}, status=401), "Home Assistant didn't accept my token. Check it on the settings page, under Keys."),
+    (FakeResponse("not states"), "Home Assistant had a problem with that.")])
+def test_without_the_registry_claudes_script_tool_says_why_home_assistant_couldnt_be_asked(make_home, failure, said):
+    # The registry's snapshot goes within minutes of Home Assistant going, and "just now"
+    # named neither Home Assistant nor the token.
+    home = _scripted(make_home, {"script.goodnight": ("Goodnight", GOODNIGHT)}, LAMP, PORCH)
+    home.registry.read = None
+    home._session.answers["/api/states"] = failure
+    assert home.run_script("goodnight") == {"success": False, "message": said}
+    # And with an ordinary user's token, which can never read the registry, that's what's said.
+    home._session.answers["/api/states"] = []
+    home.registry.needs_administrator = True
+    assert home.run_script("goodnight") == {"success": False, "message": NOT_ADMINISTRATOR}
+    assert _ran(home) == []
 
 
 def test_two_scripts_that_fit_are_asked_about(make_home):

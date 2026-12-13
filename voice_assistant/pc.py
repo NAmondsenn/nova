@@ -37,7 +37,7 @@ from voice_assistant.actions import Action
 from voice_assistant.batteries import spoken_name
 from voice_assistant.choices import ChoiceStore
 from voice_assistant.ha_registry import PC_KINDS, Snapshot
-from voice_assistant.home_assistant import CANT_REACH, HomeAssistant, NotAllowed
+from voice_assistant.home_assistant import CANT_REACH, NOT_ADMINISTRATOR, HomeAssistant, NotAllowed
 from voice_assistant.lists import NO_ANSWER
 
 # Logger setup
@@ -231,13 +231,17 @@ class PCPower:
             (the PC, the snapshot, None) - or (None, None, the reply to give instead).
         """
         snapshot = self.home.snapshot()
-        if snapshot is None:
-            return None, None, {"success": False, "message": "I can't check your PC's buttons just now."}
         try:
             states = self.home.states()
         except (requests.RequestException, ValueError) as e:
+            # Said as the lights and lists say it - a refused token isn't Home Assistant being out of reach.
             logger.warning(f"Couldn't read Home Assistant's states for the PC: {e}")
-            return None, None, {"success": False, "message": CANT_REACH}
+            return None, None, {"success": False, "message": HomeAssistant.failure_message(e)}
+        if snapshot is None:
+            # Home Assistant answers, so it's only its registry there's no read of - for good,
+            # with a token which isn't an administrator's.
+            return None, None, {"success": False, "message": NOT_ADMINISTRATOR if self.home.needs_administrator()
+                                else "I can't check your PC's buttons just now."}
         pcs = find_pcs(states, snapshot, self._wake())
         if not pcs:
             return None, None, {"success": False, "message": "I can't find your PC in Home Assistant."}

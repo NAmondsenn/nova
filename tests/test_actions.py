@@ -2095,13 +2095,24 @@ def test_find_device_finds_nothing_called_that():
     assert (result.ok, result.say, result.private) == (False, "I haven't got a device called that.", True)
 
 
-@pytest.mark.parametrize("failure", [requests.ConnectionError("down"), ValueError("not JSON"), KeyError("device")])
-def test_find_device_with_home_assistant_down_says_so(failure):
+@pytest.mark.parametrize("failure, said", [
+    (requests.ConnectionError("down"), "I can't reach Home Assistant right now."),
+    (requests.HTTPError("401", response=SimpleNamespace(status_code=401)),
+     "Home Assistant didn't accept my token. Check it on the settings page, under Keys."),
+    (ValueError("not JSON"), "Home Assistant had a problem with that."),
+    (KeyError("device"), "Home Assistant had a problem with that.")])
+def test_finding_or_sending_to_a_device_says_why_home_assistant_couldnt_be_asked(failure, said):
+    # Every failure was "I can't reach Home Assistant right now.", a refused token and an
+    # answer of the wrong shape included - where the lights, lists and batteries say which.
     class Down(FakeAppHome):
         def app_devices(self):
             raise failure
     result = ActionExecutor(home=Down([])).execute(Action("find_device", {"device": "phone"}))
-    assert (result.ok, result.say) == (False, "I can't reach Home Assistant right now.")
+    assert (result.ok, result.say) == (False, said)
+    executor = ActionExecutor(home=Down([]))
+    executor.last_answer = ("asked", "said")
+    result = executor.execute(Action("send_to_phone", {"device": "mac"}))
+    assert (result.ok, result.say) == (False, said)
 
 
 def test_find_device_is_offered_with_home_assistant():
