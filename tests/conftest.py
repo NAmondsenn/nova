@@ -10,11 +10,30 @@ installed - those with no stand-in, and anthropic, whose stand-in isn't enough f
 plan-writing tests - are listed in requirements-dev.txt.
 """
 
+import atexit
 import json
+import os
+import shutil
 import sys
+import tempfile
 import types
 
 import pytest
+
+
+# Nova's data and settings folders: moved into a temporary folder for the whole run, before
+# anything imports voice_assistant, since its modules work out their files from them as
+# they're imported. Each test redirects the files it knows about, so this is for the one it
+# forgets: without it that would be the timers, volumes or memory of a real install on this
+# machine. A folder already named in the environment is kept, so a runner can choose its own.
+_scratch = None
+for _variable, _name in (("NOVA_DATA", "data"), ("NOVA_CONFIG", "config")):
+    if not os.environ.get(_variable):
+        if _scratch is None:
+            _scratch = tempfile.mkdtemp(prefix="nova-tests-")
+            atexit.register(shutil.rmtree, _scratch, ignore_errors=True)
+        os.environ[_variable] = os.path.join(_scratch, _name)
+        os.makedirs(os.environ[_variable])
 
 
 def _module_missing(name):
