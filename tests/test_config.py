@@ -543,7 +543,10 @@ def test_the_repositorys_config_has_the_new_music_settings(tmp_path):
 
 def test_the_clock_displays_port_has_its_limit_and_is_off_unless_set(tmp_path):
     assert limit_problem("display", "port", 0) is None and limit_problem("display", "port", 8766) is None
-    assert limit_problem("display", "port", 70000) == "should be a whole number from 0 to 65535"
+    # Not one the brain's user could never listen on, below 1024.
+    for port in (70000, 80, 1023, 8766.5, "8766"):
+        assert limit_problem("display", "port", port) == "should be 0, or a whole number from 1024 to 65535"
+    assert limit_problem("settings_page", "proxy_port", 443) == "should be 0, or a whole number from 1024 to 65535"
     # Nothing listens on the network for clocks until the user gives a port.
     assert Config(path=str(tmp_path / "none.yaml")).section("display")["port"] == 0
 
@@ -575,6 +578,10 @@ def test_settings_that_need_each_other_are_named():
     assert clashes({"music": {"player": "navidrome"}, "navidrome": {"url": "http://m"},
                     "ntfy": {"url": "https://n", "phone": "me"}}) == []
     assert clashes({"music": {"player": "spotify"}, "navidrome": {"url": ""}, "ntfy": {"url": ""}}) == []
+    # Two of the brain's ports the same, unless both are off.
+    assert clashes({"settings_page": {"port": 8765, "proxy_port": 8765}, "display": {"port": 0}}) == [
+        ("settings_page.proxy_port", "Nginx Proxy Manager's port is already the settings page's.")]
+    assert clashes({"settings_page": {"port": 8765, "proxy_port": 0}, "display": {"port": 0}}) == []
 
 
 def test_a_removed_setting_still_only_warns(config_with, caplog):

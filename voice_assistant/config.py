@@ -160,9 +160,9 @@ LIMITS: Dict[Tuple[str, str], Limit] = {
     # Not a port below 1024, which a user's own program can't listen on.
     ("satellite", "press_port"): Limit("number", 1024, 65535, True),
     ("voice", "speed"): Limit("number", 0.75, 1.5),
-    # 0 is NPM's listener switched off.
+    # 0 is NPM's listener switched off - and see OFF_OR_UNPRIVILEGED.
     ("settings_page", "proxy_port"): Limit("number", 0, 65535, True),
-    # 0 is the clock displays' server switched off.
+    # 0 is the clock displays' server switched off - and see OFF_OR_UNPRIVILEGED.
     ("display", "port"): Limit("number", 0, 65535, True),
     # 0 is no spending alert, and above 100 pounds a day the alert would never be heard.
     ("usage", "daily_limit"): Limit("number", 0, 100),
@@ -302,6 +302,16 @@ def marks_problem(marks: Any, count: int, who: str) -> Optional[str]:
     return None
 
 
+# The ports the brain listens on which are off at 0, and else not below 1024, which only the
+# system's own programs can listen on, not the brain's user - so a port it could never have
+# is refused as it's saved, rather than found in the log after the restart.
+OFF_OR_UNPRIVILEGED = {("settings_page", "proxy_port"), ("display", "port")}
+
+# The ports the brain listens on, each with whose it is, as a clash between two is said - see clashes.
+BRAINS_PORTS = ((("settings_page", "port"), "the settings page's"), (("backend", "port"), "the satellites'"),
+                (("settings_page", "proxy_port"), "Nginx Proxy Manager's"), (("display", "port"), "the clock displays'"))
+
+
 def limit_problem(section: str, name: str, value: Any) -> Optional[str]:
     """
     Says whether a setting makes sense - the one rule for config.yaml's start and the
@@ -319,6 +329,14 @@ def limit_problem(section: str, name: str, value: Any) -> Optional[str]:
     limit = LIMITS.get((section, name))
     if limit is None:
         return None
+    if (section, name) in OFF_OR_UNPRIVILEGED:
+        ok = _limit_problem(limit, value) is None and (value == 0 or value >= 1024)
+        return None if ok else f"should be 0, or a whole number from 1024 to {limit.high:g}"
+    return _limit_problem(limit, value)
+
+
+def _limit_problem(limit: Limit, value: Any) -> Optional[str]:
+    """What limit_problem says of a value against one Limit."""
     if limit.form == "number":
         if limit.whole:
             message = f"should be a whole number from {limit.low:g} to {limit.high:g}"
@@ -385,6 +403,14 @@ def clashes(data: Dict) -> List[Tuple[str, str]]:
         found.append(("navidrome.url", "Navidrome as the player needs Navidrome's address."))
     if any(ntfy.get(name) for name in ("alerts", "phone", "reminders", "restarts")) and not ntfy.get("url"):
         found.append(("ntfy.url", "ntfy's topics need its server."))
+    # Two parts of the brain can't listen on one port; 0 is one switched off.
+    taken = {}
+    for (section, name), whose in BRAINS_PORTS:
+        port = (data.get(section) or {}).get(name)
+        if port and port in taken:
+            found.append((f"{section}.{name}", f"{whose[0].upper()}{whose[1:]} port is already {taken[port]}."))
+        elif port:
+            taken[port] = whose
     return found
 
 

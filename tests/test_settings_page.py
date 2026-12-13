@@ -1525,6 +1525,27 @@ def test_settings_that_need_each_other_are_refused_on_saving(files):
     assert not (files / "config.yaml").exists()
 
 
+@pytest.mark.parametrize("port", [80, 1023, 65536])
+def test_a_clock_port_which_could_never_be_listened_on_is_refused(files, port):
+    # Below 1024 only the system's own programs can listen, not the brain's user.
+    assert _page().save_settings({"display.port": port}, LOGIN) == {
+        "success": False, "message": "Port the clock displays connect on should be 0, or a whole number from 1024 to 65535."}
+    assert not (files / "config.yaml").exists()
+
+
+@pytest.mark.parametrize("port, said", [
+    (8765, "The clock displays' port is already the settings page's."),
+    (10400, "The clock displays' port is already the satellites'."),
+    (8766, "The clock displays' port is already Nginx Proxy Manager's."),
+])
+def test_a_clock_port_another_part_of_nova_has_is_refused(files, port, said):
+    (files / "config.yaml").write_text("settings_page:\n  proxy_port: 8766\n")
+    assert _page().save_settings({"display.port": port}, LOGIN) == {"success": False, "message": said}
+    assert _page().save_settings({"display.port": 8767}, LOGIN)["success"]
+    # And off is never a clash, however many are off.
+    assert _page().save_settings({"display.port": 0}, LOGIN)["success"]
+
+
 def test_each_setting_says_how_its_used_and_its_limits(files):
     settings = {setting["key"]: setting for setting in _page().state()["settings"]}
     silence, night = settings["thresholds.silence_duration"], settings["ntfy.quiet_from"]
