@@ -2,6 +2,7 @@
 # running anything, and the test suite. The tests only need a handful of packages -
 # conftest.py stands in for the hardware and network ones - so this installs
 # requirements-dev.txt rather than the whole of requirements.txt, and takes a minute or two.
+# The web pages' scripts have tests of their own, under tests/web, run with Node.
 #
 # It also checks requirements.lock and requirements-backend.txt for packages with known
 # security problems, on every push and once a week, since those turn up without the code
@@ -39,6 +40,20 @@ jobs:
         run: ruff check .
       - name: Tests
         run: pytest
+
+  page-tests:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          # The pages' scripts are tested with Node's own test runner and modules, so there is
+          # nothing to install. 22 is what they're run with while developing.
+          node-version: 22
+      - name: The pages' scripts
+        # Each file named, as the folder alone isn't taken as a list of tests on every Node.
+        run: node --test tests/web/*.test.mjs
 
   security:
     runs-on: ubuntu-latest
