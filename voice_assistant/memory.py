@@ -13,6 +13,7 @@ and never written to the logs while logging.log_transcripts is off.
 """
 
 import difflib
+import glob
 import logging
 import os
 import re
@@ -177,20 +178,28 @@ class Memory:
 
     def forget_everything(self) -> Dict:
         """
-        Forgets every fact - keeping one copy beside the file, memory.json.old, in
-        case it was a mishearing.
+        Forgets every fact, off the disk too - the user's ruling: one copy used to be kept beside
+        the file, in case it was a mishearing, but nothing read it back, and someone forgetting
+        everything before lending the machine still had it all there. So any copy goes as well:
+        memory.json.old, which an older Nova kept, and a file once kept aside as unreadable.
         """
         with self._lock:
-            if not self._facts:
+            copies = [self.path + ".old"] + glob.glob(glob.escape(self.path) + ".unreadable-*")
+            copies = [copy for copy in copies if os.path.exists(copy)]
+            if not self._facts and not copies:
                 return {"success": True, "message": "I don't remember anything about you yet."}
             try:
-                self._save(self._facts, path=self.path + ".old")
                 self._save([])
             except OSError as e:
                 logger.error(f"Couldn't save what I remember: {e}")
                 return {"success": False, "message": "Sorry, I couldn't forget that."}
             count, self._facts = len(self._facts), []
-        logger.info(f"Forgot all {count} facts (a copy is in {self.path}.old)")
+            for copy in copies:
+                try:
+                    os.remove(copy)
+                except OSError as e:
+                    logger.error(f"Couldn't delete a copy of what I remembered, {copy}: {e}")
+        logger.info(f"Forgot all {count} facts" + (f", and deleted {len(copies)} copies" if copies else ""))
         return {"success": True, "message": "Okay, I've forgotten everything I knew about you."}
 
     def describe(self) -> Dict:

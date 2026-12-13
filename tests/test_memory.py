@@ -119,11 +119,18 @@ def test_forgetting_by_voice_tells_claude_nothing_more(memory, caplog):
             and "Tesco" in r.getMessage()] == []
 
 
-def test_forgetting_everything_keeps_one_copy_in_case_it_was_misheard(memory, tmp_path):
+def test_forgetting_everything_leaves_no_copy_on_the_disk(memory, tmp_path):
+    # A copy was kept beside the file, in case it was a mishearing - but nothing read it back,
+    # and someone forgetting everything before lending the machine still had it all on disk.
+    folder = tmp_path / "nova"
     memory.remember("You work at Tesco.")
+    # One left by an older Nova, and one of a file which couldn't be read, go too.
+    (folder / "memory.json.old").write_text(json.dumps({"facts": ["Your sister is called Amy."]}))
+    (folder / "memory.json.unreadable-20261201-070000").write_text('{"facts": ["You live in Leeds."')
     assert memory.forget_everything()["success"]
     assert memory.facts() == []
-    assert json.loads((tmp_path / "nova" / "memory.json.old").read_text()) == {"facts": ["You work at Tesco."]}
+    assert sorted(kept.name for kept in folder.iterdir()) == ["memory.json"]
+    assert json.loads((folder / "memory.json").read_text()) == {"facts": []}
 
 
 def test_forgetting_which_cant_be_saved_says_so_and_forgets_nothing(memory, monkeypatch):
