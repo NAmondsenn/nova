@@ -20,6 +20,7 @@ pauses too once songs in a row can't be heard, as listening isn't working, and t
 import logging
 import os
 import re
+import shutil
 import threading
 import time
 from typing import Callable, Dict, List, Optional
@@ -127,8 +128,9 @@ def keep_switched_on(config, store: CleanStore, path: Optional[str] = None, upda
         try:
             with open(path) as file:
                 settings = yaml.safe_load(file) or {}
+            existed = True
         except FileNotFoundError:
-            settings = {}
+            settings, existed = {}, False
         except (OSError, yaml.YAMLError) as e:
             logger.error(f"Couldn't read {path} to keep clean songs out as before: {type(e).__name__}")
             return
@@ -145,6 +147,10 @@ def keep_switched_on(config, store: CleanStore, path: Optional[str] = None, upda
             # The settings page's own header: imported here, as the page imports most of Nova.
             from voice_assistant.settings_page import SETTINGS_HEADER
             try:
+                # The file as it was kept beside it, as the settings page and kept_settings keep it.
+                if existed:
+                    shutil.copyfile(path, path + ".bak")
+                    os.chmod(path + ".bak", 0o600)
                 storage.save_text(path, SETTINGS_HEADER + yaml.safe_dump(settings, sort_keys=False, allow_unicode=True))
             except OSError as e:
                 logger.error(f"Couldn't keep clean songs out as before, in {path}: {type(e).__name__}")

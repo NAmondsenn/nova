@@ -1491,6 +1491,19 @@ def test_while_the_update_can_be_taken_back_the_switch_is_on_but_not_written(sto
     assert store.done_once(clean_check.SWITCH_KEPT_ON)
 
 
+def test_the_settings_file_as_it_was_is_kept_beside_it_when_the_switch_is_written(store, own_settings, make_config,
+                                                                                  tmp_path):
+    store.set_verdict("a1", 4096, "2026-11-16T10:00:00Z", EXPLICIT, "Artist - Known")
+    before = own_settings.read_text()
+
+    clean_check.keep_switched_on(make_config(clean_check={"enabled": False}), store, str(own_settings),
+                                 update_folder=str(tmp_path / "update"))
+
+    # As the settings page and the kept defaults keep it, readable by this user only.
+    backup = str(own_settings) + ".bak"
+    assert open(backup).read() == before and os.stat(backup).st_mode & 0o777 == 0o600
+
+
 def test_an_install_which_named_the_switch_itself_is_left_as_it_said(store, own_settings, make_config):
     store.set_verdict("a1", 4096, "2026-11-16T10:00:00Z", EXPLICIT, "Artist - Known")
     own_settings.write_text("clean_check:\n  enabled: false\n")
