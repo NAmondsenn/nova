@@ -414,6 +414,24 @@ def test_a_stop_signal_just_as_the_brain_starts_listening_leaves_nothing_for_sto
     assert stuck is None
 
 
+def test_a_brain_whose_port_another_program_holds_says_so_and_never_says_its_ready(brain, caplog):
+    # It listened only after logging that it was ready, then logged "Shut down cleanly", and
+    # the reason was in the journal's traceback alone.
+    holder = socket.socket()
+    holder.bind(("127.0.0.1", 0))
+    holder.listen()
+    brain.port = holder.getsockname()[1]
+    try:
+        with caplog.at_level(logging.INFO, logger="voice_assistant.brain"), pytest.raises(Exception) as raised:
+            brain.run()
+    finally:
+        holder.close()
+
+    assert "brain is ready" not in caplog.text and "Shut down cleanly" not in caplog.text
+    assert isinstance(raised.value, brain_module.PortTaken)
+    assert str(raised.value) == f"Port {brain.port} is already in use by another program, so satellites can't connect."
+
+
 def test_a_satellite_which_connects_gets_its_state_alarms_and_phrase(brain, connect):
     brain.clock.set_timer(600, satellite="bedroom")
     brain.clock.set_timer(900, satellite="kitchen")

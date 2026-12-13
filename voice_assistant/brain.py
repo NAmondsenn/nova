@@ -15,6 +15,7 @@ running mark and restart notice, its signals and shutdown, the watchdog, routine
 their time, and the reminder nobody answered sent to the user's phone.
 """
 
+import errno
 import hmac
 import logging
 import os
@@ -296,6 +297,10 @@ class _Server(socketserver.ThreadingTCPServer):
         watchdog.beat(self.brain.last_moved())
 
 
+class PortTaken(Exception):
+    """Another program already listens on backend.port, said in a sentence - see Brain.run and backend.main."""
+
+
 class _Connection(socketserver.BaseRequestHandler):
     """One satellite's connection, for as long as it keeps it open. It's closed once this returns."""
 
@@ -417,6 +422,8 @@ class Brain:
         # remove_satellite to say - whichever look handled the removal.
         self._emptied: Dict[str, bool] = {}
         self._server: Optional[_Server] = None
+        # Listening on backend.port, from the start of run() until serve() takes it over.
+        self._bound: Optional[_Server] = None
         self._stopped = threading.Event()
 
         # Whether run() is running - the routines are checked while it is.
@@ -1392,7 +1399,7 @@ class Brain:
         of its own, and sends each its copy of the timers and alarms as they change -
         until stop(), or a stop signal.
         """
-        server = _Server(self.port, self)
+        server, self._bound = self._bound or _Server(self.port, self), None
         # Started before the server is noted, so that a stop signal landing anywhere from
         # there to serve_forever still clears it. Left set, stop() would call shutdown()
         # on a loop which never started, and wait for ever.
@@ -2719,6 +2726,9 @@ class Brain:
         Starts everything, and listens for satellites until stopped - by a stop signal
         (see shutdown) or stop() - then closes everything down.
         """
+        # First of all, so a port another program holds is said as that, before anything
+        # starts or "ready" is logged - not found once everything has, and stopped again.
+        self._bound = self._listen()
         self.running = True
         # Tells systemd it has started, and from here on that it's still working.
         watchdog.start()
@@ -2771,6 +2781,21 @@ class Brain:
             self.serve()
         finally:
             self._clean_up()
+
+    def _listen(self) -> _Server:
+        """
+        Listens on backend.port, for serve() to take over.
+
+        Raises:
+            PortTaken: Another program already listens there.
+            OSError: It can't for any other reason, as it is.
+        """
+        try:
+            return _Server(self.port, self)
+        except OSError as e:
+            if e.errno != errno.EADDRINUSE:
+                raise
+            raise PortTaken(f"Port {self.port} is already in use by another program, so satellites can't connect.") from e
 
     def _read_calendars(self):
         """
@@ -2921,6 +2946,10 @@ class Brain:
             self.display_server.stop()
             self.display_feed.stop()
         self.stop()
+        # Made by run(), but never listened on if listening ended before it began.
+        if self._bound is not None:
+            self._bound.server_close()
+            self._bound = None
         self.tts.close()
         # Stopped properly, so the next start isn't taken for a restart after a problem.
         try:

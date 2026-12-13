@@ -28,7 +28,7 @@ import sys
 from typing import List, Optional
 
 from voice_assistant import paths
-from voice_assistant.brain import RESTART_EXIT_STATUS, Brain
+from voice_assistant.brain import RESTART_EXIT_STATUS, Brain, PortTaken
 from voice_assistant.config import Config, ConfigError
 from voice_assistant.kept_settings import keep_old_defaults
 from voice_assistant.logging_setup import log_transcripts, setup_logging
@@ -140,6 +140,9 @@ def main(argv: Optional[List[str]] = None):
         brain.run()
     except paths.NotInstalled as e:
         not_started(e, "run 'bash setup.sh --brain' as root to install it")
+    except PortTaken as e:
+        not_started(e, f"stop that program, or change backend.port in {paths.CONFIG_FILE} and the port "
+                       "'tailscale serve' passes on")
     except Exception:
         # Anything else may not happen again, so it's left for systemd to start it again -
         # with the traceback in backend.log too, as setup_logging only catches other threads'.
