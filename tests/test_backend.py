@@ -14,6 +14,7 @@ import pytest
 np = pytest.importorskip("numpy")
 
 import backend
+from voice_assistant.config import ConfigError
 
 # Running the brain
 
@@ -71,6 +72,29 @@ def test_a_restart_from_the_settings_page_exits_with_the_status_systemd_restarts
         backend.main([])
     assert stopped.value.code == backend.RESTART_EXIT_STATUS
     assert "RestartForceExitStatus=75" in open(os.path.join(os.path.dirname(backend.__file__), "nova-backend.service")).read()
+
+
+def test_a_mistake_in_the_settings_is_logged_as_its_sentence_and_the_brain_isnt_started(monkeypatch, caplog):
+    # It was a traceback in the journal alone, with nothing in backend.log.
+    made = []
+
+    def bad_settings():
+        raise ConfigError("/home/nova/.config/nova/config.yaml: 'thresholds.silence_treshold' "
+                                  "isn't a setting. Did you mean 'silence_threshold'?")
+
+    monkeypatch.setattr(backend, "Brain", lambda config: made.append(config))
+    monkeypatch.setattr(backend, "Config", bad_settings)
+    monkeypatch.setattr(backend.paths, "load_secrets", lambda: None)
+    monkeypatch.setattr(backend, "setup_logging", lambda path: None)
+    with caplog.at_level("ERROR", logger="backend"), pytest.raises(SystemExit) as stopped:
+        backend.main([])
+
+    assert stopped.value.code not in (0, None, backend.RESTART_EXIT_STATUS)
+    assert made == []
+    [record] = caplog.records
+    assert "'thresholds.silence_treshold' isn't a setting" in record.getMessage()
+    assert "Did you mean 'silence_threshold'? Nova hasn't started" in record.getMessage()
+    assert record.exc_info is None
 
 
 def test_the_service_may_write_only_where_the_settings_page_saves_and_the_music_folder():

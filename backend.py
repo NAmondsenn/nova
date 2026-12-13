@@ -21,6 +21,7 @@ and let a satellite in, or stop letting it in, with:
 """
 
 import argparse
+import logging
 import os
 import signal
 import sys
@@ -28,9 +29,12 @@ from typing import List, Optional
 
 from voice_assistant import paths
 from voice_assistant.brain import RESTART_EXIT_STATUS, Brain
-from voice_assistant.config import Config
+from voice_assistant.config import Config, ConfigError
 from voice_assistant.logging_setup import log_transcripts, setup_logging
 from voice_assistant.satellite_passwords import SatellitePasswords, name_problem
+
+# Named, as run as a program this file is __main__.
+logger = logging.getLogger("backend")
 
 
 def manage_satellites(argv: List[str]):
@@ -95,7 +99,16 @@ def main(argv: Optional[List[str]] = None):
     # config.yaml with this install's own on top. See paths.py.
     paths.load_secrets()
     setup_logging(os.path.join(paths.LOGS_DIR, "backend.log"))
-    config = Config()
+    try:
+        config = Config()
+    except ConfigError as e:
+        # Its sentence names the file and the setting, so it's all that's logged - in
+        # backend.log as well as the journal, where an uncaught error went alone, as a
+        # traceback.
+        said = str(e).rstrip()
+        said += "" if said.endswith((".", "?")) else "."
+        logger.error(f"{said} Nova hasn't started: put that right in the file, then start it again.")
+        sys.exit(1)
     # Whether what's said, and the replies, are kept in the logs - see logging_setup.py.
     log_transcripts(config.section("logging").get("log_transcripts", True))
     brain = Brain(config)
