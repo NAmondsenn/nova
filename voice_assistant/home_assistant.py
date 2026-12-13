@@ -98,6 +98,9 @@ UNREACHABLE_SECONDS = 30
 # What's said when Home Assistant can't be asked - by the lights and lists, and by
 # the battery questions, so it's the same sentence wherever it comes up.
 CANT_REACH = "I can't reach Home Assistant right now."
+# Where Home Assistant is set up, said after "... needs Home Assistant, which isn't set up." by
+# everything which needs it, so that each says the same: its address is a row in Everything else.
+SET_UP = "Add its address on the settings page, in Everything else, and its token in Keys."
 # And what Claude is told in the lights' place meanwhile (see HomeAssistant.describe_lights),
 # so that a request for the house which is handed to it is answered with why, not a guess.
 CLAUDE_TOLD_UNREACHABLE = "Home Assistant can't be reached just now, so nothing in the house can be read or worked."

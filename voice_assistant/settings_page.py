@@ -276,9 +276,9 @@ NO_GOOGLE = "Google's client ID and secret go under Keys, then restart Nova."
 # Said of the music when Nova's config isn't known, so neither player can be blamed - the
 # page's own words for it, in settings.js.
 NO_PLAYER = "Nova has no music player set up. Choose one in Settings, under Music."
-# What the page says of the parts which need Home Assistant, before it is set up - the page's own
-# words for it too, in settings.js.
-NO_HOME = "Nova isn't connected to Home Assistant. Add its address under Everything else, and its token in Keys."
+# What the page says of the parts which need Home Assistant, before it is set up, and to their buttons -
+# the page's own words for it too, in settings.js. "This" is the section, or what was pressed in it.
+NO_HOME = "This needs Home Assistant, which isn't set up. Add its address in Everything else, and its token in Keys."
 CANT_REACH_HOME = "Nova can't reach Home Assistant just now."
 # Music and Devices with no satellite at all - a first visit, which isn't something broken.
 NO_SATELLITES = "No satellite has been added yet. Add one under Satellites."
@@ -2199,7 +2199,7 @@ class SettingsPage:
             return {"success": False, "message": "That didn't make sense."}
         chosen_from = getattr(brain, part)
         if brain.home is None or chosen_from is None:
-            return {"success": False, "message": "Nova isn't connected to Home Assistant."}
+            return {"success": False, "message": NO_HOME}
         try:
             seen = read(chosen_from)
         except HOME_FAILURES as e:
@@ -2228,7 +2228,7 @@ class SettingsPage:
         if session is None:
             return self._not_connected(name)
         if session.home is None:
-            return {"success": False, "message": "Nova isn't connected to Home Assistant."}
+            return {"success": False, "message": NO_HOME}
         given = (brightness, hue, saturation, kelvin)
         numbers = [None if value is None else _number(value) for value in given]
         if (on is not None and not isinstance(on, bool)) or any(
@@ -2264,7 +2264,7 @@ class SettingsPage:
             return {"success": False, "message": "That didn't make sense."}
         watcher = self.brain.batteries
         if watcher is None:
-            return {"success": False, "message": "Nova isn't connected to Home Assistant."}
+            return {"success": False, "message": NO_HOME}
         try:
             battery = next((b for b in watcher.read() if b.id == str(battery_id)), None)
         except HOME_FAILURES as e:
@@ -2292,7 +2292,7 @@ class SettingsPage:
             return {"success": False, "message": "That didn't make sense."}
         watcher = self.brain.batteries
         if watcher is None:
-            return {"success": False, "message": "Nova isn't connected to Home Assistant."}
+            return {"success": False, "message": NO_HOME}
         with self._saving:
             try:
                 watcher.choices.set_also_send_when_said(on)
@@ -2322,7 +2322,7 @@ class SettingsPage:
             return {"success": False, "message": "That didn't make sense."}
         football, watcher = self.brain.football, self.brain.football_watcher
         if football is None or watcher is None:
-            return {"success": False, "message": "Nova isn't connected to Home Assistant."}
+            return {"success": False, "message": NO_HOME}
         try:
             reading = football.read()
         except FootballUnavailable as e:
@@ -2390,7 +2390,7 @@ class SettingsPage:
         if not isinstance(name, str) or not name.strip():
             return {"success": False, "message": "That didn't make sense."}
         if self.brain.football is None:
-            return {"success": False, "message": "Nova isn't connected to Home Assistant."}
+            return {"success": False, "message": NO_HOME}
         return None
 
     def start_clean_check(self, who: str) -> Dict:
@@ -2499,7 +2499,7 @@ class SettingsPage:
         if session is None:
             return self._not_connected(name)
         if session.home is None:
-            return {"success": False, "message": "Nova isn't connected to Home Assistant."}
+            return {"success": False, "message": NO_HOME}
         logger.info(f"Settings page: {who} ran {entity_id!r}")
         return session.home.run(str(entity_id))
 
@@ -2708,7 +2708,8 @@ class SettingsPage:
             return {"success": False, "message": "That didn't make sense."}
         journeys = self.brain.journeys
         if journeys is None:
-            return {"success": False, "message": "Journeys need Home Assistant."}
+            return {"success": False, "message": "Journeys need Home Assistant, which isn't set up. "
+                                                 "Add its address in Everything else, and its token in Keys."}
         names = self._satellite_names()
         if names is None:
             return {"success": False, "message": SATELLITES_UNREADABLE}

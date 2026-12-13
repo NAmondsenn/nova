@@ -27,6 +27,10 @@ from voice_assistant.undo import (NOTHING_TO_UNDO, SOMETHING_ELSE_SINCE, TOO_LAT
                                    LastChange)
 from voice_assistant.volume import VolumeControl
 
+# What follows a part's need for Home Assistant when it isn't set up, written out here rather than imported,
+# so that a change to the words is a change to a test too.
+NO_HOME = "which isn't set up. Add its address on the settings page, in Everything else, and its token in Keys."
+
 
 class FakeSpotify:
     """Stands in for SpotifyController, remembering the music volume it's given."""
@@ -1639,7 +1643,7 @@ def test_a_change_which_says_it_failed_is_never_kept():
 def test_without_home_assistant_the_lights_say_so():
     for action in (Action("control_home", {"command": "lights on"}), Action("set_lights", {"on": True})):
         result = ActionExecutor().execute(action)
-        assert (result.ok, result.say) == (False, "Home Assistant isn't set up yet."), action.tool
+        assert (result.ok, result.say) == (False, f"That needs Home Assistant, {NO_HOME}"), action.tool
 
 
 def test_claude_isnt_offered_control_home_but_is_offered_set_lights():
@@ -1676,7 +1680,7 @@ def test_claude_cant_run_dim_lights_either():
 
 def test_without_home_assistant_dimming_says_so():
     result = ActionExecutor().execute(Action("dim_lights", {"direction": "down", "words": "the lights"}))
-    assert (result.ok, result.say) == (False, "Home Assistant isn't set up yet.")
+    assert (result.ok, result.say) == (False, f"That needs Home Assistant, {NO_HOME}")
 
 
 def test_a_local_light_command_still_reaches_assist():
@@ -1805,7 +1809,7 @@ def test_a_script_name_that_isnt_words_is_answered_as_no_name():
 def test_without_home_assistant_no_script_is_offered_or_run():
     assert "run_home_script" not in [schema["name"] for schema in ActionExecutor().tool_schemas()]
     result = ActionExecutor().execute(Action("run_home_script", {"name": "goodnight"}, from_model=True))
-    assert (result.ok, result.say) == (False, "Home Assistant isn't set up yet.")
+    assert (result.ok, result.say) == (False, f"That needs Home Assistant, {NO_HOME}")
 
 
 def test_claude_works_the_lights_by_light_room_brightness_colour_and_warmth():
@@ -2049,7 +2053,11 @@ def test_batteries_are_only_offered_with_home_assistant():
 
     assert "get_batteries" in offered(ActionExecutor(batteries=FakeBatteries()))
     assert "get_batteries" not in offered(ActionExecutor())
-    assert ActionExecutor().execute(Action("get_batteries")).say == "Battery levels need Home Assistant."
+    assert ActionExecutor().execute(Action("get_batteries")).say == f"Battery levels need Home Assistant, {NO_HOME}"
+
+
+def test_the_weather_without_home_assistant_says_where_to_set_it_up():
+    assert ActionExecutor().execute(Action("get_weather")).say == f"The weather needs Home Assistant, {NO_HOME}"
 
 
 # Where the phone is, and ringing it - see devices.py
@@ -2184,7 +2192,7 @@ def test_find_device_is_offered_with_home_assistant():
     schema = {s["name"]: s for s in ActionExecutor(home=object()).tool_schemas()}["find_device"]
     assert schema["description"] == described
     assert "find_device" not in {s["name"] for s in ActionExecutor().tool_schemas()}
-    assert ActionExecutor().execute(Action("find_device", {"device": "phone"})).say == "Home Assistant isn't set up yet."
+    assert ActionExecutor().execute(Action("find_device", {"device": "phone"})).say == f"That needs Home Assistant, {NO_HOME}"
     # Its answers are the user's alone - see Conversation.handle.
     assert ActionExecutor.private_tools() == ["find_device"]
     # What it finds is said, never read back to Claude.
@@ -2407,9 +2415,9 @@ def test_a_device_with_no_notify_service_says_so():
     assert executor.execute(Action("send_to_phone", {"device": "kettle"})).say == "I haven't got a device called that."
     lonely = ActionExecutor(ntfy=FakeNtfy())
     lonely.last_answer = ("asked", "said")
-    assert lonely.execute(Action("send_to_phone", {"device": "mac"})).say == "Sending to your mac needs Home Assistant."
+    assert lonely.execute(Action("send_to_phone", {"device": "mac"})).say == f"Sending to your mac needs Home Assistant, {NO_HOME}"
     # Claude's "my mac" is still "your mac".
-    assert lonely.execute(Action("send_to_phone", {"device": "my mac"})).say == "Sending to your mac needs Home Assistant."
+    assert lonely.execute(Action("send_to_phone", {"device": "my mac"})).say == f"Sending to your mac needs Home Assistant, {NO_HOME}"
 
 
 @pytest.mark.parametrize("word", ["phone", "my phone", "Mobile", "the phone", "my mobile", "The Phone"])
@@ -2533,7 +2541,7 @@ def test_home_status_is_only_offered_with_home_assistant():
     assert schema["description"].startswith("Read the state of things in Home Assistant")
     assert schema["input_schema"]["required"] == ["about"]
     assert "home_status" not in offered(ActionExecutor())
-    assert ActionExecutor().execute(Action("home_status", {"about": "sunset"})).say == "Home Assistant isn't set up yet."
+    assert ActionExecutor().execute(Action("home_status", {"about": "sunset"})).say == f"That needs Home Assistant, {NO_HOME}"
     # These are the tools whose answers go back to Claude rather than being said.
     assert ActionExecutor().read_tools() == ["downloads_waiting", "whats_new", "home_status", "get_football", "get_listening",
                                             "get_wrapped"]
@@ -2553,7 +2561,7 @@ def test_get_football_is_read_by_claude_and_names_the_followed_teams(monkeypatch
     result = executor.execute(Action("get_football", {"team": "Liverpool"}, from_model=True))
     assert result.ok and "('team', 'Liverpool')" in result.say
     assert "get_football" not in {tool["name"] for tool in ActionExecutor().tool_schemas()}
-    assert ActionExecutor().execute(Action("get_football")).say == "Football needs Home Assistant."
+    assert ActionExecutor().execute(Action("get_football")).say == f"Football needs Home Assistant, {NO_HOME}"
 
 
 def test_get_football_offers_lineups():
@@ -2725,7 +2733,7 @@ def test_follow_team_is_only_offered_with_football_and_isnt_read_by_claude():
     assert offered["follow_team"]["input_schema"]["required"] == ["team"]
     assert set(offered["follow_team"]["input_schema"]["properties"]) == {"team", "follow"}
     assert "follow_team" not in {schema["name"] for schema in ActionExecutor().tool_schemas()}
-    assert ActionExecutor().execute(Action("follow_team", {"team": "Arsenal"})).say == "Football needs Home Assistant."
+    assert ActionExecutor().execute(Action("follow_team", {"team": "Arsenal"})).say == f"Football needs Home Assistant, {NO_HOME}"
     # What it did is said for Claude, so it isn't one of the tools whose answers go back to Claude.
     assert "follow_team" not in ActionExecutor().read_tools()
 
@@ -2933,7 +2941,7 @@ def test_lists_are_only_offered_with_home_assistant():
     assert not {"add_to_list", "read_list", "tick_off_list"} & set(offered(ActionExecutor(lists=object())))
     assert "manage_list" not in offered(ActionExecutor())
     for tool_name in ("manage_list", "add_to_list", "read_list", "tick_off_list"):
-        assert ActionExecutor().execute(Action(tool_name, {"action": "read"})).say == "Lists need Home Assistant."
+        assert ActionExecutor().execute(Action(tool_name, {"action": "read"})).say == f"Lists need Home Assistant, {NO_HOME}"
     # Claude can't run the local ones, which pass free text to Assist.
     result = ActionExecutor(lists=object()).execute(Action("add_to_list", {"item": "milk"}, from_model=True))
     assert result.ok is False
@@ -3103,7 +3111,7 @@ def test_claude_cant_press_the_pcs_button_itself():
 def test_the_pc_needs_home_assistant():
     executor = ActionExecutor()
     assert "pc_power" not in {schema["name"] for schema in executor.tool_schemas()}
-    assert executor.execute(Action("pc_power", {"action": "on"})).say == "Your PC needs Home Assistant."
+    assert executor.execute(Action("pc_power", {"action": "on"})).say == f"Your PC's power needs Home Assistant, {NO_HOME}"
 
 
 # Downloads - see downloads.py
@@ -3629,7 +3637,7 @@ def test_without_home_assistant_journeys_say_so():
     assert not {"journey", "set_leave_reminder"} & {tool["name"] for tool in executor.tool_schemas()}
     for tool in ("journey", "set_leave_reminder"):
         result = executor.execute(Action(tool, {"place": "Work"}))
-        assert (result.ok, result.say) == (False, "Journeys need Home Assistant.")
+        assert (result.ok, result.say) == (False, f"Journeys need Home Assistant, {NO_HOME}")
 
 
 # Notes saved on a computer

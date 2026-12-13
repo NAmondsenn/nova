@@ -138,7 +138,7 @@ const FEWEST_PROBLEMS = 3;
 const NO_PLAYER = "Nova has no music player set up. Choose one in Settings, under Music.";
 // Said where Home Assistant is needed, with no answer of Nova's to say instead - settings_page.py's
 // NO_HOME, word for word.
-const NO_HOME = "Nova isn't connected to Home Assistant. Add its address under Everything else, and its token in Keys.";
+const NO_HOME = "This needs Home Assistant, which isn't set up. Add its address in Everything else, and its token in Keys.";
 
 // What Nova's doing, in words. While it waits, it's waiting for its wake word, which
 // /api/state says.

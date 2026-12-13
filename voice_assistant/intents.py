@@ -438,7 +438,7 @@ class LocalIntents:
                 notifications?" and the like are left to Claude.
             home: Home Assistant - see home_assistant.py. Without it, nothing is taken
                 for one of Assist's own sentences, so "is the post office open?" is
-                Claude's rather than "Home Assistant isn't set up yet".
+                Claude's rather than that Home Assistant isn't set up.
             activities: Gives every word an activity is heard by, to the activity - see
                 GoogleCalendar.activity_words. Asked at each match, so a calendar added
                 in Google is heard from then on. Without it, the activity rules don't

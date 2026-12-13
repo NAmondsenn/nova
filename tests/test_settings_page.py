@@ -2963,7 +2963,8 @@ def test_a_travels_change_which_cant_be_made_is_refused(files, tmp_path, monkeyp
 def test_without_journeys_no_satellite_travels_and_none_can_be_made_to(files):
     page = _page()
     assert [s["travels"] for s in page.state()["satellites"]] == [False]
-    assert page.set_travels("bedroom", True, LOGIN) == {"success": False, "message": "Journeys need Home Assistant."}
+    said = "Journeys need Home Assistant, which isn't set up. Add its address in Everything else, and its token in Keys."
+    assert page.set_travels("bedroom", True, LOGIN) == {"success": False, "message": said}
 
 
 def test_the_travels_route_needs_the_pages_own_header(served, tmp_path):
@@ -3946,7 +3947,8 @@ def test_a_battery_change_needs_the_pages_own_header(files, tmp_path):
 
 # Football
 
-NOT_CONNECTED = "Nova isn't connected to Home Assistant."
+# What the page says of a part, or a button, without Home Assistant: its NO_HOME, written out.
+NOT_CONNECTED = "This needs Home Assistant, which isn't set up. Add its address in Everything else, and its token in Keys."
 
 
 def _team(team_id, name, stale=False):
@@ -4576,8 +4578,7 @@ def test_each_home_choice_needs_only_its_own_part(files):
     # one missing never raises in another's place.
     page, home = _home_page(files)
     page.brain.lists = None
-    assert page.choose_main_list("todo.todo", LOGIN) == {"success": False,
-                                                        "message": "Nova isn't connected to Home Assistant."}
+    assert page.choose_main_list("todo.todo", LOGIN) == {"success": False, "message": NOT_CONNECTED}
     assert page.choose_weather("weather.cabin", LOGIN)["success"] is True
     assert page.choose_wake("desk", "button.wake_nas", LOGIN)["success"] is True
     state = page.home_choices_state()
@@ -4608,9 +4609,8 @@ def test_a_choice_which_cant_be_saved_or_read_says_so(files, monkeypatch):
 
 def test_home_choices_without_home_assistant_say_so(files):
     page = _page()
-    said = "Nova isn't connected to Home Assistant. Add its address under Everything else, and its token in Keys."
-    assert page.home_choices_state() == {"available": False, "message": said}
-    assert page.choose_main_list("todo.todo", LOGIN) == {"success": False, "message": "Nova isn't connected to Home Assistant."}
+    assert page.home_choices_state() == {"available": False, "message": NOT_CONNECTED}
+    assert page.choose_main_list("todo.todo", LOGIN) == {"success": False, "message": NOT_CONNECTED}
     assert page.choose_weather("weather.cabin", LOGIN)["success"] is False
     assert page.choose_wake("desk", "button.wake_nas", LOGIN)["success"] is False
 

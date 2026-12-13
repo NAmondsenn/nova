@@ -35,7 +35,7 @@ from voice_assistant.football_words import describe as describe_football
 from voice_assistant.listening_words import describe as describe_listening
 from voice_assistant.wrapped import describe as describe_wrapped
 from voice_assistant.google_calendar import named_by_address
-from voice_assistant.home_assistant import CANT_REACH, HomeAssistant, NotAllowed
+from voice_assistant.home_assistant import CANT_REACH, SET_UP as SET_UP_HOME, HomeAssistant, NotAllowed
 from voice_assistant.lists import NO_ANSWER, names_list
 from voice_assistant.navidrome import NavidromeChooser, NavidromeError, NavidromeLibrary
 from voice_assistant.satellite_names import listed
@@ -53,22 +53,23 @@ DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sun
 UNMUTE_UNKNOWN = 50
 
 # What's said when a tool is asked for but the part of the assistant it needs
-# isn't set up, keyed by the ActionExecutor attribute it needs.
+# isn't set up, keyed by the ActionExecutor attribute it needs: what needs what, and
+# where on the settings page it's set up.
 UNAVAILABLE = {
     "music": "The music isn't available right now.",
     "clock": "Timers aren't available right now.",
     "volume": "Volume control isn't available right now.",
-    "weather": "The weather needs Home Assistant.",
-    "home": "Home Assistant isn't set up yet.",
+    "weather": f"The weather needs Home Assistant, which isn't set up. {SET_UP_HOME}",
+    "home": f"That needs Home Assistant, which isn't set up. {SET_UP_HOME}",
     "memory": "I can't remember things right now.",
     "ntfy": "Notifications aren't set up yet.",
-    "batteries": "Battery levels need Home Assistant.",
-    "lists": "Lists need Home Assistant.",
-    "pc": "Your PC needs Home Assistant.",
+    "batteries": f"Battery levels need Home Assistant, which isn't set up. {SET_UP_HOME}",
+    "lists": f"Lists need Home Assistant, which isn't set up. {SET_UP_HOME}",
+    "pc": f"Your PC's power needs Home Assistant, which isn't set up. {SET_UP_HOME}",
     "calendar": "The calendar isn't set up yet.",
     "downloads": "Downloading music isn't set up.",
-    "football": "Football needs Home Assistant.",
-    "journeys": "Journeys need Home Assistant.",
+    "football": f"Football needs Home Assistant, which isn't set up. {SET_UP_HOME}",
+    "journeys": f"Journeys need Home Assistant, which isn't set up. {SET_UP_HOME}",
     "listening": "Listening stats need SoulSync.",
     "wrapped": "Wrapped isn't set up.",
     "notes": NO_NOTES,
@@ -3464,7 +3465,8 @@ class ActionExecutor:
         found = []
         if not phone_only:
             if self.home is None:
-                return {"success": False, "message": f"Sending to your {asked} needs Home Assistant."}
+                return {"success": False,
+                        "message": f"Sending to your {asked} needs Home Assistant, which isn't set up. {SET_UP_HOME}"}
             try:
                 found = find([AppDevice.from_home(app) for app in self.home.app_devices()], asked)
             except HOME_FAILURES as e:
