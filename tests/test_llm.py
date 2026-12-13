@@ -291,6 +291,55 @@ def test_each_kind_of_failure_says_what_went_wrong(llm, error, spoken):
     assert result["success"] is False and spoken in result["response"]
 
 
+def _refused(cls, status, kind, message):
+    """One of the SDK's errors for a request Anthropic answered with an error, built as the SDK builds it."""
+    import httpx
+    response = httpx.Response(status, request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"))
+    body = {"type": "error", "error": {"type": kind, "message": message}}
+    return cls(f"Error code: {status} - {body}", response=response, body=body)
+
+
+NO_CREDIT = _refused(anthropic.BadRequestError, 400, "invalid_request_error",
+                     "Your credit balance is too low to access the Anthropic API. "
+                     "Please go to Plans & Billing to upgrade or purchase credits.")
+
+
+@pytest.mark.parametrize("error, spoken", [
+    (NO_CREDIT, "Sorry, my Claude account is out of credit. Top it up at console.anthropic.com."),
+    (_refused(anthropic.NotFoundError, 404, "not_found_error", "model: claude-haiku-1"),
+     "Sorry, Claude doesn't know the model I'm set to use, so Nova needs updating."),
+    (_refused(anthropic.PermissionDeniedError, 403, "permission_error", "Your API key does not have permission"),
+     "Sorry, my Claude API key isn't working. Check it on the settings page, under Keys."),
+    (_refused(anthropic.AuthenticationError, 401, "authentication_error", "invalid x-api-key"),
+     "Sorry, my Claude API key isn't working. Check it on the settings page, under Keys."),
+    (_refused(anthropic.BadRequestError, 400, "invalid_request_error", "temperature: not supported"),
+     "Sorry, Claude wouldn't take that request. Nova's log says why."),
+    (_refused(anthropic.InternalServerError, 529, "overloaded_error", "Overloaded"),
+     "Sorry, Claude is having problems at the moment. Try again shortly."),
+])
+def test_a_failure_which_wont_mend_by_itself_says_what_to_do(llm, error, spoken):
+    # No credit, a model Anthropic no longer serves and a key without permission were all said
+    # as Claude having problems, and waiting for one of them to mend by itself would be forever.
+    llm.client = FakeClient(error)
+    assert llm.process_query("what's the capital of France")["response"] == spoken
+
+
+def test_the_model_for_planning_not_being_known_points_at_the_settings_page(make_config, clock):
+    # The planning model is chosen on the settings page; the usual one isn't there to choose.
+    handler, conversation, _ = _planner(make_config, clock)
+    conversation.move_up("pc")
+    handler.client = FakeClient(_refused(anthropic.NotFoundError, 404, "not_found_error", "model: claude-opus-1"))
+    assert handler.process_query("let's plan the trip")["response"] == (
+        "Sorry, Claude doesn't know the model chosen for planning. Choose another on the settings page.")
+
+
+def test_a_failure_anthropic_answered_logs_its_status_and_type(llm, caplog):
+    llm.client = FakeClient(NO_CREDIT)
+    with caplog.at_level("ERROR"):
+        llm.process_query("what's the capital of France")
+    assert "400 invalid_request_error" in caplog.text
+
+
 def test_a_failed_request_still_handles_music_offline(llm):
     llm.client = FakeClient(_error(anthropic.APIConnectionError))
     result = llm.process_query("pause the music")

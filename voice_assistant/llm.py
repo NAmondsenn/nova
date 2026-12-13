@@ -36,6 +36,9 @@ from voice_assistant.usage import UsageLog, kind_of, what_it_did
 # waiting out the timeouts (see network.py), and pointing at what still works.
 OFFLINE_MESSAGE = "Sorry, I can't reach the internet right now. Timers, alarms and the time still work."
 
+# Said when Anthropic won't take Claude's key - the settings page's Keys section holds it.
+KEY_NOT_WORKING = "Sorry, my Claude API key isn't working. Check it on the settings page, under Keys."
+
 logger = logging.getLogger(__name__)
 
 # The most rounds of reading Claude may do before it answers - one is usually enough,
@@ -721,6 +724,8 @@ class LLMHandler:
                     "success": False}
         # How many rounds of reading there have been - see the read loop below.
         reads = 0
+        # The model asked, once it's known - a failure names the planning one apart (see _failure_message).
+        model = self.model_name
         try:
             # The time is given already on the 12-hour clock ("7:36 PM"). Given "19:36",
             # the model would sometimes say it straight back despite being asked not to,
@@ -973,9 +978,14 @@ class LLMHandler:
         # controlled when the API is unreachable.
         except Exception as e:
             logger.error(f"LLM processing failed ({type(e).__name__}): {e}")
+            # Anthropic's own answer, when it gave one, says which of its errors it was.
+            if isinstance(e, anthropic.APIStatusError):
+                body = getattr(e, "body", None)
+                kind = (body.get("error") or {}).get("type") if isinstance(body, dict) else None
+                logger.error(f"Anthropic answered {getattr(e, 'status_code', None)} {kind}")
             # Once Claude has read something, the request was a question, not a command for
             # the keyword parser - which would take "are the lights on?" for one.
-            return {"response": self._failure_message(e),
+            return {"response": self._failure_message(e, planning=model != self.model_name),
                     "actions": [] if reads or playing else self._fallback_actions(text), "success": False}
 
     def _say_first(self, message: str):
@@ -1060,16 +1070,20 @@ class LLMHandler:
         return [action] if action else []
 
     @staticmethod
-    def _failure_message(error: Exception) -> str:
+    def _failure_message(error: Exception, planning: bool = False) -> str:
         """
         What to tell the user when a request to the model failed, depending on why.
 
         Each cause needs something different from the user - waiting, checking the
-        internet, or fixing the API key - so a single "trouble connecting" for all of
-        them didn't say what was actually wrong.
+        internet, fixing the API key, topping up the account or changing the model - so
+        a single "trouble connecting" for all of them didn't say what was actually wrong.
+        Only Anthropic's own faults say to try again shortly: no credit, a model it no
+        longer serves and a key without permission never mend by themselves.
 
         Args:
             error: The exception the request raised.
+            planning: Whether the request was to the model for planning, which the settings
+                page chooses - the usual one isn't there to choose.
 
         Returns:
             A short spoken message.
@@ -1079,11 +1093,22 @@ class LLMHandler:
             return "Sorry, that took too long to answer. Try asking again in a moment."
         if isinstance(error, anthropic.APIConnectionError):
             return OFFLINE_MESSAGE
-        if isinstance(error, anthropic.AuthenticationError):
-            return "Sorry, my Claude API key isn't working. It needs checking in the .env file."
+        # Wrong or revoked (401), or not allowed the model (403).
+        if isinstance(error, (anthropic.AuthenticationError, anthropic.PermissionDeniedError)):
+            return KEY_NOT_WORKING
         if isinstance(error, anthropic.RateLimitError):
             return "Sorry, I've had too many requests just now. Try again in a minute."
+        if isinstance(error, anthropic.NotFoundError):
+            if planning:
+                return "Sorry, Claude doesn't know the model chosen for planning. Choose another on the settings page."
+            return "Sorry, Claude doesn't know the model I'm set to use, so Nova needs updating."
         if isinstance(error, anthropic.APIStatusError):
+            status = getattr(error, "status_code", None)
+            # An empty balance is a 400 like any other, told apart only by what it says.
+            if status == 400 and "credit" in str(error).lower():
+                return "Sorry, my Claude account is out of credit. Top it up at console.anthropic.com."
+            if isinstance(status, int) and status < 500:
+                return "Sorry, Claude wouldn't take that request. Nova's log says why."
             return "Sorry, Claude is having problems at the moment. Try again shortly."
         return "Sorry, I'm having trouble connecting right now."
 
