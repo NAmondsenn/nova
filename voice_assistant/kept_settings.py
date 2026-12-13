@@ -8,6 +8,15 @@ value it shipped with before goes in OLD_DEFAULTS, and as the brain starts, keep
 writes that value into the install's own settings file - once, and only for an install which
 ran before the change - so it goes on as it did, while a new install gets the new default.
 
+Only a setting whose name the version before knows may be written here: the update's take-back
+moves only the code back, and that version refuses a name it doesn't know, so it would never start
+again. Today's three are names it knows; a new name waits until the update can no longer be taken
+back, as clean_check.keep_switched_on does.
+
+An install is taken for one from before by anything saved in its data folder, so a new brain whose
+Spotify sign-in was made from the command line before its first start, which leaves its token
+there, keeps the old defaults too.
+
 The clean songs switch has a step of its own, clean_check.keep_switched_on, as its evidence is
 narrower: the clean songs file showing the check was used, not the install having run.
 """
