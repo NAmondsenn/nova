@@ -305,6 +305,19 @@ def test_the_helper_and_the_stop_change_no_task():
         assert "runas" not in code.lower()
 
 
+def test_the_readme_removal_unregisters_every_task_the_install_registers():
+    with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as file:
+        removal = [line for line in file.read().splitlines() if "Unregister-ScheduledTask" in line]
+    assert len(removal) == 1
+    steps = removal[0][removal[0].index("To remove it"):]
+    tasks = re.findall(r"Register-ScheduledTask -TaskName '([^']+)'", "\n".join(statements(read(INSTALL))))
+    assert sorted(tasks) == ["Nova satellite", "Nova start", "Nova update"]
+    for task in tasks:
+        assert f"'{task}'" in steps
+    # The tasks are an administrator's session's, so removing them takes one too.
+    assert "administrator's PowerShell" in steps
+
+
 def test_the_helper_snapshots_before_it_installs():
     code = helper_code()
     stop = code.index("        Stop-Nova\n")
