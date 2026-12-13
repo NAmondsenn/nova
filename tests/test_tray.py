@@ -38,9 +38,10 @@ class FakeTray:
         self.log = log
         self.choices = []
         self.refused = set()
-        # While set, the menu stays up until this is set.
+        # While set, the menu stays up until this is set - or 20 seconds have gone by.
         self.menu_gate = None
         self.menu_up = threading.Event()
+        self.menu_closed = threading.Event()
         self._condition = threading.Condition()
         self._pending = []
         self._woken = False
@@ -60,7 +61,8 @@ class FakeTray:
         self.log.append(("menu", menu_items))
         self.menu_up.set()
         if self.menu_gate is not None:
-            self.menu_gate.wait(5)
+            self.menu_gate.wait(20)
+        self.menu_closed.set()
         return self.choices.pop(0) if self.choices else None
 
     def register(self, modifiers, key):
@@ -335,12 +337,13 @@ def test_a_backend_which_cant_be_made_is_logged_once_and_goes_quiet(caplog):
     tray = Tray(satellite.read_state, satellite.on_choice, satellite.on_shortcut, satellite.on_taken, ICONS,
                 backend=refused)
     assert tray.available is False
-    start = time.monotonic()
+    # Its thread ends by itself, so there's nothing left for anything below to wait for - shown
+    # this way, rather than by timing the calls, as a clock is at the mercy of a busy machine.
+    assert _until(lambda: _tray_threads() == before)
     tray.changed()
     tray.set_shortcut(CTRL_ALT_N)
     tray.close()
-    assert time.monotonic() - start < 0.05
-    assert _until(lambda: _tray_threads() == before)
+    assert _tray_threads() == before
     assert log == []
     assert len(_warnings(caplog)) == 1
     assert "OSError" in _warnings(caplog)[0].getMessage()
@@ -388,11 +391,10 @@ def test_a_backend_which_fails_later_goes_quiet(trays, caplog):
     assert len(_warnings(caplog)) == 1
     assert "OSError" in _warnings(caplog)[0].getMessage()
     shown = len(backend.log)
-    start = time.monotonic()
+    # Its thread has ended, as above, so these have nothing to wait for.
     tray.changed()
     tray.set_shortcut(CTRL_ALT_N)
     tray.close()
-    assert time.monotonic() - start < 0.05
     time.sleep(0.1)
     assert len(backend.log) == shown
 
@@ -472,12 +474,12 @@ def test_changed_never_waits_while_the_menu_is_up(trays):
     tray, backend, satellite = trays()
     backend.menu_gate = threading.Event()
     backend.feed("click")
-    assert backend.menu_up.wait(1)
+    assert backend.menu_up.wait(5)
     satellite.state = MUTED
     for told in (tray.changed, lambda: tray.set_shortcut(F9)):
-        start = time.monotonic()
         told()
-        assert time.monotonic() - start < 0.05
+        # Back with the menu still up: had it waited for the menu, the menu would have closed first.
+        assert not backend.menu_closed.is_set()
     # What was told while the menu was up is taken once it closes.
     time.sleep(0.1)
     assert backend.calls("register") == []

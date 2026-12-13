@@ -594,8 +594,7 @@ def test_nothing_is_picked_when_the_query_was_misheard(make_controller):
 class FakeSpotifyAPI:
     """Stands in for the parts of the client a "play" uses, counting the round trips."""
 
-    def __init__(self, search_takes=0.0):
-        self.search_takes = search_takes
+    def __init__(self):
         self.calls = []
 
     def devices(self):
@@ -608,7 +607,6 @@ class FakeSpotifyAPI:
 
     def search(self, q, limit, type):
         self.calls.append(f"search {type}")
-        time.sleep(self.search_takes)
         if type == "artist":
             return {"artists": {"items": [{"name": "Someone Else", "uri": "artist"}]}}
         return {"tracks": {"items": [{"name": "Halo", "uri": "track", "artists": [{"name": "Beyonce"}],
@@ -703,12 +701,30 @@ def test_a_failed_play_looks_the_speaker_up_again(make_controller):
     assert controller.sp.calls[0] == "devices"
 
 
+class SearchesTogether(FakeSpotifyAPI):
+    """
+    A client whose searches each wait for another to be under way before they answer - so they're
+    answered only if they run together. One on its own gives up after five seconds, and fails.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.both = threading.Barrier(2, timeout=5)
+        self.met = []
+
+    def search(self, q, limit, type):
+        self.both.wait()
+        self.met.append(type)
+        return super().search(q, limit, type)
+
+
 def test_the_artist_and_song_searches_run_together(make_controller):
+    # Proved by the searches meeting, not by a clock: both had to be under way at once for
+    # either to be answered, which takes no time at all when they are, however busy the machine.
     controller = make_controller(cached=SAVED)
-    controller.sp = FakeSpotifyAPI(search_takes=0.3)
-    started = time.monotonic()
+    controller.sp = SearchesTogether()
     assert controller.play("Halo")["success"]
-    assert time.monotonic() - started < 0.55
+    assert sorted(controller.sp.met) == ["artist", "track"]
 
 
 def test_the_playlists_are_read_once_for_a_few_minutes(make_controller):

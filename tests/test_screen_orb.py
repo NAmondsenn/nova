@@ -654,28 +654,32 @@ def test_unknown_place_and_size_keep_the_defaults(orbs):
 
 
 class SlowBackend(FakeBackend):
-    """A window which takes a second to put up each frame."""
+    """A window which puts up no frame until the test lets it - or 20 seconds have gone by."""
 
     def __init__(self):
         super().__init__()
         self.putting = threading.Event()
+        self.let_go = threading.Event()
 
     def put(self, frame, x, y):
         self.putting.set()
-        time.sleep(1)
+        self.let_go.wait(20)
         super().put(frame, x, y)
 
 
 def test_show_never_waits(orbs):
     window = SlowBackend()
     orb = orbs(window)
-    orb.show("listening")
-    assert window.putting.wait(1)
-    for told in (lambda: orb.show("thinking"), lambda: orb.show("speaking"),
-                 lambda: orb.configure(True, "top left", "small"), lambda: orb.show("hidden")):
-        start = time.monotonic()
-        told()
-        assert time.monotonic() - start < 0.05
+    try:
+        orb.show("listening")
+        assert window.putting.wait(5)
+        for told in (lambda: orb.show("thinking"), lambda: orb.show("speaking"),
+                     lambda: orb.configure(True, "top left", "small"), lambda: orb.show("hidden")):
+            told()
+            # Back with the first frame still not up: had it waited for the window, it would be.
+            assert window.puts == []
+    finally:
+        window.let_go.set()
 
 
 class BrokenBackend(FakeBackend):

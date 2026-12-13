@@ -165,12 +165,12 @@ def test_a_stuck_thread_is_given_no_more_work_until_it_answers(monkeypatch, endp
         with pytest.raises(TimeoutError):
             made.microphone_muted()
         assert time.monotonic() - started >= 0.2
-        # The first job is still on the thread: the next is refused at once, and not queued.
+        # The first job is still on the thread: the next is refused at once, and not queued. Shown by
+        # which "couldn't" it is, rather than by timing it: one which had waited for an answer would
+        # say it took too long to answer, while the stuck job holds on until it's let go below.
         for _ in range(3):
-            started = time.monotonic()
-            with pytest.raises(TimeoutError):
+            with pytest.raises(TimeoutError, match="still on a job"):
                 made.mute_microphone(True)
-            assert time.monotonic() - started < 0.1
         assert made._jobs.qsize() == 0
         assert microphone._muted is False
         # Once it answers, calls work again.
