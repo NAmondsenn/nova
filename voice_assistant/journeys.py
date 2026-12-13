@@ -82,6 +82,10 @@ LOOK_AHEAD = timedelta(hours=24)
 PASS_EVERY = 60
 # The soonest a moved reminder may ring, from the look which moved it.
 MOVE_AT_LEAST = 60
+# How long the user must still be away, after the first reading which had him gone, before he is taken to have left:
+# a pass on. A tracker which flaps for a minute - a router's while the phone sleeps - would otherwise drop a
+# reminder he asked for, without a word.
+AWAY_FOR = PASS_EVERY
 
 WHERE_TO = "Where to?"
 NOT_CAUGHT_WHERE = "I didn't catch where to."
@@ -797,15 +801,25 @@ class JourneyWatcher:
 
         home = self._at_home(at_home)
         if home:
+            changes = {}
             if not watch.get("seen_home"):
-                self._update(key, seen_home=True)
-                watch["seen_home"] = True
+                changes["seen_home"] = True
+            if watch.get("away_since") is not None:
+                # Home again after a reading which had him away: that one was a blip.
+                changes["away_since"] = None
+            if changes:
+                self._update(key, **changes)
+                watch.update(changes)
         elif home is False and watch.get("seen_home"):
-            # At home in the window and now away: they have left for it.
-            clock.drop_timer(timer_id)
-            self._forget(key)
-            logger.info("Dropped the reminder to leave, as Home Assistant says the user has left")
-            return
+            if watch.get("away_since") is None:
+                self._update(key, away_since=now)
+                watch["away_since"] = now
+            elif now - watch["away_since"] >= AWAY_FOR:
+                # At home in the window and now away, still: they have left for it.
+                clock.drop_timer(timer_id)
+                self._forget(key)
+                logger.info("Dropped the reminder to leave, as Home Assistant says the user has left")
+                return
 
         if now - watch.get("looked", 0) < self._setting("check_every_minutes") * 60:
             return

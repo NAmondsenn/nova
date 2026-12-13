@@ -1277,12 +1277,33 @@ def test_being_home_in_the_window_is_noted_and_being_away_after_it_drops_the_rem
     # The root logger at INFO, so what the clock logs of the removal is seen too.
     with caplog.at_level(logging.INFO):
         watched.check(600)
+        # Away once could be a tracker's blip: it's away still a pass later that has him gone.
+        assert watched.watch is not None and watched.rings is not None
+        watched.check(660)
     assert watched.watch is None and watched.rings is None and watched.said == []
     assert "Dropped the reminder to leave, as Home Assistant says the user has left" in caplog.text
     assert f"Dropped timer {watched.id}" in caplog.text
     assert "Work" not in caplog.text and "settings page" not in caplog.text
     # Gone, so not looked at again.
-    assert len(watched.home.asked) == 1
+    assert len(watched.home.asked) == 2
+
+
+def test_one_away_reading_between_home_ones_keeps_the_reminder(watching):
+    # A phone tracker which flaps for a minute - a router tracker while the phone sleeps -
+    # dropped a reminder he'd asked for, without a word: he found out when it didn't ring.
+    watched = watching()
+    watched.check()
+    for later, where in ((600, False), (660, True), (720, False)):
+        watched.where = where
+        watched.check(later)
+        assert watched.watch is not None and watched.rings is not None
+    # Not knowing where he is says nothing either way, and away a pass on still has him gone.
+    watched.where = None
+    watched.check(750)
+    assert watched.watch is not None
+    watched.where = False
+    watched.check(780)
+    assert watched.watch is None and watched.rings is None and watched.said == []
 
 
 def test_away_hours_before_the_window_isnt_having_left_and_nothing_is_asked(watching):
