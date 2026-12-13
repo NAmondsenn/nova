@@ -119,6 +119,13 @@ END_CONVERSATION = (r"(?:(?:i said|like i said|okay|ok|alright|right|no|nova|tha
                     r"(?:end conversation|end the conversation|end conversation mode|stop the conversation|that's all|"
                     r"that's everything|goodbye|go away|that's it(?: for now)?|we're done(?: for now)?|i'm done(?: for now)?|"
                     r"(?:let's )?stop (?:planning|the plan|there|here)(?: for now)?|(?:let's )?leave it (?:there|here)(?: for now)?)")
+# The commands which name the conversation, said last with other words heard in front of them: on 28 Nov "end
+# conversation mode" came with a video's words before it ("I don't know what's end conversation mode"), went to
+# Claude as a question and was answered, and the conversation went on answering the video. Not told not to
+# ("don't end the conversation"), nor after "play", which asks for a song of that name. The other end phrases
+# stay the whole of what's said: "that's all" and "we're done" end too many ordinary sentences.
+END_COMMAND_LAST = (r"(?!play )(?:.+ )?(?<!don't )(?<!dont )(?<!not )(?<!never )"
+                    r"(?:end (?:the )?conversation(?: mode)?|stop the conversation)")
 # Said with nothing else, in one, what means he's had enough of it - so it ends, rather than Claude answering
 # "Okay, I'll stop." and listening on. Over a reply they only stop the reply, before any rule is asked (see
 # told_to_stop and Conversation.handle); a timer ringing takes a bare "stop" first too. To stop the music in
@@ -718,6 +725,9 @@ class LocalIntents:
             (rf"is {THING} (?:on|off|open|closed|playing|paused)", self._ask),
             (rf"(?:activate|run) {THING}", self._assist),
             (rf"(?:open|close) {THING}", self._assist),
+            # Last of all, so every rule above has had the words first: in a conversation, its end by a
+            # command heard after other speech.
+            (END_COMMAND_LAST, self._conversation_ended),
         ]
 
     def match(self, text: str, only: Optional[Sequence[str]] = None) -> Optional[Dict]:

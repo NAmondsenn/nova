@@ -1517,6 +1517,27 @@ def test_a_phrase_inside_a_sentence_doesnt_start_or_end_it(text):
     assert _talk(text) is None
 
 
+@pytest.mark.parametrize("text", ["I don't know what's end conversation mode.", "And then he said end the conversation.",
+                                  "Right, so anyway, stop the conversation.", "Yeah no end conversation, please."])
+def test_an_end_command_with_other_words_heard_in_front_of_it_still_ends_it(text):
+    # On 28 Nov "end conversation mode" was heard with a video's words in front, went to Claude as a question
+    # and was answered: the conversation went on answering the video for five minutes.
+    assert _talk(text, on_at="pc") == [Action("end_conversation")]
+    # Outside one, or with it on elsewhere, they're only words, which are Claude's.
+    assert _talk(text) is None
+    assert _talk(text, on_at="bedroom") is None
+
+
+@pytest.mark.parametrize("text", ["Don't end the conversation.", "Please do not end the conversation.",
+                                  "Never stop the conversation.", "I said dont end conversation mode.",
+                                  "Play End the Conversation.", "End the conversation about the bins.",
+                                  "And that's all.", "I think we're done."])
+def test_told_not_to_end_it_or_anything_but_the_command_last_doesnt_end_it(text):
+    # Only the commands which name the conversation, said last and not told not to: "that's all" and the
+    # other end phrases have to be the whole of what was said, as the same words end ordinary sentences.
+    assert _talk(text, on_at="pc") is None
+
+
 def test_bye_alone_isnt_an_end_phrase():
     # The speech-to-text blanks a lone "bye" as a word imagined in noise, so it can't be told from one.
     assert _talk("Bye.", on_at="pc") is None
