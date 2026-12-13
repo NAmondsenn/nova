@@ -183,7 +183,7 @@ class SatelliteLink:
                  push_to_talk: bool = False, machine: Optional[str] = None, saves_notes: bool = False,
                  media_controls: bool = False, opens: bool = False, system_volume: bool = False,
                  approves: bool = False, conversations: bool = False, version: Optional[str] = None,
-                 update_format: Optional[str] = None):
+                 update_format: Optional[str] = None, feishin: bool = False):
         """
         Args:
             address: The brain's "name:port" on the tailnet, or "[address]:port" for an
@@ -212,6 +212,7 @@ class SatelliteLink:
             version: The commit its code is, said in every hello with update_format - or
                 left out if None.
             update_format: How it can be updated, "zip" or "bundle", or None for not.
+            feishin: Whether it can drive Feishin on its computer, said in every hello.
 
         Raises:
             ConfigError: The address can't be one.
@@ -232,6 +233,7 @@ class SatelliteLink:
         self.conversations = conversations
         self.version = version
         self.update_format = update_format
+        self.feishin = feishin
         self._nonces: Optional[Tuple[str, str]] = None
         self._unclean = unclean
         # Whether the next hello is the first since this process started, which the brain plays
@@ -377,7 +379,7 @@ class SatelliteLink:
                   self.speaker, self.push_to_talk, self.machine, self.saves_notes, self.media_controls,
                   opens=self.opens, system_volume=self.system_volume, approves=self.approves,
                   conversations=self.conversations, version=self.version,
-                  update_format=self.update_format, fresh=self._fresh)
+                  update_format=self.update_format, fresh=self._fresh, feishin=self.feishin)
         except BaseException:
             sock.close()
             raise

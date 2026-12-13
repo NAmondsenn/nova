@@ -688,5 +688,8 @@ class DisplayFeed:
         """
         if session is None:
             return {"category": "general", "percent": 0}
-        category = "music" if playing is not None and playing.get("playing") else "general"
-        return {"category": category, "percent": int(volume_levels(session.volume, session.music_player)[category])}
+        levels = volume_levels(session.volume, session.music_player)
+        # The music's only once its level is known - Feishin's isn't until it says one.
+        category = ("music" if playing is not None and playing.get("playing") and levels["music"] is not None
+                    else "general")
+        return {"category": category, "percent": int(levels[category])}

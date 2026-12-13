@@ -293,6 +293,83 @@ def test_the_ready_sound_defaults_on_and_is_saved(tmp_path):
     assert _rooms(tmp_path).ready_sound("pi") is True
 
 
+def test_music_in_defaults_to_nova(tmp_path):
+    rooms = _rooms(tmp_path)
+    rooms.seen("pc", True, "pc", True)
+    # Nova's own player for every satellite until he switches one, and for one nobody has seen.
+    assert rooms.music_in("pc") == "nova" and rooms.music_in("ghost") == "nova"
+    rooms.set_music_in("pc", "feishin")
+    for kept in (rooms, _rooms(tmp_path)):
+        assert kept.music_in("pc") == "feishin"
+    # The next hello keeps it.
+    rooms.seen("pc", True, "pc", True)
+    assert _rooms(tmp_path).music_in("pc") == "feishin"
+    rooms.set_music_in("pc", "nova")
+    assert _rooms(tmp_path).music_in("pc") == "nova"
+
+
+def test_a_file_from_before_music_in_or_with_something_odd_is_nova(tmp_path):
+    path = tmp_path / "satellite_rooms.json"
+    path.write_text(json.dumps({"old": {"push_to_talk": True, "area": None},
+                                "odd": {"push_to_talk": True, "area": None, "music_in": "spotify"}}))
+    rooms = SatelliteRooms(str(path))
+    assert rooms.music_in("old") == "nova" and rooms.music_in("odd") == "nova"
+
+
+@pytest.mark.parametrize("value", ["", "Feishin", "spotify", None, True, 1])
+def test_set_music_in_rejects_other_values(tmp_path, value):
+    rooms = _rooms(tmp_path)
+    rooms.seen("pc", True, "pc", True)
+    with pytest.raises(ValueError):
+        rooms.set_music_in("pc", value)
+    assert rooms.music_in("pc") == "nova"
+    assert _rooms(tmp_path).music_in("pc") == "nova"
+
+
+def test_music_in_tells_the_listeners_after_it_is_saved_and_only_on_a_change(tmp_path):
+    rooms = _rooms(tmp_path)
+    rooms.seen("pc", True, "pc", True)
+    heard = []
+    # What the listener reads is already saved when it is told.
+    rooms.on_music_in_change(lambda name, value: heard.append((name, value, rooms.music_in(name))))
+    rooms.set_music_in("pc", "nova")
+    assert heard == []
+    rooms.set_music_in("pc", "feishin")
+    rooms.set_music_in("pc", "feishin")
+    rooms.set_music_in("pc", "nova")
+    assert heard == [("pc", "feishin", "feishin"), ("pc", "nova", "nova")]
+
+
+def test_a_listener_which_fails_does_not_stop_the_others_or_the_save(tmp_path, caplog):
+    rooms = _rooms(tmp_path)
+    heard = []
+
+    def fails(name, value):
+        raise RuntimeError("boom")
+
+    rooms.on_music_in_change(fails)
+    rooms.on_music_in_change(lambda name, value: heard.append(value))
+    with caplog.at_level(logging.ERROR):
+        rooms.set_music_in("pc", "feishin")
+    assert heard == ["feishin"] and _rooms(tmp_path).music_in("pc") == "feishin"
+    assert "boom" in caplog.text
+
+
+def test_music_in_which_cant_be_saved_is_not_kept_or_announced(tmp_path, monkeypatch):
+    from voice_assistant import satellite_rooms as rooms_module
+
+    def refuse(path, data, indent=None):
+        raise OSError("disk full")
+
+    rooms = _rooms(tmp_path)
+    monkeypatch.setattr(rooms_module, "save_json", refuse)
+    heard = []
+    rooms.on_music_in_change(lambda name, value: heard.append(value))
+    with pytest.raises(OSError):
+        rooms.set_music_in("pc", "feishin")
+    assert rooms.music_in("pc") == "nova" and heard == []
+
+
 def test_app_names_and_the_pc_are_saved_and_default_to_none(tmp_path):
     rooms = _rooms(tmp_path)
     rooms.seen("pc", True, "pc", True)

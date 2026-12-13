@@ -647,6 +647,17 @@ test("the default satellite being away needs attention, and the volume, journeys
   assert.equal(shown.view().voice, null);
 });
 
+test("a music volume not known yet shows no number, and its slider still sets one", async () => {
+  // Feishin says its volume only once it changes, so until then the brain says null for it.
+  const shown = page({ state: { ...STATE, volumes: { general: 60, music: null } } });
+  await shown.context.load();
+  const tiles = shown.node("volumes").children;
+  const music = tiles.find((tile) => tile.querySelector("input") && tile.querySelector("input").id === "volume-music");
+  assert.equal(music.querySelector("output").textContent, "");
+  const general = tiles.find((tile) => tile.querySelector("input").id === "volume-general");
+  assert.equal(general.querySelector("output").textContent, "60%");
+});
+
 test("Journeys says its count of asks above its settings, and where its places come from under them", async () => {
   const shown = page({ state: { ...STATE, journeys: { requests: 21, cap: 3000 },
                                 settings: [number("journeys.buffer_minutes", 10)] } });
@@ -1217,6 +1228,59 @@ test("the ready sound switch is sent as it is changed", async () => {
   box.checked = false;
   for (const listener of box.listeners.change || []) await listener({});
   assert.equal(JSON.stringify(posts), JSON.stringify([{ path: "/api/satellites/ready-sound", name: "mac", on: false }]));
+});
+
+// Where a computer plays Nova's music: a choice on a PC's or a Mac's row, when it can say Feishin, else the one line.
+const MUSIC_IN = [
+  { name: "pc", connected: true, default: false, travels: false, machine: "pc", called: [], saves_notes: true,
+    music_in: "feishin", music_in_offered: true, music_in_missing: false },
+  { name: "mac", connected: true, default: false, travels: false, machine: "mac", called: [], saves_notes: true,
+    music_in: "nova", music_in_offered: false, music_in_missing: true },
+  { name: "pi", connected: true, default: false, travels: false, machine: "pi", called: [], saves_notes: false,
+    music_in: "nova", music_in_offered: false, music_in_missing: false },
+  // Not connected, so it can't say: offered, as the brain checks again when it connects.
+  { name: "laptop", connected: false, default: false, travels: false, machine: "pc", called: [], saves_notes: true,
+    music_in: "nova", music_in_offered: true, music_in_missing: false },
+];
+const musicIn = (row) => row.querySelectorAll("label").find((one) => one.textContent.startsWith("Play music in"));
+const NEEDS = "Feishin needs its remote control turned on and its password in Nova's .env on this computer.";
+
+test("a computer which can play in Feishin has the choice, as the brain says it is", async () => {
+  const shown = page({ state: { ...STATE, satellites: MUSIC_IN, satellite: null } });
+  await shown.context.load();
+  const label = musicIn(satelliteRow(shown, "pc"));
+  const select = label.querySelector("select");
+  assert.equal(select.value, "feishin");
+  assert.equal(select.querySelectorAll("option").map((one) => `${one.value}=${one.textContent}`).join("|"),
+               "nova=Nova|feishin=Feishin");
+  assert.equal(detailsOf(satelliteRow(shown, "pc")).includes(NEEDS), false);
+  assert.equal(musicIn(satelliteRow(shown, "laptop")).querySelector("select").value, "nova");
+});
+
+test("a computer which can't says what it needs, and any other satellite shows nothing of it", async () => {
+  const shown = page({ state: { ...STATE, satellites: MUSIC_IN, satellite: null } });
+  await shown.context.load();
+  const said = (name) => `${musicIn(satelliteRow(shown, name))} ${detailsOf(satelliteRow(shown, name)).includes(NEEDS)}`;
+  assert.equal(said("mac"), "undefined true");
+  assert.equal(said("pi"), "undefined false");
+});
+
+test("a computer set to Feishin whose app can't keeps the choice, with what it needs beside it", async () => {
+  const stuck = { ...MUSIC_IN[1], music_in: "feishin", music_in_offered: true, music_in_missing: true };
+  const shown = page({ state: { ...STATE, satellites: [stuck], satellite: null } });
+  await shown.context.load();
+  assert.equal(musicIn(satelliteRow(shown, "mac")).querySelector("select").value, "feishin");
+  assert.equal(detailsOf(satelliteRow(shown, "mac")).includes(NEEDS), true);
+});
+
+test("the music choice is sent as it is changed, and the rows drawn again", async () => {
+  const shown = page({ state: { ...STATE, satellites: MUSIC_IN, satellite: null } });
+  await shown.context.load();
+  const posts = posting(shown);
+  const select = musicIn(satelliteRow(shown, "pc")).querySelector("select");
+  select.value = "nova";
+  for (const listener of select.listeners.change || []) await listener({});
+  assert.equal(JSON.stringify(posts), JSON.stringify([{ path: "/api/satellites/music-in", name: "pc", value: "nova" }]));
 });
 
 // The shortcut a push-to-talk satellite listens on: its box, by its words, and the line which says another program has it.

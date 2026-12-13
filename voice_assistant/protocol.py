@@ -29,6 +29,21 @@ After the handshake, what a satellite sends the brain:
     computer_done  {"id": ..., "said"?: ..., "error"?: ..., "level"?: ..., "muted"?: ...}  (the
         answer to a computer: a sentence to say, or one saying why not, or the volume now - or
         for "mic", whether the microphone is muted now)
+    feishin_done  {"id": ..., "ok": true|false, "problem"?: one of FEISHIN_PROBLEMS}  (the answer to a
+        feishin: whether it was done, and if not why - closed: Feishin isn't open and couldn't be
+        opened, remote_off: its remote control isn't on, refused: its remote turned the satellite
+        away (the password), signed_out: it isn't signed in to a server, failed: anything else)
+    feishin_state  {"state": null or {"song": {"id": ..., "title": ..., "artist": ..., "album": ...,
+        "duration": ...} or null, "playing": ..., "position": ..., "volume": 0-100 or null, "shuffle": ...,
+        "repeat": "off"|"track"|"all", "queue": [song ids], "index": ..., "start": ..., "length": ...}}
+        (what Feishin is doing, said as it connects and each time it changes, from a satellite which
+        said feishin; null for no connection to Feishin. The queue is a window on Feishin's whole
+        one, as a line of JSON is only MAX_LINE long: at most FEISHIN_WINDOW ids, which the satellite
+        trims, fewer and fewer, keeping the song which is current inside it, until the encoded
+        message fits. start is the place in the whole queue of the window's first id, length how
+        long the whole queue is, and index the current song's place in the window, or 0 when it is
+        empty - so its place in the whole queue is start + index. The volume is null until Feishin
+        says one, which it does only once it changes. parse_feishin_state checks it)
     approval_answer  {"id": ..., "approved": true|false}  (the user's answer to an approval, once)
     shortcut_taken  {"taken": true|false}  (whether another program has the shortcut the satellite's
         app listens on, said each time that changes and as it connects)
@@ -66,10 +81,13 @@ and what the brain sends a satellite:
             "wake_confidence"?: 0-1, "voice_check"?: 0-0.99,
             "screen_orb"?: {"on": ..., "place": ..., "size": ...}  (a push-to-talk satellite only: whether
             and where on its screen to show Nova's orb, and how big),
-            "app"?: {"shortcut": ..., "page": ..., "mic_mute_minutes": ..., "home_network": ...}  (a
+            "app"?: {"shortcut": ..., "page": ..., "mic_mute_minutes": ..., "home_network": ...,
+            "feishin"?: ...}  (a
             push-to-talk satellite only: the keys its app listens on as "ctrl+alt+n", "" for none; the
-            settings page's address, "" for none; how long its microphone stays muted; and the home
-            network as whereabouts.parse reads it, "192.168.1.0/24,10.0.0.0/8", "" for none known)}
+            settings page's address, "" for none; how long its microphone stays muted; the home
+            network as whereabouts.parse reads it, "192.168.1.0/24,10.0.0.0/8", "" for none known; and
+            feishin, true when this satellite is set to play its music in Feishin - see
+            docs/decisions/0046 - false or left out when it plays Nova's own)}
     alarms  {"entries": [{"id": ..., "due": ..., "kind": ..., "sound": ...}]}
     phrase  {"rate": ...}  (payload)
     away_settled  (once the brain has saved what away said)
@@ -89,6 +107,19 @@ and what the brain sends a satellite:
         by computer_done; "mic" mutes or unmutes Windows' own microphone, sent only to a satellite
         which said system_volume; "power" does one of POWER_KINDS, only on a Mac, once it has
         answered - the PC's power is HASS.Agent's - or with check: true only says whether it may)
+    feishin  {"id": ..., "action": one of FEISHIN_ACTIONS, ...}  (something to do in Feishin, the music
+        app on the satellite's own computer, answered by feishin_done, sent only to a satellite which
+        said feishin; "ids"?: [song ids], "index"?: ..., "position"?: ..., "paused"?: true|false with
+        play_songs, which replaces Feishin's queue with those songs, starts at the index and seeks to
+        the position (paused as soon as the first song is in when it starts further on, so the first
+        doesn't play meanwhile, and played once there - or with paused, left paused);
+        "ids" with add_songs, which adds them to the end of Feishin's queue; at most FEISHIN_CHUNK
+        ids with either, so a longer queue goes as play_songs (the first chunk, index 0, position
+        0, paused when it's to start further on), then add_songs for each chunk after it, then
+        jump, seek and resume; "index" with jump, an
+        ABSOLUTE place in Feishin's whole queue; "position" with seek, in seconds; "percent"?: 0-100 with volume; "on"?:
+        true|false with shuffle; "mode"?: "off"|"track"|"all" with repeat. It is a line of JSON, so
+        MAX_LINE long at most - a long queue goes in more than one)
     approval  {"id": ..., "description": ...}  (ask for the user's OK to a big action, from
         a satellite which said it approves)
     approval_withdraw  {"id": ...}  (the request is settled or given up, so stop asking)
@@ -99,7 +130,8 @@ brain's to the satellite, without the password itself ever being sent:
 
     hello  {name, hostname, sample_rate, unclean, nonce, speaker?, push_to_talk?, machine?,
             saves_notes?, media_controls?, opens?, system_volume?, approves?,
-            conversations?, fresh?, version?, updates?, update_format?}    (satellite; version: the
+            conversations?, fresh?, feishin?, version?, updates?, update_format?}    (satellite; feishin:
+            true when its app can drive Feishin on its computer; version: the
             40-digit commit its code is, updates: true and update_format: "zip" or "bundle", said
             only together with a version; the version is said alone by a satellite which can't update)
     challenge  {nonce, proof}    (brain; or refused, and the connection is closed)
@@ -127,6 +159,7 @@ satellite which can update at all, and so neither side may ever change what thes
 import hmac
 import json
 import logging
+import math
 import re
 import secrets
 import unicodedata
@@ -150,6 +183,22 @@ MEDIA_ACTIONS = ("play", "pause", "next", "previous")
 
 # The things a satellite can be told to do on its computer, as computer's action.
 COMPUTER_ACTIONS = ("open", "open_url", "close", "close_front", "hide", "hide_front", "volume", "mic", "power")
+
+# The things a satellite can be told to do in Feishin, as feishin's action.
+FEISHIN_ACTIONS = ("play_songs", "add_songs", "pause", "resume", "next", "previous", "jump", "seek", "volume", "shuffle",
+                   "repeat")
+
+# The most song ids one play_songs or add_songs may carry, and the most a feishin_state's queue
+# window may - a line of JSON is only MAX_LINE long, which this many Navidrome ids (22 characters
+# each) leave room in.
+FEISHIN_CHUNK = 100
+FEISHIN_WINDOW = 100
+
+# Why a feishin couldn't be done, as feishin_done's problem.
+FEISHIN_PROBLEMS = ("closed", "remote_off", "refused", "signed_out", "failed")
+
+# The ways Feishin repeats, as the state's repeat and repeat's mode.
+FEISHIN_REPEATS = ("off", "track", "all")
 
 # The power words a Mac does itself, as computer's kind with the action "power".
 POWER_KINDS = ("sleep", "lock", "screen_off", "off", "restart")
@@ -313,7 +362,7 @@ def greet(stream: BinaryIO, name: str, hostname: str, password: str, sample_rate
           saves_notes: bool = False, media_controls: bool = False, opens: bool = False,
           system_volume: bool = False, approves: bool = False, conversations: bool = False,
           version: Optional[str] = None, update_format: Optional[str] = None,
-          fresh: bool = False) -> Tuple[str, str]:
+          fresh: bool = False, feishin: bool = False) -> Tuple[str, str]:
     """
     The satellite's side of the handshake.
 
@@ -347,6 +396,7 @@ def greet(stream: BinaryIO, name: str, hostname: str, password: str, sample_rate
         update_format: How it can be updated, one of UPDATE_FORMATS - see version.
         fresh: Whether this is its first connection to the brain since its process started,
             which is what has the brain play it the ready sound - left out of the hello if False.
+        feishin: Whether it can drive Feishin on its computer - left out of the hello if False.
 
     Returns:
         The satellite's nonce and the brain's, in that order: this connection's, which an
@@ -381,6 +431,8 @@ def greet(stream: BinaryIO, name: str, hostname: str, password: str, sample_rate
     # Only when it is, so the hello of a satellite which has been connected before is as it was.
     if fresh:
         extra["fresh"] = True
+    if feishin:
+        extra["feishin"] = True
     # The version whenever there is one, so the brain knows a satellite's commit even if it
     # can't update itself; updates and update_format only when it can.
     if version is not None:
@@ -415,8 +467,8 @@ def admit(stream: BinaryIO, password_for: Callable[[str], Optional[str]]) -> Dic
         notes. The last two are None and False if the hello leaves them out or says what
         makes no sense, which never keeps a satellite out: they are extras. So are whether
         it opens things, whether it has system volume, whether it approves and whether it
-        knows conversations, and whether this is its first connection since it started (fresh),
-        each False in the same cases. Also its version (None unless it
+        knows conversations, whether this is its first connection since it started (fresh)
+        and whether it can drive Feishin, each False in the same cases. Also its version (None unless it
         is a commit id), whether it updates (False unless it has a version and an
         update_format), its update_format (one of UPDATE_FORMATS, else None) and the
         handshake's nonces, (satellite's, brain's).
@@ -470,6 +522,7 @@ def admit(stream: BinaryIO, password_for: Callable[[str], Optional[str]]) -> Dic
     approves = _flag(name, hello, "approves", "approves")
     conversations = _flag(name, hello, "conversations", "knows conversations")
     fresh = _flag(name, hello, "fresh", "has only just started")
+    feishin = _flag(name, hello, "feishin", "can drive Feishin")
     version = hello.get("version")
     if version is not None and not (isinstance(version, str) and COMMIT.fullmatch(version)):
         logger.warning(f"{name} said a version which isn't a commit, so it's taken as unknown: "
@@ -486,8 +539,66 @@ def admit(stream: BinaryIO, password_for: Callable[[str], Optional[str]]) -> Dic
     return {"name": name, "hostname": hostname, "sample_rate": sample_rate, "unclean": unclean,
             "speaker": speaker, "push_to_talk": push_to_talk, "machine": machine, "saves_notes": saves_notes,
             "media_controls": media_controls, "opens": opens, "system_volume": system_volume,
-            "approves": approves, "conversations": conversations, "fresh": fresh, "version": version,
+            "approves": approves, "conversations": conversations, "fresh": fresh, "feishin": feishin,
+            "version": version,
             "updates": updates, "update_format": update_format, "nonces": (nonce, brain_nonce)}
+
+
+def _number(value) -> bool:
+    """Whether this is a finite number which isn't negative - not a bool, and not the NaN or infinity JSON lets in."""
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value) and value >= 0)
+
+
+def _whole(value) -> bool:
+    """Whether this is an int, which a bool isn't."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def parse_feishin_state(raw) -> Optional[Dict]:
+    """
+    Checks what a satellite said Feishin is doing, as feishin_state carries it.
+
+    Args:
+        raw: The message's state, which may be anything at all.
+
+    Returns:
+        A copy of it with nothing but what the state holds - {"song": {"id", "title", "artist",
+        "album", "duration"} or None, "playing", "position", "volume", "shuffle", "repeat", "queue",
+        "index", "start", "length"} - or None if any of it is missing or the wrong type, a position or
+        duration is negative or not a finite number, the volume isn't 0 to 100 or None (not known
+        yet: Feishin says its volume only once it changes), the repeat isn't one
+        of FEISHIN_REPEATS, the queue holds more than FEISHIN_WINDOW ids, the index isn't a place in
+        the queue (0 for an empty one), the start or length is negative, or the window isn't within
+        the whole queue (start plus its ids more than length). The caller
+        tells "no connection" (the raw state None) from this itself.
+    """
+    if not isinstance(raw, dict):
+        return None
+    song = raw.get("song")
+    if song is not None:
+        if not isinstance(song, dict) or not all(isinstance(song.get(key), str) for key in ("id", "title", "artist", "album")):
+            return None
+        if not song["id"] or not _number(song.get("duration")):
+            return None
+        song = {key: song[key] for key in ("id", "title", "artist", "album", "duration")}
+    queue = raw.get("queue")
+    index = raw.get("index")
+    start = raw.get("start")
+    length = raw.get("length")
+    volume = raw.get("volume")
+    if (not isinstance(raw.get("playing"), bool) or not isinstance(raw.get("shuffle"), bool)
+            or not _number(raw.get("position"))
+            or (volume is not None and (not _whole(volume) or not 0 <= volume <= 100))
+            or raw.get("repeat") not in FEISHIN_REPEATS
+            or not isinstance(queue, list) or not all(isinstance(each, str) for each in queue)
+            or len(queue) > FEISHIN_WINDOW
+            or not _whole(index) or not 0 <= index < max(len(queue), 1)
+            or not _whole(start) or not _whole(length) or start < 0 or start + len(queue) > length):
+        return None
+    return {"song": song, "playing": raw["playing"], "position": raw["position"], "volume": volume,
+            "shuffle": raw["shuffle"], "repeat": raw["repeat"], "queue": list(queue), "index": index,
+            "start": start, "length": length}
 
 
 def _flag(name: str, hello: Dict, key: str, meaning: str) -> bool:

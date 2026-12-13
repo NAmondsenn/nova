@@ -72,6 +72,9 @@ class FakeMediaPlayer:
     def release(self):
         self._note("release")
 
+    def release_keys(self):
+        self._note("release_keys")
+
 
 @pytest.fixture
 def fake(main_thread):
@@ -146,6 +149,43 @@ def test_stopped_clears_it(fake):
     shown(media)
     assert fake.calls[-1] == ("clear",)
     media.close()
+
+
+def test_the_keys_are_let_go_and_taken_again(fake):
+    # Music played in Feishin: Nova lets the media keys go, so macOS sends them to Feishin, and takes them back
+    # once the music is Nova's again - each once, in order with what's shown.
+    media = MacMedia(lambda action: None, backend=fake)
+    media.show("stopped", "", "", "", None)
+    media.release_keys()
+    media.release_keys()
+    shown(media)
+    assert fake.calls == [("listen",), ("clear",), ("release_keys",)]
+    media.take_keys()
+    media.take_keys()
+    shown(media)
+    assert fake.calls[3:] == [("listen",)]
+    media.release_keys()
+    shown(media)
+    media.close()
+    assert fake.calls[4:] == [("release_keys",), ("release",)]
+
+
+def test_letting_the_keys_go_removes_and_disables_every_command():
+    commands = {name: FakeCommand() for name in ("play", "pause", "toggle", "next", "previous")}
+    center = types.SimpleNamespace(
+        playCommand=lambda: commands["play"], pauseCommand=lambda: commands["pause"],
+        togglePlayPauseCommand=lambda: commands["toggle"], nextTrackCommand=lambda: commands["next"],
+        previousTrackCommand=lambda: commands["previous"])
+    player = object.__new__(mac_media._MediaPlayer)
+    player._mp = types.SimpleNamespace(
+        MPRemoteCommandCenter=types.SimpleNamespace(sharedCommandCenter=lambda: center))
+    player._targets = []
+    player.listen(lambda name: None)
+    assert all(command.targets and command.enabled for command in commands.values())
+    player.release_keys()
+    assert all(not command.targets and not command.enabled for command in commands.values())
+    player.listen(lambda name: None)
+    assert all(len(command.targets) == 1 and command.enabled for command in commands.values())
 
 
 def test_the_buttons_reach_the_brain(fake):

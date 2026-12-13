@@ -656,7 +656,9 @@ class NovaDevice:
         volumes = controls.volumes()
         for category, _, _, _ in VOLUMES:
             if category in volumes:
-                state[self._volume[category]] = str(round(volumes[category]))
+                # One not known (Feishin's, until it says one) is unknown there, not a level.
+                level = volumes[category]
+                state[self._volume[category]] = UNKNOWN if level is None else str(round(level))
         overview = controls.clock()
         alarms = overview.get("alarms") or []
         state[self._next_alarm] = _time(min(alarm["due_at"] for alarm in alarms)) if alarms else UNKNOWN

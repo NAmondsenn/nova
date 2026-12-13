@@ -36,6 +36,8 @@ from voice_assistant.computers import MIC_MUTE_MINUTES, NOT_A_WEB_ADDRESS, safe_
 from voice_assistant.config import Config, ConfigError
 from voice_assistant.echo import make_echo_canceller
 from voice_assistant.fallback import AlarmCopy, FallbackRinger, Phrase, StateCopy
+from voice_assistant.feishin_remote import PORT as FEISHIN_PORT
+from voice_assistant.feishin_remote import FeishinRemote
 from voice_assistant.logging_setup import setup_logging
 from voice_assistant.mac_auth import TouchID
 from voice_assistant.mac_media import MacMedia
@@ -232,6 +234,9 @@ MOST_WINDOWS = 200
 # How many approval ids are remembered, so one the brain sends again is never asked twice.
 APPROVALS_KEPT = 50
 
+# What of a feishin message is passed on to Feishin's remote with its action - see protocol.py.
+FEISHIN_FIELDS = ("ids", "index", "position", "paused", "percent", "on", "mode")
+
 # Said back when something asked of the computer can't be done.
 NOT_HERE = "That's not on this computer any more."
 COULDNT_OPEN = "That couldn't be opened."
@@ -362,6 +367,36 @@ def _whole(value) -> bool:
 def _commit_or_none(value) -> Optional[str]:
     """A commit id the brain sent, or None for anything else."""
     return value if isinstance(value, str) and protocol.COMMIT.fullmatch(value) else None
+
+
+def _feishin_login(machine: Optional[str]) -> Optional[Tuple[str, str, int]]:
+    """
+    The username, password and port of Feishin's remote control on this computer, from the
+    satellite's own .env - see docs/decisions/0046. Never logged.
+
+    Args:
+        machine: What kind of computer this is: only a PC or a Mac has Feishin for Nova.
+
+    Returns:
+        FEISHIN_REMOTE_USER, FEISHIN_REMOTE_PASSWORD and FEISHIN_REMOTE_PORT (Feishin's own port
+        unless set, or set to something which isn't one) - or None where there's no password, or
+        this isn't a PC or a Mac, when the hello says this satellite can't drive Feishin.
+    """
+    password = os.getenv("FEISHIN_REMOTE_PASSWORD", "")
+    if machine not in ("pc", "mac") or not password:
+        return None
+    if ":" in password:
+        # Feishin's remote never lets one in, and can only say the password is wrong - so said here.
+        logger.warning("FEISHIN_REMOTE_PASSWORD has a \":\" in it, which Feishin's remote never lets in: "
+                       "give the remote a password without one")
+    port_text = os.getenv("FEISHIN_REMOTE_PORT", "").strip()
+    port = FEISHIN_PORT
+    if port_text:
+        if port_text.isdigit() and 0 < int(port_text) < 65536:
+            port = int(port_text)
+        else:
+            logger.warning(f"FEISHIN_REMOTE_PORT isn't a port, so Feishin's remote is looked for on {FEISHIN_PORT}")
+    return os.getenv("FEISHIN_REMOTE_USER", ""), password, port
 
 
 def _machine_and_notes() -> Tuple[Optional[str], bool]:
@@ -501,6 +536,20 @@ class Satellite:
             self.opens = self._windows_api.load()
             volume = SystemVolume()
             self.system_volume = volume if volume.available else None
+        # Feishin, the music app on this computer, driven through its remote control while the
+        # brain says this satellite plays its music there - see docs/decisions/0046. Only on a PC
+        # or a Mac with the remote's password in .env, else None and the hello says it can't.
+        # The remote is made when the brain says so and stopped when it says otherwise, and
+        # while there is one, Nova's music is never shown here nor takes the media keys. What
+        # Feishin last said is kept, for a brain reached again. All three under _feishin_lock,
+        # held while the brain is told, so a state of a remote just stopped never follows the
+        # null said as it stopped.
+        self._feishin_login = _feishin_login(self.machine)
+        self._feishin: Optional[FeishinRemote] = None
+        self._feishin_said: Optional[Dict] = None
+        self._feishin_lock = threading.Lock()
+        # Whether the last state Feishin said was too long for a line, so one which keeps being is said once.
+        self._feishin_too_long = False
         # Windows Hello or Touch ID, for the user's OK to a big action - only on Windows or a
         # Mac, and only where it can be had and is set up, else None and the hello says it
         # doesn't approve. The ids of the approvals asked, so one the brain sends twice is
@@ -672,6 +721,7 @@ class Satellite:
             "away_settled": self._away_settled,
             "save_note": self._save_note,
             "computer": self._computer,
+            "feishin": self._feishin_asked,
             "approval": self._approval,
             "approval_withdraw": self._approval_withdraw,
             "restart": self._restart,
@@ -746,7 +796,8 @@ class Satellite:
                                       media_controls=self.media is not None, opens=self.opens,
                                       system_volume=self.system_volume is not None,
                                       approves=self.hello is not None, conversations=True,
-                                      version=self.version, update_format=self.update_format)
+                                      version=self.version, update_format=self.update_format,
+                                      feishin=self._feishin_login is not None)
             # Before the link, so a press can't have opened the microphone for a turn first.
             if self.system_volume is not None:
                 self._mute_mic_left_open()
@@ -1478,14 +1529,15 @@ class Satellite:
     def _take_app(self, app):
         """
         Takes the settings the brain sent for the app: the shortcut which makes Nova listen,
-        the settings page's address and how long a mute of the microphone lasts. Each is
-        checked on its own, so one which makes no sense leaves that one as it was and the
-        others are still taken.
+        the settings page's address, how long a mute of the microphone lasts and whether the
+        music plays in Feishin. Each is checked on its own, so one which makes no sense leaves
+        that one as it was and the others are still taken.
 
         Args:
             app: The state's app, {"shortcut": text, "page": text, "mic_mute_minutes": a whole
-                number above 0}. None, or a field left out, when the brain doesn't send it, which
-                is nothing to say; "" for the shortcut means none, and for the page none too.
+                number above 0, "feishin": true or false}. None, or a field left out, when the brain
+                doesn't send it, which is nothing to say - but feishin left out is Nova's own player;
+                "" for the shortcut means none, and for the page none too.
                 Anything else is left alone and logged, once for each such value, as the brain
                 repeats it with every state.
         """
@@ -1545,6 +1597,13 @@ class Satellite:
                 if networks != self._home_networks:
                     self._home_networks = networks
                     self._whereabouts_wanted.set()
+        feishin = app.get("feishin", False)
+        # Left out is Nova's own player, as it is from a brain from before Feishin.
+        if isinstance(feishin, bool):
+            self._refused_app.pop("feishin", None)
+            changed = self._play_in_feishin(feishin) or changed
+        else:
+            self._refuse_app("feishin", feishin, "the music plays where it did")
         if changed:
             self._tray_changed()
 
@@ -1553,6 +1612,97 @@ class Satellite:
         if ascii(value) != self._refused_app.get(field):
             self._refused_app[field] = ascii(value)
             logger.warning(f"The brain's app {field} makes no sense, so {consequence}: {ascii(value)[:80]}")
+
+    def _play_in_feishin(self, on: bool) -> bool:
+        """
+        Starts or stops the link to Feishin, as the brain says where this satellite's music plays.
+        Set to Feishin, what Nova showed of its own music is cleared, as Feishin shows its own.
+        Never waits on Feishin: a remote stopped is let go on a thread of its own, as this is the
+        link's reader.
+
+        Args:
+            on: Whether the music plays in Feishin. True is let go where there's no remote's
+                password, so this satellite never said it can.
+
+        Returns:
+            Whether it changed - and so what the tray's menu offers.
+        """
+        if on and self._feishin_login is None:
+            return False
+        with self._feishin_lock:
+            if on == (self._feishin is not None):
+                return False
+            if on:
+                user, password, port = self._feishin_login
+
+                def said(state: Optional[Dict]):
+                    # With this remote, so one stopped can't speak for the next.
+                    self._tell_feishin_state(remote, state)
+
+                remote = FeishinRemote(user, password, port, open_app=self._open_feishin, on_state=said)
+                self._feishin = remote
+                self._feishin_said = None
+            else:
+                remote, self._feishin, self._feishin_said = self._feishin, None, None
+                # Nothing of Feishin's is the satellite's music now.
+                if self.link is not None:
+                    self.link.send("feishin_state", state=None)
+        if on:
+            logger.info("Playing music in Feishin now")
+            remote.start()
+            # Cover and all, so none of it is shown again when the music is Nova's once more. The media
+            # keys let go too, so a Mac sends them to Feishin rather than to Nova, which would drop them.
+            if self.media is not None:
+                self.media.show("stopped", "", "", "", cover=None)
+                self.media.release_keys()
+        else:
+            logger.info("Playing music in Nova now")
+            if self.media is not None:
+                self.media.take_keys()
+            threading.Thread(target=remote.stop, daemon=True, name="feishin-stop").start()
+        return True
+
+    def _tell_feishin_state(self, remote: FeishinRemote, state: Optional[Dict]):
+        """
+        Tells the brain what Feishin is doing, as the remote says it, on the remote's own thread -
+        unless the remote has been stopped since.
+        """
+        with self._feishin_lock:
+            if self._feishin is not remote:
+                return
+            # Exactly this message, as the remote trims the queue and the names until it fits a line. One
+            # which still doesn't (a song id that long) is never sent: the brain would take it for a broken
+            # link, and it would be sent again as the satellite connects, and again.
+            if len(json.dumps({"type": "feishin_state", "state": state})) + 1 > protocol.MAX_LINE:
+                if not self._feishin_too_long:
+                    logger.warning("What Feishin is doing is too long to tell the brain, so it wasn't told")
+                self._feishin_too_long = True
+                return
+            self._feishin_too_long = False
+            self._feishin_said = state
+            if self.link is not None:
+                self.link.send("feishin_state", state=state)
+
+    def _open_feishin(self) -> bool:
+        """
+        Opens Feishin, as anything on this computer's list of apps is opened, for the remote when
+        it's needed and not there. Found by its name, so wherever it's installed.
+
+        Returns:
+            Whether it was found and asked to open.
+        """
+        if not self.opens:
+            return False
+        with self._apps_lock:
+            app = next((each for each in self._apps.values() if str(each.get("name", "")).casefold() == "feishin"),
+                       None)
+        if app is None:
+            logger.warning("Feishin isn't in this computer's list of apps, so it can't be opened")
+            return False
+        logger.info("Opening Feishin")
+        # Not brought to the front: it's opened for its music, not to be looked at.
+        answer, _ = self._open(app["target"], "Opening Feishin.", browser=False)
+        return "said" in answer
 
     def _tray_changed(self):
         """
@@ -1590,7 +1740,8 @@ class Satellite:
             # Only where a page can be opened: without the computer's parts Settings could only fail.
             page=self._page is not None and self.opens,
             at_logon=not os.path.exists(NO_LOGON_MARK),
-            music=self.media is not None,
+            # Feishin has the keys while it plays the music, so the menu has none of its own.
+            music=self.media is not None and self._feishin is None,
             # So the menu says "Start at login", and shows the shortcut as macOS does.
             mac=mac,
         )
@@ -1985,6 +2136,47 @@ class Satellite:
         # On a thread of its own, as this is the link's reader: Windows opening something,
         # or bringing it to the front, never holds up hearing the brain.
         threading.Thread(target=self._do_on_computer, args=(id, message), daemon=True, name="computer").start()
+
+    def _feishin_asked(self, message: Dict, payload: bytes):
+        """
+        The brain asking for something to be done in Feishin: done on a thread of its own, as
+        this is the link's reader and Feishin may first have to be opened, and always answered.
+        """
+        id = message.get("id")
+        if not isinstance(id, str):
+            # Nothing could be answered, and the brain has given up waiting by now.
+            logger.warning("The brain asked for something in Feishin without an id, so it wasn't done")
+            return
+        threading.Thread(target=self._do_in_feishin, args=(id, message), daemon=True, name="feishin").start()
+
+    def _do_in_feishin(self, id: str, message: Dict):
+        """
+        Does what the brain asked in Feishin and tells it how it went - see protocol.py's feishin
+        and feishin_done.
+
+        Args:
+            id: What the brain knows the request by, to say in the answer.
+            message: The feishin message, with its action and what that needs.
+        """
+        action = message.get("action")
+        remote = self._feishin
+        if remote is None:
+            logger.info("The brain asked for something in Feishin while the music isn't played there")
+            ok, problem = False, "failed"
+        elif action not in protocol.FEISHIN_ACTIONS:
+            # Never passed on, so something Feishin can't do never opens it.
+            logger.warning(f"The brain asked for something Feishin doesn't do: {ascii(action)[:40]}")
+            ok, problem = False, "failed"
+        else:
+            fields = {key: message[key] for key in FEISHIN_FIELDS if key in message}
+            try:
+                ok, problem = remote.do(action, **fields)
+            except Exception as e:
+                logger.error(f"Something asked of Feishin failed ({type(e).__name__})")
+                ok, problem = False, "failed"
+        answer = {"ok": ok} if ok else {"ok": False, "problem": problem or "failed"}
+        if not self.link.send("feishin_done", id=id, **answer):
+            logger.info("The brain can't be reached to say how something asked of Feishin went")
 
     def _approval(self, message: Dict, payload: bytes):
         """
@@ -2818,6 +3010,10 @@ class Satellite:
         self._windows_wanted.set()
         self._whereabouts_wanted.set()
         self._tray_changed()
+        # What Feishin is doing, which this brain may never have heard, as it only changes now and then.
+        with self._feishin_lock:
+            if self._feishin is not None and self._feishin_said is not None:
+                self.link.send("feishin_state", state=self._feishin_said)
         # Whether another program has the shortcut, taken or not, so a brain which has just
         # started hears it too. Not under _lock: the tray's own thread tells it as well.
         if self.tray is not None:
@@ -2937,7 +3133,8 @@ class Satellite:
             # Play or Pause by it.
             self._music_playing = state == "playing"
             self._tray_changed()
-        if self.media is None:
+        # Set to Feishin, Feishin shows its own music, and nothing of Nova's is shown.
+        if self.media is None or self._feishin is not None:
             return
         if state not in ("playing", "paused", "stopped"):
             logger.warning(f"The brain sent a now_playing which isn't playing, paused or stopped: "
@@ -2952,7 +3149,13 @@ class Satellite:
         self.media.show(state, *names, cover=cover)
 
     def _media_pressed(self, action: str):
-        """A button of Windows' media controls, on a thread of Windows': passed on to the brain to act on."""
+        """
+        A button of Windows' media controls, on a thread of Windows': passed on to the brain to act
+        on - unless the music plays in Feishin, whose own media session has the keys.
+        """
+        if self._feishin is not None:
+            logger.info(f"Media button: {action}, left to Feishin")
+            return
         logger.info(f"Media button: {action}")
         link = self.link
         if link is None or not link.send("media", action=action):
@@ -3055,6 +3258,11 @@ class Satellite:
             self.press_listener.close()
         if self.link is not None:
             self.link.stop()
+        # Feishin plays on: only the link to it is closed.
+        with self._feishin_lock:
+            remote, self._feishin = self._feishin, None
+        if remote is not None:
+            remote.stop()
         if self.tray is not None:
             # On this thread, as it waits for the tray's, even if a menu choice has closed it
             # already - closing it again is safe.

@@ -37,7 +37,7 @@ from voice_assistant.wrapped import describe as describe_wrapped
 from voice_assistant.google_calendar import named_by_address
 from voice_assistant.home_assistant import CANT_REACH, HomeAssistant, NotAllowed
 from voice_assistant.lists import NO_ANSWER, names_list
-from voice_assistant.navidrome import NavidromeError, NavidromeLibrary
+from voice_assistant.navidrome import NavidromeChooser, NavidromeError, NavidromeLibrary
 from voice_assistant.satellite_names import listed
 from voice_assistant.notes import NO_NOTES
 from voice_assistant.open_conversation import OpenConversation
@@ -47,6 +47,10 @@ from voice_assistant.undo import LastChange
 logger = logging.getLogger(__name__)
 
 DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+
+# The level music muted while its level wasn't known (Feishin's, until it says one) comes back at, as a
+# percentage: half way, as there's nothing better to go on.
+UNMUTE_UNKNOWN = 50
 
 # What's said when a tool is asked for but the part of the assistant it needs
 # isn't set up, keyed by the ActionExecutor attribute it needs.
@@ -113,6 +117,10 @@ LET_ME_THINK = "Let me think about that."
 NEW_MUSIC_MISSING = "Your new-music playlist isn't made yet; Nova makes it each morning from what's arrived."
 NO_NEW_MUSIC_PLAYLIST = "No new-music playlist is set. It goes in Settings, under Music."
 NEW_MUSIC_NOT_ON_SPOTIFY = "New music plays from Navidrome, and Spotify is your music player right now."
+
+# What's said for a song Feishin plays which Nova's library hasn't got - Feishin signed in to
+# another server - rather than changing another song (0046).
+NOT_IN_LIBRARY = "I can't find that song in your library."
 
 # Which computer the computer tools act on, when the user says.
 ON_A_COMPUTER = {
@@ -453,6 +461,15 @@ def _things(items: Any) -> List[str]:
 def _playlist_names(playlists: Any) -> List[str]:
     """The playlists the model gave - a list of names, or a single name on its own: ["gym", "car"] or "gym"."""
     return _things([playlists] if isinstance(playlists, str) else playlists)
+
+
+def _plays_navidrome(player: Any) -> bool:
+    """
+    Whether a music player plays Navidrome's library, which has the playlists, likes and new music
+    Nova changes - Nova's own player or Feishin's (0046), told by what it can do rather than its
+    name, and never Spotify's.
+    """
+    return getattr(player, "name", None) == "Navidrome" or isinstance(player, NavidromeChooser)
 
 
 def _today() -> date:
@@ -982,7 +999,7 @@ class ActionExecutor:
         others = self._others_in_room()
         if not others or self._has_paused_music(self.music):
             return self.music
-        return next((player for player in others if self._has_paused_music(player)), self.music)
+        return next((player for player in others if self._has_paused_music(player, elsewhere=True)), self.music)
 
     def _song_player(self):
         """
@@ -995,16 +1012,24 @@ class ActionExecutor:
         return playing or self._resumes()
 
     @staticmethod
-    def _has_paused_music(player) -> bool:
+    def _has_paused_music(player, elsewhere: bool = False) -> bool:
         """
         Whether a music player has music paused to carry on with - not music only held
         while the user is heard, which carries on by itself.
+
+        Args:
+            player: The music player.
+            elsewhere: True for another satellite's than the one spoken to. A player which
+                plays on its own, as Feishin does, keeps a queue paused however old, so for
+                another satellite it counts only if its has_music says it's fresh (0046 point 4).
         """
         if player.was_playing():
             return False
         now = player.now_playing()
         # Spotify says what the account plays anywhere, so only its own speaker's counts.
-        return bool(now) and not now.get("playing") and now.get("here", True)
+        if not (bool(now) and not now.get("playing") and now.get("here", True)):
+            return False
+        return not (elsewhere and getattr(player, "plays_on_its_own", False)) or player.has_music()
 
     @tool(
         "Play music. Correct any obvious mis-transcriptions of artist or song names "
@@ -1077,8 +1102,11 @@ class ActionExecutor:
             search_type: What the query names, as play_music takes it.
 
         Returns:
-            What the music player says.
+            What the music player says - or that there's no music, with no player (one a change of
+            "Play music in" couldn't make, say).
         """
+        if not self.music:
+            return {"success": False, "message": UNAVAILABLE["music"]}
         return self._music_offline() or self.music.play(query or None, search_type=search_type)
 
     @tool(
@@ -1194,7 +1222,7 @@ class ActionExecutor:
         # Only Navidrome has it: Nova makes the playlist there, and Spotify's own aren't asked for. The one
         # Nova made plays, by the id it recorded, and none of his own of the same name; only before it has
         # made one under this name is it asked for by exact name, never a near miss.
-        if getattr(self.music, "name", None) != "Navidrome":
+        if not _plays_navidrome(self.music):
             return {"success": False, "message": NEW_MUSIC_NOT_ON_SPOTIFY}
         playlist_id = self.new_music.playlist_id(playlist) if self.new_music else None
         if playlist_id:
@@ -1290,6 +1318,10 @@ class ActionExecutor:
                     player.cancel_resume()
                 results.append(result)
             return results[0]
+        # Home Assistant's buttons and the media keys come here directly, not as a tool needing music, so
+        # they find none once a change of "Play music in" couldn't make a player.
+        if action != "pause" and not self.music:
+            return {"success": False, "message": UNAVAILABLE["music"]}
         if action == "skip":
             return self.music.skip()
         if action == "previous":
@@ -1456,15 +1488,19 @@ class ActionExecutor:
         if needs_song:
             player = self._song_player()
         else:
-            player = next((each for each in [self.music] + self._others_in_room()
-                           if getattr(each, "name", None) == "Navidrome"), None)
-        if getattr(player, "name", None) != "Navidrome":
+            player = next((each for each in [self.music] + self._others_in_room() if _plays_navidrome(each)), None)
+        if not _plays_navidrome(player):
             return None, None, {"success": False, "message": "Changing playlists only works with Navidrome."}
         if not needs_song:
             return player, None, None
         last = which == "last"
         song = player.song_at("last" if last else "this")
         if song is None:
+            # Feishin can play a song Nova's library hasn't got (signed in somewhere else), which
+            # isn't nothing playing.
+            has_song_at = getattr(player, "has_song_at", None)
+            if has_song_at is not None and has_song_at("last" if last else "this"):
+                return None, None, {"success": False, "message": NOT_IN_LIBRARY}
             nothing = "There isn't a last song." if last else "Nothing's playing."
             return None, None, {"success": False, "message": nothing}
         return player, song, None
@@ -1820,8 +1856,11 @@ class ActionExecutor:
                 return {"success": False, "message": problem}
             if target.actions is not self:
                 return self._volume_there(target, category, level, direction, amount, mute)
-            # The alarms are always Nova's own, which Windows' volume doesn't stand in for.
-            if category != "alarm" and getattr(target.satellite, "system_volume", False):
+            # The alarms are always Nova's own, which Windows' volume doesn't stand in for. Nor is
+            # the music named, or its mute, where a player with a volume of its own plays it -
+            # Feishin's is Nova's music volume there (0046 point 8), so it goes on below.
+            own_music = category == "music" and getattr(self.music, "plays_on_its_own", False)
+            if category != "alarm" and not own_music and getattr(target.satellite, "system_volume", False):
                 return self._system_volume(level, direction, amount, mute)
 
         if mute is not None:
@@ -2034,8 +2073,11 @@ class ActionExecutor:
             return offline
         if mute:
             current = self.music.get_volume()
-            # Muted twice, it's still the level before the first which comes back.
-            if current:
+            # Muted twice, it's still the level before the first which comes back. One not known (Feishin's,
+            # until it says one) comes back as UNMUTE_UNKNOWN, rather than unmuting being refused.
+            if current is None and self._level_before_mute is None:
+                self._level_before_mute = UNMUTE_UNKNOWN
+            elif current:
                 self._level_before_mute = current
             return self._with_mute_sound(True, self.music.set_volume(0))
         if self._level_before_mute is None:

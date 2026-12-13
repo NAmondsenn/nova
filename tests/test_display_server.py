@@ -624,6 +624,15 @@ def test_volume_steps_the_voice_while_spotify_plays_elsewhere(served, parts, clo
     assert session.volume.levels["music"] == 40
 
 
+def test_volume_steps_the_voice_while_the_musics_level_isnt_known(served, parts, clocks):
+    # Feishin's, until it says one: a step can't be worked out from nothing, so the button steps Nova's voice.
+    session = parts[0].sessions["pi"]
+    session.music_player.get_volume = lambda: None
+    _, key = clocks.add("Desk", "pi")
+    assert _json(_ask(served, "/display/api/volume", key, {"direction": "up"})) == {"category": "general",
+                                                                                     "percent": 70}
+
+
 def test_volume_stays_between_0_and_100(served, parts, clocks):
     session = parts[0].sessions["pi"]
     session.music_player.song["playing"] = False

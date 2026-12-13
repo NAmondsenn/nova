@@ -194,6 +194,35 @@ It needs python.org's Python 3.13 (installed from python.org, in `/Library/Frame
 
 Everything is under `~/Library/Application Support/Nova`: `app` (the code and its `venv`), `config` (`config.yaml` and `.env`) and `data`, whose `logs` folder has the satellite's log, the launcher's `launcher.log` and `satellite-stderr.log`. Quit in the menu ends it until the next login or until Nova is opened again (from Spotlight, say); opening it while it runs opens the settings page. To remove it: `launchctl bootout gui/$(id -u)/uk.amondsen.nova` and the same for `uk.amondsen.nova.start` and `uk.amondsen.nova.update`, delete their three files in `~/Library/LaunchAgents`, `~/Applications/Nova.app` and the folder, which takes the signing keychain (`data/signing`) and its password (`config/signing-password`) with it; the keychain was never added to the Mac's list, so nothing else holds it.
 
+### Playing music in Feishin
+
+On the PC and the Mac, Nova's music can play in [Feishin](https://github.com/jeffvli/feishin), the Navidrome app, instead of in Nova itself. Ask Nova for a song and it lands in Feishin's queue, so the media keys, the queue and what's playing all live in one app. It's off until you switch it on for a computer, and it needs Navidrome as Nova's music player (`music.player: navidrome`). See [docs/decisions/0046](docs/decisions/0046-music-in-feishin.md). On each computer:
+
+1. Use Feishin 1.16 or later, signed in to the same Navidrome server and user that Nova uses. The two then share song ids, so a like or a playlist change made through Nova is the one Feishin shows.
+2. In Feishin, open Settings, General, and turn Remote control on, with a username and a long password. The password mustn't contain a colon (`:`), as Feishin splits what it's sent on one and could never match it. The port is 4333 unless you change it there.
+3. If Windows or macOS asks whether Feishin may accept incoming connections, say no, and keep it blocked. Feishin's remote listens on every network interface and Nova can't change that, but only the Nova app on the same computer ever talks to it, over `127.0.0.1`; a long password is the other half of keeping it shut.
+4. In the same `.env` as the computer's `NOVA_BACKEND_TOKEN` (`%LOCALAPPDATA%\nova\config\.env` on the PC, `~/Library/Application Support/Nova/config/.env` on the Mac), add the remote's user and password, and the port only if you changed it. Nothing else holds them: they aren't sent to the brain or logged:
+
+   ```
+   FEISHIN_REMOTE_USER=<the remote's username>
+   FEISHIN_REMOTE_PASSWORD=<the remote's password>
+   FEISHIN_REMOTE_PORT=4333
+   ```
+
+   Both the user and the password are needed: a missing password shows on the settings page (step 5), but a missing user only shows when music is asked for, as "Feishin turned Nova down." Then restart the Nova app (Restart Nova in its menu).
+5. On the settings page, under Satellites, set the computer's "Play music in" to Feishin. If the row says "Feishin needs its remote control turned on and its password in Nova's .env on this computer.", the password isn't in Nova's `.env` on that computer, or the Nova app wasn't restarted after it was added.
+
+While a computer is set to Feishin:
+
+- Nova's music plays in Feishin's queue, and Nova never plays it itself - not even if Feishin can't be reached, when Nova says why in a short line ("I couldn't open Feishin.", or that the remote control is off or turned Nova down). Feishin is opened if it's closed.
+- Whatever Feishin is playing is that computer's music, however it was started: "pause", "skip", "what's this song?", "like this" and "add this to my playlist" all work on it.
+- The media keys and Windows' or the Mac's media controls are Feishin's alone, and Nova's tray (or menu-bar) Play / Pause and Next are greyed.
+- Talking to Nova pauses Feishin, and it comes back afterwards. In a conversation it stays paused until the conversation ends.
+- "Turn the music down" sets Feishin's volume, as does the page's music slider; a plain "turn it down" still sets the computer's own.
+- Moving the music to or from another satellite works as it does for Nova's own player. Moving it away pauses Feishin and leaves its queue as it is.
+
+Switch the computer back to Nova on the page to go back to Nova's own player: whatever Feishin was playing is left as it was.
+
 ### Music
 
 Navidrome or Spotify - `music.player` in `config.yaml` says which, and it's Spotify unless you change it. Both are set up on the brain, which plays the music through each satellite's speaker.

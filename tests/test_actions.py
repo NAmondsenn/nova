@@ -4569,3 +4569,155 @@ def test_music_is_playing_in_the_room_if_any_of_its_players_was():
     assert ActionExecutor(music=quiet, room_players=lambda: [quiet, playing]).music_playing()
     assert not ActionExecutor(music=quiet, room_players=lambda: [quiet]).music_playing()
     assert not ActionExecutor().music_playing()
+
+
+# Music in Feishin - see docs/decisions/0046
+
+@pytest.fixture
+def make_feishin(monkeypatch):
+    """A FeishinPlayer on a fake satellite, with a fake Navidrome - see test_feishin.py."""
+    from test_feishin import LIBRARY, Clock, FakeNavidrome, FakeSatellite
+    from voice_assistant import network
+    from voice_assistant.feishin import FeishinPlayer
+
+    monkeypatch.setattr(network, "online", lambda: True)
+
+    def factory(feishin_state=None, clock=None, answers=None):
+        satellite = FakeSatellite(feishin_state)
+        player = FeishinPlayer("http://navidrome.local:4533/", "nova", "secret", satellite, clock=clock or Clock())
+        player._session = FakeNavidrome(LIBRARY, answers)
+        return player, satellite
+
+    return factory
+
+
+def _feishin_state(**given):
+    from test_feishin import state
+    return state(**given)
+
+
+NOT_IN_LIBRARY = "I can't find that song in your library."
+
+
+def test_bare_play_elsewhere_ignores_stale_feishin(make_executor, make_feishin):
+    from test_feishin import Clock
+    from voice_assistant.feishin import FRESH
+
+    # Yesterday's queue left paused in Feishin on the PC: "play" at the Pi in the same room isn't it.
+    clock = Clock()
+    pc, satellite = make_feishin(_feishin_state(playing=False), clock)
+    pi = FakePlayer()
+    assert make_executor(pi, room_players=lambda: [pi, pc]).execute(Action("play_music", {})).ok
+    assert pi.calls == ["play"] and satellite.asked == []
+
+    # Played within the hour, it's the room's paused music, and carried on from the Pi.
+    satellite.push(_feishin_state(playing=True))
+    clock.now += 60
+    satellite.push(_feishin_state(playing=False, position=60.0))
+    pi = FakePlayer()
+    make_executor(pi, room_players=lambda: [pi, pc]).execute(Action("play_music", {}))
+    assert pi.calls == [] and satellite.actions() == ["resume"]
+
+    # Stale again, but said at the PC itself: its own paused queue, however old.
+    clock.now += FRESH + 1
+    satellite.asked.clear()
+    pi = FakePlayer()
+    make_executor(pc, room_players=lambda: [pc, pi]).execute(Action("play_music", {}))
+    assert satellite.actions() == ["resume"] and pi.calls == []
+
+
+def test_named_music_volume_at_a_feishin_pc_is_feishins_not_windows(pc_and_pi, make_feishin):
+    # Feishin's volume is Nova's music volume there (0046 point 8, Ruling K): the music named, or its
+    # mute, goes to Feishin rather than to Windows' volume, said at the PC or named from the Pi.
+    player, satellite = make_feishin(_feishin_state(volume=50))
+    pc, pi, windows = pc_and_pi.pc, pc_and_pi.pi, pc_and_pi.windows
+    pc.actions.music = player
+    nova = (pc.volume.percent("general"), pc.volume.percent("music"))
+
+    assert pc.actions.execute(Action("set_volume", {"category": "music", "direction": "up"})).ok
+    assert pc.actions.execute(Action("set_volume", {"category": "music", "level": 35}, from_model=True)).ok
+    muted = pc.actions.execute(Action("set_volume", {"category": "music", "mute": True}))
+    assert (muted.ok, muted.sound) == (True, "mic_off.wav")
+    assert pc.actions.execute(Action("set_volume", {"category": "music", "mute": False})).ok
+    assert satellite.asked == [("volume", {"percent": 60}), ("volume", {"percent": 35}),
+                               ("volume", {"percent": 0}), ("volume", {"percent": 35})]
+    assert windows.asked == [] and (pc.volume.percent("general"), pc.volume.percent("music")) == nova
+
+    # Unnamed, it's Windows' volume, as at a PC with Nova's own player.
+    pc.actions.execute(Action("set_volume", {"direction": "up"}))
+    assert windows.asked == [("volume", {"direction": "up", "step": 10})] and len(satellite.asked) == 4
+
+    # Named from the Pi.
+    assert pi.actions.execute(Action("set_volume", {"category": "music", "level": 20, "where": "the pc"})).ok
+    pi.actions.execute(Action("set_volume", {"category": "music", "mute": True, "where": "the pc"}))
+    assert satellite.asked[4:] == [("volume", {"percent": 20}), ("volume", {"percent": 0})]
+    assert len(windows.asked) == 1 and pi.volume.percent("general") == 70
+
+
+def test_feishins_volume_not_yet_known_can_be_set_and_muted_but_not_stepped(pc_and_pi, make_feishin):
+    # Feishin says its volume only once it changes: a step up or down can't be worked out until then, but
+    # setting it, muting and unmuting can.
+    player, satellite = make_feishin(_feishin_state(volume=None))
+    pc = pc_and_pi.pc
+    pc.actions.music = player
+    stepped = pc.actions.execute(Action("set_volume", {"category": "music", "direction": "up"}))
+    assert (stepped.ok, stepped.say) == (False, "I can't tell how loud the music is.")
+    assert satellite.asked == []
+    assert pc.actions.execute(Action("set_volume", {"category": "music", "mute": True})).ok
+    assert pc.actions.execute(Action("set_volume", {"category": "music", "mute": False})).ok
+    assert pc.actions.execute(Action("set_volume", {"category": "music", "level": 35}, from_model=True)).ok
+    # Unmuted to the middle, as the level before is unknown, rather than said not to be muted.
+    assert satellite.asked == [("volume", {"percent": 0}), ("volume", {"percent": 50}), ("volume", {"percent": 35})]
+
+
+def test_playlists_and_likes_work_on_a_feishin_satellite(make_executor, make_feishin):
+    player, satellite = make_feishin(_feishin_state(ids=("s1", "s2"), index=1))
+    changes = RecordingPlaylistChanges()
+    executor = make_executor(player, playlist_changes=changes)
+    # Add to a playlist, take off one, make one with the song on it, and like it.
+    for action in PLAYLIST_ACTIONS:
+        assert executor.execute(action).ok, action.tool
+    executor.execute(Action("like_song", {"song": "last"}, from_model=True))
+    executor.execute(Action("make_playlist", {"name": "Empty"}, from_model=True))
+    assert [(call[0], call[1]) for call in changes.calls] == [("add", player), ("remove", player), ("make", player),
+                                                              ("like", player), ("like", player), ("make", player)]
+    songs = [call[3] if call[0] == "make" else call[2] for call in changes.calls]
+    # The library's own songs, by Feishin's ids - the one playing, then the one before it.
+    assert [song and song["id"] for song in songs] == ["s2", "s2", "s2", "s2", "s1", None]
+    # Nothing is asked of Feishin itself: the playlists and likes are Navidrome's.
+    assert satellite.asked == []
+
+
+def test_a_feishin_song_not_in_the_library_is_said_so_and_nothing_changed(make_executor, make_feishin):
+    # Feishin signed in somewhere else: its song isn't one of Nova's, so no other song is touched.
+    player, _ = make_feishin(_feishin_state(ids=("elsewhere-1", "elsewhere-2"), index=1))
+    changes = RecordingPlaylistChanges()
+    executor = make_executor(player, playlist_changes=changes)
+    for action in PLAYLIST_ACTIONS:
+        result = executor.execute(action)
+        assert (result.ok, result.say) == (False, NOT_IN_LIBRARY), action.tool
+        last = executor.execute(Action(action.tool, {**action.params, "song": "last"}, from_model=True))
+        assert (last.ok, last.say) == (False, NOT_IN_LIBRARY), action.tool
+    assert changes.calls == []
+
+    # With nothing in Feishin it's nothing playing, and before its first song there's no last one.
+    empty, _ = make_feishin(_feishin_state(ids=()))
+    result = make_executor(empty, playlist_changes=changes).execute(PLAYLIST_ACTIONS[3])
+    assert (result.ok, result.say) == (False, "Nothing's playing.")
+    first, _ = make_feishin(_feishin_state(ids=("s1", "s2"), index=0))
+    result = make_executor(first, playlist_changes=changes).execute(
+        Action("like_song", {"song": "last"}, from_model=True))
+    assert (result.ok, result.say) == (False, "There isn't a last song.")
+    assert changes.calls == []
+
+
+def test_find_new_music_plays_in_feishin(make_executor, make_feishin, make_config):
+    from test_feishin import song
+
+    answers = {"getPlaylists": {"playlists": {"playlist": [{"id": "pl7", "name": "New Music", "owner": "nova"}]}},
+               "getPlaylist": {"playlist": {"entry": [song(1), song(2)]}}}
+    player, satellite = make_feishin(answers=answers)
+    config = make_config(new_music={"playlist": "New Music"})
+    result = make_executor(player, config=config, new_music=FakeNewMusic({"New Music": "pl7"})).execute(FIND_NEW)
+    assert (result.ok, result.say) == (True, "Playing New Music")
+    assert satellite.asked[0][0] == "play_songs" and sorted(satellite.asked[0][1]["ids"]) == ["s1", "s2"]

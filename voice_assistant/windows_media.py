@@ -229,6 +229,15 @@ class WindowsMedia:
                     logger.warning(f"Couldn't show Nova's music in Windows' media controls: {e}")
                 self._failing = True
 
+    def release_keys(self):
+        """
+        Nothing, as MacMedia.release_keys is on a Mac: on Windows the media keys go to the media session
+        last playing, Feishin's while it plays, and Nova's shows nothing while the music plays there.
+        """
+
+    def take_keys(self):
+        """Nothing - see release_keys."""
+
     def close(self):
         """Lets go of the buttons and switches the controls off, as the satellite stops - and lets the owning thread go."""
         self._do(self._close_now, JOB_WAIT)

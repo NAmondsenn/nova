@@ -10,6 +10,7 @@ import hashlib
 import io
 import logging
 import os
+import random
 import shutil
 import subprocess
 import threading
@@ -24,9 +25,9 @@ np = pytest.importorskip("numpy")
 
 from voice_assistant import network
 from voice_assistant import volume as volume_module
-from voice_assistant.navidrome import (CLEAN_VERSIONS, VERSIONS, WRONG_LOGIN, NavidromeError, NavidromeLibrary,
-                                       NavidromePlayer, best, closest_playlist, is_clean, likeness, marked_clean,
-                                       same_song, split_by, version_of)
+from voice_assistant.navidrome import (CLEAN_VERSIONS, MOST_SONGS, VERSIONS, WRONG_LOGIN, NavidromeChooser,
+                                       NavidromeError, NavidromeLibrary, NavidromePlayer, best, closest_playlist,
+                                       is_clean, likeness, marked_clean, same_song, split_by, version_of)
 from voice_assistant.volume import VolumeControl
 
 
@@ -118,6 +119,16 @@ def make_library():
         library = NavidromeLibrary("http://navidrome.local:4533/", "nova", "secret")
         library._session = FakeNavidrome(answers or {})
         return library
+
+    return factory
+
+
+@pytest.fixture
+def make_chooser():
+    def factory(answers=None):
+        chooser = NavidromeChooser("http://navidrome.local:4533/", "nova", "secret")
+        chooser._session = FakeNavidrome(answers or {})
+        return chooser
 
     return factory
 
@@ -668,6 +679,116 @@ def test_no_album_is_no_tracks(make_library):
     library = make_library({"search3": {"searchResult3": {}}})
     assert library.find_album_tracks("Rumours", "Fleetwood Mac") == []
     assert [endpoint for endpoint, _ in library._session.requests] == ["search3", "search3"]
+
+
+def _random_songs(count):
+    return [{"id": f"r{n}", "title": f"Random {n}", "artist": "Band"} for n in range(count)]
+
+
+def _library_for_choosing():
+    """Answers for every kind of thing asked for, so one dict serves a player and a chooser alike."""
+    return {
+        "search3": lambda params: {"searchResult3": {
+            "song": [{"id": "9", "title": "Gooba (Remix)", "artist": "Someone"},
+                     {"id": "1", "title": "Gooba", "artist": "6ix9ine"},
+                     {"id": "2", "title": "Fefe", "artist": "6ix9ine"},
+                     {"id": "3", "title": "Keke", "artist": "6ix9ine"}],
+            "album": [{"id": "a1", "name": "The Chronic", "artist": "Dr. Dre"}],
+            "artist": [{"id": "d4", "name": "Drake", "albumCount": 2}]}},
+        "getArtist": {"artist": {"album": [{"id": "al1"}, {"id": "al2"}]}},
+        "getAlbum": lambda params: {"album": {"song": [
+            {"id": f"{params['id']}-{n}", "title": f"Track {n}", "artist": "x"} for n in range(3)]}},
+        "getPlaylists": {"playlists": {"playlist": [{"id": "p1", "name": "Workout Mix"}]}},
+        "getPlaylist": {"playlist": {"entry": SONGS}},
+        "getSongsByGenre": {"songsByGenre": {"song": SONGS[:3]}},
+        "getRandomSongs": {"randomSongs": {"song": _random_songs(3)}},
+    }
+
+
+@pytest.mark.parametrize("query, search_type, said", [
+    ("Gooba by 6ix9ine", "track", "Gooba by 6ix9ine"),
+    ("Gooba by 6ix9ine", None, "Gooba by 6ix9ine"),
+    ("Drake", "artist", "Drake"),
+    ("The Chronic by Dr. Dre", "album", "The Chronic by Dr. Dre"),
+    ("workout", "playlist", "Workout Mix"),
+    ("liked songs", "playlist", "your liked songs"),
+    ("jazz", "playlist", "some jazz"),
+    (None, None, "your liked songs"),
+])
+def test_songs_for_matches_what_play_queues(make_player, make_chooser, query, search_type, said):
+    answers = _library_for_choosing()
+    answers["getStarred2"] = {"starred2": {"song": SONGS[:2]}}
+    if said == "some jazz":
+        # No playlist of that name, so the songs tagged with the genre.
+        answers["getPlaylists"] = {"playlists": {"playlist": []}}
+    player = make_player(answers)
+    # The same shuffle for both, so the order each gives can be compared.
+    random.seed(7)
+    result = player.play(query, search_type)
+    random.seed(7)
+    songs, chosen = make_chooser(answers).songs_for(query, search_type)
+
+    assert result == {"success": True, "message": f"Playing {said}"}
+    assert chosen == said
+    assert [song["id"] for song in songs] == [song["id"] for song in player._queue]
+
+
+def test_songs_for_with_nothing_asked_for_and_no_liked_songs_is_a_random_few(make_player, make_chooser):
+    answers = _library_for_choosing()
+    answers["getStarred2"] = {"starred2": {}}
+    player = make_player(answers)
+    assert player.play()["message"] == "Playing something from your library"
+    songs, said = make_chooser(answers).songs_for(None, None)
+    assert said == "something from your library"
+    assert [song["id"] for song in songs] == [song["id"] for song in player._queue] == ["r0", "r1", "r2"]
+
+
+def test_songs_for_finds_nothing_as_play_does_and_raises_what_the_finders_raise(make_chooser):
+    chooser = make_chooser({"search3": {"searchResult3": {}}})
+    assert chooser.songs_for("Gooba by 6ix9ine", "track") == ([], "")
+    down = make_chooser({"search3": requests.ConnectionError("down")})
+    with pytest.raises(requests.RequestException):
+        down.songs_for("Gooba", "track")
+
+
+def test_songs_for_is_never_more_than_the_most_a_queue_holds(make_player, make_chooser):
+    answers = {"getStarred2": {"starred2": {"song": _random_songs(MOST_SONGS + 50)}}}
+    songs, _ = make_chooser(answers).songs_for(None, None)
+    player = make_player(answers)
+    player.play()
+    assert len(songs) == len(player._queue) == MOST_SONGS
+
+
+@pytest.mark.parametrize("name, exact, playlist_id, said", [
+    ("workout", False, None, "Workout Mix"),
+    ("liked songs", False, None, "your liked songs"),
+    ("Workout Mix", True, None, "Workout Mix"),
+    ("Anything", True, "p1", "Workout Mix"),
+])
+def test_playlist_songs_matches_play_playlist(make_player, make_chooser, name, exact, playlist_id, said):
+    answers = _library_for_choosing()
+    answers["getStarred2"] = {"starred2": {"song": SONGS[:2]}}
+    player = make_player(answers)
+    random.seed(11)
+    result = player.play_playlist(name, exact, playlist_id)
+    random.seed(11)
+    songs, chosen = make_chooser(answers).playlist_songs(name, exact, playlist_id)
+
+    assert result == {"success": True, "message": f"Playing {said}"}
+    assert chosen == said
+    assert [song["id"] for song in songs] == [song["id"] for song in player._queue]
+
+
+def test_playlist_songs_which_isnt_there_is_none_and_never_more_than_the_most(make_chooser):
+    assert make_chooser({"getPlaylists": {}}).playlist_songs("Nothing", False) == ([], "")
+    big = {"getPlaylists": {"playlists": {"playlist": [{"id": "p1", "name": "Big"}]}},
+           "getPlaylist": {"playlist": {"entry": _random_songs(MOST_SONGS + 50)}}}
+    songs, said = make_chooser(big).playlist_songs("Big")
+    assert said == "Big" and len(songs) == MOST_SONGS
+
+
+def test_the_player_is_a_chooser(make_player):
+    assert isinstance(make_player(), NavidromeChooser)
 
 
 def test_the_new_music_playlist_is_only_ever_the_exact_name(make_player):

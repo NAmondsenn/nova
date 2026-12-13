@@ -35,4 +35,7 @@ sounddevice==0.5.5
 soundfile==0.14.0
 soxr==1.1.0
 typing_extensions==4.16.0
+# websocket-client, for driving Feishin through its remote control (voice_assistant/feishin_remote.py,
+# docs/decisions/0046): pure Python with no dependencies, at the PC's and the brain's version.
+websocket-client==1.9.2
 zstandard==0.25.0

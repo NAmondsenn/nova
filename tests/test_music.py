@@ -6,10 +6,14 @@ chosen, using fakes in place of the players themselves.
 
 import logging
 import time
+from types import SimpleNamespace
 
 import pytest
 
+from voice_assistant import spotify_controller
+from voice_assistant.feishin import FeishinPlayer
 from voice_assistant.music import MusicHold, make_player, means_liked_songs, why_no_player
+from voice_assistant.navidrome import NavidromePlayer
 
 
 class FakeMusic:
@@ -152,6 +156,95 @@ def test_what_the_page_says_is_missing_is_what_kept_the_player_from_being_made(
     assert make_player(config, speaker=None, volume=None) is None
     said = why_no_player(config)
     assert "Recent problems" not in said and said in caplog.text
+
+
+@pytest.mark.parametrize("music_in, player, machine, drives, satellite, wanted", [
+    # All three: set to Feishin, Navidrome the player, and a PC or a Mac.
+    ("feishin", "navidrome", "pc", True, True, "feishin"),
+    ("feishin", "navidrome", "mac", True, True, "feishin"),
+    # Whatever its hello said: Nova never plays the music itself on a computer set to Feishin.
+    ("feishin", "navidrome", "pc", False, True, "feishin"),
+    # Any one missing is the player as it always was.
+    ("nova", "navidrome", "pc", True, True, "navidrome"),
+    ("feishin", "spotify", "pc", True, True, "spotify"),
+    ("feishin", "navidrome", "pi", True, True, "navidrome"),
+    ("feishin", "navidrome", None, True, True, "navidrome"),
+    # With no satellite there's nothing for Feishin to play on.
+    ("feishin", "navidrome", "pc", True, False, "navidrome"),
+])
+def test_make_player_gives_feishin_only_when_all_three_hold(make_config, monkeypatch, music_in, player, machine,
+                                                           drives, satellite, wanted):
+    for key, value in [("SPOTIFY_CLIENT_ID", "client-id"), ("SPOTIFY_CLIENT_SECRET", "client-secret"),
+                       ("SPOTIFY_REDIRECT_URI", "http://127.0.0.1:8888/callback"), ("NAVIDROME_PASSWORD", "secret")]:
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(NavidromePlayer, "from_config", lambda *args, **kwargs: "navidrome")
+    monkeypatch.setattr(spotify_controller, "SpotifyController", lambda **kwargs: "spotify")
+    config = make_config(music={"player": player}, navidrome={"url": "http://nd:4533", "username": "nova"})
+    computer = SimpleNamespace(name="pc", machine=machine, feishin=drives, connected=True, feishin_state=None,
+                               on_feishin_state=None)
+
+    made = make_player(config, speaker=None, volume=None, satellite=computer if satellite else None,
+                       music_in=music_in, machine=machine, push_to_talk=True)
+
+    if wanted == "feishin":
+        assert isinstance(made, FeishinPlayer) and made.satellite is computer
+        made.close()
+    else:
+        assert made == wanted
+
+
+def test_feishin_only_for_a_push_to_talk_computer(make_config):
+    # Only the app on a push-to-talk computer drives Feishin: one listening for a wake word keeps Nova's player.
+    from voice_assistant.music import in_feishin
+
+    config = make_config(music={"player": "navidrome"})
+    assert in_feishin(config, "pc", "feishin", push_to_talk=True) is True
+    assert in_feishin(config, "pc", "feishin", push_to_talk=False) is False
+    assert in_feishin(config, "mac", "feishin") is False
+
+
+def test_a_player_swapped_in_while_the_music_is_held_is_held_and_let_go_with_it():
+    # The setting changed while Nova talks: the new player is paused for it too, and comes back
+    # with the hold, never the old one, which is closed.
+    old, new = FakeMusic(), FakeMusic()
+    hold = MusicHold(old)
+    hold.hold()
+    hold.wait()
+    hold.swap(new)
+    hold.wait()
+    hold.release()
+    hold.wait()
+    assert old.calls == ["pause"]
+    assert new.calls == ["pause", "resume"]
+
+
+def test_feishin_swapped_out_while_held_is_carried_on_at_once():
+    # Going from Feishin to Nova while Nova talks: nothing else would ever bring Feishin back, as the
+    # hold's release now goes to Nova's new player.
+    old, new = FakeMusic(), FakeMusic()
+    old.plays_on_its_own = True
+    hold = MusicHold(old)
+    hold.hold()
+    hold.wait()
+    hold.swap(new)
+    hold.wait()
+    assert old.calls == ["pause", "resume"]
+    assert new.calls == ["pause"]
+    hold.release()
+    hold.wait()
+    assert old.calls == ["pause", "resume"]
+    assert new.calls == ["pause", "resume"]
+
+
+def test_a_player_swapped_in_with_nothing_held_is_left_alone():
+    old, new = FakeMusic(), FakeMusic()
+    hold = MusicHold(old)
+    hold.swap(new)
+    hold.wait()
+    assert hold.player is new and new.calls == []
+    hold.hold()
+    hold.wait()
+    assert new.calls == ["pause"] and old.calls == []
 
 
 def test_liked_songs_are_recognised_when_misheard():
