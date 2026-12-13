@@ -34,6 +34,8 @@ NO_HOME = "which isn't set up. Add its address on the settings page, in Everythi
 NO_PLAYER = "Music needs a music player, which isn't set up. Choose Navidrome or Spotify on the settings page, in Music."
 # And Google's, for the calendar.
 NO_GOOGLE = "The calendar needs Google, which isn't set up. Add its client ID and secret on the settings page, in Keys."
+# And ntfy's, for notifications both ways.
+NO_NTFY = "Notifications need ntfy, which isn't set up. Add your ntfy server on the settings page, in Notifications."
 # And SoulSync's.
 NO_SOULSYNC = "which isn't set up. Add its address on the settings page, in Music, and its key in Keys."
 
@@ -1956,7 +1958,7 @@ def test_notifications_are_only_offered_once_ntfy_is_set_up():
     tools = {"send_to_phone", "read_notifications", "tell_me_more"}
     assert tools <= offered(ActionExecutor(ntfy=FakeNtfy()))
     assert not tools & offered(ActionExecutor())
-    assert ActionExecutor().execute(Action("read_notifications")).say == "Notifications aren't set up yet."
+    assert ActionExecutor().execute(Action("read_notifications")).say == NO_NTFY
 
 
 class FakeBatteries:
@@ -2492,8 +2494,8 @@ def test_a_partial_send_says_which_device_got_it():
 
 
 @pytest.mark.parametrize("ntfy, trouble", [
-    (None, "Notifications aren't set up yet."),
-    (FakeNtfy(phone=""), "There's nowhere set up to send things to your phone."),
+    (None, NO_NTFY),
+    (FakeNtfy(phone=""), "Sending to your phone needs its ntfy topic, which isn't set up. Add it on the settings page, in Notifications."),
 ])
 def test_the_rest_are_sent_to_when_the_phone_among_them_cant_be(ntfy, trouble):
     # "All" finds the phone and the Mac, and the Mac doesn't need ntfy.
@@ -2526,10 +2528,9 @@ def test_send_to_phone_is_offered_with_ntfy_or_home_assistant():
     assert schema["description"].endswith(
         "Give device only when the user names one other than their phone, e.g. 'mac' or 'tablet'.")
     assert "send_to_phone" not in offered(ActionExecutor())
-    assert ActionExecutor().execute(Action("send_to_phone")).say == "Notifications aren't set up yet."
+    assert ActionExecutor().execute(Action("send_to_phone")).say == NO_NTFY
     # With only Home Assistant, the phone has no ntfy to go by.
-    assert ActionExecutor(home=FakeAppHome([])).execute(Action("send_to_phone")).say == (
-        "Notifications aren't set up yet.")
+    assert ActionExecutor(home=FakeAppHome([])).execute(Action("send_to_phone")).say == NO_NTFY
 
 
 def test_a_private_reply_is_kept_private():

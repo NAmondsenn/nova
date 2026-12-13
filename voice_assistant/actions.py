@@ -64,7 +64,7 @@ UNAVAILABLE = {
     "weather": f"The weather needs Home Assistant, which isn't set up. {SET_UP_HOME}",
     "home": f"That needs Home Assistant, which isn't set up. {SET_UP_HOME}",
     "memory": "I can't remember things right now.",
-    "ntfy": "Notifications aren't set up yet.",
+    "ntfy": "Notifications need ntfy, which isn't set up. Add your ntfy server on the settings page, in Notifications.",
     "batteries": f"Battery levels need Home Assistant, which isn't set up. {SET_UP_HOME}",
     "lists": f"Lists need Home Assistant, which isn't set up. {SET_UP_HOME}",
     "pc": f"Your PC's power needs Home Assistant, which isn't set up. {SET_UP_HOME}",
@@ -3487,7 +3487,7 @@ class ActionExecutor:
                 # Read once, so a topic cleared on the settings page meanwhile is never sent to as "".
                 phone = self.ntfy.phone
                 if not phone:
-                    trouble = "There's nowhere set up to send things to your phone."
+                    trouble = "Sending to your phone needs its ntfy topic, which isn't set up. Add it on the settings page, in Notifications."
         # Said at once if the phone is all there is to send to - else after the others have it,
         # which don't need ntfy.
         if trouble and not others:

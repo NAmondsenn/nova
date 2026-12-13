@@ -4500,10 +4500,10 @@ def test_sending_says_how_each_device_is_reached(files):
     # isn't one Nova can send to.
     assert page.home_choices_state()["sending"] == [
         {"name": "MacBook", "how": "Through Home Assistant"},
-        {"name": "S25 Ultra", "how": "Through ntfy, to the topic under Notifications"}]
+        {"name": "S25 Ultra", "how": "Through ntfy, to the topic in Notifications"}]
     page, home = _home_page(files)
     assert page.home_choices_state()["sending"][1] == {
-        "name": "S25 Ultra", "how": "Through ntfy, once a topic for your phone is set under Notifications"}
+        "name": "S25 Ultra", "how": "Through ntfy, once a topic for your phone is set in Notifications"}
 
 
 def test_the_lists_weather_and_pcs_are_shown_and_chosen_from_the_page(files, monkeypatch, caplog):

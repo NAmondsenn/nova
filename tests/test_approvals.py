@@ -167,8 +167,8 @@ def test_no_way_refuses_with_the_words(tmp_path, made):
     assert world.service.gate("Remove 'Dentist'", do, "kitchen") == {"success": False, "message": NO_WAY}
     assert do.runs == 0
     assert world.service.request("Remove 'Dentist'").outcome == "no_way"
-    assert NO_WAY == ("That needs your OK, but there's no way to give it yet. "
-                      "Add a passkey on Nova's settings page.")
+    assert NO_WAY == ("That needs your OK, but there's no way to give it. "
+                      "Add a passkey on Nova's settings page, in Approvals.")
 
 
 def test_a_passkey_with_no_phone_topic_is_told_the_topic_is_what_is_missing(tmp_path, made):
@@ -182,7 +182,7 @@ def test_a_passkey_with_no_phone_topic_is_told_the_topic_is_what_is_missing(tmp_
         assert world.service.request("Remove 'Dentist'").outcome == "no_way"
     assert do.runs == 0
     assert NO_PHONE_TOPIC == ("That needs your OK, but Nova can't send it to your phone: set the phone's "
-                              "ntfy topic on Nova's settings page, under Notifications.")
+                              "ntfy topic on Nova's settings page, in Notifications.")
 
 
 def test_a_computer_that_approves_but_is_away_is_told_to_wake_it(tmp_path, made):
@@ -191,7 +191,7 @@ def test_a_computer_that_approves_but_is_away_is_told_to_wake_it(tmp_path, made)
     assert world.service.gate("Remove 'Dentist'", do, "kitchen") == {"success": False, "message": NOT_CONNECTED}
     assert do.runs == 0
     assert NOT_CONNECTED == ("That needs your OK, but the computer you approve on isn't connected. "
-                             "Wake it, or add a passkey on Nova's settings page.")
+                             "Wake it, or add a passkey on Nova's settings page, in Approvals.")
     # One whose list can't be read is no way to name: the words are the plain ones.
     world = World(tmp_path / "b", made, passkey=False, guards=lambda: 1 / 0)
     assert world.service.gate("Remove 'Dentist'", do, "kitchen") == {"success": False, "message": NO_WAY}

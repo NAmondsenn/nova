@@ -1409,8 +1409,8 @@ class SettingsPage:
         sending = []
         for device in sorted(devices, key=lambda each: (each.name.lower(), each.id)):
             if device.phone:
-                how = ("Through ntfy, to the topic under Notifications" if ntfy and ntfy.phone
-                       else "Through ntfy, once a topic for your phone is set under Notifications")
+                how = ("Through ntfy, to the topic in Notifications" if ntfy and ntfy.phone
+                       else "Through ntfy, once a topic for your phone is set in Notifications")
             elif device.notify:
                 how = "Through Home Assistant"
             else:
