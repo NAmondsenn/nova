@@ -38,8 +38,8 @@ NOTHING_RINGING = {"insistent": False, "insistent_entries": [], "reminder": None
 
 # What start() sets afresh for each request: what was ringing as it began, how it began, and the
 # questions asked in it - kept aside by aside().
-TURN = ("ringing", "talked_over", "pressed", "follow_ups", "reminder_offered", "reminder_answer_pending",
-        "asked_first")
+TURN = ("ringing", "talked_over", "pressed", "ignore_lone_word", "follow_ups", "reminder_offered",
+        "reminder_answer_pending", "asked_first")
 
 # Seconds to wait for Home Assistant's lights before asking Claude without them. Every
 # request to Claude includes the lights, so a Home Assistant which is slow or down must
@@ -103,6 +103,9 @@ class Reply:
             for which model an open conversation notes answered it.
         not_for_me: Whether Claude took what was heard for speech from what's playing, so
             nobody answered it - which an open conversation counts towards its end.
+        ignored: Whether it was a lone word heard between an open conversation's turns, taken
+            for a mishearing: nothing is said or done, and the conversation neither keeps it
+            as a turn nor counts it towards its end, as it may as well be the user's own "Okay.".
     """
     say: str = ""
     sounds: List[Tuple[str, str]] = field(default_factory=list)
@@ -111,6 +114,7 @@ class Reply:
     after: List[Callable[[], Dict]] = field(default_factory=list)
     claude_answered: bool = False
     not_for_me: bool = False
+    ignored: bool = False
 
 
 class Conversation:
@@ -184,7 +188,8 @@ class Conversation:
         """Whether a success is confirmed with the chime, as it is set now."""
         return self._chime_enabled() if callable(self._chime_enabled) else self._chime_enabled
 
-    def start(self, ringing: Optional[Dict] = None, talked_over: bool = False, pressed: bool = False):
+    def start(self, ringing: Optional[Dict] = None, talked_over: bool = False, pressed: bool = False,
+              ignore_lone_word: bool = False):
         """
         Starts a new conversation, as the wake word is heard.
 
@@ -196,10 +201,15 @@ class Conversation:
                 reply, which was stopped there and then.
             pressed: True when it began on a press of a key, which is deliberate - so
                 nothing said in it is taken for speech from what's playing.
+            ignore_lone_word: True for a turn heard through an open conversation's open
+                listen, with no wake word, press or typing before it, while the setting
+                for it is on: a lone word there which no rule takes is ignored - see
+                _lone_word.
         """
         self.ringing = ringing or dict(NOTHING_RINGING)
         self.talked_over = talked_over
         self.pressed = pressed
+        self.ignore_lone_word = ignore_lone_word
         # Counted per conversation, not per question, so a long back and forth still
         # ends after the cap is reached.
         self.follow_ups = 0
@@ -355,6 +365,12 @@ class Conversation:
         else:
             result = self.intents.match(text)
         local = result is not None
+        # A lone word between an open conversation's turns, which none of the rules above took: most
+        # likely a mishearing, so it isn't Claude's to answer - see _lone_word.
+        if not local and self.ignore_lone_word and not follow_up and not in_routine and _lone_word(text):
+            timeline.note(outcome="lone_word")
+            logger.info("A lone word between a conversation's turns, so ignored")
+            return Reply(ignored=True)
         claude_answered = not local
         # "Think harder", by the user's words: the conversation moves up, and what is asked of the bigger
         # model is answered as any other of Claude's answers is, from here.
@@ -672,6 +688,22 @@ class Conversation:
 def _power(action: Action) -> bool:
     """Whether an action would shut down or restart a computer."""
     return action.tool in POWER_TOOLS and action.params.get("action") in ("off", "restart")
+
+
+def _lone_word(text: str) -> bool:
+    """
+    Whether what was heard is one word which is neither a question nor a plain yes or no - "Lasso.",
+    "Gold.", "Okay." - and so, heard between an open conversation's turns with no wake word or press
+    before it, as likely a cough, a door or a voice from the next room as the user. Nothing guards
+    such a turn but the words themselves, and Claude, asked, answers the word - often with a question,
+    which the next noise then answers.
+
+    What it costs is a real one-word remark or request there ("Exactly.", "Leeds.", "Jazz."), which
+    has to be said in more words, with the wake word or a press, or typed. "Why?", "Yes." and "No."
+    are kept, as are the commands and end phrases the local rules take first.
+    """
+    return (len(re.findall(r"[^\W_]+(?:'[^\W_]+)*", text)) == 1 and not text.rstrip().endswith("?")
+            and agreed(text) is None)
 
 
 def agreed(text: str) -> Optional[bool]:

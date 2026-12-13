@@ -244,13 +244,18 @@ class ScriptedConversation:
         self.started = []
         self.pressed = []
         self.heard = []
+        # Whether a lone word was to be ignored, as each thing heard found it - see Conversation.start.
+        self.ignore_lone_word = False
+        self.lone = []
 
-    def start(self, ringing=None, talked_over=False, pressed=False):
+    def start(self, ringing=None, talked_over=False, pressed=False, ignore_lone_word=False):
         self.started.append(talked_over)
         self.pressed.append(pressed)
+        self.ignore_lone_word = ignore_lone_word
 
     def handle(self, text, follow_up=False, timeline=None):
         self.heard.append((text, follow_up))
+        self.lone.append(self.ignore_lone_word)
         return self.replies.pop(0)
 
 
@@ -5193,6 +5198,62 @@ def test_silence_and_noise_between_turns_say_nothing(brain, connect, make_sessio
     assert _sounds(pi) == ["listening.wav", "listening.wav"]
     assert wait_for(lambda: len(pi.messages("listen")) >= 5, seconds=TURNS)
     assert brain.open_conversation.on_at(session.satellite.name)
+    _ended(session)
+
+
+def test_lone_words_between_turns_are_said_nothing_to_and_never_end_the_conversation(brain, connect, make_session,
+                                                                                     monkeypatch):
+    # Each used to go to Claude and be answered. Ignored, they are no turn at all: they don't put off the
+    # quiet spell, and - unlike speech from a film - any number in a row leaves the conversation on.
+    given = []
+    brain.open_conversation = OpenConversation(lambda: {"enabled": True},
+                                               ended=lambda exchanges, number: given.append(exchanges))
+    satellite, pi = connect(conversations=True)
+    session = make_session(satellite)
+    asked = []
+    monkeypatch.setattr(session.llm, "process_query", lambda text, **kwargs: asked.append(text) or {
+        "response": "Lasso what?", "actions": [], "success": True})
+    brain.stt.texts = ["Let's talk.", "Lasso.", "Gold.", "Bus.", "Exactly.", "What time is it?"]
+    pi.answers = [said(before=0, after=2) for _ in range(5)]
+    running(session)
+
+    pi.wake(said())
+    assert wait_for(lambda: len(brain.tts.said) >= 2 and len(pi.messages("listen")) >= 6, seconds=TURNS)
+    assert asked == [] and brain.tts.said[0] == "Go ahead." and brain.tts.said[1].startswith("It's ")
+    assert len(brain.tts.said) == 2 and brain.open_conversation.on_at(satellite.name)
+    _ended(session)
+    assert [exchange["user"] for exchange in given[0]] == ["What time is it?"]
+
+
+def test_only_a_turn_heard_with_no_wake_word_press_or_typing_has_a_lone_word_ignored(brain, connect, make_session):
+    session, pi = _in_a_conversation(brain, connect, make_session, Reply(say="Which city?", listen_again=True),
+                                     Reply(say="Okay."), Reply(say="Right."), Reply(say="Sure."))
+    brain.stt.texts = ["Hello.", "Leeds.", "Tomorrow."]
+    pi.answers = [said(before=0, after=2), said(before=0, after=2)]
+    _sending_quiet(pi)
+    running(session)
+
+    pi.wake(said())
+    assert wait_for(lambda: len(brain.tts.said) >= 3 and len(pi.messages("listen")) >= 3, seconds=TURNS)
+    # Typed while it waits for the next turn: never a mishearing.
+    session.ask("Jazz")
+    assert wait_for(lambda: len(brain.tts.said) >= 4, seconds=TURNS)
+    assert session.conversation.heard == [("Hello.", False), ("Leeds.", True), ("Tomorrow.", False), ("Jazz", False)]
+    # After the wake word, no; the answer to a question is told apart by being one; the open turn, yes.
+    assert session.conversation.lone[0] is False and session.conversation.lone[2:] == [True, False]
+    _ended(session)
+
+
+def test_with_the_setting_off_no_lone_word_is_ignored(brain, connect, make_session):
+    session, pi = _in_a_conversation(brain, connect, make_session, Reply(say="Okay."), Reply(say="Right."))
+    brain.config.data["conversation"] = {"ignore_lone_words": False}
+    brain.stt.texts = ["Hello.", "Leeds."]
+    pi.answers = [said(before=0, after=2)]
+    running(session)
+
+    pi.wake(said())
+    assert wait_for(lambda: len(brain.tts.said) >= 2, seconds=TURNS)
+    assert session.conversation.lone == [False, False]
     _ended(session)
 
 

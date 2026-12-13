@@ -2570,6 +2570,7 @@ def test_the_conversation_settings_are_on_the_page_used_straight_away(files):
             "conversation.pause_seconds": ("Seconds of quiet which end your turn", 1.5),
             "conversation.longest_turn": ("Longest turn, in seconds", 90),
             "conversation.idle_minutes": ("Minutes of quiet which end a conversation", 5),
+            "conversation.ignore_lone_words": ("Ignore a lone word between turns", True),
             "conversation.talk_over": ("What cuts in on a reply", "voice_at_computers"),
             "conversation.dip_level": ("How far a reply turns down when you talk", 0.3),
             "conversation.bigger_model": ("Model for planning", "claude-sonnet-5-5"),
@@ -2580,6 +2581,7 @@ def test_the_conversation_settings_are_on_the_page_used_straight_away(files):
     for key, (label, value) in rows.items():
         assert (shown[key]["label"], shown[key]["value"], shown[key]["used"]) == (label, value, NOW), key
     assert shown["conversation.enabled"]["kind"] == shown["conversation.switch_itself"]["kind"] == "yes/no"
+    assert shown["conversation.ignore_lone_words"]["kind"] == "yes/no"
     assert shown["conversation.talk_over"]["choices"] == ["voice_at_computers", "voice", "wake_word_or_press"]
     assert shown["conversation.bigger_model"]["choices"] == ["claude-sonnet-5-5", "claude-opus-5-5"]
     for key, low, high in (("pause_seconds", 0.6, 5), ("longest_turn", 15, 300), ("idle_minutes", 1, 30),
@@ -2588,7 +2590,8 @@ def test_the_conversation_settings_are_on_the_page_used_straight_away(files):
         assert (row["min"], row["max"]) == (low, high), key
 
     changes = {"conversation.enabled": False, "conversation.pause_seconds": 2.5, "conversation.longest_turn": 120,
-               "conversation.idle_minutes": 10, "conversation.talk_over": "wake_word_or_press",
+               "conversation.idle_minutes": 10, "conversation.ignore_lone_words": False,
+               "conversation.talk_over": "wake_word_or_press",
                "conversation.dip_level": 0.5, "conversation.bigger_model": "claude-opus-5-5",
                "conversation.switch_itself": False, "conversation.history_exchanges": 150}
     result = page.save_settings(changes, LOGIN)

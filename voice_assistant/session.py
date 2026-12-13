@@ -1876,7 +1876,8 @@ class Session:
                 ringing = self.brain.clock.ringing_state(
                     satellite=heard_in(self.brain.room_of(self.satellite.name)))
                 with self._conversation_lock:
-                    self.conversation.start(ringing, talked_over=True, pressed=pressed)
+                    self.conversation.start(ringing, talked_over=True, pressed=pressed,
+                                            ignore_lone_word=not pressed and self._lone_words_ignored())
                 self._open_answer()
                 feed, listen_from = cut_in["feed"], cut_in["from"]
             else:
@@ -1887,7 +1888,10 @@ class Session:
                     ringing = self.brain.clock.ringing_state(
                         satellite=heard_in(self.brain.room_of(self.satellite.name)))
                     with self._conversation_lock:
-                        self.conversation.start(ringing)
+                        # Heard with no wake word or press, a lone word is most likely a mishearing - which
+                        # something typed never is.
+                        self.conversation.start(
+                            ringing, ignore_lone_word=typed is None and self._lone_words_ignored())
                     if typed is not None:
                         # The listen the reply before left open isn't wanted for it.
                         self._let_go_of_open_feed()
@@ -1916,6 +1920,10 @@ class Session:
                 if self._open_feed is feed:
                     self._open_feed = None
             timeline.save(self.latency_file)
+
+    def _lone_words_ignored(self) -> bool:
+        """Whether a lone word heard between a conversation's turns is ignored, as the setting is now."""
+        return bool(self.brain.config.section("conversation").get("ignore_lone_words", True))
 
     def _carried(self) -> Optional[Tuple[AudioFeed, int]]:
         """
@@ -2425,6 +2433,10 @@ class Session:
 
         # Looked at first, as for a turn heard - see _handle_interaction.
         conversation_on = self._conversation_here()
+        # A turn of a conversation typed while its open listen waited was begun as one to be heard (see
+        # _open_turn): typed, a lone word is never a mishearing.
+        with self._conversation_lock:
+            self.conversation.ignore_lone_word = False
         # So Claude is told it was typed, not said - see _here.
         self._typing = True
         try:
@@ -2498,8 +2510,9 @@ class Session:
         if reply.shown:
             self._show(f"{self.assistant_name}: {reply.shown}")
         say = reply.say
-        if cut_short and not reply.not_for_me:
-            # Whatever the reply, even only a sound - but never to speech from what's playing.
+        if cut_short and not reply.not_for_me and not reply.ignored:
+            # Whatever the reply, even only a sound - but never to speech from what's playing, nor to a
+            # lone word taken for a mishearing.
             say = f"{CUT_SHORT} {say}".strip()
         heard_over = None
         if say:
@@ -2534,6 +2547,10 @@ class Session:
         if self._closed.is_set():
             # A turn finished by a session the brain has let go of, perhaps replaced by now: one on at the
             # satellite is the new session's, which this turn was never in.
+            return
+        if reply.ignored:
+            # A lone word taken for a mishearing is no turn at all: it neither puts off the quiet spell
+            # nor counts towards the end, as speech from a film does - it may be the user's own "Okay.".
             return
         if reply.not_for_me:
             if talk.not_for_nova(satellite=here, number=number):

@@ -195,6 +195,14 @@ conversation:
   # lower it if it stays listening long after you've left the room. From 1 to 30. Used
   # straight away.
   idle_minutes: 5
+  # Whether a lone word heard between a conversation's turns, with no wake word or press before
+  # it, is ignored: nothing is said, and the conversation carries on as if nothing had been heard.
+  # Between turns the microphone is open, and a cough, a door or a word from the next room is
+  # often heard as one word ("Gold."), which Nova would otherwise answer. Commands ("stop",
+  # "pause"), "yes", "no", a one-word question ("Why?") and the one-word answer to a question
+  # Nova asked are never ignored. Turn it off if Nova ignores one-word remarks you mean it to
+  # answer ("Leeds."); on, say them in more words. Used straight away.
+  ignore_lone_words: true
   # What can cut in on a reply while Nova speaks: voice_at_computers (your voice at a
   # computer with headphones on; elsewhere the wake word, or a press at a computer playing
   # aloud), voice (your voice anywhere) or wake_word_or_press (only the wake word, or a

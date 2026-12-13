@@ -218,6 +218,7 @@ EDITABLE = [
     ("conversation", "pause_seconds", "Seconds of quiet which end your turn", "now"),
     ("conversation", "longest_turn", "Longest turn, in seconds", "now"),
     ("conversation", "idle_minutes", "Minutes of quiet which end a conversation", "now"),
+    ("conversation", "ignore_lone_words", "Ignore a lone word between turns", "now"),
     ("conversation", "talk_over", "What cuts in on a reply", "now"),
     ("conversation", "dip_level", "How far a reply turns down when you talk", "now"),
     ("conversation", "bigger_model", "Model for planning", "now"),

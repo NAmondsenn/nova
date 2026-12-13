@@ -754,6 +754,85 @@ def test_stop_said_after_the_reply_has_finished_is_still_a_command():
     assert actions.run == ["control_playback"]
 
 
+# A lone word heard between an open conversation's turns
+
+def _between_turns(*replies, ignore_lone_word=True, **settings):
+    """
+    A conversation's rules for a turn heard through its open listen, with no wake word or press, one on at
+    the PC and the real local rules - with Claude, answering with the replies given, and what the actions ran.
+    """
+    talk = OpenConversation(lambda: {"enabled": True})
+    talk.start("pc")
+    llm, actions = FakeLLM(*replies), FakeActions()
+    conversation = _conversation(intents=LocalIntents(conversation=talk, satellite="pc"), llm=llm, actions=actions,
+                                 conversing=lambda: True, **settings)
+    conversation.start(ignore_lone_word=ignore_lone_word)
+    return conversation, llm, actions
+
+
+@pytest.mark.parametrize("heard", ["Lasso.", "Gold.", "Leeds", "Okay.", "Exactly!"])
+def test_a_lone_word_between_a_conversations_turns_is_ignored(heard):
+    # With no wake word or press before it, a lone word is as likely a cough, a door or the next room as the
+    # user - and each was sent to Claude, which answered it, often with a question the next noise answered.
+    conversation, llm, actions = _between_turns(_answer("Lasso what?"))
+    timeline = Timeline()
+    reply = conversation.handle(heard, timeline=timeline)
+    assert reply.ignored and not reply.not_for_me
+    assert (reply.say, reply.sounds, reply.listen_again) == ("", [], False)
+    assert llm.asked == [] and llm.remembered == [] and actions.run == []
+    assert timeline.notes["outcome"] == "lone_word"
+
+
+@pytest.mark.parametrize("heard", ["No.", "Yes.", "Sure.", "Why?", "Lasso the gold.", "Uh-huh."])
+def test_a_yes_a_no_a_question_or_more_than_a_word_between_turns_is_still_answered(heard):
+    conversation, llm, _ = _between_turns(_answer("Right."))
+    reply = conversation.handle(heard)
+    assert not reply.ignored and reply.say == "Right." and llm.asked == [heard]
+
+
+def test_a_lone_word_which_is_a_command_between_turns_is_still_acted_on():
+    # The local rules come first, so "stop" ends the conversation and "pause" is the music's.
+    conversation, llm, actions = _between_turns()
+    assert not conversation.handle("Stop.").ignored
+    conversation.start(ignore_lone_word=True)
+    assert not conversation.handle("Pause.").ignored
+    assert actions.run == ["end_conversation", "control_playback"] and llm.asked == []
+
+
+def test_a_lone_word_between_turns_still_stops_a_timer_which_is_ringing():
+    clock = FakeClock(ringing=True)
+    conversation, llm, _ = _between_turns(clock=clock)
+    assert not conversation.handle("Okay.").ignored
+    assert clock.dismissed == 1 and llm.asked == []
+
+
+def test_a_lone_word_in_answer_to_a_question_is_still_the_answer():
+    conversation, llm, _ = _between_turns(_answer("Which metal?"), _answer("Gold it is."))
+    assert conversation.handle("What should the ring be made of?").listen_again
+    reply = conversation.handle("Gold.", follow_up=True)
+    assert not reply.ignored and reply.say == "Gold it is." and llm.asked[-1] == "Gold."
+
+
+def test_a_lone_word_after_the_wake_word_a_press_or_typed_is_still_answered():
+    # Each is deliberate, so the session doesn't ask for a lone word to be ignored - nor with the setting off.
+    conversation, llm, _ = _between_turns(_answer("Leeds is in Yorkshire."), ignore_lone_word=False)
+    reply = conversation.handle("Leeds.")
+    assert not reply.ignored and reply.say == "Leeds is in Yorkshire."
+
+
+def test_a_routines_one_word_step_is_never_ignored():
+    conversation, llm, _ = _between_turns(_answer("It's sunny."))
+    reply = conversation.run_routine({"name": "Morning", "steps": ["Weather"]})
+    assert reply.say == "It's sunny." and llm.asked == ["Weather"]
+
+
+def test_a_routine_run_by_itself_leaves_the_lone_word_rule_as_the_turn_had_it():
+    conversation, _, _ = _between_turns()
+    with conversation.aside():
+        assert conversation.ignore_lone_word is False
+    assert conversation.ignore_lone_word is True
+
+
 # Speech from what's playing
 
 class FakePlaying:
