@@ -90,7 +90,7 @@ class ClockRequests:
                 return gone
             clash = self._timer_clash(label, due_at)
             if clash:
-                return {"success": False, "message": clash}
+                return clash
 
             timer_id = self._next_id
             self._next_id += 1
@@ -113,10 +113,11 @@ class ClockRequests:
             return {"success": True, "message": f"I'll remind you in {spoken_duration}.", "id": timer_id}
         return {"success": True, "message": f"Timer set for {spoken_duration}.", "id": timer_id}
 
-    def _timer_clash(self, label: Optional[str], due_at: float) -> Optional[str]:
+    def _timer_clash(self, label: Optional[str], due_at: float) -> Optional[Dict]:
         """
-        What to say if a timer would clash with one already set, else None. The caller
-        is expected to already hold the lock.
+        The refusal, if a timer would clash with one already set, else None - kept
+        private if the one set is (see set_timer). The caller is expected to already
+        hold the lock.
 
         Two plain timers due in the same minute would be indistinguishable once
         they're both running, so this is caught up front rather than leaving the user
@@ -136,7 +137,11 @@ class ClockRequests:
             existing_local = time.localtime(existing["due_at"])
             if (due_local.tm_year, due_local.tm_yday, due_local.tm_hour, due_local.tm_min) == \
                (existing_local.tm_year, existing_local.tm_yday, existing_local.tm_hour, existing_local.tm_min):
-                return f"You already have a {self._describe(existing)} for {self._spoken_due(existing['due_at'])}."
+                return self._kept_private(
+                    {"success": False,
+                     "message": f"You already have a {self._describe(existing)} for "
+                                f"{self._spoken_due(existing['due_at'])}."},
+                    f"You already have a {self._describe(existing)} at that time.", [existing])
         return None
 
     def name_pending_reminder(self, label: Optional[str] = None) -> Dict:
@@ -613,7 +618,9 @@ class ClockRequests:
                 clash = self._alarm_clash(item["hour"], item["minute"], item["repeat"], item["due_at"])
                 store = self._alarms
             else:
-                clash = self._timer_clash(item["label"], item["due_at"])
+                # The page's own, never Claude's, so said in full.
+                refused = self._timer_clash(item["label"], item["due_at"])
+                clash = refused["message"] if refused else None
                 store = self._timers
             if clash:
                 return {"success": False, "message": clash}

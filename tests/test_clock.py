@@ -315,6 +315,42 @@ def test_listing_or_cancelling_a_private_reminder_keeps_its_time_from_claude(mak
     assert gone["private"] is True and gone["told_claude"] == "Leave for Work reminder deleted."
 
 
+def test_what_was_missed_and_a_clash_keep_a_private_reminders_time_from_claude(make_clock, monkeypatch):
+    # "5 minutes ago" from now is when it rang; "for 8:10 AM" is when it rings. Either, less
+    # the arrival on the calendar, says how far away the user is.
+    now = time.time() // 60 * 60
+    monkeypatch.setattr(clock_module.time, "time", lambda: now)
+    clock = make_clock()
+    clock.set_timer(3600, label="Leave for Work", is_reminder=True, private=True)
+    [leave] = clock._timers.values()
+    clash = clock.set_timer(3600, label="Leave for Work", is_reminder=True)
+    assert clash["message"] == f"You already have a Leave for Work reminder for {clock._spoken_due(leave['due_at'])}."
+    assert clash["private"] is True
+    assert clash["told_claude"] == "You already have a Leave for Work reminder at that time."
+
+    clock.set_timer(60, label="pizza")
+    clock._tick(now + 3601)
+    for entry in clock._ringing:
+        entry["give_up_at"] = 0
+    monkeypatch.setattr(time, "time", lambda: now + 3700)
+    clock._tick(now + 3700)
+    monkeypatch.setattr(time, "time", lambda: now + 4000)
+    missed = clock.missed()
+    assert "Leave for Work reminder, 5 minutes ago" in missed["message"]
+    assert missed["private"] is True
+    assert missed["told_claude"] == "You missed Leave for Work reminder; pizza reminder, 5 minutes ago."
+
+
+def test_a_clash_or_whats_missed_with_nothing_private_is_as_it_was(make_clock, monkeypatch):
+    start_of_minute = time.time() // 60 * 60
+    monkeypatch.setattr(clock_module.time, "time", lambda: start_of_minute)
+    clock = make_clock()
+    clock.set_timer(600, label="pizza")
+    clash = clock.set_timer(600, label="pizza")
+    assert set(clash) == {"success", "message"}
+    assert set(clock.missed()) == {"success", "message"}
+
+
 def test_a_reminder_whose_name_holds_next_or_first_is_cancelled_by_its_name(make_clock):
     # "First" in "first aid" was taken for "the next one", so the soonest reminder
     # went instead - as it did for "next door's parcel".

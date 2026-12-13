@@ -549,9 +549,15 @@ class Ringing:
 
         # An alarm has no label or duration to name it by, so it's described by its time instead.
         now = time.time()
-        described = [f"{self._describe_alarm(t) if t.get('kind') == 'alarm' else self._describe(t)}, "
-                     f"{format_duration(now - t['missed_at'])} ago" for t in missed]
-        return {"success": True, "message": "You missed " + "; ".join(described) + "."}
+
+        def listed(for_claude: bool) -> str:
+            # How long ago a private one rang is left out for Claude - see ClockRequests.set_timer.
+            described = [f"{self._describe_alarm(t) if t.get('kind') == 'alarm' else self._describe(t)}"
+                         + ("" if for_claude and t.get("private") else f", {format_duration(now - t['missed_at'])} ago")
+                         for t in missed]
+            return "You missed " + "; ".join(described) + "."
+
+        return self._kept_private({"success": True, "message": listed(False)}, listed(True), missed)
 
     def _announce(self, message: str, sound: str = "announcement_sound.wav", boost: bool = False,
                   still_wanted: Optional[Callable[[], bool]] = None, satellite: Optional[str] = None,
