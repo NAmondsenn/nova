@@ -815,7 +815,7 @@ def test_no_route_is_said_and_gives_no_time(store):
     (ValueError("odd answer"), "I couldn't get a journey time."),
     (requests.ConnectionError("down"), CANT_REACH),
     (requests.HTTPError("bad", response=type("R", (), {"status_code": 401})()),
-     "Home Assistant didn't accept my token. HA_TOKEN in the .env file needs checking."),
+     "Home Assistant didn't accept my token. Check it on the settings page, under Keys."),
 ])
 def test_a_failure_is_said_and_gives_no_time(store, error, said):
     home = FakeHome(error)

@@ -161,7 +161,7 @@ def test_home_assistant_down_says_so():
 @pytest.mark.parametrize("failure, said", [
     (requests.HTTPError("500", response=SimpleNamespace(status_code=500)), "Home Assistant had a problem with that."),
     (requests.HTTPError("401", response=SimpleNamespace(status_code=401)),
-     "Home Assistant didn't accept my token. HA_TOKEN in the .env file needs checking."),
+     "Home Assistant didn't accept my token. Check it on the settings page, under Keys."),
     (ValueError("not a state"), "Home Assistant had a problem with that."),
 ])
 def test_any_other_failure_is_said_as_nova_says_it_elsewhere(failure, said):
@@ -580,7 +580,7 @@ def test_an_answer_which_cant_be_read_or_didnt_come_in_time_cant_be_got(failure)
     (requests.ConnectionError("refused"), "I can't reach Home Assistant right now."),
     (requests.HTTPError("500", response=SimpleNamespace(status_code=500)), "Home Assistant had a problem with that."),
     (requests.HTTPError("401", response=SimpleNamespace(status_code=401)),
-     "Home Assistant didn't accept my token. HA_TOKEN in the .env file needs checking."),
+     "Home Assistant didn't accept my token. Check it on the settings page, under Keys."),
 ])
 def test_home_assistant_not_being_reached_is_said_as_nova_says_it_elsewhere(failure, said):
     with pytest.raises(FootballUnavailable) as caught:

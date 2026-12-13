@@ -1969,7 +1969,7 @@ def test_get_batteries_with_a_token_home_assistant_refuses_says_so_not_that_its_
     refused = requests.HTTPError("401", response=SimpleNamespace(status_code=401))
     result = ActionExecutor(batteries=FakeBatteries(fails=refused)).execute(Action("get_batteries"))
     assert (result.ok, result.say) == (
-        False, "Home Assistant didn't accept my token. HA_TOKEN in the .env file needs checking.")
+        False, "Home Assistant didn't accept my token. Check it on the settings page, under Keys.")
 
 
 @pytest.mark.parametrize("params", [{}, {"device": ""}, {"device": "all"}])

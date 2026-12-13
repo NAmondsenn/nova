@@ -171,8 +171,8 @@ def make_home():
     def factory(answers):
         home = HomeAssistant("http://homeassistant.local:8123/", "token", registry=FakeRegistry())
         # A house with nothing in it, unless a test says otherwise - which is what's
-        # checked before anything goes to Assist.
-        home._session = FakeSession({"/api/states": [], **answers})
+        # checked before anything goes to Assist - and one which accepts Nova's token.
+        home._session = FakeSession({"/api/states": [], "/api/": {"message": "API running."}, **answers})
         home.socket = FakeSocket(home._session, home.registry)
         return home
     return factory
@@ -1554,7 +1554,7 @@ def test_a_place_is_cut_down_to_what_may_be_asked(words, kept):
 
 @pytest.mark.parametrize("failure, said", [
     (requests.ConnectionError("refused"), "I can't reach Home Assistant right now."),
-    (FakeResponse({}, status=401), "HA_TOKEN in the .env file needs checking"),
+    (FakeResponse({}, status=401), "Check it on the settings page, under Keys."),
 ])
 def test_a_failed_request_says_what_went_wrong(make_home, failure, said):
     home = make_home({"/api/conversation/process": failure})
@@ -1597,7 +1597,7 @@ def test_a_token_home_assistant_refuses_is_said_for_any_sentence(make_home):
     # Home Assistant answered, so the user is told what needs putting right.
     home = make_home({"/api/states": FakeResponse({}, status=401)})
     result = home.command("pause the tv", wider=True)
-    assert result["success"] is False and "HA_TOKEN in the .env file needs checking" in result["message"]
+    assert result["success"] is False and "Check it on the settings page, under Keys." in result["message"]
     assert "not_understood" not in result
 
 
@@ -3630,7 +3630,7 @@ def test_sending_is_only_said_once_home_assistant_answered_it(make_home):
 
 
 def test_a_refused_token_is_said_for_sending_and_ringing(make_home):
-    token = "Home Assistant didn't accept my token. HA_TOKEN in the .env file needs checking."
+    token = "Home Assistant didn't accept my token. Check it on the settings page, under Keys."
     assert _sends(make_home, FakeResponse("", status=401)).say == token
     assert _sends(make_home, FakeResponse("", status=401), "find_device", ring=True).say.endswith(token)
 
@@ -3833,6 +3833,34 @@ def test_dimming_with_no_room_known_asks_which(make_home):
     home = _house(make_home, BEDROOM_LIGHT_WARM, area=None)
     assert home.dim("down", "the lights") == {"success": False, "message": "Which room?"}
     assert _dimmed(home) == []
+
+
+# What's said when Home Assistant accepts Nova's token, but not for what only an administrator may ask.
+NOT_ADMINISTRATOR = "Home Assistant only lets an administrator do that. Nova's user there needs to be one."
+TOKEN_REFUSED = "Home Assistant didn't accept my token. Check it on the settings page, under Keys."
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_an_ordinary_users_token_is_said_as_that_not_as_a_token_which_wasnt_accepted(make_home, status):
+    # Home Assistant turns a template down for a user who isn't an administrator with the
+    # status it gives a token it doesn't know - but it accepted this one, so the token
+    # isn't what needs putting right.
+    home = make_home({"/api/template": FakeResponse("", status=status)})
+    home.area = "Bedroom"
+    assert home.dim("down", "lights") == {"success": False, "message": NOT_ADMINISTRATOR}
+    assert home.switch_lights(True, "garage light") == {"success": False, "message": NOT_ADMINISTRATOR}
+    assert home.set_lights(False, area="Kitchen") == {"success": False, "message": NOT_ADMINISTRATOR}
+    # Whether the token's accepted is asked of Home Assistant once, not with every refusal.
+    assert _paths(home).count("/api/") == 1
+
+
+def test_a_token_home_assistant_doesnt_know_is_still_said_as_that(make_home):
+    refused = FakeResponse("", status=401)
+    home = make_home({"/api/template": refused, "/api/": refused})
+    assert home.dim("down", "lights") == {"success": False, "message": TOKEN_REFUSED}
+    # Nor is it taken for an administrator's being needed when Home Assistant can't say.
+    home = make_home({"/api/template": refused, "/api/": requests.ConnectionError("down")})
+    assert home.dim("down", "lights") == {"success": False, "message": TOKEN_REFUSED}
 
 
 def test_dimming_with_home_assistant_down_says_so(make_home):

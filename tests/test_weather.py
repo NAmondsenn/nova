@@ -235,7 +235,7 @@ def test_a_token_home_assistant_wont_take_is_said_as_everywhere_else(choices):
             raise requests.HTTPError("401", response=SimpleNamespace(status_code=401))
 
     assert Weather(Refuses(), choices).forecast(now=NOW) == {
-        "success": False, "message": "Home Assistant didn't accept my token. HA_TOKEN in the .env file needs checking."}
+        "success": False, "message": "Home Assistant didn't accept my token. Check it on the settings page, under Keys."}
 
 
 def test_an_entry_without_a_time_or_a_chance_that_isnt_a_number_is_passed_over(choices):

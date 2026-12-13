@@ -88,6 +88,14 @@ REQUEST_TIMEOUT = 5
 # What's said when Home Assistant can't be asked - by the lights and lists, and by
 # the battery questions, so it's the same sentence wherever it comes up.
 CANT_REACH = "I can't reach Home Assistant right now."
+# What's said when Home Assistant turns Nova's token down - and when it accepts the token, but
+# not for what only an administrator may ask, which it answers with the same status (see
+# HomeAssistant._template). The first is put right under Keys; the second in Home Assistant.
+TOKEN_REFUSED = "Home Assistant didn't accept my token. Check it on the settings page, under Keys."
+NOT_ADMINISTRATOR = "Home Assistant only lets an administrator do that. Nova's user there needs to be one."
+# How long Home Assistant's word on whether it accepts the token at all is gone by, before it's
+# asked again - so a house whose user isn't an administrator isn't asked with every template.
+TOKEN_CHECK_SECONDS = 60
 
 # Home Assistant's own built-in Assist, which matches requests against the exposed
 # devices by itself. Named, rather than left to the default, in case the default
@@ -606,6 +614,10 @@ class NoNetwork(requests.ConnectionError):
     """There's no network at all, so Home Assistant isn't asked - nothing was sent."""
 
 
+class NotAdministrator(requests.HTTPError):
+    """Home Assistant accepts Nova's token, but turned down what only an administrator's may ask."""
+
+
 class HomeAssistant:
     """One Home Assistant, reached over its REST API."""
 
@@ -630,8 +642,11 @@ class HomeAssistant:
         # Whether looking for it last failed, or found no such device - see find_device.
         self._lookup_failing = False
         self._device_missing = False
-        # Whether Home Assistant last turned a template down - see _template.
+        # Whether Home Assistant last turned a template down - see _template - and whether it
+        # accepts the token at all, as it last said, with when that stops being gone by.
         self._templates_refused = False
+        self._token_accepted = False
+        self._token_checked_until = 0.0
         # Why decision 2's wider rule is off, or None while it's on - see _wider_rule.
         self._wider_off: Optional[str] = None
         # The scripts whose key or configuration last couldn't be read - see _script_config -
@@ -702,7 +717,8 @@ class HomeAssistant:
 
         Raises:
             requests.RequestException: If Home Assistant couldn't be asked, or turned
-                the template down, as it does for a token which isn't an administrator's.
+                the template down, as it does for a token which isn't an administrator's -
+                NotAdministrator, when it accepts the token otherwise.
         """
         # Nova's user needn't be an administrator, and templates are asked for every
         # half a minute while Nova's device is looked for, and with every request to
@@ -716,20 +732,41 @@ class HomeAssistant:
                                    f"- HA_TOKEN needs to be an administrator's for Nova's room, Claude's lights "
                                    f"and the batteries, so until then Nova goes through Assist alone")
                 self._templates_refused = True
+                # A token Home Assistant doesn't know is turned down with the same status, and
+                # is a different thing to put right - so which it is is asked.
+                if self._accepts_token():
+                    raise NotAdministrator(str(e), response=e.response) from e
             raise
         if self._templates_refused:
             logger.info("Home Assistant tells Nova what's in which room now")
         self._templates_refused = False
         return text
 
+    def _accepts_token(self) -> bool:
+        """
+        Whether Home Assistant accepts Nova's token at all, asked of its API's own address,
+        which answers any user - and gone by for TOKEN_CHECK_SECONDS. False if it says no,
+        or can't be asked.
+        """
+        if time.monotonic() >= self._token_checked_until:
+            try:
+                self._request("GET", "/api/")
+                self._token_accepted = True
+            except requests.RequestException:
+                self._token_accepted = False
+            self._token_checked_until = time.monotonic() + TOKEN_CHECK_SECONDS
+        return self._token_accepted
+
     @staticmethod
     def failure_message(error: Exception) -> str:
         """What to say when Home Assistant couldn't be asked, depending on why."""
         if isinstance(error, NotAllowed):
             return "I can't do that."
+        if isinstance(error, NotAdministrator):
+            return NOT_ADMINISTRATOR
         status = getattr(getattr(error, "response", None), "status_code", None)
         if status == 401:
-            return "Home Assistant didn't accept my token. HA_TOKEN in the .env file needs checking."
+            return TOKEN_REFUSED
         if isinstance(error, (requests.ConnectionError, requests.Timeout)):
             return CANT_REACH
         return "Home Assistant had a problem with that."

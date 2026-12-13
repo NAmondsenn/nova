@@ -183,7 +183,7 @@ def test_a_token_turned_down_says_so(make_lists):
     response = requests.Response()
     response.status_code = 401
     lists.home.add_fails["milk"] = requests.HTTPError("401", response=response)
-    assert "HA_TOKEN in the .env file needs checking" in lists.add(["milk"], "shopping")["message"]
+    assert "Check it on the settings page, under Keys." in lists.add(["milk"], "shopping")["message"]
 
 
 def test_no_answer_in_time_says_nova_cant_tell_if_it_was_done(make_lists):
