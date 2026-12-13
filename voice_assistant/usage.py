@@ -152,7 +152,14 @@ def _cache_writes(usage) -> float:
     return _count(breakdown, "ephemeral_5m_input_tokens") + _count(breakdown, "ephemeral_1h_input_tokens")
 
 
-def cost_in_dollars(usage, settings: Dict, bigger: bool = False) -> float:
+# Anthropic's list prices for the models the settings page offers for planning, in dollars per million input
+# and output tokens, as config.yaml's usage section has them (taken from the claude-api skill on 21 Nov 2026).
+# A planning call answered by one of these is costed at its own, so they follow conversation.bigger_model; one
+# by any other model at the settings' bigger_input_price and bigger_output_price.
+PLANNING_PRICES = {"claude-sonnet-5-5": (2.00, 10.00), "claude-opus-5-5": (4.00, 20.00)}
+
+
+def cost_in_dollars(usage, settings: Dict, bigger: bool = False, model: Optional[str] = None) -> float:
     """
     Works out what one call cost.
 
@@ -168,12 +175,17 @@ def cost_in_dollars(usage, settings: Dict, bigger: bool = False) -> float:
             model, which a conversation may move up to, are 'bigger_input_price' and
             'bigger_output_price'.
         bigger: Whether the call was answered by the bigger model, so its prices are used.
+        model: The model which answered it, whose prices are PLANNING_PRICES' if it's the bigger one and
+            one of those - or None for the settings' prices.
 
     Returns:
         The cost in dollars.
     """
-    input_price = _price(settings, "bigger_input_price" if bigger else "input_price")
-    output_price = _price(settings, "bigger_output_price" if bigger else "output_price")
+    if bigger and model in PLANNING_PRICES:
+        input_price, output_price = PLANNING_PRICES[model]
+    else:
+        input_price = _price(settings, "bigger_input_price" if bigger else "input_price")
+        output_price = _price(settings, "bigger_output_price" if bigger else "output_price")
     search_price = _price(settings, "search_price")
 
     breakdown = getattr(usage, "cache_creation", None)
@@ -365,7 +377,7 @@ class UsageLog:
             "searches": searches,
             "kind": kind or kind_of(tools, searches),
             # Costed once, here, and kept: a price changed later doesn't change what a past call cost.
-            "dollars": cost_in_dollars(usage, settings, bigger=self._is_bigger(model)),
+            "dollars": cost_in_dollars(usage, settings, bigger=self._is_bigger(model), model=str(model)),
         }
 
         rate = _price(settings, "pounds_per_dollar") or 1.0

@@ -128,6 +128,23 @@ def test_the_bigger_models_spending_uses_its_own_prices(tmp_path):
     assert log.summary()["today_pounds"] == 36.04
 
 
+def test_the_planning_models_prices_follow_the_model_chosen(tmp_path):
+    # Its two settings stayed at Sonnet's unless changed by hand, so with Opus chosen every planning
+    # call was recorded at half its cost, and the daily alert came late.
+    clock = Clock(local(2026, 11, 21, 12))
+    prices = {**SETTINGS, "bigger_input_price": 2.0, "bigger_output_price": 10.0}
+    log = UsageLog(str(tmp_path / "usage.jsonl"), lambda: prices, clock=clock, usual_model=lambda: "claude-haiku-5-5")
+    both_ways = reply(output=1_000_000, input=1_000_000)
+    log.record(both_ways, "claude-sonnet-5-5")
+    sonnet = log.summary()["today_pounds"]
+    log.record(both_ways, "claude-opus-5-5")
+    assert log.summary()["today_pounds"] == 3 * sonnet == 36.0
+    # A model the table doesn't know is costed at the settings' prices, as before.
+    prices.update(bigger_input_price=7.0, bigger_output_price=0.0)
+    log.record(both_ways, "claude-next-model")
+    assert log.summary()["today_pounds"] == 43.0
+
+
 def test_without_a_usual_model_every_call_is_costed_at_the_usual_prices(tmp_path):
     log = make_log(tmp_path, Clock(local(2026, 11, 21, 12)), bigger_input_price=2.0, bigger_output_price=10.0)
     log.record(reply(output=1_000_000), "anything")

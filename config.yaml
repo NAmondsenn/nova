@@ -309,9 +309,9 @@ usage:
   # The same for conversation.bigger_model, which prices any call not answered by llm.model.
   # Anthropic's published list prices, taken from the claude-api skill on 21 Nov 2026 and
   # worth a check against its pricing page: claude-sonnet-5-5, the default, is $2.00 a million
-  # input tokens and $10.00 a million output tokens (claude-opus-5-5 is $4.00 and $20.00). They don't
-  # follow conversation.bigger_model by themselves, so change them with it, or when Anthropic
-  # does.
+  # input tokens and $10.00 a million output tokens (claude-opus-5-5 is $4.00 and $20.00). Those two
+  # models are costed at these list prices whichever is chosen (usage.py's PLANNING_PRICES), so
+  # these two settings are only used for any other model.
   bigger_input_price: 2.00
   bigger_output_price: 10.00
   search_price: 10.0
