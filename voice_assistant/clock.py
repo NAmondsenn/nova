@@ -665,10 +665,16 @@ class Clock(ClockRequests, Ringing, SatelliteCopies, ClockWords):
         # its satellite can hear it - see can_hear.
         if self._missed:
             with self._lock:
-                missed, waiting, too_late = [], [], []
+                missed, waiting, too_late, passed_on = [], [], [], []
                 for item in self._missed:
                     if self.can_hear is not None and not self.can_hear(item["satellite"]):
                         waiting.append(item)
+                        # Past the grace, it's passed on now, whether or not its satellite
+                        # comes back - a Mac asleep all day, say - and noted, in the file
+                        # too, so it's passed on once.
+                        if now - item["due_at"] > MISSED_TIMER_GRACE_SECONDS and not item.get("passed_on"):
+                            item["passed_on"] = True
+                            passed_on.append(item)
                     elif now - item["due_at"] > MISSED_TIMER_GRACE_SECONDS:
                         too_late.append(item)
                     else:
@@ -681,7 +687,7 @@ class Clock(ClockRequests, Ringing, SatelliteCopies, ClockWords):
                 self._keep_unacknowledged(too_late)
                 # Let go of in the file before it's said, so a brain lost as it says it
                 # never says it again.
-                if missed or too_late:
+                if missed or too_late or passed_on:
                     self._save()
             if too_late:
                 logger.info(f"Kept {len(too_late)} missed while their satellite was away for 'what did I miss', "
@@ -689,7 +695,7 @@ class Clock(ClockRequests, Ringing, SatelliteCopies, ClockWords):
             # Kept only here, they'd go with a restart of the brain, or with a dismiss on
             # their satellite before anyone asked - so each is passed on now, as one which
             # rang out unanswered is: a reminder goes to the phone (see Brain._unanswered).
-            for item in too_late:
+            for item in passed_on + [item for item in too_late if not item.get("passed_on")]:
                 if self.on_unanswered:
                     kind = "alarm" if item.get("kind") == "alarm" else "clock"
                     try:

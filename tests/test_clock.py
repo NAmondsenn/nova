@@ -1540,6 +1540,36 @@ def test_whats_held_past_the_grace_is_passed_on_as_unanswered_and_logged(make_cl
     assert "pasta reminder" in clock.missed()["message"]
 
 
+def test_whats_held_past_the_grace_goes_to_the_phone_with_its_satellite_still_away(make_clock, tmp_path):
+    # Missed while the brain was off, a reminder for a satellite which stayed away (a Mac
+    # asleep all day) reached the phone only when it next connected, however late - and
+    # never, if it didn't.
+    due = time.time() - 60
+    (tmp_path / "timers.json").write_text(json.dumps({"next_id": 2, "timers": [
+        {"id": 1, "due_at": due, "duration": 600, "label": "pasta", "satellite": "kitchen"}]}))
+    unanswered = []
+    back = set()
+
+    def made():
+        return make_clock(can_hear=lambda satellite: satellite in back,
+                          on_unanswered=lambda item, kind, satellite: unanswered.append((item["label"], satellite)))
+
+    clock = made()
+    clock._tick(due + 1800)
+    assert unanswered == []
+    clock._tick(due + 3700)
+    clock._tick(due + 3800)
+    assert unanswered == [("pasta", "kitchen")]
+    # Still kept for the kitchen, to say it rang it or to be missed there - but passed on
+    # once, through a restart and the kitchen's coming back alike.
+    assert len(clock._missed) == 1
+    made()._tick(due + 4000)
+    back.add("kitchen")
+    clock._tick(due + 4000)
+    assert unanswered == [("pasta", "kitchen")]
+    assert "pasta reminder" in clock.missed()["message"]
+
+
 # A satellite's report, applied twice - as one is when the brain has saved it, but the
 # connection drops before the satellite hears so, and it says it all again.
 
