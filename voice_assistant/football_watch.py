@@ -25,9 +25,10 @@ from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from voice_assistant.batteries import HOME_FAILURES
 from voice_assistant.choices import ChoiceStore
-from voice_assistant.football import Football, FootballUnavailable, Match, Reading, _is_whole
+from voice_assistant.football import NOT_SET_UP, Football, FootballUnavailable, Match, Reading, _is_whole
 # The underscored name is football_words' own, used here to say a team's match as the answers say it.
 from voice_assistant.football_words import _possessive, called_off_day, called_off_words
+from voice_assistant.home_assistant import FOOTBALL_TEAMS
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +38,10 @@ KINDS = ("starting", "goals", "half_time", "second_half", "full_time")
 # Seconds between looks at the followed teams' matches, and minutes before kick-off from which a match
 # is said to be starting, where the settings give neither.
 CHECK_EVERY = 30
+# The seconds between looks while Home Assistant has no football sensor - set up later, it is
+# found within ten minutes, without asking Home Assistant twice a minute for ever on every
+# install without football.
+NOT_SET_UP_EVERY = 600
 KICKOFF_MINUTES = 15
 
 # Seconds after kick-off that what was seen of a match is kept: nothing is said of one so long over.
@@ -690,6 +695,9 @@ class FootballWatcher:
         self._home_now = home_now
         self._settings = settings
         self._down = False
+        # Whether Home Assistant answered that it has no football sensor: football isn't set up,
+        # which is how most installs are, not a fault - so it is logged as such, and asked less often.
+        self._not_set_up = False
         # The setting each warning of one which isn't usable was about, so that it is said once and not every look.
         self._warned: Dict[str, str] = {}
         self._stopping = threading.Event()
@@ -704,7 +712,8 @@ class FootballWatcher:
         """
         Does one look: reads the followed teams, works out what is due for each match, and says it.
 
-        If football can't be read, that is logged once until it can, and nothing else happens. A team
+        If football can't be read, that is logged once until it can, and nothing else happens - at
+        INFO, as football being off, where Home Assistant has no football sensor. A team
         whose data is stale is passed over, so that its matches' records keep the time of the last good
         look and a gap in looking is still a gap. A bug with one match is logged with its traceback
         and the look goes on with the rest.
@@ -719,6 +728,12 @@ class FootballWatcher:
         try:
             reading = self._football.read()
         except FootballUnavailable as e:
+            if str(e) == NOT_SET_UP:
+                if not self._not_set_up:
+                    logger.info(f"Football is off: Home Assistant has no {FOOTBALL_TEAMS}. See the README's Football.")
+                self._not_set_up = self._down = True
+                return
+            self._not_set_up = False
             # A line every 30 seconds for a night of Home Assistant being restarted would bury the log.
             if not self._down:
                 reasons = [e.why] if e.why else []
@@ -730,7 +745,7 @@ class FootballWatcher:
             return
         if self._down:
             logger.info("Football is back, matches are being watched again.")
-            self._down = False
+            self._down = self._not_set_up = False
         lead = self._number("kickoff_minutes", KICKOFF_MINUTES) * 60
         asked: Dict[str, Optional[bool]] = {}
         for match, followed in self._matches(reading, now).values():
@@ -775,10 +790,12 @@ class FootballWatcher:
         Gives the seconds to wait before the next look. Nothing it is given may end the thread.
 
         Returns:
-            The check_every setting, or CHECK_EVERY if it isn't usable. Never longer than a wait can be.
+            The check_every setting, or CHECK_EVERY if it isn't usable - at least NOT_SET_UP_EVERY
+            while Home Assistant has no football sensor. Never longer than a wait can be.
         """
         try:
-            return min(self._number("check_every", CHECK_EVERY), threading.TIMEOUT_MAX)
+            every = self._number("check_every", CHECK_EVERY)
+            return min(max(every, NOT_SET_UP_EVERY) if self._not_set_up else every, threading.TIMEOUT_MAX)
         except Exception:
             logger.exception("Couldn't read how often to look at football, using the default")
             return CHECK_EVERY

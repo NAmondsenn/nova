@@ -13,7 +13,7 @@ import requests
 from voice_assistant import football_watch, storage
 from voice_assistant.football import CANT_GET, NOT_SET_UP, Football, FootballUnavailable, Match, Reading, Team
 from voice_assistant.football_watch import (
-    GAP, KINDS, RULED_OUT_AFTER, FootballChoices, FootballWatcher, events, user_home)
+    CHECK_EVERY, GAP, KINDS, NOT_SET_UP_EVERY, RULED_OUT_AFTER, FootballChoices, FootballWatcher, events, user_home)
 from voice_assistant.home_assistant import FOOTBALL_TEAMS
 
 # An instant well away from any change of clock, so that a test passes in whichever time zone it runs.
@@ -1479,10 +1479,29 @@ def test_football_down_is_logged_once(tmp_path, caplog):
         rig.look(_team("285", "Stevenage"), at=NOW + 90)
         assert len([record for record in caplog.records if "back" in record.getMessage()]) == 1
         # Down again is down afresh, and where there is no cause the sentence stands alone.
-        rig.football.reading = _unavailable(NOT_SET_UP)
+        rig.football.reading = _unavailable(CANT_GET)
         rig.watcher.check(NOW + 120)
         warnings = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
-    assert len(warnings) == 2 and NOT_SET_UP in warnings[1] and "None" not in warnings[1]
+    assert len(warnings) == 2 and CANT_GET in warnings[1] and "None" not in warnings[1]
+
+
+def test_home_assistant_without_football_is_logged_once_as_off_and_asked_less_often(tmp_path, caplog):
+    # Every install with Home Assistant but without football had a warning at each start, with
+    # Home Assistant's address in it, and was asked for the sensor every 30 seconds for ever.
+    rig = Rig(tmp_path)
+    missing = requests.HTTPError("404 Client Error: Not Found for url: http://home.example:8123/api/states/x")
+    rig.football.reading = _unavailable(NOT_SET_UP, missing)
+    with caplog.at_level(logging.INFO):
+        rig.watcher.check(NOW)
+        assert rig.watcher._pause() == NOT_SET_UP_EVERY == 600
+        rig.watcher.check(NOW + 600)
+        off = [record for record in caplog.records if "Football is off" in record.getMessage()]
+        assert len(off) == 1 and off[0].levelno == logging.INFO and FOOTBALL_TEAMS in off[0].getMessage()
+        assert not any(record.levelno >= logging.WARNING for record in caplog.records)
+        assert "home.example" not in caplog.text
+        # Set up later, it's watched as often as ever from the first good read.
+        rig.look(_team("285", "Stevenage"), at=NOW + 1200)
+    assert rig.watcher._pause() == CHECK_EVERY
 
 
 def test_nothing_is_looked_at_while_football_is_down(tmp_path):
