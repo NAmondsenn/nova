@@ -39,6 +39,12 @@ RAINY = ("rainy", "pouring", "snowy-rainy", "lightning-rainy")
 # trace of 0.0 to most hours.
 RAIN_MM = 0.1
 
+# The kinds of forecast a weather integration can have, each by its bit of the entity's
+# supported_features. Met's has the daily and the hourly; the US National Weather Service's
+# has the hourly and the twice-daily, and no daily one. Home Assistant refuses a request for
+# a kind an integration hasn't got, so only what it has is asked for.
+FORECASTS = {"daily": 1, "hourly": 2, "twice_daily": 4}
+
 # How old Home Assistant's forecast can be, in seconds, before Nova says how old it
 # is - Home Assistant may not have heard from Met since, with its internet down.
 OLD_FORECAST = 3 * 3600
@@ -77,13 +83,12 @@ class Weather:
             if entity["state"] in ("unavailable", "unknown"):
                 return {"success": False, "message": "Home Assistant's forecast isn't available right now."}
             wanted = now.date() + timedelta(days=1 if day == "tomorrow" else 0)
-            daily = _on(self.home.forecasts(entity["id"], "daily"), wanted)
-            entry = daily[0] if daily else {}
+            entry = self._day(entity, wanted)
             chance = entry.get("precipitation_probability")
             if not _is_number(chance):
                 chance = None
             # Met gives no chance of rain for a day, so the hours say when it's likely.
-            hours = [] if chance is not None else [
+            hours = [] if chance is not None or not _has(entity, "hourly") else [
                 hour for hour in _on(self.home.forecasts(entity["id"], "hourly"), wanted)
                 if _when(hour) + timedelta(hours=1) > now]
         except (requests.RequestException, ValueError) as e:
@@ -132,10 +137,42 @@ class Weather:
         temperature = entity["attributes"].get("temperature")
         if entity["state"] in ("unavailable", "unknown") or not _is_number(temperature):
             return None
-        daily = _on(self.home.forecasts(entity["id"], "daily"), now.date())
-        entry = daily[0] if daily else {}
+        entry = self._day(entity, now.date())
         return {"temperature": float(temperature), "condition": CONDITIONS.get(entity["state"], ""),
                 "high": _number(entry.get("temperature")), "low": _number(entry.get("templow"))}
+
+    def _day(self, entity: Dict, wanted: date) -> Dict:
+        """
+        A day's forecast, as one entry: the daily forecast's, where the integration has one.
+        Where it has only a twice-daily one, an entry is made of the day's two halves - the
+        daytime half's temperature is the high, the night's the low - with the condition and
+        chance of rain of the first of them still to come.
+
+        Args:
+            entity: The weather entity, as HomeAssistant.weather_entities gives it.
+            wanted: The local day.
+
+        Returns:
+            The entry, e.g. {"condition": "cloudy", "temperature": 14.4, "templow": 7.9} -
+            {} if the forecast has nothing for the day, or the integration has neither kind.
+
+        Raises:
+            requests.RequestException: If Home Assistant couldn't be asked.
+            ValueError: If its answer isn't a forecast.
+        """
+        if _has(entity, "daily"):
+            daily = _on(self.home.forecasts(entity["id"], "daily"), wanted)
+            return daily[0] if daily else {}
+        if not _has(entity, "twice_daily"):
+            return {}
+        halves = _on(self.home.forecasts(entity["id"], "twice_daily"), wanted)
+        if not halves:
+            return {}
+        day = next((half for half in halves if half.get("is_daytime") is True), {})
+        night = next((half for half in halves if half.get("is_daytime") is False), {})
+        return {"condition": halves[0].get("condition"), "temperature": day.get("temperature"),
+                "templow": night.get("temperature"),
+                "precipitation_probability": halves[0].get("precipitation_probability")}
 
     def entities(self) -> List[Dict]:
         """
@@ -180,6 +217,18 @@ class Weather:
             if entity["id"] == chosen:
                 return entity
         return min(entities, key=lambda entity: entity["id"])
+
+
+def _has(entity: Dict, kind: str) -> bool:
+    """
+    Whether a weather entity has a kind of forecast - "daily", "hourly" or "twice_daily" - as
+    its supported_features say. One which doesn't say is taken to have the daily and the
+    hourly, which is all Nova asked for before it looked, and not the twice-daily.
+    """
+    features = entity["attributes"].get("supported_features")
+    if isinstance(features, bool) or not isinstance(features, int):
+        return kind != "twice_daily"
+    return bool(features & FORECASTS[kind])
 
 
 def _is_number(value) -> bool:

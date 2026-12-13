@@ -238,6 +238,82 @@ def test_a_token_home_assistant_wont_take_is_said_as_everywhere_else(choices):
         "success": False, "message": "Home Assistant didn't accept my token. Check it on the settings page, under Keys."}
 
 
+class OnlyHas(FakeHome):
+    """
+    A weather integration with only some kinds of forecast, as its entity's supported_features
+    say (1 daily, 2 hourly, 4 twice daily) - and which, as Home Assistant does, refuses a
+    request for a kind it hasn't got.
+    """
+
+    FEATURES = {"daily": 1, "hourly": 2, "twice_daily": 4}
+
+    def __init__(self, *kinds, twice_daily=(), **given):
+        super().__init__(**given)
+        self.kinds = kinds
+        self.twice_daily = list(twice_daily)
+        self.entities = [{**entity, "attributes": {**entity["attributes"], "supported_features": sum(
+            self.FEATURES[kind] for kind in kinds)}} for entity in self.entities]
+
+    def forecasts(self, entity_id, kind):
+        if kind in self.kinds and kind != "twice_daily":
+            return super().forecasts(entity_id, kind)
+        self.asked.append((entity_id, kind))
+        if kind not in self.kinds:
+            raise requests.HTTPError("400", response=SimpleNamespace(status_code=400))
+        return list(self.twice_daily)
+
+
+def _half(days, hour, daytime, temperature, condition="cloudy", chance=None):
+    """One half of a day as a twice-daily forecast gives it: the day from 6 AM, or the night from 6 PM."""
+    half = {"condition": condition, "datetime": _at(days, hour), "is_daytime": daytime, "temperature": temperature,
+            "wind_bearing": 200, "wind_speed": 12.0}
+    if chance is not None:
+        half["precipitation_probability"] = chance
+    return half
+
+
+def test_an_integration_with_no_daily_forecast_still_says_the_weather(choices):
+    # Home Assistant refuses a request for a kind of forecast an integration hasn't got, and
+    # the whole answer was "Home Assistant had a problem with that." - though how it is now
+    # is in the entity's own state, and the hours say the rain.
+    hours = [_hour(0, hour, 0.4 if hour == 15 else 0.0) for hour in range(14, 24)]
+    home = OnlyHas("hourly", hourly=hours)
+    assert Weather(home, choices).forecast(now=NOW) == {
+        "success": True, "message": "It's 12 degrees and partly cloudy at the moment. Today, rain likely around 3 PM."}
+    # Only what it has is asked for.
+    assert home.asked == [("weather.forecast_home", "hourly")]
+    assert Weather(home, choices).today(NOW) == {"temperature": 12.3, "condition": "partly cloudy",
+                                                 "high": None, "low": None}
+    # With no forecast at all, how it is now is still said.
+    bare = OnlyHas()
+    assert _said(bare, choices) == "It's 12 degrees and partly cloudy at the moment."
+    assert _said(bare, choices, "tomorrow") == "Home Assistant's forecast has nothing for tomorrow."
+    assert bare.asked == []
+
+
+def test_a_twice_daily_forecast_gives_the_high_and_low_where_theres_no_daily_one(choices, zone):
+    # The US National Weather Service's, say: a day's high is its daytime half's
+    # temperature, and its low the night's.
+    halves = [_half(0, 6, True, 14.4, chance=40), _half(0, 18, False, 7.9, "rainy", chance=70),
+              _half(1, 6, True, 16.2, "sunny", chance=0), _half(1, 18, False, 9.1, "clear-night")]
+    home = OnlyHas("hourly", "twice_daily", twice_daily=halves)
+    assert _said(home, choices) == TODAY
+    assert home.asked == [("weather.forecast_home", "twice_daily")]
+    assert _said(home, choices, "tomorrow") == "Tomorrow, sunny, a high of 16 and a low of 9, and no rain expected."
+    assert Weather(home, choices).today(NOW) == {"temperature": 12.3, "condition": "partly cloudy",
+                                                 "high": 14.4, "low": 7.9}
+    # In the evening the day's half has gone by, so the night's is what there is.
+    home = OnlyHas("twice_daily", twice_daily=halves[1:])
+    assert _said(home, choices) == ("It's 12 degrees and partly cloudy at the moment. Today, a low of 8, with a "
+                                    "70 percent chance of rain.")
+
+
+def test_a_daily_forecast_is_still_what_is_asked_for_where_there_is_one(choices):
+    # Met's has all but the twice-daily one: nothing changes for it.
+    home = OnlyHas("daily", "hourly", twice_daily=[_half(0, 6, True, 30.0)])
+    assert _said(home, choices) == TODAY and home.asked == [("weather.forecast_home", "daily")]
+
+
 def test_an_entry_without_a_time_or_a_chance_that_isnt_a_number_is_passed_over(choices):
     undated = _day(0, high=30)
     del undated["datetime"]

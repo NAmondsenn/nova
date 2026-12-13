@@ -2617,7 +2617,8 @@ class HomeAssistant:
 
         Args:
             entity_id: The weather entity, e.g. "weather.forecast_home".
-            kind: "daily" or "hourly".
+            kind: "daily", "hourly" or "twice_daily" - one the entity has, as Home Assistant
+                refuses a request for any other.
 
         Returns:
             Its entries, each with "datetime" and whatever Met gives, e.g. "condition",
