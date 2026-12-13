@@ -5455,6 +5455,26 @@ def test_stop_with_novas_name_after_it_ends_it(brain, connect, make_session):
     assert brain.open_conversation.satellite is None
 
 
+def test_goodbye_with_novas_name_after_it_ends_it(brain, connect, make_session, monkeypatch):
+    # Heard whole, it was still Claude's to end, as the rule for the end phrases took no name after them.
+    brain.open_conversation = OpenConversation(lambda: {"enabled": True})
+    satellite, pi = connect(conversations=True)
+    session = make_session(satellite)
+    asked = []
+    monkeypatch.setattr(session.llm, "process_query", lambda text, **kwargs: asked.append(text) or {
+        "response": "Goodbye!", "actions": [], "success": True})
+    brain.stt.texts = ["Let's talk.", "Goodbye, Nova."]
+    pi.answers = [said(before=0, after=2)]
+    running(session)
+
+    pi.wake(said())
+    assert wait_for(lambda: len(brain.tts.said) >= 2, seconds=TURNS)
+    assert brain.tts.said == ["Go ahead.", "Okay."] and asked == []
+    assert wait_for(lambda: session._idle.is_set(), seconds=TURNS)
+    assert [message["on"] for message in pi.messages("conversation")] == [True, False]
+    assert brain.open_conversation.satellite is None
+
+
 def test_a_turn_of_a_word_before_nova_or_over_is_heard_whole(brain, connect, make_session):
     session, pi = _in_a_conversation(brain, connect, make_session, Reply(say="Okay."), Reply(say="Bye."),
                                      Reply(say="From the top, then."))

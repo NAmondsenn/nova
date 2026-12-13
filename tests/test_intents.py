@@ -1477,6 +1477,27 @@ def test_thanks_before_an_end_phrase_still_ends_it(text):
     assert _talk(text) is None
 
 
+@pytest.mark.parametrize("text", ["Goodbye, Nova.", "That's all, Nova.", "Okay, I'm done, Nova.",
+                                  "That's all, Nova, thanks.", "End the conversation, Nova."])
+def test_an_end_phrase_with_novas_name_after_it_ends_it(text):
+    # Said to Nova by name, as "Stop, Nova." may be: it went to Claude, which most likely ended it, a second
+    # later and not for certain.
+    assert told_to_end(text)
+    assert _talk(text, on_at="pc") == [Action("end_conversation")]
+    # Outside one, or with it on elsewhere, they're only words, which are Claude's.
+    assert _talk(text) is None
+    assert _talk(text, on_at="bedroom") is None
+
+
+@pytest.mark.parametrize("text", ["Don't say goodbye, Nova.", "Say goodbye, Nova.", "That's all Nova can do.",
+                                  "Goodbye to Nova.", "Goodbye, Nova Scotia.", "Don't end the conversation, Nova.",
+                                  "That's all I wanted, Nova."])
+def test_a_sentence_with_an_end_phrase_and_novas_name_in_it_doesnt_end_it(text):
+    # Still only the whole of what was said: the name after the phrase, and nothing else around them.
+    assert not told_to_end(text)
+    assert _talk(text, on_at="pc") is None
+
+
 @pytest.mark.parametrize("text", ["Stop.", "Okay, thanks.", "That's enough.", "That's all I can think of.",
                                   "Thanks for that."])
 def test_being_told_to_stop_or_thanked_isnt_being_told_to_end(text):

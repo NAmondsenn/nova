@@ -715,6 +715,13 @@ def test_an_end_phrase_over_a_reply_outside_a_conversation_only_stops_the_talkin
     assert actions.run == [] and llm.asked == []
 
 
+def test_an_end_phrase_with_novas_name_after_it_said_over_a_reply_ends_it():
+    conversation, actions, llm = _ending_one()
+    conversation.start(talked_over=True)
+    conversation.handle("Okay, that's all, Nova.")
+    assert actions.run == ["end_conversation"] and llm.asked == []
+
+
 def test_an_end_command_with_other_words_in_front_ends_it_even_in_answer_to_a_question():
     # One of the conversation's own phrases, which are heard whatever Nova had just asked.
     conversation, actions, llm = _ending_one()

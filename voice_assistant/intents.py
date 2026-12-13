@@ -114,11 +114,13 @@ START_CONVERSATION = (r"let's talk|let's have a conversation|conversation mode|s
                       r"start a conversation")
 # "I said that's all" and "let's stop planning for now" were answered by Claude on 30 Nov and the conversation
 # went on, so a lead-in is allowed and stopping the planning ends it too. "Thanks" is a lead-in as well:
-# after the phrase it is taken off as politeness, and "Thanks, that's all." is no less an end.
+# after the phrase it is taken off as politeness, and "Thanks, that's all." is no less an end. Nor is one said
+# to Nova by name, "Goodbye, Nova.", as "Stop, Nova." may be: the name last, and nothing else around them.
 END_CONVERSATION = (r"(?:(?:i said|like i said|okay|ok|alright|right|no|nova|thanks|thank you) )*"
                     r"(?:end conversation|end the conversation|end conversation mode|stop the conversation|that's all|"
                     r"that's everything|goodbye|go away|that's it(?: for now)?|we're done(?: for now)?|i'm done(?: for now)?|"
-                    r"(?:let's )?stop (?:planning|the plan|there|here)(?: for now)?|(?:let's )?leave it (?:there|here)(?: for now)?)")
+                    r"(?:let's )?stop (?:planning|the plan|there|here)(?: for now)?|(?:let's )?leave it (?:there|here)(?: for now)?)"
+                    r"(?: nova)?")
 # The commands which name the conversation, said last with other words heard in front of them: on 28 Nov "end
 # conversation mode" came with a video's words before it ("I don't know what's end conversation mode"), went to
 # Claude as a question and was answered, and the conversation went on answering the video. Not told not to
