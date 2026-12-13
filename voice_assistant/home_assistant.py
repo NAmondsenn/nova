@@ -97,6 +97,12 @@ NOT_ADMINISTRATOR = "Home Assistant only lets an administrator do that. Nova's u
 # asked again - so a house whose user isn't an administrator isn't asked with every template.
 TOKEN_CHECK_SECONDS = 60
 
+# How long the lights aren't read again for Claude once reading them has failed - they're
+# asked for with every request to Claude, so a Home Assistant which is down would otherwise
+# hold up each turn of a conversation. Long enough for that, without hiding for long that
+# it's back.
+LIGHTS_RETRY_SECONDS = 30
+
 # Home Assistant's own built-in Assist, which matches requests against the exposed
 # devices by itself. Named, rather than left to the default, in case the default
 # has been set to a language model - which would be slower, and less predictable.
@@ -642,6 +648,10 @@ class HomeAssistant:
         # Whether looking for it last failed, or found no such device - see find_device.
         self._lookup_failing = False
         self._device_missing = False
+        # Whether reading the lights for Claude last failed, and when they're next read for
+        # it - see describe_lights.
+        self._lights_failing = False
+        self._lights_retry_at = 0.0
         # Whether Home Assistant last turned a template down - see _template - and whether it
         # accepts the token at all, as it last said, with when that stops being gone by.
         self._templates_refused = False
@@ -1721,19 +1731,38 @@ class HomeAssistant:
             (light.bedroom_light, Bedroom) on at 40%, 2700K; Lamp (light.lamp, Bedroom)
             off" - or "Nova's
             room isn't known." to begin with, when it isn't. "" if the lights couldn't
-            be read.
+            be read - or weren't asked for, having failed to be read in the last
+            LIGHTS_RETRY_SECONDS.
         """
         # Read with every request to Claude, so nothing here may lose the whole turn -
         # a light Home Assistant gives oddly is the lights being unreadable, as much as
-        # Home Assistant being down is.
+        # Home Assistant being down is. Nor may it hold every turn up while Home Assistant
+        # is down: once it's failed, it isn't tried again for a while.
+        if time.monotonic() < self._lights_retry_at:
+            return ""
         try:
             lights = self._in_order(self.lights(timeout=timeout))
         except Exception as e:
             # Being turned down for want of an administrator's token is said once, by
-            # _template, rather than with every request.
-            if not _refused(e):
-                logger.error(f"Couldn't read the lights ({type(e).__name__}): {e}")
+            # _template, rather than with every request - and Home Assistant answers that
+            # at once, so it's asked each time as before.
+            if _refused(e):
+                return ""
+            self._lights_retry_at = time.monotonic() + LIGHTS_RETRY_SECONDS
+            # Anything else is said once here, until the lights are read again: Home
+            # Assistant being down or slow as a warning, by the kind of error alone, as its
+            # address is in the rest.
+            if not self._lights_failing:
+                if isinstance(e, requests.RequestException):
+                    logger.warning(f"Couldn't read the lights ({type(e).__name__}), so Claude isn't told them "
+                                   f"until Home Assistant answers")
+                else:
+                    logger.error(f"Couldn't read the lights ({type(e).__name__}): {e}")
+            self._lights_failing = True
             return ""
+        if self._lights_failing:
+            logger.info("The lights can be read again")
+        self._lights_failing = False
         room = f"Nova is in the {self.area}." if self.area else "Nova's room isn't known."
         if not lights:
             return f"{room} There are no lights."

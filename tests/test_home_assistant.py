@@ -3010,6 +3010,36 @@ def test_an_odd_light_leaves_claude_without_the_lights_not_without_a_reply(make_
     assert any(record.levelname == "ERROR" for record in caplog.records)
 
 
+def test_lights_which_cant_be_read_arent_asked_for_again_with_every_request_to_claude(make_home, caplog,
+                                                                                      monkeypatch):
+    # Every request to Claude reads the lights first. With Home Assistant's machine off, each
+    # one - every turn of a conversation, and "what's the capital of France" - waited the
+    # whole of the lights' time for it and logged an error with its address in.
+    home = make_home({"/api/template": requests.ConnectTimeout("homeassistant.local:8123 timed out")})
+    now = [1000.0]
+    monkeypatch.setattr(home_assistant.time, "monotonic", lambda: now[0])
+    with caplog.at_level("INFO", logger="voice_assistant.home_assistant"):
+        for _ in range(3):
+            assert home.describe_lights(timeout=1.5) == ""
+            now[0] += 5
+        assert _paths(home) == ["/api/template"]
+        line, = caplog.records
+        assert line.levelname == "WARNING" and "ConnectTimeout" in line.getMessage()
+        assert "8123" not in line.getMessage()
+
+        # Tried again after half a minute - still failing, which isn't said twice.
+        now[0] += 20
+        assert home.describe_lights(timeout=1.5) == ""
+        assert _paths(home) == ["/api/template"] * 2 and len(caplog.records) == 1
+        # And once it's back, the lights are read each time again, which is said once.
+        now[0] += 31
+        home._session.answers["/api/template"] = _rendered(LAMP_OFF)
+        assert home.describe_lights(timeout=1.5).endswith("Lamp (light.lamp, Bedroom) off")
+        assert home.describe_lights(timeout=1.5).endswith("Lamp (light.lamp, Bedroom) off")
+    assert _paths(home) == ["/api/template"] * 4
+    assert [record.getMessage() for record in caplog.records[1:]] == ["The lights can be read again"]
+
+
 def test_the_lights_can_be_asked_for_with_less_time_than_usual(make_home):
     # Claude is told the lights with every request, so a slow Home Assistant mustn't
     # hold each reply up for the usual five seconds.
