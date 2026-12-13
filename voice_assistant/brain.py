@@ -483,8 +483,9 @@ class Brain:
         self.football_watcher = self._make_football_watcher() if self.home else None
         # What SoulSync knows of what the user has listened to, kept as one snapshot which the voice tool
         # (and what is built on it) answers from, so a question never waits on SoulSync. Made even with
-        # no SoulSync set up, as it then says so itself. Started by run().
-        self.listening = Listening(config, os.getenv("SOULSYNC_API_KEY"))
+        # no SoulSync set up, as it then says so itself. Its key is read at each refresh, as the others below
+        # read theirs, so a key forgotten when a new address is saved is never sent there. Started by run().
+        self.listening = Listening(config, lambda: os.getenv("SOULSYNC_API_KEY"))
         # The Wrapped of each month and year, saved as made (see wrapped.py): the store is what the Wrapped
         # page and "what's my Wrapped" read, and the watcher makes each when it's due and tells the phone -
         # through ntfy's phone topic, as the spending alert does. Made with or without ntfy, as the Wrapped

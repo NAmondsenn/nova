@@ -118,7 +118,7 @@ def test_unavailable():
 
 
 def test_a_listening_which_has_never_worked_says_so():
-    result = describe(Listening({}, None), "week", "summary")
+    result = describe(Listening({}, lambda: None), "week", "summary")
     assert result == {"success": False, "message": NOT_YET}
 
 

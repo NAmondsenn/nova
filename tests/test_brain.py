@@ -4109,9 +4109,13 @@ def test_the_new_music_playlist_is_kept_while_the_brain_runs(make_brain, tmp_pat
     assert keeper._thread is None
 
 
-def test_the_listening_stats_are_given_the_soulsync_key(make_brain, monkeypatch):
+def test_the_listening_stats_read_the_soulsync_key_afresh_each_time(make_brain, monkeypatch):
     monkeypatch.setenv("SOULSYNC_API_KEY", "made-up-key")
-    assert make_brain().listening._key == "made-up-key"
+    listening = make_brain().listening
+    assert listening._key() == "made-up-key"
+    # A key forgotten when a new SoulSync address is saved is never held over for the new address.
+    monkeypatch.delenv("SOULSYNC_API_KEY")
+    assert listening._key() is None
 
 
 def test_the_registry_is_read_while_the_brain_runs_and_stops_with_it(make_brain, home_assistant_token):

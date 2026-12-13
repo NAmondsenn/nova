@@ -96,12 +96,13 @@ class Snapshot:
 class Listening:
     """Reads SoulSync's listening stats every half hour, and holds the latest as a Snapshot."""
 
-    def __init__(self, config, key: Optional[str], clock: Callable[[], float] = time.time):
+    def __init__(self, config, key: Callable[[], Optional[str]], clock: Callable[[], float] = time.time):
         """
         Args:
             config: Configs loaded from config.yaml - soulsync.url, read at each refresh so that
                 an address changed on the settings page is used at once.
-            key: SOULSYNC_API_KEY from .env.
+            key: Gives SOULSYNC_API_KEY from .env as it is now. Read at each refresh, never kept, as
+                saving a new address forgets the old key, which must then not go to the new address.
             clock: Gives the current epoch time, for when a snapshot was made.
         """
         self._config = config
@@ -138,10 +139,12 @@ class Listening:
         once, the old snapshot is kept, and the reason is recorded as its problem. Raises nothing.
         """
         try:
-            if not self._set_up():
+            # Read once, so the key checked is the key sent.
+            key = self._key()
+            if not self._set_up(key):
                 self._fail(NOT_SET_UP)
                 return
-            soulsync = SoulSync.from_config(self._config, self._key)
+            soulsync = SoulSync.from_config(self._config, key)
             fresh = self._read_everything(soulsync)
         except _ShapeChanged:
             self._fail(SHAPE_CHANGED, "its stats changed shape")
@@ -157,12 +160,12 @@ class Listening:
             self._problem = None
             self._snapshot = fresh
 
-    def _set_up(self) -> bool:
+    def _set_up(self, key: Optional[str]) -> bool:
         """
         Whether SoulSync has both an address and a key. Not using it is a choice, so neither is nothing
         to log, but only one is a mistake, warned of once until it changes.
         """
-        url, key = (self._config.section("soulsync").get("url") or "").strip(), (self._key or "").strip()
+        url, key = (self._config.section("soulsync").get("url") or "").strip(), (key or "").strip()
         half = "soulsync.url" if url and not key else "the key" if key and not url else None
         if half and half != self._half_warned:
             logger.warning(f"Listening stats need both soulsync.url and SOULSYNC_API_KEY, and only {half} is set")

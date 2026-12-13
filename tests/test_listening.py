@@ -15,8 +15,8 @@ import pytest
 import requests
 
 from voice_assistant import network
-from voice_assistant.listening import (NOT_YET, REFRESH_EVERY, SHAPE_CHANGED, WINDOW_WORDS, WINDOWS, Listening,
-                                       ListeningUnavailable)
+from voice_assistant.listening import (NOT_SET_UP, NOT_YET, REFRESH_EVERY, SHAPE_CHANGED, WINDOW_WORDS, WINDOWS,
+                                       Listening, ListeningUnavailable)
 from voice_assistant.soulsync import NOT_ANSWERING
 
 URL = "http://soulsync.local:8008"
@@ -107,7 +107,7 @@ def config():
 
 @pytest.fixture
 def listening(http, config):
-    return Listening(config, "the-key", clock=lambda: 1000.0)
+    return Listening(config, lambda: "the-key", clock=lambda: 1000.0)
 
 
 def test_windows_are_soulsyncs_ranges_in_words():
@@ -271,7 +271,7 @@ def test_require_says_why_when_no_refresh_has_worked(listening, http):
 
 def test_not_set_up_is_said_not_raised(http, config):
     config.url = ""
-    listening = Listening(config, "the-key")
+    listening = Listening(config, lambda: "the-key")
     listening.refresh()
     with pytest.raises(ListeningUnavailable) as unavailable:
         listening.require()
@@ -282,7 +282,7 @@ def test_not_set_up_is_said_not_raised(http, config):
 
 def test_half_set_up_is_warned_of_once_for_each_half_in_words_of_listening(http, config, caplog):
     config.url = ""
-    listening = Listening(config, "the-key")
+    listening = Listening(config, lambda: "the-key")
     with caplog.at_level("WARNING"):
         for _ in range(3):
             listening.refresh()
@@ -294,7 +294,7 @@ def test_half_set_up_is_warned_of_once_for_each_half_in_words_of_listening(http,
     caplog.clear()
     config.url = URL
     listening.refresh()
-    listening = Listening(config, "")
+    listening = Listening(config, lambda: "")
     with caplog.at_level("WARNING"):
         listening.refresh()
         listening.refresh()
@@ -304,7 +304,7 @@ def test_half_set_up_is_warned_of_once_for_each_half_in_words_of_listening(http,
 
 def test_a_half_set_up_which_comes_back_is_warned_of_again(http, config, caplog):
     config.url = ""
-    listening = Listening(config, "the-key")
+    listening = Listening(config, lambda: "the-key")
     with caplog.at_level("WARNING"):
         listening.refresh()
         config.url = URL
@@ -323,6 +323,20 @@ def test_new_address_used(listening, http, config):
     listening.refresh()
     assert http.fetched and all(url.startswith("http://moved.local:8080/") for url, _ in http.fetched)
     assert listening.snapshot().problem is None
+
+
+def test_the_key_is_read_at_each_refresh_so_a_forgotten_one_never_goes_to_a_new_address(http, config):
+    key = ["the-key"]
+    listening = Listening(config, lambda: key[0])
+    listening.refresh()
+    assert http.headers == {"Authorization": "Bearer the-key"}
+    http.fetched.clear()
+    # A new address saved on the settings page forgets the old key, so the next refresh asks nothing of it.
+    key[0] = None
+    config.url = "http://moved.local:8080"
+    listening.refresh()
+    assert http.fetched == []
+    assert listening.snapshot().problem == NOT_SET_UP
 
 
 def test_a_bug_in_a_refresh_is_logged_not_raised(listening, monkeypatch, caplog):
