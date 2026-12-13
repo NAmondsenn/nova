@@ -9,8 +9,8 @@ import pytest
 
 from tests.fake_authenticator import ORIGIN, FakeAuthenticator
 from voice_assistant import approvals as approvals_module
-from voice_assistant.approvals import (ALREADY, NO_WAY, REFUSED_SAID, RUN_OUT, TIMED_OUT_SAID, Approvals,
-                                       pending_said)
+from voice_assistant.approvals import (ALREADY, NO_PHONE_TOPIC, NO_WAY, NOT_CONNECTED, REFUSED_SAID, RUN_OUT,
+                                       TIMED_OUT_SAID, Approvals, pending_said)
 from voice_assistant.passkeys import Passkey, PasskeyStore
 from voice_assistant.webauthn import b64url
 
@@ -165,13 +165,36 @@ def test_no_way_refuses_with_the_words(tmp_path, made):
     do = Doing()
     world = World(tmp_path, made, passkey=False)
     assert world.service.gate("Remove 'Dentist'", do, "kitchen") == {"success": False, "message": NO_WAY}
-    # A passkey with no phone topic to tell is no way either.
-    world = World(tmp_path / "b", made, ntfy=False)
-    assert world.service.gate("Remove 'Dentist'", do, "kitchen") == {"success": False, "message": NO_WAY}
     assert do.runs == 0
     assert world.service.request("Remove 'Dentist'").outcome == "no_way"
     assert NO_WAY == ("That needs your OK, but there's no way to give it yet. "
                       "Add a passkey on Nova's settings page.")
+
+
+def test_a_passkey_with_no_phone_topic_is_told_the_topic_is_what_is_missing(tmp_path, made):
+    # Told to add a passkey, he'd add one and hear the same again: the topic is what's missing.
+    do = Doing()
+    for world in (World(tmp_path / "blank", made), World(tmp_path / "none", made, ntfy=False)):
+        if world.ntfy is not None:
+            world.ntfy.phone = ""
+        reply = world.service.gate("Remove 'Dentist'", do, "kitchen")
+        assert reply == {"success": False, "message": NO_PHONE_TOPIC}
+        assert world.service.request("Remove 'Dentist'").outcome == "no_way"
+    assert do.runs == 0
+    assert NO_PHONE_TOPIC == ("That needs your OK, but Nova can't send it to your phone: set the phone's "
+                              "ntfy topic on Nova's settings page, under Notifications.")
+
+
+def test_a_computer_that_approves_but_is_away_is_told_to_wake_it(tmp_path, made):
+    do = Doing()
+    world = World(tmp_path, made, passkey=False, guards=lambda: True)
+    assert world.service.gate("Remove 'Dentist'", do, "kitchen") == {"success": False, "message": NOT_CONNECTED}
+    assert do.runs == 0
+    assert NOT_CONNECTED == ("That needs your OK, but the computer you approve on isn't connected. "
+                             "Wake it, or add a passkey on Nova's settings page.")
+    # One whose list can't be read is no way to name: the words are the plain ones.
+    world = World(tmp_path / "b", made, passkey=False, guards=lambda: 1 / 0)
+    assert world.service.gate("Remove 'Dentist'", do, "kitchen") == {"success": False, "message": NO_WAY}
 
 
 def test_the_pending_words_name_each_way(tmp_path, made):

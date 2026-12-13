@@ -39,6 +39,13 @@ logger = logging.getLogger(__name__)
 # What's said, and shown on the approval page.
 NO_WAY = ("That needs your OK, but there's no way to give it yet. "
           "Add a passkey on Nova's settings page.")
+# Said instead when there's a passkey but the phone's topic is blank: a passkey only answers
+# from the phone's notification, so "add a passkey" would send him round in a circle.
+NO_PHONE_TOPIC = ("That needs your OK, but Nova can't send it to your phone: set the phone's "
+                  "ntfy topic on Nova's settings page, under Notifications.")
+# Said instead when there's no passkey but a computer he lets approve isn't connected now.
+NOT_CONNECTED = ("That needs your OK, but the computer you approve on isn't connected. "
+                 "Wake it, or add a passkey on Nova's settings page.")
 # Said of a change to how approval works when a way to approve is set up but none can be
 # asked now - the phone's topic blank and the PC asleep, say: refused, never let through.
 CANT_ASK = ("Nova can't reach your phone or the PC to ask: set the phone's ntfy topic or "
@@ -271,6 +278,16 @@ class Approvals:
             logger.error(f"Could not tell whether a satellite may approve, so taken as one may ({type(e).__name__})")
             return True
 
+    def _no_way_said(self) -> str:
+        """Why nothing could be asked, naming what's missing: the phone's topic, a computer away, or a way at all."""
+        if self._passkeys.all():
+            return NO_PHONE_TOPIC
+        try:
+            kept = bool(self._guards())
+        except Exception:
+            kept = False
+        return NOT_CONNECTED if kept else NO_WAY
+
     def request(self, description: str, without: Optional[str] = None, fresh: bool = False) -> Request:
         """Asks for approval of a big action, every way at once, without waiting for it.
 
@@ -399,7 +416,7 @@ class Approvals:
         if request.outcome == "approved":
             return do()
         if request.outcome == "no_way":
-            return {"success": False, "message": NO_WAY}
+            return {"success": False, "message": self._no_way_said()}
         if request.outcome == "stopped":
             return {"success": False, "message": FAILED_SAID}
         threading.Thread(target=self._carry_out, args=(request, do, satellite, done, ended), name="approval-wait",
