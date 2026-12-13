@@ -157,6 +157,9 @@ class RemotePlayback:
         # How many samples of a stream have been sent, at its own rate.
         self._sent = 0
         self._finished = threading.Event()
+        # Whether it was cut off by the satellite going, or never reached it - so it didn't end,
+        # and the music's player keeps its place rather than taking it for played.
+        self.lost = False
         # Whether the satellite has been sent the message which starts it. Until it has, a
         # stop which gets to the satellite first leaves it playing there - see RemoteSpeaker._matching.
         self._told = False
@@ -468,6 +471,7 @@ class RemoteSpeaker:
             return True
         with self._lock:
             self._playing.pop(playback.id, None)
+        playback.lost = True
         playback._finish()
         return False
 
@@ -549,6 +553,9 @@ class RemoteSpeaker:
             playing: List[RemotePlayback] = list(self._playing.values())
             self._playing = {}
         for playback in playing:
+            # One stopped already, but not yet said to have ended, wasn't cut off.
+            if not playback.done:
+                playback.lost = True
             playback._finish()
         self._check_speaking()
 

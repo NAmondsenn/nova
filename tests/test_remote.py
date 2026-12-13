@@ -1410,6 +1410,21 @@ def test_speech_the_satellite_couldnt_be_sent_never_counts():
     assert not speaker.speaking
 
 
+def test_a_sound_cut_off_by_the_satellite_going_is_lost_and_one_which_ended_or_was_stopped_is_not():
+    connected = [True]
+    speaker = remote.RemoteSpeaker(lambda *args, **fields: connected[0], 48000)
+    ended, stopped, cut_off = (speaker.play_stream(iter([]), kind="music") for _ in range(3))
+    speaker._played(ended.id, 1000)
+    stopped.stop()
+    speaker._gone()
+    # Nor can one be sent once it has gone.
+    connected[0] = False
+    never_sent = speaker.play_stream(iter([]), kind="music")
+
+    assert [ended.lost, stopped.lost, cut_off.lost, never_sent.lost] == [False, False, True, True]
+    assert all(playback.done for playback in (ended, stopped, cut_off, never_sent))
+
+
 def say_json(fake, kind, value):
     fake.say(kind, json.dumps(value).encode())
 

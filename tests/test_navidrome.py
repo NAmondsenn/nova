@@ -1260,6 +1260,34 @@ def test_songs_which_wont_play_with_navidrome_there_stop_the_queue_without_a_wor
     assert stopped == [] and not player.has_music()
 
 
+def test_a_satellite_which_goes_mid_song_leaves_the_song_and_its_place_to_be_handed_over(tmp_path, monkeypatch,
+                                                                                      caplog):
+    from voice_assistant.remote import RemoteSpeaker
+
+    monkeypatch.setattr(volume_module, "VOLUMES_FILE", str(tmp_path / "volumes.json"))
+    connected = [True]
+    speaker = RemoteSpeaker(lambda *args, **fields: connected[0], 48000)
+    player = NavidromePlayer("http://navidrome.local:4533/", "nova", "secret", speaker, VolumeControl())
+    player._session = FakeNavidrome({})
+    # Endless, as a song is to the satellite which is sent it a few seconds at a time.
+    player._decode = lambda song, start=0.0: (np.zeros((4800, 2), dtype=np.float32) for _ in iter(int, 1))
+    player._start(SONGS)
+    _until(lambda: speaker._playing)
+    playing = next(iter(speaker._playing.values()))
+    speaker._progress(playing.id, int(12.5 * 48000))
+
+    with caplog.at_level(logging.WARNING, logger="voice_assistant.navidrome"):
+        connected[0] = False
+        speaker._gone()
+        time.sleep(0.2)
+
+    # Neither on through the queue nor stopped: the song, and how far it had got, wait for wherever it goes next.
+    assert player.hand_over() == {"queue": SONGS, "unshuffled": SONGS, "index": 0, "position": 12.5,
+                                  "repeat": "off", "shuffle": False}
+    assert caplog.text == ""
+    player.close()
+
+
 # Making way for the assistant
 
 def test_the_music_pauses_while_the_assistant_talks_and_comes_back(make_player):

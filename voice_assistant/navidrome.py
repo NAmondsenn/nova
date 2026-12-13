@@ -1795,6 +1795,16 @@ class NavidromePlayer(NavidromeChooser):
             while not playback.wait(timeout=1.0):
                 pass
 
+            if getattr(playback, "lost", False):
+                # The satellite went, or couldn't be told of the song: the song didn't end, so
+                # the queue isn't moved on through songs which can't be sent either, and is kept
+                # with the song's place - the last the satellite said - for hand_over to give,
+                # until something else is played, or it's handed over or closed.
+                with self._lock:
+                    while self._turn == turn and not self._closed:
+                        self._lock.wait()
+                continue
+
             # Songs in a row which wouldn't play are bad files, or Navidrome gone: it's asked
             # which before the lock is taken, as the asking can take seconds.
             unreachable = None
