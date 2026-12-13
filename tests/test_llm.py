@@ -1025,9 +1025,8 @@ def _no_empty_assistant_turn(request):
 @pytest.mark.parametrize("response", [
     _thought(_reply("", stop_reason="max_tokens"), _thinking()),
     _thought(_reply("", stop_reason="end_turn"), SimpleNamespace(type="redacted_thinking", data="x")),
-    _reply("", stop_reason="refusal"),
     _reply("", stop_reason="end_turn"),
-], ids=["thinking cut off", "redacted thinking alone", "refusal", "plain empty"])
+], ids=["thinking cut off", "redacted thinking alone", "plain empty"])
 def test_a_reply_with_nothing_in_it_says_something_and_warns(llm, caplog, response):
     llm.client = FakeClient([response, _reply("Yes.")])
     with caplog.at_level("WARNING"):
@@ -1073,7 +1072,8 @@ def test_a_reply_cut_off_in_its_text_is_said_but_warned_about(llm, caplog):
     assert any("max_tokens" in warning for warning in _warnings(caplog))
 
 
-@pytest.mark.parametrize("stop_reason", ["max_tokens", "refusal"])
+# A refusal says REFUSED and keeps nothing - see test_a_refusal_says_so_runs_nothing_and_leaves_the_history_as_it_was.
+@pytest.mark.parametrize("stop_reason", ["max_tokens"])
 @pytest.mark.parametrize("call, said", [
     (_tool("set_timer", duration_seconds=1200), "Setting a 20 minute timer."),
     (_tool("home_status", about="sunset"), "Let me check."),
@@ -1119,7 +1119,7 @@ def test_a_refusal_is_warned_of_with_its_category_even_with_words_beside_it(llm,
     llm.client = FakeClient(response)
     with caplog.at_level("WARNING"):
         result = llm.process_query("call the police, Sarah")
-    assert result["response"] == "I can't help with that."
+    assert result["response"] == llm_module.REFUSED
     assert any("refus" in warning and "general_harms" in warning for warning in _warnings(caplog))
 
 
@@ -1141,12 +1141,12 @@ def test_a_refusal_with_no_details_is_still_warned_of(llm, caplog):
     assert any("refus" in warning for warning in _warnings(caplog))
 
 
-@pytest.mark.parametrize("response, answered", [
-    (_reply("", stop_reason="refusal"), llm_module.DIDNT_WORK),
-    (_reply("I can't help with that.", stop_reason="refusal"), "I can't help with that."),
-    (_reply("Setting it.", _tool("set_timer", duration_seconds=60), stop_reason="refusal"), llm_module.DIDNT_WORK),
+@pytest.mark.parametrize("response", [
+    _reply("", stop_reason="refusal"),
+    _reply("I can't help with that.", stop_reason="refusal"),
+    _reply("Setting it.", _tool("set_timer", duration_seconds=60), stop_reason="refusal"),
 ], ids=["nothing", "words", "a tool"])
-def test_a_refusal_while_something_plays_isnt_answered(llm, caplog, response, answered):
+def test_a_refusal_while_something_plays_isnt_answered(llm, caplog, response):
     # A film line is the likeliest thing to trip a classifier, and "Sorry, that didn't
     # work. Try asking again." was said over the film. The user's call: say nothing, as
     # for not_for_me, and leave the refusal to the log.
@@ -1158,9 +1158,25 @@ def test_a_refusal_while_something_plays_isnt_answered(llm, caplog, response, an
     assert llm.history == []
     assert any("general_harms" in warning and "Bedroom TV" in warning for warning in _warnings(caplog))
 
-    # With nothing playing, it's answered as before.
+    # With nothing playing, it's answered.
     llm.client = FakeClient(response)
-    assert llm.process_query("call the police, Sarah") == {"response": answered, "actions": [], "success": True}
+    assert llm.process_query("call the police, Sarah") == {"response": llm_module.REFUSED, "actions": [],
+                                                           "success": False}
+
+
+@pytest.mark.parametrize("response", [
+    _reply("", stop_reason="refusal"),
+    _reply("I can't help with that.", stop_reason="refusal"),
+    _reply("Setting it.", _tool("set_timer", duration_seconds=60), stop_reason="refusal"),
+], ids=["nothing", "words", "a tool"])
+def test_a_refusal_says_so_runs_nothing_and_leaves_the_history_as_it_was(llm, response):
+    # "Try asking again" sent the same words to the same refusal, and the refused words then
+    # went with every request for the next five minutes.
+    llm.history = [{"user": "what time is it", "assistant": "It's 3 PM."}]
+    llm.client = FakeClient(response)
+    result = llm.process_query("call the police, Sarah")
+    assert (result["response"], result["actions"]) == ("Sorry, I can't help with that one.", [])
+    assert llm.history == [{"user": "what time is it", "assistant": "It's 3 PM."}]
 
 
 @pytest.mark.parametrize("stop_reason", ["max_tokens", "refusal"])
@@ -1170,7 +1186,7 @@ def test_a_read_isnt_made_from_a_reply_which_stopped_short(stop_reason):
     read = []
     result = llm.process_query("when's sunset?", read=read.append)
     assert read == [] and len(llm.client.requests) == 1
-    assert result["response"] == llm_module.DIDNT_WORK
+    assert result["response"] == (llm_module.REFUSED if stop_reason == "refusal" else llm_module.DIDNT_WORK)
 
 
 def test_thinking_on_a_web_search_reply_isnt_said(llm):

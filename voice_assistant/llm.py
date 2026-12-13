@@ -53,8 +53,14 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 # Why a response may stop before it's whole: out of tokens (thinking shares them), or
 # refused. A tool call in one could be cut off mid-input, so nothing in it is run, and
-# none of its words are said, as they may claim what wasn't done.
+# none of its words are said, as they may claim what wasn't done. One cut off with no
+# tool call is said as far as it got; a refused one is never said - see REFUSED.
 STOPPED_SHORT = ("max_tokens", "refusal")
+
+# Said for a refusal, whatever it held. Asking again would only send the same words to the
+# same refusal, so it doesn't say to - and the exchange isn't kept, or the refused words would
+# go with every request after it.
+REFUSED = "Sorry, I can't help with that one."
 
 # Said when Claude read something but said nothing of it - what was read is never said
 # itself, as entity ids read out are no answer. Also when a read was asked for but dropped,
@@ -697,7 +703,8 @@ class LLMHandler:
 
         A response which calls not_for_me ends it all there: nothing in it is run or read,
         and the turn isn't kept in the history, the user's words included. So does a
-        refusal while something plays, which a line from the film is the likeliest cause of.
+        refusal while something plays, which a line from the film is the likeliest cause of -
+        and any other refusal, but for REFUSED said.
 
         Args:
             text: What the user said.
@@ -709,7 +716,7 @@ class LLMHandler:
 
         Returns:
             Dict with 'response' (what to say), 'actions' (the Actions asked for)
-            and 'success' (False if Claude couldn't be asked, or the request failed) -
+            and 'success' (False if Claude couldn't be asked, the request failed or Claude refused) -
             and 'not_for_me', True, when Claude called it, or refused while something
             played, with no response or actions.
         """
@@ -871,6 +878,10 @@ class LLMHandler:
             # ends as not_for_me does, with nothing said, run or kept in the history.
             if stop_reason == "refusal" and playing:
                 return {"response": "", "actions": [], "success": True, "not_for_me": True}
+            # With nothing playing it's said, and the rest is as above: nothing run or kept. Not a
+            # success, so an exchange taken back to be asked again of the bigger model is put back.
+            if stop_reason == "refusal":
+                return {"response": REFUSED, "actions": [], "success": False}
 
             # Claude took the talk for planning, or working-out a quick answer won't do: the conversation
             # moves up, and the same request is asked again of the bigger model, whose answer is the
@@ -936,7 +947,7 @@ class LLMHandler:
 
             # With no text and nothing to run there'd be silence, and an empty turn kept in
             # the history, which the API refuses on every later request. That's a thinking
-            # block which used up max_tokens, a refusal, or just an empty reply.
+            # block which used up max_tokens, or just an empty reply.
             if not actions and not response_text:
                 logger.warning(f"Claude gave no reply (stop_reason={stop_reason})")
                 response_text = COULDNT_FIND_OUT if reads or dropped else DIDNT_WORK
