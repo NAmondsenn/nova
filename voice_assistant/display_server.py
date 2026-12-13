@@ -36,7 +36,7 @@ from urllib.parse import parse_qs, urlsplit
 from voice_assistant.batteries import HOME_FAILURES
 from voice_assistant.display_feed import plays_here
 from voice_assistant.page_password import WAIT, WrongTries
-from voice_assistant.settings_page import (HUNG_UP, SAFETY_HEADERS, WEB_FOLDER, LogLimit, _held_back,
+from voice_assistant.settings_page import (HUNG_UP, SAFETY_HEADERS, WEB_FOLDER, WENT_WRONG, LogLimit, _held_back,
                                            change_volume, volume_levels)
 
 logger = logging.getLogger(__name__)
@@ -464,6 +464,29 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        self._answering(self._get)
+
+    def do_POST(self):
+        self._answering(self._post)
+
+    def _answering(self, handle):
+        """
+        Handles a request so anything that goes wrong - a player or a session raising
+        what nothing expected - is logged, with its traceback, and answered, rather than
+        printed to the journal alone with no answer at all.
+        """
+        self.answered = False
+        try:
+            handle()
+        except Exception:
+            logger.exception(f"Clock display: {self.command} {self.path.split('?')[0]} failed")
+            if self.answered:
+                # Part of an answer may be out already, so another can't follow it.
+                self.close_connection = True
+            else:
+                self._send_json({"message": WENT_WRONG}, 500)
+
+    def _get(self):
         url = self._url()
         if url is None:
             return
@@ -497,7 +520,7 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             self._not_found()
 
-    def do_POST(self):
+    def _post(self):
         url = self._url()
         if url is None:
             return
@@ -657,6 +680,7 @@ class _Handler(BaseHTTPRequestHandler):
         self._send(status, json.dumps(data).encode(), "application/json", headers)
 
     def _send(self, status: int, body: bytes, content_type: str, headers: Optional[Dict[str, str]] = None):
+        self.answered = True
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))

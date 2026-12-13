@@ -2081,6 +2081,68 @@ def test_a_change_whose_own_work_breaks_a_pipe_is_still_answered(served, monkeyp
     assert [record.levelno for record in caplog.records] == [logging.ERROR]
 
 
+def test_a_request_which_goes_wrong_inside_nova_is_still_answered(served, caplog):
+    errors = []
+    served._server.handle_error = lambda request, address: errors.append(address)
+
+    def broken(*args):
+        raise RuntimeError("something inside Nova")
+
+    served.live = served.press_stop = broken
+    went_wrong = {"success": False, "message": "Nova hit a problem doing that. Its log says what."}
+    with caplog.at_level(logging.ERROR, logger="voice_assistant.settings_page"):
+        status, _, body = _ask(served, "/api/live?satellite=bedroom")
+        assert (status, json.loads(body)) == (500, went_wrong)
+        status, _, body = _ask(served, "/api/stop", {}, X_Nova="page")
+        assert (status, json.loads(body)) == (500, went_wrong)
+
+    # Through the log, with its traceback, so it reaches backend.log and the page's problems.
+    said = [(record.getMessage(), record.exc_info is not None) for record in caplog.records]
+    assert said == [("Settings page: GET /api/live failed", True), ("Settings page: POST /api/stop failed", True)]
+    assert errors == []
+
+
+def test_a_page_file_missing_is_not_found(served, monkeypatch, tmp_path):
+    # As while an update's new files wait for the restart and one has gone.
+    monkeypatch.setattr(page_module, "WEB_FOLDER", str(tmp_path / "web"))
+    status, _, body = _ask(served, "/settings.js")
+    assert (status, json.loads(body)) == (404, {"success": False, "message": "There's nothing here."})
+
+
+def test_a_keys_file_which_cant_be_read_still_shows_the_page(files, caplog):
+    (files / ".env").write_bytes(b"HA_TOKEN=\xff\xfe not text\n")
+    page = _page()
+    with caplog.at_level(logging.WARNING, logger="voice_assistant.settings_page"):
+        keys = page.state()["keys"]
+        page.state()
+    assert not any(key["set"] for key in keys)
+    # Once, not at every look the page takes.
+    assert [record.getMessage() for record in caplog.records] == [
+        "Couldn't read the keys file, so no key is shown as set: UnicodeDecodeError"]
+
+
+@pytest.mark.parametrize("given", [5, ["07:00"], {"at": "07:00"}])
+def test_a_time_which_isnt_text_is_answered(files, given):
+    page = _page()
+    assert page.add_alarm(given, None, LOGIN) == {"success": False, "message": "That isn't a time."}
+    assert page.brain.clock.alarms == []
+
+
+@pytest.mark.parametrize("text", ["- music\n- thresholds\n", "just words\n"])
+def test_a_save_onto_a_settings_file_which_isnt_sections_says_so(files, text):
+    (files / "config.yaml").write_text(text)
+    assert _page().save_settings({"thresholds.silence_duration": 1.2}, LOGIN) == {
+        "success": False,
+        "message": f"{files / 'config.yaml'} should be sections of settings, like the config.yaml it's on top of"}
+    assert (files / "config.yaml").read_text() == text
+
+
+def test_a_save_into_a_section_left_empty_is_kept(files):
+    (files / "config.yaml").write_text("thresholds:\n")
+    assert _page().save_settings({"thresholds.silence_duration": 1.2}, LOGIN)["success"]
+    assert yaml.safe_load((files / "config.yaml").read_text()) == {"thresholds": {"silence_duration": 1.2}}
+
+
 def test_a_change_which_cant_be_saved_is_answered(served, monkeypatch):
     def full(path, text):
         raise OSError("No space left on device")

@@ -516,6 +516,24 @@ def test_a_clock_which_drops_off_mid_poll_is_no_error(served, parts, clocks, cap
                for record in caplog.records)
 
 
+def test_a_cover_which_raises_is_answered(served, parts, clocks, caplog):
+    brain, _, _ = parts
+    _, key = clocks.add("Desk", "pi")
+    errors = []
+    served._server.handle_error = lambda request, address: errors.append(address)
+
+    def broken():
+        raise RuntimeError("something inside the player")
+
+    brain.sessions["pi"].music_player.cover = broken
+    with caplog.at_level(logging.ERROR, logger="voice_assistant.display_server"):
+        status, _, body = _ask(served, "/display/api/cover?kind=nova&id=al-1", key)
+    assert (status, json.loads(body)) == (500, {"message": "Nova hit a problem doing that. Its log says what."})
+    assert [(record.getMessage(), record.exc_info is not None) for record in caplog.records] == [
+        ("Clock display: GET /display/api/cover failed", True)]
+    assert errors == []
+
+
 def test_hold_start_and_end(served, parts, clocks):
     brain, _, _ = parts
     session = brain.sessions["pi"]

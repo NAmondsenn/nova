@@ -139,6 +139,10 @@ SAFETY_HEADERS = {
 # phone locked, a tab closed, a clock's Wi-Fi dropped mid-poll. Nothing went wrong at Nova's end.
 HUNG_UP = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
 
+# The answer to a request which went wrong inside Nova, from either page's server - its
+# traceback goes to the log, which the page's Recent problems reads.
+WENT_WRONG = "Nova hit a problem doing that. Its log says what."
+
 # The settings on the page - the ones most likely to change - what each is for, and
 # whether it's used "now", straight away, or once Nova restarts - those which make a
 # connection or a player.
@@ -702,6 +706,8 @@ class SettingsPage:
         # The two warnings a device can cause through NPM without the password.
         self.turn_aways = LogLimit()
         self.refusals = LogLimit()
+        # A keys file which can't be read, said a line a minute at most.
+        self.unread_keys = LogLimit()
         # Held from a password's check to the login it gives, and through a change of
         # password - so a login made with the old one can't land after the change has
         # ended every login, and outlive it.
@@ -967,7 +973,16 @@ class SettingsPage:
                 if limit.form == "number":
                     setting.update({"min": limit.low, "max": limit.high, "whole": limit.whole})
             settings.append(setting)
-        secrets = _secrets_set(paths.SECRETS_FILE)
+        try:
+            secrets = _secrets_set(paths.SECRETS_FILE)
+        except (OSError, ValueError) as e:
+            # E.g. a keys file with the wrong owner, or not UTF-8: the rest of the page is
+            # still shown, and the log says why, once a minute at most as the page asks again.
+            secrets = {}
+            held = self.unread_keys.note("keys")
+            if held is not None:
+                logger.warning(f"Couldn't read the keys file, so no key is shown as set: {type(e).__name__}"
+                               f"{_held_back(held)}")
         keys = [{"name": name, "label": label,
                  "set": any(secrets.get(spelling) for spelling in [name] + OLDER_NAMES.get(name, []))}
                 for name, label in KEYS]
@@ -1477,7 +1492,7 @@ class SettingsPage:
 
     def add_alarm(self, at: str, repeat: Optional[str], who: str, satellite: Optional[str] = None) -> Dict:
         """Sets an alarm on a satellite - connected or not, as it rings from its copy while away."""
-        found = re.fullmatch(r"(\d{1,2}):(\d\d)", (at or "").strip())
+        found = re.fullmatch(r"(\d{1,2}):(\d\d)", at.strip()) if isinstance(at, str) else None
         if not found:
             return {"success": False, "message": "That isn't a time."}
         _, name = self._session(satellite)
@@ -1622,6 +1637,10 @@ class SettingsPage:
                 settings = {}
             except (OSError, yaml.YAMLError) as e:
                 return {"success": False, "message": f"Couldn't read {path}: {e}"}
+            # Said as Nova says it at start - a hand edit can leave a file which parses, but isn't sections.
+            if not isinstance(settings, dict):
+                return {"success": False,
+                        "message": f"{path} should be sections of settings, like the config.yaml it's on top of"}
 
             chosen = {}
             for key, given in changes.items():
@@ -1637,10 +1656,16 @@ class SettingsPage:
                 if problem:
                     return {"success": False, "message": f"{label} {problem}."}
                 chosen[key] = value
+                # A section left empty ("thresholds:" and nothing under it) is read as None.
+                if settings.get(section) is None:
+                    settings[section] = {}
+                if not isinstance(settings[section], dict):
+                    return {"success": False,
+                            "message": f"{path}: '{section}' should be settings under it, indented, like config.yaml's"}
                 if value == default:
-                    settings.get(section, {}).pop(name, None)
+                    settings[section].pop(name, None)
                 else:
-                    settings.setdefault(section, {})[name] = value
+                    settings[section][name] = value
             settings = {section: values for section, values in settings.items() if values}
             try:
                 check(settings, self.defaults, path)
@@ -3558,6 +3583,29 @@ class _Handler(BaseHTTPRequestHandler):
                 self.server.turning_away.release()
 
     def do_GET(self):
+        self._answering(self._get)
+
+    def do_POST(self):
+        self._answering(self._post)
+
+    def _answering(self, handle: Callable[[], None]):
+        """
+        Handles a request so anything that goes wrong is logged, with its traceback, and
+        answered - rather than printed to the journal alone by the standard library, with
+        no answer at all.
+        """
+        self.answered = False
+        try:
+            handle()
+        except Exception:
+            logger.exception(f"Settings page: {self.command} {self.path.split('?')[0]} failed")
+            if self.answered:
+                # Part of an answer may be out already, so another can't follow it.
+                self.close_connection = True
+            else:
+                self._send_json({"success": False, "message": WENT_WRONG}, 500)
+
+    def _get(self):
         page = self.server.page
         try:
             url = urlsplit(self.path)
@@ -3573,9 +3621,7 @@ class _Handler(BaseHTTPRequestHandler):
         # Which satellite the page is looking at, if it has a choice of them.
         satellite = (parse_qs(url.query).get("satellite") or [None])[0]
         if path in FILES:
-            name, content_type = FILES[path]
-            with open(os.path.join(WEB_FOLDER, name), "rb") as file:
-                self._send(200, file.read(), content_type)
+            self._send_file(*FILES[path])
         elif path == "/api/login-state":
             self._send_json({"route": self.server.route, "password_set": page.password.is_set(),
                              "logged_in": self.logged_in, "page": page.page_version})
@@ -3601,8 +3647,7 @@ class _Handler(BaseHTTPRequestHandler):
         elif path == "/api/home-choices":
             self._send_json(page.home_choices_state())
         elif APPROVE_PAGE.fullmatch(path):
-            with open(os.path.join(WEB_FOLDER, "approve.html"), "rb") as file:
-                self._send(200, file.read(), "text/html; charset=utf-8")
+            self._send_file("approve.html", "text/html; charset=utf-8")
         elif path == "/api/approvals":
             self._send_json(page.approvals_state())
         elif path == "/api/approvals/request":
@@ -3649,7 +3694,7 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             self._send_json({"success": False, "message": "There's nothing here."}, 404)
 
-    def do_POST(self):
+    def _post(self):
         page = self.server.page
         if (self._approvals_through_npm(self.path) or not self._let_in(page, self.path)
                 or not self._from_the_page()):
@@ -3824,12 +3869,22 @@ class _Handler(BaseHTTPRequestHandler):
         self._send(403, b"Changes can only be made from the page itself.", "text/plain; charset=utf-8")
         return False
 
+    def _send_file(self, name: str, content_type: str):
+        # A file gone - an update's new files are served against the old brain until it
+        # restarts - is answered as the clock's server answers it.
+        try:
+            with open(os.path.join(WEB_FOLDER, name), "rb") as file:
+                self._send(200, file.read(), content_type)
+        except FileNotFoundError:
+            self._send_json({"success": False, "message": "There's nothing here."}, 404)
+
     def _send_json(self, data: Dict, status: int = 200, cookie: Optional[str] = None,
                    headers: Optional[Dict[str, str]] = None):
         self._send(status, json.dumps(data).encode(), "application/json", cookie, headers)
 
     def _send(self, status: int, body: bytes, content_type: str, cookie: Optional[str] = None,
               headers: Optional[Dict[str, str]] = None):
+        self.answered = True
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
