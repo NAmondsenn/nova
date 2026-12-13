@@ -721,13 +721,16 @@ def _stand_ins(actions: List[Action], results: List[ActionResult]) -> Dict[int, 
     What Claude's history has in place of each private answer, by its action's place in the
     turn - e.g. {0: "I said where your phone is."}, or for a journey worked out from where the
     user is, that it was said and the question it asked, or that it couldn't be (see
-    journeys.told_claude), and for the reminder to leave for one, only that it was set.
+    journeys.told_claude), and for the reminder to leave for one, only that it was set - or
+    the stand-in the answer gave itself, as a list of timers does.
 
     Args:
         actions: The actions the turn ran.
         results: What each said, in the same order.
     """
     def stand_in(action: Action, result: ActionResult) -> str:
+        if result.told_claude is not None:
+            return result.told_claude
         if action.tool == "journey":
             return journey_told_claude(result.say, result.ok)
         if action.tool == "set_leave_reminder":

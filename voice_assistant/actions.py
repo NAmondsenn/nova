@@ -270,6 +270,8 @@ class ActionResult:
             understanding it and failing.
         private: Whether what it says is the user's alone - where their phone is - and
             so kept from Claude when it was asked for locally (see Conversation.handle).
+        told_claude: What Claude is given in place of what a private answer says, when the
+            answer has its own - a list of timers without a private reminder's time - or None.
         ask_first: What to do if the user says yes to the question it asks - downloading,
             after "Do you want me to download it?" - or a Choice, for a question with set
             answers ("The mic or the audio?"), or None (see Conversation.handle).
@@ -284,6 +286,7 @@ class ActionResult:
     sound_category: str = "general"
     understood: bool = True
     private: bool = False
+    told_claude: Optional[str] = None
     ask_first: Union[Action, Choice, None] = None
     after_said: Optional[Callable[[], Dict]] = None
 
@@ -303,8 +306,8 @@ class ActionResult:
         """
         ok = bool(reply.get("success"))
         say = reply.get("message") or ""
-        kept = {"private": bool(reply.get("private")), "ask_first": reply.get("ask_first"),
-                "after_said": reply.get("after_said")}
+        kept = {"private": bool(reply.get("private")), "told_claude": reply.get("told_claude"),
+                "ask_first": reply.get("ask_first"), "after_said": reply.get("after_said")}
         if ok and reply.get("later"):
             return cls(ok, say, confirm="later", **kept)
         if ok and reply.get("silent"):

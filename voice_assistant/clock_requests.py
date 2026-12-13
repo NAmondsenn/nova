@@ -188,8 +188,27 @@ class ClockRequests:
         with self._lock:
             timers = sorted(self._timers.values(), key=lambda t: t["due_at"])
             alarms = sorted(self._alarms.values(), key=lambda a: a["due_at"])
-        return ([self._describe(timer) if timer.get("private") else self._list_entry(timer) for timer in timers]
-                + [self._describe_alarm(a) for a in alarms])
+        return [self._list_entry(timer, for_claude=True) for timer in timers] + [self._describe_alarm(a) for a in alarms]
+
+    @staticmethod
+    def _kept_private(reply: Dict, told_claude: str, timers: List[Dict]) -> Dict:
+        """
+        A reply naming timers, marked private with what Claude is given in its place - its
+        words without a private one's time (see set_timer) - if any of them is private.
+
+        Args:
+            reply: The reply, as said.
+            told_claude: The same reply without the times of private ones.
+            timers: The timers it names.
+        """
+        if not any(timer.get("private") for timer in timers):
+            return reply
+        return {**reply, "private": True, "told_claude": told_claude}
+
+    def _deleted(self, timer: Dict) -> Dict:
+        """The reply to a timer or reminder cancelled - kept private if it is."""
+        return self._kept_private({"success": True, "message": self._deleted_message(timer)},
+                                  f"{self._describe(timer)} deleted.", [timer])
 
     def list_timers(self) -> Dict:
         """
@@ -205,11 +224,13 @@ class ClockRequests:
         if not timers:
             return {"success": True, "message": "You don't have any timers running."}
 
-        described = [self._list_entry(timer) for timer in timers]
+        def listed(for_claude: bool) -> str:
+            described = [self._list_entry(timer, for_claude) for timer in timers]
+            if len(described) == 1:
+                return f"One timer: {described[0]}."
+            return f"{len(described)} timers: " + ", ".join(described) + "."
 
-        if len(described) == 1:
-            return {"success": True, "message": f"One timer: {described[0]}."}
-        return {"success": True, "message": f"{len(described)} timers: " + ", ".join(described) + "."}
+        return self._kept_private({"success": True, "message": listed(False)}, listed(True), timers)
 
     def cancel_timer(self, label: Optional[str] = None, cancel_all: bool = False) -> Dict:
         """
@@ -258,7 +279,7 @@ class ClockRequests:
                 if len(self._timers) == 1:
                     timer = self._timers.popitem()[1]
                     self._save()
-                    return {"success": True, "message": self._deleted_message(timer)}
+                    return self._deleted(timer)
 
                 options = ", ".join(self._describe(t) for t in self._timers.values())
                 return {"success": False,
@@ -275,16 +296,18 @@ class ClockRequests:
                 timer = matches[0]
                 self._timers.pop(timer["id"], None)
                 self._save()
-                return {"success": True, "message": self._deleted_message(timer)}
+                return self._deleted(timer)
 
             if len(matches) > 1:
                 # More than one running timer matches what was said, so it asks
                 # rather than cancelling whichever happened to be found first.
                 kind = self._describe(matches[0])
                 options = ", ".join(f"one for {self._spoken_due(t['due_at'])}" for t in matches)
-                return {"success": False,
-                        "message": f"There are {len(matches)} {kind}s: {options}. "
-                                   f"Which would you like to cancel?"}
+                return self._kept_private({"success": False,
+                                           "message": f"There are {len(matches)} {kind}s: {options}. "
+                                                      f"Which would you like to cancel?"},
+                                          f"There are {len(matches)} {kind}s. Which would you like to cancel?",
+                                          matches)
 
             # The next upcoming timer / reminder can be cancelled by saying "cancel the
             # next ...". Only once nothing is named so, and only for the whole word:
@@ -304,7 +327,7 @@ class ClockRequests:
                     timer = min(candidates, key=lambda t: t["due_at"])
                     self._timers.pop(timer["id"], None)
                     self._save()
-                    return {"success": True, "message": self._deleted_message(timer)}
+                    return self._deleted(timer)
 
             # Nothing matched. With a single timer running it's probably what was
             # meant, but deleting it unasked was too surprising - "cancel the pizza
@@ -312,9 +335,12 @@ class ClockRequests:
             # The answer comes back through the model, as "which one?" above does.
             if len(self._timers) == 1:
                 timer = next(iter(self._timers.values()))
-                return {"success": False,
-                        "message": f"You only have the {self._describe(timer)} for "
-                                   f"{self._spoken_due(timer['due_at'])}. Do you want me to cancel that?"}
+                return self._kept_private({"success": False,
+                                           "message": f"You only have the {self._describe(timer)} for "
+                                                      f"{self._spoken_due(timer['due_at'])}. "
+                                                      f"Do you want me to cancel that?"},
+                                          f"You only have the {self._describe(timer)}. Do you want me to cancel that?",
+                                          [timer])
 
             return {"success": False, "message": f"I couldn't find a timer for {label}."}
 

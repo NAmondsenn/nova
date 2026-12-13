@@ -402,13 +402,16 @@ class ClockWords:
         name = due.strftime("%A")
         return name if days < 7 else f"{name} {due.day} {due.strftime('%B')}"
 
-    def _list_entry(self, timer: Dict) -> str:
+    def _list_entry(self, timer: Dict, for_claude: bool = False) -> str:
         """
         Describes one timer or reminder for the "list timers" response: its name
         (its label for a reminder, its length for a plain timer), followed by the
         clock time it's due - e.g. "10 minute timer for 5:40 PM" or "pizza for
-        5:40 PM".
+        5:40 PM". For Claude, a private one is its name alone, "Leave for Work
+        reminder" - see ClockRequests.set_timer.
         """
+        if for_claude and timer.get("private"):
+            return self._describe(timer)
         name = timer["label"] if timer["label"] else self._describe(timer)
         return f"{name} for {self._spoken_due(timer['due_at'])}"
 

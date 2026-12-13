@@ -287,6 +287,34 @@ def test_cancel_by_length_doesnt_match_a_longer_timer(make_clock):
     assert len(remaining) == 1 and remaining[0].startswith("1 hour and 31 minute timer")
 
 
+def test_listing_or_cancelling_a_private_reminder_keeps_its_time_from_claude(make_clock):
+    # A reminder to leave from where the user is: when it rings, less the arrival on the
+    # calendar, says how far away they are. The user hears it in full; Claude is given only
+    # its name, so "cancel the leave reminder" still matches.
+    clock = make_clock()
+    clock.set_timer(3600, label="Leave for Work", is_reminder=True, private=True)
+    clock.set_timer(7200, label="pizza")
+    leave_at, pizza_at = (clock._spoken_due(timer["due_at"]) for timer in clock._timers.values())
+
+    listed = clock.list_timers()
+    assert listed["message"] == f"2 timers: Leave for Work for {leave_at}, pizza for {pizza_at}."
+    assert listed["private"] is True
+    assert listed["told_claude"] == f"2 timers: Leave for Work reminder, pizza for {pizza_at}."
+
+    assert clock.cancel_timer("pizza") == {"success": True, "message": f"Reminder for {pizza_at} deleted."}
+    asked = clock.cancel_timer("the bins reminder")
+    assert asked["message"] == f"You only have the Leave for Work reminder for {leave_at}. Do you want me to cancel that?"
+    assert asked["told_claude"] == "You only have the Leave for Work reminder. Do you want me to cancel that?"
+
+    clock.set_timer(5400, label="Leave for Work", is_reminder=True, private=True)
+    both = clock.cancel_timer("leave for work")
+    assert both["private"] is True and leave_at not in both["told_claude"] and "2 Leave for Work" in both["told_claude"]
+    clock._timers.pop(max(clock._timers))
+    gone = clock.cancel_timer("the leave for work reminder")
+    assert gone["message"] == f"Reminder for {leave_at} deleted."
+    assert gone["private"] is True and gone["told_claude"] == "Leave for Work reminder deleted."
+
+
 def test_a_reminder_whose_name_holds_next_or_first_is_cancelled_by_its_name(make_clock):
     # "First" in "first aid" was taken for "the next one", so the soonest reminder
     # went instead - as it did for "next door's parcel".

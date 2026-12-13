@@ -1240,6 +1240,17 @@ def test_a_reminder_to_leave_from_where_the_user_is_never_tells_claude_when_it_r
     assert "8:10" not in str((llm.remembered, llm.recorded, llm.tool_answers))
 
 
+def test_a_private_reminders_time_said_on_cancelling_it_isnt_told_to_claude():
+    said = "Reminder for 8:10 AM deleted."
+    llm = FakeLLM(_answer("Okay.", Action("cancel_timer", {"label": "leave for work"}, from_model=True)))
+    actions = FakeActions({"cancel_timer": ActionResult(True, said, private=True,
+                                                        told_claude="Leave for Work reminder deleted.")})
+    reply = _conversation(llm=llm, actions=actions).handle("cancel the leave for work reminder")
+    assert reply.say == said
+    assert llm.tool_answers == [["Leave for Work reminder deleted."]]
+    assert "8:10" not in str((llm.recorded, llm.tool_answers))
+
+
 def test_a_journey_refused_from_where_the_user_is_isnt_told_to_claude_as_said():
     # Claude's history had "I said how long the journey takes" for a journey that wasn't said.
     refused = "I couldn't find a way to the Metrocentre."

@@ -937,6 +937,13 @@ def test_a_controllers_flags_are_read_into_one_way_of_confirming():
     assert ActionResult.from_reply({"success": False, "chime": True, "message": "No"}).confirm == "speak"
 
 
+def test_what_claude_is_given_in_place_of_a_private_answer_is_kept():
+    reply = {"success": True, "message": "Reminder for 8:10 AM deleted.", "private": True,
+             "told_claude": "Leave for Work reminder deleted."}
+    assert ActionResult.from_reply(reply).told_claude == "Leave for Work reminder deleted."
+    assert ActionResult.from_reply({"success": True, "message": "x"}).told_claude is None
+
+
 def test_a_request_assist_didnt_understand_is_told_apart_from_one_which_failed():
     assert ActionResult.from_reply({"success": False, "message": "x", "not_understood": True}).understood is False
     assert ActionResult.from_reply({"success": False, "message": "x"}).understood is True
