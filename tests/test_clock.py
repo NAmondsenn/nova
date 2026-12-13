@@ -842,6 +842,17 @@ def test_alarm_next_occurrence_respects_weekdays(make_clock):
     assert (due.weekday(), due.hour, due.minute) == (0, 7, 0)
 
 
+def test_a_one_off_alarm_says_which_day_it_rings(make_clock, monkeypatch):
+    # "7:00 AM alarm." alone left a wrong first ring unheard until it happened.
+    monday_evening = datetime(2026, 6, 15, 22, 0).timestamp()
+    monkeypatch.setattr(clock_module.time, "time", lambda: monday_evening)
+    clock = make_clock()
+    assert clock.set_alarm(7, 0)["message"] == "7:00 AM alarm, tomorrow."
+    assert clock.set_alarm(23, 30)["message"] == "11:30 PM alarm, today."
+    # Named by the night it ends, as everywhere else.
+    assert clock.set_alarm(0, 0)["message"] == "midnight alarm, tonight."
+
+
 def test_set_alarm_and_describe(make_clock):
     clock = make_clock()
     assert clock.set_alarm(7, 0, "weekdays")["message"] == "7:00 AM alarm, every weekday."

@@ -365,7 +365,12 @@ class ClockRequests:
             self._save_alarms()
 
         logger.info(f"Alarm set: {self._describe_alarm(alarm)}")
-        return {"success": True, "message": f"{self._describe_alarm(alarm)}."}
+        if repeat:
+            return {"success": True, "message": f"{self._describe_alarm(alarm)}."}
+        # A one-off says the day it rings, so one set for the wrong day is heard at
+        # once. It's always within a day, so midnight's is the one ending tonight.
+        day = "tonight" if (hour, minute) == (0, 0) else self._spoken_day(due_at)
+        return {"success": True, "message": f"{self._describe_alarm(alarm)}, {day}."}
 
     def _gone(self, satellite: Optional[str]) -> Optional[Dict]:
         """
