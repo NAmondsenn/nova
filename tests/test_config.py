@@ -188,6 +188,17 @@ def test_a_setting_can_be_left_to_the_model_with_null(config_with, tmp_path):
     assert config_with("llm:\n  temperature: null\n").section("llm")["temperature"] is None
 
 
+@pytest.mark.parametrize("own", ["thresholds:\n  silence_duration:\n", "audio:\n  sample_rate: null\n",
+                                 "navidrome:\n  username:\n"])
+def test_a_setting_left_empty_stops_it_starting_and_says_which(config_with, own):
+    # Read as null, it took the default's place and was let through, and Nova stopped
+    # later with a traceback naming neither the file nor the setting.
+    with pytest.raises(ConfigError) as caught:
+        config_with(own)
+    setting = own.replace(":\n  ", ".").split(":")[0]
+    assert f"'{setting}' is empty" in str(caught.value) and "config.yaml" in str(caught.value)
+
+
 def test_a_whole_number_is_fine_for_a_setting_with_a_decimal_default(config_with):
     assert config_with("thresholds:\n  silence_duration: 1\n").section("thresholds")["silence_duration"] == 1
 

@@ -30,6 +30,9 @@ logger = logging.getLogger(__name__)
 # Settings which only make sense within a range, or as one of a few words - checked
 # beyond being the right kind.
 BETWEEN_0_AND_1 = {("thresholds", "vad_threshold"), ("thresholds", "silence_threshold"), ("llm", "temperature")}
+# Settings for which null is a choice of its own, so may be left empty whatever config.yaml
+# has: no temperature is sent. Any other left empty is a mistake - see check.
+MAY_BE_NULL = {("llm", "temperature")}
 CHOICES = {
     ("music", "player"): ("navidrome", "spotify"),
     ("satellite", "trigger"): ("wake_word", "push_to_talk"),
@@ -451,6 +454,12 @@ def check(settings: Dict, defaults: Dict, path: str) -> List[str]:
             if name not in known:
                 raise ConfigError(f"{path}: '{section}.{name}' isn't a setting.{_guess(name, known)}")
             default = known[name]
+            # A setting left empty - "key:" to mean the default, or its value commented
+            # out - is read as null, which would take the default's place and stop Nova
+            # later, wherever it's first used, with nothing to say which it was.
+            if value is None and default is not None and (section, name) not in MAY_BE_NULL:
+                raise ConfigError(f"{path}: '{section}.{name}' is empty. Give it a value, "
+                                  f"or delete the line to use the default")
             # YAML reads an unquoted 23:00 as the number 1380, so a time is told what's wrong
             # with it as a time, not as "words, in quotes".
             if (section, name) in LIMITS and LIMITS[(section, name)].form == "time" \
