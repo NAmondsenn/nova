@@ -56,12 +56,26 @@ def test_timers_are_set_without_claude(text, seconds):
     ("Skip.", "skip"), ("Next song.", "skip"), ("Skip this song.", "skip"),
     ("Previous song.", "previous"), ("Go back.", "previous"),
     # How Moonshine heard "stop" and "skip" said on their own.
-    ("Soap.", "pause"), ("So.", "pause"), ("Scap.", "skip"),
+    ("Soap.", "pause"), ("Scap.", "skip"), ("So the music.", "pause"),
     # How Nemotron, hearing it again said twice, heard Piper's "Pause." on its own.
-    ("Cause.", "pause"), ("Paws.", "pause"),
+    ("Paws.", "pause"), ("Cause the song.", "pause"),
 ])
 def test_playback_controls_are_handled_without_claude(text, command):
     assert _actions(text) == [Action("control_playback", {"action": command})]
+
+
+@pytest.mark.parametrize("text", ["So.", "Cause.", "so", "Cause, please."])
+def test_a_lone_so_or_cause_pauses_only_while_music_plays_in_the_room(text):
+    # "So" is the likeliest first word of an abandoned sentence, or of a false wake: with nothing
+    # playing it paused nothing and was confirmed as a pause, where Claude could have answered it.
+    playing = LocalIntents(home=HOME, music_playing=lambda: True).match(text)
+    assert playing["actions"] == [Action("control_playback", {"action": "pause"})]
+    assert LocalIntents(home=HOME, music_playing=lambda: False).match(text) is None
+    # Not knowing, as it's said to Claude when nothing's playing.
+    assert LocalIntents(home=HOME).match(text) is None
+    # "Pause" itself is the music's either way.
+    assert LocalIntents(home=HOME, music_playing=lambda: False).match("Pause.")["actions"] == [
+        Action("control_playback", {"action": "pause"})]
 
 
 def test_a_number_is_only_read_from_plain_digits():

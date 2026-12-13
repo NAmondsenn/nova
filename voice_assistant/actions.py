@@ -969,6 +969,10 @@ class ActionExecutor:
         playing = [player for player in [self.music] + others if player and player.was_playing()]
         return playing or [self.music]
 
+    def music_playing(self) -> bool:
+        """Whether any of Nova's music in the user's room was playing as they spoke - see _playing_in_room."""
+        return any(player and player.was_playing() for player in [self.music] + self._others_in_room())
+
     def _resumes(self):
         """
         The music player a bare "play" or "resume" carries on: this one, if it has music

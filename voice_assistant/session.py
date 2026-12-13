@@ -540,7 +540,8 @@ class Session:
                                     computer=ComputerHooks.for_satellite(brain, satellite.name),
                                     find_my_names=self.home.find_my_names if self.home else None,
                                     rang_lately=lambda: bool(brain.find_my_rang.lately()),
-                                    conversation=brain.open_conversation, satellite=satellite.name)
+                                    conversation=brain.open_conversation, satellite=satellite.name,
+                                    music_playing=lambda: self.actions.music_playing())
 
         # The satellite as a device of its own in Home Assistant, over MQTT, or None
         # until mqtt.host is set - see ha_device.py. It's named after the satellite's

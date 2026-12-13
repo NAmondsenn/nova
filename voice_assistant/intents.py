@@ -403,7 +403,8 @@ class LocalIntents:
                  names_satellite: Optional[Callable[[str], bool]] = None, computer: Optional[ComputerHooks] = None,
                  find_my_names: Optional[Callable[[], List[str]]] = None,
                  rang_lately: Optional[Callable[[], bool]] = None,
-                 conversation: Optional[OpenConversation] = None, satellite: Optional[str] = None):
+                 conversation: Optional[OpenConversation] = None, satellite: Optional[str] = None,
+                 music_playing: Optional[Callable[[], bool]] = None):
         """
         Args:
             clock: The Clock, to check there's exactly one timer before cancelling
@@ -440,6 +441,9 @@ class LocalIntents:
             conversation: The brain's one OpenConversation, whose start and end phrases are heard -
                 the end ones only while it's on at this satellite. Without it, they are left to Claude.
             satellite: The satellite the user is talking to, for where a conversation is on.
+            music_playing: Says whether Nova's music was playing in the user's room as they spoke -
+                ActionExecutor.music_playing - so a lone "so" or "cause", how "stop" and "pause" were
+                heard, only pauses it then, and otherwise is left to Claude. Without it, never.
         """
         self.clock = clock
         self.ntfy = ntfy
@@ -454,6 +458,7 @@ class LocalIntents:
         self._find_my_failing = False
         self.conversation = conversation
         self.satellite = satellite
+        self.music_playing = music_playing
         # How the wake word's last word starts a lone word it's been run into - and, for
         # "Nova", how Nemotron heard it so: "Nova, pause." said in one breath was "Novopause.".
         ending = (wake_word.split() or [""])[-1].lower()
@@ -495,7 +500,7 @@ class LocalIntents:
             # "Soap" or "so", "scap" and "quiter" are how Moonshine heard "stop", "skip"
             # and "quieter" said on their own - see speech_to_text.py. "Cause" and
             # "paws" are how Nemotron, hearing it again said twice, heard "pause".
-            (r"(?:pause|stop|soap|so|cause|paws)(?: the)?(?: music| song| spotify)?", self._playback("pause")),
+            (r"(?:pause|stop|soap|so|cause|paws)(?: the)?(?: music| song| spotify)?", self._pause),
             (r"(?:resume|unpause|play)(?: the)?(?: music| spotify)?|carry on playing", self._resume),
             (r"(?:skip|next|scap)(?: (?:this|the))?(?: song| track| one)?", self._playback("skip")),
             (r"(?:previous|last) (?:song|track)|go back(?: a (?:song|track))?", self._playback("previous")),
@@ -806,6 +811,13 @@ class LocalIntents:
 
     def _playback(self, command: str):
         return lambda found: self._result("Okay.", [Action("control_playback", {"action": command})])
+
+    def _pause(self, found) -> Optional[Dict]:
+        # "So" is the likeliest first word of an abandoned sentence, or of a false wake, so said alone
+        # it - and "cause" - only pauses music which is playing; otherwise it's Claude's.
+        if found.string in ("so", "cause") and not (self.music_playing is not None and self.music_playing()):
+            return None
+        return self._playback("pause")(found)
 
     def _journey(self, mode: Optional[str] = None, leave: bool = False):
         """

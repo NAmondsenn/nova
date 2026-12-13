@@ -4561,3 +4561,11 @@ def test_plan_days_across_month_and_year_edges():
     assert _plan_day(date(2025, 12, 31), date(2026, 1, 1)) == "yesterday"
     # The same month of an earlier year is not "the 5th".
     assert _plan_day(date(2025, 11, 5), date(2026, 11, 28)) == "5th November 2025"
+
+
+def test_music_is_playing_in_the_room_if_any_of_its_players_was():
+    # For a lone "so" or "cause", which only pauses music that's playing - see LocalIntents.
+    quiet, playing = SimpleNamespace(was_playing=lambda: False), SimpleNamespace(was_playing=lambda: True)
+    assert ActionExecutor(music=quiet, room_players=lambda: [quiet, playing]).music_playing()
+    assert not ActionExecutor(music=quiet, room_players=lambda: [quiet]).music_playing()
+    assert not ActionExecutor().music_playing()
