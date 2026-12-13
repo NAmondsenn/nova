@@ -5,6 +5,7 @@ overwriting or leaving the folder (decision 0022, section 4, step 1). Everything
 pytest's temporary folders, never in a real music folder.
 """
 
+import errno
 import os
 
 import pytest
@@ -632,6 +633,29 @@ class TestUsable:
         os.symlink(tmp_path / "away", root / HELD)
 
         assert "link" in MusicFolder(str(root)).usable()
+
+    def test_a_folder_without_hard_links_gives_a_reason_before_any_song_is_tried(self, root, monkeypatch):
+        # A share with no hard links (SMB, exFAT, some FUSE mounts): writable, yet every move would fail.
+        def refused(*args, **kwargs):
+            raise OSError(errno.EPERM, "Operation not permitted")
+
+        monkeypatch.setattr(os, "link", refused)
+
+        assert MusicFolder(str(root)).usable() == music_folder.NO_HARD_LINKS
+        assert listing(root) == {}
+
+    def test_the_hard_link_check_leaves_nothing_behind_and_is_made_once(self, root, monkeypatch):
+        make(root, f"{HELD}/.ndignore", b"")
+        links = []
+        real_link = os.link
+        monkeypatch.setattr(os, "link", lambda *args, **kwargs: links.append(args) or real_link(*args, **kwargs))
+
+        assert MusicFolder(str(root)).usable() is None
+        assert MusicFolder(str(root)).usable() is None
+
+        # Linked into the holding folder, as a song is moved, once for the folder.
+        assert len(links) == 1 and os.path.dirname(links[0][1]) == str(root / HELD)
+        assert listing(root) == {f"{HELD}/.ndignore": b""}
 
 
 class TestHeldCount:

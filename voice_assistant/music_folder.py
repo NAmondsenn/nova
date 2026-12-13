@@ -12,8 +12,9 @@ between the two folders unseen.
 
 import os
 import stat
+import uuid
 from dataclasses import dataclass, field
-from typing import List, Optional, Tuple
+from typing import List, Optional, Set, Tuple
 
 # The hidden folder inside the music folder where a song waits. Navidrome is kept out of it
 # by a blank `.ndignore` there, so a song set aside stops being listed.
@@ -29,6 +30,16 @@ AUDIO = frozenset((".mp3", ".flac", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".w
 
 # How many names ("Endless (2).mp3", "Endless (3).mp3" ...) to try in the holding folder.
 MAX_NAMES = 100
+
+# Said when the music folder can't hard-link a file, which is how a song is moved: a share such as SMB/CIFS,
+# exFAT or some FUSE mounts, or a holding folder on a file system of its own. Writable, yet every move would fail.
+NO_HARD_LINKS = "the music folder doesn't allow hard links, which is how Nova moves songs"
+
+# The music folders whose hard links were seen to work - by real path, the folder's device and the holding
+# folder's (or the folder's again, before that is made) - so the settings page, which asks every minute, doesn't
+# have a file made each time; a file system mounted there since is tried afresh. A failure isn't kept, so a
+# folder put right is seen to work at the next look.
+_LINKS_WORK: Set[Tuple[str, int, int]] = set()
 
 PUT_BACK = "put back"
 NEW_COPY = "a new copy is there"
@@ -146,7 +157,8 @@ class MusicFolder:
         Whether songs can be set aside here.
 
         Returns:
-            None if the music folder exists and Nova can write to it, else the reason.
+            None if the music folder exists, Nova can write to it and it allows the hard links a
+            song is moved by, else the reason.
         """
         if not self.root:
             return "no music folder is set"
@@ -164,6 +176,46 @@ class MusicFolder:
                 return f"{HELD} in the music folder isn't a folder"
             if not os.access(held, os.W_OK | os.X_OK):
                 return f"Nova can't write to {HELD} in the music folder"
+        return self._links()
+
+    def _links(self) -> Optional[str]:
+        """
+        Whether a file in the music folder can be hard-linked into the holding folder - or beside itself, before
+        that is made - tried once per folder with a scratch file of Nova's own, which goes again at once.
+
+        Returns:
+            None if it can, else NO_HARD_LINKS, or why the scratch file couldn't be made.
+        """
+        held = os.path.join(self.root, HELD)
+        target = held if os.path.isdir(held) else self.root
+        try:
+            key = (os.path.realpath(self.root), os.stat(self.root).st_dev, os.stat(target).st_dev)
+        except OSError:
+            key = None
+        if key in _LINKS_WORK:
+            return None
+        name = f".nova-link-check-{uuid.uuid4().hex}"
+        scratch, linked = os.path.join(self.root, name), os.path.join(target, name + ".link")
+        try:
+            os.close(os.open(scratch, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600))
+        except OSError:
+            return "Nova can't write to the music folder"
+        made = [scratch]
+        try:
+            try:
+                os.link(scratch, linked, follow_symlinks=False)
+            except OSError:
+                return NO_HARD_LINKS
+            made.append(linked)
+        finally:
+            # Both names are Nova's own, made a moment ago under a name nobody else uses.
+            for path in made:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+        if key is not None:
+            _LINKS_WORK.add(key)
         return None
 
     def held_count(self) -> int:
