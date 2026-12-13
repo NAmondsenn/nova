@@ -153,6 +153,19 @@ def test_a_broken_file_starts_afresh_rather_than_crashing(tmp_path):
     assert Memory(path=str(path)).facts() == []
 
 
+@pytest.mark.parametrize("broken", ["{not json", "[\"a list, not the facts\"]"])
+def test_a_broken_file_is_kept_aside_and_the_log_says_where(tmp_path, caplog, broken):
+    # It was left in place, and the next "I'll remember that" wrote one fact over it all.
+    path = tmp_path / "memory.json"
+    path.write_text(broken)
+    with caplog.at_level(logging.ERROR):
+        memory = Memory(path=str(path))
+    memory.remember("You work at Tesco.")
+    [kept] = tmp_path.glob("memory.json.unreadable-*")
+    assert kept.read_text() == broken and kept.name in caplog.text
+    assert memory.facts() == ["You work at Tesco."]
+
+
 # Through the actions and Claude
 
 def test_the_answer_is_said_before_i_ll_remember_that(memory):

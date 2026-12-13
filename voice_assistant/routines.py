@@ -137,7 +137,10 @@ class Routines:
         try:
             kept = storage.load_json(self.path, default={}).get("routines", [])
         except (OSError, ValueError, AttributeError) as e:
-            logger.error(f"Couldn't read the routines, so starting without them: {e}")
+            # Kept aside, or the next routine saved would be written over them all - the page shows this line.
+            kept = storage.keep_aside(self.path)
+            logger.error("Couldn't read the routines, so starting without them"
+                         + (f"; the file is kept as {kept}" if kept else "") + f": {e}")
             return []
         # One at a time, so one which doesn't make sense doesn't lose the rest.
         routines = []
@@ -146,6 +149,11 @@ class Routines:
                 routines.append(_checked(routine))
             except (ValueError, AttributeError) as e:
                 logger.error(f"Left out a routine which didn't make sense: {e}")
+        # The next save would write the file without those left out, so it's copied as it was.
+        if len(routines) < len(kept):
+            copy = storage.keep_aside(self.path, copy=True)
+            if copy:
+                logger.error(f"The routines file as it was, with those left out, is kept as {copy}")
         return routines
 
     def _load_missed(self) -> List[Dict]:

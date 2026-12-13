@@ -13,8 +13,10 @@ moment before a power cut is still there afterwards.
 
 import json
 import os
+import shutil
 import tempfile
-from typing import Any
+import time
+from typing import Any, Optional
 
 
 def save_json(path: str, data: Any, indent: int = None):
@@ -98,6 +100,29 @@ def private_folder(path: str):
     os.makedirs(path, mode=0o700, exist_ok=True)
     # makedirs leaves a folder which was already there as it was.
     os.chmod(path, 0o700)
+
+
+def keep_aside(path: str, copy: bool = False) -> Optional[str]:
+    """
+    Keeps a file which couldn't be made sense of beside it, as <file>.unreadable-<when>, so the
+    next save can't write over what it held - a hand edit gone wrong, or a disk fault. Never raises.
+
+    Args:
+        path: The file.
+        copy: True to leave the file where it is as well, for one which was partly read.
+
+    Returns:
+        Where it's kept, or None if it couldn't be.
+    """
+    kept = f"{path}.unreadable-{time.strftime('%Y%m%d-%H%M%S')}"
+    try:
+        if copy:
+            shutil.copy2(path, kept)
+        else:
+            os.replace(path, kept)
+    except OSError:
+        return None
+    return kept
 
 
 def load_json(path: str, default: Any = None) -> Any:

@@ -59,7 +59,10 @@ class Memory:
             facts = storage.load_json(self.path, default={}).get("facts", [])
             return [fact for fact in facts if isinstance(fact, str) and fact.strip()]
         except (OSError, ValueError, AttributeError) as e:
-            logger.error(f"Couldn't read what I remember, so starting afresh: {e}")
+            # Kept aside, or the next fact remembered would be written over it all - the page shows this line.
+            kept = storage.keep_aside(self.path)
+            logger.error("Couldn't read what I remember, so starting afresh"
+                         + (f"; the file is kept as {kept}" if kept else "") + f": {e}")
             return []
 
     def _save(self, facts: List[str], path: str = None):

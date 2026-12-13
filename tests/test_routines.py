@@ -180,3 +180,31 @@ def test_one_routine_which_doesnt_make_sense_doesnt_lose_the_rest(tmp_path):
     path = tmp_path / "routines.json"
     path.write_text(json.dumps({"routines": [{"name": "", "steps": ["x"]}, {"name": "Bedtime", "steps": ["good night"]}]}))
     assert [routine["name"] for routine in Routines(path=str(path)).all()] == ["Bedtime"]
+
+
+def _kept_aside(tmp_path):
+    """The routines files kept aside in the folder, as {name: what's in it}."""
+    return {kept.name: kept.read_text() for kept in tmp_path.glob("routines.json.unreadable-*")}
+
+
+def test_a_routines_file_which_cant_be_read_is_kept_aside_and_the_log_says_where(tmp_path, caplog):
+    # It was left in place, and the next routine saved wrote over it, with no copy and no word.
+    path = tmp_path / "routines.json"
+    path.write_text("{not json")
+    with caplog.at_level("ERROR"):
+        routines = Routines(path=str(path))
+    assert routines.save(MORNING)["success"]
+    [(name, text)] = _kept_aside(tmp_path).items()
+    assert text == "{not json" and name in caplog.text
+
+
+def test_a_routine_left_out_is_kept_in_a_copy_of_the_file_as_it_was(tmp_path, caplog):
+    # The next save from the settings page wrote the file without it.
+    path = tmp_path / "routines.json"
+    as_it_was = json.dumps({"routines": [{"name": "", "steps": ["x"]}, {"name": "Bedtime", "steps": ["good night"]}]})
+    path.write_text(as_it_was)
+    with caplog.at_level("ERROR"):
+        routines = Routines(path=str(path))
+    routines.save(MORNING)
+    [(name, text)] = _kept_aside(tmp_path).items()
+    assert text == as_it_was and name in caplog.text
