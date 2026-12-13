@@ -41,6 +41,10 @@ LONGEST_STEP = 200
 # The days each kind of repeat runs on, Monday being 0 - as for an alarm.
 REPEATS = {"daily": range(7), "weekdays": range(5), "weekends": (5, 6)}
 
+# How late a timed routine may still run by itself, in seconds - one whose time passed while Nova wasn't
+# running runs once it is, within this. The hour a satellite away is given (MISSED_ROUTINE_GRACE in brain.py).
+LATE_GRACE = 3600
+
 # A routine asked for by its name: "run my good morning routine".
 BY_NAME = re.compile(r"(?:(?:run|start|do)\s+)?(?:(?:my|the)\s+)?(.+?)\s+routine")
 
@@ -126,9 +130,10 @@ class Routines:
         self.let_in = let_in
         self._lock = threading.Lock()
         self._routines: List[Dict] = self._load()
-        # The day each one last ran by itself, so it runs once at its time, however
-        # often due() is asked within that minute.
-        self._ran: Dict[str, str] = {}
+        # The day each one last ran by itself, so it runs once at its time, however often due() is asked
+        # and however often Nova restarts that day - kept beside the routines.
+        self._ran_path = os.path.join(os.path.dirname(self.path), "routines-ran.json")
+        self._ran: Dict[str, str] = self._load_ran()
         # Those which came due while their satellite was away - see missed.
         self._missed_path = os.path.join(os.path.dirname(self.path), "routines-missed.json")
         self._missed: List[Dict] = self._load_missed()
@@ -155,6 +160,35 @@ class Routines:
             if copy:
                 logger.error(f"The routines file as it was, with those left out, is kept as {copy}")
         return routines
+
+    def _load_ran(self) -> Dict[str, str]:
+        if not os.path.exists(self._ran_path):
+            # A Nova which never kept them: those whose time has passed today count as run, as they may have,
+            # and the file is made, so a start before any has run isn't taken for this.
+            today = datetime.now().date().isoformat()
+            ran = {routine["id"]: today for routine in self._routines if self._passed_today(routine, datetime.now())}
+            self._save_ran(ran)
+            return ran
+        try:
+            ran = storage.load_json(self._ran_path, default={})
+            return {key: value for key, value in ran.items() if isinstance(value, str)}
+        except (OSError, ValueError, AttributeError) as e:
+            logger.error(f"Couldn't read when the routines last ran, so taking it they haven't today: {e}")
+            return {}
+
+    def _save_ran(self, ran: Dict[str, str]):
+        """Keeps the day each routine last ran for the next start - with the lock held, but for the first."""
+        try:
+            storage.save_json(self._ran_path, ran)
+        except (OSError, TypeError) as e:
+            logger.error(f"Couldn't save when the routines last ran: {e}")
+
+    @staticmethod
+    def _passed_today(routine: Dict, now: datetime) -> bool:
+        """Whether a timed routine's time today has come, on one of its days."""
+        if not routine["at"] or now.weekday() not in REPEATS[routine["repeat"]]:
+            return False
+        return now.strftime("%H:%M") >= routine["at"]
 
     def _load_missed(self) -> List[Dict]:
         try:
@@ -283,16 +317,28 @@ class Routines:
         return None
 
     def due(self, now: Optional[datetime] = None) -> List[Dict]:
-        """The routines whose time it is, each only once that day."""
+        """
+        The routines whose time it is, each only once that day - or whose time passed while Nova wasn't
+        running, up to LATE_GRACE ago. One later than that doesn't run, and the log, which the settings
+        page shows, says so.
+        """
         now = now or datetime.now()
-        at, today = now.strftime("%H:%M"), now.date().isoformat()
-        found = []
+        today = now.date().isoformat()
+        found, marked = [], False
         with self._lock:
             for routine in self._routines:
-                if (routine["at"] == at and now.weekday() in REPEATS[routine["repeat"]]
-                        and self._ran.get(routine["id"]) != today):
-                    self._ran[routine["id"]] = today
+                if not self._passed_today(routine, now) or self._ran.get(routine["id"]) == today:
+                    continue
+                self._ran[routine["id"]] = today
+                marked = True
+                hour, minute = (int(part) for part in routine["at"].split(":"))
+                if (now - now.replace(hour=hour, minute=minute, second=0, microsecond=0)).total_seconds() < LATE_GRACE:
                     found.append(dict(routine))
+                else:
+                    logger.warning(f"The {routine['name']} routine didn't run at {routine['at']} today, "
+                                   f"as Nova wasn't running then")
+            if marked:
+                self._save_ran(self._ran)
         return found
 
     def save(self, given: Dict) -> Dict:
@@ -327,7 +373,13 @@ class Routines:
             except OSError as e:
                 logger.error(f"Couldn't save the routines: {e}")
                 return {"success": False, "message": "Sorry, I couldn't save that."}
+            earlier = next((other for other in self._routines if other["id"] == routine["id"]), None)
             self._routines = routines
+            # One new, or given a new time, which has passed today starts tomorrow - due() would
+            # otherwise take it for one Nova was down for, and run it at once.
+            if self._passed_today(routine, datetime.now()) and (earlier is None or earlier["at"] != routine["at"]):
+                self._ran[routine["id"]] = datetime.now().date().isoformat()
+                self._save_ran(self._ran)
         logger.info(f"Saved the {routine['name']} routine", extra=TRANSCRIPT)
         return {"success": True, "message": f"Saved {routine['name']}.", "routine": routine}
 

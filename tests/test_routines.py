@@ -208,3 +208,45 @@ def test_a_routine_left_out_is_kept_in_a_copy_of_the_file_as_it_was(tmp_path, ca
     routines.save(MORNING)
     [(name, text)] = _kept_aside(tmp_path).items()
     assert text == as_it_was and name in caplog.text
+
+
+def test_a_routine_whose_time_passed_while_nova_was_down_runs_once_it_starts(tmp_path):
+    # Only the exact minute counted, so a restart then - an update, the server rebooting - skipped it for the day.
+    Routines(path=str(tmp_path / "routines.json")).save(MORNING)
+    started = Routines(path=str(tmp_path / "routines.json"))
+    assert [routine["name"] for routine in started.due(datetime(2026, 10, 20, 7, 2))] == ["Good morning"]
+    assert started.due(datetime(2026, 10, 20, 7, 3)) == []
+
+
+def test_a_restart_inside_the_routines_minute_doesnt_run_it_again(tmp_path):
+    # The day each last ran was kept in memory only, so the brain back inside the minute ran it twice.
+    first = Routines(path=str(tmp_path / "routines.json"))
+    first.save(MORNING)
+    assert len(first.due(datetime(2026, 10, 20, 7, 0, 10))) == 1
+    assert Routines(path=str(tmp_path / "routines.json")).due(datetime(2026, 10, 20, 7, 0, 40)) == []
+
+
+def test_a_routine_missed_by_more_than_the_grace_doesnt_run_and_the_log_says_so(tmp_path, caplog):
+    Routines(path=str(tmp_path / "routines.json")).save(MORNING)
+    started = Routines(path=str(tmp_path / "routines.json"))
+    with caplog.at_level("WARNING"):
+        assert started.due(datetime(2026, 10, 20, 9, 30)) == []
+    assert "Good morning" in caplog.text and "didn't run" in caplog.text
+    # And it runs as ever the next morning.
+    assert len(started.due(datetime(2026, 10, 21, 7, 0))) == 1
+
+
+def test_a_routine_saved_after_its_time_today_waits_for_tomorrow(tmp_path, monkeypatch):
+    # Not run at once by the catch-up, as if it had been missed.
+    from voice_assistant import routines as routines_module
+
+    class NineOClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 10, 20, 9, 0)
+
+    monkeypatch.setattr(routines_module, "datetime", NineOClock)
+    routines = Routines(path=str(tmp_path / "routines.json"))
+    routines.save({**MORNING, "at": "8:30"})
+    assert routines.due(datetime(2026, 10, 20, 9, 0, 5)) == []
+    assert len(routines.due(datetime(2026, 10, 21, 8, 30))) == 1
