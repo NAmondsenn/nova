@@ -131,6 +131,11 @@ class Plans:
         return bool(self._settings().get("enabled")) and self._vault.set_up
 
     @property
+    def set_up(self) -> bool:
+        """Whether the vault is set up, whether or not plans are turned on - so what's missing can be said."""
+        return self._vault.set_up
+
+    @property
     def read_out(self) -> int:
         """How many of the latest plans are read out when he asks what plans he has."""
         return int(self._settings().get("read_out", 3))

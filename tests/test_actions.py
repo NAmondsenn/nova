@@ -4490,11 +4490,16 @@ def test_without_an_updater_the_tool_isnt_offered():
 
 # Plans
 
+# What's said of plans while the vault isn't set up, written out.
+NO_VAULT = "Plans need your notes vault, which isn't set up. Add its git address and Nova's key for it on the settings page, in Plans."
+
+
 class FakePlans:
     """The members of Plans that the tools use."""
 
-    def __init__(self, ready=True, marks="started", entries=(), read_out=3):
+    def __init__(self, ready=True, marks="started", entries=(), read_out=3, set_up=False):
         self.ready = ready
+        self.set_up = set_up
         self.marks = marks
         self.entries = list(entries)
         self.read_out = read_out
@@ -4535,7 +4540,7 @@ def test_write_up_plan_is_offered_only_in_a_conversation_here_with_plans_ready()
 @pytest.mark.parametrize("marked, ok, say", [
     ("started", True, "I'll write it up as we go."),
     ("already", True, "I'm already writing it up."),
-    ("off", False, "Plans aren't set up yet."),
+    ("off", False, NO_VAULT),
     ("over", False, "We're not in a conversation."),
 ])
 def test_write_up_plan_says_what_mark_answered(marked, ok, say):
@@ -4547,7 +4552,19 @@ def test_write_up_plan_says_what_mark_answered(marked, ok, say):
 
 def test_write_up_plan_without_plans_says_they_arent_set_up():
     result = ActionExecutor(satellite="pc").execute(Action("write_up_plan"))
-    assert (result.ok, result.say) == (False, "Plans aren't set up yet.")
+    assert (result.ok, result.say) == (False, NO_VAULT)
+
+
+def test_plans_with_the_vault_set_up_say_why_they_cant_be_written_up_instead():
+    # Switched off on the page, which isn't the vault missing.
+    executor, _ = _planning(ready=False, set_up=True)
+    off = (False, "Writing up plans is switched off on the settings page, in Plans.")
+    for tool_name in ("write_up_plan", "list_plans"):
+        result = executor.execute(Action(tool_name))
+        assert (result.ok, result.say) == off, tool_name
+    # Ready, but asked with no conversation on here.
+    result = _planning(on_at=None, set_up=True)[0].execute(Action("write_up_plan"))
+    assert (result.ok, result.say) == (False, "We're not in a conversation.")
 
 
 def test_start_plan_starts_one_marked_from_the_start():
@@ -4665,7 +4682,7 @@ def test_list_plans_reads_out_as_many_as_settings_say(today_is_28_november):
 def test_list_plans_when_plans_arent_ready(today_is_28_november):
     executor, _ = _planning(on_at=None, ready=False)
     result = executor.execute(Action("list_plans"))
-    assert (result.ok, result.say) == (False, "Plans aren't set up yet.")
+    assert (result.ok, result.say) == (False, NO_VAULT)
 
 
 @pytest.mark.parametrize("day, said", [(1, "1st"), (2, "2nd"), (3, "3rd"), (4, "4th"), (11, "11th"),

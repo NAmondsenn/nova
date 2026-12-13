@@ -83,13 +83,16 @@ UNAVAILABLE = {
     # reach, as neither tool is offered then.
     "conversation": "Conversations are switched off.",
     "conversation_open": "We're not in a conversation.",
-    "plans": "Plans aren't set up yet.",
-    "plans_list": "Plans aren't set up yet.",
+    "plans": "Plans need your notes vault, which isn't set up. Add its git address and Nova's key for it on the "
+             "settings page, in Plans.",
     # Which only a race can reach too: the tool is offered only while it can move up.
     "think_harder": "I can't move up to the bigger model right now.",
     # Nothing to start an update with, as in a test or a brain without one.
     "updater": "Updating isn't available right now.",
 }
+
+# What's said of plans while the vault is set up but they're switched off - see _plans_unready.
+PLANS_OFF = "Writing up plans is switched off on the settings page, in Plans."
 
 # What's said on starting a conversation, and on ending one he asked to end. Said through the
 # ordinary reply, so the session adds only the sounds.
@@ -887,7 +890,20 @@ class ActionExecutor:
             return NEEDS_UPDATING
         if name == "music":
             return self._no_music()
+        if name in ("plans", "plans_list"):
+            return self._plans_unready()
         return UNAVAILABLE[name]
+
+    def _plans_unready(self) -> str:
+        """
+        Why a plan can't be written up or listed: the vault not set up - or, with it set up, plans switched
+        off, or no conversation on here to write one up from.
+        """
+        if self.plans is None or not self.plans.set_up:
+            return UNAVAILABLE["plans"]
+        if not self.plans.ready:
+            return PLANS_OFF
+        return UNAVAILABLE["conversation_open"]
 
     def _no_music(self) -> str:
         """What's said when music is asked for and there's no player: why, where that's known."""
@@ -2927,12 +2943,12 @@ class ActionExecutor:
         if started == "over":
             return ActionResult(False, UNAVAILABLE["conversation_open"])
         # Switched off since the tool was offered.
-        return ActionResult(False, UNAVAILABLE["plans"])
+        return ActionResult(False, self._plans_unready())
 
     @tool("Say which plans the user has.", needs="plans_list", for_model=False, changes=False)
     def list_plans(self):
         if not self.plans.ready:
-            return ActionResult(False, UNAVAILABLE["plans_list"])
+            return ActionResult(False, self._plans_unready())
         found = self.plans.latest(self.plans.read_out)
         if not found:
             return ActionResult(True, "You haven't got any plans yet.")
