@@ -272,7 +272,7 @@ OLDER_NAMES = {"ANTHROPIC_API_KEY": ["Claude_API_Key"]}
 
 # Said in Calendars and lists, and to a sign-in, until Nova has Google's keys - read as it
 # starts, as the calendar is made then.
-NO_GOOGLE = "Google's client ID and secret go under Keys, then restart Nova."
+NO_GOOGLE = "The calendar needs Google, which isn't set up. Add its client ID and secret in Keys."
 # Said of the music when Nova's config isn't known, so neither player can be blamed - the
 # page's own words for it, in settings.js.
 NO_PLAYER = "Music needs a music player, which isn't set up. Choose Navidrome or Spotify in Music."

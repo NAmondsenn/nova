@@ -68,7 +68,7 @@ UNAVAILABLE = {
     "batteries": f"Battery levels need Home Assistant, which isn't set up. {SET_UP_HOME}",
     "lists": f"Lists need Home Assistant, which isn't set up. {SET_UP_HOME}",
     "pc": f"Your PC's power needs Home Assistant, which isn't set up. {SET_UP_HOME}",
-    "calendar": "The calendar isn't set up yet.",
+    "calendar": "The calendar needs Google, which isn't set up. Add its client ID and secret on the settings page, in Keys.",
     "downloads": f"Downloading music needs SoulSync, which isn't set up. {SET_UP_SOULSYNC}",
     "football": f"Football needs Home Assistant, which isn't set up. {SET_UP_HOME}",
     "journeys": f"Journeys need Home Assistant, which isn't set up. {SET_UP_HOME}",

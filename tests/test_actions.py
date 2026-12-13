@@ -32,6 +32,8 @@ from voice_assistant.volume import VolumeControl
 NO_HOME = "which isn't set up. Add its address on the settings page, in Everything else, and its token in Keys."
 # And the music's, without a player - the fallback, where the session gives none of its own.
 NO_PLAYER = "Music needs a music player, which isn't set up. Choose Navidrome or Spotify on the settings page, in Music."
+# And Google's, for the calendar.
+NO_GOOGLE = "The calendar needs Google, which isn't set up. Add its client ID and secret on the settings page, in Keys."
 # And SoulSync's.
 NO_SOULSYNC = "which isn't set up. Add its address on the settings page, in Music, and its key in Keys."
 
@@ -1077,7 +1079,7 @@ def test_the_calendar_is_only_offered_once_google_is_set_up():
     assert "get_calendar" not in offered and "get_activity" not in offered
     for action in (Action("get_calendar", {"start": "2026-10-22"}), Action("get_activity", {"start": "2026-10-22"})):
         result = executor.execute(action)
-        assert (result.ok, result.say) == (False, "The calendar isn't set up yet."), action.tool
+        assert (result.ok, result.say) == (False, NO_GOOGLE), action.tool
 
     class FakeCalendar:
         def activity_calendars(self):
@@ -1114,7 +1116,7 @@ def test_add_to_calendar_is_only_offered_once_google_is_set_up():
     executor = ActionExecutor()
     assert "add_to_calendar" not in [schema["name"] for schema in executor.tool_schemas()]
     result = executor.execute(Action("add_to_calendar", {"summary": "Dentist", "start": "2026-10-29 15:00"}))
-    assert (result.ok, result.say) == (False, "The calendar isn't set up yet.")
+    assert (result.ok, result.say) == (False, NO_GOOGLE)
 
     class FakeCalendar:
         def activity_calendars(self):
@@ -1443,7 +1445,7 @@ def test_the_calendar_change_tools_say_so_when_the_calendar_isnt_set_up():
     assert "remove_from_calendar" not in offered and "change_calendar_event" not in offered
     for tool in ("remove_from_calendar", "change_calendar_event"):
         result = executor.execute(Action(tool, {"search": "dentist"}))
-        assert (result.ok, result.say) == (False, "The calendar isn't set up yet."), tool
+        assert (result.ok, result.say) == (False, NO_GOOGLE), tool
 
 
 # "Undo that"

@@ -967,7 +967,7 @@ def _google_address(started, code="the-google-code"):
 
 def test_the_calendars_section_says_what_google_needs_first(files):
     page = _page()
-    needs = "Google's client ID and secret go under Keys, then restart Nova."
+    needs = "The calendar needs Google, which isn't set up. Add its client ID and secret in Keys."
     assert page.calendars_state() == {"available": False, "message": needs}
     assert page.start_google_sign_in(LOGIN) == {"success": False, "message": needs}
     assert page.finish_google_sign_in("http://127.0.0.1:8085/?code=the-google-code", LOGIN) == {

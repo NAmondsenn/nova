@@ -30,7 +30,8 @@ import urllib3
 from voice_assistant import google_calendar, storage
 from voice_assistant.actions import Action, ActionExecutor
 from voice_assistant.choices import ChoiceStore
-from voice_assistant.google_calendar import (CALENDAR_API_OFF, CANT_REACH_GOOGLE, NEEDS_SIGN_IN, ClientRefused,
+from voice_assistant.google_calendar import (CALENDAR_API_OFF, CANT_REACH_GOOGLE, NEEDS_SIGN_IN, NOT_SIGNED_IN,
+                                             ClientRefused,
                                              GoogleCalendar,
                                              GoogleSignIn, GoogleSignInError, Removal, SignInNeeded,
                                              describe_agenda, describe_found, named_by_address, spoken_name)
@@ -592,7 +593,10 @@ def test_a_list_read_under_way_as_another_account_signs_in_gives_the_list_kept(m
 
 
 def test_nova_says_google_is_signed_in_to_on_the_settings_page():
-    assert NEEDS_SIGN_IN == "I need signing in to Google again. That's done on the settings page."
+    # Never signed in, which is the calendar not set up; and a sign-in Google has stopped taking.
+    assert NOT_SIGNED_IN == ("The calendar needs a Google sign-in, which isn't set up. "
+                             "Sign in to Google on the settings page, in Calendars and lists.")
+    assert NEEDS_SIGN_IN == "I need signing in to Google again. That's done on the settings page, in Calendars and lists."
 
 
 def test_the_command_on_the_brain_is_gone():
@@ -1066,7 +1070,7 @@ def test_a_sign_in_that_needs_doing_again_says_so(make_calendar, token_file):
     # Not signed in at all, so nothing is asked of Google.
     calendar.sign_in = GoogleSignIn(CLIENT_ID, CLIENT_SECRET, token_file, session=FakeGoogle())
 
-    assert calendar.agenda(date(2026, 10, 22), 1) == {"success": False, "message": NEEDS_SIGN_IN}
+    assert calendar.agenda(date(2026, 10, 22), 1) == {"success": False, "message": NOT_SIGNED_IN}
     assert calendar._session.asked == []
 
 
@@ -1943,7 +1947,7 @@ def test_adding_without_google_says_why(for_adding, monkeypatch, token_file):
 
     monkeypatch.setattr(google_calendar.network, "online", lambda: True)
     calendar.sign_in = GoogleSignIn(CLIENT_ID, CLIENT_SECRET, token_file, session=FakeGoogle())
-    assert calendar.add("Dentist", "2026-10-29 15:00", today=SATURDAY) == {"success": False, "message": NEEDS_SIGN_IN}
+    assert calendar.add("Dentist", "2026-10-29 15:00", today=SATURDAY) == {"success": False, "message": NOT_SIGNED_IN}
     assert calendar._session.posted == []
 
 

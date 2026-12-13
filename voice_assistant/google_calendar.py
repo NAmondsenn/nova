@@ -177,7 +177,11 @@ RULES_UNREADABLE = "Google's answer for that repeating event didn't make sense, 
 NO_ANSWER = "Google didn't answer in time"
 LOST = "I lost Google partway through"
 TROUBLE = "Google had trouble"
-NEEDS_SIGN_IN = "I need signing in to Google again. That's done on the settings page."
+# Said with no sign-in to Google at all, which is the calendar not set up - and with one Google has
+# stopped taking.
+NOT_SIGNED_IN = ("The calendar needs a Google sign-in, which isn't set up. "
+                 "Sign in to Google on the settings page, in Calendars and lists.")
+NEEDS_SIGN_IN = "I need signing in to Google again. That's done on the settings page, in Calendars and lists."
 # Said when Google answers that its Calendar API isn't switched on in the Google Cloud project
 # the client is in: the sign-in works without it, so it's met only at the first read, and
 # asking again never mends it.
@@ -256,6 +260,10 @@ CALENDAR_CHOICES = {"activities": {}, "whats_on": {}, "new_events": None}
 
 class SignInNeeded(Exception):
     """There's no sign-in to Google, or Google no longer accepts it."""
+
+
+class NotSignedIn(SignInNeeded):
+    """There's no sign-in to Google saved: none has been made, which is the calendar not set up."""
 
 
 class ClientRefused(SignInNeeded):
@@ -441,7 +449,7 @@ class GoogleSignIn:
                 return self._access
             refresh_token = self._refresh_token()
             if refresh_token is None:
-                raise SignInNeeded("Nova isn't signed in to Google.")
+                raise NotSignedIn("Nova isn't signed in to Google.")
             self._keep(self._ask_for_token({"grant_type": "refresh_token", "refresh_token": refresh_token}))
             return self._access
 
@@ -2080,6 +2088,11 @@ class _Found(NamedTuple):
 READ_FAILURES = (SignInNeeded, requests.RequestException, ValueError, KeyError, TypeError)
 
 
+def _sign_in_said(error: SignInNeeded) -> Dict:
+    """What's said for a sign-in which is needed: never made, or made and no longer taken."""
+    return {"success": False, "message": NOT_SIGNED_IN if isinstance(error, NotSignedIn) else NEEDS_SIGN_IN}
+
+
 def _not_added(error: Exception) -> Dict:
     """
     What's said when an event certainly wasn't added, depending on why. As with _failed,
@@ -2088,7 +2101,7 @@ def _not_added(error: Exception) -> Dict:
     status = getattr(getattr(error, "response", None), "status_code", None)
     logger.error(f"Couldn't add to the calendar: {type(error).__name__}{f' {status}' if status else ''}")
     if isinstance(error, SignInNeeded):
-        return {"success": False, "message": NEEDS_SIGN_IN}
+        return _sign_in_said(error)
     if _api_off(error):
         return {"success": False, "message": CALENDAR_API_OFF}
     if _turned_down(error):
@@ -2104,7 +2117,7 @@ def _not_changed(error: Exception) -> Dict:
     status = getattr(getattr(error, "response", None), "status_code", None)
     logger.error(f"Couldn't change the calendar: {type(error).__name__}{f' {status}' if status else ''}")
     if isinstance(error, SignInNeeded):
-        return {"success": False, "message": NEEDS_SIGN_IN}
+        return _sign_in_said(error)
     if _api_off(error):
         return {"success": False, "message": CALENDAR_API_OFF}
     if _turned_down(error):
@@ -2861,7 +2874,7 @@ def _failed(error: Exception) -> Dict:
     status = getattr(getattr(error, "response", None), "status_code", None)
     logger.error(f"Couldn't read the calendar: {type(error).__name__}{f' {status}' if status else ''}")
     if isinstance(error, SignInNeeded):
-        return {"success": False, "message": NEEDS_SIGN_IN}
+        return _sign_in_said(error)
     if _api_off(error):
         return {"success": False, "message": CALENDAR_API_OFF}
     return {"success": False, "message": CANT_REACH_GOOGLE}
