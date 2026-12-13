@@ -920,7 +920,8 @@ class GoogleCalendar:
                 found.append(read)
         return sorted(found, key=lambda event: _sort_key(event["start"]))
 
-    def agenda(self, first: date, days: int = 1, today: Optional[date] = None) -> Dict:
+    def agenda(self, first: date, days: int = 1, today: Optional[date] = None,
+               now: Optional[datetime] = None) -> Dict:
         """
         What's on the calendar, as something to say.
 
@@ -928,6 +929,7 @@ class GoogleCalendar:
             first: The first day asked about.
             days: How many days, e.g. 2 for a weekend.
             today: Today's date - only given by the tests.
+            now: The time now, so last night's event already over isn't said - only given by the tests.
 
         Returns:
             Dict with 'success' and the agenda as the 'message'.
@@ -936,6 +938,7 @@ class GoogleCalendar:
             events = self.events(first, days, leave_out=self.left_out())
         except READ_FAILURES as e:
             return _failed(e)
+        events = _not_over(events, first, now or datetime.now().astimezone())
         events = _as_activities(events, self.activity_calendars(), first)
         return {"success": True, "message": describe_agenda(events, first, days, today or date.today())}
 
@@ -993,9 +996,10 @@ class GoogleCalendar:
             events = self.events(first, days, calendar_ids=[activities[word]["id"]])
         except READ_FAILURES as e:
             return _failed(e)
+        now = now or datetime.now().astimezone()
         if count:
-            return {"success": True, "message": describe_next(word, events, count, first,
-                                                              now or datetime.now().astimezone())}
+            return {"success": True, "message": describe_next(word, events, count, first, now)}
+        events = _not_over(events, first, now)
         return {"success": True, "message": describe_activity(word, events, first, days, today or date.today())}
 
     def add(self, summary: str, start: str, end: Optional[str] = None, all_day: Optional[bool] = None,
@@ -2883,6 +2887,17 @@ def _as_activities(events: List[Dict], activities: Dict[str, Dict], first: date)
     return sorted(kept, key=lambda event: _sort_key(event["start"]))
 
 
+def _not_over(events: List[Dict], first: date, now: datetime) -> List[Dict]:
+    """
+    The events, less any which began before today and is over by now, when today is the
+    first day asked about: last night's shift, asked about this morning, isn't today's.
+    """
+    if first != now.date():
+        return events
+    return [event for event in events if event["all_day"] or event["start"].date() >= first
+            or event.get("end") is None or event["end"] > now]
+
+
 def _by_day(events: List[Dict], first: date) -> Dict[date, List[Dict]]:
     """Events grouped by the day they start on - or the first day, for one already going."""
     by_day: Dict[date, List[Dict]] = {}
@@ -2908,8 +2923,14 @@ def _stretches(events: List[Dict]) -> List[List]:
     return stretches
 
 
-def _span(start: datetime, end: datetime) -> str:
-    """'from 2:30 PM until 5:30 PM', or 'at 2:30 PM' for something with no length."""
+def _span(start: datetime, end: datetime, first: Optional[date] = None) -> str:
+    """
+    'from 2:30 PM until 5:30 PM', or 'at 2:30 PM' for something with no length - or 'until
+    6:00 AM' for one which began before the first day asked about, as last night's shift:
+    its clock times alone would be heard as tonight.
+    """
+    if first is not None and start.date() < first:
+        return f"until {spoken_clock_time(end.hour, end.minute)}"
     said = spoken_clock_time(start.hour, start.minute)
     return f"from {said} until {spoken_clock_time(end.hour, end.minute)}" if end > start else f"at {said}"
 
@@ -2933,7 +2954,7 @@ def describe_activity(name: str, events: List[Dict], first: date, days: int, tod
     sentences = []
     for day in sorted(by_day):
         times = ["all day"] if any(event["all_day"] for event in by_day[day]) else []
-        times += [_span(start, end) for start, end in _stretches(by_day[day])]
+        times += [_span(start, end, first) for start, end in _stretches(by_day[day])]
         listed = times[0] if len(times) == 1 else ", ".join(times[:-1]) + ", and " + times[-1]
         on = _on(day, today)
         sentences.append(f"{on[0].upper()}{on[1:]}, you've got {name} {listed}.")
@@ -2970,7 +2991,8 @@ def describe_next(name: str, events: List[Dict], count: int, first: date, now: d
     for day in sorted(by_day):
         if any(event["all_day"] for event in by_day[day]) and day >= today:
             upcoming.append((day, "all day", None, None))
-        upcoming += [(day, _span(start, end), start, end) for start, end in _stretches(by_day[day]) if end > now]
+        upcoming += [(day, _span(start, end, first), start, end) for start, end in _stretches(by_day[day])
+                     if end > now]
     upcoming = upcoming[:count]
 
     if not upcoming:
@@ -3075,7 +3097,7 @@ def _day_by_day(events: List[Dict], first: date, days: int, today: date) -> str:
         if not on_day:
             continue
         shown = on_day[:MOST_EVENTS_SAID]
-        said = [_event_said(event) for event in shown]
+        said = [_event_said(event, first) for event in shown]
         if len(on_day) > len(shown):
             said.append(f"{len(on_day) - len(shown)} more")
         listed = said[0] if len(said) == 1 else ", ".join(said[:-1]) + ", and " + said[-1]
@@ -3135,12 +3157,19 @@ def _overview(events: List[Dict], first: date, days: int, today: date) -> str:
     return f"{said} There's also {listed(named)}." if named else said
 
 
-def _event_said(event: Dict) -> str:
-    """One event, as it's said: "the dentist at 9:30 AM", "uni from 9 AM until 1 PM", "Sam's birthday, all day"."""
+def _event_said(event: Dict, first: date) -> str:
+    """
+    One event, as it's said: "the dentist at 9:30 AM", "uni from 9 AM until 1 PM", "Sam's
+    birthday, all day" - or "the party, until 2:00 AM" for one which began before the
+    first day asked about.
+    """
     if event["all_day"]:
         return f"{event['summary']}, all day"
     if event.get("spans"):
-        return f"{event['summary']} " + " and ".join(_span(start, end) for start, end in event["spans"])
+        return f"{event['summary']} " + " and ".join(_span(start, end, first) for start, end in event["spans"])
+    end = event.get("end")
+    if end is not None and event["start"].date() < first:
+        return f"{event['summary']}, {_span(event['start'], end, first)}"
     return f"{event['summary']} at {spoken_clock_time(event['start'].hour, event['start'].minute)}"
 
 

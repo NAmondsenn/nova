@@ -1295,6 +1295,47 @@ def test_split_shifts_and_all_day_work_are_both_said():
         "On Friday, you've got work all day.")
 
 
+def _night(day, summary="Shift"):
+    """A shift from 10 PM on the day given until 6 AM the next."""
+    start = datetime.combine(day, datetime.min.time()).replace(hour=22)
+    return {"summary": summary, "start": start, "end": start + timedelta(hours=8), "all_day": False}
+
+
+def test_a_night_shift_from_last_night_is_said_by_when_it_ends():
+    # Google gives last night's shift in today's read, as it ends today. Said by its
+    # clock times, it was "Today, you've got work from 10:00 PM until 6:00 AM" - tonight.
+    from voice_assistant.google_calendar import describe_activity, describe_next
+    last_night, tonight = _night(TODAY - timedelta(days=1)), _night(TODAY)
+    assert describe_activity("work", [last_night], TODAY, 1, TODAY) == "Today, you've got work until 6:00 AM."
+    assert describe_activity("work", [last_night, tonight], TODAY, 1, TODAY) == (
+        "Today, you've got work until 6:00 AM, and from 10:00 PM until 6:00 AM.")
+    assert describe_next("work", [last_night, tonight], 2, TODAY, datetime(2026, 10, 20, 3, 0)) == (
+        "Your next 2 times at work: today, until 6:00 AM; and today, from 10:00 PM until 6:00 AM.")
+
+
+def test_a_party_from_last_night_is_said_by_when_it_ends():
+    party = _night(TODAY - timedelta(days=1), "Party")
+    party["end"] = party["start"] + timedelta(hours=4)
+    events = [party, _event("Dentist", datetime(2026, 10, 20, 9, 30))]
+    assert describe_agenda(events, TODAY, 1, TODAY) == "Today, you've got Party, until 2:00 AM, and Dentist at 9:30 AM."
+
+
+def test_one_from_last_night_already_over_is_left_out_of_today(make_calendar):
+    calendar = make_calendar(calendars={
+        "calendar-personal": [_google_event("Party", "2026-10-19T22:00:00+01:00", "2026-10-20T02:00:00+01:00"),
+                              _google_event("Dentist", "2026-10-20T09:30:00+01:00", "2026-10-20T10:00:00+01:00")],
+        "calendar-work": [_google_event("Shift", "2026-10-19T22:00:00+01:00", "2026-10-20T06:00:00+01:00")]},
+        reads=4)
+    at_eight, at_three = datetime(2026, 10, 20, 8, 0, tzinfo=LONDON), datetime(2026, 10, 20, 3, 0, tzinfo=LONDON)
+    assert calendar.activity("work", TODAY, today=TODAY, now=at_eight)["message"] == "You haven't got work today."
+    assert calendar.activity("work", TODAY, today=TODAY, now=at_three)["message"] == \
+        "Today, you've got work until 6:00 AM."
+    assert calendar.agenda(TODAY, today=TODAY, now=at_eight)["message"] == "Today, you've got Dentist at 9:30 AM."
+    # Asked the day before, it's said whole: only a stretch over by now is left out.
+    assert calendar.activity("work", TODAY, today=TODAY - timedelta(days=1),
+                             now=at_eight - timedelta(days=1))["message"] == "Tomorrow, you've got work until 6:00 AM."
+
+
 # Google's own calendars - a country's holidays, the contacts' birthdays - with the ids it gives them.
 HOLIDAYS = "en.uk#holiday@group.v.calendar.google.com"
 BIRTHDAYS = "addressbook#contacts@group.v.calendar.google.com"
