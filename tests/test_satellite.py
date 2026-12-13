@@ -1339,11 +1339,14 @@ def test_a_check_of_the_alarm_copy_which_fails_is_logged_with_where_it_failed(br
     made.ringer.check = broken
     with caplog.at_level(logging.ERROR, logger="satellite"):
         make.begin(made)
-        assert wait_for(lambda: any("Couldn't check the alarm copy" in record.getMessage()
-                                    for record in caplog.records))
+        # Waits on the text itself. pytest puts a record in caplog.records before it formats
+        # the record and writes its text, so a wait on the records could end, on another
+        # thread, before the text was there. The text, traceback and all, is written at once.
+        assert wait_for(lambda: "Couldn't check the alarm copy" in caplog.text
+                        and "The copy can't be read" in caplog.text)
 
     record = next(record for record in caplog.records if "Couldn't check the alarm copy" in record.getMessage())
-    assert record.exc_info is not None and "The copy can't be read" in caplog.text
+    assert record.exc_info is not None
 
 
 def test_telling_the_brain_the_echo_canceller_is_ready_failing_is_logged_as_that(brain, make, caplog):
