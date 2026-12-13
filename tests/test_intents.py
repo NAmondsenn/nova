@@ -14,7 +14,7 @@ from voice_assistant import intents as intents_module
 from voice_assistant.actions import Action
 from voice_assistant.clock_words import ClockWords
 from voice_assistant.computers import ComputerHooks, Computers
-from voice_assistant.intents import LocalIntents, calendar_days, told_to_stop
+from voice_assistant.intents import LocalIntents, calendar_days, told_to_end, told_to_stop
 from voice_assistant.open_conversation import OpenConversation
 
 
@@ -1459,6 +1459,28 @@ def test_each_end_phrase_ends_it(phrase):
     assert _talk(phrase, on_at="pc") == [Action("end_conversation")]
     assert _talk(phrase.capitalize() + ".", on_at="pc") == [Action("end_conversation")]
     assert _talk(phrase.upper() + "!", on_at="pc") == [Action("end_conversation")]
+
+
+@pytest.mark.parametrize("text", ["That's all.", "Okay, that's all.", "That's all, thanks.", "I'm done.",
+                                  "I said that's all.", "Goodbye!", "Please end the conversation."])
+def test_told_to_end_is_whatever_the_end_rule_takes(text):
+    # One pattern for both, so what Conversation.handle lets through to the rule is always ended by it.
+    assert told_to_end(text)
+    assert _talk(text, on_at="pc") == [Action("end_conversation")]
+
+
+@pytest.mark.parametrize("text", ["Thanks, that's all.", "Okay, thank you, that's all.", "Thank you. I'm done."])
+def test_thanks_before_an_end_phrase_still_ends_it(text):
+    # A lead-in, as "okay" is: said over a reply it only stopped the reply, as "thanks" is a dismissal word.
+    assert told_to_end(text)
+    assert _talk(text, on_at="pc") == [Action("end_conversation")]
+    assert _talk(text) is None
+
+
+@pytest.mark.parametrize("text", ["Stop.", "Okay, thanks.", "That's enough.", "That's all I can think of.",
+                                  "Thanks for that."])
+def test_being_told_to_stop_or_thanked_isnt_being_told_to_end(text):
+    assert not told_to_end(text)
 
 
 @pytest.mark.parametrize("text", ["Stop.", "Stop it.", "Okay, stop it.", "No, stop, stop it now.", "Stop talking, man.",

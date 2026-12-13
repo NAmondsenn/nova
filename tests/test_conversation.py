@@ -661,6 +661,60 @@ def test_told_to_stop_over_a_reply_in_a_conversation_only_stops_the_talking():
     assert actions.run == ["end_conversation"]
 
 
+def _ending_one(clock=None, ringing=None):
+    """A conversation's rules with one on at the PC, the real local rules, and what its actions ran."""
+    talk = OpenConversation(lambda: {"enabled": True})
+    talk.start("pc")
+    llm, actions = FakeLLM(), FakeActions()
+    conversation = _conversation(clock=clock, intents=LocalIntents(conversation=talk, satellite="pc"), llm=llm,
+                                 actions=actions, ringing=ringing, conversing=lambda: True)
+    return conversation, actions, llm
+
+
+@pytest.mark.parametrize("said", ["Okay, that's all.", "That's all, thanks.", "Thanks, that's all.", "Okay, I'm done.",
+                                  "I'm done.", "Okay, thank you, that's all."])
+def test_an_end_phrase_said_over_a_reply_in_a_conversation_ends_it(said):
+    # Every word of these is one of a timer's dismissal words or a filler, so over a reply each was taken for
+    # "stop talking": the reply stopped, nothing was said, and the conversation stayed on, listening.
+    conversation, actions, llm = _ending_one()
+    conversation.start(talked_over=True)
+    conversation.handle(said)
+    assert actions.run == ["end_conversation"] and llm.asked == []
+
+
+@pytest.mark.parametrize("said", ["Okay, that's all.", "I'm done."])
+def test_an_end_phrase_said_while_a_timer_rings_in_a_conversation_stops_it_and_ends_the_conversation(said):
+    # It only stopped the timer, where the bare "That's all." has always ended the conversation as well.
+    clock = FakeClock(ringing=True)
+    ringing = {"insistent": True, "insistent_entries": ["timer 1"], "reminder": None, "reminder_sounding": False}
+    conversation, actions, llm = _ending_one(clock, ringing)
+    conversation.handle(said)
+    assert clock.dismissed == 1 and clock.ringing is False
+    assert actions.run == ["end_conversation"] and llm.asked == []
+
+
+def test_a_dismissal_which_is_no_end_phrase_still_only_stops_the_reply_or_the_timer():
+    conversation, actions, llm = _ending_one()
+    conversation.start(talked_over=True)
+    for said in ("Okay, thanks.", "Right, that's enough.", "Stop."):
+        reply = conversation.handle(said)
+        assert (reply.say, reply.sounds, reply.listen_again) == ("", [], False)
+    assert actions.run == [] and llm.asked == []
+
+    clock = FakeClock(ringing=True)
+    conversation, actions, llm = _ending_one(clock)
+    assert conversation.handle("Okay, thanks.").sounds == [("success_chime.wav", "general")]
+    assert clock.dismissed == 1 and actions.run == [] and llm.asked == []
+
+
+def test_an_end_phrase_over_a_reply_outside_a_conversation_only_stops_the_talking_as_ever():
+    llm, actions = FakeLLM(), FakeActions()
+    conversation = _conversation(intents=LocalIntents(), llm=llm, actions=actions)
+    conversation.start(talked_over=True)
+    assert conversation.handle("Okay, I'm done.").say == ""
+    assert actions.run == [] and llm.asked == []
+
+
 def test_stop_talking_over_a_reply_outside_a_conversation_is_claudes_as_ever():
     llm = FakeLLM(_answer("Okay."))
     conversation = _conversation(llm=llm)

@@ -24,7 +24,7 @@ from typing import Callable, Dict, List, Optional, Tuple, Union
 from voice_assistant.actions import LET_ME_THINK, Action, ActionExecutor, ActionResult, Choice, confirm
 from voice_assistant.clock_ringing import Where, heard_in
 from voice_assistant.devices import told_claude
-from voice_assistant.intents import told_to_stop
+from voice_assistant.intents import told_to_end, told_to_stop
 from voice_assistant.journeys import LEAVE_REMINDER_SET
 from voice_assistant.journeys import told_claude as journey_told_claude
 from voice_assistant.logging_setup import TRANSCRIPT
@@ -302,20 +302,26 @@ class Conversation:
         # Anything short said while a timer is going off means "make it stop", so it's
         # handled here rather than going to the model, making it quicker and easier
         # to silence.
+        # In an open conversation, one of the phrases which end it does that as well, whatever was
+        # ringing or being said: "Okay, that's all." and "I'm done." are a dismissal's words, every
+        # one, and taken only for that they left the conversation on, listening, with nothing said.
+        ending = self.conversing() and told_to_end(text)
         here = self._heard_here()
         if self.clock.is_ringing(satellite=here) and self.clock.looks_like_dismissal(text):
             result = self.clock.dismiss(satellite=here)
             timeline.note(outcome="dismissed_locally")
             logger.info("Dismissed by voice without asking the model")
-            return self._chime(result["message"])
+            if not ending:
+                return self._chime(result["message"])
 
         # "Hey Nova, stop" or "Hey Nova, okay" over a reply only means stop talking,
         # which the wake word already did. Taken as a command, "stop" would pause the
         # music as well - which was only quiet while the assistant was talking. In an open
         # conversation, where being told to stop ends it, so is "stop talking": over a reply
-        # each only stops the reply, and it's said again in the quiet to end it.
-        if self.talked_over and not follow_up and (self.clock.looks_like_dismissal(text)
-                                                   or self.conversing() and told_to_stop(text)):
+        # each only stops the reply, and it's said again in the quiet to end it. An end phrase
+        # is never that, and goes on to the rules, which end it.
+        if self.talked_over and not follow_up and not ending and (
+                self.clock.looks_like_dismissal(text) or self.conversing() and told_to_stop(text)):
             timeline.note(outcome="stopped_talking")
             logger.info("Told to stop talking, so said nothing more")
             return Reply()

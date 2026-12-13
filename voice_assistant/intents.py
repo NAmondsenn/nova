@@ -113,8 +113,9 @@ PLAN_START = (r"(?:(?:can|could|shall) we |let'?s |i (?:want to|wanna|would like
 START_CONVERSATION = (r"let's talk|let's have a conversation|conversation mode|start conversation mode|"
                       r"start a conversation")
 # "I said that's all" and "let's stop planning for now" were answered by Claude on 30 Nov and the conversation
-# went on, so a lead-in is allowed and stopping the planning ends it too.
-END_CONVERSATION = (r"(?:(?:i said|like i said|okay|ok|alright|right|no|nova) )*"
+# went on, so a lead-in is allowed and stopping the planning ends it too. "Thanks" is a lead-in as well:
+# after the phrase it is taken off as politeness, and "Thanks, that's all." is no less an end.
+END_CONVERSATION = (r"(?:(?:i said|like i said|okay|ok|alright|right|no|nova|thanks|thank you) )*"
                     r"(?:end conversation|end the conversation|end conversation mode|stop the conversation|that's all|"
                     r"that's everything|goodbye|go away|that's it(?: for now)?|we're done(?: for now)?|i'm done(?: for now)?|"
                     r"(?:let's )?stop (?:planning|the plan|there|here)(?: for now)?|(?:let's )?leave it (?:there|here)(?: for now)?)")
@@ -362,6 +363,20 @@ def told_to_stop(text: str) -> bool:
     """
     request = re.sub(POLITE_END, "", re.sub(POLITE_START, "", _tidied(text))).strip()
     return re.fullmatch(STOP_CONVERSATION, request) is not None
+
+
+def told_to_end(text: str) -> bool:
+    """
+    Args:
+        text: What the user said.
+
+    Returns:
+        Whether it is only one of the phrases which end an open conversation - END_CONVERSATION, as
+        the rules see it - which in one ends it even over a reply or a timer ringing, though its
+        words may all be a dismissal's (see Conversation.handle).
+    """
+    request = re.sub(POLITE_END, "", re.sub(POLITE_START, "", _tidied(text))).strip()
+    return re.fullmatch(END_CONVERSATION, request) is not None
 
 
 # The letters which Unicode doesn't decompose into a plain letter and an accent, as they are written plain.
