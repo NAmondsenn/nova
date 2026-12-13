@@ -2350,6 +2350,22 @@ def test_a_connection_never_made_says_it_wasnt_sent():
     assert (result.ok, result.say) == (False, "I couldn't send that to your MacBook Pro.")
 
 
+def test_a_device_nova_cant_be_sure_is_the_phone_is_sent_to_itself_not_through_ntfy():
+    # "Phone" finds any mobile device whose model doesn't plainly show a tablet - a tablet
+    # whose model is only a code among them. But what's sent to a device by its name must
+    # reach that device: only a model which shows a phone for certain goes by ntfy, which
+    # is the phone's, and anything else by its own notify service.
+    tablet = _app_device("lenovo-tab", "Lenovo", "TB320FC", notify="mobile_app_lenovo_tab", tracker="home")
+    pixel = _app_device("pixel-8", "Google", "Pixel 8", notify="mobile_app_pixel_8", tracker="home")
+    home, ntfy = FakeAppHome([tablet, pixel]), FakeNtfy()
+    executor = ActionExecutor(home=home, ntfy=ntfy)
+    executor.last_answer = ("asked", "said")
+    assert executor.execute(Action("send_to_phone", {"device": "lenovo"})).say == "Sent."
+    assert executor.execute(Action("send_to_phone", {"device": "pixel"})).say == "Sent."
+    assert [service for service, _, _ in home.sent] == ["mobile_app_lenovo_tab", "mobile_app_pixel_8"]
+    assert ntfy.sent == []
+
+
 def test_a_device_with_no_notify_service_says_so():
     executor = ActionExecutor(home=FakeAppHome([_mac(notify=None)]))
     executor.last_answer = ("asked", "said")

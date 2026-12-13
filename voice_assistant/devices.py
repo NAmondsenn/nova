@@ -26,7 +26,7 @@ import time
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple, Union
 
-from voice_assistant.batteries import is_mac, kind_of, said_phone, spoken_name
+from voice_assistant.batteries import is_mac, is_phone, kind_of, said_phone, spoken_name
 from voice_assistant.clock import format_duration
 
 # What a tracker says when it can't tell where its device is.
@@ -48,7 +48,8 @@ class AppDevice:
         id: The Home Assistant device id.
         name: The spoken name, e.g. "S25 Ultra".
         kind: "mobile" or "other", as batteries.kind_of sorts it.
-        phone: Whether it's a phone, rather than a tablet, as batteries.said_phone has it.
+        phone: Whether it's a phone for certain, rather than a tablet, as batteries.is_phone
+            has it - which is what's sent to by ntfy, where any other device is sent to itself.
         computer: Whether it's a Mac.
         apple: Whether Apple made it, whose app rings another way.
         notify: Its notify service, e.g. "mobile_app_s25_ultra", or None if it hasn't got one.
@@ -57,6 +58,8 @@ class AppDevice:
         reported: When its tracker last reported, in epoch seconds, or None.
         place: Where its geocoded location sensor says it is, e.g. "Example Road, Sometown",
             or None.
+        called_phone: Whether "phone" finds it and it's called that aloud, as
+            batteries.said_phone has it - a phone Nova can't be sure of is too.
     """
 
     id: str
@@ -69,6 +72,7 @@ class AppDevice:
     tracker: Optional[str]
     reported: Optional[float]
     place: Optional[str]
+    called_phone: bool = False
 
     @classmethod
     def from_home(cls, found: Dict) -> "AppDevice":
@@ -88,13 +92,14 @@ class AppDevice:
             id=found["device"],
             name=spoken_name(found["name"]),
             kind=kind,
-            phone=kind == "mobile" and said_phone(maker, model),
+            phone=kind == "mobile" and is_phone(maker, model),
             computer=is_mac(maker, model),
             apple=(maker or "").lower() == "apple",
             notify=found.get("notify"),
             tracker=tracker.get("state"),
             reported=tracker.get("reported"),
             place=_place(found.get("place")),
+            called_phone=kind == "mobile" and said_phone(maker, model),
         )
 
 
@@ -135,6 +140,7 @@ class FindMyDevice:
     phone: bool = False
     computer: bool = False
     apple: bool = False
+    called_phone: bool = False
 
     @classmethod
     def from_home(cls, found: Dict) -> "FindMyDevice":
@@ -261,7 +267,7 @@ def said_as(device: Union[AppDevice, FindMyDevice]) -> str:
     """
     if isinstance(device, FindMyDevice):
         return device.said
-    if device.phone:
+    if device.called_phone:
         return "phone"
     if device.computer:
         return "Mac"

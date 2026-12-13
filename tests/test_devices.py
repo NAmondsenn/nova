@@ -32,7 +32,7 @@ def test_an_app_device_is_built_from_what_home_assistant_says():
                                               "thoroughfare": "Example Road", "locality": "Sometown"}))
     assert phone == AppDevice(id="dev_s25-ultra", name="S25 Ultra", kind="mobile", phone=True, computer=False,
                               apple=False, notify="mobile_app_s25_ultra", tracker="not_home",
-                              reported=TEN_MINUTES_AGO, place="Example Road, Sometown")
+                              reported=TEN_MINUTES_AGO, place="Example Road, Sometown", called_phone=True)
     mac = AppDevice.from_home(_found(**MAC, tracker=None))
     assert (mac.kind, mac.phone, mac.computer, mac.apple, mac.tracker, mac.reported) == \
         ("other", False, True, True, None, None)
