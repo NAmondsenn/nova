@@ -58,8 +58,9 @@ audio:
 
 music:
   # What plays the music: "navidrome" - your own music server, set up below - or
-  # "spotify", which needs Spotify Premium.
-  player: "spotify"
+  # "spotify", which needs Spotify Premium. Empty, there's no music until one is chosen.
+  # An install from before it shipped empty keeps Spotify - see voice_assistant/kept_settings.py.
+  player: ""
   # Whether Nova offers to download a song or album Navidrome hasn't got, through
   # SoulSync, when you ask to play it. "Download X" works either way. See
   # docs/decisions/0012.

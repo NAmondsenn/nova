@@ -7,7 +7,7 @@
 #   bash setup.sh --brain         the brain, in its container on PVE2 (Debian): Piper,
 #                                 Nemotron, Claude and everything else which thinks
 #   bash setup.sh --yes           takes what it finds and the defaults, asking nothing
-#   bash setup.sh --no-spotify    leaves Spotify out, for Navidrome only
+#   bash setup.sh --no-spotify    leaves Spotify out, and has the brain play from Navidrome
 #   bash setup.sh --no-service    doesn't start Nova at boot
 #   bash setup.sh --new-password  on a satellite already set up: gives it the new
 #                                 password the settings page made for it, on its own
@@ -324,6 +324,10 @@ write_settings() {
         fi
         if [ -n "$address" ]; then
             printf 'backend:\n  address: "%s"\n' "${address//\"/}"
+        fi
+        # Spotify left out, Navidrome is the brain's player - without this there'd be none until one is chosen.
+        if [ "$ROLE" = "brain" ] && [ "$WITH_SPOTIFY" = false ]; then
+            printf 'music:\n  player: "navidrome"\n'
         fi
     } > "$SETTINGS_FILE"
     chmod 600 "$SETTINGS_FILE"

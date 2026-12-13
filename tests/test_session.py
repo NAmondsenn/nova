@@ -2446,6 +2446,17 @@ def test_an_alert_is_said_like_a_timer_and_can_then_be_sent_on(make_session):
     assert session.actions.last_answer == ("Backup failed", "Backup failed. Error 5.")
 
 
+def test_asked_for_music_with_none_set_up_it_says_what_is_missing_and_where_it_goes(brain, make_session):
+    session = make_session()
+    play = Action("play_music", {"query": "Drake"})
+    assert session.actions.execute(play).say == (
+        "Music isn't set up yet. Choose Navidrome or Spotify in Settings, under Music.")
+
+    brain.config.data["music"] = {"player": "navidrome"}
+    assert session.actions.execute(play).say == (
+        "Music isn't set up yet. Navidrome's address isn't set. Add it in Settings, under Music.")
+
+
 class StoppingPlayer:
     """A player which can stop the music by itself, as Nova's own Navidrome player does when Navidrome goes."""
 
@@ -4084,8 +4095,9 @@ def test_a_session_closed_before_it_runs_never_starts_its_device(connect, make_s
 
 
 @pytest.fixture
-def spotify(monkeypatch):
+def spotify(brain, monkeypatch):
     """Spotify as each session's player, with its keys set and never signed in, so nothing goes to Spotify."""
+    brain.config.apply({("music", "player"): "spotify"})
     monkeypatch.setenv("SPOTIFY_CLIENT_ID", "client-id")
     monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "client-secret")
     monkeypatch.setenv("SPOTIFY_REDIRECT_URI", "http://127.0.0.1:8888/callback")

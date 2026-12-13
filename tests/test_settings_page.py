@@ -1381,7 +1381,7 @@ def test_settings_are_saved_as_only_whats_different_with_a_copy_of_the_old_file(
                                     "ntfy.alerts": "homelab, servers",
                                     "thresholds.silence_duration": "0.7", "logging.log_transcripts": True,
                                     # The same as config.yaml's, so left out of the file.
-                                    "music.player": "spotify"}, LOGIN)
+                                    "music.player": ""}, LOGIN)
 
     assert result["success"]
     assert yaml.safe_load((files / "config.yaml").read_text()) == {
@@ -1480,7 +1480,7 @@ def test_a_mixed_save_uses_some_now_and_says_the_rest_waits(files):
     assert result["message"] == "Saved. What plays the music is used once Nova restarts, and the rest straight away."
     assert running.section("ntfy")["quiet_from"] == "22:00" and page.brain.ntfy.quiet_from == "22:00"
     # A player is a connection, swapped only at a restart.
-    assert running.section("music")["player"] == "spotify"
+    assert running.section("music")["player"] == ""
     assert page.state()["restart_needed"]
 
 
@@ -2650,7 +2650,7 @@ def test_the_satellites_list_shows_each_speaker(files, make_config):
     # so plays on the brain's; and the garage isn't connected, so plays on none.
     sessions = {"bedroom": FakeSession(), "kitchen": FakeSession(speaker="Kitchen Pi")}
     page = _page(sessions=sessions, known=["bedroom", "kitchen", "garage"],
-                 config=make_config(spotify={"device_name": "Living Room"}))
+                 config=make_config(music={"player": "spotify"}, spotify={"device_name": "Living Room"}))
     assert [(each["name"], each["spotify_speaker"]) for each in page.state()["satellites"]] == [
         ("bedroom", "Living Room"), ("kitchen", "Kitchen Pi"), ("garage", None)]
 

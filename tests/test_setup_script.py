@@ -216,6 +216,22 @@ def test_setup_sends_the_user_to_the_page_to_add_a_satellite(tmp_path):
     assert "add-satellite" in closing.stdout
 
 
+@pytest.mark.parametrize("flags, role, player", [
+    ("WITH_SPOTIFY=false", "brain", "navidrome"),
+    ("WITH_SPOTIFY=true", "brain", None),
+    # A satellite's music is the brain's to choose.
+    ("WITH_SPOTIFY=false", "satellite", None),
+])
+def test_no_spotify_chooses_navidrome_as_the_brains_music_player(tmp_path, flags, role, player):
+    import yaml
+
+    done = run_setup(tmp_path, f"ASSUME_YES=true; {flags}; write_settings", role=role)
+
+    assert done.returncode == 0, done.stderr
+    settings = yaml.safe_load((tmp_path / "config" / "config.yaml").read_text()) or {}
+    assert (settings.get("music") or {}).get("player") == player
+
+
 def test_a_satellite_installs_the_echo_cancellers_library(tmp_path):
     # Named rather than counted on the Pi already having it: without it "Hey Nova" isn't
     # heard over the music or Nova's own replies.

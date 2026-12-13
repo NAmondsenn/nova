@@ -517,7 +517,8 @@ class ActionExecutor:
                  rang: Optional[RangLately] = None, conversation: Optional[OpenConversation] = None,
                  muted: Callable[[], bool] = lambda: False, converses: Callable[[], bool] = lambda: True,
                  noted: Optional[Callable[[str], None]] = None,
-                 updater: Optional[Callable[[], Dict]] = None, plans=None):
+                 updater: Optional[Callable[[], Dict]] = None, plans=None,
+                 no_music: Optional[Callable[[], str]] = None):
         """
         Args:
             music: The music player - SpotifyController - or None if there isn't one.
@@ -611,6 +612,8 @@ class ActionExecutor:
                 LLMHandler.note - or None for nothing noted.
             updater: Starts the update of Nova on every machine, giving the sentence to say as its
                 message - see BrainUpdate.start - or None if there is no way to update.
+            no_music: Why there's no music player, to say when music is asked for without one - see
+                music.why_no_music - or None for UNAVAILABLE's sentence.
         """
         self.music = music
         self.clock = clock
@@ -653,6 +656,7 @@ class ActionExecutor:
         self.noted = noted
         self.updater = updater
         self.plans = plans
+        self.no_music = no_music
         # Which open conversation the turn being answered was heard in, as OpenConversation numbers them,
         # while the session answers one of a conversation's (see Session._reply_to): what the turn asks
         # of its conversation - its end, the bigger model, the write-up - is asked of that one, never of
@@ -856,7 +860,13 @@ class ActionExecutor:
         if (name == "conversation" and self.conversation is not None and self.satellite is not None
                 and self.conversation.enabled and not self.converses()):
             return NEEDS_UPDATING
+        if name == "music":
+            return self._no_music()
         return UNAVAILABLE[name]
+
+    def _no_music(self) -> str:
+        """What's said when music is asked for and there's no player: why, where that's known."""
+        return self.no_music() if self.no_music is not None else UNAVAILABLE["music"]
 
     def execute(self, action: Optional[Action]) -> ActionResult:
         """
@@ -1112,7 +1122,7 @@ class ActionExecutor:
             "Play music in" couldn't make, say).
         """
         if not self.music:
-            return {"success": False, "message": UNAVAILABLE["music"]}
+            return {"success": False, "message": self._no_music()}
         return self._music_offline() or self.music.play(query or None, search_type=search_type)
 
     @tool(
@@ -1327,7 +1337,7 @@ class ActionExecutor:
         # Home Assistant's buttons and the media keys come here directly, not as a tool needing music, so
         # they find none once a change of "Play music in" couldn't make a player.
         if action != "pause" and not self.music:
-            return {"success": False, "message": UNAVAILABLE["music"]}
+            return {"success": False, "message": self._no_music()}
         if action == "skip":
             return self.music.skip()
         if action == "previous":
@@ -1371,7 +1381,7 @@ class ActionExecutor:
     )
     def move_music(self, to: str = ""):
         if self.mover is None:
-            return {"success": False, "message": UNAVAILABLE["music"]}
+            return {"success": False, "message": self._no_music()}
         try:
             return self.mover(to or "")
         except Exception as e:
@@ -2073,7 +2083,7 @@ class ActionExecutor:
             Dict with 'success' and a relevant message, with the volume beep if it changed.
         """
         if not self.music:
-            return {"success": False, "message": UNAVAILABLE["music"]}
+            return {"success": False, "message": self._no_music()}
         offline = self._music_offline()
         if offline:
             return offline
@@ -2142,7 +2152,7 @@ class ActionExecutor:
             Dict with 'success' and a relevant message.
         """
         if not self.music:
-            return {"success": False, "message": UNAVAILABLE["music"]}
+            return {"success": False, "message": self._no_music()}
         offline = self._music_offline()
         if offline:
             return offline

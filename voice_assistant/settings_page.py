@@ -803,7 +803,7 @@ class SettingsPage:
         Args:
             running: The Config Nova started with, or None.
         """
-        if running is None or (running.section("music").get("player") or "spotify").strip().lower() != "spotify":
+        if running is None or _chosen(running) != "spotify":
             return None
         try:
             return SpotifySignIn(spotify_oauth(show_dialog=True))
@@ -925,8 +925,8 @@ class SettingsPage:
         default = names[0] if names else None
         journeys = self.brain.journeys
         rooms = self.brain.rooms
-        # With Navidrome as the player, Spotify plays nowhere, so none is said. Spotify
-        # is the player when none is chosen, as with no config at all.
+        # With Navidrome as the player, or none, Spotify plays nowhere, so none is said. With no
+        # settings at all to tell, each is.
         spotify = self.brain.config is None or _chosen(self.brain.config) == "spotify"
         # Feishin is a Navidrome client, so it is offered only with Navidrome as the player.
         navidrome = self.brain.config is not None and _chosen(self.brain.config) == "navidrome"

@@ -3384,6 +3384,12 @@ function settingField(setting) {
 // One of a few words, picked from a list.
 function choiceInput(setting) {
   const select = element("select");
+  // One left empty - no music player, on a new install - says so until one is chosen.
+  if (setting.value === "") {
+    const none = element("option", "None chosen yet");
+    none.value = "";
+    select.append(none);
+  }
   for (const choice of setting.choices) {
     const option = element("option", capitalised(choice));
     option.value = choice;

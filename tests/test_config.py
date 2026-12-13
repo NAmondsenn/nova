@@ -207,7 +207,7 @@ def test_a_whole_number_is_fine_for_a_setting_with_a_decimal_default(config_with
 def test_the_real_config_yaml_reads(tmp_path):
     # Every setting the repository ships has to be readable as the defaults.
     config = Config(path=str(tmp_path / "none.yaml"))
-    assert config.section("music")["player"] in ("navidrome", "spotify")
+    assert config.section("music")["player"] in ("", "navidrome", "spotify")
 
 
 def test_the_real_config_yaml_speaks_to_whoever_installs_it():

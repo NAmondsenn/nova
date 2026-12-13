@@ -43,7 +43,7 @@ from voice_assistant.long_recordings import note_long_recording
 from voice_assistant.media_controls import EVERY as MEDIA_EVERY
 from voice_assistant.media_controls import NowPlayingFeed
 from voice_assistant.logging_setup import TRANSCRIPT, transcripts_logged
-from voice_assistant.music import MusicHold, in_feishin, make_player
+from voice_assistant.music import MusicHold, in_feishin, make_player, why_no_music
 from voice_assistant.network import online
 from voice_assistant.notes import MOST_TEXT, TOO_LONG
 from voice_assistant.recording import FRAME, RATE, AudioFeed, record_until_silence
@@ -559,7 +559,9 @@ class Session:
                                       # "Update yourself", once he's approved it: the brain's update says
                                       # what to tell him, and tells him again at this satellite when done.
                                       updater=lambda: {"success": True,
-                                                       "message": brain.update.start(self.satellite.name)})
+                                                       "message": brain.update.start(self.satellite.name)},
+                                      # Why there's no music, if there isn't, from the settings as they are now.
+                                      no_music=lambda: why_no_music(config))
 
         # The everyday commands handled without Claude - see intents.py. The activities are
         # the calendars' names, so "when's gym tomorrow?" is heard once there's a Gym calendar.

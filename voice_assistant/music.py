@@ -20,6 +20,7 @@ import difflib
 import logging
 import os
 import threading
+import weakref
 from typing import Optional
 
 from voice_assistant.computers import COMPUTER_MACHINES
@@ -28,6 +29,13 @@ from voice_assistant.computers import COMPUTER_MACHINES
 logger = logging.getLogger(__name__)
 
 PLAYERS = ("navidrome", "spotify")
+
+# What has been logged of why there's no music, for each set of settings: Nova has one while it
+# runs, and makes a player with it as each satellite connects - see _note_no_music.
+_NOTED: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+
+# Why there's no music on a new install, until a player is chosen.
+NOT_CHOSEN = "Music isn't set up yet. Choose Navidrome or Spotify in Settings, under Music."
 
 # What people call their saved or starred songs when asking for them like a playlist -
 # and, since it arrives from speech, what speech-to-text makes of "liked songs": "light songs"
@@ -107,12 +115,15 @@ def make_player(config, speaker, volume, spotify_speaker: Optional[str] = None, 
         whose music plays in Feishin never gets Nova's own player instead, whatever goes wrong.
     """
     choice = _chosen(config)
+    if not choice:
+        _note_no_music(config, why_no_player(config))
+        return None
     if choice not in PLAYERS:
         logger.warning(f"music.player is '{choice}', which isn't one of {', '.join(PLAYERS)} - no music")
         return None
     missing = _missing(config, choice)
     if missing:
-        logger.warning(f"There's no music: {missing}")
+        _note_no_music(config, missing)
         return None
 
     try:
@@ -141,6 +152,9 @@ def why_no_player(config) -> str:
         A sentence saying what to do, or where to look.
     """
     choice = _chosen(config)
+    if not choice:
+        # A new install's: music is one of the parts which needn't be set up.
+        return NOT_CHOSEN
     if choice not in PLAYERS:
         # Which make_player logged - so it isn't either one's to be blamed.
         return "Nova's music player isn't Navidrome or Spotify. Choose one in Settings, under Music."
@@ -148,9 +162,37 @@ def why_no_player(config) -> str:
     return _missing(config, choice) or f"Nova couldn't set up {name} - Recent problems, in Status, says why."
 
 
+def why_no_music(config) -> str:
+    """
+    What Nova says when it's asked for music and has no player: why_no_player, saying first that music
+    isn't set up when something it needs is missing.
+
+    Args:
+        config: Configs loaded from config.yaml, as make_player had them.
+    """
+    choice = _chosen(config)
+    missing = _missing(config, choice) if choice in PLAYERS else None
+    return f"Music isn't set up yet. {missing}" if missing else why_no_player(config)
+
+
 def _chosen(config) -> str:
-    """The player music.player names - Spotify when none is."""
-    return (config.section("music").get("player") or "spotify").strip().lower()
+    """The player music.player names - "" when none is, as on a new install until one is chosen."""
+    return (config.section("music").get("player") or "").strip().lower()
+
+
+def _note_no_music(config, why: str):
+    """
+    Logs why there's no music, once for each reason while Nova runs: music is a part which needn't be
+    set up, so not having it is no warning, nor worth a line each time a satellite connects.
+
+    Args:
+        config: The settings the player was to be made with.
+        why: Why it wasn't, as why_no_player says it.
+    """
+    noted = _NOTED.setdefault(config, set())
+    if why not in noted:
+        noted.add(why)
+        logger.info(f"There's no music: {why}")
 
 
 def _missing(config, choice: str) -> Optional[str]:

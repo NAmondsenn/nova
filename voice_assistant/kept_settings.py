@@ -28,6 +28,8 @@ logger = logging.getLogger(__name__)
 OLD_DEFAULTS: Dict[Tuple[str, str], Any] = {
     # What's said, and the replies, kept in the logs: on until 1.0.
     ("logging", "log_transcripts"): True,
+    # The music player: Spotify until 1.0, none until one is chosen since.
+    ("music", "player"): "spotify",
 }
 
 # Which of them an install has been through already, in its data folder: {"kept": ["section.name", ...]}.

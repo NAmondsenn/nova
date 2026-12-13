@@ -110,8 +110,8 @@ def test_why_theres_no_music_is_said(make_config, monkeypatch):
     for key in ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", "NAVIDROME_PASSWORD"):
         monkeypatch.delenv(key, raising=False)
     spotify = make_config(music={"player": "spotify"})
-    # Spotify is the player when none is chosen.
-    assert why_no_player(make_config()) == "Spotify's client ID and secret aren't set. Add them under Keys, then restart Nova."
+    # None is the player when none is chosen.
+    assert why_no_player(make_config()) == "Music isn't set up yet. Choose Navidrome or Spotify in Settings, under Music."
     monkeypatch.setenv("SPOTIFY_CLIENT_ID", "client-id")
     assert why_no_player(spotify) == "Spotify's client ID and secret aren't set. Add them under Keys, then restart Nova."
     monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "client-secret")
@@ -134,6 +134,29 @@ def test_why_theres_no_music_is_said(make_config, monkeypatch):
         "Nova's music player isn't Navidrome or Spotify. Choose one in Settings, under Music.")
 
 
+def test_a_new_install_has_no_music_player_until_one_is_chosen(tmp_path):
+    from voice_assistant.config import Config
+
+    config = Config(path=str(tmp_path / "none.yaml"))
+    assert make_player(config, speaker=None, volume=None) is None
+    assert why_no_player(config) == "Music isn't set up yet. Choose Navidrome or Spotify in Settings, under Music."
+
+
+def test_no_music_is_logged_once_at_info_however_often_a_satellite_connects(make_config, monkeypatch, caplog):
+    # A part which isn't set up, as music needn't be, is no warning - nor worth a line at every connection.
+    monkeypatch.delenv("SPOTIFY_CLIENT_ID", raising=False)
+    # Nova has one set of settings while it runs: a session is made with them at each connection.
+    spotify, none = make_config(music={"player": "spotify"}), make_config()
+    with caplog.at_level(logging.INFO, logger="voice_assistant.music"):
+        for _ in range(3):
+            assert make_player(spotify, speaker=None, volume=None) is None
+            assert make_player(none, speaker=None, volume=None) is None
+
+    assert [record.levelname for record in caplog.records] == ["INFO", "INFO"]
+    assert caplog.text.count("Spotify's client ID and secret aren't set") == 1
+    assert caplog.text.count("Choose Navidrome or Spotify in Settings, under Music.") == 1
+
+
 @pytest.mark.parametrize("player, navidrome, unset", [
     ("spotify", {}, "SPOTIFY_CLIENT_ID"),
     ("spotify", {}, "SPOTIFY_CLIENT_SECRET"),
@@ -152,7 +175,7 @@ def test_what_the_page_says_is_missing_is_what_kept_the_player_from_being_made(
     if unset:
         monkeypatch.delenv(unset)
     config = make_config(music={"player": player}, navidrome=navidrome)
-    caplog.set_level(logging.WARNING)
+    caplog.set_level(logging.INFO)
     assert make_player(config, speaker=None, volume=None) is None
     said = why_no_player(config)
     assert "Recent problems" not in said and said in caplog.text

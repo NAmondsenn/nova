@@ -44,6 +44,8 @@ CHOICES = {
     ("conversation", "talk_over"): ("voice_at_computers", "voice", "wake_word_or_press"),
     ("conversation", "bigger_model"): ("claude-sonnet-5-5", "claude-opus-5-5"),
 }
+# Choices which may be left empty, for none chosen yet: no music player is, on a new install.
+UNCHOSEN = {("music", "player")}
 # Battery marks are percentages, and how many each kind of device has - the settings page
 # allows no other number. The battery watcher can't check every 0 seconds or call a
 # reading old after -5, nor can the football watcher, or say a match is starting 0 minutes
@@ -508,7 +510,7 @@ def check(settings: Dict, defaults: Dict, path: str) -> List[str]:
             if problem:
                 raise ConfigError(f"{path}: '{section}.{name}' {problem}, not {value!r}")
             choices = CHOICES.get((section, name))
-            if choices and str(value).lower() not in choices:
+            if choices and str(value).lower() not in choices and not (value == "" and (section, name) in UNCHOSEN):
                 raise ConfigError(f"{path}: '{section}.{name}' should be one of {', '.join(choices)}, not {value!r}")
     return retired
 

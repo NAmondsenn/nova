@@ -135,3 +135,10 @@ def test_what_is_said_is_kept_out_of_the_logs_on_a_new_install_and_in_them_on_on
 
     assert Config(path=str(tmp_path / "none.yaml")).section("logging")["log_transcripts"] is False
     assert kept_settings.OLD_DEFAULTS[("logging", "log_transcripts")] is True
+
+
+def test_a_new_install_has_no_music_player_and_one_from_before_keeps_spotify(tmp_path):
+    from voice_assistant.config import Config
+
+    assert Config(path=str(tmp_path / "none.yaml")).section("music")["player"] == ""
+    assert kept_settings.OLD_DEFAULTS[("music", "player")] == "spotify"

@@ -356,6 +356,18 @@ test("every input is part of the settings form, wherever it is drawn", async () 
   assert.equal(shown.input("journeys.distance_unit").getAttribute("form"), "settings");
 });
 
+test("a choice left empty says none is chosen yet, before the choices", async () => {
+  // As the music player is on a new install, until one is chosen.
+  const shown = page();
+  await arrived(shown);
+  const player = { ...SETTINGS[0], key: "music.player", kind: "text", choices: ["navidrome", "spotify"], value: "" };
+  shown.answers.state = { ...STATE, settings: [player] };
+  await shown.context.load();
+  const options = shown.input("music.player").children.map((option) => option.textContent);
+  assert.deepEqual(options, ["None chosen yet", "Navidrome", "Spotify"]);
+  assert.equal(shown.input("music.player").value, "");
+});
+
 test("the bar is hidden while nothing is changed", async () => {
   const shown = page();
   await arrived(shown);
