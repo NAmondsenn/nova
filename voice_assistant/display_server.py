@@ -36,8 +36,8 @@ from urllib.parse import parse_qs, urlsplit
 from voice_assistant.batteries import HOME_FAILURES
 from voice_assistant.display_feed import plays_here
 from voice_assistant.page_password import WAIT, WrongTries
-from voice_assistant.settings_page import (SAFETY_HEADERS, WEB_FOLDER, LogLimit, _held_back, change_volume,
-                                           volume_levels)
+from voice_assistant.settings_page import (HUNG_UP, SAFETY_HEADERS, WEB_FOLDER, LogLimit, _held_back,
+                                           change_volume, volume_levels)
 
 logger = logging.getLogger(__name__)
 
@@ -662,5 +662,10 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         for name, value in {**(headers or {}), **DISPLAY_HEADERS}.items():
             self.send_header(name, value)
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.end_headers()
+            self.wfile.write(body)
+        except HUNG_UP as e:
+            self.close_connection = True
+            logger.debug(f"Clock display: the clock left before the answer to {self.command} "
+                         f"{self.path.split('?')[0]} ({type(e).__name__})")

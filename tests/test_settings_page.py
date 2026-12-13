@@ -15,6 +15,7 @@ import re
 import shutil
 import socket
 import stat
+import struct
 import threading
 import time
 import urllib.error
@@ -2017,6 +2018,67 @@ def test_a_length_which_isnt_one_is_answered(served, length):
     assert (response.status, json.loads(response.read())) == (400, {"success": False,
                                                                     "message": "That didn't make sense."})
     connection.close()
+
+
+def _hang_up_while_answering(server, request, entered, release):
+    """
+    Sends a request on a socket of its own, and once the server is working on it, hangs up with a
+    reset, as a phone locking or a tab closing does - then lets the server answer into it.
+
+    Returns:
+        What the server's handle_error was called with, which the standard library prints to stderr.
+    """
+    errors, done = [], threading.Event()
+    server.handle_error = lambda request, address: errors.append(address)
+    shutdown = server.shutdown_request
+
+    def shutdown_then_note(request):
+        shutdown(request)
+        done.set()
+
+    server.shutdown_request = shutdown_then_note
+    connection = socket.create_connection(("127.0.0.1", server.server_address[1]), timeout=5)
+    connection.sendall(request)
+    assert entered.wait(5)
+    # No lingering, so closing sends a reset at once.
+    connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    connection.close()
+    release()
+    assert done.wait(5)
+    return errors
+
+
+def test_a_browser_which_hangs_up_before_its_answer_is_no_error(served, caplog):
+    entered, release = threading.Event(), threading.Event()
+    live = served.live
+
+    def held(satellite):
+        entered.set()
+        release.wait(5)
+        return live(satellite)
+
+    served.live = held
+    request = f"GET /api/live?satellite=bedroom HTTP/1.1\r\nHost: nova\r\nTailscale-User-Login: {LOGIN}\r\n\r\n"
+    with caplog.at_level(logging.DEBUG, logger="voice_assistant.settings_page"):
+        errors = _hang_up_while_answering(served._server, request.encode(), entered, release.set)
+
+    assert errors == []
+    assert not [record for record in caplog.records if record.levelno >= logging.WARNING]
+    assert any(record.levelno == logging.DEBUG and "GET /api/live " in record.getMessage()
+               for record in caplog.records)
+
+
+def test_a_change_whose_own_work_breaks_a_pipe_is_still_answered(served, monkeypatch, caplog):
+    # A satellite gone mid-change breaks a pipe of its own, which isn't the browser leaving.
+    def gone(path, text):
+        raise BrokenPipeError("Broken pipe")
+
+    monkeypatch.setattr(page_module.storage, "save_text", gone)
+    with caplog.at_level(logging.ERROR, logger="voice_assistant.settings_page"):
+        answer = _ask(served, "/api/settings", {"changes": {"navidrome.url": "http://music.local:4533"}},
+                      X_Nova="page")
+    assert json.loads(answer[2]) == {"success": False, "message": "Couldn't save that."}
+    assert [record.levelno for record in caplog.records] == [logging.ERROR]
 
 
 def test_a_change_which_cant_be_saved_is_answered(served, monkeypatch):

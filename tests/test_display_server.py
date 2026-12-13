@@ -3,6 +3,7 @@
 import json
 import logging
 import socket
+import struct
 import threading
 import time
 import urllib.error
@@ -484,6 +485,35 @@ def test_a_feed_which_fails_answers_500_and_logs_once(served, parts, clocks, cap
     assert len(lines) == 1 and lines[0].exc_info is None
     feed.fails = None
     assert _ask(served, "/display/api/state?since=6", key)[0] == 200
+
+
+def test_a_clock_which_drops_off_mid_poll_is_no_error(served, parts, clocks, caplog):
+    _, _, feed = parts
+    _, key = clocks.add("Desk", "pi")
+    server = served._server
+    errors, done = [], threading.Event()
+    server.handle_error = lambda request, address: errors.append(address)
+    shutdown = server.shutdown_request
+
+    def shutdown_then_note(request):
+        shutdown(request)
+        done.set()
+
+    server.shutdown_request = shutdown_then_note
+    with caplog.at_level(logging.DEBUG, logger="voice_assistant.display_server"):
+        connection = socket.create_connection(("127.0.0.1", served.port), timeout=5)
+        connection.sendall(f"GET /display/api/state?since=7 HTTP/1.1\r\nAuthorization: Bearer {key}\r\n\r\n".encode())
+        _until(lambda: feed.waits)
+        # The clock's Wi-Fi drops: a reset, with no lingering.
+        connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        connection.close()
+        feed.version = 8
+        assert done.wait(5)
+
+    assert errors == []
+    assert not [record for record in caplog.records if record.levelno >= logging.WARNING]
+    assert any(record.levelno == logging.DEBUG and "GET /display/api/state " in record.getMessage()
+               for record in caplog.records)
 
 
 def test_hold_start_and_end(served, parts, clocks):

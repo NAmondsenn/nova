@@ -135,6 +135,10 @@ SAFETY_HEADERS = {
     "Cache-Control": "no-store",
 }
 
+# What writing an answer raises when the browser, or a clock, has gone before it's written - a
+# phone locked, a tab closed, a clock's Wi-Fi dropped mid-poll. Nothing went wrong at Nova's end.
+HUNG_UP = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
+
 # The settings on the page - the ones most likely to change - what each is for, and
 # whether it's used "now", straight away, or once Nova restarts - those which make a
 # connection or a player.
@@ -3836,8 +3840,15 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header(name, value)
         for name, value in SAFETY_HEADERS.items():
             self.send_header(name, value)
-        self.end_headers()
-        self.wfile.write(body)
+        # Only the writing is caught, so a change whose own work breaks a pipe - a satellite
+        # gone as it's told - is still answered and logged as a failure.
+        try:
+            self.end_headers()
+            self.wfile.write(body)
+        except HUNG_UP as e:
+            self.close_connection = True
+            logger.debug(f"Settings page: the browser left before the answer to {self.command} "
+                         f"{self.path.split('?')[0]} ({type(e).__name__})")
 
     def _send_clip(self, clip: bytes):
         """Sends a Wrapped's clip - all of it, or the one range of it asked for, as Safari needs - or a 416."""
