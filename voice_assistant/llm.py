@@ -38,6 +38,9 @@ OFFLINE_MESSAGE = "Sorry, I can't reach the internet right now. Timers, alarms a
 
 # Said when Anthropic won't take Claude's key - the settings page's Keys section holds it.
 KEY_NOT_WORKING = "Sorry, my Claude API key isn't working. Check it on the settings page, under Keys."
+# Said when there's no key at all. A key saved there is read as Nova starts.
+NO_KEY = ("Sorry, I can't answer that until my Claude API key is set. "
+          "Add it on the settings page, under Keys, then restart Nova.")
 
 logger = logging.getLogger(__name__)
 
@@ -716,7 +719,7 @@ class LLMHandler:
         # so then nothing is, here and when the request fails below.
         if self.client is None:
             logger.error("Cannot process query: no API key configured")
-            return {"response": "Sorry, I'm not connected to my language model right now.",
+            return {"response": NO_KEY,
                     "actions": [] if playing else self._fallback_actions(text), "success": False}
         if not network.online():
             logger.warning("No network connection, so Claude isn't asked")

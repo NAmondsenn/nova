@@ -4456,6 +4456,18 @@ def test_the_plans_client_has_a_long_read_timeout_and_no_retries(monkeypatch):
     assert made["timeout"].read >= 180 and made["max_retries"] == 0
 
 
+def test_a_brain_with_no_claude_key_warns_as_it_starts_and_says_where_the_key_goes(monkeypatch, caplog):
+    # The only warning used to come when a satellite connected, so a new brain with none yet
+    # started with no sign that its one required key was missing.
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("Claude_API_Key", raising=False)
+    with caplog.at_level("WARNING"):
+        assert brain_module.Brain._plans_client_made() is None
+    warned = [record.getMessage() for record in caplog.records if record.levelname == "WARNING"]
+    assert len(warned) == 1 and "No Claude API key is set" in warned[0]
+    assert "settings page, under Keys, then restart Nova" in warned[0]
+
+
 def test_plans_start_and_stop_with_nothing_set_up(make_brain):
     brain = make_brain()
     brain.plans.start()
@@ -4568,6 +4580,8 @@ def test_with_no_limit_nothing_is_sent(make_brain):
 
 def test_with_no_ntfy_the_spending_alert_goes_nowhere_and_raises_nothing(make_brain, caplog):
     brain = make_brain(usage=USAGE)
+    # Only what the alert logs: a brain made with no Claude key warns of that as it starts.
+    caplog.clear()
     assert brain.ntfy is None
     brain._spending_alert(0.30, 0.25)
     spend(brain, 0.30)
@@ -4577,6 +4591,7 @@ def test_with_no_ntfy_the_spending_alert_goes_nowhere_and_raises_nothing(make_br
 
 def test_with_no_phone_topic_the_spending_alert_goes_nowhere_and_raises_nothing(make_brain, caplog):
     brain = make_brain(usage=USAGE)
+    caplog.clear()
     brain.ntfy = FakeNtfy()
     brain.ntfy.phone = ""
     spend(brain, 0.30)

@@ -606,9 +606,16 @@ def test_an_ordinary_answer_isnt_marked_not_for_me(llm):
 # Claude can't be reached while something plays: the keyword parser would act on a line
 # from the film - "pause the music, Jack" - that Claude was never there to rule out.
 
+def test_no_api_key_says_where_the_key_goes(llm):
+    # "Sorry, I'm not connected to my language model right now." read as a passing fault.
+    assert llm.process_query("what's the capital of France")["response"] == (
+        "Sorry, I can't answer that until my Claude API key is set. "
+        "Add it on the settings page, under Keys, then restart Nova.")
+
+
 def test_no_api_key_runs_no_fallback_action_while_something_plays(llm):
     result = llm.process_query("pause the music", playing=["Bedroom TV"])
-    assert result == {"response": "Sorry, I'm not connected to my language model right now.",
+    assert result == {"response": llm_module.NO_KEY,
                       "actions": [], "success": False}
     assert llm.process_query("pause the music")["actions"] == [Action("control_playback", {"action": "pause"})]
 

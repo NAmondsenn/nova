@@ -2147,7 +2147,10 @@ class Brain:
         """
         key = os.getenv("ANTHROPIC_API_KEY") or os.getenv("Claude_API_Key")
         if not key:
-            logger.info("No API key found (ANTHROPIC_API_KEY), so plans can't be written up")
+            # Made as the brain starts, so this is the one word of a missing key before any satellite connects.
+            logger.warning("No Claude API key is set (ANTHROPIC_API_KEY), so Nova can answer only its built-in "
+                           "commands and can't write up plans. Add it on the settings page, under Keys, "
+                           "then restart Nova.")
             return None
         # A whole note, up to 8000 tokens, takes far longer than a spoken reply; no retries, as the next turn writes it again.
         return anthropic.Anthropic(api_key=key, timeout=anthropic.Timeout(300.0, connect=5.0), max_retries=0)
