@@ -493,7 +493,7 @@ class Ringing:
             logger.info(f"Silenced {len(silenced)} timer(s)/alarm(s) - the user was talking")
         return bool(silenced)
 
-    def dismiss(self, satellite: Where = None, unowned: bool = False) -> Dict:
+    def dismiss(self, satellite: Where = None, unowned: bool = False, clear_missed: bool = True) -> Dict:
         """
         Acknowledges anything currently going off, stopping it repeating.
 
@@ -508,6 +508,9 @@ class Ringing:
                 bedroom's alarm, which can't be heard there - or None for anywhere.
             unowned: Whether what rings on no satellite is dismissed too, for the
                 default, where it is heard - see is_ringing.
+            clear_missed: Whether what was missed there is cleared as well. False for
+                a cancel about what's ringing, which reaches every satellite but is
+                about nothing else - see cancel_timer.
 
         Returns:
             Dict with 'success' and a spoken 'message'.
@@ -516,7 +519,8 @@ class Ringing:
             ringing = [entry for entry in self._ringing if self._rings_on(entry, satellite, unowned)]
             self._ringing = [entry for entry in self._ringing if not self._rings_on(entry, satellite, unowned)]
             # Dismissing also clears what was missed, since the user has now heard it.
-            heard = [timer for timer in self._unacknowledged if self._heard_on(timer["satellite"], satellite)]
+            heard = [timer for timer in self._unacknowledged
+                     if clear_missed and self._heard_on(timer["satellite"], satellite)]
             missed = len(heard)
             self._unacknowledged = [timer for timer in self._unacknowledged
                                     if not any(timer is other for other in heard)]

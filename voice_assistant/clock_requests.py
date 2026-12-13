@@ -226,10 +226,12 @@ class ClockRequests:
         # no pending timer left to cancel by then. Only when the request is actually
         # about what's ringing, though - "cancel the pizza reminder" while some other
         # timer is going off means the pizza reminder, and dismissing the other one
-        # instead would leave it set while the user thinks it's gone.
+        # instead would leave it set while the user thinks it's gone. It stops what
+        # rings wherever it rings, but leaves what was missed on every satellite for
+        # "what did I miss": the user has heard none of that.
         silenced = self._silence_kind("clock") if cancel_all else 0
         if not cancel_all and self._about_ringing(label, "clock"):
-            return self.dismiss()
+            return self.dismiss(clear_missed=False)
 
         with self._changing():
             if not self._timers:
@@ -646,7 +648,8 @@ class ClockRequests:
         if not cancel_all and self._about_ringing(label, "alarm"):
             with self._lock:
                 ringing_ids = [entry["timer"]["id"] for entry in self._ringing if entry["kind"] == "alarm"]
-            result = self.dismiss()
+            # What was missed is left, as cancel_timer leaves it.
+            result = self.dismiss(clear_missed=False)
 
             # "Stop it repeating" said to a ringing alarm means the whole schedule,
             # not just today's - which dismissing alone would leave in place.

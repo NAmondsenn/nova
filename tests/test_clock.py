@@ -467,6 +467,30 @@ def test_dismissing_only_clears_what_was_missed_where_it_was_dismissed(make_cloc
     assert [timer["satellite"] for timer in clock._unacknowledged] == ["bedroom"]
 
 
+@pytest.mark.parametrize("kind", ["timer", "alarm"])
+def test_cancelling_what_rings_leaves_every_satellites_missed_list(make_clock, kind):
+    # "Cancel the timer" about one ringing still stops it wherever it rings, but it
+    # also emptied "what did I miss" for every satellite, which nobody had heard.
+    clock = make_clock()
+    clock.set_timer(60, label="bins", satellite="bedroom")
+    now = time.time()
+    clock._tick(now + 61)
+    # As if it had rung out, with nobody there.
+    for entry in clock._ringing:
+        entry["give_up_at"] = 0
+    clock._tick(now + 1000)
+    assert [timer["satellite"] for timer in clock._unacknowledged] == ["bedroom"]
+
+    if kind == "timer":
+        _ring_a_timer(clock)
+        assert clock.cancel_timer()["message"] == "Okay."
+    else:
+        _ring_an_alarm(clock)
+        assert clock.cancel_alarm()["message"] == "Okay."
+    assert not clock.is_ringing()
+    assert [timer["satellite"] for timer in clock._unacknowledged] == ["bedroom"]
+
+
 def test_talking_only_silences_what_was_ringing_at_the_wake_word(make_clock):
     # A timer which comes due while the assistant is replying hasn't been heard yet,
     # since announcements wait for the conversation to end - so it mustn't be
