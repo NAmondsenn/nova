@@ -287,6 +287,29 @@ def test_cancel_by_length_doesnt_match_a_longer_timer(make_clock):
     assert len(remaining) == 1 and remaining[0].startswith("1 hour and 31 minute timer")
 
 
+def test_a_reminder_whose_name_holds_next_or_first_is_cancelled_by_its_name(make_clock):
+    # "First" in "first aid" was taken for "the next one", so the soonest reminder
+    # went instead - as it did for "next door's parcel".
+    clock = make_clock()
+    clock.set_timer(3600, label="ring the dentist")
+    clock.set_timer(7200, label="first aid course")
+    clock.set_timer(9000, label="take next door's parcel round")
+
+    assert clock.cancel_timer("the first aid course reminder")["success"]
+    assert [timer["label"] for timer in clock._timers.values()] == ["ring the dentist", "take next door's parcel round"]
+    assert clock.cancel_timer("next door's parcel")["success"]
+    assert [timer["label"] for timer in clock._timers.values()] == ["ring the dentist"]
+
+
+def test_the_next_reminder_is_still_the_soonest_when_none_is_named_so(make_clock):
+    clock = make_clock()
+    clock.set_timer(7200, label="first aid course")
+    clock.set_timer(3600, label="ring the dentist")
+
+    assert clock.cancel_timer("the next reminder")["success"]
+    assert [timer["label"] for timer in clock._timers.values()] == ["first aid course"]
+
+
 def test_cancelling_something_that_doesnt_exist_asks_about_the_only_timer(make_clock):
     # "Cancel the pizza reminder" with only a 10 minute timer running used to
     # delete the timer without asking.

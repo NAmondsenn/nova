@@ -10,6 +10,7 @@ and the saved files these read and change.
 
 import copy
 import logging
+import re
 import time
 from typing import Dict, List, Optional
 
@@ -257,24 +258,6 @@ class ClockRequests:
 
             wanted = label.strip().lower()
 
-            # The next upcoming timer / reminder can be cancelled by saying "cancel the next ...".
-            if any(word in wanted for word in ("next", "upcoming", "soonest", "first")):
-                if "reminder" in wanted:
-                    candidates = [t for t in self._timers.values() if t["label"]]
-                elif "timer" in wanted:
-                    candidates = [t for t in self._timers.values() if not t["label"]]
-                else:
-                    candidates = list(self._timers.values())
-
-                # Fallback incase a "reminder" was set without a label.
-                candidates = candidates or list(self._timers.values())
-
-                if candidates:
-                    timer = min(candidates, key=lambda t: t["due_at"])
-                    self._timers.pop(timer["id"], None)
-                    self._save()
-                    return {"success": True, "message": self._deleted_message(timer)}
-
             # Every timer matching what was said, rather than stopping at the first
             # one - two 10 minute timers both match "the 10 minute timer" equally,
             # so which one gets cancelled must be asked rather than guessed.
@@ -294,6 +277,26 @@ class ClockRequests:
                 return {"success": False,
                         "message": f"There are {len(matches)} {kind}s: {options}. "
                                    f"Which would you like to cancel?"}
+
+            # The next upcoming timer / reminder can be cancelled by saying "cancel the
+            # next ...". Only once nothing is named so, and only for the whole word:
+            # "the first aid reminder" or "next door's parcel" is a name.
+            if re.search(r"\b(next|upcoming|soonest|first)\b", wanted):
+                if "reminder" in wanted:
+                    candidates = [t for t in self._timers.values() if t["label"]]
+                elif "timer" in wanted:
+                    candidates = [t for t in self._timers.values() if not t["label"]]
+                else:
+                    candidates = list(self._timers.values())
+
+                # Fallback incase a "reminder" was set without a label.
+                candidates = candidates or list(self._timers.values())
+
+                if candidates:
+                    timer = min(candidates, key=lambda t: t["due_at"])
+                    self._timers.pop(timer["id"], None)
+                    self._save()
+                    return {"success": True, "message": self._deleted_message(timer)}
 
             # Nothing matched. With a single timer running it's probably what was
             # meant, but deleting it unasked was too surprising - "cancel the pizza
