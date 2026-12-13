@@ -250,3 +250,10 @@ def test_a_routine_saved_after_its_time_today_waits_for_tomorrow(tmp_path, monke
     routines.save({**MORNING, "at": "8:30"})
     assert routines.due(datetime(2026, 10, 20, 9, 0, 5)) == []
     assert len(routines.due(datetime(2026, 10, 21, 8, 30))) == 1
+
+    # As does one given new days, today among them: it hadn't been due today, so it wasn't missed.
+    routines = Routines(path=str(tmp_path / "weekends.json"))
+    saved = routines.save({**MORNING, "at": "8:30", "repeat": "weekends"})["routine"]
+    routines.save({**saved, "repeat": "daily"})
+    assert routines.due(datetime(2026, 10, 20, 9, 0, 5)) == []
+    assert len(routines.due(datetime(2026, 10, 21, 8, 30))) == 1

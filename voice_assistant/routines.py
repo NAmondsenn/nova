@@ -375,9 +375,10 @@ class Routines:
                 return {"success": False, "message": "Sorry, I couldn't save that."}
             earlier = next((other for other in self._routines if other["id"] == routine["id"]), None)
             self._routines = routines
-            # One new, or given a new time, which has passed today starts tomorrow - due() would
+            # One new, or given a new time or new days, which has passed today starts tomorrow - due() would
             # otherwise take it for one Nova was down for, and run it at once.
-            if self._passed_today(routine, datetime.now()) and (earlier is None or earlier["at"] != routine["at"]):
+            if self._passed_today(routine, datetime.now()) and (earlier is None or earlier["at"] != routine["at"]
+                                                                or earlier["repeat"] != routine["repeat"]):
                 self._ran[routine["id"]] = datetime.now().date().isoformat()
                 self._save_ran(self._ran)
         logger.info(f"Saved the {routine['name']} routine", extra=TRANSCRIPT)
