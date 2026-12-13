@@ -1723,13 +1723,15 @@ class Session:
                 # answer: its file may yet land, and a copy on the list as well would be a duplicate.
                 return self._note_on_the_list(text, self.brain.not_connected(name))
             satellite = session.satellite
-        if self._cut_short:
-            # Dictated in a request which was cut off at the recording's limit: the file says so, as it
-            # would otherwise look whole. Not a line on the notepad list, which has no room for it.
-            text = f"{text.rstrip()}\n\n{NOTE_CUT_SHORT}"
         # The satellite refuses it too, but a runaway reply shouldn't have to cross the link first.
         if len(text) > MOST_TEXT:
             return self._note_not_saved(TOO_LONG, name)
+        if self._cut_short:
+            # Dictated in a request which was cut off at the recording's limit: the file says so, as it
+            # would otherwise look whole. Not a line on the notepad list, which has no room for it - nor
+            # a note with no room left for it, which the satellite would refuse whole for the mark's sake.
+            marked = f"{text.rstrip()}\n\n{NOTE_CUT_SHORT}"
+            text = marked if len(marked) <= MOST_TEXT else text
         saved = satellite.save_note(title, text)
         if saved is None:
             there = self.brain.spoken_name(name)

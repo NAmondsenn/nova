@@ -2904,6 +2904,20 @@ def test_a_note_dictated_in_a_request_cut_off_at_the_limit_says_so_itself(brain,
     assert asked[1] == ("Bins", "Green on Tuesday.")
 
 
+def test_a_note_as_long_as_a_note_may_be_is_still_saved_when_its_request_was_cut_off(brain, connect, make_session):
+    # The mark was added before the length was checked, so a note within its length of the most was refused
+    # as too long for having been cut short.
+    session, asked = _at_the_pc(brain, connect, make_session)
+    longest = "x" * notes.MOST_TEXT
+    session._cut_short = True
+    assert _note(session, text=longest).ok
+    # With no room for the mark it's left off, as the satellite refuses a longer one: the note is what matters.
+    assert len(asked) == 1 and len(asked[0][1]) == notes.MOST_TEXT
+    # With room, it's there - and one too long as dictated is refused, as ever.
+    assert _note(session, text="x" * 100).ok and asked[1][1].endswith(session_module.NOTE_CUT_SHORT)
+    assert not _note(session, text=longest + "x").ok and len(asked) == 2
+
+
 # The last 50 long recordings, kept for seeing whether the ends work - see long_recordings.py
 
 def _long_recordings(tmp_path):
