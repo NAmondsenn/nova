@@ -1215,6 +1215,51 @@ def test_songs_which_wont_play_stop_the_queue(make_player):
     _until(lambda: not player._queue)
 
 
+def _three_wont_play(player):
+    """Has the next three songs to start play none of themselves, as a song which can't be had doesn't."""
+    for number in range(3):
+        _until(lambda: len(player.speaker_started) == 2 + number)
+        playback = player.speaker_started[-1]
+        playback.duration = 0
+        playback.finish()
+
+
+def test_with_navidrome_gone_mid_queue_the_music_stops_at_the_first_song_which_wouldnt_play_and_says_so(make_player):
+    player = make_player()
+    stopped = []
+    player.on_stopped = stopped.append
+    player._start(SONGS)
+    _playing(player).finish()
+    # Navidrome goes, so the songs after it can't be had, and it can't be asked anything else either.
+    player._session = FakeNavidrome({"ping": requests.ConnectionError("refused")})
+    _three_wont_play(player)
+
+    _until(lambda: stopped)
+    time.sleep(0.1)
+    assert stopped == ["I can't reach Navidrome, so the music has stopped. Ask me to play once it's back."]
+    # Nothing more is tried, and the queue is kept, paused at the first song which wouldn't play.
+    assert len(player.speaker_started) == 4 and len(player._queue) == 4
+    assert player.song_at("this")["id"] == "2" and player.has_music() and not player.is_playing()
+
+    # Once it's back, play carries on from there.
+    player._session = FakeNavidrome({})
+    assert player.play()["success"]
+    _until(lambda: len(player.speaker_started) == 5)
+    assert player.speaker_started[-1].song["id"] == "2" and not player.speaker_started[-1].paused
+
+
+def test_songs_which_wont_play_with_navidrome_there_stop_the_queue_without_a_word(make_player):
+    player = make_player()
+    stopped = []
+    player.on_stopped = stopped.append
+    player._start(SONGS)
+    _playing(player).finish()
+    _three_wont_play(player)
+
+    _until(lambda: not player._queue)
+    assert stopped == [] and not player.has_music()
+
+
 # Making way for the assistant
 
 def test_the_music_pauses_while_the_assistant_talks_and_comes_back(make_player):
@@ -1682,6 +1727,28 @@ def test_a_file_ffmpeg_says_a_great_deal_about_still_ends_and_is_logged_as_not_p
             decoding.join(timeout=10)
 
     assert pieces == [] and "Couldn't play 'Damaged': Header missing" in caplog.text
+
+
+def test_ffmpeg_which_cant_be_started_is_logged_once_as_itself_not_as_navidrome(make_player, monkeypatch, caplog):
+    def missing(command, **kwargs):
+        raise FileNotFoundError(2, "No such file or directory", "ffmpeg")
+
+    class Download:
+        def iter_content(self, size):
+            return iter(())
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(subprocess, "Popen", missing)
+    player = make_player()
+    monkeypatch.setattr(player, "_open_song", lambda song_id: Download())
+    with caplog.at_level(logging.ERROR, logger="voice_assistant.navidrome"):
+        for _ in range(2):
+            assert list(NavidromePlayer._decode(player, {"id": "1", "title": "Tone"})) == []
+
+    assert caplog.text.count("Couldn't start ffmpeg, which plays Navidrome's music") == 1
+    assert "Navidrome request failed" not in caplog.text
 
 
 def test_music_stopped_before_talking_stays_stopped(make_player):

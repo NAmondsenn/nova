@@ -2446,6 +2446,27 @@ def test_an_alert_is_said_like_a_timer_and_can_then_be_sent_on(make_session):
     assert session.actions.last_answer == ("Backup failed", "Backup failed. Error 5.")
 
 
+class StoppingPlayer:
+    """A player which can stop the music by itself, as Nova's own Navidrome player does when Navidrome goes."""
+
+    on_stopped = None
+
+    def close(self):
+        pass
+
+
+def test_music_which_stopped_by_itself_is_said_as_an_alert_is(make_session, monkeypatch):
+    player = StoppingPlayer()
+    monkeypatch.setattr(session_module, "make_player", lambda config, speaker, volume, **kwargs: player)
+    session = make_session()
+    announced = []
+    session.announce = lambda message, **kwargs: announced.append(message) or True
+
+    player.on_stopped("I can't reach Navidrome, so the music has stopped.")
+
+    assert wait_for(lambda: announced) and announced == ["I can't reach Navidrome, so the music has stopped."]
+
+
 def test_a_routine_run_by_itself_waits_its_turn_and_is_said_as_an_announcement(brain, make_session):
     # So the wake word stops it, as it does a timer's.
     session = make_session()

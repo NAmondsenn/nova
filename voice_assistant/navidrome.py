@@ -23,7 +23,7 @@ import tempfile
 import threading
 import unicodedata
 from datetime import datetime, timezone
-from typing import Dict, Iterator, List, Optional, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Tuple
 from urllib.parse import quote
 
 import numpy as np
@@ -1359,6 +1359,14 @@ class NavidromePlayer(NavidromeChooser):
         # for something to play for ever, and held the whole of a satellite's old
         # session after it connected again.
         self._closed = False
+        # Set when the music stopped by itself as Navidrome couldn't be reached: the song at
+        # the index waits, paused, for play to carry on with it - see _play_queue.
+        self._stopped = False
+        # Whether ffmpeg couldn't be started, which is logged once - see _decode.
+        self._ffmpeg_failed = False
+        # Told why, in a sentence to say, when the music stops by itself - set by the session.
+        # Called from the player's own thread, never with the lock held.
+        self.on_stopped: Optional[Callable[[str], None]] = None
 
         threading.Thread(target=self._play_queue, daemon=True, name="navidrome").start()
 
@@ -1711,6 +1719,10 @@ class NavidromePlayer(NavidromeChooser):
         self._paused = paused
         if self._playback is not None:
             self._playback.paused = paused
+        if not paused and self._stopped:
+            # Carried on after Navidrome couldn't be reached: the song it stopped at is tried again.
+            self._stopped = False
+            self._lock.notify_all()
 
     def _place(self) -> float:
         """
@@ -1755,6 +1767,7 @@ class NavidromePlayer(NavidromeChooser):
         self._index = index
         self._offset = max(0.0, start)
         self._turn += 1
+        self._stopped = False
         if self._playback is not None:
             self._playback.stop()
             # None of the new song has played, whatever the stopped one had - see hand_over.
@@ -1764,9 +1777,11 @@ class NavidromePlayer(NavidromeChooser):
     def _play_queue(self):
         """Plays the queue, a song at a time, until the player's closed."""
         failures = 0
+        # The first of the songs in a row which wouldn't play: the turn it was played in, and its place.
+        first_failed = (0, 0)
         while True:
             with self._lock:
-                while self._index >= len(self._queue) and not self._closed:
+                while (self._index >= len(self._queue) or self._stopped) and not self._closed:
                     self._lock.wait()
                 if self._closed:
                     return
@@ -1780,12 +1795,31 @@ class NavidromePlayer(NavidromeChooser):
             while not playback.wait(timeout=1.0):
                 pass
 
+            # Songs in a row which wouldn't play are bad files, or Navidrome gone: it's asked
+            # which before the lock is taken, as the asking can take seconds.
+            unreachable = None
+            if playback.duration == 0 and failures + 1 >= MOST_FAILURES:
+                unreachable = self._why_unreachable()
+
+            stopped = None
             with self._lock:
                 if self._turn != turn:
                     continue
                 # It finished by itself: on to the next, unless none of it played.
                 failures = failures + 1 if playback.duration == 0 else 0
-                if failures >= MOST_FAILURES:
+                if failures == 1:
+                    first_failed = (turn, self._index)
+                if failures >= MOST_FAILURES and unreachable:
+                    # Not the songs' fault, so the queue is kept, paused at the first which
+                    # wouldn't play, for play to carry on with once Navidrome is back.
+                    logger.warning(f"{failures} songs in a row wouldn't play as Navidrome couldn't be reached, "
+                                   f"so the music is stopped where it was")
+                    if first_failed[0] == turn and first_failed[1] < len(self._queue):
+                        self._index = first_failed[1]
+                    self._paused = self._stopped = True
+                    self._resume_after = self._interrupted = self._asked_while_talking = False
+                    failures, stopped = 0, unreachable
+                elif failures >= MOST_FAILURES:
                     logger.error(f"{failures} songs in a row wouldn't play, so the queue is stopped")
                     self._queue, failures = [], 0
                 elif self._repeat != "track":
@@ -1798,6 +1832,27 @@ class NavidromePlayer(NavidromeChooser):
                     # that again rather than the one before.
                     self._offset = 0.0
                     self._playback = None
+            if stopped and self.on_stopped is not None:
+                try:
+                    self.on_stopped(stopped)
+                except Exception as e:
+                    logger.error(f"Couldn't say the music had stopped: {e}")
+
+    def _why_unreachable(self) -> Optional[str]:
+        """
+        Whether Navidrome can be asked anything now, for songs in a row which wouldn't play.
+
+        Returns:
+            None if it answers. If it doesn't, what to say about the music which has stopped.
+        """
+        try:
+            self._call("ping")
+            return None
+        except (requests.RequestException, NavidromeError, ValueError) as e:
+            self._failure_message(e)
+            if isinstance(e, requests.RequestException):
+                return "I can't reach Navidrome, so the music has stopped. Ask me to play once it's back."
+            return "Navidrome isn't answering properly, so the music has stopped. Ask me to play once it's back."
 
     def _open_song(self, song_id: str) -> requests.Response:
         """Starts downloading a song from Navidrome, as an MP3 whatever it's stored as."""
@@ -1837,10 +1892,18 @@ class NavidromePlayer(NavidromeChooser):
             # was full, ffmpeg waited on it, the music stopped with no word, and the song's
             # threads and ffmpeg were never freed.
             messages = tempfile.TemporaryFile()
-            ffmpeg = subprocess.Popen(
-                ["ffmpeg", "-loglevel", "error", "-i", "pipe:0", *seek, "-f", "f32le", "-ac", "2",
-                 "-ar", str(self.speaker.sample_rate), "pipe:1"],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=messages)
+            try:
+                ffmpeg = subprocess.Popen(
+                    ["ffmpeg", "-loglevel", "error", "-i", "pipe:0", *seek, "-f", "f32le", "-ac", "2",
+                     "-ar", str(self.speaker.sample_rate), "pipe:1"],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=messages)
+            except OSError as e:
+                # Missing, most likely: no fault of Navidrome's, which it was logged as. Once, as
+                # every song after it fails the same way.
+                if not self._ffmpeg_failed:
+                    self._ffmpeg_failed = True
+                    logger.error(f"Couldn't start ffmpeg, which plays Navidrome's music: {e}")
+                return
             downloaded: "queue.Queue[Optional[bytes]]" = queue.Queue()
             threading.Thread(target=self._download, args=(response, downloaded), daemon=True,
                              name="navidrome-download").start()

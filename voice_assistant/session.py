@@ -512,6 +512,7 @@ class Session:
         self.music_player = make_player(config, self.speaker, self.volume, spotify_speaker=satellite.speaker_name,
                                         satellite=satellite, music_in=music_in, machine=machine,
                                         push_to_talk=push_to_talk)
+        self._hear_when_stopped(self.music_player)
 
         # Keeps the music paused while there's something to say - see MusicHold.
         self.music = MusicHold(self.music_player, online=online)
@@ -1247,6 +1248,7 @@ class Session:
             player = make_player(self.config, self.speaker, self.volume, spotify_speaker=self.satellite.speaker_name,
                                  satellite=self.satellite, music_in=music_in, machine=machine,
                                  push_to_talk=push_to_talk)
+            self._hear_when_stopped(player)
             self.music_player, self._in_feishin = player, feishin
             self.music.swap(player)
             self.actions.music = player
@@ -3237,6 +3239,30 @@ class Session:
             if self._overdue(playback, started):
                 break
         return True
+
+    def _hear_when_stopped(self, player):
+        """Has a player which can stop the music by itself - Nova's own Navidrome player - say so here."""
+        if hasattr(player, "on_stopped"):
+            player.on_stopped = self._music_stopped
+
+    def _music_stopped(self, message: str):
+        """
+        Says why the music stopped by itself - Navidrome gone away mid-queue - as an alert is said, once
+        any conversation has finished. On a thread of its own, as the player's must never wait on one.
+
+        Args:
+            message: What to say, as the player gave it.
+        """
+        def say():
+            try:
+                if not self.announce(message):
+                    logger.warning("Why the music stopped wasn't said")
+            except Exception:
+                # The satellite going away mid-sentence, most likely.
+                logger.exception("Why the music stopped couldn't be said")
+
+        if not self._closed.is_set():
+            threading.Thread(target=say, daemon=True, name="music-stopped").start()
 
     def alert(self, alert):
         """
