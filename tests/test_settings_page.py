@@ -1291,6 +1291,69 @@ def test_a_key_replaces_the_old_one_and_stays_private(files, caplog):
     assert page.state()["restart_needed"]
 
 
+KEYS_FILE = ('HA_TOKEN="ha-token"\nNAVIDROME_PASSWORD=navidrome-password\nSOULSYNC_API_KEY=soulsync-key\n'
+             'SOULSYNC_ADMIN_PASSWORD=admin-password\nMQTT_PASSWORD=mqtt-password\nNTFY_TOKEN=ntfy-token\n'
+             'ANTHROPIC_API_KEY=claude-key\n')
+
+
+def _keys_left(files):
+    return [line.split("=")[0] for line in (files / ".env").read_text().splitlines()]
+
+
+@pytest.mark.parametrize("change, forgotten, said", [
+    ({"home_assistant.url": "http://elsewhere.test:8123"}, ["HA_TOKEN"],
+     "Home Assistant's address changed, so its key was forgotten - type it again under Keys."),
+    ({"navidrome.url": "http://elsewhere.test:4533"}, ["NAVIDROME_PASSWORD"],
+     "Navidrome's address changed, so its key was forgotten - type it again under Keys."),
+    ({"soulsync.url": "http://elsewhere.test:8008"}, ["SOULSYNC_API_KEY", "SOULSYNC_ADMIN_PASSWORD"],
+     "SoulSync's address changed, so its keys were forgotten - type them again under Keys."),
+    ({"mqtt.host": "elsewhere.test"}, ["MQTT_PASSWORD"],
+     "MQTT's address changed, so its key was forgotten - type it again under Keys."),
+    ({"mqtt.port": 8883, "mqtt.host": "elsewhere.test"}, ["MQTT_PASSWORD"],
+     "MQTT's address changed, so its key was forgotten - type it again under Keys."),
+    ({"ntfy.url": "http://elsewhere.test"}, ["NTFY_TOKEN"],
+     "ntfy's address changed, so its key was forgotten - type it again under Keys."),
+], ids=["home-assistant", "navidrome", "soulsync", "mqtt-host", "mqtt-host-and-port", "ntfy"])
+def test_a_server_given_a_new_address_never_gets_the_old_key(files, change, forgotten, said):
+    # Whoever can save settings could otherwise point a server at an address of their own
+    # and read its key from the first request Nova sends there.
+    (files / ".env").write_text(KEYS_FILE)
+    result = _page().save_settings(change, LOGIN)
+    assert result["success"] and result["message"].endswith(" " + said)
+    kept = [name for name in ("HA_TOKEN", "NAVIDROME_PASSWORD", "SOULSYNC_API_KEY", "SOULSYNC_ADMIN_PASSWORD",
+                              "MQTT_PASSWORD", "NTFY_TOKEN", "ANTHROPIC_API_KEY") if name not in forgotten]
+    assert _keys_left(files) == kept
+
+
+def test_soulsyncs_new_address_is_used_straight_away_without_its_old_key(files, monkeypatch):
+    # Used straight away, so the key Nova is running with goes too, not only the file's.
+    (files / ".env").write_text(KEYS_FILE)
+    for name in ("SOULSYNC_API_KEY", "SOULSYNC_ADMIN_PASSWORD", "HA_TOKEN"):
+        monkeypatch.setenv(name, "a key")
+    page, running = _running(files)
+    assert page.save_settings({"soulsync.url": "http://elsewhere.test:8008",
+                               "home_assistant.url": "http://elsewhere.test:8123"}, LOGIN)["success"]
+    assert running.section("soulsync")["url"] == "http://elsewhere.test:8008"
+    assert os.getenv("SOULSYNC_API_KEY") is None and os.getenv("SOULSYNC_ADMIN_PASSWORD") is None
+    # Home Assistant's waits for the restart, so until then Nova keeps the address and key it trusted.
+    assert os.getenv("HA_TOKEN") == "a key" and "HA_TOKEN" not in _keys_left(files)
+
+
+def test_a_server_address_saved_as_it_was_or_emptied_keeps_its_key(files):
+    (files / ".env").write_text(KEYS_FILE)
+    (files / "config.yaml").write_text("home_assistant:\n  url: http://ha.test:8123\n")
+    page = _page()
+    assert page.save_settings({"home_assistant.url": "http://ha.test:8123"}, LOGIN)["success"]
+    # Emptied, it's switched off: the key goes nowhere.
+    result = page.save_settings({"navidrome.url": "", "home_assistant.url": ""}, LOGIN)
+    assert result["success"] and "forgotten" not in result["message"]
+    assert "HA_TOKEN" in _keys_left(files) and "NAVIDROME_PASSWORD" in _keys_left(files)
+    # With no key saved there's nothing to forget, nor to say.
+    (files / ".env").write_text("")
+    result = page.save_settings({"home_assistant.url": "http://elsewhere.test:8123"}, LOGIN)
+    assert result["success"] and "forgotten" not in result["message"]
+
+
 @pytest.mark.parametrize("name, value", [("PATH", "/tmp"), ("HA_TOKEN", "two\nlines"), ("HA_TOKEN", "   "),
                                          # Which python-dotenv would read as a variable, even in quotes.
                                          ("HA_TOKEN", "with ${HOME} in it")])
@@ -4635,6 +4698,24 @@ def _log_in(page, password=PASSWORD, **headers):
     return json.loads(body), token
 
 
+@pytest.mark.parametrize("change", [{"home_assistant.url": "http://elsewhere.test:8123"},
+                                    {"navidrome.url": "http://elsewhere.test:4533"},
+                                    {"soulsync.url": "http://elsewhere.test:8008"}, {"mqtt.host": "elsewhere.test"},
+                                    {"mqtt.port": 8883}, {"ntfy.quiet_from": "22:00", "Home_Assistant.URL ": "x"}])
+def test_server_addresses_are_changed_only_at_the_tailscale_address(npm, files, change):
+    # Through NPM the only proof is the page's password: a server's address there could
+    # otherwise send its key anywhere.
+    (files / ".env").write_text(KEYS_FILE)
+    token = npm.logins.make()
+    status, _, said = _through_npm(npm, "/api/settings", {"changes": change}, cookie=token, X_Nova="page")
+    assert (status, json.loads(said)) == (403, {"success": False, "message": SERVER_ADDRESSES_ONLY_TAILNET})
+    assert not (files / "config.yaml").exists() and (files / ".env").read_text() == KEYS_FILE
+    # Anything else is saved there as before.
+    status, _, said = _through_npm(npm, "/api/settings", {"changes": {"ntfy.quiet_from": "22:00"}}, cookie=token,
+                                   X_Nova="page")
+    assert status == 200 and json.loads(said)["success"]
+
+
 def test_only_npms_address_is_answered(files, monkeypatch, caplog):
     monkeypatch.setattr(page_module, "STOP_CHECK", 0.02)
     page = _npm_page(files, proxy_from=["192.0.2.1"], password=PASSWORD)
@@ -5684,6 +5765,7 @@ NEEDS_OK = "That needs your OK first, so nothing was changed."
 CANT_ASK = "Nova can't reach your phone or the PC to ask: set the phone's ntfy topic or wake the PC first."
 ONLY_TAILNET = "Approvals are only at the page's Tailscale address."
 SATELLITES_ONLY_TAILNET = "Satellites are added, removed and given passwords only at the page's Tailscale address."
+SERVER_ADDRESSES_ONLY_TAILNET = "Server addresses are changed at the page's Tailscale address."
 REQUEST_ID = "0123456789abcdef0123456789abcdef"
 
 

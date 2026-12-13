@@ -375,6 +375,21 @@ APPROVE_SCRIPT = "/approve.js"
 SATELLITE_KEYS = ("/api/satellites/add", "/api/satellites/password", "/api/satellites/remove")
 ONLY_TAILNET = "Approvals are only at the page's Tailscale address."
 SATELLITES_ONLY_TAILNET = "Satellites are added, removed and given passwords only at the page's Tailscale address."
+
+# The addresses Nova sends a saved key to, each with whose it is and the keys it's sent - so a
+# server's address is part of its key. Through NPM, where the page's password is the only
+# proof, none is changed; on the tailnet one changed to another forgets its keys, to be typed
+# again, rather than send them on to an address of whoever saved it.
+SERVER_ADDRESSES = {
+    ("home_assistant", "url"): ("Home Assistant's", ("HA_TOKEN",)),
+    ("navidrome", "url"): ("Navidrome's", ("NAVIDROME_PASSWORD",)),
+    ("soulsync", "url"): ("SoulSync's", ("SOULSYNC_API_KEY", "SOULSYNC_ADMIN_PASSWORD")),
+    ("mqtt", "host"): ("MQTT's", ("MQTT_PASSWORD",)),
+    ("mqtt", "port"): ("MQTT's", ("MQTT_PASSWORD",)),
+    # Also the phone's route, refused through NPM as that.
+    ("ntfy", "url"): ("ntfy's", ("NTFY_TOKEN",)),
+}
+SERVER_ADDRESSES_ONLY_TAILNET = "Server addresses are changed at the page's Tailscale address."
 # The phone's page, at the address its notification opens.
 APPROVE_PAGE = re.compile(r"/approve/[0-9a-f]{32}")
 REQUEST_ID = re.compile(r"[0-9a-f]{32}")
@@ -584,6 +599,15 @@ def _names_approvals(body: Any) -> bool:
     if not isinstance(changes, (dict, list)):
         return False
     return any(_guarded_setting(key) for key in changes)
+
+
+def _names_server_address(body: Any) -> bool:
+    """Whether a save of settings sent by the page names any server's address - see SERVER_ADDRESSES."""
+    changes = body.get("changes") if isinstance(body, dict) else None
+    if not isinstance(changes, (dict, list)):
+        return False
+    addresses = {f"{section}.{name}" for section, name in SERVER_ADDRESSES}
+    return any(str(key).strip().lower() in addresses for key in changes)
 
 
 def _whole(value: Any) -> bool:
@@ -1658,7 +1682,7 @@ class SettingsPage:
                 return {"success": False,
                         "message": f"{path} should be sections of settings, like the config.yaml it's on top of"}
 
-            chosen = {}
+            chosen, moved = {}, []
             for key, given in changes.items():
                 section, name, label, _ = editable[key]
                 default = self.defaults[section][name]
@@ -1678,6 +1702,10 @@ class SettingsPage:
                 if not isinstance(settings[section], dict):
                     return {"success": False,
                             "message": f"{path}: '{section}' should be settings under it, indented, like config.yaml's"}
+                # Emptied, a server is switched off, and its key goes nowhere.
+                if (section, name) in SERVER_ADDRESSES and value not in ("", 0) and \
+                        value != settings[section].get(name, default):
+                    moved.append((section, name))
                 if value == default:
                     settings[section].pop(name, None)
                 else:
@@ -1693,6 +1721,16 @@ class SettingsPage:
             missing = clashes(whole)
             if missing:
                 return {"success": False, "message": " ".join(sentence for _, sentence in missing)}
+
+            # Before the address is saved, so a key is never left for a new address, even
+            # if what follows fails.
+            try:
+                forgotten = self._forget_keys(moved, editable) if moved else []
+            except ValueError as e:
+                # E.g. a keys file which isn't text: refused, as its keys can't be taken out.
+                logger.error(f"Settings page: couldn't read the keys file to forget a server's keys: "
+                             f"{type(e).__name__}")
+                return {"success": False, "message": "Couldn't save that."}
 
             if os.path.exists(path):
                 shutil.copyfile(path, path + ".bak")
@@ -1729,7 +1767,52 @@ class SettingsPage:
                        f"and the rest straight away.")
             if unused:
                 message += " Some of it couldn't be used straight away."
+        for whose, count in forgotten:
+            message += (f" {whose} address changed, so its key was forgotten - type it again under Keys." if count == 1
+                        else f" {whose} address changed, so its keys were forgotten - type them again under Keys.")
         return {"success": True, "message": message, "restart_needed": restart_needed}
+
+    def _forget_keys(self, moved: List[Tuple[str, str]], editable: Dict[str, Tuple[str, str, str, str]]
+                     ) -> List[Tuple[str, int]]:
+        """
+        Takes the keys of each server whose address is changing out of the keys file - and,
+        for an address used straight away, out of the keys Nova is running with - so none
+        is sent to the new address. Called with the save lock held.
+
+        Args:
+            moved: Each address setting changing to another, as (section, name).
+            editable: The page's settings, by "section.name", for whether each is used now.
+
+        Returns:
+            Each server which had a key to forget, as (whose, e.g. "SoulSync's", how many keys).
+
+        Raises:
+            OSError, ValueError: The keys file couldn't be read or written - so the address
+                isn't saved either.
+        """
+        path = paths.SECRETS_FILE
+        saved = _secrets_set(path)
+        forgotten, names, now = [], set(), set()
+        for section, name in moved:
+            whose, keys = SERVER_ADDRESSES[(section, name)]
+            had = [key for key in keys if saved.get(key) and key not in names]
+            names.update(had)
+            if had:
+                forgotten.append((whose, len(had)))
+            if editable[f"{section}.{name}"][3] == "now":
+                now.update(keys)
+        if names:
+            with open(path) as file:
+                lines = file.read().splitlines()
+            kept = [line for line in lines
+                    if not any(re.match(rf"\s*(?:export\s+)?{re.escape(key)}\s*=", line) for key in names)]
+            storage.save_text(path, "\n".join(kept) + "\n" if kept else "")
+            logger.info(f"Settings page: forgot {', '.join(sorted(names))}, as its server's address changed")
+        # Nova reads these at each use, so the running ones go too; the rest keep the address
+        # Nova trusted until it restarts, when the file has no key for the new one.
+        for key in now:
+            os.environ.pop(key, None)
+        return forgotten
 
     def _approve_raises(self, changes: Dict[str, Any], editable: Dict[str, Tuple[str, str, str, str]],
                         who: str) -> Optional[str]:
@@ -3734,6 +3817,9 @@ class _Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(int(length)) or b"{}")
             if self.server.route == "npm" and self.path == "/api/settings" and _names_approvals(body):
                 self._send_json({"success": False, "message": ONLY_TAILNET}, 403)
+                return
+            if self.server.route == "npm" and self.path == "/api/settings" and _names_server_address(body):
+                self._send_json({"success": False, "message": SERVER_ADDRESSES_ONLY_TAILNET}, 403)
                 return
             if self.path in self._OWN_ACTIONS:
                 result = action(self, page, body)
