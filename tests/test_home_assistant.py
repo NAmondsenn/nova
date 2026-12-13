@@ -137,6 +137,8 @@ class FakeRegistry:
 
     def __init__(self):
         self.read = None
+        # The scripts said already to be out of sight, as the HomeRegistry keeps them for every session.
+        self.unseen_scripts = set()
 
     def snapshot(self):
         return self.read
@@ -2258,7 +2260,63 @@ def test_a_script_that_cant_be_read_is_said_once(make_home, caplog):
         home._session.answers["/api/config/script/config/laptop_sleep"] = FakeResponse({}, status=404)
         home.overview()
     said = [record for record in caplog.records if "script.laptop_sleep" in record.getMessage()]
-    assert len(said) == 2 and all(record.levelname == "WARNING" for record in said)
+    assert len(said) == 2 and all(record.levelname == "INFO" for record in said)
+
+
+def _cant_see_lines(caplog):
+    """Each line logged of scripts which can't be seen into."""
+    return [record for record in caplog.records if record.getMessage().startswith("Can't see what")]
+
+
+def test_scripts_home_assistant_wont_show_are_said_in_one_line_once_for_every_satellite(make_home, caplog):
+    # A house's YAML scripts were thirty warnings: one for each script, and again for each
+    # satellite which connected, as each session has a HomeAssistant of its own. What's been
+    # said is kept with the registry they all share, and a check says its scripts together.
+    scripts = {f"script.yaml_{number}": (f"YAML {number}", FakeResponse({}, status=404)) for number in range(12)}
+    scripts["script.from_blueprint"] = ("From blueprint", {"alias": "From blueprint",
+                                                           "use_blueprint": {"path": "lights.yaml", "input": {}}})
+    bedroom, study = _scripted(make_home, scripts), _scripted(make_home, scripts)
+    study.registry = bedroom.registry
+    with caplog.at_level("INFO", logger="voice_assistant.home_assistant"):
+        for home in (bedroom, study, bedroom):
+            assert home.overview()["routines"] == []
+    line, = _cant_see_lines(caplog)
+    assert line.levelname == "INFO"
+    assert all(entity in line.getMessage() for entity in scripts)
+    # It's a limit of Home Assistant's, not a fault, so nothing of the request is in it.
+    assert "404" not in line.getMessage() and "8123" not in line.getMessage()
+
+
+@pytest.mark.parametrize("answer, kind", [
+    (FakeResponse({}, status=500), "500"),
+    (requests.ConnectTimeout("http://homeassistant.local:8123/api/config/script/config/goodnight timed out"),
+     "ConnectTimeout"),
+    (NotJSON("<html>Bad gateway</html>"), "JSONDecodeError"),
+    (["light.turn_off"], "isn't a script's"),
+])
+def test_a_script_home_assistant_fails_to_show_is_a_warning_with_the_kind_of_failure_alone(make_home, caplog,
+                                                                                         answer, kind):
+    # A real failure is still a warning - said once until it mends, by its status or its
+    # kind, as the whole error has Home Assistant's address in it.
+    home = _scripted(make_home, {"script.goodnight": ("Goodnight", answer)})
+    with caplog.at_level("INFO", logger="voice_assistant.home_assistant"):
+        home.overview()
+        home.run_script("goodnight")
+    line, = _cant_see_lines(caplog)
+    assert line.levelname == "WARNING"
+    assert "script.goodnight" in line.getMessage() and kind in line.getMessage() and "8123" not in line.getMessage()
+
+
+def test_scripts_whose_keys_the_registry_wont_give_are_one_warning_for_the_check(make_home, caplog):
+    lights_only = _config("Lights", _step("light.turn_off", entity_id="light.lamp"))
+    home = _scripted(make_home, {f"script.lights_{number}": (f"Lights {number}", lights_only) for number in range(3)},
+                     LAMP)
+    home.socket.lookup_fails = HomeSocketError("timed out")
+    with caplog.at_level("INFO", logger="voice_assistant.home_assistant"):
+        home.overview()
+    line, = _cant_see_lines(caplog)
+    assert line.levelname == "WARNING" and "timed out" in line.getMessage()
+    assert all(f"script.lights_{number}" in line.getMessage() for number in range(3))
 
 
 def _script_entry(entity, key):

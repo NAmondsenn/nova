@@ -250,6 +250,12 @@ UNSEEN_SCRIPT = "I can't see what {} does, so I don't run it by voice."
 UNSEEN_SCENE = "I can't set {}, as Home Assistant can't tell me what's in that scene."
 UNSEEN_GROUP = "I can't see everything in {}, so I don't work it by voice."
 
+# Why a script can't be seen into when nothing has gone wrong: Home Assistant's script editor,
+# which is what Nova reads a script from, has only the scripts in scripts.yaml, and none of the
+# steps of one made from a blueprint. It's a known limit, so it's logged for information, where
+# a read which failed is a warning - see HomeAssistant._say_unseen.
+NOT_SHOWN = "Home Assistant only shows Nova the scripts in scripts.yaml, and not one made from a blueprint"
+
 # The error codes Assist gives when it matched nothing at all - no sentence it knows,
 # or none of the devices exposed to it - as opposed to understanding and failing, which
 # is "failed_to_handle". Only the first kind is worth trying Claude on: "dim the
@@ -635,9 +641,13 @@ class HomeAssistant:
         # Why decision 2's wider rule is off, or None while it's on - see _wider_rule.
         self._wider_off: Optional[str] = None
         # The scripts whose key or configuration last couldn't be read - see _script_config -
-        # and those found too deep to walk, each said once until it's been put right.
+        # and those found too deep to walk, each said once until it's been put right. Those
+        # which couldn't be read are kept here only without a registry: see _said_unseen.
         self._unreadable: Set[str] = set()
         self._too_deep: Set[str] = set()
+        # Those the check under way has found it can't read, with why, until the check is
+        # done and they're said together - see _cant_see and _say_unseen.
+        self._unseen: Dict[str, str] = {}
         # The Travel Time config entry's id and when it stops being kept - see _travel_entry.
         self._travel_entry_id: Optional[str] = None
         self._travel_entry_until = 0.0
@@ -1048,6 +1058,7 @@ class HomeAssistant:
                 scripts.look_up([entity for entity in runs if entity.startswith("script.")])
             met = []
             why = why_not_run(runs, states, snapshot, scripts=scripts, too_deep=self._too_deep, met=met)
+            self._say_unseen()
             if why:
                 logger.warning(f"Refused a Home Assistant request running {runs}, which work something guarded or "
                                f"can't be checked: '{request}'", extra=TRANSCRIPT)
@@ -1256,6 +1267,7 @@ class HomeAssistant:
                 # page says "By voice" of just what the user has given Assist.
                 routines.append({"id": entity, "name": name, "kind": entity.split(".")[0],
                                  "by_voice": snapshot.exposed(entity) if snapshot is not None else False})
+        self._say_unseen()
         return {"success": True,
                 "lights": [{**light, "dimmable": _dims(light)} for light in self._in_order(lights)],
                 "routines": sorted(routines, key=lambda routine: routine["name"].lower())}
@@ -2179,6 +2191,7 @@ class HomeAssistant:
             name = (state.get("attributes") or {}).get("friendly_name") or entity_id
             why = WORKS_GUARDED if sensitive(entity_id, name) else why_not_run(
                 [entity_id], states, self.snapshot(), scripts=self._scripts(), too_deep=self._too_deep)
+            self._say_unseen()
             if why:
                 logger.warning(f"Refused a Home Assistant {found[1]} from the settings page, as it {why}: '{name}'")
                 return {"success": False, "message": "Nova doesn't run anything which locks, unlocks or opens."
@@ -2230,6 +2243,7 @@ class HomeAssistant:
             met = []
             why = WORKS_GUARDED if sensitive(entity, called) else why_not_run(
                 [entity], states, snapshot, scripts=self._scripts(), too_deep=self._too_deep, met=met)
+            self._say_unseen()
             if why:
                 logger.warning(f"Refused to run {entity} for Claude, as it {why}")
                 by_id = {state.get("entity_id"): state for state in states}
@@ -2272,8 +2286,11 @@ class HomeAssistant:
         Returns:
             Whether it's to be refused. Why is ha_guard.why_not_run's, which this shares.
         """
-        return why_not_run([entity_id], states, snapshot, scripts=scripts or self._scripts(),
-                           too_deep=self._too_deep) is not None
+        why = why_not_run([entity_id], states, snapshot, scripts=scripts or self._scripts(), too_deep=self._too_deep)
+        # A caller which shares the scripts is part way through its check, and says them once it's done.
+        if scripts is None:
+            self._say_unseen()
+        return why is not None
 
     def _scripts(self) -> Scripts:
         """How a check reads the scripts, each once - see ha_guard.Scripts."""
@@ -2300,7 +2317,7 @@ class HomeAssistant:
             entries, = self.socket.call([{"type": "config/entity_registry/get_entries", "entity_ids": entity_ids}])
         except (HomeSocketError, ValueError) as e:
             for entity_id in entity_ids:
-                self._cant_see(entity_id, f"Home Assistant's registry wouldn't say which script it is now ({e})")
+                self._cant_see(entity_id, f"Home Assistant's registry wouldn't say which script is which now ({e})")
             return keys
         for entity_id in entity_ids:
             entry = entries.get(entity_id) if isinstance(entries, dict) else None
@@ -2308,7 +2325,7 @@ class HomeAssistant:
             if isinstance(key, str) and key:
                 keys[entity_id] = key
             else:
-                self._cant_see(entity_id, "Home Assistant's registry has no key for it")
+                self._cant_see(entity_id, "Home Assistant's registry gave no key to read by")
         return keys
 
     def _script_config(self, key: str, name: str) -> Optional[Dict]:
@@ -2330,22 +2347,52 @@ class HomeAssistant:
             # Quoted whole, so that however the key was made up, it's one part of the path.
             config = self._request("GET", "/api/config/script/config/" + quote(key, safe="")).json()
         except (requests.RequestException, ValueError) as e:
-            self._cant_see(name, f"Home Assistant wouldn't say ({e})")
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            # The status, or the kind of error, alone - the whole of it has Home Assistant's address in it.
+            self._cant_see(name, NOT_SHOWN if status == 404 else
+                           f"Home Assistant wouldn't say ({status or type(e).__name__})")
             return None
         if not (isinstance(config, dict) and "sequence" in config):
-            self._cant_see(name, "its answer isn't a script's")
+            blueprint = isinstance(config, dict) and "use_blueprint" in config
+            self._cant_see(name, NOT_SHOWN if blueprint else "Home Assistant's answer isn't a script's")
             return None
-        self._unreadable.discard(name)
+        self._said_unseen().discard(name)
         return config
 
+    def _said_unseen(self) -> Set[str]:
+        """
+        The scripts said already to be ones Nova can't see into, each until it can be read
+        again. The registry's own set where there is one, which every session's HomeAssistant
+        shares - so each is said once while the brain runs, not again for every satellite
+        which connects.
+        """
+        return self.registry.unseen_scripts if self.registry is not None else self._unreadable
+
     def _cant_see(self, name: str, why: str):
-        """Says a script can't be checked, and why - once, until it can be."""
+        """Notes that a script can't be checked, and why, for _say_unseen - once, until it can be."""
         # The settings page asks for its list every fifteen seconds, so each script that
         # can't be read is said once, until it can be.
-        if name not in self._unreadable:
-            logger.warning(f"Can't see what {name} does, as {why}, so it isn't run by voice or from the "
-                           f"settings page")
-        self._unreadable.add(name)
+        said = self._said_unseen()
+        if name not in said:
+            self._unseen[name] = why
+        said.add(name)
+
+    def _say_unseen(self):
+        """
+        Says which scripts the check just done found it can't see into - in one line for each
+        reason, however many scripts there are, where each was once a warning of its own. A
+        known limit of Home Assistant's (NOT_SHOWN) is said for information; a read which
+        failed stays a warning.
+        """
+        noted, self._unseen = self._unseen, {}
+        by_why: Dict[str, List[str]] = {}
+        for name, why in noted.items():
+            by_why.setdefault(why, []).append(name)
+        for why, names in by_why.items():
+            does, isnt = ("does", "it isn't") if len(names) == 1 else ("do", "they aren't")
+            logger.log(logging.INFO if why == NOT_SHOWN else logging.WARNING,
+                       f"Can't see what {', '.join(names)} {does}, as {why}, so {isnt} run by voice or from "
+                       f"the settings page")
 
     def zones(self, timeout: Optional[float] = None) -> List[Dict]:
         """

@@ -24,7 +24,7 @@ import threading
 import time
 from dataclasses import dataclass
 from functools import cached_property
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from voice_assistant import network
 
@@ -370,6 +370,11 @@ class HomeRegistry:
         self._retry = retry
         self._snapshot: Optional[Snapshot] = None
         self._failing = False
+        # The scripts already said to be ones Nova can't see into, by entity id or by their
+        # own action's name - see home_assistant.HomeAssistant._cant_see. Kept here as every
+        # session's HomeAssistant shares the one registry, so each is said once while the
+        # brain runs, rather than once more for every satellite which connects.
+        self.unseen_scripts: Set[str] = set()
         self._stopping = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
