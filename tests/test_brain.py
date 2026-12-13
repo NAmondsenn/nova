@@ -4544,7 +4544,7 @@ def test_a_brain_with_no_claude_key_warns_as_it_starts_and_says_where_the_key_go
         assert brain_module.Brain._plans_client_made() is None
     warned = [record.getMessage() for record in caplog.records if record.levelname == "WARNING"]
     assert len(warned) == 1 and "No Claude API key is set" in warned[0]
-    assert "settings page, under Keys, then restart Nova" in warned[0]
+    assert warned[0].endswith("Add it on the settings page, in Keys.")
 
 
 def test_plans_start_and_stop_with_nothing_set_up(make_brain):

@@ -38,9 +38,9 @@ OFFLINE_MESSAGE = "Sorry, I can't reach the internet right now. Timers, alarms a
 
 # Said when Anthropic won't take Claude's key - the settings page's Keys section holds it.
 KEY_NOT_WORKING = "Sorry, my Claude API key isn't working. Check it on the settings page, under Keys."
-# Said when there's no key at all. A key saved there is read as Nova starts.
-NO_KEY = ("Sorry, I can't answer that until my Claude API key is set. "
-          "Add it on the settings page, under Keys, then restart Nova.")
+# Said when there's no key at all, which is Claude not set up. A key saved there is read as Nova
+# starts, which the page says as it's saved.
+NO_KEY = "That needs Claude, which isn't set up. Add its key on the settings page, in Keys."
 
 logger = logging.getLogger(__name__)
 

@@ -628,8 +628,7 @@ def test_an_ordinary_answer_isnt_marked_not_for_me(llm):
 def test_no_api_key_says_where_the_key_goes(llm):
     # "Sorry, I'm not connected to my language model right now." read as a passing fault.
     assert llm.process_query("what's the capital of France")["response"] == (
-        "Sorry, I can't answer that until my Claude API key is set. "
-        "Add it on the settings page, under Keys, then restart Nova.")
+        "That needs Claude, which isn't set up. Add its key on the settings page, in Keys.")
 
 
 def test_no_api_key_runs_no_fallback_action_while_something_plays(llm):
