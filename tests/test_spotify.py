@@ -625,6 +625,64 @@ class FakeSpotifyAPI:
         pass
 
 
+class SpotifyRefusal(Exception):
+    """What spotipy raises for a request Spotify refused - its SpotifyException, as it carries the status and reason."""
+
+    def __init__(self, http_status, reason=None):
+        super().__init__(f"http status: {http_status}, reason: {reason}")
+        self.http_status = http_status
+        self.reason = reason
+
+
+class Refusing(FakeSpotifyAPI):
+    """A client whose every command Spotify refuses with one error, as it does an account's every command."""
+
+    def __init__(self, error):
+        super().__init__()
+        self.error = error
+
+    def start_playback(self, **kwargs):
+        raise self.error
+
+    def pause_playback(self):
+        raise self.error
+
+    def next_track(self):
+        raise self.error
+
+    def current_user_recently_played(self, limit):
+        return {"items": []}
+
+    def current_user_saved_tracks(self, limit):
+        return {"items": [{"track": {"uri": "liked"}}]}
+
+
+@pytest.mark.parametrize("error, says", [
+    # A sign-in Spotify no longer accepts - withdrawn in the account - fails as the token is refreshed.
+    (spotify_controller.SpotifyOauthError("error: invalid_grant", error="invalid_grant"),
+     spotify_controller.NOT_SIGNED_IN),
+    (RuntimeError(spotify_controller.NOT_SIGNED_IN), spotify_controller.NOT_SIGNED_IN),
+    (SpotifyRefusal(403, "PREMIUM_REQUIRED"), "Spotify only lets Nova play music on a Premium account."),
+    (SpotifyRefusal(429), "Spotify is asking me to slow down. Try again in a minute."),
+])
+def test_a_refused_command_says_what_spotify_said_was_wrong(make_controller, error, says):
+    controller = make_controller(cached=SAVED)
+    controller.sp = Refusing(error)
+    for command in (lambda: controller.play("Halo"), controller.play, controller.pause, controller.skip):
+        assert command() == {"success": False, "message": says}
+
+
+def test_anything_else_spotify_refuses_says_the_commands_own_sentence(make_controller):
+    controller = make_controller(cached=SAVED)
+    controller.sp = Refusing(SpotifyRefusal(500))
+    assert controller.play("Halo")["message"] == "Sorry, I couldn't start the music."
+    assert controller.play()["message"] == "Sorry, I couldn't find anything to play."
+    assert controller.pause()["message"] == "Sorry, I couldn't pause the music."
+    # A refusal for no Premium of something else is no sign of the account's.
+    controller.sp = Refusing(SpotifyRefusal(403, "UNKNOWN"))
+    assert controller.skip()["message"] == "Sorry, I couldn't skip the track."
+
+
 def test_playing_twice_doesnt_look_the_speaker_up_twice(make_controller):
     controller = make_controller(cached=SAVED)
     controller.sp = FakeSpotifyAPI()

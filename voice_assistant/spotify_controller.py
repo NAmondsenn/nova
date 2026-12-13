@@ -51,6 +51,11 @@ CACHE_SECONDS = 600
 # or by running this module on the brain (see the bottom).
 NOT_SIGNED_IN = "Spotify needs signing in again on the settings page."
 
+# Said when Spotify refuses a command as the account hasn't Premium, which playing on a speaker needs,
+# and when it's asked too often - see _said_for.
+PREMIUM_NEEDED = "Spotify only lets Nova play music on a Premium account."
+SLOW_DOWN = "Spotify is asking me to slow down. Try again in a minute."
+
 # What's asked of the Spotify account. playlist-read is needed to look up the user's own
 # playlists by name, and recently-played and library-read so a bare "play" can fall back
 # to the last thing listened to, and then to the user's liked songs.
@@ -273,6 +278,27 @@ class _RefreshingAuth:
         if not token_info:
             raise RuntimeError(NOT_SIGNED_IN)
         return token_info if as_dict else token_info["access_token"]
+
+
+def _said_for(error: Exception, sentence: str) -> str:
+    """
+    What to say when a command failed: what's wrong, where Spotify said - a sign-in it no longer
+    accepts, an account without Premium, asked too often - else the command's own sentence.
+
+    Args:
+        error: What the command raised. A refused sign-in is spotipy's SpotifyOauthError, raised as
+            the token is refreshed, or NOT_SIGNED_IN with no token at all; a refused request is its
+            SpotifyException, known here by its http_status and reason.
+        sentence: What to say otherwise, e.g. "Sorry, I couldn't pause the music."
+    """
+    if isinstance(error, SpotifyOauthError) or (isinstance(error, RuntimeError) and str(error) == NOT_SIGNED_IN):
+        return NOT_SIGNED_IN
+    status = getattr(error, "http_status", None)
+    if status == 403 and getattr(error, "reason", None) == "PREMIUM_REQUIRED":
+        return PREMIUM_NEEDED
+    if status == 429:
+        return SLOW_DOWN
+    return sentence
 
 
 def brains_speaker(config) -> str:
@@ -504,7 +530,7 @@ class SpotifyController:
             logger.error(f"Play failed: {e}")
             # In case the device remembered has gone - raspotify restarts every night.
             self._device = self._active_here = None
-            return {"success": False, "message": "Sorry, I couldn't start the music."}
+            return {"success": False, "message": _said_for(e, "Sorry, I couldn't start the music.")}
 
     def _playback_started(self):
         """
@@ -657,7 +683,7 @@ class SpotifyController:
             return {"success": True, "message": "Playing your liked songs"}
         except Exception as e:
             logger.error(f"Could not play liked songs: {e}")
-            return {"success": False, "message": "Sorry, I couldn't find anything to play."}
+            return {"success": False, "message": _said_for(e, "Sorry, I couldn't find anything to play.")}
 
     @staticmethod
     def _looks_like_match(query: str, *names: str) -> bool:
@@ -1021,7 +1047,7 @@ class SpotifyController:
             return {"success": True, "message": "Paused", "chime": True}
         except Exception as e:
             logger.error(f"Pause failed: {e}")
-            return {"success": False, "message": "Sorry, I couldn't pause the music."}
+            return {"success": False, "message": _said_for(e, "Sorry, I couldn't pause the music.")}
 
     def skip(self) -> Dict:
         """Skip to the next track"""
@@ -1035,7 +1061,7 @@ class SpotifyController:
             return {"success": True, "message": "Skipped", "silent": True}
         except Exception as e:
             logger.error(f"Skip failed: {e}")
-            return {"success": False, "message": "Sorry, I couldn't skip the track."}
+            return {"success": False, "message": _said_for(e, "Sorry, I couldn't skip the track.")}
 
     def previous(self) -> Dict:
         """Go back to the previous track."""
@@ -1056,7 +1082,7 @@ class SpotifyController:
             return {"success": True, "message": "Previous track", "silent": True}
         except Exception as e:
             logger.error(f"Previous failed: {e}")
-            return {"success": False, "message": "Sorry, I couldn't go back a track."}
+            return {"success": False, "message": _said_for(e, "Sorry, I couldn't go back a track.")}
 
     def get_volume(self) -> Optional[int]:
         """
@@ -1110,7 +1136,7 @@ class SpotifyController:
         except Exception as e:
             # Not being able to set the volume shouldn't fail whatever asked for it.
             logger.warning(f"Could not set Spotify volume: {e}")
-            return {"success": False, "message": "Sorry, I couldn't change the music volume."}
+            return {"success": False, "message": _said_for(e, "Sorry, I couldn't change the music volume.")}
 
     def restart(self) -> Dict:
         """Start the current track again from the beginning."""
@@ -1124,7 +1150,7 @@ class SpotifyController:
             return {"success": True, "message": "Starting it again", "silent": True}
         except Exception as e:
             logger.error(f"Restart failed: {e}")
-            return {"success": False, "message": "Sorry, I couldn't restart the track."}
+            return {"success": False, "message": _said_for(e, "Sorry, I couldn't restart the track.")}
 
     def repeat(self, mode: str) -> Dict:
         """
@@ -1153,7 +1179,7 @@ class SpotifyController:
             return {"success": True, "message": messages[api_mode], "chime": True}
         except Exception as e:
             logger.error(f"Repeat failed: {e}")
-            return {"success": False, "message": "Sorry, I couldn't change repeat."}
+            return {"success": False, "message": _said_for(e, "Sorry, I couldn't change repeat.")}
 
     def shuffle(self, enabled: bool) -> Dict:
         """
@@ -1174,7 +1200,7 @@ class SpotifyController:
             return {"success": True, "message": "Shuffle on" if enabled else "Shuffle off", "chime": True}
         except Exception as e:
             logger.error(f"Shuffle failed: {e}")
-            return {"success": False, "message": "Sorry, I couldn't change shuffle."}
+            return {"success": False, "message": _said_for(e, "Sorry, I couldn't change shuffle.")}
 
     def _all_playlists(self) -> List[Dict]:
         """
@@ -1305,7 +1331,7 @@ class SpotifyController:
             return {"success": True, "message": f"Playing {playlist['name']}"}
         except Exception as e:
             logger.error(f"Playlist playback failed: {e}")
-            return {"success": False, "message": "Sorry, I couldn't play that playlist."}
+            return {"success": False, "message": _said_for(e, "Sorry, I couldn't play that playlist.")}
 
     def current_track(self) -> Dict:
         """Retrieves current track information."""
@@ -1324,7 +1350,7 @@ class SpotifyController:
             return {"success": False, "message": "Nothing playing"}
         except Exception as e:
             logger.error(f"Current track failed: {e}")
-            return {"success": False, "message": "Sorry, I couldn't check what's playing."}
+            return {"success": False, "message": _said_for(e, "Sorry, I couldn't check what's playing.")}
 
     # For the settings page
 
