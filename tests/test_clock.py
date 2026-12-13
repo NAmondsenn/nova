@@ -386,6 +386,33 @@ def test_timers_survive_a_restart(make_clock):
     assert restarted.describe_all()[0].startswith("pizza for ")
 
 
+@pytest.mark.parametrize("name, said", [
+    ("alarms.json", "I couldn't read your saved alarms, so none are set"),
+    ("timers.json", "I couldn't read your saved timers and reminders, so none are set"),
+])
+def test_a_saved_file_which_cant_be_read_is_kept_aside_and_said_once(make_clock, tmp_path, name, said):
+    # It was written over at the first change, every alarm in it gone for good, with
+    # nothing said: a daily wake-up alarm simply never rang again.
+    (tmp_path / name).write_text('{"alarms": [{"hour": 7, "minute"')
+    clock = make_clock(can_hear=lambda satellite: satellite == "bedroom")
+    clock.set_alarm(7, 0, "daily")
+    clock.set_timer(600)
+
+    [aside] = tmp_path.glob(f"{name}.unreadable*")
+    assert aside.read_text() == '{"alarms": [{"hour": 7, "minute"'
+    assert json.loads((tmp_path / name).read_text())
+
+    # Said once, where it can be heard: the default satellite, which what rings on none
+    # is given as the brain starts.
+    clock._tick(time.time())
+    assert clock.announced == []
+    clock.move_satellite(None, "bedroom")
+    clock._tick(time.time())
+    clock._tick(time.time())
+    [told] = [announced for announced in clock.announced if said in announced["message"]]
+    assert told["satellite"] == "bedroom"
+
+
 def test_a_timer_rings_when_due_and_dismisses(make_clock):
     clock = make_clock()
     clock.set_timer(60)

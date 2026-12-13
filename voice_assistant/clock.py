@@ -196,6 +196,10 @@ class Clock(ClockRequests, Ringing, SatelliteCopies, ClockWords):
         # What came due while the brain was off, until it's announced once its satellite
         # can hear it - kept in the timers file meanwhile, see _save.
         self._missed: List[Dict] = []
+        # What's to be said once of a saved file which couldn't be read, as {"message",
+        # "satellite"} - on none until the brain gives it to the default, as it does
+        # anything else on none (see move_satellite), and said once that can hear it.
+        self._notices: List[Dict] = []
         # Restores timers saved before the last shutdown, so they survive restarts.
         self._load()
         self._load_alarms()
@@ -264,7 +268,7 @@ class Clock(ClockRequests, Ringing, SatelliteCopies, ClockWords):
             data = storage.load_json(TIMERS_FILE)
         except Exception as e:
             # A corrupt file shouldn't stop the assistant starting.
-            logger.error(f"Could not read saved timers, ignoring them: {e}")
+            self._unreadable(TIMERS_FILE, "timers and reminders", e)
             return
         if data is None:
             return
@@ -333,6 +337,28 @@ class Clock(ClockRequests, Ringing, SatelliteCopies, ClockWords):
         # it before it's said nor says the same "while I was off" again after.
         if missed or dropped or unnumbered:
             self._save()
+
+    def _unreadable(self, path: str, what: str, error: Exception):
+        """
+        Starts with none of what a saved file held, which couldn't be read - keeping the
+        file beside the new one, which the first change would otherwise write over, so
+        every alarm in it was gone for good with nothing said. It's said once, as well as
+        logged.
+
+        Args:
+            path: The file.
+            what: What it holds, as said - "alarms".
+            error: Why it couldn't be read.
+        """
+        aside = f"{path}.unreadable-{time.strftime('%Y%m%d-%H%M%S')}"
+        try:
+            os.replace(path, aside)
+            kept = f"kept as {aside}"
+        except OSError as e:
+            kept = f"not kept aside, as {e}, so the next change writes over it"
+        logger.error(f"Could not read the saved {what}, so none are set; the file is {kept}: {error}")
+        self._notices.append({"message": f"I couldn't read your saved {what}, so none are set. "
+                                         f"Please set them again.", "satellite": None})
 
     def _note_missed(self, item: Dict) -> bool:
         """
@@ -405,7 +431,7 @@ class Clock(ClockRequests, Ringing, SatelliteCopies, ClockWords):
         try:
             data = storage.load_json(ALARMS_FILE)
         except Exception as e:
-            logger.error(f"Could not read saved alarms, ignoring them: {e}")
+            self._unreadable(ALARMS_FILE, "alarms", e)
             return
         if data is None:
             return
@@ -623,6 +649,15 @@ class Clock(ClockRequests, Ringing, SatelliteCopies, ClockWords):
         if now < PLAUSIBLE_TIME_AFTER:
             logger.warning("System clock not set yet, holding timers")
             return
+
+        # A saved file which couldn't be read is said first, once - see _unreadable.
+        if self._notices:
+            with self._lock:
+                told = [notice for notice in self._notices
+                        if self.can_hear is None or self.can_hear(notice["satellite"])]
+                self._notices = [notice for notice in self._notices if not any(notice is t for t in told)]
+            for notice in told:
+                self._announce(notice["message"], satellite=notice["satellite"])
 
         # Anything which came due while the assistant was off is announced first,
         # with a note that it's late so the user isn't misled. It's only mentioned,

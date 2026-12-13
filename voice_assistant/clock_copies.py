@@ -120,6 +120,10 @@ class SatelliteCopies:
                      + [item for item in missed if not any(item is gone for gone in dropped_missed)])
             for item in moved:
                 item["satellite"] = to_satellite
+            # And what's to be said of a saved file which couldn't be read - see Clock._unreadable.
+            for notice in self._notices:
+                if on(notice, from_satellite):
+                    notice["satellite"] = to_satellite
             given = moved + dropped + dropped_ringing + dropped_missed
             # What's ringing, and what's missed, is saved with the timers - and what's
             # ringing is in each copy too.
