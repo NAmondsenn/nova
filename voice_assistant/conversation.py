@@ -233,6 +233,14 @@ class Conversation:
         if talked_over:
             self.llm.note(TALKED_OVER_NOTE)
 
+    def question_may_stand(self) -> bool:
+        """
+        Whether the question just asked may be left standing through a turn which was no answer to it -
+        a noise, or speech from what's playing (see Session._still_asked) - as any may but one whose yes
+        would shut down or restart a computer.
+        """
+        return _may_stand(self.asked_first)
+
     @contextmanager
     def aside(self):
         """
@@ -408,7 +416,7 @@ class Conversation:
         # Before anything is run or done with the turn: speech from a film has nothing ringing
         # silenced, as the user said nothing, nor kept to send to the phone.
         if result.get("not_for_me"):
-            if follow_up:
+            if follow_up and _may_stand(asked_first):
                 # Heard where the answer to Nova's question was waited for, it wasn't the answer: the
                 # question stands, with what a yes to it would do, for what the user says next.
                 self.asked_first, self.reminder_answer_pending = asked_first, reminder_asked
@@ -697,6 +705,19 @@ class Conversation:
 def _power(action: Action) -> bool:
     """Whether an action would shut down or restart a computer."""
     return action.tool in POWER_TOOLS and action.params.get("action") in ("off", "restart")
+
+
+def _may_stand(asked: Union[Action, Choice, None]) -> bool:
+    """
+    Whether a question may be left standing when what's heard next is no answer to it. Not "Shut down
+    the PC?" or "Restart the PC?": left open through the noises of a conversation, for minutes, a stray
+    "yes" from the room or a film would do it. So the first thing heard uses that one up, whatever it is,
+    and it has to be asked for again.
+
+    Args:
+        asked: What a yes to the question would do, or its set answers - or None for none which asks first.
+    """
+    return not (isinstance(asked, Action) and _power(asked))
 
 
 def _lone_word(text: str) -> bool:

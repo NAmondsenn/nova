@@ -2527,6 +2527,9 @@ class Session:
             # conversation (see ActionExecutor.turn_conversation).
             self._cut_short = cut_short
             self.actions.turn_conversation = number
+            # Asked before the conversation takes the question this may answer: whether it may be left
+            # standing, should this turn out to be no answer to it (see _still_asked).
+            may_stand = follow_up and self.conversation.question_may_stand()
             try:
                 reply = self.conversation.handle(text, follow_up=follow_up, timeline=timeline)
             finally:
@@ -2555,7 +2558,7 @@ class Session:
             self._noted_in_conversation(text, reply, number)
         # A question talked over goes unanswered.
         self._asked = bool(reply.listen_again) and heard_over is None
-        if follow_up and reply.not_for_me and number is not None and heard_over is None:
+        if may_stand and reply.not_for_me and number is not None and heard_over is None:
             # Speech from what's playing, heard in a conversation where the answer to Nova's question
             # was waited for: the conversation has kept the question (see Conversation.handle).
             self._still_asked()
@@ -2573,7 +2576,13 @@ class Session:
         moment later, is still its answer, spoken or typed, and what a yes would do is still done. Only
         the turn straight after a question used to be its answer, so a noise heard first used it up.
         It isn't a turn Nova answered, so a question nobody answers still ends with the quiet spell.
+
+        Not a question which would shut down or restart a computer (see Conversation.question_may_stand):
+        the first thing heard uses that up, as it always did, so the next turn is a fresh request.
         """
+        with self._conversation_lock:
+            if not self.conversation.question_may_stand():
+                return
         self._asked = True
         self._open_answer()
 

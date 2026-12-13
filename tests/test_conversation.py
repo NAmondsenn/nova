@@ -1413,6 +1413,30 @@ def test_in_a_conversation_shutting_down_asks_first_and_only_a_yes_does_it(tmp_p
     assert home.pressed == [] and llm.asked == ["what's the weather", "yes"]
 
 
+def test_a_question_about_shutting_down_is_used_up_by_the_first_thing_heard_whatever_it_is(tmp_path):
+    # Other questions are left standing when a film's line is heard before the answer. Left standing for
+    # minutes, this one would be answered by a stray "yes" from the room or the film.
+    conversation, home, llm = _pc_talk(tmp_path, NOT_FOR_ME, _answer("Yes to what?"), playing=lambda: ["Firefox"])
+    assert conversation.handle("Shut down the PC.").say == "Shut down the PC?"
+    assert conversation.handle("He was never going to make it.", follow_up=True).not_for_me
+    conversation.handle("yes", follow_up=True)
+    assert home.pressed == [] and llm.asked == ["He was never going to make it.", "yes"]
+
+
+def test_only_a_question_about_a_computers_power_may_not_be_left_standing(tmp_path):
+    conversation, home, llm = _pc_talk(tmp_path)
+    assert conversation.question_may_stand()
+    conversation.handle("Shut down the PC.")
+    assert not conversation.question_may_stand()
+    conversation.start()
+    conversation.handle("Restart the PC.")
+    assert not conversation.question_may_stand()
+    # A reminder to leave, as a download or any other question, may.
+    journey, _, _ = _journey_conversation()
+    journey.handle("when should I leave for work to be there for nine")
+    assert journey.asked_first is not None and journey.question_may_stand()
+
+
 def test_in_a_conversation_claudes_restart_asks_first_too(tmp_path):
     conversation, home, llm = _pc_talk(
         tmp_path, _answer("Okay.", Action("pc_power", {"action": "restart"}, from_model=True)))

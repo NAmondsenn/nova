@@ -258,6 +258,9 @@ class ScriptedConversation:
         self.lone.append(self.ignore_lone_word)
         return self.replies.pop(0)
 
+    def question_may_stand(self):
+        return True
+
 
 class Device:
     """Stands in for the satellite's device in Home Assistant, noting when it's started and stopped."""
@@ -5517,6 +5520,28 @@ def test_a_noise_heard_before_the_answer_to_a_question_leaves_the_question_stand
                                           ("The kitchen.", True), ("Now turn them off.", False)]
     # Not started again until then, so what a yes would do is still there for it.
     assert len(session.conversation.started) == 2
+    _ended(session)
+
+
+def test_a_question_which_may_not_stand_is_used_up_by_the_first_noise(brain, connect, make_session):
+    # One which would shut down a computer: a cough, or a film's line, heard before the answer uses it up, so
+    # a "yes" heard after it is a fresh request, with the conversation started afresh for it.
+    class AboutPower(ScriptedConversation):
+        def question_may_stand(self):
+            return False
+
+    session, pi = _in_a_conversation(brain, connect, make_session)
+    session.conversation = AboutPower(Reply(say="Shut down the PC?", listen_again=True), Reply(say="Yes to what?"),
+                                      Reply(say="Shut down the PC?", listen_again=True), Reply(not_for_me=True),
+                                      Reply(say="Yes to what?"))
+    brain.stt.texts = ["Shut down the PC.", "", "Yes.", "Shut down the PC.", "He was never going to.", "Yes."]
+    pi.answers = [said(before=0, after=2) for _ in range(5)]
+    running(session)
+
+    pi.wake(said())
+    assert wait_for(lambda: len(brain.tts.said) >= 4, seconds=TURNS)
+    assert session.conversation.heard == [("Shut down the PC.", False), ("Yes.", False), ("Shut down the PC.", False),
+                                          ("He was never going to.", True), ("Yes.", False)]
     _ended(session)
 
 
