@@ -2908,6 +2908,28 @@ def test_a_restart_stops_the_brain_cleanly_and_says_it_was_asked_for(brain, monk
     assert not os.path.exists(brain_module.RUNNING_MARK)
 
 
+def test_a_restart_from_the_page_waits_until_nova_is_free_and_carries_the_music_over(brain, monkeypatch):
+    # It stopped a second after the click whatever Nova was doing, and the music didn't come
+    # back - where an update's restart waits, and keeps the music, as this does now.
+    monkeypatch.setenv("INVOCATION_ID", "abc")
+    monkeypatch.setattr(brain_module, "RESTART_DELAY", 0.05)
+    busy = threading.Event()
+    busy.set()
+    monkeypatch.setattr(brain, "busy_reason", lambda: "talking at kitchen" if busy.is_set() else None)
+    kept = []
+    monkeypatch.setattr(brain, "keep_music_for_update", lambda names=None: kept.append(names))
+    done = threading.Event()
+    threading.Thread(target=lambda: (brain.run(), done.set()), daemon=True).start()
+    assert wait_for(lambda: brain.port)
+
+    assert brain.restart() == "Restarting once Nova has finished what it's doing."
+    assert not done.wait(0.5) and kept == []
+    busy.clear()
+    assert done.wait(5) and brain.restarting
+    # Every satellite's, as the update has for the brain's own restart.
+    assert kept == [None]
+
+
 def test_a_restart_outside_systemd_is_left_to_the_user(brain, monkeypatch):
     monkeypatch.delenv("INVOCATION_ID", raising=False)
     assert brain.restart() == "Nova isn't running as a service here, so restart it yourself."

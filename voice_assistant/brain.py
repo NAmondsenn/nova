@@ -2372,8 +2372,9 @@ class Brain:
 
     def busy_reason(self) -> Optional[str]:
         """
-        What holds up a restart for an update, as nothing restarts during a recording, a
-        reply, a conversation, something ringing or an approval waiting for an answer.
+        What holds up a restart, an update's or the page's, as nothing restarts during a
+        recording, a reply, a conversation, something ringing or an approval waiting for an
+        answer.
         Music isn't counted: it is kept and carries on after - see keep_music_for_update.
 
         Returns:
@@ -2426,7 +2427,7 @@ class Brain:
                         # Not kept, so nothing would carry it on: it plays on where it is.
                         player.take_over(state)
                         raise
-                    logger.info(f"Kept the {name} satellite's music, to carry on after the update")
+                    logger.info(f"Kept the {name} satellite's music, to carry on after the restart")
             except Exception as e:
                 logger.warning(f"Couldn't keep the {name} satellite's music for the update: {e}")
 
@@ -2811,8 +2812,10 @@ class Brain:
 
     def restart(self) -> str:
         """
-        Stops the brain cleanly, a moment from now, for systemd to start it again - the
-        exit status says it's a restart, see RESTART_EXIT_STATUS and backend.py.
+        Stops the brain cleanly, once Nova is free, for systemd to start it again - the
+        exit status says it's a restart, see RESTART_EXIT_STATUS and backend.py. As an
+        update's restart does, it never cuts off a recording or a reply, and the music
+        playing carries on afterwards.
 
         Returns:
             What to tell the user.
@@ -2820,11 +2823,15 @@ class Brain:
         if not os.getenv("INVOCATION_ID"):
             return "Nova isn't running as a service here, so restart it yourself."
         self.restarting = True
-        logger.info("Restarting, as the settings page asked")
-        # Stopping listening ends run(), which then cleans up as for any stop.
-        timer = threading.Timer(RESTART_DELAY, self.stop)
-        timer.daemon = True
-        timer.start()
+        try:
+            busy = self.busy_reason()
+        except Exception:
+            # Taken for busy, as the wait itself takes it.
+            busy = "unknown"
+        logger.info("Restarting, as the settings page asked" + (f", once Nova is free ({busy})" if busy else ""))
+        self._restart_when_free(keep_music=True)
+        if busy:
+            return "Restarting once Nova has finished what it's doing."
         return "Restarting - give it half a minute."
 
     def restart_for_update(self) -> bool:
@@ -2843,7 +2850,7 @@ class Brain:
         self._restart_when_free()
         return True
 
-    def _restart_when_free(self, told: bool = False):
+    def _restart_when_free(self, told: bool = False, keep_music: bool = False):
         """
         Stops the brain RESTART_DELAY from now - unless Nova has become busy in that moment,
         say woken just then, when it looks again after the same delay, so a restart for an
@@ -2853,6 +2860,8 @@ class Brain:
         Args:
             told: Whether the log has already said it couldn't tell, so it says so once
                 rather than every RESTART_DELAY.
+            keep_music: Whether to keep the music playing as it stops, to carry on after -
+                the settings page's restart; an update keeps it itself, before this.
         """
         def stop_or_wait():
             nonlocal told
@@ -2864,10 +2873,16 @@ class Brain:
                     told = True
                 reason = "unknown"
             if reason is None:
+                if keep_music:
+                    # Only now, so it plays on for as long as the wait lasts.
+                    try:
+                        self.keep_music_for_update()
+                    except Exception:
+                        logger.exception("Couldn't keep the music playing for after the restart")
                 # Stopping listening ends run(), which then cleans up as for any stop.
                 self.stop()
             else:
-                self._restart_when_free(told)
+                self._restart_when_free(told, keep_music)
 
         timer = threading.Timer(RESTART_DELAY, stop_or_wait)
         timer.daemon = True
