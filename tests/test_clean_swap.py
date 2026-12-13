@@ -1889,7 +1889,7 @@ def test_a_swap_carried_on_part_way_without_an_admin_profile_is_left_out(make_sw
 
     assert _gone(music) and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
     assert swapper.fakes.soulsync.unwished == []
-    assert store.swaps() == [] and store.listed("only_clean")[0]["reason"] == "SoulSync admin profile isn't set up"
+    assert store.swaps() == [] and store.listed("only_clean")[0]["reason"] == "the SoulSync admin profile isn't set up"
 
 
 def _saved(**changes):
@@ -2002,12 +2002,20 @@ def test_a_restart_between_moving_a_later_copy_and_saving_it_leaves_everything_h
     (Outcome("left_out", "Navidrome still lists it"),
      "endless by Gunna isn't plainly explicit, so I've left it out. I couldn't get an explicit copy: Navidrome still "
      "lists it."),
+    # Unsure is no more known to be clean than explicit, so neither is said.
     (Outcome("couldnt", "Navidrome still lists it"),
-     "endless by Gunna has been downloaded, but it's the clean version, and I couldn't swap it: Navidrome still "
+     "endless by Gunna has been downloaded, but it isn't plainly explicit, and I couldn't swap it: Navidrome still "
      "lists it."),
     (Outcome("couldnt", NOT_FOUND),
-     "endless by Gunna has been downloaded, but it's the clean version, and I couldn't swap it: SoulSync couldn't "
+     "endless by Gunna has been downloaded, but it isn't plainly explicit, and I couldn't swap it: SoulSync couldn't "
      "find it."),
+    # Said once, and with its "the".
+    (Outcome("left_out", clean_swap.NO_ADMIN_ASKED),
+     "endless by Gunna isn't plainly explicit, so I've left it out. I couldn't get an explicit copy: the SoulSync "
+     "admin profile isn't set up."),
+    (Outcome("couldnt", clean_swap.NO_ADMIN),
+     "endless by Gunna has been downloaded, but it isn't plainly explicit, and I couldn't swap it: the SoulSync "
+     "admin profile isn't set up."),
 ])
 def test_a_swaps_outcome_is_said_as_the_spec_has_it(outcome, said):
     assert swap_said("endless by Gunna", outcome) == said

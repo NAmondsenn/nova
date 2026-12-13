@@ -400,11 +400,11 @@ def test_a_song_which_lands_unsure_is_swapped_like_a_clean_one(watching, clock, 
     (Outcome("swapped"), "Gooba by 6ix9ine has been downloaded."),
     (Outcome("only_clean", "3 copies came down clean"), "Gooba by 6ix9ine only came down clean, so I've left it out."),
     (Outcome("couldnt", "Navidrome still lists it"),
-     "Gooba by 6ix9ine has been downloaded, but it's the clean version, and I couldn't swap it: Navidrome still "
+     "Gooba by 6ix9ine has been downloaded, but it isn't plainly explicit, and I couldn't swap it: Navidrome still "
      "lists it."),
-    (Outcome("couldnt", "SoulSync admin profile isn't set up"),
-     "Gooba by 6ix9ine has been downloaded, but it's the clean version, and I couldn't swap it: SoulSync admin "
-     "profile isn't set up."),
+    (Outcome("couldnt", "the SoulSync admin profile isn't set up"),
+     "Gooba by 6ix9ine has been downloaded, but it isn't plainly explicit, and I couldn't swap it: the SoulSync "
+     "admin profile isn't set up."),
     # Nothing explicit came: the clean copy is left out, and nothing is said to have been downloaded.
     (Outcome("left_out", "listening took too long"),
      "Gooba by 6ix9ine isn't plainly explicit, so I've left it out. I couldn't get an explicit copy: listening took too "
@@ -1407,10 +1407,10 @@ def test_an_album_had_only_clean_with_none_queued_isnt_said_to_be_got(watching, 
     ({"r5": "explicit", "r6": "explicit"}, {}, "You've already got Rumours by Fleetwood Mac."),
     # Nothing swapped is never "downloaded": the library is as clean as it was.
     ({"r5": "clean", "r6": "clean"},
-     {"r5": Outcome("couldnt", "SoulSync admin profile isn't set up"),
-      "r6": Outcome("couldnt", "SoulSync admin profile isn't set up")},
-     "I couldn't download Rumours by Fleetwood Mac, so you've still got the clean version: SoulSync admin profile "
-     "isn't set up. 2 of its tracks are clean, and I couldn't swap them."),
+     {"r5": Outcome("couldnt", "the SoulSync admin profile isn't set up"),
+      "r6": Outcome("couldnt", "the SoulSync admin profile isn't set up")},
+     "I couldn't download Rumours by Fleetwood Mac, so you've still got the clean version: the SoulSync admin "
+     "profile isn't set up. 2 of its tracks are clean, and I couldn't swap them."),
     ({"r5": "clean", "r6": "clean"}, {"r5": Outcome("only_clean", "3 copies came down clean"),
                                       "r6": Outcome("only_clean", "3 copies came down clean")},
      "I couldn't get an explicit Rumours by Fleetwood Mac. 2 of its tracks only came down clean, so I've left "

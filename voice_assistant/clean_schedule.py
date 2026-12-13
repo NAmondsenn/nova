@@ -16,7 +16,7 @@ Moved to 13:00 at 13:20, the check starts then, as any look in the night's first
 
 Once a week, at the page's day and time (Monday 09:30 by default), one message goes to ntfy's
 phone topic saying how many songs went on each of the page's lists since the last note, and how
-many files wait in .nova-held - only if any went on a list. A note due in the quiet hours waits
+many files wait in the holding folder (.nova-held) - only if any went on a list. A note due in the quiet hours waits
 for them to end, and one due while Nova was off goes at its next look, whatever day that is. Its
 day or time moved after a note went sends no second for the same week: the next goes at the new
 day and time. The first note, with none before it, goes at the first look and counts the last 7
@@ -41,6 +41,7 @@ from typing import Callable, Dict, Optional
 
 from voice_assistant.clean_store import KINDS, CleanStore, switched_on
 from voice_assistant.config import WEEKDAYS
+from voice_assistant.music_folder import HELD
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +96,8 @@ def note(counts: Dict[str, int], held: int, opening: str = "This week") -> str:
 
     Returns:
         e.g. "This week Nova swapped 3 clean songs for explicit ones; 1 was left out, 2
-        are unsure, 1 couldn't be swapped. 4 files wait in .nova-held. See the settings page."
+        are unsure, 1 couldn't be swapped. 4 files wait in the holding folder (.nova-held). See the
+        settings page."
     """
     swapped = counts.get("swapped", 0)
     rest = [(count, verb) for count, verb in (
@@ -114,7 +116,8 @@ def note(counts: Dict[str, int], held: int, opening: str = "This week") -> str:
         sentence = ", ".join(said)
     text = f"{opening} {sentence}."
     if held > 0:
-        text += f" {_many(held, 'file waits', 'files wait')} in .nova-held."
+        # The page's name for it, with the folder's own for finding it.
+        text += f" {_many(held, 'file waits', 'files wait')} in the holding folder ({HELD})."
     return text + " See the settings page."
 
 

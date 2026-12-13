@@ -295,7 +295,8 @@ def test_the_note_goes_once_on_its_day_and_time_with_the_weeks_counts(make, stor
 
     assert ntfy.sent == [{"topic": "phone-topic", "title": "Clean songs", "click": "https://nova.example.com/",
                           "message": "This week Nova swapped 3 clean songs for explicit ones; 1 was left "
-                                     "out, 2 are unsure, 1 couldn't be swapped. 4 files wait in .nova-held. "
+                                     "out, 2 are unsure, 1 couldn't be swapped. 4 files wait in the holding folder "
+                                     "(.nova-held). "
                                      "See the settings page."}]
     assert store.schedule()["week_sent"] == "2026-11-16"
     assert store.schedule()["note_at"] == at(16, 9, 30)
@@ -633,16 +634,17 @@ def test_a_record_which_cant_be_saved_still_holds_for_this_run(make, store, monk
 @pytest.mark.parametrize("counts, held, said", [
     ({"swapped": 3, "only_clean": 1, "unsure": 2, "couldnt": 1}, 4,
      "This week Nova swapped 3 clean songs for explicit ones; 1 was left out, 2 are unsure, 1 couldn't "
-     "be swapped. 4 files wait in .nova-held. See the settings page."),
+     "be swapped. 4 files wait in the holding folder (.nova-held). See the settings page."),
     ({"swapped": 1, "only_clean": 0, "unsure": 0, "couldnt": 0}, 0,
      "This week Nova swapped 1 clean song for an explicit one. See the settings page."),
     ({"swapped": 2, "only_clean": 0, "unsure": 1, "couldnt": 0}, 1,
-     "This week Nova swapped 2 clean songs for explicit ones; 1 is unsure. 1 file waits in .nova-held. "
-     "See the settings page."),
+     "This week Nova swapped 2 clean songs for explicit ones; 1 is unsure. 1 file waits in the holding folder "
+     "(.nova-held). See the settings page."),
     ({"swapped": 0, "only_clean": 2, "unsure": 0, "couldnt": 3}, 0,
      "This week 2 songs were left out, 3 couldn't be swapped. See the settings page."),
     ({"swapped": 0, "only_clean": 0, "unsure": 0, "couldnt": 1}, 2,
-     "This week 1 song couldn't be swapped. 2 files wait in .nova-held. See the settings page."),
+     "This week 1 song couldn't be swapped. 2 files wait in the holding folder (.nova-held). See the settings "
+     "page."),
 ])
 def test_the_note_leaves_out_what_didnt_happen(counts, held, said):
     assert note(counts, held) == said

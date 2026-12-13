@@ -388,10 +388,10 @@ class CleanCheck:
             # Always listed, so a put back leaves a trace on the page even when no try brought a copy. Its time
             # is 0, so the weekly note doesn't count it as a swap.
             if tries:
-                self._store.add("swapped", name, "put back on his word; the copies its tries brought are in "
+                self._store.add("swapped", name, "put back on your word; the copies its tries brought are in "
                                 ".nova-held", song_id=entry["song_id"], held=tries, at=0)
             else:
-                self._store.add("swapped", name, "put back on his word", song_id=entry["song_id"], at=0)
+                self._store.add("swapped", name, "put back on your word", song_id=entry["song_id"], at=0)
             self._store.discard("only_clean", entry["song_id"])
         except OSError as e:
             logger.error(f"Couldn't take {name} off the Left out list: {type(e).__name__}")

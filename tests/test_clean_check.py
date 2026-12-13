@@ -1041,7 +1041,7 @@ def test_put_back_keeps_the_try_copies_listed_as_held_and_out_of_the_weeks_count
     # counts what went on the lists that week, doesn't count a put back as a swap.
     [entry] = store.listed("swapped")
     assert entry["song_id"] == "e1" and entry["at"] == 0
-    assert entry["reason"].startswith("put back on his word")
+    assert entry["reason"].startswith("put back on your word")
     assert [saved["held"] for saved in entry["held"]] == ["Artist/One/try.mp3"]
     assert os.path.exists(os.path.join(music, HELD, "Artist/One/try.mp3"))
 
@@ -1055,7 +1055,8 @@ def test_put_back_with_no_tries_still_leaves_an_entry_on_the_page(left_out, stor
 
     [listed] = store.listed("swapped")
     assert listed["song_id"] == "e1" and listed["at"] == 0
-    assert listed["reason"] == "put back on his word" and "held" not in listed
+    # Spoken to the user, whose word it was.
+    assert listed["reason"] == "put back on your word" and "held" not in listed
 
 
 def test_put_back_which_cant_list_the_tries_leaves_them_listed_on_the_left_out_entry(left_out, store, monkeypatch):

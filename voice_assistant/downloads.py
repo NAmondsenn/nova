@@ -131,8 +131,8 @@ def swap_said(name: str, outcome: str, reason: Optional[str] = None) -> str:
         reason: Why it couldn't be swapped, in place of the outcome's own.
 
     Returns:
-        The sentence, e.g. "endless by Gunna has been downloaded, but it's the clean
-        version, and I couldn't swap it: Navidrome still lists it."
+        The sentence, e.g. "endless by Gunna has been downloaded, but it isn't plainly
+        explicit, and I couldn't swap it: Navidrome still lists it."
     """
     if outcome == "swapped":
         return f"{name} has been downloaded."
@@ -145,7 +145,8 @@ def swap_said(name: str, outcome: str, reason: Optional[str] = None) -> str:
     if outcome == "left_out":
         return (f"{name} isn't plainly explicit, so I've left it out. I couldn't get an explicit copy"
                 + (f": {reason}." if reason else "."))
-    return (f"{name} has been downloaded, but it's the clean version, and I couldn't swap it"
+    # Not "the clean version": a copy judged unsure isn't known to be clean.
+    return (f"{name} has been downloaded, but it isn't plainly explicit, and I couldn't swap it"
             + (f": {reason}." if reason else "."))
 
 

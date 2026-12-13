@@ -12,9 +12,9 @@ import pytest
 import requests
 
 from voice_assistant import network
-from voice_assistant.soulsync import (KEY_REFUSED, MCP_TIMEOUT, PICTURE_MOST, REQUEST_TIMEOUT, SEARCH_TIMEOUT,
-                                      AlbumRequest, SongRequest, SoulSync, SoulSyncAdmin, SoulSyncError, pick_album,
-                                      pick_track)
+from voice_assistant.soulsync import (ADMIN_REFUSED, KEY_REFUSED, MCP_TIMEOUT, PICTURE_MOST, REQUEST_TIMEOUT,
+                                      SEARCH_TIMEOUT, AlbumRequest, SongRequest, SoulSync, SoulSyncAdmin, SoulSyncError,
+                                      pick_album, pick_track)
 
 URL = "http://soulsync.local:8008"
 RECORDED_TRACK_COUNT = 11
@@ -638,7 +638,15 @@ def test_a_refused_key_says_which_key_to_check(soulsync, http, refusal):
                 lambda: soulsync.request_album("Rumours", "Fleetwood Mac")):
         with pytest.raises(SoulSyncError) as error:
             ask()
-        assert error.value.reason == "SoulSync didn't accept its key, so SOULSYNC_API_KEY under Keys needs checking."
+        assert error.value.reason == ("SoulSync didn't accept its key, so SoulSync's key, under Keys in Settings, "
+                                      "needs checking.")
+
+
+def test_a_refused_key_or_password_is_named_as_the_settings_page_names_it():
+    # Spoken: never a setting's name in capitals, which the voice would spell out.
+    assert ADMIN_REFUSED == ("SoulSync didn't accept Nova's admin profile, so the SoulSync admin password, under Keys "
+                             "in Settings, needs checking.")
+    assert "SOULSYNC" not in KEY_REFUSED + ADMIN_REFUSED
 
 
 def test_soulsync_out_of_reach_is_said_plainly_and_the_key_never_logged(soulsync, http, caplog):
@@ -936,8 +944,7 @@ def test_a_refused_sign_in_says_which_key_to_check_and_never_shows_the_password(
     admin_http.login_answers = [(401, {"success": False, "error": "Invalid username or password"})]
     with pytest.raises(SoulSyncError) as error:
         admin.forget(soulsync, "SICKO MODE", "Travis Scott", REL)
-    assert error.value.reason == ("SoulSync didn't accept Nova's admin profile, so SOULSYNC_ADMIN_PASSWORD under "
-                                  "Keys needs checking.")
+    assert error.value.reason == ADMIN_REFUSED
     assert admin_http.deleted == [] and len(library) == 2
     for text in (str(error.value), repr(error.value), repr(admin), str(admin), caplog.text):
         assert PASSWORD not in text

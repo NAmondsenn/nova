@@ -88,12 +88,13 @@ SWAP_TRIES = 2
 
 # Why a swap couldn't be made, as the page's list and the download's sentence give it:
 # "... and I couldn't swap it: Navidrome still lists it."
-NO_ADMIN = "SoulSync admin profile isn't set up"
+NO_ADMIN = "the SoulSync admin profile isn't set up"
 NO_SOULSYNC = "SoulSync isn't set up"
 # A swap whose copy is already set aside, when SoulSync or its admin profile isn't set up: nothing can
-# be forgotten or asked for, but the clean copy is out all the same (decision 0044).
-NO_SOULSYNC_ASKED = f"{NO_SOULSYNC}, so no explicit copy was asked for"
-NO_ADMIN_ASKED = f"{NO_ADMIN}, so no explicit copy was asked for"
+# be forgotten or asked for, but the clean copy is out all the same (decision 0044). Said after "I
+# couldn't get an explicit copy:", which already says none was asked for.
+NO_SOULSYNC_ASKED = NO_SOULSYNC
+NO_ADMIN_ASKED = NO_ADMIN
 NO_NAVIDROME = "Navidrome isn't set up"
 STILL_LISTED = "Navidrome still lists it"
 NOT_IN_TIME = "SoulSync didn't bring another copy in time"
