@@ -6,20 +6,57 @@
   <meta name="theme-color" content="#000000">
   <title>Wrapped</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="preload" href="Outfit.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="BricolageGrotesque.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="wrapped.css">
+  <!-- Each kind of card's own look, after the stage's. -->
+  <link rel="stylesheet" href="wrapped_cards.css">
+  <!-- Each after those it uses: the story's words, the cards drawn from them, the sound and the saved
+       picture (the story plays without either), and last the page, which runs them. -->
+  <script src="wrapped_story.js" defer></script>
+  <script src="wrapped_cards.js" defer></script>
+  <script src="wrapped_sound.js" defer></script>
+  <script src="wrapped_image.js" defer></script>
   <script src="wrapped.js" defer></script>
 </head>
-<!-- The user's Wrapped as a story, one card at a time - see voice_assistant/wrapped.py. The cards
-     are made by wrapped.js from /api/wrapped; until then, or instead, the message says why not. -->
+<!-- The user's Wrapped as a story - see voice_assistant/wrapped.py. The cards are drawn by wrapped.js from
+     /api/wrapped, one at a time; until then, or instead, the message says why not. -->
 <body>
-  <main class="story" id="story" hidden>
-    <!-- A segment for each card, filled up to the one shown. -->
+  <main class="stage" id="stage" aria-label="Your Wrapped" hidden>
+    <!-- A segment for each card, filled as its card is shown. -->
     <div class="bars" id="bars" aria-hidden="true"></div>
+    <header class="top">
+      <p class="brand">
+        <svg class="star" viewBox="0 0 64 64" aria-hidden="true"><path d="M32 9l2.6 20.4L55 32l-20.4 2.6L32 55l-2.6-20.4L9 32l20.4-2.6z"/></svg>
+        <span>Nova Wrapped</span>
+      </p>
+      <div class="controls">
+        <button type="button" class="control" id="pause" aria-label="Pause">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <g class="icon-pause"><rect x="6" y="4.5" width="4" height="15" rx="1.2"/><rect x="14" y="4.5" width="4" height="15" rx="1.2"/></g>
+            <path class="icon-play" d="M7 4.5v15l12.5-7.5z"/>
+          </svg>
+        </button>
+        <!-- Only for a Wrapped with songs to play, once there is sound to turn off. -->
+        <button type="button" class="control" id="sound" aria-label="Mute" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path class="icon-speaker" d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/>
+            <g class="icon-on"><path d="M15.5 9a4.5 4.5 0 0 1 0 6"/><path d="M18 6.5a8 8 0 0 1 0 11"/></g>
+            <g class="icon-off"><path d="M16 9.5l5 5"/><path d="M21 9.5l-5 5"/></g>
+          </svg>
+        </button>
+      </div>
+    </header>
+    <!-- The cards come here, the one shown on top. -->
     <div class="cards" id="cards" aria-live="polite"></div>
-    <!-- The left and right halves of the story, under the cards, which let taps through to them. -->
-    <button type="button" class="side back" id="back" aria-label="Back"></button>
-    <button type="button" class="side next" id="next" aria-label="Next"></button>
+    <!-- The song playing, which wrapped.js shows and names while the sound says there is one. -->
+    <div class="chip" id="chip" hidden>
+      <span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span class="chip-text" id="chip-text"></span>
+    </div>
+    <!-- The left 30% and the right 70% of the story below the top row, under the cards, which let taps
+         through to them but for their own buttons and links. -->
+    <button type="button" class="tap back" id="back" aria-label="Back"></button>
+    <button type="button" class="tap next" id="next" aria-label="Next"></button>
   </main>
 
   <div class="message" id="message">

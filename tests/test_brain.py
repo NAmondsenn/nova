@@ -3900,8 +3900,12 @@ def test_the_listening_stats_are_read_while_the_brain_runs_and_stop_with_it(make
     assert brain.listening._thread is None
 
 
-def test_the_wrapped_is_kept_in_the_data_folder_and_made_while_the_brain_runs(make_brain, tmp_path):
-    brain = make_brain(wrapped={"enabled": True, "monthly": True, "yearly_month": 12, "link": ""})
+def test_the_wrapped_is_kept_in_the_data_folder_and_made_while_the_brain_runs(make_brain, tmp_path, monkeypatch):
+    monkeypatch.setenv("SOULSYNC_API_KEY", "made-up-key")
+    monkeypatch.setenv("NAVIDROME_PASSWORD", "made-up-password")
+    brain = make_brain(wrapped={"enabled": True, "monthly": True, "yearly_month": 12, "link": ""},
+                       soulsync={"url": "http://soulsync.local:8008"},
+                       navidrome={"url": "http://navidrome.local:4533", "username": "nova"})
     assert isinstance(brain.wrapped_store, WrappedStore) and isinstance(brain.wrapped_watcher, WrappedWatcher)
     brain.wrapped_store.save({"key": "2026-11"}, [(b"x", "image/png")])
     assert os.path.exists(tmp_path / "wrapped" / "2026-11.json")
@@ -3910,6 +3914,14 @@ def test_the_wrapped_is_kept_in_the_data_folder_and_made_while_the_brain_runs(ma
     assert brain.wrapped_watcher._settings()["yearly_month"] == 12
     brain.apply_settings({("wrapped", "yearly_month"): 11})
     assert brain.wrapped_watcher._settings()["yearly_month"] == 11
+    # And SoulSync, for the covers, and Navidrome's library, each made as it is set up at the time.
+    watcher = brain.wrapped_watcher
+    assert callable(watcher._soulsync) and callable(watcher._library)
+    soulsync, library = watcher._soulsync(), watcher._library()
+    assert isinstance(soulsync, SoulSync) and soulsync.url == "http://soulsync.local:8008"
+    assert isinstance(library, NavidromeLibrary) and library.url == "http://navidrome.local:4533"
+    brain.apply_settings({("soulsync", "url"): "", ("navidrome", "url"): ""})
+    assert watcher._soulsync() is None and watcher._library() is None
     assert brain.wrapped_watcher._thread is None
     looked = threading.Event()
     brain.wrapped_watcher.look = looked.set

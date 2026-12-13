@@ -48,6 +48,7 @@ import socket
 import threading
 import time
 import unicodedata
+from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
 from urllib.parse import parse_qs, urlsplit
@@ -65,6 +66,7 @@ from voice_assistant.devices import AppDevice
 from voice_assistant.football import FootballUnavailable
 from voice_assistant.google_calendar import READ_FAILURES, ClientRefused, GoogleSignInError, SignInNeeded
 from voice_assistant.music import _chosen, why_no_player
+from voice_assistant.navidrome import CLIP_BITRATE, NavidromeError
 from voice_assistant.ntfy import RETOPIC
 from voice_assistant.page_password import LOGIN_DAYS, Logins, PagePassword, WrongTries
 from voice_assistant.passkeys import LONGEST_NAME, MOST_PASSKEYS, Passkey
@@ -90,7 +92,16 @@ FILES = {"/": ("settings.html", "text/html; charset=utf-8"),
          # The Wrapped's story page - see wrapped.py - which asks /api/wrapped for what it shows.
          "/wrapped": ("wrapped.html", "text/html; charset=utf-8"),
          "/wrapped.js": ("wrapped.js", "text/javascript; charset=utf-8"),
+         # The story's cards and words, which never touch the page - loaded before the scripts which draw them.
+         "/wrapped_story.js": ("wrapped_story.js", "text/javascript; charset=utf-8"),
+         # Each card drawn from them, then the story's sound and the summary as a picture to save, which the
+         # page plays and offers where it has them - all loaded before wrapped.js, which runs them.
+         "/wrapped_cards.js": ("wrapped_cards.js", "text/javascript; charset=utf-8"),
+         "/wrapped_sound.js": ("wrapped_sound.js", "text/javascript; charset=utf-8"),
+         "/wrapped_image.js": ("wrapped_image.js", "text/javascript; charset=utf-8"),
          "/wrapped.css": ("wrapped.css", "text/css; charset=utf-8"),
+         # Each kind of card's own look - loaded after wrapped.css, the stage's.
+         "/wrapped_cards.css": ("wrapped_cards.css", "text/css; charset=utf-8"),
          # The plans page - see plan_notes.py - which asks /api/plans for what it shows.
          "/plans": ("plans.html", "text/html; charset=utf-8"),
          "/plans.js": ("plans.js", "text/javascript; charset=utf-8"),
@@ -99,7 +110,13 @@ FILES = {"/": ("settings.html", "text/html; charset=utf-8"),
          "/approve.js": ("approve.js", "text/javascript; charset=utf-8"),
          # Outfit, by The Outfit Project Authors, under the SIL Open Font License -
          # see web/Outfit-OFL.txt.
-         "/Outfit.woff2": ("Outfit.woff2", "font/woff2")}
+         "/Outfit.woff2": ("Outfit.woff2", "font/woff2"),
+         # Bricolage Grotesque, by The Bricolage Grotesque Project Authors, under the SIL Open Font License -
+         # see web/BricolageGrotesque-OFL.txt. The latin part of the variable font (weight and optical size
+         # axes) as Google Fonts serves it for the Wrapped's page and its saved picture: the "latin" block of
+         # css2?family=Bricolage+Grotesque:opsz,wght@12..96,300..800, fonts.gstatic.com/s/bricolagegrotesque/v10/
+         # 3y9K6as8bTXq_nANBjzKo3IeZx8z6up5BeSl9D4dj_x9PpZBMlGIInE.woff2
+         "/BricolageGrotesque.woff2": ("BricolageGrotesque.woff2", "font/woff2")}
 
 # The files the page itself is made of, whose hash tells a page left open across an
 # update that it's out of date - see page_version. Not the Wrapped's or the plans': they are
@@ -299,6 +316,22 @@ PLAYLISTS_KEPT = 300
 
 # What the page's music buttons do, as the actions asking out loud would.
 PLAYBACK = ("pause", "skip", "previous")
+
+# A Wrapped's clip is asked for at CLIP_BITRATE. Navidrome sends an MP3 at that rate or less as stored, from its
+# start, whatever the clip says to start at - unless it's asked for under the file's own rate, so one is asked for
+# this many kbit/s under that, which has Navidrome convert it, but never under the lowest. One at the lowest or
+# under is asked for at its own rate, as any less would be under the lowest: Navidrome sends it as stored, from its
+# start, and the clip's size, which follows the rate asked for, keeps it to 30 seconds of the song, where at any
+# more it would hold more. So an MP3 whose rate isn't known can't be asked for at it, nor under it, and has no clip.
+CLIP_RATE_UNDER = 32
+CLIP_RATE_LOWEST = 64
+# The rates an MP3 is made at, from the lowest to CLIP_BITRATE. One asked for between two, as 32 under the average
+# of a file whose rate varies can be, isn't made at exactly that, while the clip is cut at the size of 30 seconds at
+# the rate asked, so it could run on past 30: so the clip is asked for at the one below.
+CLIP_RATES = (64, 80, 96, 112, 128, 160, 192)
+# How many clips are kept as Navidrome made them. Safari asks for one in several ranges, over several connections,
+# and at about 720,000 bytes a clip a few take no room - so Navidrome converts a clip once, not for each range.
+CLIPS_KEPT = 4
 
 # What's said when the satellites' passwords file can't be read - rather than that
 # there's no such satellite, which would send the user looking for one.
@@ -532,6 +565,78 @@ def _names_approvals(body: Any) -> bool:
     return any(_guarded_setting(key) for key in changes)
 
 
+def _whole(value: Any) -> bool:
+    """Whether something is a whole number - which a yes or no isn't, though Python counts it as an int."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _clip_start_and_rate(song: Dict) -> Optional[Tuple[int, int]]:
+    """
+    Where a Wrapped's clip of a song starts, and the rate it's asked for at.
+
+    Args:
+        song: The song as Navidrome describes it.
+
+    Returns:
+        A third of the way in, in whole seconds - a float would be sent as 80.0 - or 0 if the song doesn't say
+        how long it is; and the kbit/s: CLIP_BITRATE, unless the song is an MP3 at that or less. That's asked
+        for CLIP_RATE_UNDER under its own rate, but never under CLIP_RATE_LOWEST, taken down to the highest of
+        CLIP_RATES which isn't more - and if its own is CLIP_RATE_LOWEST or less, at its own, which Navidrome sends
+        from its start.
+        None if no clip can be made: an MP3 whose rate isn't known - none, 0 or less, or not a whole number -
+        which Navidrome sends as stored, from its start, at a rate which can't be asked for, so a clip of it could
+        hold far more than 30 seconds. A song which isn't an MP3 is converted, so its rate isn't needed.
+    """
+    duration, rate, suffix = song.get("duration"), song.get("bitRate"), song.get("suffix")
+    start = duration // 3 if _whole(duration) and duration > 0 else 0
+    if isinstance(suffix, str) and suffix.lower() == "mp3":
+        if not _whole(rate) or rate <= 0:
+            return None
+        if rate <= CLIP_RATE_LOWEST:
+            return start, rate
+        if rate <= CLIP_BITRATE:
+            under = max(CLIP_RATE_LOWEST, rate - CLIP_RATE_UNDER)
+            return start, max(step for step in CLIP_RATES if step <= under)
+    return start, CLIP_BITRATE
+
+
+def _clip_range(header: Optional[str], total: int) -> Optional[Tuple[int, int]]:
+    """
+    The bytes of a clip which a request's Range header asks for. Safari plays media only from a server which
+    answers ranges, asking for two bytes first and the rest after.
+
+    Args:
+        header: The request's Range header, or None if it has none.
+        total: How many bytes the clip has.
+
+    Returns:
+        (first, last), the last one counted, if it asks for one range of bytes the clip has some of - a span
+        which runs past the end gives as far as it goes, and "-500" is the last 500 bytes. None if it isn't
+        asking in bytes, which is ignored, as it should be: all of the clip is sent.
+
+    Raises:
+        ValueError: If it asks in bytes for what can't be given: more than one range, one which isn't well
+            formed, or one which starts at or past the end.
+    """
+    unit, _, ranges = (header or "").partition("=")
+    if unit.strip().lower() != "bytes":
+        return None
+    # Plain digits only: int() would take a sign, spaces, underscores and other scripts' digits.
+    matched = re.fullmatch(r"([0-9]*)-([0-9]*)", ranges.strip())
+    if matched is None or not any(matched.groups()):
+        raise ValueError("Not one range of bytes")
+    first, last = matched.groups()
+    if not first:
+        if int(last) == 0 or total == 0:
+            raise ValueError("No bytes at the end")
+        return max(0, total - int(last)), total - 1
+    start = int(first)
+    end = int(last) if last else total - 1
+    if start >= total or end < start:
+        raise ValueError("No such bytes")
+    return start, min(end, total - 1)
+
+
 def page_version() -> str:
     """
     A short hash of the page's own files, for a page left open to tell it's been
@@ -600,6 +705,10 @@ class SettingsPage:
         # account before's sign-in - aren't kept once it's done.
         self._playlists_generation = 0
         self._playlists_lock = threading.Lock()
+        # The last few Wrapped clips, oldest first, by Wrapped, place and song - held by the lock through a
+        # fetch, so one asked for twice at once is only made once. See wrapped_clip.
+        self._clips: OrderedDict[Tuple[str, str, str], bytes] = OrderedDict()
+        self._clips_lock = threading.Lock()
         self._listening_for = wake_word
         self._restart = restart
         self.started = started or time.time()
@@ -1002,6 +1111,66 @@ class SettingsPage:
         if store is None or not isinstance(number, str) or not re.fullmatch(r"[0-9]{1,4}", number):
             return None
         return store.picture(key, int(number))
+
+    def wrapped_clip(self, key: Optional[str], place: Optional[str]) -> Tuple[int, Optional[bytes]]:
+        """
+        A clip of one of a saved Wrapped's top songs, from Navidrome. It's the song whose id the Wrapped kept, and
+        the page names none, so nothing else in Navidrome can be played through it.
+
+        Args:
+            key: The Wrapped's.
+            place: The song's place in its top songs, from 0, as the page asked for it - one digit.
+
+        Returns:
+            (200, the clip): an MP3 of 30 seconds at most, from a third of the way in (from its start for an MP3
+            of CLIP_RATE_LOWEST kbit/s or less: see _clip_start_and_rate) - the last CLIPS_KEPT are kept, as the
+            page asks for one in parts. (404, None) if there's no such song: no such Wrapped or place; no id
+            kept for the song, as in every Wrapped made before ids were; Navidrome not set up;
+            Navidrome not having the song; or the song an MP3 whose rate isn't known, as then 30 seconds of it
+            can't be told from the bytes - see _clip_start_and_rate. (502, None) if Navidrome couldn't give it.
+        """
+        store = self.brain.wrapped_store
+        if store is None or not isinstance(place, str) or not re.fullmatch(r"[0-9]", place):
+            return 404, None
+        wrapped = store.load(key)
+        tracks = wrapped.get("top_tracks") if wrapped is not None else None
+        track = tracks[int(place)] if isinstance(tracks, list) and int(place) < len(tracks) else None
+        song_id = track.get("song") if isinstance(track, dict) else None
+        if not isinstance(song_id, str) or not song_id:
+            return 404, None
+        # Held through the fetch, so a request which comes while the same clip is being made - Safari asks for
+        # a clip's ranges at once - waits for it and finds it kept, rather than have Navidrome convert it again.
+        # By the song as well as its place, so a Wrapped made again with another song there plays the new one.
+        with self._clips_lock:
+            kept = self._clips.get((key, place, song_id))
+            if kept is not None:
+                return 200, kept
+            status, clip = self._clip_from_navidrome(song_id)
+            if clip is not None:
+                self._clips[(key, place, song_id)] = clip
+                while len(self._clips) > CLIPS_KEPT:
+                    self._clips.popitem(last=False)
+            return status, clip
+
+    def _clip_from_navidrome(self, song_id: str) -> Tuple[int, Optional[bytes]]:
+        """A Wrapped song's clip as Navidrome makes it, and what wrapped_clip says of it: (200, clip), 404 or 502."""
+        downloads = self.brain.downloads
+        library = downloads.library() if downloads is not None else None
+        if library is None:
+            return 404, None
+        try:
+            song = library.song(song_id)
+            if song is None:
+                return 404, None
+            asked = _clip_start_and_rate(song)
+            if asked is None:
+                return 404, None
+            start, rate = asked
+            return 200, library.clip(song_id, start, bitrate=rate)
+        except (requests.RequestException, NavidromeError, ValueError) as e:
+            # Only the kind of error: its words can hold Navidrome's address, and with it the signed-in token.
+            logger.warning(f"Settings page: a Wrapped's clip couldn't be had from Navidrome ({type(e).__name__})")
+            return 502, None
 
     def home_state(self, satellite: Optional[str] = None) -> Dict:
         """
@@ -3394,6 +3563,16 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_json({"success": False, "message": "There's no such picture."}, 404)
             else:
                 self._send(200, *picture)
+        elif path == "/api/wrapped/clip":
+            # The clip passes through here, so Navidrome's password never reaches the page.
+            asked = parse_qs(url.query)
+            status, clip = page.wrapped_clip((asked.get("key") or [None])[0], (asked.get("n") or [None])[0])
+            if status == 200:
+                self._send_clip(clip)
+            elif status == 502:
+                self._send_json({"success": False, "message": "Navidrome couldn't play it."}, 502)
+            else:
+                self._send_json({"success": False, "message": "There's no such song."}, 404)
         elif path == "/api/cover":
             # Whatever's playing now - the page adds its id only so a new one is fetched.
             cover = page.cover(satellite)
@@ -3579,16 +3758,37 @@ class _Handler(BaseHTTPRequestHandler):
         self._send(403, b"Changes can only be made from the page itself.", "text/plain; charset=utf-8")
         return False
 
-    def _send_json(self, data: Dict, status: int = 200, cookie: Optional[str] = None):
-        self._send(status, json.dumps(data).encode(), "application/json", cookie)
+    def _send_json(self, data: Dict, status: int = 200, cookie: Optional[str] = None,
+                   headers: Optional[Dict[str, str]] = None):
+        self._send(status, json.dumps(data).encode(), "application/json", cookie, headers)
 
-    def _send(self, status: int, body: bytes, content_type: str, cookie: Optional[str] = None):
+    def _send(self, status: int, body: bytes, content_type: str, cookie: Optional[str] = None,
+              headers: Optional[Dict[str, str]] = None):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         if cookie:
             self.send_header("Set-Cookie", cookie)
+        # Any which belong to this answer alone, such as a clip's Content-Range; the safety headers go with all.
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         for name, value in SAFETY_HEADERS.items():
             self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
+
+    def _send_clip(self, clip: bytes):
+        """Sends a Wrapped's clip - all of it, or the one range of it asked for, as Safari needs - or a 416."""
+        total = len(clip)
+        try:
+            wanted = _clip_range(self.headers.get("Range"), total)
+        except ValueError:
+            self._send_json({"success": False, "message": "That part of the clip isn't there."}, 416,
+                            headers={"Content-Range": f"bytes */{total}"})
+            return
+        if wanted is None:
+            self._send(200, clip, "audio/mpeg", headers={"Accept-Ranges": "bytes"})
+        else:
+            first, last = wanted
+            self._send(206, clip[first:last + 1], "audio/mpeg",
+                       headers={"Accept-Ranges": "bytes", "Content-Range": f"bytes {first}-{last}/{total}"})

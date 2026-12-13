@@ -478,10 +478,13 @@ class Brain:
         # The Wrapped of each month and year, saved as made (see wrapped.py): the store is what the Wrapped
         # page and "what's my Wrapped" read, and the watcher makes each when it's due and tells the phone -
         # through ntfy's phone topic, as the spending alert does. Made with or without ntfy, as the Wrapped
-        # is made either way. Started by run().
+        # is made either way. SoulSync, for the covers it fetches as it makes each, and Navidrome's library are
+        # made at each look from the settings as they are then, as the downloads have it. Started by run().
         self.wrapped_store = WrappedStore(os.path.join(paths.DATA_DIR, "wrapped"))
-        self.wrapped_watcher = WrappedWatcher(self.listening, self.wrapped_store, self.ntfy,
-                                              lambda: self.config.section("wrapped"))
+        self.wrapped_watcher = WrappedWatcher(
+            self.listening, self.wrapped_store, self.ntfy, lambda: self.config.section("wrapped"),
+            soulsync=lambda: SoulSync.from_config(self.config, os.getenv("SOULSYNC_API_KEY")),
+            library=lambda: self.downloads.library())
         # His top artists of the last 12 months, followed on SoulSync's watchlist once a month so that their new
         # releases download (see following.py), with SoulSync made at each look from the settings as they are
         # then, as the downloads have it. Made with or without SoulSync, as it then does nothing. Started by run().

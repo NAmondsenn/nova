@@ -49,6 +49,7 @@ from voice_assistant.ha_registry import Entry, Snapshot
 from voice_assistant import journeys as journeys_module
 from voice_assistant.journeys import JOURNEY_DEFAULTS, Journeys
 from voice_assistant.lists import Lists
+from voice_assistant.navidrome import CLIP_BITRATE, NavidromeError
 from voice_assistant.ntfy import Ntfy
 from voice_assistant.page_password import Logins, PagePassword
 from voice_assistant.passkeys import Passkey, PasskeyStore
@@ -314,7 +315,7 @@ class FakeBrain:
         self.ntfy = self.stt = self.routines = self.batteries = self.config = self.calendar = None
         self.updates = self.update = None
         self.home = self.lists = self.weather = self.pc = None
-        self.football = self.football_watcher = self.wrapped_store = self.journeys = None
+        self.football = self.football_watcher = self.wrapped_store = self.journeys = self.downloads = None
         self.displays, self.display_server = NoDisplays(), None
         self.rooms = FakeRooms()
         self.computers = Computers()
@@ -4705,13 +4706,25 @@ def test_a_login_with_the_old_password_never_outlives_a_change(npm, monkeypatch)
 
 # The Wrapped
 
+# November's top songs: two with Navidrome's id, and one SoulSync gave none for.
+NOVEMBER_TRACKS = [
+    {"name": "Song One", "artist": "Artist Two", "plays": 20, "album": "Album One", "song": "s1", "picture": 0},
+    {"name": "Song Two", "artist": "Artist Two", "plays": 12, "album": None, "song": "s2", "picture": 1},
+    {"name": "Song Three", "artist": "Artist Two", "plays": 9, "album": None, "song": None, "picture": None},
+]
+
+
 def _wrapped_store(files):
     """Two saved Wrappeds, made up: October's with a picture, and November's, the newest, with two."""
     store = WrappedStore(str(files / "wrapped"))
+    # October's was made before the songs' ids were kept, so its song has no "song" at all.
     store.save({"key": "2026-10", "kind": "month", "plays": 300, "told": True,
-                "top_artists": [{"name": "Artist One", "plays": 40, "picture": 0}]}, [(b"october", "image/jpeg")])
+                "top_artists": [{"name": "Artist One", "plays": 40, "picture": 0}],
+                "top_tracks": [{"name": "Song Four", "artist": "Artist One", "plays": 7}]},
+               [(b"october", "image/jpeg")])
     store.save({"key": "2026-11", "kind": "month", "plays": 480, "told": False,
-                "top_artists": [{"name": "Artist Two", "plays": 50, "picture": 1}]},
+                "top_artists": [{"name": "Artist Two", "plays": 50, "picture": 1}],
+                "top_tracks": NOVEMBER_TRACKS},
                [(b"first", "image/webp"), (b"second", "image/png")])
     return store
 
@@ -4732,7 +4745,8 @@ def test_wrapped_api_newest(wrapped_served):
     assert answer["keys"] == ["2026-11", "2026-10"]
     # Whether the phone was told is the watcher's own, not the page's.
     assert answer["wrapped"] == {"key": "2026-11", "kind": "month", "plays": 480,
-                                 "top_artists": [{"name": "Artist Two", "plays": 50, "picture": 1}]}
+                                 "top_artists": [{"name": "Artist Two", "plays": 50, "picture": 1}],
+                                 "top_tracks": NOVEMBER_TRACKS}
     status, _, body = _ask(wrapped_served, "/api/wrapped?key=2026-10")
     assert status == 200 and json.loads(body)["wrapped"]["plays"] == 300
     assert json.loads(body)["keys"] == ["2026-11", "2026-10"]
@@ -4762,22 +4776,362 @@ def test_wrapped_key_checked(wrapped_served):
         assert status == 404 and not json.loads(body)["success"], query
 
 
+class FakeDownloads:
+    """Stands in for the brain's Downloads: the library it gives, or None while Navidrome isn't set up."""
+
+    def __init__(self, library):
+        self._library = library
+
+    def library(self):
+        return self._library
+
+
+class FakeClipLibrary:
+    """Stands in for the NavidromeLibrary a Wrapped's clips come from: the songs it has, and failing when told to."""
+
+    def __init__(self, songs=None, fails=None, error=None, sound=None, hold=None):
+        """
+        Args:
+            songs: What Navidrome says of each song it has, by id: one not here is one it hasn't got.
+            fails: "song" or "clip", to raise the error when that is asked for.
+            error: What it raises, a NavidromeError if none is given.
+            sound: What every clip is, if more than a few bytes which name its song is wanted.
+            hold: An Event which a clip waits for, so another can be asked for while it's being made.
+        """
+        self.songs, self.fails, self.error = songs or {}, fails, error or NavidromeError("down")
+        self.sound, self.hold = sound, hold
+        # Each song looked up, each clip asked for - its song and where it starts - and the rate it was asked at.
+        self.looked, self.asked, self.rates = [], [], []
+        # Set when the first clip is asked for.
+        self.began = threading.Event()
+
+    def song(self, song_id):
+        self.looked.append(song_id)
+        if self.fails == "song":
+            raise self.error
+        return self.songs.get(song_id)
+
+    def clip(self, song_id, start, bitrate=CLIP_BITRATE):
+        self.asked.append((song_id, start))
+        self.rates.append(bitrate)
+        self.began.set()
+        if self.hold is not None:
+            self.hold.wait(5)
+        if self.fails == "clip":
+            raise self.error
+        return b"mp3 " + song_id.encode() if self.sound is None else self.sound
+
+
+def _navidrome(page, songs=None, **options):
+    """Gives a page's brain a Navidrome of made-up songs to play clips from, and returns it."""
+    library = FakeClipLibrary(songs, **options)
+    page.brain.downloads = FakeDownloads(library)
+    return library
+
+
+# A clip long enough to ask a part of: 512 bytes, each of which is its place in it, as far as a byte goes.
+CLIP_SOUND = bytes(range(256)) * 2
+
+
+def test_wrapped_clip_plays_the_wrappeds_own_song_from_a_third_in(wrapped_served):
+    library = _navidrome(wrapped_served, {"s1": {"duration": 100}, "s2": {"duration": 240}})
+    status, headers, body = _ask(wrapped_served, "/api/wrapped/clip?key=2026-11&n=1")
+    assert (status, headers["Content-Type"], body) == (200, "audio/mpeg", b"mp3 s2")
+    assert library.asked == [("s2", 80)]
+    # It says it can be asked for a part of: Safari plays nothing from a server which doesn't.
+    assert headers["Accept-Ranges"] == "bytes"
+    for name, value in page_module.SAFETY_HEADERS.items():
+        assert headers[name] == value
+    # Places count from 0, as the pictures do, and a third of 100 seconds is 33 whole ones.
+    status, headers, body = _ask(wrapped_served, "/api/wrapped/clip?key=2026-11&n=0")
+    assert (status, headers["Content-Type"], body) == (200, "audio/mpeg", b"mp3 s1")
+    assert library.asked == [("s2", 80), ("s1", 33)]
+    assert library.looked == ["s2", "s1"]
+
+
+@pytest.mark.parametrize("song, start", [
+    ({"duration": 240}, 80), ({"duration": 5}, 1), ({"duration": 2}, 0),
+    # With no length it starts at the start - and with anything else than a whole number of seconds, which
+    # is all Navidrome's start can be: a float would be sent as 80.0.
+    ({}, 0), ({"duration": None}, 0), ({"duration": 0}, 0), ({"duration": -90}, 0),
+    ({"duration": "240"}, 0), ({"duration": 240.5}, 0)])
+def test_wrapped_clip_starts_a_third_in_only_if_the_song_says_how_long_it_is(wrapped_served, song, start):
+    library = _navidrome(wrapped_served, {"s2": song})
+    assert _ask(wrapped_served, "/api/wrapped/clip?key=2026-11&n=1")[0] == 200
+    assert library.asked == [("s2", start)] and type(library.asked[0][1]) is int
+
+
+@pytest.mark.parametrize("song, rate", [
+    # Navidrome sends an MP3 at CLIP_BITRATE or less as stored, from its start, unless it's asked for under its own
+    # rate: so 32 under it, which is converted from where it's told, but never under 64.
+    ({"suffix": "mp3", "bitRate": 128}, 96), ({"suffix": "MP3", "bitRate": 128}, 96),
+    ({"suffix": "mp3", "bitRate": 192}, 160), ({"suffix": "mp3", "bitRate": 96}, 64),
+    ({"suffix": "mp3", "bitRate": 65}, 64), ({"suffix": "mp3", "bitRate": 64}, 64),
+    # And down to a rate an MP3 is made at, as 32 under the average rate of a file whose rate varies can fall
+    # between two: one asked for between them is made at another, while the clip is cut at the size of 30 seconds
+    # at the rate asked.
+    ({"suffix": "mp3", "bitRate": 163}, 128), ({"suffix": "mp3", "bitRate": 118}, 80),
+    ({"suffix": "mp3", "bitRate": 145}, 112), ({"suffix": "mp3", "bitRate": 191}, 128),
+    ({"suffix": "mp3", "bitRate": 100}, 64), ({"suffix": "mp3", "bitRate": 97}, 64),
+    # Under 64 it's asked for at its own rate, as any less would be under 64: then it's sent as stored, from its
+    # start, and the clip's size, which follows the rate asked for, keeps it to 30 seconds of the song.
+    ({"suffix": "mp3", "bitRate": 63}, 63), ({"suffix": "mp3", "bitRate": 48}, 48),
+    ({"suffix": "MP3", "bitRate": 32}, 32),
+    # Anything else is converted whatever its rate: a FLAC, and an MP3 above CLIP_BITRATE.
+    ({"suffix": "flac", "bitRate": 900}, 192), ({"suffix": "flac", "bitRate": 128}, 192),
+    ({"suffix": "flac", "bitRate": 48}, 192),
+    ({"suffix": "mp3", "bitRate": 193}, 192), ({"suffix": "mp3", "bitRate": 320}, 192),
+    # So a song which isn't an MP3 is asked for at CLIP_BITRATE when its rate isn't known too: none, 0 or less,
+    # or one which isn't a whole number.
+    ({"suffix": "flac"}, 192), ({"suffix": "FLAC", "bitRate": 0}, 192), ({"suffix": "flac", "bitRate": -48}, 192),
+    ({"suffix": "ogg", "bitRate": None}, 192), ({"suffix": "m4a", "bitRate": "128"}, 192),
+    ({"suffix": "flac", "bitRate": True}, 192),
+    # Nor is one which isn't known to be an MP3, with its suffix missing or not text, any different.
+    ({}, 192), ({"bitRate": 128}, 192), ({"bitRate": 0}, 192), ({"suffix": ["mp3"], "bitRate": 128}, 192),
+    ({"suffix": None, "bitRate": 48}, 192)])
+def test_wrapped_clip_is_asked_for_at_a_rate_which_keeps_it_to_30_seconds(wrapped_served, song, rate):
+    library = _navidrome(wrapped_served, {"s2": {"duration": 240, **song}})
+    assert _ask(wrapped_served, "/api/wrapped/clip?key=2026-11&n=1")[0] == 200
+    # Asked to start a third of the way in, whichever the rate: Navidrome starts there unless it sends the file as
+    # stored, as it does an MP3 at 64 or under.
+    assert library.asked == [("s2", 80)] and library.rates == [rate] and type(library.rates[0]) is int
+
+
+@pytest.mark.parametrize("song", [
+    {"suffix": "mp3"}, {"suffix": "MP3", "bitRate": 0}, {"suffix": "mp3", "bitRate": -48},
+    {"suffix": "mp3", "bitRate": None}, {"suffix": "mp3", "bitRate": "128"}, {"suffix": "mp3", "bitRate": 128.0},
+    {"suffix": "mp3", "bitRate": True}])
+def test_wrapped_clip_404s_for_an_mp3_whose_rate_isnt_known(wrapped_served, song):
+    # Navidrome sends an MP3 at the rate asked for or less as stored, from its start. What rate that is isn't
+    # known, so a clip of it - cut at the size of 30 seconds at the rate asked - could hold far more than that.
+    library = _navidrome(wrapped_served, {"s2": {"duration": 240, **song}})
+    status, headers, body = _ask(wrapped_served, "/api/wrapped/clip?key=2026-11&n=1")
+    assert status == 404 and headers["Content-Type"] == "application/json"
+    assert json.loads(body) == {"success": False, "message": "There's no such song."}
+    # Navidrome was asked what the song is, and not for a clip.
+    assert library.looked == ["s2"] and library.asked == [] and library.rates == []
+
+
+@pytest.mark.parametrize("asked, first, last", [
+    # Safari looks at two bytes, then asks for the rest.
+    ("bytes=0-1", 0, 1), ("bytes=2-", 2, 511), ("bytes=0-", 0, 511), ("bytes=100-199", 100, 199),
+    ("bytes=100-", 100, 511), ("bytes=511-511", 511, 511),
+    # A span which runs past the end gives as far as it goes; the last bytes are asked for from the end.
+    ("bytes=500-99999", 500, 511), ("bytes=-10", 502, 511), ("bytes=-99999", 0, 511),
+    # The unit's name is any case.
+    ("Bytes=0-1", 0, 1)])
+def test_wrapped_clip_answers_the_range_which_is_asked_for(wrapped_served, asked, first, last):
+    _navidrome(wrapped_served, {"s2": {"duration": 240}}, sound=CLIP_SOUND)
+    status, headers, body = _ask(wrapped_served, "/api/wrapped/clip?key=2026-11&n=1", Range=asked)
+    assert (status, body) == (206, CLIP_SOUND[first:last + 1])
+    assert headers["Content-Range"] == f"bytes {first}-{last}/512"
+    assert headers["Content-Length"] == str(last - first + 1)
+    assert headers["Accept-Ranges"] == "bytes" and headers["Content-Type"] == "audio/mpeg"
+    for name, value in page_module.SAFETY_HEADERS.items():
+        assert headers[name] == value
+
+
+@pytest.mark.parametrize("asked", [
+    # Starting at or past the end, asking for the last none of it, or the last before the first.
+    "bytes=512-", "bytes=512-600", "bytes=99999-", "bytes=-0", "bytes=5-2",
+    # More than one range, and what isn't well formed.
+    "bytes=0-1,5-6", "bytes=0-1, 10-", "bytes=", "bytes=-", "bytes=abc", "bytes=1-x", "bytes=0x10-20", "bytes=+1-2",
+    "bytes=1 -2", "bytes=0-1-2", "bytes=1.5-2"])
+def test_wrapped_clip_416s_a_range_which_cant_be_given(wrapped_served, asked):
+    _navidrome(wrapped_served, {"s2": {"duration": 240}}, sound=CLIP_SOUND)
+    status, headers, body = _ask(wrapped_served, "/api/wrapped/clip?key=2026-11&n=1", Range=asked)
+    assert status == 416 and headers["Content-Range"] == "bytes */512"
+    assert headers["Content-Type"] == "application/json"
+    assert json.loads(body) == {"success": False, "message": "That part of the clip isn't there."}
+    for name, value in page_module.SAFETY_HEADERS.items():
+        assert headers[name] == value
+
+
+@pytest.mark.parametrize("asked", ["items=0-1", "bits=5-6", "garbage", "0-1", ""])
+def test_wrapped_clip_sends_all_of_it_for_a_range_which_isnt_in_bytes(wrapped_served, asked):
+    # As browsers expect: a range in another unit, or none, is ignored.
+    _navidrome(wrapped_served, {"s2": {"duration": 240}}, sound=CLIP_SOUND)
+    status, headers, body = _ask(wrapped_served, "/api/wrapped/clip?key=2026-11&n=1", Range=asked)
+    assert (status, body) == (200, CLIP_SOUND)
+    assert headers["Accept-Ranges"] == "bytes" and "Content-Range" not in headers
+
+
+def test_wrapped_clip_is_made_once_for_all_the_ranges_asked_of_it(wrapped_served):
+    library = _navidrome(wrapped_served, {"s1": {"duration": 90}, "s2": {"duration": 240}}, sound=CLIP_SOUND)
+    path = "/api/wrapped/clip?key=2026-11&n=1"
+    # As Safari asks: two bytes, the rest, the end - and then all of it, as a plain request would.
+    assert _ask(wrapped_served, path, Range="bytes=0-1")[2] == CLIP_SOUND[:2]
+    assert _ask(wrapped_served, path, Range="bytes=2-")[2] == CLIP_SOUND[2:]
+    assert _ask(wrapped_served, path, Range="bytes=-10")[2] == CLIP_SOUND[-10:]
+    assert _ask(wrapped_served, path)[2] == CLIP_SOUND
+    assert library.looked == ["s2"] and library.asked == [("s2", 80)]
+    # Another place is another clip.
+    assert _ask(wrapped_served, "/api/wrapped/clip?key=2026-11&n=0")[0] == 200
+    assert library.asked == [("s2", 80), ("s1", 30)]
+
+
+def test_wrapped_clip_keeps_the_last_four_and_drops_the_oldest(wrapped_served):
+    # A Wrapped of five songs.
+    wrapped_served.brain.wrapped_store.save({"key": "2026-09", "kind": "month", "plays": 1, "top_tracks": [
+        {"name": "Song One", "song": "t0"}, {"name": "Song Two", "song": "t1"}, {"name": "Song Three", "song": "t2"},
+        {"name": "Song Four", "song": "t3"}, {"name": "Song Five", "song": "t4"}]}, [])
+    library = _navidrome(wrapped_served, {f"t{place}": {"duration": 90} for place in range(5)})
+
+    def ask(place):
+        return _ask(wrapped_served, f"/api/wrapped/clip?key=2026-09&n={place}")
+
+    for place in range(4):
+        assert ask(place)[0] == 200
+    assert [song for song, _ in library.asked] == ["t0", "t1", "t2", "t3"]
+    # A fifth takes the room of the first, which was the oldest, and of no other.
+    assert ask(4)[2] == b"mp3 t4"
+    assert len(library.asked) == 5
+    for place in (1, 2, 3, 4):
+        assert ask(place)[0] == 200
+    assert len(library.asked) == 5
+    assert ask(0)[2] == b"mp3 t0"
+    assert library.asked[5:] == [("t0", 30)]
+
+
+def test_wrapped_clip_isnt_kept_for_another_song_in_its_place(wrapped_served):
+    library = _navidrome(wrapped_served, {"s2": {"duration": 240}, "s9": {"duration": 90}})
+    path = "/api/wrapped/clip?key=2026-11&n=1"
+    assert _ask(wrapped_served, path)[2] == b"mp3 s2"
+    # The Wrapped is made again, with another song second.
+    wrapped_served.brain.wrapped_store.save({"key": "2026-11", "kind": "month", "plays": 480, "top_tracks": [
+        {"name": "Song One", "song": "s1"}, {"name": "Song Six", "song": "s9"}]}, [])
+    assert _ask(wrapped_served, path)[2] == b"mp3 s9"
+    assert library.asked == [("s2", 80), ("s9", 30)]
+
+
+def test_wrapped_clip_which_couldnt_be_had_is_asked_for_again_and_one_which_was_isnt(wrapped_served):
+    library = _navidrome(wrapped_served, {}, fails="clip")
+    path = "/api/wrapped/clip?key=2026-11&n=1"
+    assert _ask(wrapped_served, path)[0] == 404
+    library.songs["s2"] = {"duration": 240}
+    assert _ask(wrapped_served, path)[0] == 502
+    library.fails = None
+    assert _ask(wrapped_served, path)[2] == b"mp3 s2"
+    assert _ask(wrapped_served, path)[2] == b"mp3 s2"
+    assert library.looked == ["s2", "s2", "s2"] and library.asked == [("s2", 80), ("s2", 80)]
+
+
+def test_wrapped_clip_asked_for_while_it_is_being_made_waits_rather_than_asks_again(wrapped_served):
+    hold = threading.Event()
+    library = _navidrome(wrapped_served, {"s2": {"duration": 240}}, sound=CLIP_SOUND, hold=hold)
+    answered = []
+
+    def ask(asked):
+        status, _, body = _ask(wrapped_served, "/api/wrapped/clip?key=2026-11&n=1", Range=asked)
+        answered.append((status, body))
+
+    # Safari asks for a clip's ranges on several connections at once.
+    first = threading.Thread(target=ask, args=("bytes=0-1",))
+    second = threading.Thread(target=ask, args=("bytes=2-",))
+    try:
+        first.start()
+        assert library.began.wait(5)
+        second.start()
+        # Long enough for it to be waiting on the first's clip, as it should: this can pass without that, never fail.
+        time.sleep(0.3)
+    finally:
+        hold.set()
+    first.join(5)
+    second.join(5)
+    assert sorted(answered) == sorted([(206, CLIP_SOUND[:2]), (206, CLIP_SOUND[2:])])
+    assert library.asked == [("s2", 80)]
+
+
+def test_wrapped_clip_404s(wrapped_served):
+    library = _navidrome(wrapped_served, {"s1": {"duration": 90}, "s2": {"duration": 240}})
+    store = wrapped_served.brain.wrapped_store
+    # Wrappeds which keep their songs oddly: with no id for any of them, or no songs at all.
+    store.save({"key": "2026-09", "kind": "month", "plays": 1, "top_tracks": [
+        5, {"name": "Song Five", "song": 7}, {"song": ""}, {"song": ["s1"]}, {"song": None}]}, [])
+    store.save({"key": "2026-08", "kind": "month", "plays": 1, "top_tracks": "s1"}, [])
+    store.save({"key": "2026-07", "kind": "month", "plays": 1}, [])
+    for query in (
+            # A place which isn't one digit, or isn't in the list - three songs here, and Navidrome has two.
+            "key=2026-11&n=3", "key=2026-11&n=5", "key=2026-11&n=9", "key=2026-11&n=-1", "key=2026-11&n=x",
+            "key=2026-11&n=1.0", "key=2026-11&n=", "key=2026-11&n=%201", "key=2026-11&n=1%0A", "key=2026-11&n=01",
+            "key=2026-11&n=10", "key=2026-11&n=%D9%A1", "key=2026-11&n=99999999999999999999", "key=2026-11",
+            # A Wrapped which isn't there, or a key which isn't one.
+            "n=1", "key=&n=1", "key=2026-12&n=1", "key=../x&n=1", "key=2026-13x&n=1", "key=2025-01&n=1",
+            "key=2026-11/../2026-10&n=1", "key=2026-11.json&n=1",
+            # A song without an id: October's, made before they were kept, November's third, which SoulSync gave
+            # none for, and the odd ones.
+            "key=2026-10&n=0", "key=2026-11&n=2", "key=2026-09&n=0", "key=2026-09&n=1", "key=2026-09&n=2",
+            "key=2026-09&n=3", "key=2026-09&n=4", "key=2026-08&n=0", "key=2026-07&n=0"):
+        status, headers, body = _ask(wrapped_served, f"/api/wrapped/clip?{query}")
+        assert status == 404 and headers["Content-Type"] == "application/json", query
+        assert json.loads(body) == {"success": False, "message": "There's no such song."}, query
+    # Asking for a part of a song which isn't there doesn't change that.
+    status, _, body = _ask(wrapped_served, "/api/wrapped/clip?key=2026-11&n=2", Range="bytes=0-1")
+    assert status == 404 and json.loads(body) == {"success": False, "message": "There's no such song."}
+    # None of it got as far as Navidrome.
+    assert library.looked == [] and library.asked == []
+    # A song which Navidrome hasn't got - taken out of the library since its id was kept.
+    library = _navidrome(wrapped_served, {"s2": {"duration": 240}})
+    status, _, body = _ask(wrapped_served, "/api/wrapped/clip?key=2026-11&n=0")
+    assert status == 404 and json.loads(body) == {"success": False, "message": "There's no such song."}
+    assert library.looked == ["s1"] and library.asked == []
+    # Navidrome which isn't set up, and a brain with no downloads at all.
+    for downloads in (FakeDownloads(None), None):
+        wrapped_served.brain.downloads = downloads
+        status, _, body = _ask(wrapped_served, "/api/wrapped/clip?key=2026-11&n=1")
+        assert status == 404 and json.loads(body) == {"success": False, "message": "There's no such song."}
+    # And with no Wrappeds kept at all.
+    _navidrome(wrapped_served, {"s2": {"duration": 240}})
+    wrapped_served.brain.wrapped_store = None
+    status, _, body = _ask(wrapped_served, "/api/wrapped/clip?key=2026-11&n=1")
+    assert status == 404 and json.loads(body) == {"success": False, "message": "There's no such song."}
+
+
+@pytest.mark.parametrize("fails", ["song", "clip"])
+@pytest.mark.parametrize("error", [
+    NavidromeError("secret-token at navidrome.example, song s2"),
+    requests.ConnectionError("Max retries with url: http://navidrome.example/rest/stream?t=secret-token&id=s2"),
+    ValueError("secret-token at navidrome.example, song s2")], ids=lambda error: type(error).__name__)
+def test_wrapped_clip_502_when_navidrome_fails(wrapped_served, caplog, fails, error):
+    _navidrome(wrapped_served, {"s2": {"duration": 240}}, fails=fails, error=error)
+    with caplog.at_level(logging.WARNING):
+        status, headers, body = _ask(wrapped_served, "/api/wrapped/clip?key=2026-11&n=1")
+    assert status == 502 and headers["Content-Type"] == "application/json"
+    assert json.loads(body) == {"success": False, "message": "Navidrome couldn't play it."}
+    # Only the kind of error is logged: its words can hold Navidrome's address and the token, and nor are the
+    # Wrapped, its song's id or its name.
+    logged = "\n".join(caplog.messages)
+    assert type(error).__name__ in logged
+    for private in ("secret-token", "navidrome.example", "2026-11", "s2", "Song Two", "Artist Two"):
+        assert private not in logged, private
+
+
 def test_wrapped_needs_login(npm, files):
     npm.brain.wrapped_store = _wrapped_store(files)
+    library = _navidrome(npm, {"s1": {"duration": 90}})
     # The page itself is open before a login, as the settings page's own files are.
-    for path in ("/wrapped", "/wrapped?key=2026-10", "/wrapped.js", "/wrapped.css", "/Outfit.woff2"):
+    for path in ("/wrapped", "/wrapped?key=2026-10", "/wrapped.js", "/wrapped_story.js", "/wrapped_cards.js",
+                 "/wrapped_sound.js", "/wrapped_image.js", "/wrapped.css", "/wrapped_cards.css", "/Outfit.woff2",
+                 "/BricolageGrotesque.woff2"):
         assert _through_npm(npm, path)[0] == 200, path
     # What it shows isn't.
-    for path in ("/api/wrapped", "/api/wrapped?key=2026-10", "/api/wrapped/picture?key=2026-11&n=0"):
+    for path in ("/api/wrapped", "/api/wrapped?key=2026-10", "/api/wrapped/picture?key=2026-11&n=0",
+                 "/api/wrapped/clip?key=2026-11&n=0"):
         status, _, body = _through_npm(npm, path)
         assert (status, json.loads(body)) == (401, {"success": False, "message": "Log in first."}), path
     _, token = _log_in(npm)
     status, _, body = _through_npm(npm, "/api/wrapped", cookie=token)
     assert status == 200 and json.loads(body)["wrapped"]["key"] == "2026-11"
     assert _through_npm(npm, "/api/wrapped/picture?key=2026-11&n=0", cookie=token)[2] == b"first"
+    status, headers, body = _through_npm(npm, "/api/wrapped/clip?key=2026-11&n=0", cookie=token)
+    assert (status, headers["Content-Type"], body) == (200, "audio/mpeg", b"mp3 s1")
     # On the tailnet, only the logins allowed.
     assert _ask(npm, "/api/wrapped", login="someone@else.com")[0] == 403
     assert _ask(npm, "/api/wrapped/picture?key=2026-11&n=0", login=None)[0] == 403
+    assert _ask(npm, "/api/wrapped/clip?key=2026-11&n=0", login="someone@else.com")[0] == 403
+    assert _ask(npm, "/api/wrapped/clip?key=2026-11&n=0", login=None)[0] == 403
+    # Only the logged-in one got as far as Navidrome.
+    assert library.looked == ["s1"] and library.asked == [("s1", 30)]
 
 
 def test_wrapped_files_served(wrapped_served):
@@ -4785,18 +5139,64 @@ def test_wrapped_files_served(wrapped_served):
     assert status == 200 and headers["Content-Type"] == "text/html; charset=utf-8"
     for name, value in page_module.SAFETY_HEADERS.items():
         assert headers[name] == value
-    # Its own script and style, and nothing inline, which its Content-Security-Policy wouldn't run or use.
-    assert b'<script src="wrapped.js" defer></script>' in page and b'href="wrapped.css"' in page
-    assert re.findall(rb"<script[^>]*>", page) == [b'<script src="wrapped.js" defer>']
+    # Its own scripts, each after those it uses (the story's words, the cards, the sound, the saved picture, and
+    # last the page's, which runs them) and style, and nothing inline, which its Content-Security-Policy wouldn't
+    # run or use. Its font is asked for as soon as the page is.
+    assert re.findall(rb"<script[^>]*>", page) == [
+        b'<script src="wrapped_story.js" defer>', b'<script src="wrapped_cards.js" defer>',
+        b'<script src="wrapped_sound.js" defer>', b'<script src="wrapped_image.js" defer>',
+        b'<script src="wrapped.js" defer>']
+    assert page.count(b"</script>") == 5 and b'<script src="wrapped.js" defer></script>' in page
+    assert b'href="wrapped.css"' in page and b'href="BricolageGrotesque.woff2"' in page
+    # The cards' looks after the stage's, so that a card's own style is the one which holds.
+    assert page.index(b'href="wrapped.css"') < page.index(b'href="wrapped_cards.css"')
     assert b"<style" not in page and b" style=" not in page and b"http" not in page
     status, headers, script = _ask(wrapped_served, "/wrapped.js")
     assert status == 200 and headers["Content-Type"] == "text/javascript; charset=utf-8"
     assert b'"/api/wrapped' in script and b'"/api/wrapped/picture' in script and b"innerHTML" not in script
     status, headers, style = _ask(wrapped_served, "/wrapped.css")
     assert status == 200 and headers["Content-Type"] == "text/css; charset=utf-8"
-    assert b'url("Outfit.woff2")' in style and b"prefers-reduced-motion" in style
+    assert b'url("BricolageGrotesque.woff2")' in style and b"prefers-reduced-motion" in style
+    # The CSP allows no picture but the page's own, so nothing in the style is a data or blob address.
+    assert b"data:" not in style and b"blob:" not in style
+    status, headers, cards = _ask(wrapped_served, "/wrapped_cards.css")
+    assert status == 200 and headers["Content-Type"] == "text/css; charset=utf-8"
+    for name, value in page_module.SAFETY_HEADERS.items():
+        assert headers[name] == value
+    assert b".card-intro" in cards and b"data:" not in cards and b"blob:" not in cards and b"url(" not in cards
     # Not one of the settings page's own files, so changing it never reloads a settings page left open.
     assert not any(name.startswith("wrapped") for name in page_module.PAGE_FILES)
+
+
+@pytest.mark.parametrize("name, sets", [("wrapped_cards.js", b"NovaWrappedCards"), ("wrapped_sound.js", b"NovaWrappedSound"),
+                                        ("wrapped_image.js", b"NovaWrappedImage")])
+def test_wrapped_other_scripts_served(wrapped_served, name, sets):
+    status, headers, script = _ask(wrapped_served, f"/{name}")
+    assert status == 200 and headers["Content-Type"] == "text/javascript; charset=utf-8"
+    for header, value in page_module.SAFETY_HEADERS.items():
+        assert headers[header] == value
+    # Whatever it puts on the page goes on as text, never as markup. Each script sets its one global, which the
+    # page looks for (the story plays without the sound's and the saved picture's, but they are there now).
+    assert sets in script and b"innerHTML" not in script
+
+
+def test_wrapped_font_served(wrapped_served):
+    # Its own typeface, bundled so nothing is fetched from another site, as Outfit is for the other pages.
+    status, headers, font = _ask(wrapped_served, "/BricolageGrotesque.woff2")
+    assert status == 200 and headers["Content-Type"] == "font/woff2" and font[:4] == b"wOF2"
+    for name, value in page_module.SAFETY_HEADERS.items():
+        assert headers[name] == value
+    # Its licence comes with it in the repository, not over the page, as Outfit's does.
+    assert _ask(wrapped_served, "/BricolageGrotesque-OFL.txt")[0] == 404
+
+
+def test_wrapped_story_script_served(wrapped_served):
+    status, headers, script = _ask(wrapped_served, "/wrapped_story.js")
+    assert status == 200 and headers["Content-Type"] == "text/javascript; charset=utf-8"
+    for name, value in page_module.SAFETY_HEADERS.items():
+        assert headers[name] == value
+    # The words of the story alone: it makes no markup, and sets the one global the page's scripts after it use.
+    assert b"NovaWrappedStory" in script and b"innerHTML" not in script
 
 
 # The plans page
