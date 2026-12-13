@@ -3779,7 +3779,8 @@ def test_a_wake_word_confidence_saved_is_sent_to_each_satellite(brain, connect, 
     connected(brain, "kitchen").home = SimpleNamespace(area="Kitchen", device_id="devkitchen")
     assert wait_for(lambda: bedroom.messages("state") and kitchen.messages("state"))
     # A film in the kitchen only.
-    brain.media = SimpleNamespace(playing_in=lambda area, devices, speakers: ["Kitchen TV"] if area == "Kitchen" else [])
+    brain.media = SimpleNamespace(
+        playing_in=lambda area, devices, speakers, songs=(): ["Kitchen TV"] if area == "Kitchen" else [])
 
     assert brain.apply_settings({("thresholds", name): 0.6}) == []
     assert wait_for(lambda: len(bedroom.messages("state")) == len(kitchen.messages("state")) == 2)
