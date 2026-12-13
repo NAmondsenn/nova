@@ -13,17 +13,25 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).parent.parent
 MAC = ROOT / "scripts" / "mac"
 SCRIPT = MAC / "update_mac.sh"
 STOP = MAC / "stop_nova.sh"
 DEPLOY = ROOT / "scripts" / "deploy_mac.sh"
+
+# update_mac.sh keeps the code before, and puts it back, with rsync, which every Mac has. Where it's
+# missing, a test which runs an update as far as that is skipped, as one which decodes real audio is
+# without ffmpeg (test_navidrome.py) - rather than failing, or passing only because nothing was kept.
+needs_rsync = pytest.mark.skipif(shutil.which("rsync") is None, reason="needs rsync")
 
 OLD = "a" * 40
 NEW = "b" * 40
@@ -184,6 +192,7 @@ class Mac:
         assert not (self.folder / "job.json").exists()
 
 
+@needs_rsync
 def test_an_install_that_confirms_writes_no_result(tmp_path):
     mac = Mac(tmp_path)
     process = mac.run(STUB_CONFIRMS="1")
@@ -202,6 +211,7 @@ def test_an_install_that_confirms_writes_no_result(tmp_path):
     mac.assert_cleaned()
 
 
+@needs_rsync
 def test_no_confirmation_takes_everything_back(tmp_path):
     mac = Mac(tmp_path)
     process = mac.run(NOVA_CONFIRM_WAIT="2")
@@ -217,6 +227,7 @@ def test_no_confirmation_takes_everything_back(tmp_path):
     mac.assert_cleaned()
 
 
+@needs_rsync
 def test_a_failed_install_is_taken_back_with_its_last_line(tmp_path):
     mac = Mac(tmp_path)
     process = mac.run(STUB_INSTALL="fail")
@@ -229,6 +240,7 @@ def test_a_failed_install_is_taken_back_with_its_last_line(tmp_path):
     mac.assert_cleaned()
 
 
+@needs_rsync
 def test_a_signing_failure_takes_back_with_its_own_note(tmp_path):
     mac = Mac(tmp_path)
     process = mac.run(STUB_INSTALL="sign")
@@ -241,6 +253,7 @@ def test_a_signing_failure_takes_back_with_its_own_note(tmp_path):
     mac.assert_cleaned()
 
 
+@needs_rsync
 def test_an_exit_3_without_the_signing_line_is_an_ordinary_failure(tmp_path):
     # Any command under install.sh's set -e can end it with 3, rsync's own among them.
     mac = Mac(tmp_path)
@@ -259,6 +272,7 @@ def test_the_signing_line_looked_for_is_the_one_install_sh_says():
     assert said in INSTALL_STUB
 
 
+@needs_rsync
 def test_an_ad_hoc_rebuild_leaves_its_note(tmp_path):
     from voice_assistant.update_state import UpdateState
     mac = Mac(tmp_path)
@@ -269,12 +283,14 @@ def test_an_ad_hoc_rebuild_leaves_its_note(tmp_path):
     assert UpdateState(str(mac.folder))._needs_you() == [{"why": ADHOC, "command": ""}]
 
 
+@needs_rsync
 def test_a_certificate_rebuild_leaves_no_note(tmp_path):
     mac = Mac(tmp_path)
     mac.run(STUB_CONFIRMS="1")
     assert not (mac.folder / "notes").exists()
 
 
+@needs_rsync
 def test_an_ad_hoc_rebuild_taken_back_takes_its_note_back(tmp_path):
     mac = Mac(tmp_path)
     # Notes from before this run, the same note among them, from an earlier rebuild.
@@ -287,12 +303,14 @@ def test_an_ad_hoc_rebuild_taken_back_takes_its_note_back(tmp_path):
     assert not (mac.folder / "notes.before").exists()
 
 
+@needs_rsync
 def test_an_ad_hoc_rebuild_taken_back_leaves_no_notes_if_there_were_none(tmp_path):
     mac = Mac(tmp_path)
     mac.run(STUB_INSTALL="adhoc")
     assert not (mac.folder / "notes").exists()
 
 
+@needs_rsync
 def test_the_installs_output_reaches_the_log_as_it_runs(tmp_path):
     mac = Mac(tmp_path)
     process = subprocess.Popen(["/bin/bash", str(mac.folder / "update_mac.sh")], cwd="/",
@@ -324,6 +342,7 @@ def test_no_python_says_so_in_the_log(tmp_path):
     mac.assert_old()
 
 
+@needs_rsync
 def test_the_venv_is_kept_only_when_the_packages_change(tmp_path):
     same = Mac(tmp_path / "same")
     same.run(STUB_INSTALL="fail")
@@ -356,6 +375,7 @@ def test_nova_which_wont_stop_changes_nothing(tmp_path):
     mac.assert_cleaned()
 
 
+@needs_rsync
 def test_the_confirm_wait_counts_seconds_waited(tmp_path):
     script = SCRIPT.read_text()
     code = "\n".join(line for line in script.splitlines() if not line.lstrip().startswith("#"))
@@ -371,6 +391,7 @@ def test_the_confirm_wait_counts_seconds_waited(tmp_path):
     assert mac.result()["error"] == NO_CONFIRM
 
 
+@needs_rsync
 def test_a_hold_is_waited_on_then_gone_ahead_with(tmp_path):
     mac = Mac(tmp_path)
     (mac.folder / "hold").write_text("")
@@ -383,6 +404,7 @@ def test_a_hold_is_waited_on_then_gone_ahead_with(tmp_path):
     assert (mac.app / "COMMIT").read_text().strip() == NEW
 
 
+@needs_rsync
 def test_the_log_says_each_step_and_how_long_it_held(tmp_path):
     # As the hand checks read it: the hold, the stop, the snapshot, the install and the confirmation.
     mac = Mac(tmp_path)
@@ -401,6 +423,7 @@ def test_the_log_says_each_step_and_how_long_it_held(tmp_path):
     assert "Keeping the code before" in said
 
 
+@needs_rsync
 def test_being_stopped_part_way_takes_it_back(tmp_path):
     mac = Mac(tmp_path)
     process = subprocess.Popen(["/bin/bash", str(mac.folder / "update_mac.sh")], cwd="/",
@@ -422,6 +445,7 @@ def test_being_stopped_part_way_takes_it_back(tmp_path):
     mac.assert_cleaned()
 
 
+@needs_rsync
 def test_a_stale_confirmed_does_not_confirm(tmp_path):
     mac = Mac(tmp_path)
     # From an earlier update which held this very version.
@@ -431,6 +455,7 @@ def test_a_stale_confirmed_does_not_confirm(tmp_path):
     assert mac.result()["error"] == NO_CONFIRM
 
 
+@needs_rsync
 def test_paths_with_spaces_install_and_confirm(tmp_path):
     mac = Mac(tmp_path / "a home", under="Library/Application Support")
     process = mac.run(STUB_CONFIRMS="1")
@@ -440,6 +465,7 @@ def test_paths_with_spaces_install_and_confirm(tmp_path):
     mac.assert_cleaned()
 
 
+@needs_rsync
 def test_a_failed_take_back_says_what_to_run(tmp_path):
     mac = Mac(tmp_path)
     # A stand-in for ditto which can't copy the old Nova.app back.
@@ -453,6 +479,7 @@ def test_a_failed_take_back_says_what_to_run(tmp_path):
     assert len(mac.calls("launchctl")) == 2 and mac.running.exists()
 
 
+@needs_rsync
 def test_a_failed_kickstart_opens_nova_app(tmp_path):
     mac = Mac(tmp_path)
     process = mac.run(STUB_CONFIRMS="1", STUB_KICKSTART_FAILS="1")
@@ -464,6 +491,7 @@ def kickstarts(mac):
     return [c for c in mac.calls("launchctl") if c.startswith("launchctl kickstart")]
 
 
+@needs_rsync
 def test_a_spawn_failure_is_tried_again_and_the_update_confirms(tmp_path):
     mac = Mac(tmp_path)
     process = mac.run(STUB_CONFIRMS="1", STUB_SPAWN_FAILS="1")
@@ -473,6 +501,7 @@ def test_a_spawn_failure_is_tried_again_and_the_update_confirms(tmp_path):
     assert "OS_REASON_CODESIGNING" in process.stdout
 
 
+@needs_rsync
 def test_three_spawn_failures_open_nova_app(tmp_path):
     mac = Mac(tmp_path)
     process = mac.run(STUB_CONFIRMS="1", STUB_SPAWN_FAILS="3")
