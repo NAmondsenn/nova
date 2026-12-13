@@ -150,9 +150,9 @@ class Conversation:
                 replies, and each step of a routine - so a routine of several slow steps
                 isn't taken for one which is stuck (see Session.moved_at). Never while
                 waiting on anything, so one which is stuck still stops calling it.
-            room: Gives every satellite in the user's room, theirs first - see
-                Brain.room_of - or None for a room of its own. What rings on any of
-                them is heard, and stopped, from here.
+            room: Gives every satellite in the user's room, theirs first, and the one
+                what's set at theirs rings on - see ActionExecutor.stop_reaches - or None
+                for a room of its own. What rings on any of them is stopped from here.
             here: Says which satellite the user is speaking through, for Claude - see
                 Session._here - or None to say nothing of it.
             conversing: Says whether an open conversation is on at the user's satellite -

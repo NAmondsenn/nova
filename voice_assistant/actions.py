@@ -678,6 +678,28 @@ class ActionExecutor:
         """Returns the satellite a timer or alarm set now rings on - None if the user isn't at one in particular."""
         return self.ring_on(self.satellite) if self.satellite else None
 
+    def stop_reaches(self) -> List[Optional[str]]:
+        """
+        Every satellite whose ringing a "stop" said here reaches, this one first: those in its room,
+        which is all the user can hear, and the one what's set here rings on. A computer hands its
+        timers to a Pi, which may well be beside it with nothing to say so - a room is only known
+        from Home Assistant - and "stop" at the computer then found nothing going off while the Pi rang.
+
+        Returns:
+            Their names - or [None], for anywhere, if the user isn't at one in particular.
+        """
+        if not self.satellite:
+            return [None]
+        room = self.room_of(self.satellite)
+        try:
+            ring = self._ring_on_satellite()
+        except (OSError, ValueError) as e:
+            # As Brain.room_of does: a stop mustn't fail for it, and its room is still reached.
+            logger.warning(f"Couldn't read the satellites for where the {self.satellite} satellite's timers ring, "
+                           f"so a stop there reaches its room: {e}")
+            return room
+        return room if ring in room else [*room, ring]
+
     def _say_where_it_rings(self, result: Dict, ring: Optional[str]) -> Dict:
         """
         Adds where it will ring to what was said of a timer or alarm just set, if that's
@@ -1690,8 +1712,9 @@ class ActionExecutor:
         needs="clock",
     )
     def dismiss_timer(self):
-        # Only what rings in the room the user is talking in, which is all they can hear.
-        return self.clock.dismiss(satellite=heard_in(self.room_of(self.satellite) if self.satellite else [None]))
+        # Only what rings in the room the user is talking in, which is all they can hear, and what was
+        # handed from here to ring elsewhere - see stop_reaches.
+        return self.clock.dismiss(satellite=heard_in(self.stop_reaches()))
 
     @tool(
         "Report timers and reminders which went off without being acknowledged, for "

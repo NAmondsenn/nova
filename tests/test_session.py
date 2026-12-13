@@ -2268,6 +2268,8 @@ def test_plain_mute_at_the_pc_stops_the_pi_ringing_in_its_room_rather_than_askin
     pi, pc, windows = windows_pc.pi, windows_pc.pc, windows_pc.windows
     ringing = {"bedroom"}
     monkeypatch.setattr(brain, "room_of", lambda name: [name] + [other for other in ("pc", "bedroom") if other != name])
+    # The actions were given the brain's as the session was made, before this one.
+    monkeypatch.setattr(pc.actions, "room_of", brain.room_of)
     monkeypatch.setattr(brain.clock, "is_ringing", lambda satellite=None: bool(ringing & set(
         satellite if isinstance(satellite, list) else [satellite])))
 
@@ -2421,6 +2423,46 @@ def test_only_whats_ringing_on_a_satellite_is_heard_or_stopped_there(brain, conn
     assert brain.clock.is_ringing()
     in_kitchen._device_controls().stop()
     assert brain.clock.is_ringing()
+
+
+def _pc_handing_its_timers_to_the_pi(brain, connect, make_session):
+    """
+    The Pi ("bedroom", the default) and the PC, with no room known for either - as with no Home Assistant -
+    so what's set at the PC rings on the Pi, as the real Brain sends it. Returns the PC's session and its link.
+    """
+    brain.ring_on = MethodType(Brain.ring_on, brain)
+    brain.away = MethodType(Brain.away, brain)
+    brain.default_satellite = lambda: "bedroom"
+    brain.satellites = lambda: ["bedroom", "pc"]
+    brain.rooms.seen("bedroom", False, "pi", False)
+    brain.rooms.seen("pc", True, "pc", False)
+    pc, pc_link = connect("pc", "pc.local")
+    brain.sessions = {"bedroom": make_session(connect()[0]), "pc": make_session(pc)}
+    return brain.sessions["pc"], pc_link
+
+
+def test_stop_at_the_pc_reaches_the_timer_it_handed_to_the_pi_with_no_room_known(brain, connect, make_session):
+    # Without Home Assistant nothing says the two share a room, so "stop" at the PC asked only about the PC
+    # and said "Nothing's going off." while the Pi rang the timer set there.
+    in_pc, pc_link = _pc_handing_its_timers_to_the_pi(brain, connect, make_session)
+    assert in_pc.actions.execute(Action("set_timer", {"duration_seconds": 60})).ok
+    brain.clock._tick(time.time() + 61)
+    assert brain.clock.is_ringing(satellite="bedroom")
+    running(in_pc)
+
+    brain.stt.texts = ["Stop."]
+    pc_link.wake(said())
+    assert wait_for(lambda: len(pc_link.messages("allow")) == 1)
+    assert not brain.clock.is_ringing()
+
+
+def test_acknowledging_at_the_pc_reaches_the_timer_it_handed_to_the_pi(brain, connect, make_session):
+    # The same through Claude's tool, for "okay, thanks" and the like.
+    in_pc, _ = _pc_handing_its_timers_to_the_pi(brain, connect, make_session)
+    in_pc.actions.execute(Action("set_timer", {"duration_seconds": 60}))
+    brain.clock._tick(time.time() + 61)
+    result = in_pc.actions.execute(Action("dismiss_timer", {}))
+    assert result.ok and not brain.clock.is_ringing()
 
 
 def test_the_device_is_named_from_the_satellites_hostname(brain, connect, make_session, monkeypatch):

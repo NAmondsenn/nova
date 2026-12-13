@@ -928,6 +928,37 @@ def test_only_what_rings_on_the_satellite_asked_is_dismissed():
     assert clock.dismissed == ["pc", "bedroom"]
 
 
+class _DismissingClock:
+    """A clock which notes where it was asked to dismiss what rings."""
+
+    def dismiss(self, satellite=None):
+        self.dismissed = satellite
+        return {"success": True, "message": "Okay.", "chime": True}
+
+
+def test_what_rings_where_a_satellite_hands_its_timers_is_dismissed_there_too():
+    # A timer set at the PC rings on the Pi, which may well be beside it with nothing to say so: a room is only
+    # known from Home Assistant.
+    clock = _DismissingClock()
+    ActionExecutor(clock=clock, satellite="pc", ring_on=lambda name: "bedroom").execute(Action("dismiss_timer", {}))
+    assert clock.dismissed == ["pc", "bedroom"]
+    # Once, when it's in the room already.
+    ActionExecutor(clock=clock, satellite="pc", ring_on=lambda name: "bedroom",
+                   room_of=lambda name: [name, "bedroom"]).execute(Action("dismiss_timer", {}))
+    assert clock.dismissed == ["pc", "bedroom"]
+
+
+def test_a_dismissal_reaches_the_room_when_the_satellites_cant_be_read(caplog):
+    def unreadable(name):
+        raise OSError("unreadable")
+
+    clock = _DismissingClock()
+    result = ActionExecutor(clock=clock, satellite="pc", ring_on=unreadable,
+                            room_of=lambda name: [name, "bedroom"]).execute(Action("dismiss_timer", {}))
+    assert result.ok and clock.dismissed == ["pc", "bedroom"]
+    assert "Couldn't read the satellites" in caplog.text
+
+
 # Confirming what was done
 
 def test_a_controllers_flags_are_read_into_one_way_of_confirming():

@@ -609,7 +609,7 @@ class Session:
                                          max_follow_ups=self.thresholds.get("max_follow_ups", 3),
                                          routines=brain.routines, satellite=satellite.name,
                                          playing=self.playing_here, progress=self._moved,
-                                         room=lambda: brain.room_of(satellite.name), here=self._here,
+                                         room=self.actions.stop_reaches, here=self._here,
                                          conversing=self._conversation_here, say_first=self._say_first)
 
     @property
