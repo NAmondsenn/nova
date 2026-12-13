@@ -168,6 +168,27 @@ def test_a_computers_power_not_asked_for_in_words_is_only_offered(llm, action):
     assert llm.process_query("I'm off to bed")["actions"][0].tool == "pc_power"
 
 
+@pytest.mark.parametrize("said", ["forget everything you know about me", "Forget it all.", "please just forget me"])
+def test_forgetting_everything_asked_for_in_words_is_claudes_to_do(llm, said):
+    llm.client = FakeClient(_reply("Okay.", _tool("forget_everything")))
+    assert llm.process_query(said)["actions"] == [Action("forget_everything", {}, from_model=True)]
+
+
+@pytest.mark.parametrize("said", ["wipe your memory", "start again from scratch", "I'm getting forgetful"])
+def test_forgetting_everything_not_asked_for_in_words_is_only_asked(llm, said):
+    # It can't be undone, so a mishearing, or text Claude read from outside, mustn't be able to do it unasked.
+    llm.client = FakeClient(_reply("Okay.", _tool("forget_everything")))
+    assert llm.process_query(said)["actions"] == [Action("offer_forget_everything")]
+    # Claude's history keeps its own call, as it made it.
+    assert llm.history[-1]["tools"] == [("forget_everything", {})]
+
+
+def test_forgetting_everything_counts_only_this_turns_words(llm):
+    llm.history = [{"user": "forget that I like jazz", "assistant": "Okay, I've forgotten that."}]
+    llm.client = FakeClient(_reply("Okay.", _tool("forget_everything")))
+    assert llm.process_query("and the rest")["actions"] == [Action("offer_forget_everything")]
+
+
 def test_only_a_download_is_offered_instead(llm):
     llm.client = FakeClient(_reply("Okay.", _tool("play_music", **GOOBA_DOWNLOAD),
                                    _tool("download_music", use_id="toolu_2", **GOOBA_DOWNLOAD)))

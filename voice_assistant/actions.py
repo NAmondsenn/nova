@@ -3095,6 +3095,19 @@ class ActionExecutor:
     def forget_everything(self):
         return self.memory.forget_everything()
 
+    # Run in place of Claude's forget_everything when the user's own words this turn never said "forget" (see
+    # LLMHandler.process_query), as pc_power is asked first - so a mishearing, or text Claude read from outside,
+    # can't forget everything, which can't be undone. A yes runs it as Nova's own action, never the model's.
+    @tool(
+        "Ask before forgetting everything remembered about the user, for a plain yes.",
+        needs="memory",
+        for_model=False,
+        not_in_routines="A routine can't stop to ask, so nothing was forgotten.",
+    )
+    def offer_forget_everything(self):
+        return {"success": True, "message": "Forget everything I know about you?",
+                "ask_first": Action("forget_everything")}
+
     @tool(
         "Say what you remember about the user, for 'what do you know about me?' or "
         "'what have I told you?'. It's read out for you, so just reply 'Okay.'",

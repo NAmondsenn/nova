@@ -22,6 +22,7 @@ from voice_assistant.google_calendar import Removal
 from voice_assistant.ha_registry import Entry, Snapshot
 from voice_assistant.intents import LocalIntents
 from voice_assistant.llm import LLMHandler
+from voice_assistant.memory import Memory
 from voice_assistant.open_conversation import OpenConversation
 from voice_assistant.pc import PCPower
 from voice_assistant.playlist_changes import PlaylistChanges
@@ -1333,6 +1334,41 @@ def test_claudes_power_command_offered_and_answered_no_presses_nothing(tmp_path)
     conversation.handle("I'm off to bed")
     assert conversation.handle("no", follow_up=True).say == "Okay, I'll leave it."
     assert home.pressed == []
+
+
+def _memory_conversation(tmp_path, *replies, **settings):
+    """A conversation with the real actions and a memory which knows one fact."""
+    memory = Memory(str(tmp_path / "memory.json"))
+    memory.remember("You like jazz.")
+    llm = FakeLLM(*replies)
+    return _conversation(llm=llm, actions=ActionExecutor(memory=memory), **settings), memory
+
+
+def test_claudes_forget_everything_the_users_words_didnt_ask_for_is_asked_first(tmp_path):
+    # As Claude makes it once the user's own words this turn never said "forget" - see LLMHandler.
+    conversation, memory = _memory_conversation(tmp_path, _answer("Okay.", Action("offer_forget_everything")))
+    reply = conversation.handle("wipe your memory")
+    assert (reply.say, reply.listen_again) == ("Forget everything I know about you?", True)
+    assert memory.facts() == ["You like jazz."]
+    reply = conversation.handle("yes", follow_up=True)
+    assert reply.say == "Okay, I've forgotten everything I knew about you." and memory.facts() == []
+
+
+def test_claudes_forget_everything_offered_and_answered_no_forgets_nothing(tmp_path):
+    conversation, memory = _memory_conversation(tmp_path, _answer("Okay.", Action("offer_forget_everything")))
+    conversation.handle("wipe your memory")
+    assert conversation.handle("no", follow_up=True).say == "Okay, I'll leave it."
+    assert memory.facts() == ["You like jazz."]
+
+
+def test_a_routine_never_asks_to_forget_everything(tmp_path):
+    # A routine can't stop to ask, so the question would be left with nobody to answer it.
+    routine = {"name": "Night", "phrases": ["night night"], "steps": ["start afresh"]}
+    conversation, memory = _memory_conversation(tmp_path, _answer("Okay.", Action("offer_forget_everything")),
+                                                routines=FakeRoutines(routine))
+    reply = conversation.handle("night night")
+    assert reply.say == "A routine can't stop to ask, so nothing was forgotten."
+    assert memory.facts() == ["You like jazz."] and conversation.asked_first is None
 
 
 def _pc_talk(tmp_path, *replies, at_pc=False, **settings):

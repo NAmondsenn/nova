@@ -86,6 +86,10 @@ DOWNLOAD_WORDS = re.compile(r"\b(?:download|get)\b", re.IGNORECASE)
 POWER_WORDS = re.compile(r"\b(?:pc|computer|laptop|desktop|screen|monitor|shut|shutdown|restart|reboot|sleep|lock|"
                          r"wake|boot|power)\b", re.IGNORECASE)
 
+# The word which asks to forget, whole - "forget everything you know about me" - so Claude's forget_everything,
+# which can't be undone, is only run when the user's own words this turn said it. See process_query.
+FORGET_WORD = re.compile(r"\bforget\b", re.IGNORECASE)
+
 # Claude's way to say what it heard was speech from what's playing - a line from a film,
 # picked up as if said to Nova - rather than a request. Offered with every request, as is
 # what the instructions say of it, so neither changes as a film starts or stops, and the
@@ -973,6 +977,7 @@ class LLMHandler:
             # _asked_to_download. Read now, before this exchange is in the history.
             asked_to_download = self._asked_to_download(text)
             asked_for_power = self._asked_for_power(text)
+            asked_to_forget = bool(FORGET_WORD.search(text))
 
             # What a read tool gives is for Claude alone, and never said as it is - so one
             # still in the final response, beside another tool, past MOST_READS or with no
@@ -1021,6 +1026,13 @@ class LLMHandler:
                 actions = [Action("offer_pc_power", dict(action.params))
                            if action.tool == "pc_power" and action.params.get("action") != "status"
                            else action for action in actions]
+
+            # Nor is everything known of the user forgotten, which can't be undone, unless their own words this
+            # turn said "forget": it's asked first, by Nova's own offer_forget_everything, for a plain yes.
+            if not asked_to_forget and any(action.tool == "forget_everything" for action in actions):
+                logger.info("Claude asked to forget everything the user's words didn't, so it's asked first")
+                actions = [Action("offer_forget_everything") if action.tool == "forget_everything" else action
+                           for action in actions]
 
             # Without a note's text, which is never logged - see actions.NOT_LOGGED.
             asked = [action.for_log() for action in actions]
