@@ -464,7 +464,7 @@ class NemotronTranscription:
             return self._last_words
 
     def finish(self, audio: np.ndarray, timeline=None, quiet_after: float = 0.0,
-               wake_word: Optional[str] = None, misheard: bool = True) -> Dict[str, Any]:
+               wake_word: Optional[str] = None, misheard: bool = True, hear_again: bool = True) -> Dict[str, Any]:
         """
         The words, once Nemotron has caught up with the end of the recording - asked of
         the second model, then heard again if that came to nothing too, if the user
@@ -484,6 +484,12 @@ class NemotronTranscription:
                 misheard - "Novo.", "Turn over." - and is nothing heard as well. False for a
                 recording it didn't begin, where those are the user's words (see
                 wake_phrase.strip_wake_word).
+            hear_again: Whether a recording the second model found nothing in either is heard
+                again by Nemotron, which takes seconds. False between a conversation's turns,
+                where speech heard as nothing is most often a cough or a door and nothing said
+                is heard while it's done: the second model alone is asked, which finds a lone
+                "Stop." in a tenth of a second. With no second model it's heard again all the
+                same, as nothing else would find one.
 
         Returns:
             What NemotronSpeechToText.transcribe() returns - its 'duration' only how
@@ -540,6 +546,8 @@ class NemotronTranscription:
                 outcome["fallback_done"] = time.monotonic()
             if heard:
                 outcome["heard"] = (heard, "fallback")
+                return
+            if not hear_again and self._stt.fallback is not None:
                 return
             try:
                 outcome["heard"] = self._stt.hear_again(speech, wake_word, misheard)

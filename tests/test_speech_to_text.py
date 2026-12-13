@@ -814,6 +814,42 @@ def test_without_a_second_model_its_heard_again_as_before():
     assert set(timeline.marks) == {"stt_retry_started", "stt_retry_done"}
 
 
+# Between a conversation's turns, where a sound heard as nothing is most often a cough or a door
+
+def _noise_between_turns(nemotron, fallback, timeline=None):
+    please = np.full(800, 0.5, dtype=np.float32)
+    transcription = speech_to_text.NemotronSpeechToText(nemotron, please=please, fallback=fallback).listen()
+    transcription.add(_pieces(0.1)[0])
+    return transcription.finish(_pieces(0.1)[0], timeline=timeline, hear_again=False)
+
+
+def test_between_a_conversations_turns_nothing_from_the_second_model_isnt_heard_again():
+    # Said twice and then after "Please" took Nemotron 2.5 to 4.4 seconds on the brain, in which the
+    # conversation heard nothing - and five times in eight found nothing either.
+    from voice_assistant.timeline import Timeline
+
+    timeline = Timeline()
+    nemotron, fallback = FakeNemotron(heard=["", "never asked for"]), FakeParakeet("")
+    result = _noise_between_turns(nemotron, fallback, timeline)
+    assert result["text"] == "" and not result["imagined"]
+    assert len(fallback.given) == 1 and len(nemotron.streams) == 1
+    assert timeline.notes["heard_again"] == "nothing"
+
+
+def test_between_a_conversations_turns_a_lone_word_the_second_model_hears_is_still_found():
+    # "Stop." or "Pause.", which Nemotron loses and the second model finds in a tenth of a second.
+    nemotron = FakeNemotron(heard=["", "never asked for"])
+    assert _noise_between_turns(nemotron, FakeParakeet("Stop."))["text"] == "Stop."
+    assert len(nemotron.streams) == 1
+
+
+def test_between_a_conversations_turns_its_heard_again_all_the_same_without_a_second_model():
+    # Switched off or not loaded, nothing else would find the lone word.
+    nemotron = FakeNemotron(heard=["", "stop stop"])
+    assert _noise_between_turns(nemotron, None)["text"] == "stop"
+    assert len(nemotron.streams) == 2
+
+
 def test_the_second_models_words_lose_the_wake_word():
     result, nemotron = _fallback_after_nothing(FakeParakeet("Nova, pause."), first="Nova.", wake_word="Hey Nova")
     assert result["text"] == "Pause."

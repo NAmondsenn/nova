@@ -2175,6 +2175,8 @@ class Session:
         # ("Turn over, set a timer"). In a turn of a conversation, an answer or a press, a word and then
         # "Nova" or "over" is what the user said: "Goodbye, Nova.", "Start over." - see strip_wake_word.
         misheard = not (open_turn or follow_up or pressed)
+        # Kept, as a recording ended on a press counts as pressed from then on - see below.
+        began_on_press = pressed
 
         # Speech-to-text is given the recording as it's made, so it can work out the
         # words while the user is still saying them - see speech_to_text.py.
@@ -2303,8 +2305,12 @@ class Session:
         # carrying on listening if no text comes back. The audio is already at the
         # 16kHz speech-to-text expects, since the satellite sends it at that.
         self.activity = "thinking"
+        # Between a conversation's turns, sound heard as nothing is asked of the second model but not heard
+        # again, which leaves the conversation deaf for seconds, mostly over a cough. Not the answer to a
+        # question, which is being waited for, nor a turn begun on a press, which is deliberate.
         transcription = listening.finish(audio_data, timeline=timeline, quiet_after=silence_duration,
-                                         wake_word=self.wake_word, misheard=misheard)
+                                         wake_word=self.wake_word, misheard=misheard,
+                                         hear_again=not open_turn or follow_up or began_on_press)
         timeline.mark("stt_done")
         timeline.note(audio_seconds=round(len(audio_data) / RATE, 2))
 

@@ -513,7 +513,7 @@ def test_speech_with_no_words_heard_in_it_is_said_so(brain, connect, make_sessio
     # quiet after them - and what to time that on.
     how = brain.stt.made[0].finished_how
     assert how == {"timeline": timeline, "quiet_after": session.thresholds.get("silence_duration", 0.6),
-                   "wake_word": "Hey Nova", "misheard": True}
+                   "wake_word": "Hey Nova", "misheard": True, "hear_again": True}
 
 
 def test_only_the_wake_word_heard_is_said_so_rather_than_asked_of_claude(brain, connect, make_session):
@@ -5194,6 +5194,55 @@ def test_silence_and_noise_between_turns_say_nothing(brain, connect, make_sessio
     assert wait_for(lambda: len(pi.messages("listen")) >= 5, seconds=TURNS)
     assert brain.open_conversation.on_at(session.satellite.name)
     _ended(session)
+
+
+class _HearsNothing:
+    """Stands in for Nemotron, hearing nothing in any recording and counting those it was given."""
+
+    def __init__(self):
+        self.recordings = 0
+
+    def start(self):
+        self.recordings += 1
+        return []
+
+    def add(self, stream, audio):
+        stream.append(audio)
+        return True
+
+    def words(self, stream):
+        return ""
+
+    def finish(self, stream):
+        return ""
+
+
+def test_a_noise_between_turns_is_asked_of_the_second_model_but_not_heard_again(brain, connect, make_session):
+    # Heard again said twice, and then after "Please", it took 2.5 to 4.4 seconds on the brain, during which
+    # the conversation heard nothing that was said - for what was a cough or a door five times in eight.
+    from voice_assistant.speech_to_text import NemotronSpeechToText
+
+    session, pi = _in_a_conversation(brain, connect, make_session)
+    nemotron = _HearsNothing()
+    second = SimpleNamespace(given=[], transcribe=lambda audio: second.given.append(len(audio)) or "")
+    brain.stt = NemotronSpeechToText(nemotron, fallback=second)
+    timeline = FakeTimeline()
+
+    def turn(**how):
+        feed = AudioFeed()
+        feed.feed(said(before=0))
+        feed.end()
+        assert session._handle_interaction(feed, timeline=timeline, **how) is None
+        return nemotron.recordings
+
+    # The second model is still asked, which finds a lone "Stop." in a tenth of a second.
+    assert turn(open_turn=True) == 1 and len(second.given) == 1
+    assert timeline.notes["heard_again"] == "nothing" and brain.tts.said == []
+    # The answer to a question is being waited for, and a press is deliberate: each is heard again, as a
+    # request the wake word began is.
+    assert turn(open_turn=True, follow_up=True) == 3
+    assert turn(open_turn=True, pressed=True) == 5
+    assert turn() == 7 and brain.tts.said == ["Sorry, I didn't catch that."]
 
 
 def test_a_command_mid_conversation_runs_locally(brain, connect, make_session, monkeypatch):
