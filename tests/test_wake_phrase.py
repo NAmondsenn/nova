@@ -49,3 +49,25 @@ def test_anything_more_isnt_only_the_wake_word(heard):
 def test_another_wake_word_has_no_mishearings():
     assert only_wake_word("Jarvis.", "Hey Jarvis")
     assert not only_wake_word("Noble.", "Hey Jarvis")
+
+
+# With no wake word said first: a turn of a conversation, an answer to a question, a press
+
+@pytest.mark.parametrize("heard", ["Goodbye, Nova.", "Goodbye Nova.", "Stop, Nova.", "No, Nova.", "Yes, Nova.",
+                                   "Start over.", "Game over.", "Over.", "Move over, please.", "Noble."])
+def test_with_no_wake_word_said_first_a_word_before_nova_or_over_is_the_users_own(heard):
+    # Nothing in front of the words can be the end of a wake word misheard, as none was said.
+    assert strip_wake_word(heard, "Hey Nova", misheard=False) == heard
+    assert not only_wake_word(heard, "Hey Nova", misheard=False)
+
+
+@pytest.mark.parametrize("heard, meant", [("Hey Nova, what time is it?", "What time is it?"),
+                                          ("Nova. Stop.", "Stop."), ("Hey, Nova.", ""), ("Nova", "")])
+def test_with_no_wake_word_said_first_a_whole_one_in_front_is_still_taken_off(heard, meant):
+    # Said out of habit between a conversation's turns.
+    assert strip_wake_word(heard, "Hey Nova", misheard=False) == meant
+
+
+@pytest.mark.parametrize("heard", ["Nova.", "Hey, Nova.", "Um, Nova."])
+def test_with_no_wake_word_said_first_only_the_wake_word_itself_is_still_only_that(heard):
+    assert only_wake_word(heard, "Hey Nova", misheard=False)

@@ -2160,6 +2160,11 @@ class Session:
         if self.listening_sound_enabled and not pressed and not open_turn:
             self._play_sound("listening.wav")
 
+        # Only a recording the wake word began can have the end of it, misheard, in front of its words
+        # ("Turn over, set a timer"). In a turn of a conversation, an answer or a press, a word and then
+        # "Nova" or "over" is what the user said: "Goodbye, Nova.", "Start over." - see strip_wake_word.
+        misheard = not (open_turn or follow_up or pressed)
+
         # Speech-to-text is given the recording as it's made, so it can work out the
         # words while the user is still saying them - see speech_to_text.py.
         listening = self.brain.stt.listen()
@@ -2282,13 +2287,13 @@ class Session:
         # 16kHz speech-to-text expects, since the satellite sends it at that.
         self.activity = "thinking"
         transcription = listening.finish(audio_data, timeline=timeline, quiet_after=silence_duration,
-                                         wake_word=self.wake_word)
+                                         wake_word=self.wake_word, misheard=misheard)
         timeline.mark("stt_done")
         timeline.note(audio_seconds=round(len(audio_data) / RATE, 2))
 
         # Retrieves the transcribed text, without the end of the wake word which the
         # recording sometimes catches - see strip_wake_word.
-        text = strip_wake_word((transcription or {}).get("text", ""), self.wake_word)
+        text = strip_wake_word((transcription or {}).get("text", ""), self.wake_word, misheard)
         if over:
             text = after_own_words(text, over)
         if self.satellite.push_to_talk:

@@ -513,7 +513,7 @@ def test_speech_with_no_words_heard_in_it_is_said_so(brain, connect, make_sessio
     # quiet after them - and what to time that on.
     how = brain.stt.made[0].finished_how
     assert how == {"timeline": timeline, "quiet_after": session.thresholds.get("silence_duration", 0.6),
-                   "wake_word": "Hey Nova"}
+                   "wake_word": "Hey Nova", "misheard": True}
 
 
 def test_only_the_wake_word_heard_is_said_so_rather_than_asked_of_claude(brain, connect, make_session):
@@ -5210,6 +5210,59 @@ def test_an_end_phrase_ends_it_with_okay(brain, connect, make_session):
     assert [message["on"] for message in pi.messages("conversation")] == [True, False]
     assert _sounds(pi) == ["listening.wav", "listening.wav", "not_heard.wav"]
     assert len(pi.messages("listen")) == 1 and brain.open_conversation.satellite is None
+
+
+def test_stop_with_novas_name_after_it_ends_it(brain, connect, make_session):
+    # A word and then "Nova" or "over" is how the wake word's end is misheard in front of a request, and was
+    # taken off every turn: so this was heard as nothing, dropped without a sound, and the conversation stayed
+    # on. No wake word begins a turn of one, so the words are the user's.
+    brain.open_conversation = OpenConversation(lambda: {"enabled": True})
+    satellite, pi = connect(conversations=True)
+    session = make_session(satellite)
+    brain.stt.texts = ["Let's talk.", "Stop, Nova."]
+    pi.answers = [said(before=0, after=2)]
+    running(session)
+
+    pi.wake(said())
+    assert wait_for(lambda: len(brain.tts.said) >= 2 and session._idle.is_set(), seconds=TURNS)
+    assert brain.tts.said == ["Go ahead.", "Okay."]
+    assert [message["on"] for message in pi.messages("conversation")] == [True, False]
+    assert brain.open_conversation.satellite is None
+
+
+def test_a_turn_of_a_word_before_nova_or_over_is_heard_whole(brain, connect, make_session):
+    session, pi = _in_a_conversation(brain, connect, make_session, Reply(say="Okay."), Reply(say="Bye."),
+                                     Reply(say="From the top, then."))
+    brain.stt.texts = ["Hello.", "Goodbye, Nova.", "Start over."]
+    pi.answers = [said(before=0, after=2), said(before=0, after=2)]
+    running(session)
+
+    pi.wake(said())
+    assert wait_for(lambda: len(brain.tts.said) >= 3, seconds=TURNS)
+    assert session.conversation.heard == [("Hello.", False), ("Goodbye, Nova.", False), ("Start over.", False)]
+    # Speech-to-text is told as well, so it neither blanks them as only the wake word nor hears them again.
+    assert [made.finished_how["misheard"] for made in brain.stt.made[:3]] == [True, False, False]
+    _ended(session)
+
+
+def test_an_answer_and_a_press_have_no_wake_word_misheard_in_front_either(brain, connect, make_session):
+    # Only a recording the wake word began can hold the end of it: "No, Nova." in answer to a question was
+    # dropped, with "Sorry, I didn't catch that." after it had been heard three more times.
+    satellite, pi = connect()
+    session = make_session(satellite)
+    session.conversation = ScriptedConversation(Reply(say="Shall I?", listen_again=True), Reply(say="Okay."),
+                                                Reply(say="From the top, then."))
+    brain.stt.texts = ["Turn over, shut the blinds.", "No, Nova.", "Start over."]
+    pi.answers = [said(before=0)]
+    running(session)
+
+    pi.wake(said())
+    assert wait_for(lambda: len(pi.messages("allow")) == 1 and session._idle.is_set())
+    pi.wake(said(), pressed=True)
+    assert wait_for(lambda: len(pi.messages("allow")) == 2 and session._idle.is_set())
+    # After the wake word its misheard end is taken off, as ever.
+    assert session.conversation.heard == [("Shut the blinds.", False), ("No, Nova.", True), ("Start over.", False)]
+    assert [made.finished_how["misheard"] for made in brain.stt.made] == [True, False, False]
 
 
 def test_a_conversation_whose_satellite_goes_ends_quietly(brain, connect, make_session, caplog):

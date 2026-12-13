@@ -161,9 +161,12 @@ def _after_please(text: str) -> str:
     return heard.group(1).strip()
 
 
-def _request(text: str, wake_word: Optional[str]) -> str:
-    """What's left of text without the wake word in front, if there's one to take off."""
-    return strip_wake_word(text, wake_word) if wake_word and text else text
+def _request(text: str, wake_word: Optional[str], misheard: bool = True) -> str:
+    """
+    What's left of text without the wake word in front, if there's one to take off - its end misheard
+    too, unless misheard is False (see strip_wake_word).
+    """
+    return strip_wake_word(text, wake_word, misheard) if wake_word and text else text
 
 
 def make_please(tts) -> Optional[np.ndarray]:
@@ -272,7 +275,7 @@ class NemotronSpeechToText:
         return _heard(text, time.time() - started)
 
     def ask_fallback(self, speech: np.ndarray, wake_word: Optional[str] = None,
-                     after_wake_word: bool = False) -> str:
+                     after_wake_word: bool = False, misheard: bool = True) -> str:
         """
         Asks the second model what's in a recording Nemotron heard nothing in.
 
@@ -282,6 +285,7 @@ class NemotronSpeechToText:
                 does. None to leave it.
             after_wake_word: Whether Nemotron heard only the wake word, so the second
                 model's words are only taken with the wake word in front of them too.
+            misheard: Whether the wake word may have been misheard, as finish is told.
 
         Returns:
             What it heard - or '' if there's no second model, it failed, or it heard
@@ -296,9 +300,9 @@ class NemotronSpeechToText:
         except Exception as e:
             logger.warning(f"The second speech model failed, so listening again instead: {e}")
             return ""
-        heard = _request(said, wake_word)
+        heard = _request(said, wake_word, misheard)
         # "Noble." and "Um, Nova." are the wake word as much as "Nova." is.
-        if _imagined(heard) or (wake_word and only_wake_word(said, wake_word)):
+        if _imagined(heard) or (wake_word and only_wake_word(said, wake_word, misheard)):
             heard = ""
         shown = "" if heard == said else f" (heard as '{said}')"
         logger.info(f"Heard nothing, so asked the second model: '{heard}'{shown}", extra=TRANSCRIPT)
@@ -310,7 +314,8 @@ class NemotronSpeechToText:
             return ""
         return heard
 
-    def hear_again(self, speech: np.ndarray, wake_word: Optional[str] = None) -> Tuple[str, str]:
+    def hear_again(self, speech: np.ndarray, wake_word: Optional[str] = None,
+                   misheard: bool = True) -> Tuple[str, str]:
         """
         Hears a recording Nemotron heard nothing in again: said twice over, which gives
         it words around the one said to go on, and if the two don't agree, after a
@@ -321,6 +326,7 @@ class NemotronSpeechToText:
             wake_word: The wake word, taken off the front of what's heard - "Nova,
                 pause. Nova, pause." is "Pause." - so only the wake word heard again
                 is still nothing. None to leave it.
+            misheard: Whether the wake word may have been misheard, as finish is told.
 
         Returns:
             What was heard, or '' - and how: "twice", "please" or "nothing".
@@ -330,7 +336,7 @@ class NemotronSpeechToText:
         """
         gap = np.zeros(int(GAP * RATE), dtype=np.float32)
         twice = self._hear_whole(np.concatenate([speech, gap, speech]))
-        heard = _request(_said_twice(twice), wake_word)
+        heard = _request(_said_twice(twice), wake_word, misheard)
         logger.info(f"Heard nothing, so listening again with it said twice: '{heard}' (heard as '{twice}')",
                     extra=TRANSCRIPT)
         if heard:
@@ -338,7 +344,7 @@ class NemotronSpeechToText:
         if self.please is None:
             return "", "nothing"
         after = self._hear_whole(np.concatenate([self.please, gap, speech]))
-        heard = _request(_after_please(after), wake_word)
+        heard = _request(_after_please(after), wake_word, misheard)
         logger.info(f"Heard nothing again, so listening once more after 'Please': '{heard}' (heard as '{after}')",
                     extra=TRANSCRIPT)
         return heard, "please" if heard else "nothing"
@@ -458,7 +464,7 @@ class NemotronTranscription:
             return self._last_words
 
     def finish(self, audio: np.ndarray, timeline=None, quiet_after: float = 0.0,
-               wake_word: Optional[str] = None) -> Dict[str, Any]:
+               wake_word: Optional[str] = None, misheard: bool = True) -> Dict[str, Any]:
         """
         The words, once Nemotron has caught up with the end of the recording - asked of
         the second model, then heard again if that came to nothing too, if the user
@@ -474,6 +480,10 @@ class NemotronTranscription:
                 it's heard again - the two copies are to be GAP apart.
             wake_word: The wake word, so that only it heard - all Nemotron sometimes
                 hears of "Nova, pause." - counts as nothing heard. None if it doesn't.
+            misheard: Whether the wake word began the recording, so its end may have been
+                misheard - "Novo.", "Turn over." - and is nothing heard as well. False for a
+                recording it didn't begin, where those are the user's words (see
+                wake_phrase.strip_wake_word).
 
         Returns:
             What NemotronSpeechToText.transcribe() returns - its 'duration' only how
@@ -500,11 +510,11 @@ class NemotronTranscription:
         # Only nothing at all is heard again - words imagined in noise, a cough heard as
         # "Thank you.", are most likely a false wake word, which is left quiet. Only the wake
         # word, even misheard as "Novo.", is nothing too.
-        after_wake_word = bool(wake_word and heard["text"] and only_wake_word(heard["text"], wake_word))
+        after_wake_word = bool(wake_word and heard["text"] and only_wake_word(heard["text"], wake_word, misheard))
         if after_wake_word:
             # Never given as a request, even where it isn't tried again.
             heard = {**heard, "text": ""}
-        if (_request(heard["text"], wake_word) or heard.get("imagined") or not self._speech
+        if (_request(heard["text"], wake_word, misheard) or heard.get("imagined") or not self._speech
                 or "error" in heard):
             return heard
 
@@ -525,14 +535,14 @@ class NemotronTranscription:
             # marked after it's over.
             if self._stt.fallback is not None:
                 outcome["fallback_started"] = time.monotonic()
-            heard = self._stt.ask_fallback(speech, wake_word, after_wake_word=after_wake_word)
+            heard = self._stt.ask_fallback(speech, wake_word, after_wake_word=after_wake_word, misheard=misheard)
             if self._stt.fallback is not None:
                 outcome["fallback_done"] = time.monotonic()
             if heard:
                 outcome["heard"] = (heard, "fallback")
                 return
             try:
-                outcome["heard"] = self._stt.hear_again(speech, wake_word)
+                outcome["heard"] = self._stt.hear_again(speech, wake_word, misheard)
             except Exception as e:
                 logger.error(f"Couldn't listen to the recording again: {e}")
 

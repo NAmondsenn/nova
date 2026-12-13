@@ -692,6 +692,32 @@ def test_the_wake_word_with_a_request_isnt_heard_again():
     assert len(nemotron.streams) == 1
 
 
+def test_with_no_wake_word_said_first_a_word_before_nova_is_never_taken_for_it():
+    # A turn of a conversation, an answer or a press: "Goodbye, Nova." was blanked as the wake word's end
+    # misheard, then heard again, and each hearing blanked the same way.
+    nemotron = FakeNemotron(heard=["Goodbye, Nova.", "never asked for"])
+    transcription = speech_to_text.NemotronSpeechToText(nemotron).listen()
+    transcription.add(_pieces(0.1)[0])
+    heard = transcription.finish(_pieces(0.1)[0], wake_word="Hey Nova", misheard=False)
+    assert heard["text"] == "Goodbye, Nova." and len(nemotron.streams) == 1
+
+
+def test_with_no_wake_word_said_first_the_second_models_word_before_nova_is_kept():
+    nemotron = FakeNemotron(heard=["", "never asked for"])
+    transcription = speech_to_text.NemotronSpeechToText(nemotron, fallback=FakeParakeet("Stop, Nova.")).listen()
+    transcription.add(_pieces(0.1)[0])
+    heard = transcription.finish(_pieces(0.1)[0], wake_word="Hey Nova", misheard=False)
+    assert heard["text"] == "Stop, Nova." and len(nemotron.streams) == 1
+
+
+def test_with_no_wake_word_said_first_a_word_before_nova_heard_again_is_kept():
+    nemotron = FakeNemotron(heard=["", "Stop, Nova. Stop, Nova."])
+    transcription = speech_to_text.NemotronSpeechToText(nemotron).listen()
+    transcription.add(_pieces(0.1)[0])
+    heard = transcription.finish(_pieces(0.1)[0], wake_word="Hey Nova", misheard=False)
+    assert heard["text"] == "Stop, Nova." and len(nemotron.streams) == 2
+
+
 def test_a_nemotron_which_hangs_listening_again_is_given_up_on(monkeypatch):
     import threading
 

@@ -22,7 +22,7 @@ MISHEARD = {"nova": ("novo", "noble", "over")}
 FILLER = {"uh", "um", "er", "erm", "ah", "oh", "hmm", "mm"}
 
 
-def strip_wake_word(text, phrase=DEFAULT_WAKE_WORD):
+def strip_wake_word(text, phrase=DEFAULT_WAKE_WORD, misheard=True):
     """
     Removes the wake word from the start of a transcription.
 
@@ -34,6 +34,10 @@ def strip_wake_word(text, phrase=DEFAULT_WAKE_WORD):
     Args:
         text: What speech-to-text heard.
         phrase: The wake word, e.g. "Hey Nova".
+        misheard: Whether the end of the wake word, misheard, may be in front as well - only in a
+            recording the wake word began. False for one it didn't - a turn of an open conversation,
+            the answer to a question, a press - where only the whole of it, said anyway, is taken
+            off: "Goodbye, Nova." and "Start over." there are the user's own words.
 
     Returns:
         The text without the wake word in front, e.g. "Stop."
@@ -57,7 +61,7 @@ def strip_wake_word(text, phrase=DEFAULT_WAKE_WORD):
     # "Turn over, set a one minute timer". Up to two words ending in the wake word,
     # or in what "Nova" most often turns into, are taken off as well - but only with
     # punctuation straight after, so "Over the weekend, remind me..." is left alone.
-    if rest == text:
+    if misheard and rest == text:
         endings = [re.escape(words[-1])] + (["over"] if words[-1].lower() == "nova" else [])
         misheard = rf"^\W*(?:\w+\W+)?(?:{'|'.join(endings)})[.,!?]+\s*"
         rest = re.sub(misheard, "", text, count=1, flags=re.IGNORECASE)
@@ -65,7 +69,7 @@ def strip_wake_word(text, phrase=DEFAULT_WAKE_WORD):
     return rest[:1].upper() + rest[1:]
 
 
-def only_wake_word(text, phrase=DEFAULT_WAKE_WORD):
+def only_wake_word(text, phrase=DEFAULT_WAKE_WORD, misheard=True):
     """
     Whether all that speech-to-text heard is the wake word - "Nova.", "Hey, Nova.", "Novo.",
     "Um, Nova." - so the recording held nothing else.
@@ -73,6 +77,8 @@ def only_wake_word(text, phrase=DEFAULT_WAKE_WORD):
     Args:
         text: What speech-to-text heard.
         phrase: The wake word, e.g. "Hey Nova".
+        misheard: Whether it may be the wake word misheard, as for strip_wake_word - False for a
+            recording no wake word began, where "Over." and "Noble." are words the user said.
 
     Returns:
         True if there are words and they are only the wake word's, its last word as it's
@@ -83,8 +89,8 @@ def only_wake_word(text, phrase=DEFAULT_WAKE_WORD):
     wake = phrase.lower().split()
     if not words or not wake:
         return False
-    if not strip_wake_word(text, phrase).strip():
+    if not strip_wake_word(text, phrase, misheard).strip():
         return True
-    ending = {wake[-1], *MISHEARD.get(wake[-1], ())}
+    ending = {wake[-1], *(MISHEARD.get(wake[-1], ()) if misheard else ())}
     return (any(word in ending for word in words)
             and all(word in ending or word in wake or word in FILLER for word in words))
