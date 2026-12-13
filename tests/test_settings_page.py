@@ -714,7 +714,7 @@ def test_the_page_says_why_theres_no_music(spotify, make_config, monkeypatch):
     assert shown["available"] and "why" not in shown and shown["spotify"] == {"signed_in": False}
 
 
-NO_SATELLITES = "No satellite has been added yet. Add one under Satellites."
+NO_SATELLITES = "This needs a satellite, and none has been added. Add one in Satellites."
 
 
 def test_a_brain_with_nothing_set_up_answers_every_read_plainly(files):

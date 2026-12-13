@@ -284,7 +284,7 @@ CANT_REACH_HOME = "Nova can't reach Home Assistant just now."
 # a race meets it, as the page offers no sign-in then.
 NO_SPOTIFY = "Signing in needs Spotify, which isn't set up. Choose it in Music, and add its client ID and secret in Keys."
 # Music and Devices with no satellite at all - a first visit, which isn't something broken.
-NO_SATELLITES = "No satellite has been added yet. Add one under Satellites."
+NO_SATELLITES = "This needs a satellite, and none has been added. Add one in Satellites."
 # What the page says when Google no longer takes Nova's sign-in, or its client.
 SIGN_IN_AGAIN = "Nova needs signing in to Google again."
 CHECK_GOOGLES_KEYS = "Google didn't accept the client ID or secret - check both under Keys."

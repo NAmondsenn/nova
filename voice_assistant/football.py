@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 
 # What is said whenever football can't be read for any reason but Home Assistant being down.
 CANT_GET = "I can't get football right now."
-NOT_SET_UP = "Football isn't set up in Home Assistant."
+NOT_SET_UP = "Football needs Home Assistant's football sensor, which isn't set up."
 # What following and unfollowing say when the words have no team in them, or when the box has no room.
 NO_TEAM = "I didn't catch which team."
 BOX_FULL = "Home Assistant's list of teams is full."

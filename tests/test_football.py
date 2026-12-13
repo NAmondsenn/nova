@@ -149,7 +149,7 @@ def test_no_sensor_says_football_isnt_set_up():
     missing = requests.HTTPError("404", response=SimpleNamespace(status_code=404))
     with pytest.raises(FootballUnavailable) as caught:
         _football(FakeHome({FOOTBALL_TEAMS: missing})).read()
-    assert str(caught.value) == NOT_SET_UP == "Football isn't set up in Home Assistant."
+    assert str(caught.value) == NOT_SET_UP == "Football needs Home Assistant's football sensor, which isn't set up."
 
 
 def test_home_assistant_down_says_so():
@@ -808,7 +808,7 @@ def test_football_cant_be_got_so_nothing_is_followed():
 @pytest.mark.parametrize("how", ["follow", "unfollow"])
 @pytest.mark.parametrize("box, said", [
     (requests.ConnectionError("refused"), "I can't reach Home Assistant right now."),
-    (requests.HTTPError("404", response=SimpleNamespace(status_code=404)), "Football isn't set up in Home Assistant."),
+    (requests.HTTPError("404", response=SimpleNamespace(status_code=404)), "Football needs Home Assistant's football sensor, which isn't set up."),
     ("unavailable", "I can't get football right now."),
     ("unknown", "I can't get football right now."),
 ], ids=["down", "no box", "unavailable", "unknown"])

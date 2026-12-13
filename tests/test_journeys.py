@@ -810,7 +810,7 @@ def test_no_route_is_said_and_gives_no_time(store):
 
 
 @pytest.mark.parametrize("error,said", [
-    (NoJourneys("no entry"), "Journeys need Google Maps Travel Time set up in Home Assistant."),
+    (NoJourneys("no entry"), "Journeys need Google Maps Travel Time, which isn't set up in Home Assistant."),
     (NotAllowed("refused"), "I couldn't get a journey time."),
     (ValueError("odd answer"), "I couldn't get a journey time."),
     (requests.ConnectionError("down"), CANT_REACH),

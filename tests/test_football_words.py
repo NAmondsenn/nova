@@ -2117,7 +2117,7 @@ def test_a_sensor_which_is_stale_with_no_team_marked_stops_the_overview(london):
 
 @pytest.mark.parametrize("failure, said", [
     (requests.ConnectionError("refused"), "I can't reach Home Assistant right now."),
-    (requests.HTTPError("404", response=SimpleNamespace(status_code=404)), "Football isn't set up in Home Assistant."),
+    (requests.HTTPError("404", response=SimpleNamespace(status_code=404)), "Football needs Home Assistant's football sensor, which isn't set up."),
 ])
 def test_a_sensor_which_cant_be_read_says_why(london, failure, said):
     home = FakeHome()
@@ -2501,7 +2501,7 @@ def test_today_is_by_the_local_clock(london):
 
 @pytest.mark.parametrize("failure, said", [
     (requests.ConnectionError("refused"), "I can't reach Home Assistant right now."),
-    (requests.HTTPError("404", response=SimpleNamespace(status_code=404)), "Football isn't set up in Home Assistant."),
+    (requests.HTTPError("404", response=SimpleNamespace(status_code=404)), "Football needs Home Assistant's football sensor, which isn't set up."),
 ])
 def test_lineups_with_no_team_say_why_the_sensor_cant_be_read(london, failure, said):
     home = FakeHome()
@@ -3016,7 +3016,7 @@ def test_a_match_with_no_team_and_a_day_cant_say_none_was_played_while_a_team_is
 
 @pytest.mark.parametrize("failure, said", [
     (requests.ConnectionError("refused"), "I can't reach Home Assistant right now."),
-    (requests.HTTPError("404", response=SimpleNamespace(status_code=404)), "Football isn't set up in Home Assistant."),
+    (requests.HTTPError("404", response=SimpleNamespace(status_code=404)), "Football needs Home Assistant's football sensor, which isn't set up."),
 ])
 def test_a_match_with_no_team_says_why_the_sensor_cant_be_read(london, failure, said):
     home = FakeHome()
