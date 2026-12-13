@@ -393,7 +393,9 @@ def test_the_longest_note_and_a_hostile_title_still_make_a_message_the_satellite
     assert satellite.save_note("\U0001F600" * 500, text) == {"file": "x.txt"}
 
     (message,), (payload,) = fake.messages("save_note"), fake.payloads("save_note")
-    assert payload.decode() == text
+    # Compared first: pytest would otherwise work out how 50,000 characters differ, which can run for hours.
+    same = payload.decode() == text
+    assert same
     assert len(message["title"]) <= remote.MOST_TITLE_SENT
 
 
@@ -2000,7 +2002,9 @@ def test_an_update_goes_in_chunks_inside_a_payload(pair):
     assert all(set(chunk) - {"type", "bytes"} == {"id", "index"} for chunk in chunks)
     pieces = fake.payloads("update_chunk")
     assert all(len(piece) <= protocol.UPDATE_CHUNK for piece in pieces)
-    assert b"".join(pieces) == archive
+    # Compared first: pytest would otherwise work out how 600 KB differ, which can run for hours.
+    same = b"".join(pieces) == archive
+    assert same
     end, = fake.messages("update_end")
     assert {offer["id"]} == {chunk["id"] for chunk in chunks} == {end["id"]}
     assert offer["id"].startswith("update-")

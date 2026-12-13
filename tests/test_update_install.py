@@ -118,8 +118,10 @@ def test_a_zip_of_the_right_commit_is_unpacked_and_the_task_run(tmp_path):
     update_install.install_zip("p", str(folder), version, "b" * 40, make_zip(version), run=run)
     assert (folder / "new" / "satellite.py").read_text() == "x"
     for name in ("update_pc.ps1", "stop_nova.ps1"):
-        assert (folder / name).read_bytes() == open(
-            os.path.join(update_install.WINDOWS_SCRIPTS, name), "rb").read()
+        # Compared first: pytest would otherwise work out how two whole scripts differ.
+        with open(os.path.join(update_install.WINDOWS_SCRIPTS, name), "rb") as script:
+            same = (folder / name).read_bytes() == script.read()
+        assert same, name
     assert json.loads((folder / "job.json").read_text()) == {
         "version": version, "previous": "b" * 40, "source": str(folder / "new")}
     assert run.calls == [["schtasks", "/Run", "/TN", "Nova update"]]

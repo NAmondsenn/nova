@@ -492,7 +492,10 @@ def test_a_name_already_there_is_left_alone(clips, folder, monkeypatch, caplog):
     finish()
 
     assert clips_in(folder) == [name]
-    assert (folder / name).read_bytes() == before
+    # The clip compared first: pytest would otherwise work out how two sound files differ, which can run
+    # for hours.
+    same = (folder / name).read_bytes() == before
+    assert same
     assert "File exists" in caplog.text
 
 

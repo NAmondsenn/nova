@@ -53,7 +53,10 @@ def test_a_whole_update_from_the_brain_verifies():
     offer = make_offer(archive)
     receiver.offer(offer, NONCES)
     verified = feed(receiver, offer, pieces(archive))
-    assert verified == (VERSION, "zip", archive, False)
+    # The archive compared first: an assert on half a megabyte which failed would have pytest work out how
+    # it differs, which can run for hours.
+    same = verified.archive == archive
+    assert (verified.version, verified.format, verified.retry, same) == (VERSION, "zip", False, True)
 
 
 def test_a_tampered_archive_is_refused_as_not_from_the_brain():

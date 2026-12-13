@@ -2330,7 +2330,9 @@ def test_the_longest_note_arrives_whole(brain, make, downloads):
 
     assert wait_for(lambda: note_answers(brain))
     assert note_answers(brain)[0]["file"] == "Long.txt"
-    assert (downloads / "Long.txt").read_bytes().decode() == text
+    # Compared first: pytest would otherwise work out how 50,000 characters differ, which can run for hours.
+    same = (downloads / "Long.txt").read_bytes().decode() == text
+    assert same
 
 
 def test_save_note_ends_lines_as_the_machine_does(brain, make, downloads, monkeypatch):
@@ -5970,7 +5972,10 @@ def test_a_verified_update_installs_once_free(brain, make, updates, tmp_path):
     # The brain told it was installing, and the update noted as begun, before the installer ran.
     assert installed["told"] is True
     assert installed["pending"]["version"] == NEW and installed["pending"]["previous"] == OLD
-    assert (installed["format"], installed["version"], installed["archive"]) == ("bundle", NEW, archive)
+    # The archive compared first: an assert on a quarter of a megabyte which failed would have pytest work
+    # out how it differs, which can run for hours.
+    same = installed["archive"] == archive
+    assert (installed["format"], installed["version"], same) == ("bundle", NEW, True)
     assert installed["folder"] == str(tmp_path / "update")
     assert results(brain) == []
 
