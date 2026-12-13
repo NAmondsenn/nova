@@ -84,10 +84,22 @@ logger = logging.getLogger(__name__)
 # Seconds to wait for Home Assistant before giving up. It's on the local network,
 # so anything slower than this means it's down.
 REQUEST_TIMEOUT = 5
+# And the most of that it's given to connect, whatever longer a request allows its answer. On
+# the local network a connection takes milliseconds, so one not made in this long means the
+# machine isn't there - which is then what the user waits, rather than the whole five seconds.
+CONNECT_TIMEOUT = 2
+# How long a connection Home Assistant never answered is remembered, when nothing more is
+# sent to it and every request fails at once - so one request's second read, and the lights
+# read for Claude after it, don't each wait the connection out again. Long enough for a
+# conversation's turns, without hiding for long that it's back.
+UNREACHABLE_SECONDS = 30
 
 # What's said when Home Assistant can't be asked - by the lights and lists, and by
 # the battery questions, so it's the same sentence wherever it comes up.
 CANT_REACH = "I can't reach Home Assistant right now."
+# And what Claude is told in the lights' place meanwhile (see HomeAssistant.describe_lights),
+# so that a request for the house which is handed to it is answered with why, not a guess.
+CLAUDE_TOLD_UNREACHABLE = "Home Assistant can't be reached just now, so nothing in the house can be read or worked."
 # What's said when Home Assistant turns Nova's token down - and when it accepts the token, but
 # not for what only an administrator may ask, which it answers with the same status (see
 # HomeAssistant._template). The first is put right under Keys; the second in Home Assistant.
@@ -620,6 +632,10 @@ class NoNetwork(requests.ConnectionError):
     """There's no network at all, so Home Assistant isn't asked - nothing was sent."""
 
 
+class Unreachable(requests.ConnectTimeout):
+    """Home Assistant didn't answer a connection moments ago, so it isn't asked - nothing was sent."""
+
+
 class NotAdministrator(requests.HTTPError):
     """Home Assistant accepts Nova's token, but turned down what only an administrator's may ask."""
 
@@ -648,10 +664,13 @@ class HomeAssistant:
         # Whether looking for it last failed, or found no such device - see find_device.
         self._lookup_failing = False
         self._device_missing = False
-        # Whether reading the lights for Claude last failed, and when they're next read for
-        # it - see describe_lights.
+        # Whether reading the lights for Claude last failed, when they're next read for it,
+        # and what it's told in their place until then - see describe_lights.
         self._lights_failing = False
         self._lights_retry_at = 0.0
+        self._lights_unread = ""
+        # Until when nothing is sent, as a connection went unanswered - see _request.
+        self._unreachable_until = 0.0
         # Whether Home Assistant last turned a template down - see _template - and whether it
         # accepts the token at all, as it last said, with when that stops being gone by.
         self._templates_refused = False
@@ -716,8 +735,19 @@ class HomeAssistant:
         # to fail to be looked up before saying so.
         if not network.online():
             raise NoNetwork("No network connection")
+        # Nor is it asked again within moments of not answering a connection at all, which
+        # is its machine being off, or the address wrong: each request would wait the whole
+        # of CONNECT_TIMEOUT to find that out again. One which refuses the connection, as it
+        # does while only Home Assistant itself is stopped, says so at once, and isn't kept.
+        if time.monotonic() < self._unreachable_until:
+            raise Unreachable("Home Assistant didn't answer a connection moments ago")
         timeout = REQUEST_TIMEOUT if timeout is None else timeout
-        response = self._session.request(method, self.url + path, timeout=timeout, **kwargs)
+        try:
+            response = self._session.request(method, self.url + path, timeout=(min(CONNECT_TIMEOUT, timeout), timeout),
+                                             **kwargs)
+        except requests.ConnectTimeout:
+            self._unreachable_until = time.monotonic() + UNREACHABLE_SECONDS
+            raise
         response.raise_for_status()
         return response
 
@@ -1731,15 +1761,16 @@ class HomeAssistant:
             (light.bedroom_light, Bedroom) on at 40%, 2700K; Lamp (light.lamp, Bedroom)
             off" - or "Nova's
             room isn't known." to begin with, when it isn't. "" if the lights couldn't
-            be read - or weren't asked for, having failed to be read in the last
-            LIGHTS_RETRY_SECONDS.
+            be read - or CLAUDE_TOLD_UNREACHABLE, if that's because Home Assistant can't
+            be reached at all - and the same again while they aren't asked for, having
+            failed to be read in the last LIGHTS_RETRY_SECONDS.
         """
         # Read with every request to Claude, so nothing here may lose the whole turn -
         # a light Home Assistant gives oddly is the lights being unreadable, as much as
         # Home Assistant being down is. Nor may it hold every turn up while Home Assistant
         # is down: once it's failed, it isn't tried again for a while.
         if time.monotonic() < self._lights_retry_at:
-            return ""
+            return self._lights_unread
         try:
             lights = self._in_order(self.lights(timeout=timeout))
         except Exception as e:
@@ -1759,7 +1790,11 @@ class HomeAssistant:
                 else:
                     logger.error(f"Couldn't read the lights ({type(e).__name__}): {e}")
             self._lights_failing = True
-            return ""
+            # A connection never made, or lost - not an answer which was only too slow for
+            # the little time the lights are given, when Home Assistant is there to be asked.
+            unreached = isinstance(e, requests.ConnectionError)
+            self._lights_unread = CLAUDE_TOLD_UNREACHABLE if unreached else ""
+            return self._lights_unread
         if self._lights_failing:
             logger.info("The lights can be read again")
         self._lights_failing = False

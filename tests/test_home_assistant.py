@@ -19,7 +19,7 @@ import requests
 from voice_assistant import ha_guard, home_assistant, network
 from voice_assistant.actions import Action, ActionExecutor
 from voice_assistant.ha_registry import Entry, HomeSocketError, Snapshot
-from voice_assistant.home_assistant import REQUEST_TIMEOUT, HomeAssistant, NotAllowed
+from voice_assistant.home_assistant import CONNECT_TIMEOUT, REQUEST_TIMEOUT, HomeAssistant, NotAllowed
 from voice_assistant.intents import LocalIntents
 from voice_assistant.llm import LLMHandler
 from voice_assistant.settings_page import SettingsPage
@@ -1213,7 +1213,7 @@ def test_football_is_given_longer_to_answer_than_the_rest(make_home):
     home = make_home({ASK: _answer('{"stale": false}'), "/api/states/sensor.football_teams": {"attributes": {}}})
     home.football_ask("team", "Arsenal")
     home.state("sensor.football_teams")
-    assert home._session.timeouts == [home_assistant.ASK_TIMEOUT, REQUEST_TIMEOUT]
+    assert home._session.timeouts == [(CONNECT_TIMEOUT, home_assistant.ASK_TIMEOUT), (CONNECT_TIMEOUT, REQUEST_TIMEOUT)]
     assert home_assistant.ASK_TIMEOUT > REQUEST_TIMEOUT
 
 
@@ -1367,7 +1367,7 @@ def test_a_journey_is_asked_through_the_allowlist(make_home):
     assert home._session.requests == [("POST", TRAVEL, {"json": {
         "config_entry_id": "entry1", "origin": "zone.home", "destination": "zone.work", "mode": "driving"}})]
     assert home.socket.calls == [[{"type": "config_entries/get", "domain": "google_travel_time"}]]
-    assert home._session.timeouts == [home_assistant.JOURNEY_TIMEOUT]
+    assert home._session.timeouts == [(CONNECT_TIMEOUT, home_assistant.JOURNEY_TIMEOUT)]
     assert home_assistant.JOURNEY_TIMEOUT > REQUEST_TIMEOUT
 
 
@@ -1543,7 +1543,7 @@ def test_zones_are_names_and_ids_only(make_home):
 def test_a_zone_without_a_name_is_named_by_its_id(make_home):
     home = make_home({"/api/states": [{"entity_id": "zone.gran_s", "state": "0", "attributes": {"radius": 100}}]})
     assert home.zones(timeout=2) == [{"id": "zone.gran_s", "name": "gran_s"}]
-    assert home._session.timeouts == [2]
+    assert home._session.timeouts == [(2, 2)]
 
 
 @pytest.mark.parametrize("words, kept", [
@@ -2991,12 +2991,70 @@ def test_claude_is_told_when_there_are_no_lights(make_home):
     assert home.describe_lights() == "Nova is in the Bedroom. There are no lights."
 
 
-@pytest.mark.parametrize("answer", [requests.ConnectionError("down"), requests.ReadTimeout("too slow"),
-                                    FakeResponse("<html>not the lights</html>")])
+@pytest.mark.parametrize("answer", [requests.ReadTimeout("too slow"), FakeResponse("<html>not the lights</html>")])
 def test_claude_is_told_nothing_when_the_lights_cant_be_read(make_home, answer):
     home = make_home({"/api/template": answer})
     home.area = "Bedroom"
     assert home.describe_lights() == ""
+
+
+# What Claude is told in place of the lights while Home Assistant can't be reached.
+UNREACHABLE = "Home Assistant can't be reached just now, so nothing in the house can be read or worked."
+
+
+@pytest.mark.parametrize("answer", [requests.ConnectionError("refused"), requests.ConnectTimeout("no answer")])
+def test_claude_is_told_when_home_assistant_cant_be_reached(make_home, answer):
+    # "Turn off the TV" with Home Assistant's machine off is handed to Claude, which answered
+    # as best it could without a word of why - so it's told, in the turn, in the lights' place.
+    home = make_home({"/api/template": answer})
+    assert home.describe_lights(timeout=1.5) == UNREACHABLE
+    # And for as long as the lights aren't asked for again.
+    assert home.describe_lights(timeout=1.5) == UNREACHABLE and _paths(home) == ["/api/template"]
+    situation = LLMHandler._situation(datetime(2026, 10, 19, 19, 36, tzinfo=ZoneInfo("Europe/London")), None,
+                                      home.describe_lights())
+    assert situation.endswith("Timers and reminders running: none. " + UNREACHABLE + "] ")
+
+
+def test_a_connection_home_assistant_never_answered_is_remembered_for_a_while(make_home, monkeypatch):
+    # With its machine off, every read waited the whole time for the connection: a list
+    # sentence tried Assist, then Nova's own lists, then Claude's lights, one after another.
+    home = make_home({"/api/states": requests.ConnectTimeout("no answer"), "/api/template": _rendered(LAMP_OFF)})
+    now = [1000.0]
+    monkeypatch.setattr(home_assistant.time, "monotonic", lambda: now[0])
+    assert home.command("add milk to the shopping list", wider=True) == DIDNT_UNDERSTAND
+    with pytest.raises(requests.ConnectTimeout):
+        home.todo_lists()
+    assert home.describe_lights(timeout=1.5) == UNREACHABLE
+    assert home.switch_lights(True, "lamp") == {"success": False, "message": "I can't reach Home Assistant right now."}
+    # None of those was sent: the one request which went unanswered is all there was.
+    assert _paths(home) == ["/api/states"]
+    # After half a minute it's asked again - and, answering, goes on being asked.
+    now[0] += 31
+    home._session.answers["/api/states"] = []
+    assert home.todo_lists() == [] and home.todo_lists() == []
+    assert _paths(home) == ["/api/states"] * 3
+
+
+@pytest.mark.parametrize("failure", [requests.ReadTimeout("slow"), requests.ConnectionError("refused"),
+                                     FakeResponse({}, status=500)])
+def test_only_a_connection_never_made_is_remembered(make_home, failure):
+    # A Home Assistant which refuses the connection, or answers late or with an error, does
+    # so at once or is there to ask again - so nothing is held back from it.
+    home = make_home({"/api/states": failure})
+    for _ in range(2):
+        with pytest.raises(requests.RequestException):
+            home.states()
+    assert _paths(home) == ["/api/states"] * 2
+
+
+def test_home_assistant_is_given_less_time_to_connect_than_to_answer(make_home):
+    # On the local network it connects in milliseconds, so one that hasn't in two seconds
+    # isn't there - where an answer may fairly take five, and football's twenty.
+    home = make_home({})
+    home.states()
+    home.states(timeout=20)
+    home.states(timeout=1.5)
+    assert home._session.timeouts == [(2, 5), (2, 20), (1.5, 1.5)]
 
 
 @pytest.mark.parametrize("odd", [{"state": "on", "attributes": {}},
@@ -3020,7 +3078,7 @@ def test_lights_which_cant_be_read_arent_asked_for_again_with_every_request_to_c
     monkeypatch.setattr(home_assistant.time, "monotonic", lambda: now[0])
     with caplog.at_level("INFO", logger="voice_assistant.home_assistant"):
         for _ in range(3):
-            assert home.describe_lights(timeout=1.5) == ""
+            assert home.describe_lights(timeout=1.5) == UNREACHABLE
             now[0] += 5
         assert _paths(home) == ["/api/template"]
         line, = caplog.records
@@ -3029,7 +3087,7 @@ def test_lights_which_cant_be_read_arent_asked_for_again_with_every_request_to_c
 
         # Tried again after half a minute - still failing, which isn't said twice.
         now[0] += 20
-        assert home.describe_lights(timeout=1.5) == ""
+        assert home.describe_lights(timeout=1.5) == UNREACHABLE
         assert _paths(home) == ["/api/template"] * 2 and len(caplog.records) == 1
         # And once it's back, the lights are read each time again, which is said once.
         now[0] += 31
@@ -3046,14 +3104,14 @@ def test_the_lights_can_be_asked_for_with_less_time_than_usual(make_home):
     home = make_home({"/api/template": _rendered(LAMP_OFF)})
     home.lights(timeout=1.5)
     home.describe_lights(timeout=1.5)
-    assert home._session.timeouts == [1.5, 1.5]
+    assert home._session.timeouts == [(1.5, 1.5), (1.5, 1.5)]
 
 
 def test_the_lights_are_otherwise_given_the_usual_time(make_home):
     home = make_home({"/api/template": _rendered(LAMP_OFF)})
     home.lights()
     home.describe_lights()
-    assert home._session.timeouts == [REQUEST_TIMEOUT, REQUEST_TIMEOUT]
+    assert home._session.timeouts == [(CONNECT_TIMEOUT, REQUEST_TIMEOUT), (CONNECT_TIMEOUT, REQUEST_TIMEOUT)]
 
 
 def test_set_lights_defaults_to_novas_own_room(make_home):
@@ -3224,7 +3282,7 @@ def test_whats_playing_is_read_with_its_room_device_and_source(make_home):
     assert home.playing_media() == rows
     (method, path, sent), = home._session.requests
     assert (method, path) == ("POST", "/api/template")
-    assert home._session.timeouts == [2]
+    assert home._session.timeouts == [(2, 2)]
 
 
 def test_only_players_playing_are_rendered_with_what_the_watcher_needs(make_home):
@@ -3278,7 +3336,7 @@ def test_jellyfin_media_reads_the_template(make_home):
     assert home.jellyfin_media() == rows
     (method, path, sent), = home._session.requests
     assert (method, path) == ("POST", "/api/template")
-    assert home._session.timeouts == [home_assistant.PLAYING_MEDIA_TIMEOUT]
+    assert home._session.timeouts == [(CONNECT_TIMEOUT, home_assistant.PLAYING_MEDIA_TIMEOUT)]
     template = sent["json"]["template"]
     assert template == home_assistant.JELLYFIN_MEDIA_TEMPLATE
     # Jellyfin's players are known by the integration, and only the ones playing or paused are kept.
@@ -4481,7 +4539,7 @@ def test_the_calendars_are_asked_to_read_again_by_every_calendar_found(make_home
         ("GET", "/api/states", {}),
         ("POST", "/api/services/homeassistant/update_entity",
          {"json": {"entity_id": ["calendar.personal", "calendar.uni_timetable"]}})]
-    assert home._session.timeouts == [REQUEST_TIMEOUT, REQUEST_TIMEOUT]
+    assert home._session.timeouts == [(CONNECT_TIMEOUT, REQUEST_TIMEOUT), (CONNECT_TIMEOUT, REQUEST_TIMEOUT)]
 
 
 def test_with_no_calendars_nothing_is_asked_to_read_again(make_home):
