@@ -5181,7 +5181,9 @@ def _in_a_conversation(brain, connect, make_session, *replies, ended=None, **set
 def _ended(session):
     """Ends the conversation as Home Assistant's switch does, once the session has finished with it."""
     session.end_conversation("switch")
-    assert wait_for(lambda: session._idle.is_set())
+    # Given as long as a turn: ending one goes to and fro with the satellite as a turn does - told the
+    # conversation's over, and played the falling sound.
+    assert wait_for(lambda: session._idle.is_set(), seconds=TURNS)
 
 
 def _sending_quiet(pi):
@@ -6535,6 +6537,15 @@ def test_turning_the_music_up_mid_conversation_keeps_it_at_its_share(brain, conn
     assert wait_for(lambda: speaker.started[-1].volume == pytest.approx(0.8))
 
 
+def _let_go(hold):
+    """
+    Whether nothing holds the music any more. Looked at under the hold's lock, as release() starts the
+    resume under it too, so once this is True, wait() waits for that resume.
+    """
+    with hold._lock:
+        return hold._holds == 0
+
+
 def test_music_from_before_comes_back_when_it_ends(brain, connect, make_session):
     # Held, as for any request, through every turn - one which asked for nothing included - and let go at the end.
     session, pi = _in_a_conversation(brain, connect, make_session, Reply(say="Okay."), Reply(say="Right."))
@@ -6548,11 +6559,17 @@ def test_music_from_before_comes_back_when_it_ends(brain, connect, make_session)
 
     pi.wake(said())
     assert wait_for(lambda: len(pi.messages("play_stream")) >= 2, seconds=TURNS)
+    # The pause is made on the hold's own thread, which hold() doesn't wait for: waited for here, as the last
+    # change the hold started, rather than taken as done by the time the replies have gone.
+    session.music.wait()
     assert speaker.started[0].paused
     pi.say("played", id=pi.messages("play_stream")[1]["id"])
     _ended(session)
+    # The session lets go of the music only after it's marked idle, which is all _ended waits for, so the
+    # resume is waited for once it has been started - by when nothing holds the music.
+    assert wait_for(lambda: _let_go(session.music), seconds=TURNS)
     session.music.wait()
-    assert wait_for(lambda: not speaker.started[0].paused)
+    assert not speaker.started[0].paused
     assert speaker.started[0].volume == pytest.approx(0.5) and len(speaker.started) == 1
 
 
