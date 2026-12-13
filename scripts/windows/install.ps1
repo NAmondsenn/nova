@@ -8,7 +8,8 @@
 # packages are installed again only if requirements-pc.txt changed, venv\Scripts\Nova.exe
 # is built again only if what it's built from changed, data\lib\speexdsp.dll (the echo
 # canceller's library) is fetched again only if it isn't the pinned one, the settings file
-# is left alone if there is one, and the tasks and the Start-menu shortcut are replaced.
+# is left alone if there is one, and the Start-menu shortcut is replaced, as the tasks are
+# unless this is an update.
 # Two tasks run the launcher: "Nova satellite" at logon, and "Nova start", with no trigger,
 # for a deploy to start; the shortcut runs it too. All three run it through Nova.exe, so
 # Windows names the process Nova, or through pythonw.exe if Nova.exe couldn't be built. It
@@ -16,8 +17,9 @@
 # by hand, as NOVA_BACKEND_TOKEN=<password>. It doesn't start or stop the satellite either.
 # A third task, "Nova update", with no trigger, runs data\update\update_pc.ps1, the helper
 # which installs an update the brain sent (see voice_assistant/update_install.py). That
-# helper runs this script itself with -FromUpdate, and then the task, which is the one
-# running it, is left alone instead of being registered again.
+# helper runs this script itself with -FromUpdate, and then no task is registered or changed:
+# the three are an install's alone. Every one runs at the ordinary level, never with highest
+# privileges, so an update needs no administrator rights and gives none away.
 #
 # Plain ASCII, and nothing newer than Windows PowerShell 5.1. The `python` on this PC's
 # PATH is the Microsoft Store stub, so only the `py` launcher is used.
@@ -28,8 +30,8 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$Source,
     # Set by the update helper (update_pc.ps1), which runs inside the task "Nova update":
-    # everything is done as usual except that task, which is neither registered again nor
-    # given the helper's files, as it is running them.
+    # everything is done as usual except the three tasks, which are left exactly as the last
+    # install registered them, and the helper's files, as it is running them.
     [switch]$FromUpdate
 )
 
@@ -306,38 +308,43 @@ catch {
 $program = $venvPythonw
 if (Test-Path -LiteralPath $novaExe) { $program = $novaExe }
 
+# The three tasks, which only an install registers, never an update (-FromUpdate). An update
+# runs from the user's ordinary token. Windows doesn't let that token register over tasks an
+# administrator's session made ("Access is denied"), and a task given highest privileges so
+# that it could would let any program on this PC run as administrator through it, as every
+# file an update runs is the user's to write. So nothing an update does needs a task
+# registered, and what the tasks run stays as the last install set it: if an update is the
+# first to build Nova.exe, the shortcut below moves to it at once and the tasks at the next
+# install.
+#
 # Started in his own session, so it has his microphone and speakers; the launcher runs
 # the satellite and starts it again whenever it exits. "Nova satellite" starts it at his
 # logon, with --logon so the launcher can tell that start from the others; "Nova start"
 # has no trigger and is there for a deploy to start, so a deploy's start is never taken
 # for a logon. One copy only, no time limit, and at normal priority (5) rather than the
 # below-normal 7 a task is given, so a game doesn't break up its sound.
-# The account as Windows knows it. Over ssh USERDOMAIN reads WORKGROUP, which names no
-# account, so it's taken from the process's own identity rather than the environment.
-$user = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-$logonAction = New-ScheduledTaskAction -Execute $program -Argument ('"' + $launcher + '" --logon') -WorkingDirectory $app
-$startAction = New-ScheduledTaskAction -Execute $program -Argument ('"' + $launcher + '"') -WorkingDirectory $app
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
-$principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
-$taskSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-    -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -Priority 5
-Write-Host "Registering the tasks 'Nova satellite' and 'Nova start' for $user, running $program"
-Register-ScheduledTask -TaskName 'Nova satellite' -Action $logonAction -Trigger $trigger -Principal $principal `
-    -Settings $taskSettings -Description "Nova's satellite, started at logon" -Force | Out-Null
-Register-ScheduledTask -TaskName 'Nova start' -Action $startAction -Principal $principal `
-    -Settings $taskSettings -Description "Nova's satellite, started by a deploy" -Force | Out-Null
-
-# The task "Nova update", which runs the helper from the update folder, where voice_assistant/
-# update_install.py puts it for each update. It has no trigger and the same settings as
-# "Nova start": it is only ever started by the satellite, on his word. Its principal is the
-# same user and Interactive logon but RunLevel Highest, unlike the other two tasks: the
-# install it runs re-registers "Nova satellite" and "Nova start", and Windows allows
-# Register-ScheduledTask only from an elevated token (the user is an administrator, as
-# deploy_pc.sh already assumes). The helper's later Start-ScheduledTask 'Nova start' is
-# unaffected: a task runs under its own principal, so Nova still starts Limited. The helper's
-# files are put there too, so the task works the first time too. Not from an update, as the
-# helper is running as this task, and registering it again would end the run.
 if (-not $FromUpdate) {
+    # The account as Windows knows it. Over ssh USERDOMAIN reads WORKGROUP, which names no
+    # account, so it's taken from the process's own identity rather than the environment.
+    $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $logonAction = New-ScheduledTaskAction -Execute $program -Argument ('"' + $launcher + '" --logon') -WorkingDirectory $app
+    $startAction = New-ScheduledTaskAction -Execute $program -Argument ('"' + $launcher + '"') -WorkingDirectory $app
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+    # The one principal all three tasks are given: the user, at the ordinary level.
+    $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+    $taskSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+        -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -Priority 5
+    Write-Host "Registering the tasks 'Nova satellite' and 'Nova start' for $user, running $program"
+    Register-ScheduledTask -TaskName 'Nova satellite' -Action $logonAction -Trigger $trigger -Principal $principal `
+        -Settings $taskSettings -Description "Nova's satellite, started at logon" -Force | Out-Null
+    Register-ScheduledTask -TaskName 'Nova start' -Action $startAction -Principal $principal `
+        -Settings $taskSettings -Description "Nova's satellite, started by a deploy" -Force | Out-Null
+
+    # The task "Nova update", which runs the helper from the update folder, where voice_assistant/
+    # update_install.py puts it for each update. It has no trigger, and the same settings and
+    # principal as "Nova start": it is only ever started by the satellite, on his word, and
+    # nothing the helper does needs more than the ordinary level (see update_pc.ps1). The
+    # helper's files are put there too, so the task works the first time too.
     $updateFolder = Join-Path $data 'update'
     New-Item -ItemType Directory -Force -Path $updateFolder | Out-Null
     foreach ($name in @('update_pc.ps1', 'stop_nova.ps1')) {
@@ -345,10 +352,26 @@ if (-not $FromUpdate) {
     }
     $updateAction = New-ScheduledTaskAction -Execute 'powershell.exe' -WorkingDirectory $updateFolder `
         -Argument ('-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + (Join-Path $updateFolder 'update_pc.ps1') + '"')
-    $updatePrincipal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
+    # An earlier install registered this task with highest privileges. Registering it again
+    # with -Force replaces it whole, which only an administrator's session can do, so this is
+    # where such a task is put right. The level is read back rather than taken on trust, and
+    # an install which leaves the task any higher fails. ('0' is Limited read as a number.)
+    $ordinary = @('Limited', '0')
+    $before = Get-ScheduledTask -TaskName 'Nova update' -ErrorAction SilentlyContinue
+    $wasHigher = $before -and ("$($before.Principal.RunLevel)" -notin $ordinary)
     Write-Host "Registering the task 'Nova update' for $user"
-    Register-ScheduledTask -TaskName 'Nova update' -Action $updateAction -Principal $updatePrincipal `
+    Register-ScheduledTask -TaskName 'Nova update' -Action $updateAction -Principal $principal `
         -Settings $taskSettings -Description "Installs the update Nova's brain sent" -Force | Out-Null
+    $after = Get-ScheduledTask -TaskName 'Nova update' -ErrorAction SilentlyContinue
+    if ("$($after.Principal.RunLevel)" -notin $ordinary) {
+        throw "The task 'Nova update' is registered at the level '$($after.Principal.RunLevel)', not Limited, so any program on this PC could run as administrator through it. Remove it in an administrator's PowerShell, then install again: Unregister-ScheduledTask 'Nova update' -Confirm:`$false"
+    }
+    if ($wasHigher) {
+        Write-Host "The task 'Nova update' ran with highest privileges, from an earlier install: it is replaced by one at the ordinary level"
+    }
+}
+else {
+    Write-Host 'An update registers no tasks: the three are left as the last install made them'
 }
 
 # A Start-menu shortcut "Nova", which Windows names the satellite's music after in its

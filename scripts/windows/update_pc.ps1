@@ -21,6 +21,15 @@
 # started, with a result which says what to run. Every write is to a temporary name moved into
 # place, so nothing is read half written.
 #
+# It needs no administrator rights, and nothing here may come to need them. Every file it runs
+# (this one, stop_nova.ps1, the new code's install.ps1, the venv's Python) is the user's to
+# write, so whatever rights it had, every program running as the user would have too. It
+# starts and stops Nova's tasks, which an ordinary token may, and never registers, changes or
+# removes one, which Windows refuses an ordinary token when an administrator's session made
+# them. On a PC where an earlier install registered "Nova update" with highest privileges it
+# does the same things and leaves that task alone: an install replaces it, and check_app.ps1
+# shows it until then.
+#
 # Plain ASCII, and nothing newer than Windows PowerShell 5.1. No parameters.
 
 $ErrorActionPreference = 'Stop'

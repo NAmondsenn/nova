@@ -5,7 +5,9 @@ Nova.exe into the venv from files the repository has, registers the logon task a
 task for a deploy to start, makes the Start-menu shortcut open Nova, and never touches the
 user's logon choice; that deploy_pc.sh finds the old pythonw Nova and the new Nova.exe, notes
 what was running before it stops anything, and starts Nova again only then, in a command
-short enough for the computer's shell; and that check_app.ps1 only looks. The real proof is
+short enough for the computer's shell; that check_app.ps1 only looks; and that no task is
+registered above the ordinary level, an update registers none at all, and a task an earlier
+install left elevated is replaced by an install. The real proof is
 the first deploy on the computer.
 """
 
@@ -196,37 +198,88 @@ def before(code: str, first: str, second: str):
     assert code.index(first) < code.index(second)
 
 
-def test_update_task_runs_elevated_and_the_others_do_not():
-    """The install the update runs re-registers Nova's tasks, which Windows allows only elevated."""
+def task_block() -> str:
+    """The one block of install.ps1 which an update (-FromUpdate) skips, without its comments."""
+    code = "\n".join(statements(read(INSTALL)))
+    found = re.search(r"^if \(-not \$FromUpdate\) \{\n.*?^\}", code, re.DOTALL | re.MULTILINE)
+    assert found
+    return found.group(0)
+
+
+def test_every_task_is_registered_at_the_ordinary_level():
+    """A task run any higher, over files the user's programs can write, gives them administrator rights."""
     lines = statements(read(INSTALL))
-    update = registration("Nova update")
-    name = re.search(r"-Principal (\$\w+)", update).group(1)
-    assert name != "$principal"
-    made = [line for line in lines if line.strip().startswith(f"{name} = ")]
-    assert len(made) == 1 and "New-ScheduledTaskPrincipal" in made[0]
-    assert "-RunLevel Highest" in made[0] and "-LogonType Interactive" in made[0]
-    for task in ("Nova start", "Nova satellite"):
+    code = "\n".join(lines)
+    # One principal in the whole file, and it is the ordinary one.
+    principals = [line for line in lines if "New-ScheduledTaskPrincipal" in line]
+    assert len(principals) == 1
+    assert principals[0].strip().startswith("$principal = ")
+    assert "-RunLevel Limited" in principals[0] and "-LogonType Interactive" in principals[0]
+    assert "-RunLevel Highest" not in code
+    registered = [line for line in lines if "Register-ScheduledTask" in line]
+    assert len(registered) == 3
+    for task in ("Nova satellite", "Nova start", "Nova update"):
         assert "-Principal $principal " in registration(task)
-    assert "-RunLevel Limited" in assigned("$principal")
+    # And no other way to make a task, which could give it a level of its own.
+    assert "schtasks" not in code.lower() and "-Xml" not in code
 
 
-def test_install_registers_the_update_task_except_from_an_update():
+def test_an_update_registers_no_task():
+    """An update runs from an ordinary token, so nothing it runs may need a task registered or changed."""
     code = "\n".join(statements(read(INSTALL)))
     assert "[switch]$FromUpdate" in code
+    block = task_block()
+    for task in ("Nova satellite", "Nova start", "Nova update"):
+        assert registration(task) in block
+    # Outside the block an update skips there is no task cmdlet of any kind, nor schtasks.
+    outside = code.replace(block, "")
+    assert "ScheduledTask" not in outside
+    assert "schtasks" not in outside.lower()
+    # The switch does nothing but skip that block.
+    assert code.count("$FromUpdate") == 2
+
+
+def test_the_update_task_runs_the_helper_from_the_update_folder():
     update = registration("Nova update")
     assert "-Trigger" not in update
-    assert "-Principal $updatePrincipal" in update and "-Settings $taskSettings" in update
+    assert "-Settings $taskSettings" in update
     action = re.search(r"-Action (\$\w+)", update).group(1)
     assert "-Execute 'powershell.exe'" in assigned(action)
     for text in ("-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File",
                  "update_pc.ps1"):
         assert text in assigned(action)
-    # Registered inside the only if-not-from-update block, which nothing else is in.
-    start = code.index("if (-not $FromUpdate) {")
-    assert start < code.index("Register-ScheduledTask -TaskName 'Nova update'")
-    # And it comes after the other two, which are registered whatever the switch says.
-    assert code.index("Register-ScheduledTask -TaskName 'Nova start'") < start
-    assert code.count("$FromUpdate") == 2
+
+
+def test_an_install_replaces_an_update_task_which_ran_elevated_and_says_so():
+    """An earlier install gave the update task highest privileges, which only an install can put right."""
+    block = task_block()
+    looked = block.index("$before = Get-ScheduledTask -TaskName 'Nova update'")
+    registered = block.index("Register-ScheduledTask -TaskName 'Nova update'")
+    read_back = block.index("$after = Get-ScheduledTask -TaskName 'Nova update'")
+    assert looked < registered < read_back
+    # Replaced whole, whatever it was.
+    assert "-Force" in registration("Nova update")
+    # Never taken on trust: the level is read back, and an install which left it higher fails.
+    after = block[read_back:]
+    failed = re.search(r"if \(\"\$\(\$after\.Principal\.RunLevel\)\" -notin \$ordinary\) \{\s*throw \"([^\"]*)\"",
+                       after)
+    assert failed
+    assert "Unregister-ScheduledTask 'Nova update' -Confirm:`$false" in failed.group(1)
+    assert "$ordinary = @('Limited', '0')" in block
+    # Only then does it say the old one is gone.
+    said = re.search(r"if \(\$wasHigher\) \{\s*Write-Host \"([^\"]*)\"", after)
+    assert said and failed.start() < said.start()
+    assert "highest privileges" in said.group(1) and "ordinary level" in said.group(1)
+
+
+def test_the_helper_and_the_stop_change_no_task():
+    """What an update runs may start and stop Nova's tasks: it never registers, changes or removes one."""
+    for script in (read(HELPER), read(STOP)):
+        code = "\n".join(statements(script))
+        cmdlets = set(re.findall(r"\b\w+-ScheduledTask\w*", code))
+        assert cmdlets <= {"Start-ScheduledTask", "Stop-ScheduledTask"}
+        assert "schtasks" not in code.lower()
+        assert "runas" not in code.lower()
 
 
 def test_the_helper_snapshots_before_it_installs():
