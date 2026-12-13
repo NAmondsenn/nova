@@ -26,7 +26,7 @@ import time
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple, Union
 
-from voice_assistant.batteries import is_mac, is_phone, kind_of, spoken_name
+from voice_assistant.batteries import is_mac, kind_of, said_phone, spoken_name
 from voice_assistant.clock import format_duration
 
 # What a tracker says when it can't tell where its device is.
@@ -48,7 +48,7 @@ class AppDevice:
         id: The Home Assistant device id.
         name: The spoken name, e.g. "S25 Ultra".
         kind: "mobile" or "other", as batteries.kind_of sorts it.
-        phone: Whether it's a phone, rather than a tablet.
+        phone: Whether it's a phone, rather than a tablet, as batteries.said_phone has it.
         computer: Whether it's a Mac.
         apple: Whether Apple made it, whose app rings another way.
         notify: Its notify service, e.g. "mobile_app_s25_ultra", or None if it hasn't got one.
@@ -88,7 +88,7 @@ class AppDevice:
             id=found["device"],
             name=spoken_name(found["name"]),
             kind=kind,
-            phone=kind == "mobile" and is_phone(maker, model),
+            phone=kind == "mobile" and said_phone(maker, model),
             computer=is_mac(maker, model),
             apple=(maker or "").lower() == "apple",
             notify=found.get("notify"),

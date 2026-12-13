@@ -8,8 +8,12 @@ maker and model is enough to sort it into "mobile" (an Android phone or tablet,
 an iPhone or iPad - warned about once, at 5%) or "other" (a Mac, a remote, a
 sensor, or anything whose kind can't be worked out - warned about at 15% and 5%).
 Whatever is on the Home Assistant app is mobile, bar a Mac, so a new Android
-maker needs no list; and only a model that shows a phone is the phone, as a wrong
-guess towards "tablet" costs a duplicate warning where the other loses one.
+maker needs no list. Which mobile device is the phone goes two ways. By the word -
+"my phone", "ring my phone" - it's any of them whose model doesn't plainly show a
+tablet or a watch (see said_phone), so a phone of any make is found. For its own
+warning, which isn't sent to the phone it's about, only a model that shows a phone
+is the phone (see is_phone), as a wrong guess towards "tablet" costs a duplicate
+warning where the other loses one.
 
 Charging is read from the words each app uses for its charging sensor, and a
 reading old enough to be stale is said with its age, so that a tablet last heard
@@ -37,8 +41,13 @@ _KNOWN_SPELLINGS = {"macbook": "MacBook", "iphone": "iPhone", "ipad": "iPad"}
 _CHARGING_WORDS = {"charging", "full", "on"}
 _NOT_CHARGING_WORDS = {"discharging", "not charging", "off"}
 
-# Samsung's phone model prefixes. The others are tablets (SM-X, SM-T, SM-P) or watches (SM-R).
+# Samsung's phone model prefixes. The others are tablets (SM-X, SM-T, SM-P) or watches (SM-R, and SM-L
+# for the newer ones).
 _SAMSUNG_PHONES = ("sm-s", "sm-g", "sm-a", "sm-f", "sm-n", "sm-m", "sm-e")
+_SAMSUNG_NOT_PHONES = ("sm-x", "sm-t", "sm-p", "sm-r", "sm-l")
+# What a model has in it when it plainly shows a tablet or a watch, whoever made it: "iPad14,1",
+# "Pixel Tablet", "Lenovo Tab M10", "Xiaomi Pad 6", "Google Pixel Watch".
+_NOT_PHONE_WORDS = ("tab", "pad", "watch")
 
 # Words a person uses for a kind of device, and the test of which batteries each one means.
 _KIND_WORDS = {
@@ -62,9 +71,12 @@ class Battery:
         changed: Epoch seconds when Home Assistant last heard the reading.
         device: The Home Assistant device id, or None if the sensor has none.
         kind: "mobile" or "other".
-        phone: Whether the device is a phone, rather than a tablet or something else.
+        phone: Whether the device is a phone, rather than a tablet or something else -
+            what "phone" finds (see said_phone).
         computer: Whether it's a Mac running the Home Assistant app.
         charging: Whether it's charging, or None if that isn't known.
+        surely_phone: Whether its model shows a phone for certain (see is_phone) - the
+            one device whose own warnings aren't sent to the phone unless the user says so.
     """
 
     id: str
@@ -76,6 +88,7 @@ class Battery:
     phone: bool
     computer: bool
     charging: Optional[bool]
+    surely_phone: bool = False
 
     @classmethod
     def from_home(cls, found: Dict) -> "Battery":
@@ -101,9 +114,10 @@ class Battery:
             changed=found["changed"],
             device=device,
             kind=kind,
-            phone=kind == "mobile" and is_phone(maker, model),
+            phone=kind == "mobile" and said_phone(maker, model),
             computer=app and is_mac(maker, model),
             charging=charging_from(found.get("charging")) if device else None,
+            surely_phone=kind == "mobile" and is_phone(maker, model),
         )
 
 
@@ -129,10 +143,32 @@ def kind_of(maker: Optional[str], model: Optional[str], app: bool) -> str:
     return "mobile" if app and not is_mac(maker, model) else "other"
 
 
+def said_phone(maker: Optional[str], model: Optional[str]) -> bool:
+    """
+    Whether "phone" means a mobile device, by its model - for finding it, ringing it and
+    its battery by that word. The other way round from is_phone: a phone of any make is
+    one, and so is a tablet whose model is only a code, which "tablet" then doesn't find.
+
+    Args:
+        maker: The device's manufacturer, or None.
+        model: The device's model, or None.
+
+    Returns:
+        False for a model which plainly shows a tablet or a watch - an iPad, a Samsung
+        with a tablet's or a watch's prefix (SM-X, T, P, R or L), or any model with "tab",
+        "pad" or "watch" in it. True for everything else, a model Nova can't place included.
+    """
+    maker = (maker or "").lower()
+    model = (model or "").lower()
+    if maker == "samsung" and model.startswith(_SAMSUNG_NOT_PHONES):
+        return False
+    return not any(word in model for word in _NOT_PHONE_WORDS)
+
+
 def is_phone(maker: Optional[str], model: Optional[str]) -> bool:
     """
-    Whether a model shows a phone - the one device whose warnings aren't sent to
-    the phone, as that's the phone running out.
+    Whether a model shows a phone for certain - the one device whose warnings aren't
+    sent to the phone, as that's the phone running out.
 
     Args:
         maker: The device's manufacturer, or None.
@@ -337,12 +373,12 @@ class BatteryChoices:
     def send_to_phone(self, battery: Battery) -> bool:
         """Whether a device's warnings go to the phone - not the phone's own, by default."""
         with self._lock:
-            return self._state["devices"].get(battery.id, {}).get("send_to_phone", not battery.phone)
+            return self._state["devices"].get(battery.id, {}).get("send_to_phone", not battery.surely_phone)
 
     def changed(self, battery: Battery) -> bool:
         """Whether any of a device's choices differ from the defaults - when the page offers to put them back."""
         return (self.marks_for(battery) != self.default_marks(battery) or not self.enabled(battery.id)
-                or self.send_to_phone(battery) != (not battery.phone))
+                or self.send_to_phone(battery) != (not battery.surely_phone))
 
     def set(
         self,
@@ -728,7 +764,7 @@ class BatteryWatcher:
 
         # 5. The phone warns the user about itself, so a warning it couldn't say aloud is dropped - unless its
         # "send to my phone" switch is on, which is the user saying it isn't their phone, or to send it anyway.
-        if battery.phone and not self._choices.send_to_phone(battery):
+        if battery.surely_phone and not self._choices.send_to_phone(battery):
             return
 
         # 4. It should have been sent but couldn't be, or there is no ntfy: say it if anyone can hear it,

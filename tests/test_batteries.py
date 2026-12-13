@@ -68,8 +68,9 @@ def test_an_imac_is_a_mac_too():
     assert not Battery.from_home(_found("imac", 50.0, "d7", "Acme", "iMac21,1", None)).computer
 
 
-def test_only_a_model_that_shows_a_phone_is_a_phone():
-    # A device Nova can't place counts as a tablet, so a wrong guess costs a duplicate warning, never a lost one.
+def test_only_a_model_that_shows_a_phone_is_surely_a_phone():
+    # For its own warning, a device Nova can't place counts as a tablet, so a wrong guess costs a duplicate
+    # warning, never a lost one.
     assert kind_of("samsung", "SM-P610", True) == "mobile" and not is_phone("samsung", "SM-P610")
     assert not is_phone("samsung", "SM-R960")
     assert kind_of("Google", "Pixel 8", True) == "mobile" and not is_phone("Google", "Pixel 8")
@@ -77,11 +78,53 @@ def test_only_a_model_that_shows_a_phone_is_a_phone():
         assert is_phone("samsung", model), model
 
 
+# Phones of makers Nova keeps no list of, as the Home Assistant app gives their maker and
+# model - a model is often only a code - and what plainly isn't a phone.
+OTHER_PHONES = [("Google", "Pixel 8"), ("OnePlus", "CPH2581"), ("Xiaomi", "23127PN0CG"), ("motorola", "moto g84 5G"),
+                ("Fairphone", "FP5"), ("samsung", "SM-S938B"), ("Apple", "iPhone16,2")]
+NOT_PHONES = [("Apple", "iPad14,1"), ("samsung", "SM-X930"), ("samsung", "SM-T870"), ("samsung", "SM-P610"),
+              ("samsung", "SM-R960"), ("Google", "Pixel Tablet"), ("Google", "Google Pixel Watch"),
+              ("Lenovo", "Lenovo Tab M10"), ("Xiaomi", "Xiaomi Pad 6"), ("Apple", "Watch6,1")]
+
+
+@pytest.mark.parametrize("maker, model", OTHER_PHONES)
+def test_my_phone_is_any_mobile_device_whose_model_isnt_plainly_a_tablet_or_a_watch(maker, model):
+    # "My phone" only ever meant an iPhone or a Samsung, so in a house with a Pixel "what's my
+    # phone on?" found no battery, and "tablet" found the phone.
+    phone = Battery.from_home(_found("handset", 40.0, "d8", maker, model, "discharging"))
+    ipad = Battery.from_home(_found("ipad", 80.0, "d9", "Apple", "iPad14,1", "Not Charging"))
+    assert phone.phone and not ipad.phone
+    assert find([ipad, phone], "phone") == [phone]
+    assert find([ipad, phone], "tablet") == [ipad]
+
+
+@pytest.mark.parametrize("maker, model", NOT_PHONES)
+def test_a_model_which_plainly_shows_a_tablet_or_a_watch_is_never_my_phone(maker, model):
+    other = Battery.from_home(_found("other", 80.0, "d9", maker, model, "Not Charging"))
+    assert (other.kind, other.phone) == ("mobile", False)
+    assert find([other], "phone") == []
+    # Nor is a Mac, nor anything which isn't on the app, whatever its model.
+    assert not Battery.from_home(_found("macbook-pro", 72.0, "d1", "Apple", "Mac16,8", None)).phone
+    assert not Battery.from_home(_found("handset", 40.0, "d8", "Google", "Pixel 8", None, app=False)).phone
+
+
+def test_a_phone_nova_cant_be_sure_of_is_still_sent_its_own_warning(tmp_path):
+    # Which device is the phone for a warning's sake stays the cautious rule: only a model
+    # which shows a phone isn't sent its own warning, as a wrong guess there loses one.
+    choices = BatteryChoices(str(tmp_path / "batteries.json"), [5], [15, 5])
+    pixel = Battery.from_home(_found("pixel-8", 40.0, "d8", "Google", "Pixel 8", "discharging"))
+    assert pixel.phone and not pixel.surely_phone
+    assert choices.send_to_phone(pixel) and not choices.changed(pixel)
+    assert _phone(50).surely_phone and not choices.send_to_phone(_phone(50))
+    assert not _tablet(50).surely_phone and not _mac(50).surely_phone
+
+
 def test_what_is_on_the_app_is_mobile_and_the_rest_is_other():
     assert kind_of("Xiaomi", "LYWSD03MMC", False) == "other"
     assert kind_of("Lenovo", "TB320FC", True) == "mobile" and not is_phone("Lenovo", "TB320FC")
+    # A tablet whose model is only a code is taken for a phone by the word, though never for its own warning.
     lenovo = Battery.from_home(_found("lenovo-tab", 50.0, "d4", "Lenovo", "TB320FC", "on"))
-    assert (lenovo.kind, lenovo.phone, lenovo.computer) == ("mobile", False, False)
+    assert (lenovo.kind, lenovo.phone, lenovo.surely_phone, lenovo.computer) == ("mobile", True, False, False)
     xiaomi = Battery.from_home(_found("sensor", 50.0, "d5", "Xiaomi", "LYWSD03MMC", None, app=False))
     assert (xiaomi.kind, xiaomi.phone, xiaomi.computer) == ("other", False, False)
 

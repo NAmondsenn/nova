@@ -46,6 +46,17 @@ def test_a_device_is_found_by_what_was_said_as_a_battery_is():
     assert find(devices, "kettle") == []
 
 
+def test_a_phone_of_any_make_is_my_phone_and_a_tablet_or_a_watch_never_is():
+    # "Where's my phone?" in a house with a Pixel said "I haven't got a device called that.",
+    # and "where's my tablet?" found the phone.
+    pixel = AppDevice.from_home(_found(name="pixel-8", maker="Google", model="Pixel 8", tracker="home"))
+    ipad = AppDevice.from_home(_found(name="ipad", maker="Apple", model="iPad14,1", tracker="home"))
+    watch = AppDevice.from_home(_found(name="watch", maker="Google", model="Google Pixel Watch", tracker="home"))
+    assert find([ipad, watch, pixel], "phone") == [pixel]
+    assert where(pixel, NOW) == "Your phone's at home." and where(ipad, NOW) == "Your tablet's at home."
+    assert ring_call(pixel)["data"]["tts_text"] == "Nova's looking for your phone."
+
+
 def test_where_a_device_is_is_said_from_its_tracker():
     def said(**found):
         return where(AppDevice.from_home(_found(**found)), NOW)
