@@ -1,6 +1,7 @@
 # Project tooling settings. Dependencies are installed by setup.sh, from requirements.lock
 # on a satellite, requirements-backend.txt on the brain, or requirements.txt for a
 # satellite not on Python 3.13 - this file only configures the tools used during development.
+# Nova's own code is under the MIT licence: see LICENSE.
 
 [tool.pytest.ini_options]
 # Only tests/ holds automated tests. The scripts in scripts/manual/ need a real

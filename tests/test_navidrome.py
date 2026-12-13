@@ -1722,6 +1722,26 @@ def test_a_cover_is_fetched_once_for_a_whole_album(make_player):
     assert len(asked) == 1 and asked[0]["id"] == "al-1" and "p" not in asked[0]
 
 
+def test_a_cover_navidrome_couldnt_give_is_asked_for_again(make_player):
+    player = make_player()
+    player._start(RECORD)
+    _playing(player)
+    answers = [requests.ConnectionError("down"), FakeImage()]
+
+    def get(url, params=None, timeout=None):
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    player._session.get = get
+    # Only a cover found is kept, so the next ask is made...
+    assert player.cover() is None
+    assert player.cover() == (b"a cover", "image/jpeg")
+    # ...and that one is kept: a third ask would find no answer left.
+    assert player.cover() == (b"a cover", "image/jpeg")
+
+
 def test_the_page_is_offered_the_playlists_by_name(make_player):
     player = make_player({"getPlaylists": {"playlists": {"playlist": [{"id": "p2", "name": "workout"},
                                                                       {"id": "p1", "name": "Chill"}]}}})
@@ -1789,6 +1809,9 @@ class FakeHttp:
         self.body = body
         self.content = content
         self.headers = {"Content-Type": kind}
+        # How many bytes of a stream have been read, and whether it has been let go.
+        self.taken = 0
+        self.closed = False
 
     def json(self):
         if self.body is None:
@@ -1800,6 +1823,16 @@ class FakeHttp:
             # As requests words it, with the whole signed address.
             raise requests.HTTPError(f"{self.status_code} Error for url: http://navidrome.local:4533/rest/stream"
                                      f"?u=nova&t=abc123token&s=salt", response=self)
+
+    def iter_content(self, size):
+        """The content a piece at a time, as a streamed answer gives it."""
+        for start in range(0, len(self.content), size):
+            piece = self.content[start:start + size]
+            self.taken += len(piece)
+            yield piece
+
+    def close(self):
+        self.closed = True
 
 
 class FakeNative:
@@ -2047,3 +2080,174 @@ def test_lyrics_which_cant_be_asked_for_are_an_error_naming_no_token(make_librar
     with pytest.raises(NavidromeError) as raised:
         library.lyrics("a1")
     assert "abc123token" not in str(raised.value) and "ConnectionError" in str(raised.value)
+
+
+# A song's details, a clip of its sound and its cover, for the Wrapped story
+
+def _library_answering(answer):
+    """
+    A library whose session answers every request with this - or raises it, if it's an error -
+    and a list of how each was asked: its address, parameters and timeout, and whether it's streamed.
+    """
+    library = NavidromeLibrary("http://navidrome.local:4533/", "nova", "secret")
+    asked = []
+
+    def get(url, params=None, timeout=None, stream=False):
+        asked.append((url, dict(params), timeout, stream))
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    library._session.get = get
+    return library, asked
+
+
+class FakeDroppedStream(FakeHttp):
+    """A stream which breaks off part way, as a connection can, with the address in the error as requests words it."""
+
+    def iter_content(self, size):
+        yield from super().iter_content(size)
+        raise requests.ConnectionError("Connection broken: http://navidrome.local:4533/rest/stream?t=abc123token")
+
+
+def test_a_clip_is_mp3_from_its_start_and_stops_at_30_seconds():
+    sound = bytes(range(256)) * 8000
+    answer = FakeHttp(200, content=sound, kind="audio/mpeg")
+    library, asked = _library_answering(answer)
+    clip = library.clip("song-one", 80)
+
+    assert len(clip) == 720_000 and sound.startswith(clip)
+    (url, params, timeout, stream), = asked
+    assert url == "http://navidrome.local:4533/rest/stream" and timeout and stream
+    assert (params["format"], params["maxBitRate"], params["timeOffset"], params["id"]) == (
+        "mp3", 192, 80, "song-one")
+    # Signed as every other request: a salted hash, never the password.
+    assert params["u"] == "nova" and params["t"] == hashlib.md5(("secret" + params["s"]).encode()).hexdigest()
+    assert "p" not in params and "secret" not in str(params)
+    # What comes after the 30 seconds isn't downloaded, and the connection is let go.
+    assert answer.taken < len(sound) and answer.closed
+
+
+def test_a_clip_is_as_long_as_asked_unless_the_song_ends_first():
+    library, _ = _library_answering(FakeHttp(200, content=b"x" * 2_000_000, kind="audio/mpeg"))
+    assert len(library.clip("song-one", 0, 10)) == 240_000
+    library, _ = _library_answering(FakeHttp(200, content=b"x" * 100_000, kind="audio/mpeg"))
+    assert len(library.clip("song-one", 200)) == 100_000
+
+
+@pytest.mark.parametrize("seconds, bitrate, bytes_wanted", [(30, 160, 600_000), (10, 64, 80_000)])
+def test_a_clip_can_be_asked_for_at_a_lower_bitrate(seconds, bitrate, bytes_wanted):
+    # An MP3 which is already at 192 kbit/s or less is sent as stored, from its start, unless it's asked for at
+    # less than its own rate, so the caller asks for one under it. The rate asked for is also the one the cut counts at.
+    library, asked = _library_answering(FakeHttp(200, content=b"x" * 2_000_000, kind="audio/mpeg"))
+    assert len(library.clip("song-one", 80, seconds=seconds, bitrate=bitrate)) == bytes_wanted
+    (_, params, _, _), = asked
+    assert (params["format"], params["maxBitRate"], params["timeOffset"]) == ("mp3", bitrate, 80)
+
+
+@pytest.mark.parametrize("kind", ["application/json", "text/html; charset=utf-8", ""])
+def test_a_clip_which_isnt_audio_is_an_error_naming_no_address(kind):
+    # Navidrome sends its errors - a song it hasn't got, say - as JSON in place of the audio.
+    answer = FakeHttp(200, {"subsonic-response": {"status": "failed"}}, content=b"{}", kind=kind)
+    library, _ = _library_answering(answer)
+    with pytest.raises(NavidromeError) as raised:
+        library.clip("song-one", 80)
+    assert "audio" in str(raised.value)
+    assert "navidrome.local" not in str(raised.value) and "abc123token" not in str(raised.value)
+    assert answer.closed
+
+
+@pytest.mark.parametrize("answer, says", [
+    (FakeHttp(404), "404"),
+    (FakeHttp(500, content=b"x"), "500"),
+    (requests.Timeout("Read timed out: http://navidrome.local:4533/rest/stream?t=abc123token"), "Timeout"),
+    (requests.ConnectionError("HTTPConnectionPool(host='navidrome.local', port=4533): /rest/stream?t=abc123token"),
+     "ConnectionError"),
+    (FakeDroppedStream(200, content=b"x" * 100_000, kind="audio/mpeg"), "ConnectionError"),
+])
+def test_a_clip_navidrome_cant_be_asked_for_is_an_error_naming_no_token(answer, says):
+    library, _ = _library_answering(answer)
+    with pytest.raises(NavidromeError) as raised:
+        library.clip("song-one", 80)
+    assert says in str(raised.value)
+    assert "abc123token" not in str(raised.value) and "navidrome.local" not in str(raised.value)
+    assert raised.value.__cause__ is None and (raised.value.__context__ is None or raised.value.__suppress_context__)
+    # An answer which began is let go, whatever went wrong after.
+    if isinstance(answer, FakeHttp):
+        assert answer.closed
+
+
+def test_a_clip_of_no_sound_is_an_error():
+    # A conversion which came to nothing, or a place past the song's end, can still answer as audio.
+    library, _ = _library_answering(FakeHttp(200, content=b"", kind="audio/mpeg"))
+    with pytest.raises(NavidromeError, match="no audio"):
+        library.clip("song-one", 80)
+
+
+def test_a_clip_isnt_asked_for_with_no_network(monkeypatch):
+    monkeypatch.setattr(network, "online", lambda: False)
+    library, asked = _library_answering(FakeHttp(200, content=b"x", kind="audio/mpeg"))
+    with pytest.raises(NavidromeError, match="ConnectionError"):
+        library.clip("song-one", 80)
+    assert asked == []
+
+
+def test_a_song_is_what_navidrome_says_of_it(make_library):
+    song = {"id": "song-one", "title": "Song One", "artist": "Artist One", "album": "Album One", "duration": 240,
+            "coverArt": "al-1"}
+    library = make_library({"getSong": {"song": song}})
+    assert library.song("song-one") == song
+    endpoint, params = library._session.requests[0]
+    assert endpoint == "getSong" and params["id"] == "song-one"
+
+
+def test_a_song_navidrome_hasnt_got_is_none(make_library):
+    # Error 70, "data not found": the song was taken out of the library since it was listened to.
+    library = make_library({"getSong": {"status": "failed", "error": {"code": 70, "message": "Song not found"}}})
+    assert library.song("song-gone") is None
+
+
+@pytest.mark.parametrize("answer", [{}, {"song": None}, {"song": "Song One"}, {"song": ["not", "a", "dict"]}])
+def test_an_answer_with_no_song_in_it_is_no_song(make_library, answer):
+    assert make_library({"getSong": answer}).song("song-one") is None
+
+
+def test_a_song_which_cant_be_asked_for_is_an_error_not_none(make_library):
+    # Only "not found" says the song's gone: a wrong password or Navidrome being down says nothing of it.
+    refused = {"status": "failed", "error": {"code": WRONG_LOGIN, "message": "Wrong username or password"}}
+    with pytest.raises(NavidromeError) as raised:
+        make_library({"getSong": refused}).song("song-one")
+    assert raised.value.code == WRONG_LOGIN
+    with pytest.raises(requests.ConnectionError):
+        make_library({"getSong": requests.ConnectionError("down")}).song("song-one")
+
+
+def test_cover_art_is_the_image_or_none():
+    library, asked = _library_answering(FakeHttp(200, content=b"a picture", kind="image/png"))
+    assert library.cover_art("al-1") == (b"a picture", "image/png")
+    assert library.cover_art("al-2", 600) == (b"a picture", "image/png")
+
+    (url, params, timeout, stream), (_, bigger, _, _) = asked
+    assert url == "http://navidrome.local:4533/rest/getCoverArt" and timeout and not stream
+    assert (params["id"], params["size"]) == ("al-1", 300)
+    assert (bigger["id"], bigger["size"]) == ("al-2", 600)
+    assert params["u"] == "nova" and "p" not in params and "secret" not in str(params)
+
+
+@pytest.mark.parametrize("answer", [
+    # Navidrome sends an error as JSON, not as a picture.
+    FakeHttp(200, {"subsonic-response": {"status": "failed"}}),
+    FakeHttp(200, content=b"<html>", kind="text/html"),
+    FakeHttp(404),
+    requests.Timeout("Read timed out: http://navidrome.local:4533/rest/getCoverArt?t=abc123token"),
+])
+def test_a_cover_which_cant_be_had_is_none_and_logs_no_token(answer, caplog):
+    library, _ = _library_answering(answer)
+    assert library.cover_art("al-1") is None
+    assert "abc123token" not in caplog.text and "navidrome.local" not in caplog.text
+
+
+def test_a_cover_isnt_asked_for_with_no_network(monkeypatch):
+    monkeypatch.setattr(network, "online", lambda: False)
+    library, asked = _library_answering(FakeHttp(200, content=b"a picture", kind="image/png"))
+    assert library.cover_art("al-1") is None and asked == []

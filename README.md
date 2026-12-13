@@ -24,7 +24,7 @@ It's built in two halves - see [docs/decisions/0006](docs/decisions/0006-the-pi-
 - **The weather** - now, today or tomorrow, from Home Assistant's own weather: Met's forecast, for Home Assistant's home location, so there's nothing to set in Nova. A forecast over three hours old is said with its age. A home with more than one weather entity uses the first by entity id, unless you choose another on the settings page, under Calendars and lists ("Weather from").
 - **Football** - "when do Liverpool play next?", "did Stevenage win?", "where are Liverpool in the table?", "who's left in the Carabao Cup?", "what's the starting 11 for Liverpool?", "what happened in the England match?" or "when did Liverpool last play Newcastle?", of any team or competition, read from Home Assistant. Nova also says, by itself, when a team you follow is about to play (or its match is called off), scores, reaches half time, starts the second half and finishes. See "Football" below.
 - **When to leave** - "what time do I leave for work?" says when your next Work event starts, how long the drive is and when to leave by, with a few minutes to spare, and offers a reminder; "how long's the drive to my gran's?", "how long to walk to uni?" or "how long to cycle to the Metrocentre?" say the time and the distance, with a word if the traffic is heavy. A drive from home which has a reminder is watched, and the reminder moved, and said, if the traffic changes the time to leave. From Home Assistant's Google Maps Travel Time and its zones. See "Journeys" below.
-- **Your listening** - "who have I listened to most this month?", "how long did I listen this week?" or "what are my top songs this year?", from SoulSync's stats, which count the last 7 days, 30 days, 12 months or all time, never a calendar month or today. The same numbers, with the top artists' pictures, are a "Nova music" device in Home Assistant, and on the 1st Nova makes a Wrapped of them - one for each month, and one for the year in December - kept as made and told to your phone through ntfy as a story page to tap through on the settings page's address, which is set on its page under Wrapped. "What's my Wrapped?" reads the newest out. See [docs/decisions/0017](docs/decisions/0017-listening-stats.md).
+- **Your listening** - "who have I listened to most this month?", "how long did I listen this week?" or "what are my top songs this year?", from SoulSync's stats, which count the last 7 days, 30 days, 12 months or all time, never a calendar month or today. The same numbers, with the top artists' pictures, are a "Nova music" device in Home Assistant, and on the 1st Nova makes a Wrapped of them - one for each month, and one for the year in December - kept as made and told to your phone through ntfy as a story to watch on the settings page's address, which is set on its page under Wrapped: black cards lit by drifting colour, each sliding up over the last, a guess at your top song, and 30 seconds of your own songs playing as you watch, from Navidrome through the brain, starting at your first tap, with a sound button and a pause. It ends on a summary you can save as a picture, with your other Wrapped under it; one made before the story is filled in from Navidrome with its covers and songs. "What's my Wrapped?" reads the newest out. See [docs/decisions/0017](docs/decisions/0017-listening-stats.md) and [docs/decisions/0047](docs/decisions/0047-the-wrapped-as-a-story.md).
 - **New music** - SoulSync downloads songs picked to your taste by itself, and Nova follows your top artists on its watchlist each month so their new releases arrive too. Each morning Nova makes a "New Music" playlist in Navidrome of what came in over the last 14 days (its name and days on the settings page), which "find me something new" plays, and "what's new this week?" says how many albums and songs have come into your library, and from whom. See [docs/decisions/0020](docs/decisions/0020-new-music.md).
 - **Anything else** - answered by Claude, which can search the web when you ask it to ("search for...", "look up...").
 - **Follow-ups** - when Nova asks you something, just answer; there's no need to say "Hey Nova" again.
@@ -597,10 +597,10 @@ If something isn't working, [docs/troubleshooting.md](docs/troubleshooting.md) g
 
 ## Developing
 
-The tests run anywhere - on a PC without a microphone, speaker or any of the heavy packages - since `tests/conftest.py` stands in for whatever isn't installed. The few tests which start a fresh Python are the exception, so `python-dotenv` has to be really installed:
+The tests run anywhere - on a PC without a microphone, speaker or any of the heavy packages - since `tests/conftest.py` stands in for the hardware and network ones. The few packages they do need are listed in `requirements-dev.txt`:
 
 ```bash
-pip install pytest ruff numpy soxr soundfile pyyaml requests python-dotenv
+pip install -r requirements-dev.txt
 ```
 ```bash
 python -m pytest
@@ -612,3 +612,20 @@ ruff check .
 Both also run on GitHub for every push (`.github/workflows/checks.yml`), along with a check of both locks - `requirements.lock`, the satellite's, and `requirements-backend.txt`, the brain's - for packages with known security problems, which is also run once a week, as those turn up without the code changing. The scripts in `scripts/manual/` need real hardware or accounts, so they're run by hand, and `scripts/soak_monitor.py` keeps an eye on a long-running assistant - [docs/release-checklist.md](docs/release-checklist.md) names each and says when to use it. Before changing the speech-to-text model, record yourself with `scripts/record_samples.py`, to measure the models on. `scripts/record_wake_samples.py` records "Hey Nova", a film and you talking, to train a voice check on - a check that it's your voice saying "Hey Nova", to tell it from a film's - and `scripts/train_voice_check.py` trains it on those and on the wake clips you've labelled, saving it in the satellite's data folder, never in the repository.
 
 When picking work back up after a break, start with [docs/roadmap.md](docs/roadmap.md).
+
+## Licence
+
+Nova's own code is under the [MIT licence](LICENSE).
+
+Piper, the voice and the speech models aren't part of Nova and aren't covered by that licence. `setup.sh` and openWakeWord download them to your own machine, and each keeps its own terms:
+
+| What | Used for | Its licence |
+|---|---|---|
+| The voice `en_US-hfc_female-medium` | Nova's speech | Its [model card](https://huggingface.co/rhasspy/piper-voices/blob/v1.0.0/en/en_US/hfc_female/medium/MODEL_CARD) names a CC BY-NC-SA 4.0 dataset, so treat it as non-commercial use only |
+| openWakeWord's own models: "Hey Jarvis" and the rest, and the two every wake word runs on | The wake word: "Hey Jarvis" until you add your own, the two others always | CC BY-NC-SA 4.0: non-commercial use only |
+| Nemotron Speech Streaming | Speech to text | [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/) |
+| Parakeet TDT 110M | Speech to text, for a lone word Nemotron misses | CC BY 4.0, by NVIDIA |
+| Silero VAD | Telling speech from silence | MIT |
+| Piper | The program which speaks | MIT; the espeak-ng inside it is GPL-3.0-or-later |
+
+A wake word model you train with openWakeWord's notebooks carries CC BY-NC-SA 4.0 too.

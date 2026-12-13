@@ -1,7 +1,7 @@
 # Runs on every push and pull request: ruff, for the mistakes it can spot without
 # running anything, and the test suite. The tests only need a handful of packages -
-# conftest.py stands in for the hardware and network ones - so this doesn't install
-# the whole of requirements.txt, and takes a minute or two.
+# conftest.py stands in for the hardware and network ones - so this installs
+# requirements-dev.txt rather than the whole of requirements.txt, and takes a minute or two.
 #
 # It also checks requirements.lock and requirements-backend.txt for packages with known
 # security problems, on every push and once a week, since those turn up without the code
@@ -23,6 +23,8 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     strategy:
+      # Each Python reports for itself: a failure on one doesn't cancel the other.
+      fail-fast: false
       matrix:
         # What Raspberry Pi OS Bookworm (3.11) and Trixie (3.13) come with.
         python-version: ["3.11", "3.13"]
@@ -32,7 +34,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install what the tests need
-        run: pip install pytest==9.1.1 ruff==0.17.1 numpy==2.4.6 soxr==1.1.0 soundfile==0.14.0 PyYAML==6.0.3 requests==2.34.2 python-dotenv==1.2.2
+        run: pip install -r requirements-dev.txt
       - name: Lint
         run: ruff check .
       - name: Tests

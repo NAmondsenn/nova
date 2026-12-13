@@ -64,6 +64,9 @@ WRONG_LOGIN = 40
 # which only an admin may start.
 NOT_AUTHORISED = 50
 
+# Its error code for something it hasn't got - a song of an id it doesn't know.
+DATA_NOT_FOUND = 70
+
 # How many of the newest albums are asked for at a time to see which came in lately, and
 # how many such pages at most: 4,000 albums, far more than arrive in a month. Past that,
 # what's found is said to be "at least" what came.
@@ -80,6 +83,12 @@ PLAYLIST_SONGS_AT_ONCE = 100
 
 # How big a cover is asked for, in pixels a side, for the settings page.
 COVER_SIZE = 300
+
+# A clip of a song, for the Wrapped story: this many seconds of it, as an MP3 of this many
+# kbit/s at most, unless a clip is asked for at another rate. A clip's size follows from its
+# length and rate - 720,000 bytes for 30 seconds at these - so that's where the stream is cut off.
+CLIP_SECONDS = 30
+CLIP_BITRATE = 192
 
 # Seconds to wait for a whole song's file, fetched at once for listening to it: a
 # 50 MB FLAC takes a few seconds on the local network, far more than REQUEST_TIMEOUT.
@@ -977,6 +986,111 @@ class NavidromeLibrary:
                 return "\n".join(lines)
         return None
 
+    # A song's details, a clip of it and a cover - for the Wrapped story and the settings page
+
+    def song(self, song_id: str) -> Optional[Dict]:
+        """
+        A song as Navidrome describes it - its title, artist, album, duration and cover.
+
+        Args:
+            song_id: Navidrome's id for the song.
+
+        Returns:
+            The song as Navidrome gives it, or None if it has no such song - one taken out of
+            the library since the id was kept.
+
+        Raises:
+            requests.RequestException: If Navidrome couldn't be reached.
+            NavidromeError: If it answered with an error, other than not having the song.
+            ValueError: If its answer couldn't be read.
+        """
+        try:
+            song = self._call("getSong", id=song_id).get("song")
+        except NavidromeError as e:
+            # Only this says the song's gone: a wrong password says nothing of it.
+            if e.code == DATA_NOT_FOUND:
+                return None
+            raise
+        return song if isinstance(song, dict) else None
+
+    def clip(self, song_id: str, start: int, seconds: int = CLIP_SECONDS, bitrate: int = CLIP_BITRATE) -> bytes:
+        """
+        Part of a song as an MP3, from part way in. Navidrome converts it as it sends it, so
+        the stream is cut off at the length wanted rather than downloaded to its end - a song
+        can be an hour long.
+
+        Args:
+            song_id: Navidrome's id for the song.
+            start: How many seconds into the song the clip starts.
+            seconds: How long the clip is, at most: less if the song ends first.
+            bitrate: How many kbit/s it's asked for at, at most: one an MP3 is made at, as one between
+                two isn't made at exactly that, and the clip is cut at the size of `seconds` at this
+                rate. A song which is already an MP3 at this rate or less is sent as stored, from its
+                start, whatever start says, unless this is under its own rate. The settings page's
+                _clip_start_and_rate chooses it for a Wrapped's clip.
+
+        Returns:
+            The MP3's bytes: seconds * bitrate * 1000 / 8 of them at most - 720,000 for 30 seconds at
+            CLIP_BITRATE.
+
+        Raises:
+            NavidromeError: If Navidrome couldn't be asked, or sent something other than audio - an
+                error, say, which the stream sends as JSON - or no audio at all. Its message never
+                holds the address or token.
+        """
+        most = seconds * bitrate * 1000 // 8
+        clip = bytearray()
+        response = None
+        try:
+            if not network.online():
+                raise requests.ConnectionError("No network connection")
+            response = self._session.get(f"{self.url}/rest/stream",
+                                         params={**self._sign_in(), "id": song_id, "format": "mp3",
+                                                 "maxBitRate": bitrate, "timeOffset": start},
+                                         timeout=REQUEST_TIMEOUT, stream=True)
+            response.raise_for_status()
+            if not response.headers.get("Content-Type", "").startswith("audio/"):
+                raise NavidromeError("Navidrome sent something other than audio for the song's clip")
+            for piece in response.iter_content(65536):
+                clip += piece
+                if len(clip) >= most:
+                    break
+        except requests.RequestException as e:
+            raise self._cant_ask("the song's clip", e) from None
+        finally:
+            # Let go whether it was read to its end or cut off, so Navidrome stops converting the rest.
+            if response is not None:
+                response.close()
+        if not clip:
+            raise NavidromeError("Navidrome sent no audio for the song's clip")
+        # The last piece read can run past the end of the clip.
+        return bytes(clip[:most])
+
+    def cover_art(self, art_id: str, size: int = COVER_SIZE) -> Optional[Tuple[bytes, str]]:
+        """
+        A cover as Navidrome has it - a song's, an album's or a playlist's.
+
+        Args:
+            art_id: The cover's id, as a song, album or playlist gives it as its "coverArt".
+            size: How big it's asked for, in pixels a side.
+
+        Returns:
+            The picture and its type, or None if Navidrome couldn't be asked, hasn't got it, or
+            sent something other than a picture - an error, say, which it sends as JSON.
+        """
+        try:
+            if not network.online():
+                raise requests.ConnectionError("No network connection")
+            response = self._session.get(f"{self.url}/rest/getCoverArt",
+                                         params={**self._sign_in(), "id": art_id, "size": size},
+                                         timeout=REQUEST_TIMEOUT)
+            response.raise_for_status()
+        except requests.RequestException as e:
+            self._failure_message(e)
+            return None
+        kind = response.headers.get("Content-Type", "")
+        return (response.content, kind) if kind.startswith("image/") else None
+
 
 class NavidromeChooser(NavidromeLibrary):
     """
@@ -1141,21 +1255,11 @@ class NavidromeChooser(NavidromeLibrary):
             return None
         if self._cover is not None and self._cover[0] == art:
             return self._cover[1]
-        try:
-            if not network.online():
-                raise requests.ConnectionError("No network connection")
-            response = self._session.get(f"{self.url}/rest/getCoverArt",
-                                         params={**self._sign_in(), "id": art, "size": COVER_SIZE},
-                                         timeout=REQUEST_TIMEOUT)
-            response.raise_for_status()
-        except requests.RequestException as e:
-            self._failure_message(e)
-            return None
-        kind = response.headers.get("Content-Type", "")
-        if not kind.startswith("image/"):
-            return None
-        self._cover = (art, (response.content, kind))
-        return self._cover[1]
+        found = self.cover_art(art)
+        # Only a cover found is kept, so one which couldn't be fetched is asked for again.
+        if found is not None:
+            self._cover = (art, found)
+        return found
 
     def playlist_covers(self, names: List[str]) -> Dict[str, Optional[Tuple[bytes, str]]]:
         """

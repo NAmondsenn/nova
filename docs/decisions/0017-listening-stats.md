@@ -1,5 +1,7 @@
 # 0017: Listening stats and the Wrapped, from SoulSync
 
+*The Wrapped's page, and what each Wrapped keeps, are built on by [0047](0047-the-wrapped-as-a-story.md) (10 Dec 2026): the page is an animated story with his songs playing, a Wrapped also keeps its songs' ids and covers, a month's days and the hours of the week, and its peak hour is the busiest hour of the whole week, not SoulSync's own peak.*
+
 15 November 2026 · Agreed with the user in chat · Built
 
 **Context.** The user likes SoulSync's Stats page (plays, listening time, top artists, when you listen) and wanted those where he already is: asking Nova, and Home Assistant, and a Wrapped like Spotify's, which Navidrome doesn't have. The design is in `docs/superpowers/specs/2026-11-15-listening-stats-design.md`, the plan in `docs/superpowers/plans/2026-11-15-listening-stats.md`.

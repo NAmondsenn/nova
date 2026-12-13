@@ -10,6 +10,7 @@ import importlib.util
 import math
 import os
 import struct
+import zlib
 
 import pytest
 
@@ -48,6 +49,32 @@ def _entries(data):
 
 def _all_pictures(state):
     return [make_icons.picture(state, size) for size in SIZES]
+
+
+def _png_rows(data):
+    """A PNG's rows of pixels, unpacked: the file's own bytes also depend on how zlib packed them."""
+    position, packed = len(PNG_SIGNATURE), b""
+    while position < len(data):
+        length, kind = struct.unpack_from(">I4s", data, position)
+        if kind == b"IDAT":
+            packed += data[position + 8:position + 8 + length]
+        position += 12 + length
+    return zlib.decompress(packed)
+
+
+def _furthest_apart(one, other):
+    """
+    The most that two pictures' bytes differ by, in levels of a colour.
+
+    numpy's sums round one way on an ARM processor and another on an Intel one, which moves
+    a few dozen values of the largest picture by one level, so the same picture is one level
+    apart at most. They're compared as numbers: when an assert on the bytes themselves fails,
+    pytest works out how a hundred thousand bytes differ, which GitHub's checks spent over
+    twenty minutes on without ending.
+    """
+    assert len(one) == len(other)
+    one, other = (np.frombuffer(data, np.uint8).astype(int) for data in (one, other))
+    return int(np.abs(one - other).max())
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -171,7 +198,15 @@ def test_the_256_entry_is_a_png_and_the_rest_are_bitmaps():
                                          ("offline", "nova-offline.ico")])
 def test_the_committed_icons_are_what_the_script_makes(state, name):
     with open(os.path.join(ICONS, name), "rb") as handle:
-        assert handle.read() == make_icons.ico(_all_pictures(state))
+        committed = handle.read()
+    made = make_icons.ico(_all_pictures(state))
+    for (width, offset, length), (made_width, made_offset, made_length) in zip(_entries(committed), _entries(made),
+                                                                               strict=True):
+        one, other = committed[offset:offset + length], made[made_offset:made_offset + made_length]
+        # The 256 one, whose width is written as 0, is a PNG.
+        if width == 0:
+            one, other = _png_rows(one), _png_rows(other)
+        assert width == made_width and _furthest_apart(one, other) <= 1
 
 
 def _png_size(path):
@@ -206,8 +241,9 @@ def test_mac_icons_are_written(tmp_path):
                                          ("offline", "nova-offline.png")])
 def test_the_committed_mac_icons_are_what_the_script_makes(state, name):
     picture = make_icons.picture(state, make_icons.MAC_SIZE)
+    made = make_icons.png(np.ascontiguousarray(picture[..., [2, 1, 0, 3]]))
     with open(os.path.join(MAC_ICONS, name), "rb") as handle:
-        assert handle.read() == make_icons.png(np.ascontiguousarray(picture[..., [2, 1, 0, 3]]))
+        assert _furthest_apart(_png_rows(handle.read()), _png_rows(made)) <= 1
 
 
 @pytest.mark.parametrize("size", [16, 256, 1024])

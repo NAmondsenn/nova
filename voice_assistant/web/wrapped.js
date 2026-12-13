@@ -1,21 +1,36 @@
-// The Wrapped's story page - see voice_assistant/wrapped.py, which makes and keeps each one,
-// and settings_page.py, which serves it.
+// The Wrapped's story page - see voice_assistant/wrapped.py, which makes and keeps each Wrapped, and
+// settings_page.py, which serves it.
 //
-// The Wrapped asked for in the address (/wrapped?key=2026-11), or the newest, is asked for
-// once from /api/wrapped, and made into cards shown one at a time: a tap on the right half
-// or a swipe left goes on, a tap on the left half or a swipe right goes back, and so do the
-// arrow keys. A card whose part of the Wrapped is missing is left out. Everything from the
-// Wrapped is put on the page as text, never as HTML, and styles only ever set through the
-// CSSOM, as the page's Content-Security-Policy allows nothing inline.
+// The Wrapped asked for in the address (/wrapped?key=2026-11), or the newest, is asked for once from
+// /api/wrapped, and wrapped_story.js turns it into the cards of its story and every word on them. This
+// plays that story: it has wrapped_cards.js draw each card as it comes up, slides it over the last, and
+// goes on after the card's own time - but for the intro, which waits for a tap, the guess, which waits
+// for an answer, and the summary, where it stops. A tap on the right 70% below the top row goes on, a
+// tap on the left 30% goes back, and so does a swipe, and so do the arrow keys; the space bar pauses.
+// Pausing stops the clock and the sound, and a page which is hidden pauses itself.
 //
-// Through NPM, /api/wrapped needs the settings page's login, which this page hasn't a form
-// for: refused, it says so and links to the settings page to log in there.
+// Sound and saving the summary as a picture are the work of wrapped_sound.js and wrapped_image.js, and
+// the story plays without either. Where there is NovaWrappedSound, a Wrapped with songs has `sound`,
+// which is told to start at his first touch of the page and then what to play as each card comes up:
+// nothing sounds before that touch. It tells which song is audible, and the chip at the foot of the
+// stage names it. The sound is an extra: if any call of it fails, it is dropped, with its button and
+// chip, and the story goes on without.
+//
+// ?card=<n> opens at card n, from 0, or at the first of a kind ("?card=hour"), paused and silent, which is
+// how the page is looked at without waiting for it.
+//
+// Everything from the Wrapped is put on the page as text, never as markup, and styles only ever set
+// through the CSSOM, as the page's Content-Security-Policy allows nothing inline.
+//
+// Through NPM, /api/wrapped needs the settings page's login, which this page hasn't a form for:
+// refused, it says so and links to the settings page to log in there.
 
 "use strict";
 
-// Where the Wrapped and its pictures are asked for.
+// Where the Wrapped, its pictures and its songs' clips are asked for.
 const WRAPPED = "/api/wrapped";
 const PICTURE = "/api/wrapped/picture";
+const CLIP = "/api/wrapped/clip";
 
 // How far a finger must move across, in pixels, for a swipe rather than a tap.
 const SWIPE = 40;
@@ -24,26 +39,87 @@ const SWIPE = 40;
 // one of the halves, it would otherwise move a second card.
 const AFTER_SWIPE = 500;
 
-// How long the headline numbers take to count up, in milliseconds.
-const COUNT_UP = 1100;
+// How long the guess's answer is shown before the story goes on, in milliseconds.
+const ANSWER_SHOWN = 5000;
 
-// How many colours the cards take in turn - the tone-N classes in wrapped.css.
-const TONES = 7;
+// How long a card which has gone stays on the page after the latest tap, in milliseconds: it takes 0.8 seconds to
+// shrink back, and each tap starts the wait again, so that it stays under the cards which follow (see dropLater).
+const LEAVING = 1000;
 
-// From how many minutes they're said in hours too: "12,400 minutes, about 207 hours".
-const HOURS_FROM = 120;
+// How long one let go of early, from under the others, takes to fade away, in milliseconds: see letGo(). The fade's
+// own length is set in wrapped.css (card-let-go), which this must match.
+const LET_GO = 200;
 
-// Said in the user's language, rather than as the browser's would be.
-const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August",
-  "September", "October", "November", "December"];
-const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+// The most one frame can move a card's clock on, in milliseconds: a phone which has been busy elsewhere
+// shouldn't skip the card it comes back to.
+const LONGEST_STEP = 100;
 
-const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+// How long the Save image button says how it went, in milliseconds.
+const SAVED_SHOWN = 2000;
 
-// The cards, the one shown, and until when a click is a swipe's.
+// The keys which go on and back by a card.
+const KEYS = new Map([["ArrowRight", 1], ["ArrowLeft", -1], ["PageDown", 1], ["PageUp", -1]]);
+
+// Whether he has asked for less motion. A browser which can't say is taken to have been asked for none.
+const reducedMotion = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : { matches: false };
+
+// The Wrapped as it was saved, which the chip names its songs from: the story's cards don't carry the
+// artist of the songs they play.
+let saved = null;
+
+// The story, its cards, and the one shown: its number, from 0 (-1 before the first), and its element.
+let story = null;
 let cards = [];
-let shown = 0;
+let shown = -1;
+let current = null;
+
+// What each card is drawn with: see wrapped_cards.js.
+let context = { picture: () => null, reduced: false, others: [] };
+
+// The cards which have gone, oldest first, until each has finished going: each with the timer which then takes it off
+// the page.
+const leaving = new Map();
+
+// The segments along the top, one for each card.
+let bars = [];
+
+// The clock of the card shown: how long it has been up, in milliseconds, and the next frame asked for (0
+// if none) and the time of the last (null if the clock has just been started).
+let elapsed = 0;
+let frame = 0;
+let frameAt = null;
+
+// Paused by him or, if only by the page being hidden, to go on when it is shown again.
+let paused = false;
+let pausedByHiding = false;
+
+// Whether the guess has been answered in this showing of it.
+let answered = false;
+
+// Whether he has touched the page yet, which a phone wants before it plays any sound.
+let touched = false;
+
+// The sound, if the page has it, and until when a click is a swipe's.
+let sound = null;
 let ignoreClicksUntil = 0;
+
+// Whether the summary is being saved as a picture.
+let saving = false;
+
+const stage = document.getElementById("stage");
+const holder = document.getElementById("cards");
+
+// Addresses. The page preview has no brain to ask, and replaces these two.
+
+// A picture of the Wrapped's, by its number.
+function pictureAddress(key, number) {
+  return `${PICTURE}?key=${encodeURIComponent(key)}&n=${encodeURIComponent(number)}`;
+}
+
+// A song's clip, by its place in the Wrapped's top songs, from 0.
+function clipAddress(key, place) {
+  return `${CLIP}?key=${encodeURIComponent(key)}&n=${encodeURIComponent(place)}`;
+}
 
 // Helpers
 
@@ -54,423 +130,485 @@ function element(tag, text, className) {
   return made;
 }
 
-function isCount(value) {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+// A name or a title, or null if it is missing or only spaces.
+function plain(value) {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
-function formatted(number) {
-  return Math.round(number).toLocaleString("en-GB");
-}
-
-function counted(number, what) {
-  return `${formatted(number)} ${what}${Math.round(number) === 1 ? "" : "s"}`;
-}
-
-// Names, with the entries without one left out.
-function named(entries) {
-  return Array.isArray(entries)
-    ? entries.filter((entry) => entry && typeof entry.name === "string" && entry.name)
-    : [];
-}
-
-// A day the Wrapped has as "2026-11-13", as a Date at local midnight - or null.
-function day(text) {
-  const found = typeof text === "string" && /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
-  return found ? new Date(Number(found[1]), Number(found[2]) - 1, Number(found[3])) : null;
-}
-
-// "1 November to 30 November 2026", the year once if it's the same.
-function periodSaid(period) {
-  const start = day(period && period.start);
-  const end = day(period && period.end);
-  if (!start || !end) return "";
-  const first = `${start.getDate()} ${MONTHS[start.getMonth()]}`
-    + (start.getFullYear() !== end.getFullYear() ? ` ${start.getFullYear()}` : "");
-  return `${first} to ${end.getDate()} ${MONTHS[end.getMonth()]} ${end.getFullYear()}`;
-}
-
-// A Wrapped's key as it's said: "2026", or "November 2026".
-function keySaid(key) {
-  const month = key.length > 4 ? Number(key.slice(5)) : 0;
-  return month >= 1 && month <= 12 ? `${MONTHS[month - 1]} ${key.slice(0, 4)}` : key;
-}
-
-// An hour of the day as a person says it: "midnight", "9am", "midday", "6pm".
-function hourSaid(hour) {
-  if (hour === 0) return "midnight";
-  if (hour === 12) return "midday";
-  return `${hour % 12}${hour < 12 ? "am" : "pm"}`;
-}
-
-function pictureAddress(key, number) {
-  return `${PICTURE}?key=${encodeURIComponent(key)}&n=${encodeURIComponent(number)}`;
-}
-
-// An artist's picture, or the first letter of their name where there's none or it won't load.
-function picture(key, entry, className) {
-  const initial = element("div", (entry.name.trim()[0] || "?").toUpperCase(), `${className} initial`);
-  initial.setAttribute("aria-hidden", "true");
-  if (!Number.isInteger(entry.picture) || entry.picture < 0) return initial;
-  const image = element("img", null, className);
-  image.alt = "";
-  image.decoding = "async";
-  image.src = pictureAddress(key, entry.picture);
-  image.addEventListener("error", () => image.replaceWith(initial), { once: true });
-  return image;
-}
-
-// Making the cards
-
-// A card, its parts rising in the order given. A part may be left out as null.
-function card(parts, className = "") {
-  const made = element("section", null, `card ${className}`.trim());
-  let order = 0;
-  for (const part of parts) {
-    if (!part) continue;
-    part.classList.add("rise");
-    part.style.setProperty("--order", String(order++));
-    made.append(part);
+// The browser's own storage, or null where it won't give it (a private window, or blocked).
+function browserStorage() {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
   }
-  made.countUps = [...made.querySelectorAll("[data-count]")];
-  return made;
 }
 
-// A headline number, which counts up to itself as its card is shown.
-function bigNumber(number) {
-  const made = element("p", formatted(number), "big");
-  made.dataset.count = String(Math.round(number));
-  return made;
+// The card's time
+
+// How long the card is shown, in milliseconds, or null while it waits for something: the intro for a tap,
+// the guess for an answer, and the summary for good. The guess's own time starts with its answer.
+function lengthOf(card) {
+  if (card.kind === "guess") return answered ? ANSWER_SHOWN : null;
+  return typeof card.length === "number" ? card.length : null;
 }
 
-function line(text, className = "line") {
-  return element("p", text, className);
+// The place of the song a card plays now, or null. The guess plays none until it is answered.
+function songOf(card) {
+  const place = card.kind === "guess" ? (answered ? card.afterAnswer : null) : card.song;
+  return Number.isInteger(place) ? place : null;
 }
 
-// A line with one part in the card's colour: "That's about ", "207 hours", ".".
-function lineWith(before, strong, after = "") {
-  const made = element("p", before, "line");
-  made.append(element("strong", strong), after);
-  return made;
+// How full the segment of the card at `at` is, from 0 to 1: full for those shown and none for those to
+// come, and for the card shown by how much of its time has gone. A card which waits is empty, but for the
+// summary, which has nothing after it.
+function fillOf(at) {
+  if (at < shown) return 1;
+  if (at > shown) return 0;
+  const length = lengthOf(cards[at]);
+  if (length === null) return at === cards.length - 1 ? 1 : 0;
+  return Math.min(1, elapsed / length);
 }
 
-// A ranked list: each entry's name, what's under it, and its picture if it has one.
-function ranks(entries, startAt, under, key, withPictures) {
-  const list = element("ol", null, "ranks");
-  entries.forEach((entry, at) => {
-    const item = element("li");
-    item.append(element("span", startAt + at, "rank"));
-    if (withPictures) item.append(picture(key, entry, "thumb"));
-    const who = element("div", null, "who");
-    who.append(element("b", entry.name), element("span", under(entry)));
-    item.append(who);
-    list.append(item);
-  });
-  return list;
+function paintBar(at) {
+  bars[at].style.setProperty("--fill", fillOf(at).toFixed(4));
 }
 
-function playsOf(entry) {
-  return isCount(entry.plays) ? counted(entry.plays, "play") : "";
+function paintBars() {
+  bars.forEach((bar, at) => paintBar(at));
 }
 
-function byAndPlays(entry) {
-  const by = typeof entry.artist === "string" && entry.artist ? entry.artist : "";
-  return [by, playsOf(entry)].filter(Boolean).join(" · ");
+// Whether the clock runs: not while paused, nor on a card which waits.
+function running() {
+  return !paused && shown >= 0 && lengthOf(cards[shown]) !== null;
 }
 
-function intro(wrapped) {
-  const year = wrapped.kind === "year";
-  const month = !year && wrapped.key.length > 4 ? MONTHS[Number(wrapped.key.slice(5)) - 1] : "";
-  return card([
-    line("Nova Wrapped", "kicker"),
-    element("h1", year ? `Your ${wrapped.key} Wrapped` : `Your ${month || keySaid(wrapped.key)}`, "title"),
-    periodSaid(wrapped.period) ? line(periodSaid(wrapped.period), "line quiet") : null,
-    line("Tap or swipe to start", "hint"),
-  ], "intro");
+function schedule() {
+  if (!frame && running()) frame = requestAnimationFrame(tick);
 }
 
-function minutes(wrapped) {
-  if (!isCount(wrapped.minutes) || wrapped.minutes <= 0) return null;
-  const across = [isCount(wrapped.plays) ? counted(wrapped.plays, "play") : "",
-    isCount(wrapped.active_days) ? `on ${counted(wrapped.active_days, "day")}` : ""].filter(Boolean).join(" ");
-  return card([
-    line("You listened for", "kicker"),
-    bigNumber(wrapped.minutes),
-    line(Math.round(wrapped.minutes) === 1 ? "minute" : "minutes", "name"),
-    wrapped.minutes >= HOURS_FROM ? lineWith("That's about ", counted(wrapped.minutes / 60, "hour"), ".") : null,
-    across ? line(`Across ${across}.`, "line quiet") : null,
-  ]);
-}
-
-function topArtist(wrapped) {
-  const top = named(wrapped.top_artists)[0];
-  if (!top) return null;
-  const halo = element("div", null, "halo");
-  halo.append(picture(wrapped.key, top, "portrait"));
-  return card([
-    halo,
-    line("Your top artist", "kicker"),
-    element("h2", top.name, "name"),
-    isCount(top.plays) ? lineWith("Your number one, with ", counted(top.plays, "play"), ".") : null,
-  ]);
-}
-
-function topFive(wrapped) {
-  const top = named(wrapped.top_artists).slice(0, 5);
-  if (top.length < 2) return null;
-  return card([
-    line("Your top artists", "kicker"),
-    element("h2", "On repeat", "title"),
-    ranks(top, 1, playsOf, wrapped.key, true),
-  ]);
-}
-
-// The top song or album, big, with those after it small.
-function topOf(entries, kicker) {
-  const top = named(entries).slice(0, 5);
-  if (!top.length) return null;
-  const artist = typeof top[0].artist === "string" && top[0].artist ? top[0].artist : "";
-  const after = top.slice(1);
-  let rest = null;
-  if (after.length) {
-    rest = ranks(after, 2, byAndPlays, null, false);
-    rest.classList.add("runners-up");
-  }
-  return card([
-    line(kicker, "kicker"),
-    element("h2", top[0].name, "name"),
-    artist ? line(`by ${artist}`) : null,
-    isCount(top[0].plays) ? lineWith("Played ", counted(top[0].plays, "time"), ".") : null,
-    rest,
-  ]);
-}
-
-function genre(wrapped) {
-  const top = wrapped.top_genre;
-  if (!top || typeof top.name !== "string" || !top.name || !isCount(top.percentage)) return null;
-  const share = element("div", null, "share");
-  share.setAttribute("aria-hidden", "true");
-  share.style.setProperty("--share", String(Math.min(100, top.percentage)));
-  return card([
-    share,
-    line("Your top genre", "kicker"),
-    element("h2", top.name, "name"),
-    lineWith("", `${Math.round(top.percentage)}%`, " of everything you played."),
-  ]);
-}
-
-function when(wrapped) {
-  const hour = wrapped.peak_hour;
-  if (!Number.isInteger(hour) || hour < 0 || hour > 23 || typeof wrapped.time_of_day !== "string") return null;
-  // "a night owl" as a headline: "Night owl".
-  const sort = wrapped.time_of_day.replace(/^(an?|the) /, "");
-  const dial = element("div", null, "dial");
-  dial.setAttribute("aria-hidden", "true");
-  const hand = element("div", null, "hand");
-  hand.style.setProperty("--turn", `${hour * 15}deg`);
-  dial.append(element("span", "midnight", "mark top"), element("span", "midday", "mark bottom"),
-    hand, element("span", hourSaid(hour), "hour"));
-  return card([
-    dial,
-    line("When you listen", "kicker"),
-    element("h2", sort.charAt(0).toUpperCase() + sort.slice(1), "name"),
-    lineWith("You listen most around ", hourSaid(hour), "."),
-  ]);
-}
-
-function streakAndBusiest(wrapped) {
-  const streak = isCount(wrapped.longest_streak) && wrapped.longest_streak > 0 ? wrapped.longest_streak : null;
-  const busiest = wrapped.busiest_day || {};
-  const date = day(busiest.date);
-  if (streak === null && !date) return null;
-  const parts = [];
-  if (streak !== null) {
-    parts.push(line("Your longest streak", "kicker"), bigNumber(streak),
-      line(`${streak === 1 ? "day" : "days"} in a row`, "line"));
-  }
-  if (streak !== null && date) parts.push(element("div", null, "split"));
-  if (date) {
-    parts.push(line("Your busiest day", "kicker"),
-      element("h2", `${DAYS[date.getDay()]} ${date.getDate()} ${MONTHS[date.getMonth()]}`, "name"),
-      isCount(busiest.plays) ? lineWith("", counted(busiest.plays, "play"), " in one day.") : null);
-  }
-  return card(parts);
-}
-
-function months(wrapped) {
-  const listed = Array.isArray(wrapped.months)
-    ? wrapped.months.filter((month) => month && typeof month.label === "string" && month.label)
-    : [];
-  if (!listed.length) return null;
-  const most = Math.max(1, ...listed.map((month) => (isCount(month.minutes) ? month.minutes : 0)));
-  const list = element("ol", null, "months");
-  listed.forEach((month, at) => {
-    const item = element("li");
-    const artist = typeof month.top_artist === "string" && month.top_artist ? month.top_artist : "";
-    const minutesSaid = isCount(month.minutes) ? counted(month.minutes, "minute") : "";
-    item.append(element("span", month.label, "label"),
-      element("span", [artist, minutesSaid].filter(Boolean).join(" · ") || "-", "artist"));
-    const meter = element("span", null, "meter");
-    meter.style.width = `${Math.max(2, (isCount(month.minutes) ? month.minutes : 0) / most * 100)}%`;
-    meter.style.animationDelay = `${300 + at * 60}ms`;
-    item.append(meter);
-    list.append(item);
-  });
-  return card([
-    line("Month by month", "kicker"),
-    element("h2", "Your year, as it went", "title"),
-    list,
-  ]);
-}
-
-function discoveries(wrapped) {
-  const found = named(wrapped.discoveries).slice(0, 6);
-  if (!found.length) return null;
-  const list = element("ol", null, "found");
-  for (const artist of found) {
-    const item = element("li");
-    item.append(picture(wrapped.key, artist, "thumb"), element("b", artist.name));
-    if (isCount(artist.plays)) item.append(element("span", counted(artist.plays, "play")));
-    list.append(item);
-  }
-  return card([
-    line("New to you", "kicker"),
-    element("h2", "Artists you found this year", "title"),
-    list,
-  ]);
-}
-
-function numbers(wrapped, keys) {
-  const grid = element("div", null, "numbers");
-  for (const [value, what] of [[wrapped.minutes, "minutes"], [wrapped.plays, "plays"], [wrapped.artists, "artists"],
-    [wrapped.albums, "albums"], [wrapped.tracks, "songs"], [wrapped.active_days, "days listening"]]) {
-    if (!isCount(value)) continue;
-    const stat = element("div");
-    stat.append(element("b", formatted(value)), element("span", what));
-    grid.append(stat);
-  }
-  const actions = element("div", null, "actions");
-  const again = element("button", "Watch again", "again");
-  again.type = "button";
-  again.addEventListener("click", () => show(0));
-  actions.append(again);
-  const others = keys.filter((key) => key !== wrapped.key);
-  if (others.length) {
-    const menu = element("details", null, "others");
-    menu.append(element("summary", "Your other Wrappeds"));
-    const list = element("ul");
-    for (const key of others) {
-      const item = element("li");
-      const link = element("a", keySaid(key));
-      link.href = `/wrapped?key=${encodeURIComponent(key)}`;
-      item.append(link);
-      list.append(item);
-    }
-    menu.append(list);
-    actions.append(menu);
-  }
-  const what = wrapped.kind === "year" ? wrapped.key : keySaid(wrapped.key).split(" ")[0];
-  return card([
-    line("That's a wrap", "kicker"),
-    element("h2", `Your ${what} in numbers`, "title"),
-    grid.childElementCount ? grid : null,
-    actions,
-  ]);
-}
-
-// Showing them
-
-// Counts a headline number up from nothing, unless motion's been turned down.
-function countUp(target) {
-  const to = Number(target.dataset.count);
-  if (reducedMotion.matches || !(to > 0)) {
-    target.textContent = formatted(to);
+function tick(now) {
+  frame = 0;
+  if (!running()) return;
+  if (frameAt !== null) elapsed += Math.max(0, Math.min(now - frameAt, LONGEST_STEP));
+  frameAt = now;
+  if (elapsed >= lengthOf(cards[shown])) {
+    go(shown + 1, true);
     return;
   }
-  const started = performance.now();
-  const step = (now) => {
-    const done = Math.min(1, (now - started) / COUNT_UP);
-    // Quick at first, settling on the number.
-    target.textContent = formatted(to * (1 - Math.pow(1 - done, 3)));
-    if (done < 1 && target.closest(".card.current")) requestAnimationFrame(step);
-    else target.textContent = formatted(to);
-  };
-  target.textContent = "0";
-  requestAnimationFrame(step);
+  paintBar(shown);
+  schedule();
 }
 
-function show(number) {
-  shown = Math.max(0, Math.min(cards.length - 1, number));
-  cards.forEach((each, at) => {
-    each.classList.toggle("current", at === shown);
-    each.setAttribute("aria-hidden", at === shown ? "false" : "true");
-    // So a card off screen can't be tabbed into.
-    each.inert = at !== shown;
-  });
-  [...document.getElementById("bars").children].forEach((bar, at) => {
-    bar.classList.toggle("done", at < shown);
-    bar.classList.toggle("current", at === shown);
-  });
-  cards[shown].countUps.forEach(countUp);
+// Moving between cards
+
+// Takes a card which has gone off the page.
+function drop(card) {
+  clearTimeout(leaving.get(card));
+  leaving.delete(card);
+  card.remove();
 }
 
-function go(by) {
-  show(shown + by);
+// Takes a card which is on its way out off the page once it has gone, LEAVING from now, however long it had already.
+function dropLater(card) {
+  clearTimeout(leaving.get(card));
+  leaving.set(card, setTimeout(() => drop(card), LEAVING));
+}
+
+// Lets the oldest card on its way out go early, as a third quick tap does. It fades from where it is and as dim as it
+// is, rather than vanish from under the one over it, which may be part of the way through dimming itself. With motion
+// turned down there is nothing to see under that one, and it goes at once.
+function letGo(card) {
+  if (stage.classList.contains("still")) {
+    drop(card);
+    return;
+  }
+  clearTimeout(leaving.get(card));
+  leaving.delete(card);
+  const now = getComputedStyle(card);
+  card.style.setProperty("--held", now.transform && now.transform !== "none" ? now.transform : "none");
+  card.style.setProperty("--dimmed", now.opacity);
+  card.classList.add("let-go");
+  // A little after the fade has ended: a frame late in starting it would leave the card still faintly there.
+  setTimeout(() => card.remove(), LET_GO + 100);
+}
+
+// Draws a card. One which can't be drawn is an empty one, so that a fault in it holds up no more than itself.
+function draw(card) {
+  try {
+    const made = NovaWrappedCards.make(card, context);
+    if (!(made instanceof Element)) throw new TypeError("A card isn't an element.");
+    return made;
+  } catch (error) {
+    console.error("Wrapped: a card couldn't be drawn:", error && error.name);
+    return element("section", null, `card card-${card.kind}`);
+  }
+}
+
+// Shows the card at `index`, which slides up over the one shown if it is `forward` (by default, if it is
+// later) and down if it isn't, and starts its clock and its song. The first card is simply there.
+function go(index, forward) {
+  if (!cards.length || !Number.isFinite(index)) return;
+  const target = Math.max(0, Math.min(cards.length - 1, index));
+  if (target === shown) return;
+  const onward = typeof forward === "boolean" ? forward : target > shown;
+  const previous = current;
+  const fresh = draw(cards[target]);
+  if (previous) fresh.classList.add(onward ? "in" : "back");
+  // Two cards at most are on their way out, so that one tapped past while it is still sliding in keeps the one before
+  // it under it, rather than black; a third quick tap lets the oldest go early. With motion turned down, one, as
+  // nothing shows under it.
+  const most = stage.classList.contains("still") ? 1 : 2;
+  while (leaving.size >= most) letGo(leaving.keys().next().value);
+  if (previous) {
+    // It shrinks back from wherever it is: one tapped past while it is still sliding in would otherwise jump to its
+    // place first.
+    const now = getComputedStyle(previous).transform;
+    previous.style.setProperty("--from", now && now !== "none" ? now : "none");
+    previous.classList.remove("in", "back");
+    previous.classList.add("out");
+    previous.inert = true;
+    previous.setAttribute("aria-hidden", "true");
+    // Any still on its way out goes with it, once the next card has been in, whole, for a moment: taken off sooner, it
+    // could vanish from under this one as it dims, where the next hasn't reached yet.
+    for (const card of leaving.keys()) dropLater(card);
+    dropLater(previous);
+  }
+  holder.append(fresh);
+  current = fresh;
+  shown = target;
+  answered = false;
+  elapsed = 0;
+  frameAt = null;
+  paintBars();
+  // The clock before the sound, so that nothing the sound does holds the story up.
+  schedule();
+  // Not while paused: resume() sees to it, for whichever card he is on by then.
+  if (touched && !paused) withSound((made) => made.play(songOf(cards[shown])));
+}
+
+function paintPause() {
+  stage.classList.toggle("paused", paused);
+  document.getElementById("pause").setAttribute("aria-label", paused ? "Play" : "Pause");
+}
+
+// Stops the clock and the sound, at once.
+function pause() {
+  if (paused) return;
+  paused = true;
+  paintPause();
+  if (frame) cancelAnimationFrame(frame);
+  frame = 0;
+  frameAt = null;
+  withSound((made) => made.pause());
+}
+
+// Starts them again where they were.
+function resume() {
+  if (!paused) return;
+  paused = false;
+  paintPause();
+  frameAt = null;
+  schedule();
+  // He may have moved on while it was paused, which left the sound where it was.
+  if (touched && shown >= 0) {
+    withSound((made) => {
+      made.play(songOf(cards[shown]));
+      made.resume();
+    });
+  }
+}
+
+// What he does
+
+// His first touch of the page, which is where sound starts and nowhere earlier.
+function unlock() {
+  if (touched) return;
+  touched = true;
+  withSound((made) => made.start());
+}
+
+// On a phone, the tap which starts the story also asks for the whole screen, so the browser's bars are
+// out of the way; the phone's back gesture leaves it, and the story carries on. A computer's window is
+// left as it is. Only a tap may ask, and a refusal (an iPhone's browser has no full screen) changes nothing.
+function fillScreen() {
+  const page = document.documentElement;
+  if (document.fullscreenElement || typeof page.requestFullscreen !== "function") return;
+  if (typeof globalThis.matchMedia !== "function" || !globalThis.matchMedia("(hover: none) and (pointer: coarse)").matches) return;
+  page.requestFullscreen({ navigationUI: "hide" }).catch(() => {});
+}
+
+// A tap on a half of the story: on the right goes on, on the left goes back. The intro says "Tap to
+// start", and there is nowhere back from it, so a tap on either half goes on.
+function tapped(side) {
+  const onIntro = cards[shown].kind === "intro";
+  if (onIntro) fillScreen();
+  unlock();
+  if (side > 0 || onIntro) go(shown + 1, true);
+  else go(shown - 1, false);
+}
+
+// A swipe or a key, which goes on or back by one card.
+function moved(by) {
+  unlock();
+  go(shown + by, by > 0);
+}
+
+// A choice of the guess, from 0. Answered once, and then its own time runs and its song plays.
+function choose(index) {
+  if (shown < 0 || cards[shown].kind !== "guess" || answered) return;
+  unlock();
+  answered = true;
+  elapsed = 0;
+  frameAt = null;
+  try {
+    NovaWrappedCards.answer(current, index);
+  } catch (error) {
+    console.error("Wrapped: the answer couldn't be shown:", error && error.name);
+  }
+  paintBar(shown);
+  schedule();
+  if (touched && !paused) withSound((made) => made.play(songOf(cards[shown])));
+}
+
+// Saves the summary as a picture, if the page has the means, and says how it went for a moment: but not if he
+// closed the share sheet, which is no news.
+async function saveImage(button) {
+  const summary = cards.find((card) => card.kind === "summary");
+  const saver = globalThis.NovaWrappedImage;
+  if (saving || !summary || !saver || typeof saver.save !== "function") return;
+  saving = true;
+  let result = "failed";
+  try {
+    result = await saver.save(summary, pictureAddress, story.key);
+  } catch {
+    result = "failed";
+  }
+  // He closed the share sheet: nothing went wrong, so nothing is said, the button is as it was, and he may press
+  // it again.
+  if (result === "cancelled") {
+    button.textContent = "Save image";
+    saving = false;
+    return;
+  }
+  // "Shared" for the share sheet, which may have sent it anywhere, and "Saved" for a download.
+  button.textContent = result === "shared" ? "Shared" : result === "saved" ? "Saved" : "Couldn't save it";
+  setTimeout(() => {
+    button.textContent = "Save image";
+    saving = false;
+  }, SAVED_SHOWN);
+}
+
+// The sound
+
+// The sound for a Wrapped with songs, or null if the page has none. A sound which can tell which song is
+// audible gets the chip to say it.
+function makeSound(key) {
+  const made = globalThis.NovaWrappedSound;
+  if (!made || typeof made.create !== "function") return null;
+  try {
+    const one = made.create({ audio: new Audio(), address: (place) => clipAddress(key, place), storage: browserStorage() });
+    if (one && typeof one.onSong === "function") one.onSong(paintChip);
+    return one || null;
+  } catch {
+    return null;
+  }
+}
+
+// Every call of the sound goes through here. The story must always go on, so one which fails drops the sound
+// for good - its button and chip with it - and says only what kind of fault it was.
+function withSound(call) {
+  if (!sound) return;
+  try {
+    call(sound);
+  } catch (error) {
+    console.error("Wrapped: the sound failed, and the story goes on without it:", error && error.name);
+    dropSound();
+  }
+}
+
+// Lets the sound go, stopped if it will stop, and takes down the button and the chip which went with it.
+function dropSound() {
+  const gone = sound;
+  sound = null;
+  try {
+    gone.pause();
+  } catch {
+    // It is no longer asked for anything, whether it stopped or not.
+  }
+  paintSound();
+  paintChip(null);
+}
+
+// The sound button, there for a Wrapped with sound, and showing whether it is off.
+function paintSound() {
+  const button = document.getElementById("sound");
+  let muted = false;
+  withSound((made) => {
+    muted = Boolean(made.muted());
+  });
+  button.hidden = !sound;
+  button.classList.toggle("muted", muted);
+  button.setAttribute("aria-label", muted ? "Unmute" : "Mute");
+}
+
+// The song chip: the title and artist of the song at `place` in the Wrapped's top songs, or hidden for none, for
+// a song without a title, and for a page whose sound has gone. A song without an artist is its title alone.
+function paintChip(place) {
+  const song = Number.isInteger(place) && saved && Array.isArray(saved.top_tracks) ? saved.top_tracks[place] : null;
+  const title = song ? plain(song.name) : null;
+  const artist = song ? plain(song.artist) : null;
+  document.getElementById("chip").hidden = title === null || !sound;
+  if (title !== null) document.getElementById("chip-text").textContent = artist ? `${title} · ${artist}` : title;
+}
+
+// Listening for him
+
+// Whether a key pressed on this is its own: a button, link or the like takes the space bar itself, but the
+// halves of the story are only there to be tapped, and a space bar on one pauses.
+function takesSpace(target) {
+  if (!(target instanceof Element)) return false;
+  return target.closest("button, a, summary") !== null && !target.classList.contains("tap");
 }
 
 function listen() {
-  const story = document.getElementById("story");
-  for (const [id, by] of [["back", -1], ["next", 1]]) {
+  for (const [id, side] of [["back", -1], ["next", 1]]) {
     document.getElementById(id).addEventListener("click", () => {
-      if (Date.now() >= ignoreClicksUntil) go(by);
+      if (Date.now() >= ignoreClicksUntil) tapped(side);
     });
   }
+  document.getElementById("pause").addEventListener("click", () => (paused ? resume() : pause()));
+  document.getElementById("sound").addEventListener("click", () => {
+    if (!sound) return;
+    unlock();
+    withSound((made) => made.setMuted(!made.muted()));
+    paintSound();
+  });
+
+  // What's on a card which takes taps of its own: a choice of the guess, and the summary's two buttons.
+  holder.addEventListener("click", (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const choice = target && target.closest("[data-choice]");
+    const action = target && target.closest("[data-action]");
+    if (choice) {
+      choose(Number(choice.dataset.choice));
+    } else if (action && action.dataset.action === "save") {
+      saveImage(action);
+    } else if (action && action.dataset.action === "again") {
+      unlock();
+      go(0, true);
+    }
+  });
+
   let down = null;
-  story.addEventListener("pointerdown", (event) => {
+  stage.addEventListener("pointerdown", (event) => {
     down = event.isPrimary ? { x: event.clientX, y: event.clientY } : null;
   });
-  story.addEventListener("pointercancel", () => { down = null; });
-  story.addEventListener("pointerup", (event) => {
+  stage.addEventListener("pointercancel", () => { down = null; });
+  stage.addEventListener("pointerup", (event) => {
     if (!down || !event.isPrimary) return;
     const across = event.clientX - down.x;
     const upAndDown = event.clientY - down.y;
     down = null;
     if (Math.abs(across) >= SWIPE && Math.abs(across) > Math.abs(upAndDown)) {
       ignoreClicksUntil = Date.now() + AFTER_SWIPE;
-      go(across < 0 ? 1 : -1);
+      moved(across < 0 ? 1 : -1);
     }
   });
+
   document.addEventListener("keydown", (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
-    const by = { ArrowRight: 1, ArrowLeft: -1, PageDown: 1, PageUp: -1 }[event.key];
+    const by = KEYS.get(event.key);
     if (by) {
       event.preventDefault();
-      go(by);
+      moved(by);
     } else if (event.key === "Home" || event.key === "End") {
       event.preventDefault();
-      show(event.key === "Home" ? 0 : cards.length - 1);
+      unlock();
+      if (event.key === "Home") go(0, false);
+      else go(cards.length - 1, true);
+    } else if (event.key === " " && !takesSpace(event.target)) {
+      event.preventDefault();
+      // Held down, it repeats, which must not pause and play it again at the keyboard's pace.
+      if (event.repeat) return;
+      if (paused) resume();
+      else pause();
     }
   });
+  // Some browsers press a button on the space bar's release, whatever its press did.
+  document.addEventListener("keyup", (event) => {
+    const onAHalf = event.target instanceof Element && event.target.classList.contains("tap");
+    if (event.key === " " && onAHalf) event.preventDefault();
+  });
+
+  // A page which is hidden - another app, a locked phone - is paused, sound and all, and goes on when it is
+  // shown again, unless he had paused it himself.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      if (!paused) {
+        pausedByHiding = true;
+        pause();
+      }
+    } else if (pausedByHiding) {
+      pausedByHiding = false;
+      resume();
+    }
+  });
+
+  if (typeof reducedMotion.addEventListener === "function") {
+    reducedMotion.addEventListener("change", () => {
+      stage.classList.toggle("still", reducedMotion.matches);
+      context.reduced = reducedMotion.matches;
+    });
+  }
 }
 
-function build(wrapped, keys) {
-  cards = [intro(wrapped), minutes(wrapped), topArtist(wrapped), topFive(wrapped),
-    topOf(wrapped.top_tracks, "Your top song"), topOf(wrapped.top_albums, "Your top album"), genre(wrapped),
-    when(wrapped), streakAndBusiest(wrapped), months(wrapped), discoveries(wrapped), numbers(wrapped, keys)]
-    .filter(Boolean);
-  const holder = document.getElementById("cards");
-  const bars = document.getElementById("bars");
-  cards.forEach((each, at) => {
-    each.classList.add(`tone-${at % TONES}`);
-    holder.append(each);
+// Making the story
+
+// Where ?card= says to open: a card's number from 0 (the last, if it is further), or the first card of a
+// kind. Null for anything else, and for no ?card= at all.
+function openAt(wanted) {
+  if (wanted === null) return null;
+  if (/^\d{1,3}$/.test(wanted)) return Math.min(Number(wanted), cards.length - 1);
+  const at = cards.findIndex((card) => card.kind === wanted);
+  return at < 0 ? null : at;
+}
+
+function build(wrapped, keys, openingCard) {
+  // The cards' script is the page's own, and a story can't be told without it.
+  if (!globalThis.NovaWrappedCards || typeof globalThis.NovaWrappedCards.make !== "function") {
+    throw new Error("The script which draws the cards isn't there.");
+  }
+  const made = NovaWrappedStory.story(wrapped, keys);
+  saved = wrapped;
+  story = made;
+  cards = made.cards;
+  context = {
+    picture: (number) => (Number.isInteger(number) && number >= 0 ? pictureAddress(made.key, number) : null),
+    reduced: reducedMotion.matches,
+    others: made.others,
+  };
+  const startAt = openAt(openingCard);
+
+  const track = document.getElementById("bars");
+  bars = cards.map(() => {
     const bar = element("div", null, "bar");
-    bar.append(element("span"));
-    bars.append(bar);
+    bar.append(element("span", null, "fill"));
+    track.append(bar);
+    return bar;
   });
-  document.title = `${keySaid(wrapped.key)} Wrapped`;
+
+  // The preview opens paused and silent: no sound is made for it at all.
+  sound = made.hasSound && startAt === null ? makeSound(made.key) : null;
+  paused = startAt !== null;
+  stage.classList.toggle("still", reducedMotion.matches);
+  document.title = `${made.label} Wrapped`;
   document.getElementById("message").hidden = true;
-  document.getElementById("story").hidden = false;
+  stage.hidden = false;
   listen();
-  show(0);
+  paintPause();
+  paintSound();
+  go(startAt === null ? 0 : startAt, true);
 }
 
 // Says why there's no story, with a link onwards if there's somewhere to go.
@@ -485,7 +623,8 @@ function say(text, link, linkText) {
 }
 
 async function start() {
-  const key = new URLSearchParams(window.location.search).get("key");
+  const params = new URLSearchParams(window.location.search);
+  const key = params.get("key");
   let response;
   try {
     response = await fetch(key ? `${WRAPPED}?key=${encodeURIComponent(key)}` : WRAPPED,
@@ -514,8 +653,19 @@ async function start() {
   } else if (!found.wrapped || typeof found.wrapped.key !== "string") {
     say("Your first Wrapped is made on the 1st of next month.");
   } else {
-    build(found.wrapped, Array.isArray(found.keys) ? found.keys : []);
+    try {
+      build(found.wrapped, Array.isArray(found.keys) ? found.keys : [], params.get("card"));
+    } catch (error) {
+      // A script which didn't load, or a Wrapped which the story can't make anything of.
+      console.error("Wrapped: the story couldn't be made:", error && error.name);
+      stage.hidden = true;
+      document.getElementById("message").hidden = false;
+      say("Nova couldn't open your Wrapped just now. Try again in a moment.");
+    }
   }
 }
 
-start();
+// Once every script of the page has run, and not while they are loading: the last of them may swap the
+// two address functions above for its own, which has to be done before the first picture is asked for.
+if (document.readyState === "complete") start();
+else document.addEventListener("DOMContentLoaded", start);

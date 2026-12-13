@@ -1,0 +1,1746 @@
+/* The Wrapped's cards, kind by kind - see wrapped_cards.js, which draws them, and wrapped.css, which has the
+   stage they are shown on, its controls, and the parts every card shares. Loaded after wrapped.css.
+
+   As mock-up C draws them: each card black, lit by its own pair of colour glows drifting behind it, with big
+   bold type and its parts rising, popping or fading in, one after another. A card's own style is how it
+   looks once it has finished, and its animations only describe the way there: with motion turned down
+   (wrapped.css's "still"), no animation runs, and everything is simply in its place. Only transform and
+   opacity move, and a glow is a gradient, never a blur. Sizes are in the card's em, as wrapped.css explains;
+   a place down the card is a share of its height.
+
+   What only one kind has is under that kind's own .card-<kind>, so that it can reach no other kind, nor the
+   stage: a rule for the months' "bar" once turned the progress segments into bars of minutes. Nor is a name of
+   the stage's (bar, fill, top, chip, eq, tap, back, next, in, out) used on a card, as its rule would reach it. */
+
+/* What's on many cards, which a kind sizes and places as it needs */
+
+.pill {
+  align-self: flex-start;
+  padding: 0.5em 0.9em;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  font-size: 0.875em;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.kicker {
+  margin: 0;
+  color: var(--soft);
+  font-size: 1.25em;
+  font-weight: 600;
+}
+
+/* Big words are broken into lines of about the same length, rather than leave one word on its own under them;
+   it never takes more lines than they would have had. */
+.title,
+.name {
+  margin: 0;
+  font-size: 2.2em;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+/* A sentence doesn't end with one word on a line of its own, where the browser can help it. */
+.line {
+  margin: 0;
+  color: var(--soft);
+  font-size: 1.1em;
+  line-height: 1.35;
+  text-wrap: pretty;
+}
+
+.hint {
+  margin: 0;
+  color: var(--dim);
+  font-size: 1em;
+  font-weight: 600;
+}
+
+/* Glass: what a number or a name sits on. */
+.tile {
+  min-width: 0;
+  padding: 0.8em 0.7em;
+  border: 1px solid var(--glass-edge);
+  border-radius: 1.1em;
+  background: var(--glass);
+}
+
+.tile b {
+  display: block;
+  font-size: 1.35em;
+  font-weight: 800;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.tile span {
+  color: var(--dim);
+  font-size: 0.8em;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6em;
+  margin-top: 0.4em;
+}
+
+/* A song's or an album's cover, square. */
+.cover {
+  display: block;
+  flex: none;
+  width: 3em;
+  height: 3em;
+  border-radius: 0.7em;
+  object-fit: cover;
+  background: var(--glass);
+}
+
+/* Every dressed card */
+
+/* Two glows to a card, behind all of it. Each kind gives them their colour (--hue, as red green blue, and
+   --strength), their place and their size. */
+.glow {
+  position: absolute;
+  z-index: -1;
+  left: var(--left, 0);
+  top: var(--top, 0);
+  width: var(--size, 36em);
+  height: var(--size, 36em);
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(var(--hue, 255 255 255) / var(--strength, 0.4)), rgb(var(--hue, 255 255 255) / 0));
+  pointer-events: none;
+}
+
+.glow.one { animation: float 9s ease-in-out infinite; }
+.glow.two { animation: float2 12s ease-in-out infinite; }
+
+/* The ways in. When each part starts is its kind's, below. */
+.rise { animation: rise 0.8s var(--slide) both; }
+.pop { animation: pop 0.8s cubic-bezier(0.2, 0.9, 0.3, 1.3) both; }
+.fade { animation: fade 1s ease both; }
+
+/* Words for a screen reader alone: what a drawing shows without saying. */
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* A cover which isn't there: a tile of colour with a note on it. */
+.cover.note {
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, #8b5cf6, #ff4fa3);
+}
+
+.note .glyph {
+  width: 50%;
+  height: 50%;
+  fill: rgba(255, 255, 255, 0.9);
+}
+
+/* A panel of glass, for what a card says last. */
+.standout {
+  margin: 0;
+  padding: 0.875em 1em;
+  border: 1px solid var(--glass-edge);
+  border-radius: 1.25em;
+  background: var(--glass);
+  line-height: 1.35;
+  text-wrap: pretty;
+}
+
+/* A card whose parts don't fill it has them a little above its middle, by two spacers which share what's
+   spare. Where there's none, they're nothing, and its foot runs on rather than its top going under the
+   controls, as centring them would do. */
+.card-minutes::before,
+.card-days::before,
+.card-months::before,
+.card-guess::before,
+.card-songs::before,
+.card-artist.bare::before,
+.card-new::before,
+.card-album::before {
+  content: "";
+  flex: 2 1 0;
+}
+
+.card-minutes::after,
+.card-days::after,
+.card-months::after,
+.card-guess::after,
+.card-songs::after,
+.card-artist.bare::after,
+.card-new::after,
+.card-album::after {
+  content: "";
+  flex: 3 1 0;
+}
+
+@keyframes float {
+  50% { transform: translate(-3.125em, 3.75em) scale(1.18); }
+}
+
+@keyframes float2 {
+  50% { transform: translate(3.75em, -3.125em) scale(0.88); }
+}
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(2.25em); }
+}
+
+@keyframes pop {
+  from { opacity: 0; transform: scale(0.5); }
+}
+
+@keyframes fade {
+  from { opacity: 0; }
+}
+
+/* Intro: a wall of the covers, tilted and scrolling slowly up behind a dark fade, and the name of it at the
+   foot, rising in. Green and blue. */
+
+.card-intro {
+  justify-content: flex-end;
+  gap: 0;
+  padding-bottom: calc(var(--above-foot) + 1.75em);
+}
+
+.card-intro .glow.one { --hue: 74 222 128; --strength: 0.55; --left: -10em; --top: 55.7%; --size: 35em; }
+.card-intro .glow.two { --hue: 45 70 255; --strength: 0.5; --left: 7.5em; --top: 71.1%; --size: 28.75em; }
+
+/* Without covers there's no wall, and the glows light the card from top to foot. */
+.card-intro.bare .glow.one { --left: -12em; --top: 4%; --size: 42em; }
+.card-intro.bare .glow.two { --left: 4em; --top: 48%; --size: 36em; }
+
+/* A box turned across the card, the covers in four columns in it. They scroll up by a block of four rows in
+   26 seconds and start again, where the next block looks just the same. */
+.card-intro .wall {
+  position: absolute;
+  z-index: -3;
+  left: -9.4em;
+  top: -31%;
+  width: 42.5em;
+  height: 178%;
+  transform: rotate(-14deg);
+  pointer-events: none;
+}
+
+.card-intro .wall-covers {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75em;
+  animation: wall 26s linear infinite;
+}
+
+.card-intro .wall-covers img,
+.card-intro .wall-covers .lost {
+  display: block;
+  width: 100%;
+  height: 8.75em;
+  border-radius: 0.625em;
+  object-fit: cover;
+  background: var(--glass);
+}
+
+/* Darker down the card, so that its words read over the covers. */
+.card-intro .wall-fade {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  background: linear-gradient(180deg, rgba(5, 5, 5, 0.15) 0%, rgba(5, 5, 5, 0.55) 34%, rgba(5, 5, 5, 0.94) 58%, var(--ink) 72%);
+  pointer-events: none;
+}
+
+.card-intro .pill { animation-delay: 0.35s; }
+
+.card-intro .dates {
+  margin: 0.6em 0 0;
+  color: var(--dim);
+  font-size: 0.875em;
+  animation-delay: 0.45s;
+}
+
+.card-intro .title {
+  margin: 0.35em 0 0;
+  font-size: 5.25em;
+  line-height: 0.92;
+  letter-spacing: -0.035em;
+  overflow-wrap: normal;
+}
+
+.card-intro .title span {
+  display: block;
+  animation-delay: calc(0.5s + var(--at, 0) * 0.15s);
+}
+
+.card-intro .line {
+  margin-top: 1.1em;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 1.125em;
+  animation-delay: 0.95s;
+}
+
+@keyframes wall {
+  /* A block: four rows of 8.75em, each with a gap of 0.75em after it. */
+  to { transform: translateY(-38em); }
+}
+
+/* Minutes: the figure rolling up on an odometer, what it comes to, and three tiles. Pink and violet. */
+
+.card-minutes { gap: 0; }
+
+.card-minutes .glow.one { --hue: 255 79 163; --strength: 0.62; --left: -11.25em; --top: -7.1%; --size: 40em; }
+.card-minutes .glow.two { --hue: 139 92 246; --strength: 0.5; --left: 5.625em; --top: 50.9%; --size: 33.75em; }
+
+.card-minutes .kicker {
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 1.375em;
+}
+
+.card-minutes .figure { margin: 0.5em 0 0; }
+
+/* A reel to a digit, in a window one figure high. Its own style is where it stops: --to figures down. */
+.card-minutes .odometer {
+  display: flex;
+  height: 1em;
+  overflow: hidden;
+  font-size: var(--fit, 7.5em);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.033em;
+  font-variant-numeric: tabular-nums;
+}
+
+.card-minutes .reel {
+  display: block;
+  height: 1em;
+  overflow: hidden;
+}
+
+/* The first from the left stops soonest, each after it 0.4 seconds later. */
+.card-minutes .reel .figures {
+  display: block;
+  transform: translateY(calc(var(--to, 0) * -1em));
+  animation: roll 1.4s cubic-bezier(0.12, 0.75, 0.2, 1) 0.4s both;
+  animation-duration: calc(1.4s + var(--at, 0) * 0.4s);
+}
+
+.card-minutes .reel .figures span,
+.card-minutes .odometer .mark {
+  display: block;
+  height: 1em;
+  text-align: center;
+}
+
+.card-minutes .name {
+  margin-top: 0.1em;
+  font-size: 2.25em;
+  letter-spacing: -0.028em;
+  animation-delay: 0.5s;
+}
+
+.card-minutes .line {
+  margin-top: 1.1em;
+  font-size: 1.19em;
+  line-height: 1.4;
+  animation-delay: 0.8s;
+}
+
+.card-minutes .tiles {
+  gap: 0.625em;
+  margin-top: 2.1em;
+}
+
+.card-minutes .tile {
+  padding: 0.875em 0.75em;
+  border-radius: 1.125em;
+  animation-delay: calc(0.95s + var(--at, 0) * 0.175s);
+}
+
+.card-minutes .tile b { font-size: 1.625em; }
+
+.card-minutes .tile span {
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 0.8125em;
+}
+
+@keyframes roll {
+  from { transform: none; }
+  to { transform: translateY(calc(var(--to, 0) * -1em)); }
+}
+
+/* Days: the month as a calendar, Monday first. Each day lights up in turn, as bright as its plays, the
+   biggest yellow, with a ring which pulses; then the biggest day's plays. Blue and cyan. */
+
+.card-days { gap: 0; }
+
+.card-days .glow.one,
+.card-months .glow.one { --hue: 45 70 255; --strength: 0.62; --left: -12.5em; --top: -14.2%; --size: 38.75em; }
+
+.card-days .glow.two,
+.card-months .glow.two { --hue: 34 211 238; --strength: 0.4; --left: 7.5em; --top: 45%; --size: 32.5em; }
+
+.card-days .title {
+  margin-top: 0.12em;
+  font-size: 3.375em;
+  line-height: 0.98;
+  letter-spacing: -0.037em;
+  animation-delay: 0.1s;
+}
+
+/* No wider than on a phone of the usual shape: on a short one, where the card's em is smaller, the tiles
+   would otherwise grow taller than there's room for. */
+.card-days .weekdays,
+.card-days .calendar {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.5625em;
+  max-width: 22.5em;
+}
+
+.card-days .weekdays {
+  margin-top: 1.6em;
+  color: rgba(255, 255, 255, 0.55);
+  font-weight: 600;
+  text-align: center;
+  animation-delay: 0.2s;
+}
+
+.card-days .weekdays span { font-size: 0.75em; }
+
+.card-days .calendar { margin-top: 0.625em; }
+
+.card-days .cell {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: 0.69em;
+}
+
+/* A day of no plays is dark glass. */
+.card-days .cell.day {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+/* The light of a day of plays, as strong as its step of the five. */
+.card-days .cell .light {
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  background: linear-gradient(135deg, #a5f3fc, #60a5fa);
+  box-shadow: 0 0 0.875em rgba(96, 165, 250, 0.35);
+  opacity: var(--lit, 1);
+  animation: light 0.5s ease both;
+  animation-delay: calc(0.45s + var(--at, 0) * 0.05s);
+}
+
+.card-days .cell[data-level="1"] { --lit: 0.25; }
+.card-days .cell[data-level="2"] { --lit: 0.4375; }
+.card-days .cell[data-level="3"] { --lit: 0.625; }
+.card-days .cell[data-level="4"] { --lit: 0.8125; }
+.card-days .cell[data-level="5"] { --lit: 1; }
+
+.card-days .cell b {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--white);
+  font-size: 0.875em;
+  font-weight: 700;
+  animation: fade 1s ease both;
+  animation-delay: calc(0.45s + var(--at, 0) * 0.05s);
+}
+
+/* Dark figures where the light is strong enough to read them on. */
+.card-days .cell[data-level="3"] b,
+.card-days .cell[data-level="4"] b,
+.card-days .cell[data-level="5"] b,
+.card-days .cell.biggest b { color: var(--ink); }
+
+.card-days .cell[data-level="0"] b { color: rgba(255, 255, 255, 0.55); }
+
+/* A day outside the Wrapped's window, which wasn't counted: outlined, and nothing in it but its number. */
+.card-days .cell.uncounted {
+  border: 1px dashed rgba(255, 255, 255, 0.24);
+  background: none;
+}
+
+.card-days .cell.uncounted b { color: rgba(255, 255, 255, 0.32); }
+
+.card-days .cell.biggest .light {
+  background: var(--yellow);
+  box-shadow: 0 0 1.6em rgba(250, 204, 21, 0.7);
+  opacity: 1;
+}
+
+/* It comes with its day's light, and pulses once they have all come: over the days after it, which would
+   otherwise hide it as it grows. */
+.card-days .cell .ring {
+  position: absolute;
+  z-index: 1;
+  inset: -1px;
+  border: 2px solid var(--yellow);
+  border-radius: inherit;
+  animation: fade 0.5s ease both, ring 1.6s ease-out 2.4s infinite;
+  animation-delay: calc(0.45s + var(--at, 0) * 0.05s), 2.4s;
+}
+
+.card-days .standout {
+  display: flex;
+  align-items: center;
+  gap: 0.875em;
+  margin-top: 1.875em;
+  animation-delay: 2.2s;
+}
+
+.card-days .standout b {
+  flex: none;
+  color: var(--yellow);
+  font-size: 2.5em;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+.card-days .standout span { color: rgba(255, 255, 255, 0.85); }
+
+@keyframes light {
+  from { opacity: 0; transform: scale(0.4); }
+}
+
+@keyframes ring {
+  from { opacity: 0.9; transform: none; }
+  to { opacity: 0; transform: scale(1.9); }
+}
+
+/* Months: a bar of minutes for each month, growing up in turn, the biggest yellow, and under each its month
+   and top artist, turned to read up the card; then the biggest month and day. Blue and cyan, as Days. The
+   bars take what height the card can spare, so that the card fits a short phone as well as a tall one. */
+
+.card-months { gap: 0; }
+
+/* It takes what height is spare before the spacers do, up to its most. */
+.card-months .chart {
+  display: grid;
+  flex: 100 1 15em;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0.3em;
+  min-height: 9em;
+  max-height: 24em;
+  margin: 1.4em 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.card-months .chart li {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Each month's place: a column of glass, which its bar fills from the foot as far as its minutes go. */
+.card-months .slot {
+  position: relative;
+  flex: 1 1 auto;
+  width: min(100%, 2.4em);
+  min-height: 1.5em;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 0.5em 0.5em 0.25em 0.25em;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.card-months .chart .unknown .slot {
+  border-style: dashed;
+  border-color: rgba(255, 255, 255, 0.24);
+  background: none;
+}
+
+.card-months .amount {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  left: -1px;
+  height: max(calc(var(--height, 0) * 100% + 2px), 0.3em);
+  border-radius: inherit;
+  background: linear-gradient(180deg, #a5f3fc, #60a5fa);
+  opacity: 0.85;
+  transform-origin: bottom center;
+  animation: grow 1s var(--slide) both;
+  animation-delay: calc(0.3s + var(--at, 0) * 0.07s);
+}
+
+.card-months .chart .biggest .amount {
+  background: var(--yellow);
+  box-shadow: 0 0 1.4em rgba(250, 204, 21, 0.55);
+  opacity: 1;
+}
+
+/* The month and its top artist, a line of each, turned to read up from the foot, and ending at the bar. All
+   as long as the longest needs, --reach characters, so that the bars stand on one line, and no longer than
+   6.6em, past which a name is cut short. */
+.card-months .chart .under {
+  flex: none;
+  height: min(6.6em, calc(var(--reach, 16) * 0.42em + 0.3em));
+  margin-top: 0.45em;
+  overflow: hidden;
+  text-align: end;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  animation-delay: calc(0.5s + var(--at, 0) * 0.07s);
+}
+
+.card-months .under b,
+.card-months .under span:not(.sr) {
+  display: block;
+  overflow: hidden;
+  font-size: 0.68em;
+  line-height: 1.15;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.card-months .under b { font-weight: 700; }
+.card-months .under span:not(.sr) { color: var(--dim); }
+.card-months .chart .biggest .under b { color: var(--yellow); }
+
+.card-months .standout {
+  margin-top: 1.2em;
+  animation-delay: 1.4s;
+}
+
+.card-months .standout p { margin: 0; }
+.card-months .standout p:first-child { font-weight: 700; }
+.card-months .standout p + p { margin-top: 0.3em; color: var(--soft); }
+
+@keyframes grow {
+  from { transform: scaleY(0); }
+}
+
+/* Guess: the question, three choices to tap, and once one is, the right one green with a tick, a wrong pick
+   shaking with a red edge, the other dimmed, and the verdict and the answer. Orange and pink. */
+
+.card-guess { gap: 0; }
+
+.card-guess .glow.one { --hue: 255 107 44; --strength: 0.6; --left: -8.75em; --top: -16.6%; --size: 37.5em; }
+.card-guess .glow.two { --hue: 255 79 163; --strength: 0.42; --left: 7.5em; --top: 61.6%; --size: 30em; }
+
+.card-guess .pill {
+  border-color: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.12);
+  font-weight: 700;
+}
+
+/* As big as fits it in two lines, or three smaller ones for a long name: see wrapped_cards.js's sized(). */
+.card-guess .title {
+  margin-top: 0.5em;
+  font-size: var(--fit, 2em);
+  line-height: 1.04;
+  letter-spacing: -0.03em;
+  animation-delay: 0.1s;
+}
+
+.card-guess .title + .line {
+  margin-top: 0.65em;
+  font-size: 1.125em;
+  line-height: 1.4;
+  animation-delay: 0.35s;
+}
+
+.card-guess .choices {
+  display: grid;
+  gap: 0.75em;
+  margin-top: 1.5em;
+}
+
+.card-guess .choices .choice-in { animation-delay: calc(0.5s + var(--at, 0) * 0.15s); }
+
+.card-guess .choice {
+  position: relative;
+  /* Its own layer, so that its green or red edge can lie under what's on it. */
+  z-index: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.875em;
+  width: 100%;
+  padding: 0.625em;
+  border: 1.5px solid var(--glass-edge);
+  border-radius: 1.25em;
+  color: inherit;
+  background: var(--glass);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: opacity 0.4s;
+}
+
+/* The right one's green and a wrong pick's red, there from the start but unseen, so that only their
+   opacity changes. */
+.card-guess .choice::before,
+.card-guess .choice::after {
+  content: "";
+  position: absolute;
+  inset: -1.5px;
+  z-index: -1;
+  border: 1.5px solid;
+  border-radius: inherit;
+  opacity: 0;
+  transition: opacity 0.4s;
+}
+
+.card-guess .choice::before {
+  border-color: var(--green);
+  background: rgba(74, 222, 128, 0.16);
+}
+
+.card-guess .choice::after { border-color: rgba(248, 113, 113, 0.8); }
+
+.card-guess .choice.right::before,
+.card-guess .choice.wrong::after { opacity: 1; }
+
+.card-guess .choice.wrong { animation: shake 0.5s ease both; }
+.card-guess .choice.dim { opacity: 0.35; }
+.card-guess.answered .choice { cursor: default; }
+
+.card-guess .choice .cover {
+  width: 3.25em;
+  height: 3.25em;
+  border-radius: 0.75em;
+}
+
+.card-guess .choice .words {
+  display: block;
+  flex: 1;
+  min-width: 0;
+}
+
+/* A long title runs to a second line, and no further, so that three of them still leave room for the answer. */
+.card-guess .choice b {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 1.0625em;
+  font-weight: 700;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.card-guess .choice .words span {
+  display: block;
+  margin-top: 0.15em;
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 0.8125em;
+}
+
+.card-guess .tick {
+  display: none;
+  flex: none;
+  width: 1.625em;
+  height: 1.625em;
+  fill: none;
+  stroke: var(--green);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.card-guess .choice.right .tick {
+  display: block;
+  animation: pop 0.8s cubic-bezier(0.2, 0.9, 0.3, 1.3) both;
+}
+
+/* Where the hint is while it waits and the verdict and answer come, as much room for them all along, so that
+   nothing above moves when he answers: the verdict's line (2.75em) and the answer's gap (0.64em), then each of
+   the answer's lines (1.49em), which wrapped_cards.js counts from its words as --answer. */
+.card-guess .after {
+  min-height: calc(3.4em + var(--answer, 3) * 1.4875em);
+  margin-top: 1.5em;
+}
+
+.card-guess .hint {
+  display: flex;
+  align-items: center;
+  gap: 0.625em;
+  color: var(--soft);
+  animation-delay: 1.3s;
+}
+
+.card-guess .hint .dot {
+  flex: none;
+  width: 0.5em;
+  height: 0.5em;
+  border-radius: 50%;
+  background: var(--green);
+  animation: blink 1.2s ease-in-out infinite;
+}
+
+.card-guess .verdict {
+  margin: 0;
+  font-size: 2.75em;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.025em;
+  animation: pop 0.8s cubic-bezier(0.2, 0.9, 0.3, 1.3) both;
+}
+
+.card-guess .reveal {
+  margin-top: 0.6em;
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 1.0625em;
+  line-height: 1.4;
+  animation: rise 0.8s var(--slide) 0.2s both;
+}
+
+@keyframes shake {
+  20% { transform: translateX(-0.625em); }
+  40% { transform: translateX(0.625em); }
+  60% { transform: translateX(-0.375em); }
+  80% { transform: translateX(0.375em); }
+}
+
+@keyframes blink {
+  50% { opacity: 0.2; }
+}
+
+/* Songs: the top five's covers stacked, then fanning out like a hand of cards about a point below them,
+   number one last and on top, lifting out with a white edge; then its title, and two to five in glass.
+   Violet and pink. */
+
+.card-songs { gap: 0; }
+
+.card-songs .glow.one { --hue: 139 92 246; --strength: 0.6; --left: -10em; --top: -11.8%; --size: 38.75em; }
+.card-songs .glow.two { --hue: 255 79 163; --strength: 0.45; --left: 6.25em; --top: 49.8%; --size: 32.5em; }
+
+.card-songs .kicker {
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 1.25em;
+}
+
+/* The covers' room: 3.75em above them for number one to lift into, and 4em below them for the outer two's
+   corners, which reach 2.7em under them. On a card too short for everything, this is what gives, and the covers
+   with it, down to three quarters of their size, rather than the card running on under the chip. */
+.card-songs .hand {
+  display: flex;
+  flex: 0 1 17.125em;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 12.85em;
+  container-type: size;
+}
+
+/* The covers lie in a square in the middle of their room, the same share of it whatever its size (9.375em of
+   17.125em), and a little above its middle: 3.75em from its top and 4em from its foot, at its full size. Each
+   turns about a point far below the square, so that they spread as a hand of cards does. */
+.card-songs .fan {
+  position: relative;
+  flex: none;
+  width: 9.375em;
+  height: 9.375em;
+  width: min(9.375em, 54.745cqh);
+  height: min(9.375em, 54.745cqh);
+  margin-top: -0.25em;
+}
+
+.card-songs .leaf {
+  position: absolute;
+  inset: 0;
+  transform: rotate(var(--turn, 0deg));
+  transform-origin: 50% 170%;
+  animation: fan 1.2s var(--slide) 0.5s both;
+}
+
+/* Lifted by its own share, so that it lifts as far for covers made smaller. */
+.card-songs .leaf.first {
+  transform: translateY(-14.667%) scale(1.1);
+  animation-delay: 0.9s;
+}
+
+/* A shadow under each, so that one lying on another shows where it lies. */
+.card-songs .leaf .cover {
+  width: 100%;
+  height: 100%;
+  border-radius: 0.875em;
+  box-shadow: 0 1em 1.875em rgba(0, 0, 0, 0.5);
+}
+
+.card-songs .leaf.first .cover {
+  border: 0.1875em solid var(--white);
+  box-shadow: 0 1.25em 2.5em rgba(0, 0, 0, 0.6);
+}
+
+.card-songs .lead {
+  margin: 0;
+  color: #f9a8d4;
+  font-size: 0.9375em;
+  font-weight: 700;
+  animation-delay: 0.95s;
+}
+
+/* As big as fits it in two lines: see wrapped_cards.js's sized(). */
+.card-songs .title {
+  margin-top: 0.05em;
+  font-size: var(--fit, 2.5em);
+  line-height: 1.04;
+  letter-spacing: -0.025em;
+  overflow-wrap: break-word;
+  animation-delay: 1.1s;
+}
+
+.card-songs .title + .line {
+  margin-top: 0.5em;
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 1em;
+  animation-delay: 1.1s;
+}
+
+.card-songs .rest {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5em;
+  margin: 1.375em 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.card-songs .song {
+  min-width: 0;
+  padding: 0.625em 0.75em;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 0.875em;
+  background: var(--glass);
+  animation-delay: calc(1.3s + var(--at, 0) * 0.08s);
+}
+
+/* A long title runs to a second line rather than being cut at the first, which starts under the title, not
+   under its place. */
+.card-songs .song b {
+  display: -webkit-box;
+  padding-left: 0.9em;
+  overflow: hidden;
+  text-indent: -0.9em;
+  font-size: 0.875em;
+  font-weight: 700;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.card-songs .song .at { color: rgba(255, 255, 255, 0.5); }
+
+.card-songs .song .by {
+  display: block;
+  margin-top: 0.15em;
+  overflow: hidden;
+  color: rgba(255, 255, 255, 0.65);
+  font-size: 0.75em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+@keyframes fan {
+  from { transform: none; }
+}
+
+/* Artist: a black curtain teasing who it is, which lifts on their picture filling the card, zooming slowly
+   out under a dark fade; then their name, huge, rising at the foot. Green. Without a picture there's no
+   curtain, and the name is a little above the middle, on a green glow. */
+
+.card-artist {
+  justify-content: flex-end;
+  gap: 0;
+  padding-bottom: calc(var(--above-foot) + 1.75em);
+}
+
+.card-artist .glow.one { --hue: 74 222 128; --strength: 0.42; --left: -8.75em; --top: -21.3%; --size: 32.5em; }
+.card-artist .curtain .glow { --hue: 74 222 128; --strength: 0.45; --left: 2.5em; --top: 23.7%; --size: 26.25em; }
+
+.card-artist.bare .glow.one { --strength: 0.58; --left: -9em; --top: 12%; --size: 38em; }
+.card-artist.bare .glow.two { --hue: 74 222 128; --strength: 0.36; --left: 5em; --top: 46%; --size: 30em; }
+
+/* The picture fills the card, zooming slowly out from when the curtain starts to lift. */
+.card-artist .photo {
+  position: absolute;
+  inset: 0;
+  z-index: -3;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  animation: zoom 9s ease-out 1.9s both;
+}
+
+/* Darker towards the foot, so that the name reads over the picture. */
+.card-artist .shade {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  background: linear-gradient(180deg, rgba(5, 5, 5, 0.25) 0%, rgba(5, 5, 5, 0) 28%, rgba(5, 5, 5, 0.55) 56%, var(--ink) 80%);
+}
+
+/* Black over the whole card, teasing who it is, until it lifts at 1.9 seconds. Its own place is lifted, off
+   the card, so that with motion turned down there's no curtain at all. */
+.card-artist .curtain {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  padding: 0 1.75em;
+  background: var(--ink);
+  transform: translateY(-100%);
+  animation: curtain 1.1s cubic-bezier(0.7, 0, 0.2, 1) 1.9s both;
+}
+
+.card-artist .tease {
+  margin: 0;
+  font-size: 2.625em;
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -0.024em;
+  text-align: center;
+  opacity: 0;
+  animation: tease 2.1s ease both;
+}
+
+/* Only while the curtain is down. */
+.card-artist .dots { animation: blink 1.2s ease-in-out 2; }
+
+.card-artist .kicker {
+  color: var(--green);
+  font-size: 0.9375em;
+  font-weight: 700;
+  animation-delay: 2.4s;
+}
+
+.card-artist .name {
+  margin-top: 0.05em;
+  font-size: var(--fit, 7em);
+  line-height: 0.95;
+  letter-spacing: -0.036em;
+  overflow-wrap: break-word;
+  animation-delay: 2.4s;
+}
+
+.card-artist .name + .line {
+  margin-top: 0.55em;
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 1.1875em;
+  line-height: 1.4;
+  animation-delay: 2.6s;
+}
+
+/* With no curtain to wait for, the words come at once. */
+.card-artist.bare .kicker { animation-delay: 0.1s; }
+.card-artist.bare .name { animation-delay: 0.2s; }
+.card-artist.bare .name + .line { animation-delay: 0.4s; }
+
+@keyframes zoom {
+  from { transform: scale(1.25) translateY(1.25em); }
+}
+
+@keyframes curtain {
+  from { transform: none; }
+}
+
+@keyframes tease {
+  0% { opacity: 0; transform: scale(0.92); }
+  18%, 78% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: scale(1.08); }
+}
+
+/* Five: the top five as bubbles, their areas by their plays: the top artist's big, with a pill of their name
+   and plays on its foot, and the others in two rows under it, each bobbing. Yellow and orange. */
+
+.card-five { gap: 0; }
+
+.card-five .glow.one { --hue: 250 204 21; --strength: 0.45; --left: -10em; --top: -7.1%; --size: 38.75em; }
+.card-five .glow.two { --hue: 255 107 44; --strength: 0.42; --left: 5em; --top: 54.5%; --size: 32.5em; }
+
+.card-five .kicker {
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 1.25em;
+}
+
+.card-five .title {
+  margin-top: 0.1em;
+  font-size: var(--fit, 2.5em);
+  line-height: 1.02;
+  letter-spacing: -0.025em;
+  overflow-wrap: break-word;
+  animation-delay: 0.1s;
+}
+
+/* The bubbles have the height the card has to spare, and are as big as that lets them be: the top one
+   13.75em across at most, each of the others its size of that. --rows is how many of the top one's widths
+   the rows' heights come to, --extra what's beside them in em (the pill, the gaps and the names), and
+   --wide how many of its widths the wider row is; the script sets those, and --fallback, the size for a
+   browser which can't size by the room there is. */
+.card-five .cluster {
+  --d: var(--fallback, 9em);
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75em;
+  min-height: 14em;
+  margin-top: 1em;
+  container-type: size;
+}
+
+@supports (width: 1cqh) {
+  .card-five .cluster {
+    --d: min(13.75em, calc((100cqh - var(--extra, 5.5em)) / var(--rows, 3)), calc((100cqw - 1.5em) / var(--wide, 2)));
+  }
+}
+
+.card-five .first {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 100%;
+}
+
+/* Never closer than 0.75em, so that two long names under them don't run into each other. */
+.card-five .row {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  gap: 0.75em;
+  width: 100%;
+}
+
+/* The second row's two sit nearer the middle, under the first row's gap. */
+.card-five .row + .row {
+  justify-content: center;
+  gap: 2.5em;
+}
+
+.card-five .who {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  max-width: 50%;
+  animation-delay: calc(0.5s + var(--at, 0) * 0.15s);
+}
+
+.card-five .who.lead {
+  max-width: 100%;
+  animation-delay: 0.2s;
+}
+
+/* Each bobs gently, a second out of step with the one before; the fifth, which a second more would put in step
+   with the first, a second and a half (as mock-up C has them). */
+.card-five .bob {
+  animation: bob 4s ease-in-out infinite;
+  animation-delay: calc(var(--at, 0) * -1s);
+}
+
+.card-five .row + .row .who + .who .bob { animation-delay: -1.5s; }
+
+.card-five .face {
+  display: block;
+  width: calc(var(--d) * var(--size, 1));
+  height: calc(var(--d) * var(--size, 1));
+  border: 0.125em solid rgba(255, 255, 255, 0.7);
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--glass);
+}
+
+.card-five .lead .face { border: 0.1875em solid var(--yellow); }
+
+/* An artist without a picture: their initials on a warm tint, as big as their bubble allows. */
+.card-five .face.initials {
+  display: grid;
+  place-items: center;
+  color: var(--ink);
+  background: linear-gradient(135deg, #fde68a, #fb923c);
+}
+
+.card-five .initials span {
+  font-size: calc(var(--d) * var(--size, 1) * 0.34);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+/* The top artist's name and plays, in a pill on the foot of their bubble. */
+.card-five .tag {
+  position: relative;
+  max-width: 100%;
+  margin: -1.25em 0 0;
+  padding: 0.4em 1em;
+  border-radius: 999px;
+  color: var(--ink);
+  background: var(--yellow);
+  font-size: 0.9375em;
+  font-weight: 800;
+  line-height: 1.2;
+  animation-delay: 0.5s;
+}
+
+/* Under each of the others, their name and their plays. */
+.card-five .label {
+  max-width: 100%;
+  margin: 0.45em 0 0;
+  font-size: 0.8125em;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+/* A name too long for its place is cut short, and its plays stay whole beside it. */
+.card-five .tag,
+.card-five .label {
+  display: flex;
+  gap: 0.3em;
+  white-space: nowrap;
+}
+
+.card-five .tag b,
+.card-five .label b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card-five .tag .figure,
+.card-five .label .figure { flex: none; }
+
+.card-five .label .figure { color: rgba(255, 255, 255, 0.6); }
+
+.card-five .caption {
+  margin: 1em 0 0;
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 0.75em;
+  text-align: center;
+  animation-delay: 1.3s;
+}
+
+@keyframes bob {
+  50% { transform: translateY(-0.5em); }
+}
+
+/* New to you: the artists the year brought, their pictures popping in one by one, each with their name and
+   plays. Green and cyan. */
+
+.card-new { gap: 0; }
+
+.card-new .glow.one { --hue: 74 222 128; --strength: 0.5; --left: -10em; --top: -9%; --size: 37.5em; }
+.card-new .glow.two { --hue: 34 211 238; --strength: 0.42; --left: 6em; --top: 52%; --size: 32.5em; }
+
+.card-new .title {
+  font-size: var(--fit, 2.5em);
+  line-height: 1.02;
+  letter-spacing: -0.025em;
+  overflow-wrap: break-word;
+}
+
+.card-new .found {
+  display: grid;
+  gap: 0.875em;
+  margin: 1.75em 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.card-new .found li {
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  min-width: 0;
+}
+
+.card-new .face {
+  flex: none;
+  width: 4.5em;
+  height: 4.5em;
+  border: 0.125em solid rgba(255, 255, 255, 0.7);
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--glass);
+  animation-delay: calc(0.35s + var(--at, 0) * 0.22s);
+}
+
+/* An artist without a picture: their initials on a cool tint. */
+.card-new .face.initials {
+  display: grid;
+  place-items: center;
+  color: var(--ink);
+  background: linear-gradient(135deg, #86efac, #22d3ee);
+}
+
+.card-new .initials span {
+  font-size: 1.5em;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.card-new .who {
+  min-width: 0;
+  animation-delay: calc(0.5s + var(--at, 0) * 0.22s);
+}
+
+.card-new .who b {
+  display: block;
+  font-size: 1.25em;
+  font-weight: 800;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.card-new .who span {
+  display: block;
+  margin-top: 0.15em;
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 0.9375em;
+}
+
+/* Album: the top album in front, the next two spreading out behind it; its title, huge, and in glass the
+   next two, or whose all three are. Cyan and blue. */
+
+.card-album { gap: 0; }
+
+.card-album .glow.one { --hue: 34 211 238; --strength: 0.5; --left: -11.25em; --top: -11.8%; --size: 40em; }
+.card-album .glow.two { --hue: 45 70 255; --strength: 0.5; --left: 6.25em; --top: 52.1%; --size: 32.5em; }
+
+.card-album .kicker {
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 1.25em;
+}
+
+/* The sleeves' square, 12.5em, but smaller on a card too short for everything (as small as 9em): it is what gives
+   there, rather than the card running on under the chip. */
+.card-album .stack {
+  position: relative;
+  flex: 0 1 12.5em;
+  align-self: center;
+  aspect-ratio: 1;
+  min-height: 9em;
+  margin: 2.25em 0 2.5em;
+}
+
+/* A browser which can't keep it square has it at its full size, as it can't give. */
+@supports not (aspect-ratio: 1) {
+  .card-album .stack {
+    flex: none;
+    width: 12.5em;
+    height: 12.5em;
+  }
+}
+
+.card-album .sleeve {
+  position: absolute;
+  inset: 0;
+  animation: spread 1.1s var(--slide) 0.5s both;
+}
+
+/* Spread by a share of their width (5.125em of 12.5em), so that smaller ones spread as far in proportion. */
+.card-album .sleeve.left { transform: translateX(-41%) rotate(-12deg) scale(0.86); }
+.card-album .sleeve.right { transform: translateX(41%) rotate(12deg) scale(0.86); }
+.card-album .sleeve.front { animation: pop 0.8s cubic-bezier(0.2, 0.9, 0.3, 1.3) 0.2s both; }
+
+/* A shadow under each, so that the front one stands off those behind it. */
+.card-album .sleeve .cover {
+  width: 100%;
+  height: 100%;
+  border-radius: 0.75em;
+  box-shadow: 0 1em 1.875em rgba(0, 0, 0, 0.5);
+}
+
+.card-album .sleeve.front .cover {
+  border: 0.125em solid rgba(165, 243, 252, 0.8);
+  box-shadow: 0 1.5em 3.125em rgba(0, 0, 0, 0.6);
+}
+
+/* A missing cover behind the front one is its colours alone: its note, in its middle, would only show in part
+   beside the front one. */
+.card-album .sleeve:not(.front) .glyph { display: none; }
+
+/* As big as fits it in the room: see wrapped_cards.js's sized(). */
+.card-album .name {
+  font-size: var(--fit, 5.25em);
+  line-height: 1;
+  letter-spacing: -0.036em;
+  overflow-wrap: break-word;
+  animation-delay: 0.65s;
+}
+
+.card-album .name + .line {
+  margin-top: 0.4em;
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 1.0625em;
+  animation-delay: 0.8s;
+}
+
+.card-album .standout {
+  margin-top: 1.4em;
+  padding: 0.85em;
+  border-radius: 1.05em;
+  font-size: 1.1875em;
+  font-weight: 700;
+  line-height: 1.3;
+  animation-delay: 1.1s;
+}
+
+@keyframes spread {
+  from { transform: none; }
+}
+
+/* Hour: the hour, huge, over a sky warming to amber at the foot, where a sun rises to the horizon and the
+   day's 24 hours stand on it as bars, the peak's bright. With no hours saved there are no bars. */
+
+.card-hour {
+  /* How far down the card the horizon is. */
+  --horizon: 81.8%;
+  gap: 0;
+}
+
+.card-hour .sky {
+  position: absolute;
+  inset: 0;
+  z-index: -4;
+  background: linear-gradient(180deg, var(--ink) 0%, #1a0b05 45%, #4a1a08 75%, #7c2d12 100%);
+}
+
+/* A disc of warm light whose middle ends just above the horizon, rising there from below it. */
+.card-hour .sun {
+  position: absolute;
+  top: calc(var(--horizon) - 10.625em);
+  left: calc(50% - 9.375em);
+  z-index: -3;
+  width: 18.75em;
+  height: 18.75em;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 45%, #ffe8a3 0%, #fdba74 35%, #f97316 62%, rgba(249, 115, 22, 0) 72%);
+  animation: sunrise 2.6s cubic-bezier(0.2, 0.7, 0.2, 1) 0.3s both;
+}
+
+/* The land under the horizon, darkening to black, and the horizon itself, a thin line of light. */
+.card-hour .ground {
+  position: absolute;
+  top: var(--horizon);
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: -1;
+  border-top: 1px solid rgba(255, 232, 163, 0.5);
+  background: linear-gradient(180deg, rgba(5, 5, 5, 0.2), var(--ink) 70%);
+}
+
+.card-hour .kicker {
+  margin-top: 1.8em;
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 1.25em;
+}
+
+/* As big as fits it on one line: see wrapped_cards.js's sized(). */
+.card-hour .hour {
+  margin: 0;
+  font-size: var(--fit, 10.5em);
+  font-weight: 800;
+  line-height: 0.95;
+  letter-spacing: -0.048em;
+  white-space: nowrap;
+  animation-delay: 0.1s;
+}
+
+.card-hour .listener {
+  margin: 0.28em 0 0;
+  font-size: 2.25em;
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -0.028em;
+  text-wrap: balance;
+  animation-delay: 0.35s;
+}
+
+.card-hour .line {
+  margin-top: 0.82em;
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 1.0625em;
+  line-height: 1.4;
+  animation-delay: 0.65s;
+}
+
+/* The 24 hours from midnight, standing on the horizon, as tall as their plays, each growing up in turn. */
+.card-hour .hours {
+  position: absolute;
+  right: 1.5em;
+  bottom: calc(100% - var(--horizon));
+  left: 1.5em;
+  display: flex;
+  align-items: flex-end;
+  gap: 0.22em;
+  height: 6.5em;
+}
+
+.card-hour .hours i {
+  flex: 1;
+  height: max(0.2em, calc(var(--height, 0) * 100%));
+  border-radius: 0.2em 0.2em 0 0;
+  background: rgba(255, 220, 170, 0.45);
+  transform-origin: bottom center;
+  animation: grow 0.8s var(--slide) both;
+  animation-delay: calc(0.9s + var(--at, 0) * 0.03s);
+}
+
+/* The peak's bright, with a thin dark edge, so that it stands out on the sun's pale middle (where noon's is) as
+   well as on the dark sky, where the edge doesn't show. */
+.card-hour .hours .peak {
+  background: #fffbeb;
+  box-shadow: 0 0 0 0.1em rgba(124, 45, 18, 0.75);
+}
+
+@keyframes sunrise {
+  from { transform: translateY(18.75em); }
+}
+
+/* Summary: the whole on a glass card, the top artist's picture as its banner, the top five artists and
+   songs side by side and the figures under them; Save image and Watch again; and, small, every other
+   Wrapped. Green and pink. */
+
+/* In four rows: the banner, the rest of the glass, the buttons and the links. The banner and the links share
+   the height there is to spare, the banner from 4.5em to 9.375em and the links from two rows to all of
+   them, scrolling past what they're given; so on a short phone the banner gives way to the links. */
+.card-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(4.5em, 9.375em) auto auto auto;
+  align-content: start;
+  gap: 0;
+}
+
+/* With many to link to, the banner is as low as it goes, and gives them all its room. */
+.card-summary.many { grid-template-rows: 4.5em auto auto auto; }
+
+.card-summary .glow.one { --hue: 74 222 128; --strength: 0.5; --left: -11.25em; --top: -19%; --size: 35em; }
+.card-summary .glow.two { --hue: 255 79 163; --strength: 0.42; --left: 5.625em; --top: 61.6%; --size: 32.5em; }
+
+/* The glass takes the card's first two rows as its own (a subgrid), so that it is still one card, which
+   pops in whole. */
+.card-summary .glass {
+  display: grid;
+  grid-row: 1 / span 2;
+  grid-template-rows: subgrid;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 1.75em;
+  background: var(--glass);
+}
+
+/* Its colours under the picture, which are all it shows without one. */
+.card-summary .banner {
+  position: relative;
+  min-height: 0;
+  background: linear-gradient(135deg, rgba(74, 222, 128, 0.32), rgba(255, 79, 163, 0.32));
+}
+
+/* A browser which can't share rows with the glass has the banner at its full height. */
+@supports not (grid-template-rows: subgrid) {
+  .card-summary .banner { height: 9.375em; }
+}
+
+.card-summary .banner img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 28%;
+}
+
+/* A darkening under the words, so that they read over whatever picture is there. */
+.card-summary .banner::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(5, 5, 5, 0) 30%, rgba(5, 5, 5, 0.85));
+}
+
+.card-summary .masthead {
+  position: absolute;
+  bottom: 1em;
+  left: 1.5em;
+  z-index: 1;
+  margin: 0;
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 0.75em;
+  font-weight: 700;
+  letter-spacing: 0.167em;
+}
+
+.card-summary .body {
+  display: flex;
+  flex-direction: column;
+  gap: 1em;
+  padding: 1.125em;
+}
+
+.card-summary .columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.875em;
+}
+
+.card-summary .head {
+  margin: 0 0 0.46em;
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 0.8125em;
+}
+
+.card-summary .columns ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: place;
+}
+
+/* A long name runs to a second line rather than being cut at the first, which starts under the name, not
+   under its place. */
+.card-summary .columns li {
+  display: -webkit-box;
+  margin-bottom: 0.27em;
+  padding-left: 0.9em;
+  overflow: hidden;
+  text-indent: -0.9em;
+  font-size: 0.9375em;
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  counter-increment: place;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/* Where whole names would run the figures and the links on under the chip, each is cut at its first line instead:
+   wrapped_cards.js measures the card, and says so with "cut". */
+.card-summary.cut .columns li { -webkit-line-clamp: 1; }
+
+.card-summary .columns li:last-child { margin-bottom: 0; }
+
+.card-summary .columns li::before {
+  content: counter(place) " ";
+  color: rgba(255, 255, 255, 0.6);
+}
+
+/* The figures in a row, as many to a line as fit; one too long to share a line is on its own, last. */
+.card-summary .stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75em 1em;
+  margin: 0;
+}
+
+.card-summary .stat {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.card-summary .stat.long {
+  flex-basis: 100%;
+  order: 1;
+}
+
+.card-summary .stat dt {
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 0.75em;
+}
+
+.card-summary .stat dd {
+  margin: 0.08em 0 0;
+  font-size: var(--fit, 1.5em);
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  overflow-wrap: break-word;
+  text-wrap: balance;
+}
+
+.card-summary .stat-minutes dd { color: var(--green); }
+
+.card-summary .actions {
+  display: flex;
+  grid-row: 3;
+  gap: 0.625em;
+  margin-top: 0.875em;
+}
+
+.card-summary .actions button {
+  flex: 1;
+  padding: 0.8em 0.5em;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+  color: var(--white);
+  background: rgba(255, 255, 255, 0.1);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.card-summary .actions .save {
+  border-color: var(--white);
+  color: var(--ink);
+  background: var(--white);
+  font-weight: 800;
+  animation-delay: 0.65s;
+}
+
+.card-summary .actions .again { animation-delay: 0.8s; }
+
+/* Every other Wrapped, a small link each: never fewer than two rows' room, and with more than there's room
+   for, they scroll, rather than any being left out. The whole list takes a finger, not only its links (taps
+   go through a card to the halves under it), so that a drag anywhere on it scrolls it and a tap between
+   links goes nowhere; and only up and down is the browser's, so that a swipe across it still goes from
+   card to card. */
+.card-summary .others {
+  grid-row: 4;
+  min-height: 6.75em;
+  /* Half an em wider than the card's words at each side, and as much room inside, so that a link's focus ring
+     isn't cut by the edges of what scrolls. */
+  margin: 0.875em -0.5em 0;
+  padding: 0 0.5em;
+  overflow-y: auto;
+  pointer-events: auto;
+  touch-action: pan-y;
+  animation-delay: 0.95s;
+}
+
+.card-summary .others .head { margin: 0; }
+
+/* The same room under the last row, for its ring when it is scrolled to. */
+.card-summary .others ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375em;
+  margin: 0.375em 0 0;
+  padding: 0.125em 0 0.5em;
+  list-style: none;
+}
+
+.card-summary .others a {
+  display: block;
+  padding: 0.4em 0.85em;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  color: var(--white);
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 0.8125em;
+  font-weight: 600;
+  text-decoration: none;
+}
