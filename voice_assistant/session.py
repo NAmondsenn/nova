@@ -42,7 +42,7 @@ from voice_assistant.llm import LLMHandler
 from voice_assistant.long_recordings import note_long_recording
 from voice_assistant.media_controls import EVERY as MEDIA_EVERY
 from voice_assistant.media_controls import NowPlayingFeed
-from voice_assistant.logging_setup import transcripts_logged
+from voice_assistant.logging_setup import TRANSCRIPT, transcripts_logged
 from voice_assistant.music import MusicHold, in_feishin, make_player
 from voice_assistant.network import online
 from voice_assistant.notes import MOST_TEXT, TOO_LONG
@@ -1699,7 +1699,8 @@ class Session:
         if "error" in saved:
             return self._note_not_saved(saved["error"], name)
         file = saved["file"]
-        logger.info(f"Saved the note {title!r} on the {name} satellite as {file}")
+        # Its title and file are made from what was said, so they go with what's said.
+        logger.info(f"Saved the note {title!r} on the {name} satellite as {file}", extra=TRANSCRIPT)
         # As a browser says a download: the name it's known by, which has no ".txt" to say.
         saved_as = file.removesuffix(".txt")
         if name == self.satellite.name:

@@ -113,7 +113,7 @@ def main(argv: Optional[List[str]] = None):
     # An install which ran before a default changed keeps what it had - before anything reads it.
     keep_old_defaults(config)
     # Whether what's said, and the replies, are kept in the logs - see logging_setup.py.
-    log_transcripts(config.section("logging").get("log_transcripts", True))
+    log_transcripts(config.section("logging").get("log_transcripts", False))
     brain = Brain(config)
     # Ctrl+C and systemd's stop both end it properly - see Brain.shutdown.
     signal.signal(signal.SIGINT, brain.shutdown)

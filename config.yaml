@@ -423,9 +423,11 @@ wake_clips:
 
 logging:
   # Whether what's said to the assistant, and its replies, are written to the logs
-  # (backend.log on the brain, in ~/.local/share/nova/logs, and the system journal). Handy
-  # while setting things up; turn it off to keep conversations out of the logs altogether.
-  log_transcripts: true
+  # (backend.log on the brain, in ~/.local/share/nova/logs, and the system journal) - and
+  # what's made from them: a saved note's title, a plan's name. Off, so conversations stay
+  # out of the logs altogether; handy to turn on while setting things up. An install from
+  # before it shipped off keeps it on - see voice_assistant/kept_settings.py.
+  log_transcripts: false
 
 home_assistant:
   # Home Assistant's address, e.g. "http://homeassistant.local:8123". Nova signs in

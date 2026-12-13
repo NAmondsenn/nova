@@ -1289,9 +1289,11 @@ def test_a_note_is_saved_through_the_satellite_and_its_text_is_never_logged(brai
     assert [(result.ok, result.say) for result in done] == [(True, "Saved to your Downloads as Bins (2).")]
     sent = [(message, payload) for message, payload in pi.received if message["type"] == "save_note"]
     assert [(message["title"], payload) for message, payload in sent] == [("Bins", b"Green on Tuesday, secret.")]
-    # The title and the file are fine to log - never what it says.
+    # Never what it says; and its title, made from it, only along with what's said, as the
+    # switch for transcripts in the log keeps or leaves out.
     assert "secret" not in caplog.text
-    assert "Bins (2).txt" in caplog.text
+    [saved] = [record for record in caplog.records if "Bins (2).txt" in record.getMessage()]
+    assert getattr(saved, "transcript", False)
 
 
 def test_a_note_at_the_pi_is_offered_while_a_computer_saves_notes(brain, connect, make_session):

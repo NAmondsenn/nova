@@ -22,6 +22,7 @@ from datetime import date, datetime
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from voice_assistant import plan_notes
+from voice_assistant.logging_setup import TRANSCRIPT
 from voice_assistant.plan_notes import PlanEntry
 from voice_assistant.vault import Vault
 
@@ -371,7 +372,8 @@ class Plans:
         plan.note = text
         plan.title = " ".join(title.split())
         plan.written = exchanges
-        logger.info(f"Plan written: {plan.name}")
+        # A plan's name is made from what the conversation was about, so it goes with what's said.
+        logger.info(f"Plan written: {plan.name}", extra=TRANSCRIPT)
 
     def _finish(self, plan: _Plan) -> None:
         """Gets a plan which has ended into the vault, or onto the list to try again."""
@@ -403,7 +405,7 @@ class Plans:
             logger.error(f"Plan save failed: {saving.name} ({type(e).__name__})")
             return False
         if ok:
-            logger.info(f"Plan saved to the vault: {saving.name}")
+            logger.info(f"Plan saved to the vault: {saving.name}", extra=TRANSCRIPT)
             self._logged_error = ""
         else:
             self._log_failure(saving.name)
@@ -424,7 +426,7 @@ class Plans:
         if os.path.exists(os.path.join(folder, name)):
             name = self._free_name(saving)
         os.replace(os.path.join(self._waiting, saving.name), os.path.join(folder, name))
-        logger.info(f"Plan moved into the vault copy: {saving.name} as {name}")
+        logger.info(f"Plan moved into the vault copy: {saving.name} as {name}", extra=TRANSCRIPT)
         saving.name = name
         saving.waiting = False
         return True

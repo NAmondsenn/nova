@@ -1379,7 +1379,7 @@ def test_settings_are_saved_as_only_whats_different_with_a_copy_of_the_old_file(
     (files / "config.yaml").write_text("# My own settings\nnavidrome:\n  url: http://old.local:4533\n")
     result = _page().save_settings({"navidrome.url": "http://music.local:4533", "ntfy.url": "http://ntfy.local",
                                     "ntfy.alerts": "homelab, servers",
-                                    "thresholds.silence_duration": "0.7", "logging.log_transcripts": False,
+                                    "thresholds.silence_duration": "0.7", "logging.log_transcripts": True,
                                     # The same as config.yaml's, so left out of the file.
                                     "music.player": "spotify"}, LOGIN)
 
@@ -1387,7 +1387,7 @@ def test_settings_are_saved_as_only_whats_different_with_a_copy_of_the_old_file(
     assert yaml.safe_load((files / "config.yaml").read_text()) == {
         "navidrome": {"url": "http://music.local:4533"}, "ntfy": {"url": "http://ntfy.local",
                                                                   "alerts": ["homelab", "servers"]},
-        "thresholds": {"silence_duration": 0.7}, "logging": {"log_transcripts": False}}
+        "thresholds": {"silence_duration": 0.7}, "logging": {"log_transcripts": True}}
     assert (files / "config.yaml.bak").read_text().startswith("# My own settings")
 
 
@@ -1648,10 +1648,11 @@ def test_mqtt_waits_for_a_restart(files):
 def test_the_transcripts_switch_is_used_straight_away(files):
     page, _ = _running(files)
     try:
-        assert page.save_settings({"logging.log_transcripts": False}, LOGIN)["success"]
-        assert not logging_setup.transcripts_logged()
+        # Off as shipped, so on first.
         assert page.save_settings({"logging.log_transcripts": True}, LOGIN)["success"]
         assert logging_setup.transcripts_logged()
+        assert page.save_settings({"logging.log_transcripts": False}, LOGIN)["success"]
+        assert not logging_setup.transcripts_logged()
     finally:
         logging_setup.log_transcripts(True)
 

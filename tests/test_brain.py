@@ -642,14 +642,17 @@ def test_find_satellite_includes_disconnected_ones(named):
     assert named.find_satellite("bedroom") == ("bedroom", None)
 
 
-def test_find_satellite_when_the_satellites_cant_be_read(named, monkeypatch):
+def test_find_satellite_when_the_satellites_cant_be_read(named, monkeypatch, caplog):
     def unreadable():
         raise OSError("gone")
 
     monkeypatch.setattr(named, "satellites", unreadable)
     # Neither raises, as a voice command shouldn't fail for it.
-    assert named.find_satellite("the PC") == (None, "I can't tell which satellites there are just now.")
-    assert named.names_satellite("the PC") is False
+    with caplog.at_level(logging.WARNING, logger="voice_assistant.brain"):
+        assert named.find_satellite("the study PC") == (None, "I can't tell which satellites there are just now.")
+        assert named.names_satellite("the study PC") is False
+    # Said, but without the words he said, which the switch for transcripts would otherwise have to keep out.
+    assert len(caplog.records) == 2 and "gone" in caplog.text and "study" not in caplog.text
 
 
 def test_spoken_name(named, passwords):

@@ -1002,7 +1002,8 @@ class Brain:
         except (OSError, ValueError) as e:
             if means_here:
                 return here, None
-            logger.warning(f"Couldn't read the satellites to find which one {said!r} is: {e}")
+            # Not the words he said: a warning is kept whether transcripts are or not.
+            logger.warning(f"Couldn't read the satellites to find which one was named: {e}")
             return None, "I can't tell which satellites there are just now."
         found = satellite_names.matching(said, satellites)
         if len(found) == 1:
@@ -1031,7 +1032,7 @@ class Brain:
         try:
             return bool(satellite_names.matching(said, self._named_satellites()))
         except (OSError, ValueError) as e:
-            logger.warning(f"Couldn't read the satellites to find whether {said!r} names one: {e}")
+            logger.warning(f"Couldn't read the satellites to find whether one was named: {e}")
             return False
 
     def spoken_name(self, name: str) -> str:

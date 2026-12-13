@@ -25,7 +25,10 @@ from voice_assistant import paths, storage
 logger = logging.getLogger(__name__)
 
 # Each setting whose shipped default has changed, to the value it shipped with before.
-OLD_DEFAULTS: Dict[Tuple[str, str], Any] = {}
+OLD_DEFAULTS: Dict[Tuple[str, str], Any] = {
+    # What's said, and the replies, kept in the logs: on until 1.0.
+    ("logging", "log_transcripts"): True,
+}
 
 # Which of them an install has been through already, in its data folder: {"kept": ["section.name", ...]}.
 MARK = "kept_settings.json"

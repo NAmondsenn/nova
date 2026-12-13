@@ -128,3 +128,10 @@ def test_a_mark_which_cant_be_read_changes_nothing_and_is_tried_again(install, m
     (data / kept_settings.MARK).write_text(json.dumps({"kept": []}))
     _keep(make_config(), install)
     assert yaml.safe_load(settings.read_text())["logging"] == {"log_transcripts": True}
+
+
+def test_what_is_said_is_kept_out_of_the_logs_on_a_new_install_and_in_them_on_one_from_before(tmp_path):
+    from voice_assistant.config import Config
+
+    assert Config(path=str(tmp_path / "none.yaml")).section("logging")["log_transcripts"] is False
+    assert kept_settings.OLD_DEFAULTS[("logging", "log_transcripts")] is True

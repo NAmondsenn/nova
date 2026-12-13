@@ -4,6 +4,7 @@ The writer thread which keeps a plan note up to date and saves it to the vault, 
 fake vault and a fake write-up, with real temp folders and the clock moved by hand.
 """
 
+import logging
 import os
 import threading
 import time
@@ -368,6 +369,26 @@ def test_not_reachable_goes_to_waiting_then_moves_in(rig):
     assert read(rig.vault.plans_folder, name) == "# His own\n"
     assert rig.vault.saves() == [("save", moved, "Add plan: Garage shelving")]
     assert rig.told[1:] == ["Plan 'Garage shelving' is in the vault now."]
+
+
+def test_a_plans_name_is_logged_only_along_with_whats_said(rig, caplog):
+    # Its name is made from what the conversation was about, so the switch for transcripts in the
+    # log covers it as it's written, saved and moved in.
+    caplog.set_level(logging.INFO, logger="voice_assistant.plans")
+    rig.vault.clone_ok = False
+    plans = started(rig)
+    plans.mark("kitchen", 1)
+    plans.answered(turns(1), 1)
+    assert plans.wait_idle(WAIT)
+    plans.ended(turns(1), 1)
+    assert plans.wait_idle(WAIT)
+    rig.vault.clone_ok = True
+    rig.later()
+    named = [record for record in caplog.records
+             if record.levelno == logging.INFO and "garage-shelving" in record.getMessage()]
+    assert [record.getMessage().split(":")[0] for record in named] == [
+        "Plan written", "Plan moved into the vault copy", "Plan saved to the vault"]
+    assert all(getattr(record, "transcript", False) for record in named)
 
 
 def test_second_conversation_while_first_still_saving(rig):
