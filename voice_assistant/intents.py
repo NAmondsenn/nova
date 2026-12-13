@@ -132,6 +132,10 @@ END_CONVERSATION = (r"(?:(?:i said|like i said|okay|ok|alright|right|no|nova|tha
 END_COMMAND_LAST = (r"(?!play )(?:.+ )?(?<!don't )(?<!dont )(?<!don t )(?<!not )(?<!never )"
                     r"(?<!\band )(?<!\bthen )(?<!\bplus )"
                     r"(?:end (?:the )?conversation(?: mode)?|stop the conversation)")
+# The same commands as they were said, punctuation and a polite word after them and all, to take off the end of
+# what was said: what's left is the words heard in front, which are still the turn (see Conversation.handle).
+END_COMMAND_SAID = (r"\W*\b(?:end\W+(?:the\W+)?conversation(?:\W+mode)?|stop\W+the\W+conversation)"
+                    r"\W*(?:(?:please|thanks|thank\W+you)\W*)*$")
 # Said with nothing else, in one, what means he's had enough of it - so it ends, rather than Claude answering
 # "Okay, I'll stop." and listening on. Over a reply they only stop the reply, before any rule is asked (see
 # told_to_stop and Conversation.handle); a timer ringing takes a bare "stop" first too. To stop the music in
@@ -733,7 +737,7 @@ class LocalIntents:
             (rf"(?:open|close) {THING}", self._assist),
             # Last of all, so every rule above has had the words first: in a conversation, its end by a
             # command heard after other speech.
-            (END_COMMAND_LAST, self._conversation_ended),
+            (END_COMMAND_LAST, self._ended_after),
         ]
 
     def match(self, text: str, only: Optional[Sequence[str]] = None) -> Optional[Dict]:
@@ -801,6 +805,16 @@ class LocalIntents:
         if self.conversation is None or not self.conversation.on_at(self.satellite):
             return None
         return self._result("Okay.", [Action("end_conversation")])
+
+    def _ended_after(self, found) -> Optional[Dict]:
+        # As any end, with the words heard in front of the command as they were said, under "before": a
+        # video's line, or a request of the user's own ("Set a timer for ten minutes. End the conversation."),
+        # which mustn't be lost for the end - the conversation answers them as the turn, and then ends.
+        result = self._conversation_ended(found)
+        before = re.sub(END_COMMAND_SAID, "", self._said, flags=re.IGNORECASE).strip()
+        if result is not None and before and before != self._said.strip():
+            result["before"] = before
+        return result
 
     def _write_up_plan(self, found) -> Optional[Dict]:
         # Only in one, here: said otherwise it's just words, which are Claude's.

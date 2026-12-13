@@ -21,7 +21,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple, Union
 
-from voice_assistant.actions import LET_ME_THINK, Action, ActionExecutor, ActionResult, Choice, confirm
+from voice_assistant.actions import (CONVERSATION_ENDED, LET_ME_THINK, Action, ActionExecutor, ActionResult, Choice,
+                                     confirm)
 from voice_assistant.clock_ringing import Where, heard_in
 from voice_assistant.devices import told_claude
 from voice_assistant.intents import told_to_end, told_to_stop
@@ -377,6 +378,22 @@ class Conversation:
         else:
             result = self.intents.match(text)
         local = result is not None
+        before = result.get("before") if local else None
+        if before:
+            # The command which ends an open conversation, heard after other words (see
+            # intents.END_COMMAND_LAST). The words are still the turn, with the conversation still on for
+            # them: a request said first is carried out, a video's line gets one answer or none. Then it
+            # ends, whatever came of them. As the answer to Nova's question they may be its yes, which
+            # the whole of what was said wasn't.
+            if follow_up and _may_stand(asked_first):
+                self.asked_first, self.reminder_answer_pending = asked_first, reminder_asked
+            try:
+                reply = self.handle(before, follow_up=follow_up, timeline=timeline, in_routine=in_routine)
+            finally:
+                self._run(result["actions"], in_routine=in_routine)
+            # The end is said when nothing else was, so it's never only the falling sound.
+            return reply if reply.say else Reply(say=CONVERSATION_ENDED, sounds=reply.sounds, shown=reply.shown,
+                                                 after=reply.after)
         # A lone word between an open conversation's turns, which none of the rules above took: most
         # likely a mishearing, so it isn't Claude's to answer - see _lone_word.
         if not local and self.ignore_lone_word and not follow_up and not in_routine and _lone_word(text):

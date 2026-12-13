@@ -1580,6 +1580,22 @@ def test_a_word_which_only_ends_in_and_before_the_end_command_still_ends_it():
     assert _talk("I don't understand, end the conversation.", on_at="pc") == [Action("end_conversation")]
 
 
+def _before_the_end(text):
+    conversation = OpenConversation(lambda: {"enabled": True})
+    conversation.start("pc")
+    return LocalIntents(conversation=conversation, satellite="pc").match(text).get("before")
+
+
+def test_the_words_in_front_of_an_end_command_are_given_as_they_were_said():
+    # For the turn to go on with, so a request said before the command isn't lost - see Conversation.handle.
+    assert _before_the_end("Set an alarm for 7:30. End the conversation.") == "Set an alarm for 7:30"
+    assert _before_the_end("I don't know what's end conversation mode, please.") == "I don't know what's"
+    assert _before_the_end("So, yeah. Stop the conversation, thank you!") == "So, yeah"
+    # With nothing in front there are none, as for any end phrase.
+    assert _before_the_end("End the conversation.") is None
+    assert _before_the_end("Okay, that's all.") is None
+
+
 def test_bye_alone_isnt_an_end_phrase():
     # The speech-to-text blanks a lone "bye" as a word imagined in noise, so it can't be told from one.
     assert _talk("Bye.", on_at="pc") is None

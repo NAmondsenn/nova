@@ -726,8 +726,44 @@ def test_an_end_phrase_with_novas_name_after_it_said_over_a_reply_ends_it():
 def test_an_end_command_with_other_words_in_front_ends_it_even_in_answer_to_a_question():
     # One of the conversation's own phrases, which are heard whatever Nova had just asked.
     conversation, actions, llm = _ending_one()
+    llm.replies.append(_answer("What don't you know?"))
     conversation.handle("I don't know what's end conversation mode.", follow_up=True)
-    assert actions.run == ["end_conversation"] and llm.asked == []
+    assert actions.run == ["end_conversation"] and llm.asked == ["I don't know what's"]
+
+
+def test_a_request_said_before_the_end_command_is_carried_out_and_then_it_ends():
+    # Two sentences in one turn. Taken for a video's words before the command, the first was dropped: only
+    # the end ran, with "Okay.", and the timer was never set.
+    conversation, actions, llm = _ending_one()
+    reply = conversation.handle("Set a timer for ten minutes. End the conversation.")
+    assert actions.run == ["set_timer", "end_conversation"] and actions.params[0] == {"duration_seconds": 600}
+    assert llm.asked == [] and reply.say
+
+
+def test_words_claude_answers_before_the_end_command_are_answered_once_and_then_it_ends():
+    conversation, actions, llm = _ending_one()
+    llm.replies.append(_answer("George Eliot."))
+    reply = conversation.handle("Who wrote Middlemarch? End conversation mode.")
+    assert llm.asked == ["Who wrote Middlemarch"] and actions.run == ["end_conversation"]
+    assert reply.say == "George Eliot."
+
+
+def test_a_videos_line_before_the_end_command_is_said_nothing_to_and_the_end_is_said():
+    # Claude takes the words in front for speech from what's playing: nothing of theirs is said, and the
+    # conversation still ends, with its "Okay." so the end is never only a sound.
+    conversation, actions, llm = _ending_one()
+    conversation.playing = lambda: ["Firefox"]
+    llm.replies.append(NOT_FOR_ME)
+    reply = conversation.handle("I don't know what's end conversation mode.")
+    assert actions.run == ["end_conversation"] and llm.asked == ["I don't know what's"]
+    assert (reply.say, reply.not_for_me, reply.listen_again) == ("Okay.", False, False)
+
+
+def test_the_conversation_still_ends_when_the_words_before_the_command_go_wrong():
+    conversation, actions, llm = _ending_one()
+    with pytest.raises(IndexError):
+        conversation.handle("I don't know what's end conversation mode.")
+    assert actions.run == ["end_conversation"]
 
 
 def test_a_request_joined_to_the_end_command_is_asked_of_claude_whole():
@@ -1588,6 +1624,37 @@ def test_a_fresh_request_taken_for_speech_from_whats_playing_brings_no_old_quest
     conversation.handle("when should I leave for work to be there for nine")
     assert conversation.handle("He was never going to make it.").not_for_me
     assert conversation.asked_first is None
+
+
+def _asking_in_a_conversation(tmp_path, *replies, **actions):
+    """The real local rules and actions in an open conversation at the desk, and that conversation."""
+    talk = OpenConversation(lambda: {"enabled": True})
+    talk.start("desk")
+    made = AskingActions(satellite="desk", conversation=talk, **actions)
+    conversation = _conversation(intents=LocalIntents(conversation=talk, satellite="desk"), llm=FakeLLM(*replies),
+                                 actions=made, conversing=lambda: talk.on_at("desk"))
+    return conversation, talk
+
+
+def test_a_yes_said_before_the_end_command_still_answers_the_question(tmp_path):
+    journeys = FakeJourneys()
+    asking = Action("journey", {"place": "work", "leave": True, "arrive_at": "09:00"}, from_model=True)
+    conversation, talk = _asking_in_a_conversation(tmp_path, _answer("Okay.", asking), journeys=journeys)
+    assert conversation.handle("when should I leave for work to be there for nine").listen_again
+    reply = conversation.handle("Yes. End the conversation.", follow_up=True)
+    assert journeys.reminded == [FakeJourneys.PARAMS] and reply.say == "I'll remind you at 8:10 AM."
+    assert not talk.on_at("desk")
+
+
+def test_a_yes_said_before_the_end_command_never_shuts_down_a_computer(tmp_path):
+    # That question is used up by whatever is heard next that isn't the whole of its answer, as ever.
+    home = FakePCHome()
+    conversation, talk = _asking_in_a_conversation(
+        tmp_path, _answer("Yes to what?"), home=home,
+        pc=PCPower(home, ChoiceStore(str(tmp_path / "pcs.json"), {"wake": {}})), at_pc=lambda: False)
+    assert conversation.handle("Shut down the PC.").say == "Shut down the PC?"
+    conversation.handle("Yes. End the conversation.", follow_up=True)
+    assert home.pressed == [] and not talk.on_at("desk")
 
 
 def test_a_reminder_to_leave_from_where_the_user_is_never_tells_claude_when_it_rings():

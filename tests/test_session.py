@@ -5642,6 +5642,24 @@ def test_stop_with_novas_name_after_it_ends_it(brain, connect, make_session):
     assert brain.open_conversation.satellite is None
 
 
+def test_a_request_said_before_the_end_command_is_done_and_the_conversation_ends(brain, connect, make_session):
+    # As two sentences in one turn, the timer was dropped and only "Okay." said.
+    brain.open_conversation = OpenConversation(lambda: {"enabled": True})
+    satellite, pi = connect(conversations=True)
+    session = make_session(satellite)
+    brain.stt.texts = ["Let's talk.", "Set a timer for ten minutes. End the conversation."]
+    pi.answers = [said(before=0, after=2)]
+    running(session)
+
+    pi.wake(said())
+    assert wait_for(lambda: len(brain.tts.said) >= 2 and session._idle.is_set(), seconds=TURNS)
+    assert len(brain.clock.overview(satellite=satellite.name)["timers"]) == 1
+    # What the request says, and then the falling sound for the end.
+    assert brain.tts.said == ["Go ahead.", "Timer set for 10 minutes."] and _sounds(pi)[-1] == "not_heard.wav"
+    assert [message["on"] for message in pi.messages("conversation")] == [True, False]
+    assert brain.open_conversation.satellite is None
+
+
 def test_goodbye_with_novas_name_after_it_ends_it(brain, connect, make_session, monkeypatch):
     # Heard whole, it was still Claude's to end, as the rule for the end phrases took no name after them.
     brain.open_conversation = OpenConversation(lambda: {"enabled": True})
