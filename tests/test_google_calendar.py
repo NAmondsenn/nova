@@ -30,7 +30,8 @@ import urllib3
 from voice_assistant import google_calendar, storage
 from voice_assistant.actions import Action, ActionExecutor
 from voice_assistant.choices import ChoiceStore
-from voice_assistant.google_calendar import (CANT_REACH_GOOGLE, NEEDS_SIGN_IN, ClientRefused, GoogleCalendar,
+from voice_assistant.google_calendar import (CALENDAR_API_OFF, CANT_REACH_GOOGLE, NEEDS_SIGN_IN, ClientRefused,
+                                             GoogleCalendar,
                                              GoogleSignIn, GoogleSignInError, Removal, SignInNeeded,
                                              describe_agenda, describe_found, named_by_address, spoken_name)
 from voice_assistant.intents import LocalIntents
@@ -916,6 +917,41 @@ def test_google_slowing_nova_down_is_google_out_of_reach_not_a_calendar_gone(mak
     calendar._session.answers[_events_url("calendar-work")] = [answer]
     assert calendar.agenda(date(2026, 10, 22), 1) == {"success": False, "message": CANT_REACH_GOOGLE}
     assert calendar._known_at is not None
+
+
+@pytest.mark.parametrize("reason", ["quotaExceeded", "dailyLimitExceeded", "forbidden"])
+def test_every_calendar_refused_is_never_nothing_on(make_calendar, reason):
+    # Each left out as gone, nothing was read, and "You've got nothing on" was said of
+    # calendars Google never gave - for a day's quota spent, say, with the list still kept.
+    calendar = make_calendar(calendars={"calendar-personal": [], "calendar-work": []})
+    for calendar_id in ("calendar-personal", "calendar-work"):
+        calendar._session.answers[_events_url(calendar_id)] = [FakeResponse(403, {"error": {
+            "code": 403, "errors": [{"domain": "usageLimits", "reason": reason}]}})]
+    assert calendar.agenda(date(2026, 10, 22), 1) == {"success": False, "message": CANT_REACH_GOOGLE}
+
+
+# Google's answer when its Calendar API isn't switched on in the project the client is in.
+API_OFF_ANSWER = {"error": {"code": 403, "message": "Google Calendar API has not been used in project 1 before "
+                            "or it is disabled.", "status": "PERMISSION_DENIED",
+                            "errors": [{"domain": "usageLimits", "reason": "accessNotConfigured"}],
+                            "details": [{"@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                                         "reason": "SERVICE_DISABLED"}]}}
+
+
+def test_the_calendar_api_switched_off_says_so_not_right_now(make_calendar):
+    # The sign-in works without it, so the page said signed in, and every ask after was
+    # "I can't reach Google's calendar right now" - for ever, with nothing to say why.
+    calendar = make_calendar(calendars={"calendar-personal": []})
+    calendar._session.answers[LIST] = [FakeResponse(403, API_OFF_ANSWER)]
+    assert calendar.agenda(date(2026, 10, 22), 1) == {"success": False, "message": CALENDAR_API_OFF}
+    # Switched off with the list still kept, every calendar is refused the same way.
+    calendar = make_calendar(calendars={"calendar-personal": [], "calendar-work": []})
+    calendar.calendars()
+    for calendar_id in ("calendar-personal", "calendar-work"):
+        calendar._session.answers[_events_url(calendar_id)] = [FakeResponse(403, API_OFF_ANSWER)]
+    assert calendar.agenda(date(2026, 10, 22), 1) == {"success": False, "message": CALENDAR_API_OFF}
+    assert CALENDAR_API_OFF == ("The Google Calendar API isn't switched on in your Google Cloud project. "
+                                "Switch it on there, then ask again.")
 
 
 @pytest.mark.parametrize("status", [403, 404])
@@ -1864,6 +1900,8 @@ TROUBLE = "Google had trouble, so I can't tell whether Dentist was added."
     (_refused(403, "rateLimitExceeded"), CANT_REACH_GOOGLE, 1),
     (_refused(403, "userRateLimitExceeded"), CANT_REACH_GOOGLE, 1),
     (_refused(429, "rateLimitExceeded"), CANT_REACH_GOOGLE, 1),
+    # Google's Calendar API switched off in his project, which no try again mends.
+    (_refused(403, "accessNotConfigured"), CALENDAR_API_OFF, 1),
     # Sent, but unanswered - so it may well have been added, and isn't sent again.
     (requests.ReadTimeout("Read timed out."), "Google didn't answer in time, so I can't tell whether Dentist was "
                                               "added.", 1),
@@ -2607,6 +2645,7 @@ UNCLEAR = "I can't tell whether Dentist was removed."
     (requests.ConnectTimeout("Connection timed out."), CANT_REACH_GOOGLE, 1),
     (_refused(403), "Google wouldn't change that.", 1),
     (_refused(429, "rateLimitExceeded"), CANT_REACH_GOOGLE, 1),
+    (_refused(403, "accessNotConfigured"), CALENDAR_API_OFF, 1),
     # Turned down unread, the access token is got afresh once.
     (_refused(401, "authError"), NEEDS_SIGN_IN, 2),
 ])

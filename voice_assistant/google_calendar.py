@@ -178,6 +178,11 @@ NO_ANSWER = "Google didn't answer in time"
 LOST = "I lost Google partway through"
 TROUBLE = "Google had trouble"
 NEEDS_SIGN_IN = "I need signing in to Google again. That's done on the settings page."
+# Said when Google answers that its Calendar API isn't switched on in the Google Cloud project
+# the client is in: the sign-in works without it, so it's met only at the first read, and
+# asking again never mends it.
+CALENDAR_API_OFF = ("The Google Calendar API isn't switched on in your Google Cloud project. "
+                    "Switch it on there, then ask again.")
 
 # Most events said for one day before the rest are only counted.
 MOST_EVENTS_SAID = 5
@@ -872,7 +877,8 @@ class GoogleCalendar:
             ValueError, KeyError, TypeError: If its answer wasn't the shape of events.
 
         Reading every calendar, one Google won't give the events of - deleted, or no longer
-        shared - is left out, with a warning, and the rest are read.
+        shared - is left out, with a warning, and the rest are read. With every one left
+        out, the last refusal is raised.
         """
         calendars = self.calendars()
         names = {calendar["id"]: spoken_name(calendar) for calendar in calendars}
@@ -884,6 +890,9 @@ class GoogleCalendar:
                   # Each time a repeating event is on, as an event of its own - as Home Assistant gave them.
                   "singleEvents": "true", "orderBy": "startTime", "maxResults": EVENTS_PAGE}
         found = []
+        # The last calendar left out as gone, and whether any was read: with every one left
+        # out, nothing was read, and "nothing on" would be said of calendars never given.
+        refused, read_one = None, False
         # Left out once Google's list is read, so the first read after a restart - with
         # nothing known before it - still leaves out the right ones.
         reading = [calendar_id for calendar_id in (list(names) if calendar_ids is None else calendar_ids)
@@ -903,7 +912,9 @@ class GoogleCalendar:
                     raise
                 # Not its id, or the error, which has the address with the id in it.
                 logger.warning(f"Left a calendar out, as Google wouldn't give its events: {status}")
+                refused = e
                 continue
+            read_one = True
             for event in events:
                 if event.get("status") == "cancelled":
                     continue
@@ -918,6 +929,8 @@ class GoogleCalendar:
                                 invite=isinstance(organizer, dict) and organizer.get("self") is not True,
                                 writable=writable.get(calendar_id, False), event=event)
                 found.append(read)
+        if refused is not None and not read_one:
+            raise refused
         return sorted(found, key=lambda event: _sort_key(event["start"]))
 
     def agenda(self, first: date, days: int = 1, today: Optional[date] = None,
@@ -2076,6 +2089,8 @@ def _not_added(error: Exception) -> Dict:
     logger.error(f"Couldn't add to the calendar: {type(error).__name__}{f' {status}' if status else ''}")
     if isinstance(error, SignInNeeded):
         return {"success": False, "message": NEEDS_SIGN_IN}
+    if _api_off(error):
+        return {"success": False, "message": CALENDAR_API_OFF}
     if _turned_down(error):
         return {"success": False, "message": "Google wouldn't add that."}
     return {"success": False, "message": CANT_REACH_GOOGLE}
@@ -2090,6 +2105,8 @@ def _not_changed(error: Exception) -> Dict:
     logger.error(f"Couldn't change the calendar: {type(error).__name__}{f' {status}' if status else ''}")
     if isinstance(error, SignInNeeded):
         return {"success": False, "message": NEEDS_SIGN_IN}
+    if _api_off(error):
+        return {"success": False, "message": CALENDAR_API_OFF}
     if _turned_down(error):
         return {"success": False, "message": "Google wouldn't change that."}
     return {"success": False, "message": CANT_REACH_GOOGLE}
@@ -2817,6 +2834,16 @@ def spoken_name(calendar: Dict) -> str:
     return YOUR_CALENDAR if calendar["primary"] else A_SHARED_CALENDAR
 
 
+def _api_off(error: Exception) -> bool:
+    """Whether Google refused as its Calendar API isn't switched on in the client's project - see CALENDAR_API_OFF."""
+    try:
+        answer = error.response.json()["error"]
+        return any(each.get("reason") == "accessNotConfigured" for each in answer.get("errors") or []) or \
+            any(each.get("reason") == "SERVICE_DISABLED" for each in answer.get("details") or [])
+    except (AttributeError, ValueError, KeyError, TypeError):
+        return False
+
+
 def _rate_limited(response) -> bool:
     """Whether Google's error answer says it's slowing Nova down, rather than refusing it."""
     try:
@@ -2835,6 +2862,8 @@ def _failed(error: Exception) -> Dict:
     logger.error(f"Couldn't read the calendar: {type(error).__name__}{f' {status}' if status else ''}")
     if isinstance(error, SignInNeeded):
         return {"success": False, "message": NEEDS_SIGN_IN}
+    if _api_off(error):
+        return {"success": False, "message": CALENDAR_API_OFF}
     return {"success": False, "message": CANT_REACH_GOOGLE}
 
 
