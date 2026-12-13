@@ -771,6 +771,59 @@ def test_an_idle_connection_doesnt_hold_up_stopping(served):
         assert time.monotonic() - stopping < 2
 
 
+def _closed_within(connection, seconds, trickle=b""):
+    """Whether the server closes a connection within the time given, as a trickle of it goes on being sent."""
+    connection.settimeout(0.05)
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            if trickle:
+                connection.sendall(trickle)
+            if connection.recv(1024) == b"":
+                return True
+        except socket.timeout:
+            continue
+        except (BrokenPipeError, ConnectionResetError):
+            return True
+    return False
+
+
+def test_a_device_which_trickles_its_request_is_let_go(served, monkeypatch):
+    # Each read comes well within the wait for one, but the whole head has a deadline of its own.
+    monkeypatch.setattr(server_module._Handler, "timeout", 0.5)
+    monkeypatch.setattr(server_module, "REQUEST_DEADLINE", 0.6)
+    with socket.create_connection(("127.0.0.1", served.port), timeout=5) as connection:
+        connection.sendall(b"GET /display HTTP/1.1\r\n")
+        started = time.monotonic()
+        assert _closed_within(connection, 3, trickle=b"X")
+        assert time.monotonic() - started < 2
+    assert _ask(served, "/display")[0] == 200
+
+
+def test_connections_over_the_cap_are_closed_at_once(served, caplog):
+    served._server.at_once = threading.BoundedSemaphore(2)
+    held = [socket.create_connection(("127.0.0.1", served.port), timeout=5) for _ in range(2)]
+    try:
+        _until(lambda: _handlers() >= 2)
+        with caplog.at_level(logging.WARNING, logger="voice_assistant.display_server"):
+            with socket.create_connection(("127.0.0.1", served.port), timeout=5) as third:
+                assert _closed_within(third, 1)
+        assert "Clock display: too many connections at once, so one from 127.0.0.1 was closed" in caplog.text
+    finally:
+        for connection in held:
+            connection.close()
+    # Their slots are free again once they've gone.
+
+    def answered():
+        try:
+            return _ask(served, "/display")[0] == 200
+        except OSError:
+            # Closed as over the cap still, until the two held have gone.
+            return False
+
+    _until(answered)
+
+
 def test_a_body_shorter_than_it_says_is_given_up_on(served, parts, clocks, monkeypatch):
     monkeypatch.setattr(server_module._Handler, "timeout", 0.2)
     _, key = clocks.add("Desk", "pi")

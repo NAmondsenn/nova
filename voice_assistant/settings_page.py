@@ -306,6 +306,11 @@ TOO_MANY_TRIES = "Too many wrong passwords - try again in a minute."
 # second on many connections could hold a thread for each, until the brain couldn't
 # start any more.
 TURN_AWAY_WAIT = 1
+# The seconds a connection may go without sending anything before it's closed - so one
+# from NPM's own machine, which is let past the turn-away, or a program on the brain,
+# can't hold a thread for good by opening one and saying nothing. A save waiting for an
+# approval isn't one: the browser has sent all it will then, and is waiting for Nova.
+REQUEST_TIMEOUT = 30
 TURN_AWAYS_AT_ONCE = 16
 
 # What setup.sh starts this install's own settings file with, written back at every
@@ -3550,6 +3555,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     server_version = "Nova"
     sys_version = ""
+    timeout = REQUEST_TIMEOUT
 
     def log_message(self, format, *args):
         # Every request would otherwise go to the journal; the changes are logged anyway.

@@ -4969,6 +4969,18 @@ def test_a_peer_which_keeps_sending_is_let_go_within_a_second(files, monkeypatch
         page.stop()
 
 
+def test_a_connection_from_npm_which_sends_nothing_is_let_go(npm, monkeypatch):
+    # NPM's own address is let past the turn-away, so another program on its machine
+    # could otherwise hold a thread of the brain's for good.
+    assert page_module._Handler.timeout is not None
+    monkeypatch.setattr(page_module._Handler, "timeout", 0.2)
+    with socket.create_connection(("127.0.0.1", npm.proxy_port), timeout=5) as connection:
+        connection.sendall(b"GET /api/login-state HTTP/1.1\r\n")
+        # Closed, without an answer, once it's waited long enough.
+        assert connection.recv(1024) == b""
+    assert _through_npm(npm, "/api/login-state")[0] == 200
+
+
 def test_only_so_many_are_turned_away_at_once(files, monkeypatch):
     monkeypatch.setattr(page_module, "STOP_CHECK", 0.02)
     monkeypatch.setattr(page_module, "TURN_AWAYS_AT_ONCE", 2)

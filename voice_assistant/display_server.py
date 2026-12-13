@@ -23,6 +23,7 @@ playing now, and the background the one Home Assistant's dashboards have, held b
 A light it names is worked only if it's one of those its own state shows.
 """
 
+import io
 import json
 import logging
 import os
@@ -86,6 +87,17 @@ RECHECK = 1.0
 # that's quiet then, not the clock.
 REQUEST_TIMEOUT = 10
 
+# The seconds a whole request may take to arrive, from its connection - so a device which
+# sends it a byte at a time, each within REQUEST_TIMEOUT, can't keep a thread for hours
+# either. A clock's is a few hundred bytes, sent at once.
+REQUEST_DEADLINE = 20
+
+# The most connections answered at once, each on a thread of its own - a clock has its long
+# poll and, now and then, a press or a picture, so ten clocks need far fewer. One over is
+# closed at once, so anything on the home network opening hundreds can't use up the
+# threads and files the rest of Nova needs.
+MOST_AT_ONCE = 64
+
 # How often the server checks whether it's been asked to stop, in seconds.
 STOP_CHECK = 0.5
 
@@ -126,6 +138,7 @@ class DisplayServer:
         # failing state, so one clock asking over and over can't turn the log over.
         self.refusals = LogLimit()
         self.failures = LogLimit()
+        self.crowded = LogLimit()
         self._stopping = threading.Event()
         self._server: Optional[ThreadingHTTPServer] = None
 
@@ -171,6 +184,7 @@ class DisplayServer:
         server.daemon_threads = True
         server.block_on_close = False
         server.display_server = self
+        server.at_once = threading.BoundedSemaphore(MOST_AT_ONCE)
         self._stopping.clear()
         self._server = server
         self.port = server.server_address[1]
@@ -452,6 +466,37 @@ class DisplayServer:
                          f"{type(error).__name__}: {error}{_held_back(held)}")
 
 
+class _ReadBy(io.RawIOBase):
+    """
+    A connection as its request is read: no read waits past the request's deadline, as
+    well as no longer than the socket's own timeout for each.
+    """
+
+    def __init__(self, connection, by: float):
+        """
+        Args:
+            connection: The connection's socket.
+            by: When the request must have arrived, as time.monotonic() has it.
+        """
+        self._connection = connection
+        self._by = by
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer) -> int:
+        left = self._by - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("The request took too long to arrive")
+        timeout = self._connection.gettimeout()
+        self._connection.settimeout(left if timeout is None else min(left, timeout))
+        try:
+            return self._connection.recv_into(buffer)
+        finally:
+            # Put back, so the answer isn't written against what was left of the deadline.
+            self._connection.settimeout(timeout)
+
+
 class _Handler(BaseHTTPRequestHandler):
     """One request from a clock."""
 
@@ -462,6 +507,28 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         # A clock asks every 25 seconds at least - the journal would be nothing else.
         pass
+
+    def setup(self):
+        super().setup()
+        # One request a connection (HTTP/1.0, the standard library's own), so its deadline
+        # runs from the connection.
+        self.rfile.close()
+        self.rfile = io.BufferedReader(_ReadBy(self.connection, time.monotonic() + REQUEST_DEADLINE))
+
+    def handle(self):
+        at_once = self.server.at_once
+        if not at_once.acquire(blocking=False):
+            server = self.server.display_server
+            address = self.client_address[0]
+            held = server.crowded.note(address)
+            if held is not None:
+                logger.warning(f"Clock display: too many connections at once, so one from {address} was closed"
+                               f"{_held_back(held)}")
+            return
+        try:
+            super().handle()
+        finally:
+            at_once.release()
 
     def do_GET(self):
         self._answering(self._get)
