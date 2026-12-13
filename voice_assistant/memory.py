@@ -74,6 +74,11 @@ class Memory:
         with self._lock:
             return list(self._facts)
 
+    def full(self) -> bool:
+        """Whether nothing more can be remembered until something is forgotten."""
+        with self._lock:
+            return len(self._facts) >= MOST_FACTS
+
     def remember(self, fact: str) -> Dict:
         """
         Keeps a fact about the user.

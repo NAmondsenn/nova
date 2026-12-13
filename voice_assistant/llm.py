@@ -625,13 +625,22 @@ class LLMHandler:
         # the instructions can still be cached from one request to the next.
         if self.memory is not None:
             facts = self.memory.facts()
-            system_prompt += (
-                "You're the user's personal assistant, and you remember things about them between "
-                "conversations. When they mention something worth knowing later - the people in their "
-                "life, their work, home, routines, plans, likes and dislikes - call remember with it, "
-                "even if they didn't ask you to, alongside answering them. If something you remember "
-                "turns out to be wrong or out of date, forget it and remember the new version. "
-            )
+            # A full memory isn't offered remember (see ActionExecutor.tool_schemas), so it's told why.
+            if self.memory.full():
+                system_prompt += (
+                    "You're the user's personal assistant, and you remember things about them between "
+                    "conversations, but your memory is full: nothing new can be remembered until they have "
+                    "you forget something, so if they ask you to remember something, tell them that. If "
+                    "something you remember turns out to be wrong or out of date, forget it. "
+                )
+            else:
+                system_prompt += (
+                    "You're the user's personal assistant, and you remember things about them between "
+                    "conversations. When they mention something worth knowing later - the people in their "
+                    "life, their work, home, routines, plans, likes and dislikes - call remember with it, "
+                    "even if they didn't ask you to, alongside answering them. If something you remember "
+                    "turns out to be wrong or out of date, forget it and remember the new version. "
+                )
             if facts:
                 system_prompt += (
                     "What you remember about them, in your words to them: "

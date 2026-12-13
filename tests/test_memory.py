@@ -184,3 +184,37 @@ def test_claude_is_told_what_it_remembers(memory):
 def test_without_memory_the_tools_arent_offered():
     offered = {schema["name"] for schema in ActionExecutor().tool_schemas()}
     assert not offered & {"remember", "forget", "forget_everything", "list_memories"}
+
+
+def test_a_full_memory_is_said_after_the_answer_not_in_its_place(memory, monkeypatch):
+    # "My sister's coming on Friday, what's the weather then?" was answered only "My memory's
+    # full. Ask me to forget something first.", and the answer Claude wrote was dropped.
+    monkeypatch.setattr(memory_module, "MOST_FACTS", 1)
+    memory.remember("You work at Tesco.")
+    full = ActionExecutor(memory=memory).execute(Action("remember", {"fact": "Your sister is visiting on Friday."}))
+    assert not full.ok
+    assert confirm([full], fallback="It'll be sunny on Friday.") == (
+        [], ["It'll be sunny on Friday.", "My memory's full. Ask me to forget something first."])
+
+    # Nor is a full disk said in place of the answer.
+    def no_room(facts, path=None):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(memory_module, "MOST_FACTS", 10)
+    monkeypatch.setattr(memory, "_save", no_room)
+    unsaved = ActionExecutor(memory=memory).execute(Action("remember", {"fact": "You're vegetarian."}))
+    assert confirm([unsaved], fallback="How about a risotto?") == (
+        [], ["How about a risotto?", "Sorry, I couldn't save that."])
+
+
+def test_a_full_memory_isnt_offered_remember_and_claude_is_told_why(memory, monkeypatch):
+    # It would only fail, on every turn that mentioned anything personal.
+    from voice_assistant.llm import LLMHandler
+    monkeypatch.setattr(memory_module, "MOST_FACTS", 1)
+    executor = ActionExecutor(memory=memory)
+    assert "remember" in {schema["name"] for schema in executor.tool_schemas()}
+    memory.remember("You work at Tesco.")
+    offered = {schema["name"] for schema in executor.tool_schemas()}
+    assert "remember" not in offered and {"forget", "forget_everything", "list_memories"} <= offered
+    prompt = LLMHandler(api_key=None, memory=memory)._system_prompt(False)
+    assert "call remember" not in prompt and "memory is full" in prompt and "You work at Tesco." in prompt

@@ -312,7 +312,8 @@ class ActionResult:
             return cls(ok, say, confirm="later", **kept)
         if ok and reply.get("silent"):
             return cls(ok, say, confirm="music", **kept)
-        if ok and reply.get("note"):
+        # A note may be a failure: "My memory's full." is said after the answer, not instead of it.
+        if reply.get("note"):
             return cls(ok, say, confirm="note", **kept)
         if ok and reply.get("sound"):
             return cls(ok, say, confirm="sound", sound=reply["sound"],
@@ -347,8 +348,8 @@ def confirm(results: List[ActionResult], chime_enabled: bool = True,
         empty when every action confirmed itself.
     """
     sounds, messages = [], []
-    notes = [result.say for result in results if result.ok and result.confirm == "note" and result.say]
-    others = [result for result in results if not (result.ok and result.confirm == "note")]
+    notes = [result.say for result in results if result.confirm == "note" and result.say]
+    others = [result for result in results if result.confirm != "note"]
     # Only notes - something remembered while answering a question - so the answer
     # itself is said first, unless it's only the "Okay." which goes with a tool call.
     if not others and fallback and not bare_acknowledgement(fallback):
@@ -682,6 +683,9 @@ class ActionExecutor:
         which would only say it's done already (see _done_already).
         """
         done = self._done_already()
+        # A full memory would only refuse it - Claude is told so instead (see LLMHandler._system_prompt).
+        if self.memory is not None and self.memory.full():
+            done = done + ["remember"]
         return [{"name": name,
                  "description": (method.tool["description"] + (self._activities_told() if name == "get_activity" else "")
                                  + (self._teams_told() if name == "get_football" else "")
@@ -2945,7 +2949,9 @@ class ActionExecutor:
         },
     )
     def remember(self, fact: Optional[str] = None):
-        return self.memory.remember(fact)
+        # Claude remembers alongside answering, so even a failure - a full memory, a full disk - is a
+        # note said after the answer, never in its place.
+        return {**self.memory.remember(fact), "note": True}
 
     @tool(
         "Forget something remembered about the user, when they ask you to or say it's "
