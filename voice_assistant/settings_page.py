@@ -393,6 +393,9 @@ SERVER_ADDRESSES = {
     # Also the phone's route, refused through NPM as that.
     ("ntfy", "url"): ("ntfy's", ("NTFY_TOKEN",)),
 }
+# The plans vault's git address: no key goes there, but the vault's copy does, history and all,
+# so through NPM it's refused with the server addresses.
+VAULT_ADDRESS = ("plans", "repository")
 SERVER_ADDRESSES_ONLY_TAILNET = "Server addresses are changed at the page's Tailscale address."
 # The phone's page, at the address its notification opens.
 APPROVE_PAGE = re.compile(r"/approve/[0-9a-f]{32}")
@@ -606,11 +609,14 @@ def _names_approvals(body: Any) -> bool:
 
 
 def _names_server_address(body: Any) -> bool:
-    """Whether a save of settings sent by the page names any server's address - see SERVER_ADDRESSES."""
+    """
+    Whether a save of settings sent by the page names any server's address - see SERVER_ADDRESSES -
+    or the plans vault's.
+    """
     changes = body.get("changes") if isinstance(body, dict) else None
     if not isinstance(changes, (dict, list)):
         return False
-    addresses = {f"{section}.{name}" for section, name in SERVER_ADDRESSES}
+    addresses = {f"{section}.{name}" for section, name in (*SERVER_ADDRESSES, VAULT_ADDRESS)}
     return any(str(key).strip().lower() in addresses for key in changes)
 
 

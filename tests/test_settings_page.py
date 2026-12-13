@@ -4714,10 +4714,11 @@ def _log_in(page, password=PASSWORD, **headers):
 @pytest.mark.parametrize("change", [{"home_assistant.url": "http://elsewhere.test:8123"},
                                     {"navidrome.url": "http://elsewhere.test:4533"},
                                     {"soulsync.url": "http://elsewhere.test:8008"}, {"mqtt.host": "elsewhere.test"},
-                                    {"mqtt.port": 8883}, {"ntfy.quiet_from": "22:00", "Home_Assistant.URL ": "x"}])
+                                    {"mqtt.port": 8883}, {"ntfy.quiet_from": "22:00", "Home_Assistant.URL ": "x"},
+                                    {"plans.repository": "https://elsewhere.test/vault.git"}])
 def test_server_addresses_are_changed_only_at_the_tailscale_address(npm, files, change):
     # Through NPM the only proof is the page's password: a server's address there could
-    # otherwise send its key anywhere.
+    # otherwise send its key anywhere, and the vault's address the plans vault's copy.
     (files / ".env").write_text(KEYS_FILE)
     token = npm.logins.make()
     status, _, said = _through_npm(npm, "/api/settings", {"changes": change}, cookie=token, X_Nova="page")
