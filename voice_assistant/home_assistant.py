@@ -71,9 +71,9 @@ import requests
 
 from voice_assistant import network
 from voice_assistant.clock import format_duration
-from voice_assistant.ha_guard import (REFUSED, RUNNABLE, WORKS_GUARDED, AssistMatch, Scripts, guarded,
-                                      names_guarded, refusal_for, runnables_named, sensitive, sensitive_words,
-                                      split_words, why_not_run, why_target_refused)
+from voice_assistant.ha_guard import (NO_REGISTRY, REFUSED, RUNNABLE, UNREGISTERED, WORKS_GUARDED, AssistMatch,
+                                      Scripts, guarded, names_guarded, refusal_for, runnables_named, sensitive,
+                                      sensitive_words, split_words, why_not_run, why_target_refused)
 from voice_assistant.ha_registry import (HASS_AGENT_MAKER, PC_KINDS, HomeRegistry, HomeSocket, HomeSocketError,
                                          Snapshot, find_my_kind)
 from voice_assistant.logging_setup import TRANSCRIPT
@@ -235,6 +235,20 @@ GENERIC_LIGHT_WORDS = ("light", "lights", "lamp", "lamps")
 # What's said of a request which isn't given to Assist, as what Assist would act on
 # can't be told - nor, then, whether it may.
 DIDNT_UNDERSTAND = "Home Assistant didn't understand that."
+
+# What's said when Nova won't ask Assist for a reason which is no lock's and no machine's, for
+# which ha_guard.REFUSED would be no answer - see _target_refusal and _unseen_said. Something
+# which acts and isn't in the registry, by its name: a smart plug in its first five minutes,
+# or a YAML switch with no unique id, as the two can't be told apart...
+NOT_YET = "I can't work {} by voice yet. It's either new to Home Assistant, or needs a unique id there."
+# ...anything which acts, while the registry can't be read to vouch for it...
+CANT_VOUCH = "I can't tell what's safe to work by voice just now."
+# ...and a script, scene or group whose contents can't be seen: by Assist as by Claude's tool.
+# A scene an integration brings in - a Hue scene, say - has no list of members to check, so
+# it's never set, which is said for what it is rather than as if it might mend.
+UNSEEN_SCRIPT = "I can't see what {} does, so I don't run it by voice."
+UNSEEN_SCENE = "I can't set {}, as Home Assistant can't tell me what's in that scene."
+UNSEEN_GROUP = "I can't see everything in {}, so I don't work it by voice."
 
 # The error codes Assist gives when it matched nothing at all - no sentence it knows,
 # or none of the devices exposed to it - as opposed to understanding and failing, which
@@ -954,10 +968,12 @@ class HomeAssistant:
             can't be told, or when a wider request can't reach Home Assistant before it's
             sent. 'refused' is set when Nova wouldn't ask Assist at all, by the words, by
             what they name or by what Assist would act on - which includes a script, scene
-            or group, named or acted on, that works_guarded refuses. Its message is then
-            ha_guard.REFUSED, or REFUSED_MACHINE when all it named, all Assist would act
-            on, or all such a script, scene or group is refused for, is a machine (see
-            ha_guard.refusal_for).
+            or group, named or acted on, that works_guarded refuses. Its message then
+            follows the reason: ha_guard.REFUSED for anything guarded, or REFUSED_MACHINE
+            when all it named, all Assist would act on, or all such a script, scene or
+            group is refused for, is a machine (see ha_guard.refusal_for) - and a sentence
+            of its own for what the registry can't vouch for (see _target_refusal) and
+            for a script, scene or group whose contents can't be seen (see _unseen_said).
         """
         refused = {"success": False, "message": REFUSED, "refused": True}
         not_understood = {"success": False, "message": DIDNT_UNDERSTAND, "not_understood": True}
@@ -1015,7 +1031,7 @@ class HomeAssistant:
                     whys = "; ".join(f"{target} is {why}" for target, why in barred.items())
                     logger.warning(f"Refused a Home Assistant request Assist would act on {list(barred)} ({whys}) "
                                    f"with: '{request}'", extra=TRANSCRIPT)
-                    return {**refused, "message": refusal_for(barred, by_id, snapshot)}
+                    return {**refused, "message": _target_refusal(barred, by_id, snapshot)}
             # A script or scene is only run once what it does has been checked - one Assist
             # would act on, and one the request names, as a light sentence can while the
             # debugging isn't answering: "turn on the porch light", with a script called
@@ -1031,10 +1047,17 @@ class HomeAssistant:
             if snapshot is not None:
                 scripts.look_up([entity for entity in runs if entity.startswith("script.")])
             met = []
-            if why_not_run(runs, states, snapshot, scripts=scripts, too_deep=self._too_deep, met=met):
+            why = why_not_run(runs, states, snapshot, scripts=scripts, too_deep=self._too_deep, met=met)
+            if why:
                 logger.warning(f"Refused a Home Assistant request running {runs}, which work something guarded or "
                                f"can't be checked: '{request}'", extra=TRANSCRIPT)
-                return {**refused, "message": refusal_for(met, by_id, snapshot)}
+                if why == WORKS_GUARDED:
+                    return {**refused, "message": refusal_for(met, by_id, snapshot)}
+                # Which of them it is that can't be seen, to say so by its name - each has been
+                # read for the check above, so nothing more is asked of Home Assistant.
+                unseen = next((entity for entity in runs if why_not_run(
+                    [entity], states, snapshot, scripts=scripts, too_deep=self._too_deep)), runs[0])
+                return {**refused, "message": _unseen_said(unseen, by_id.get(unseen))}
             posted = True
             reply = self._request("POST", "/api/conversation/process", json=asked).json()
         except (requests.RequestException, ValueError) as e:
@@ -2211,7 +2234,7 @@ class HomeAssistant:
                 logger.warning(f"Refused to run {entity} for Claude, as it {why}")
                 by_id = {state.get("entity_id"): state for state in states}
                 return {"success": False, "message": refusal_for(met, by_id, snapshot) if why == WORKS_GUARDED
-                        else f"I can't see what {called} does, so I don't run it by voice."}
+                        else _unseen_said(entity, by_id.get(entity))}
             logger.info(f"Running {entity} for Claude")
             self._call_service(kind, "turn_on", {"entity_id": entity})
         except (requests.RequestException, ValueError) as e:
@@ -2555,6 +2578,57 @@ def _members(state: Optional[Dict]) -> Optional[List]:
     """A group's members - its entity_id attribute, as a scene's are - or None for what isn't one."""
     members = ((state or {}).get("attributes") or {}).get("entity_id")
     return members if isinstance(members, list) else None
+
+
+def _target_refusal(barred: Dict[str, str], by_id: Dict[str, Dict], snapshot: Optional[Snapshot]) -> str:
+    """
+    What's said when Assist isn't asked to act on what it would, by why not - as the
+    lock's sentence is no answer for a smart plug the registry hasn't caught up with.
+
+    Args:
+        barred: Each target Assist mustn't be asked to act on, with why, as
+            ha_guard.why_target_refused gives it.
+        by_id: Every entity's state, by entity id.
+        snapshot: The registry, or None if it can't be read.
+
+    Returns:
+        ha_guard.REFUSED or REFUSED_MACHINE (see ha_guard.refusal_for) if any of them is
+        guarded - as one missing from the states is too, when its domain or the registry
+        says so alone: a lock is a lock by its id. Else CANT_VOUCH without the registry,
+        NOT_YET for one the registry hasn't got, by its name, and DIDNT_UNDERSTAND when
+        all that's wrong is that it isn't in the states to be checked.
+    """
+    def attributes(entity: str) -> Dict:
+        return (by_id.get(entity) or {}).get("attributes") or {}
+
+    if any(guarded(entity, attributes(entity), snapshot) is not None for entity in barred):
+        return refusal_for(barred, by_id, snapshot)
+    if NO_REGISTRY in barred.values():
+        return CANT_VOUCH
+    new = next((entity for entity, why in barred.items() if why == UNREGISTERED), None)
+    if new is None:
+        return DIDNT_UNDERSTAND
+    return NOT_YET.format(attributes(new).get("friendly_name") or "that")
+
+
+def _unseen_said(entity_id: str, state: Optional[Dict]) -> str:
+    """
+    What's said when a script, scene or group isn't run as what it does can't be seen
+    (ha_guard.UNSEEN), by its name - by Assist's path and by Claude's tool alike.
+
+    Args:
+        entity_id: e.g. "scene.movie_night".
+        state: Its state, as /api/states has it, or None if that hasn't got it.
+
+    Returns:
+        UNSEEN_SCENE for a scene with no list of members, as an integration's has none;
+        UNSEEN_SCRIPT for any other scene and for a script; UNSEEN_GROUP for a group.
+    """
+    name = ((state or {}).get("attributes") or {}).get("friendly_name") or entity_id
+    domain = entity_id.partition(".")[0]
+    if domain == "scene" and _members(state) is None:
+        return UNSEEN_SCENE.format(name)
+    return (UNSEEN_SCRIPT if domain in ("script", "scene") else UNSEEN_GROUP).format(name)
 
 
 def _refused(error: Exception) -> bool:

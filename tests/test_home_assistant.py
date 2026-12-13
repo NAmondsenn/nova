@@ -179,6 +179,17 @@ REFUSED = {"success": False, "message": "I don't lock, unlock or open anything b
 REFUSED_MACHINE = {"success": False, "message": "I don't shut down or restart machines by voice.", "refused": True}
 
 
+def _refused(message):
+    """What command() answers when the guard refuses for a reason which is no lock's or machine's."""
+    return {"success": False, "message": message, "refused": True}
+
+
+# What it says of something which acts that the registry hasn't got, by its name - and of
+# anything which acts, without a read of the registry.
+NOT_YET = "I can't work {} by voice yet. It's either new to Home Assistant, or needs a unique id there."
+CANT_VOUCH = "I can't tell what's safe to work by voice just now."
+
+
 def _entry(entity, platform="demo", device=None, original_name=None, aliases=(), exposed=True, registry_id="",
            area=None):
     """One entity as the registry has it, its unique id its object id - in the area with this id, if one's given."""
@@ -710,14 +721,14 @@ def test_a_button_the_registry_cant_vouch_for_is_refused(make_home):
     chime, new = _thing("button.hall_chime", "Hall chime"), _thing("button.pve3_shutdown", "pve3 Shutdown")
     home = _assisted(make_home, [chime, new], [_entry("button.hall_chime")],
                      _match("HassTurnOn", "button.pve3_shutdown"))
-    assert home.command("turn on pve3 shutdown", wider=True) == REFUSED
+    assert home.command("turn on pve3 shutdown", wider=True) == _refused(NOT_YET.format("pve3 Shutdown"))
     assert "/api/conversation/process" not in _paths(home)
     # One the registry knows, of a harmless integration, is pressed.
     home.socket.answer = _debugged(_match("HassTurnOn", "button.hall_chime"))
     assert home.command("turn on the hall chime", wider=True)["success"]
     # With no registry to go by, no button is vouched for, even for a light sentence.
     home.registry.read = None
-    assert home.command("turn on the hall chime") == REFUSED
+    assert home.command("turn on the hall chime") == _refused(CANT_VOUCH)
 
 
 @pytest.mark.parametrize("entity", ["switch.pve3_vm_101", "update.pve3", "light.desk_pc_restart", "cover.new",
@@ -728,7 +739,7 @@ def test_anything_acting_the_registry_cant_vouch_for_is_refused(make_home, entit
     # switch or an update as well as a button.
     home = _assisted(make_home, [_thing(entity, "New"), _thing("sensor.new", "New")], [],
                      _match("HassTurnOn", entity))
-    assert home.command("turn on new", wider=True) == REFUSED
+    assert home.command("turn on new", wider=True) == _refused(NOT_YET.format("New"))
     assert "/api/conversation/process" not in _paths(home)
     # What only says how something is can still be asked about.
     home.socket.answer = _debugged(_match("HassGetState", "sensor.new"))
@@ -741,7 +752,7 @@ def test_the_refusal_says_why_the_registry_cant_vouch(make_home, caplog):
     home = _assisted(make_home, [_thing("switch.heater", "Heater"), LAMP], [_entry("light.lamp")],
                      _match("HassTurnOn", "switch.heater"))
     with caplog.at_level("WARNING", logger="voice_assistant.home_assistant"):
-        assert home.command("turn on the heater", wider=True) == REFUSED
+        assert home.command("turn on the heater", wider=True) == _refused(NOT_YET.format("Heater"))
     assert caplog.records[-1].message == (
         "Refused a Home Assistant request Assist would act on ['switch.heater'] (switch.heater is not in Home "
         "Assistant's registry - give it a unique id to work it by voice) with: 'turn on the heater'")
@@ -750,10 +761,37 @@ def test_the_refusal_says_why_the_registry_cant_vouch(make_home, caplog):
     home.socket.answer = _debugged(_match("HassTurnOn", "light.lamp"))
     caplog.clear()
     with caplog.at_level("WARNING", logger="voice_assistant.home_assistant"):
-        assert home.command("turn on the lamp") == REFUSED
+        assert home.command("turn on the lamp") == _refused(CANT_VOUCH)
     message = caplog.records[-1].message
     assert "light.lamp is not vouched for while Home Assistant's registry can't be read" in message
     assert "unique id" not in message
+
+
+def test_what_the_registry_cant_vouch_for_is_refused_in_words_of_its_own(make_home):
+    # A smart plug tried in its first five minutes, or a YAML switch with no unique id, has
+    # nothing to do with locks - so the lock's sentence is no answer for it.
+    tank = _thing("switch.fish_tank", "Fish tank")
+    home = _assisted(make_home, [tank, LAMP, MAIN_LOCK], [_entry("light.lamp"), _entry("lock.main")],
+                     _match("HassTurnOn", "switch.fish_tank"))
+    assert home.command("turn on the fish tank", wider=True) == _refused(NOT_YET.format("Fish tank"))
+    # With a lock among what Assist would act on, it's still the lock's sentence.
+    home.socket.answer = _debugged(_match("HassTurnOn", "switch.fish_tank", "lock.main"))
+    assert home.command("turn on the fish tank", wider=True) == REFUSED
+    # Without a read of the registry nothing which acts is vouched for, and that's what's said.
+    home.registry.read = None
+    home.socket.answer = _debugged(_match("HassTurnOn", "light.lamp"))
+    assert home.command("turn on the lamp") == _refused(CANT_VOUCH)
+    assert "/api/conversation/process" not in _paths(home)
+
+
+def test_a_target_missing_from_the_states_is_said_as_not_understood_unless_its_a_lock(make_home):
+    # What isn't in the states can't be checked. A lock is a lock by its id alone, so it
+    # keeps the lock's sentence; anything else is only something Nova couldn't make out.
+    home = _assisted(make_home, [LAMP], [_entry("light.lamp")], _match("HassTurnOn", "light.lamp", "switch.shed"))
+    assert home.command("turn on the shed", wider=True) == _refused("Home Assistant didn't understand that.")
+    home.socket.answer = _debugged(_match("HassTurnOn", "light.lamp", "switch.shed", "lock.shed"))
+    assert home.command("turn on the shed", wider=True) == REFUSED
+    assert "/api/conversation/process" not in _paths(home)
 
 
 def test_a_group_assist_would_act_on_is_refused_for_a_guarded_member(make_home):
@@ -879,7 +917,7 @@ def test_the_wider_rule_is_off_without_the_registry(make_home):
     # Nor is a light sentence given Assist to act on anything, as without the registry
     # nothing which acts is vouched for - Nova's own lights do it instead (see
     # test_a_refused_light_sentence_is_done_by_novas_own_lights).
-    assert home.command("turn on the lamp") == REFUSED
+    assert home.command("turn on the lamp") == _refused(CANT_VOUCH)
     # With the debugging not answering either, there's nothing it would act on to vouch
     # for, and a light sentence goes to Assist with the checks of what it names.
     home.socket.answer = HomeSocketError("not answering")
@@ -2038,7 +2076,8 @@ def test_a_scene_an_integration_made_cant_be_checked(make_home):
     # Ruling 6: with no entity_id attribute, its members can't be told.
     home = _scripted(make_home, {}, _scene("scene.hue_relax", "Relax", None))
     assert home.works_guarded("scene.hue_relax", *_now(home))
-    assert home.run_script("relax") == {"success": False, "message": UNSEEN.format("Relax")}
+    assert home.run_script("relax") == {
+        "success": False, "message": "I can't set Relax, as Home Assistant can't tell me what's in that scene."}
     assert _ran(home) == []
 
 
@@ -2088,6 +2127,43 @@ def test_assist_never_runs_a_script_that_unlocks(make_home):
     home._session.answers["/api/config/script/config/evening"] = _config(
         "Evening", _step("light.turn_on", entity_id="light.porch"))
     assert home.command("run evening", wider=True) == {"success": True, "message": "Done", "chime": True}
+
+
+def test_assist_isnt_given_a_script_it_cant_see_into_and_the_voice_says_so(make_home):
+    # A script Home Assistant won't show has nothing to do with locks, so the voice says
+    # what Claude's tool does - whether Assist would run it, or the request only names it.
+    home = _scripted(make_home, {"script.tv_on": ("TV on", FakeResponse({}, status=404))}, TV)
+    home.socket.answer = _debugged(_match("HassTurnOn", "script.tv_on"))
+    assert home.command("run TV on", wider=True) == _refused(UNSEEN.format("TV on"))
+    home.socket.answer = _debugged(_match("HassTurnOn", "switch.tv"))
+    assert home.command("turn the TV on", wider=True) == _refused(UNSEEN.format("TV on"))
+    # One which unlocks, beside it, is still the lock's.
+    home = _scripted(make_home, {"script.tv_on": ("TV on", FakeResponse({}, status=404)),
+                                 "script.leaving": ("Leaving", UNLOCKS)}, FRONT_DOOR)
+    home.socket.answer = _debugged(_match("HassTurnOn", "script.tv_on", "script.leaving"))
+    assert home.command("run TV on and leaving", wider=True) == REFUSED
+    assert "/api/conversation/process" not in _paths(home)
+
+
+def test_a_scene_an_integration_made_is_refused_in_one_honest_sentence(make_home):
+    # A Hue scene, say, has no list of members for Nova to check, so it's never set - and
+    # "activate relax" is told that, not that Nova doesn't unlock.
+    relax = _scene("scene.hue_relax", "Relax", None)
+    home = _scripted(make_home, {}, relax)
+    home.socket.answer = _debugged(_match("HassTurnOn", "scene.hue_relax"))
+    cant_tell = "I can't set Relax, as Home Assistant can't tell me what's in that scene."
+    assert home.command("activate relax", wider=True) == _refused(cant_tell)
+    assert home.run_script("relax") == {"success": False, "message": cant_tell}
+    # One with members, one of which the registry can't vouch for yet, is said as a script is.
+    relax["attributes"]["entity_id"] = ["switch.new"]
+    home._session.answers["/api/states"].append(_thing("switch.new", "New"))
+    assert home.command("activate relax", wider=True) == _refused(UNSEEN.format("Relax"))
+    # And a group is worked, not run.
+    home = _assisted(make_home, [_scene("switch.sockets", "Sockets", ["switch.new"]), _thing("switch.new", "New")],
+                     [_entry("switch.sockets", "group")], _match("HassTurnOn", "switch.sockets"))
+    assert home.command("turn on the sockets", wider=True) == _refused(
+        "I can't see everything in Sockets, so I don't work it by voice.")
+    assert "/api/conversation/process" not in _paths(home)
 
 
 def test_a_light_sentence_naming_a_script_that_unlocks_is_refused_without_the_debugging(make_home):
@@ -2471,7 +2547,7 @@ def test_a_script_too_deep_to_walk_cant_be_checked_and_nothing_raises(make_home)
     assert home.run("script.deep") == {"success": False, "message": "Nova can't see what Deep does, so it doesn't run it."}
     assert home.overview()["routines"] == []
     home.socket.answer = _debugged(_match("HassTurnOn", "script.deep"))
-    assert home.command("run deep", wider=True) == REFUSED
+    assert home.command("run deep", wider=True) == _refused(UNSEEN.format("Deep"))
     # Nor an answer too deep to decode, nor a long enough chain of scripts, each running the next.
     home._session.answers["/api/config/script/config/deep"] = TooDeep("[[[[")
     assert home.run_script("deep") == {"success": False, "message": UNSEEN.format("Deep")}
