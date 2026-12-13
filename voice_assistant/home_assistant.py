@@ -250,12 +250,6 @@ UNSEEN_SCRIPT = "I can't see what {} does, so I don't run it by voice."
 UNSEEN_SCENE = "I can't set {}, as Home Assistant can't tell me what's in that scene."
 UNSEEN_GROUP = "I can't see everything in {}, so I don't work it by voice."
 
-# Why a script can't be seen into when nothing has gone wrong: Home Assistant's script editor,
-# which is what Nova reads a script from, has only the scripts in scripts.yaml, and none of the
-# steps of one made from a blueprint. It's a known limit, so it's logged for information, where
-# a read which failed is a warning - see HomeAssistant._say_unseen.
-NOT_SHOWN = "Home Assistant only shows Nova the scripts in scripts.yaml, and not one made from a blueprint"
-
 # The error codes Assist gives when it matched nothing at all - no sentence it knows,
 # or none of the devices exposed to it - as opposed to understanding and failing, which
 # is "failed_to_handle". Only the first kind is worth trying Claude on: "dim the
@@ -2264,7 +2258,8 @@ class HomeAssistant:
         Assist, by Claude and from the settings page.
 
         A scene is checked by its members. A script's configuration is read from Home
-        Assistant's script editor, by its key, and walked whole: every entity it names,
+        Assistant's script editor, by its key - or, for one the editor can't show, as Home
+        Assistant has it loaded (see _loaded_script_config) - and walked whole: every entity it names,
         every device it acts on, every action given a whole area (see
         ha_guard.AREA_WIDE), and every script and scene it runs - by entity id, or by a
         script's own action, named by its key - checked the same way. A script's key is
@@ -2338,23 +2333,80 @@ class HomeAssistant:
             name: The script as it's named, e.g. "script.goodnight", for saying it can't be read.
 
         Returns:
-            It, or None if it can't be read: for a key the script editor hasn't got, for a
-            script written in YAML outside scripts.yaml (which Home Assistant answers 404
-            for), with a token which isn't an administrator's, or for an answer which isn't
-            a script's - such as one made from a blueprint, whose steps are elsewhere.
+            It, or None if it can't be read: with a token which isn't an administrator's,
+            when Home Assistant doesn't answer, or for an answer which isn't a script's. A
+            script the editor is known not to show - one written in YAML outside scripts.yaml
+            (which Home Assistant answers 404 for), or made from a blueprint, whose steps
+            are elsewhere - is read as Home Assistant has it loaded instead: see
+            _loaded_script_config. Either way what comes back is walked by the one check.
         """
         try:
             # Quoted whole, so that however the key was made up, it's one part of the path.
             config = self._request("GET", "/api/config/script/config/" + quote(key, safe="")).json()
         except (requests.RequestException, ValueError) as e:
             status = getattr(getattr(e, "response", None), "status_code", None)
+            if status == 404:
+                return self._loaded_script_config(key, name)
             # The status, or the kind of error, alone - the whole of it has Home Assistant's address in it.
-            self._cant_see(name, NOT_SHOWN if status == 404 else
-                           f"Home Assistant wouldn't say ({status or type(e).__name__})")
+            self._cant_see(name, f"Home Assistant wouldn't say ({status or type(e).__name__})")
             return None
+        # One made from a blueprint is run joined with it, so the editor's entry isn't the
+        # whole of it - whether or not it has steps of its own as well.
+        if isinstance(config, dict) and "use_blueprint" in config:
+            return self._loaded_script_config(key, name)
         if not (isinstance(config, dict) and "sequence" in config):
-            blueprint = isinstance(config, dict) and "use_blueprint" in config
-            self._cant_see(name, NOT_SHOWN if blueprint else "Home Assistant's answer isn't a script's")
+            self._cant_see(name, "Home Assistant's answer isn't a script's")
+            return None
+        self._said_unseen().discard(name)
+        return config
+
+    def _loaded_script_config(self, key: str, name: str) -> Optional[Dict]:
+        """
+        A script's configuration as Home Assistant has it loaded, for one its script editor
+        can't show - asked over the WebSocket, which gives it for a script wherever its YAML
+        is, and for one made from a blueprint with the blueprint's inputs put in.
+
+        That's asked by entity id, where the check reads by key. So the entity is the one
+        script the registry's snapshot has under the key, and - as the snapshot can be five
+        minutes behind a rename - its registry entry is read afresh in the same exchange as
+        its configuration, which is only used if the entry is still a script's of that key.
+        A script renamed since is refused until the snapshot has caught up, never read as
+        whichever script has its old entity id now.
+
+        Args:
+            key: e.g. "goodnight".
+            name: The script as it's named, for saying it can't be read. Never taken for
+                its entity id: a script's own action is named by its key, which another
+                script's entity id can be.
+
+        Returns:
+            It, e.g. {"alias": "Goodnight", "sequence": [...]}, or None if it can't be read:
+            without a snapshot, with no script or more than one under the key, when the
+            WebSocket doesn't answer both, when the entity is no longer that script, or for
+            an answer which isn't a script's whole configuration - one with no sequence, or
+            still naming a blueprint.
+        """
+        snapshot = self.snapshot()
+        held = [entry.entity_id for entry in (snapshot.entries.values() if snapshot is not None else ())
+                if entry.platform == "script" and entry.entity_id.startswith("script.") and entry.unique_id == key]
+        if len(held) != 1:
+            self._cant_see(name, "Nova's last read of Home Assistant's registry has no one script under that key")
+            return None
+        entity_id, = held
+        try:
+            entries, answer = self.socket.call([
+                {"type": "config/entity_registry/get_entries", "entity_ids": [entity_id]},
+                {"type": "script/config", "entity_id": entity_id}])
+        except (HomeSocketError, ValueError) as e:
+            self._cant_see(name, f"Home Assistant wouldn't say over its WebSocket ({e})")
+            return None
+        entry = entries.get(entity_id) if isinstance(entries, dict) else None
+        if not (isinstance(entry, dict) and entry.get("platform") == "script" and entry.get("unique_id") == key):
+            self._cant_see(name, "Home Assistant's registry has changed since Nova last read it")
+            return None
+        config = answer.get("config") if isinstance(answer, dict) else None
+        if not (isinstance(config, dict) and "sequence" in config and "use_blueprint" not in config):
+            self._cant_see(name, "Home Assistant's answer isn't a script's")
             return None
         self._said_unseen().discard(name)
         return config
@@ -2380,9 +2432,7 @@ class HomeAssistant:
     def _say_unseen(self):
         """
         Says which scripts the check just done found it can't see into - in one line for each
-        reason, however many scripts there are, where each was once a warning of its own. A
-        known limit of Home Assistant's (NOT_SHOWN) is said for information; a read which
-        failed stays a warning.
+        reason, however many scripts there are, where each was once a warning of its own.
         """
         noted, self._unseen = self._unseen, {}
         by_why: Dict[str, List[str]] = {}
@@ -2390,9 +2440,8 @@ class HomeAssistant:
             by_why.setdefault(why, []).append(name)
         for why, names in by_why.items():
             does, isnt = ("does", "it isn't") if len(names) == 1 else ("do", "they aren't")
-            logger.log(logging.INFO if why == NOT_SHOWN else logging.WARNING,
-                       f"Can't see what {', '.join(names)} {does}, as {why}, so {isnt} run by voice or from "
-                       f"the settings page")
+            logger.warning(f"Can't see what {', '.join(names)} {does}, as {why}, so {isnt} run by voice or from "
+                           f"the settings page")
 
     def zones(self, timeout: Optional[float] = None) -> List[Dict]:
         """

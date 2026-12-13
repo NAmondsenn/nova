@@ -101,35 +101,53 @@ class FakeSocket:
         self.lookup_fails: Optional[Exception] = None
         # What the lookup answers instead, for an answer of the wrong shape.
         self.lookup_answer = None
+        # What script/config answers for each script entity, as Home Assistant has it loaded -
+        # e.g. {"script.bedtime": {"config": {...}}} - or an error to raise. One it hasn't got
+        # is answered as Home Assistant answers an entity which isn't a loaded script.
+        self.loaded: Dict[str, object] = {}
         # Each call's messages, with how many requests the REST API had been sent by then.
         self.calls = []
 
     def call(self, messages):
         self.calls.append((messages, len(self.session.requests)))
-        if messages[0].get("type") == "config/entity_registry/get_entries":
+        return [self._answer(message) for message in messages]
+
+    def _answer(self, message):
+        """One message's result - or its error raised, which ends the whole call as HomeSocket's does."""
+        if message.get("type") == "config/entity_registry/get_entries":
             if self.lookup_fails is not None:
                 raise self.lookup_fails
             if self.lookup_answer is not None:
-                return [self.lookup_answer]
+                return self.lookup_answer
             live = self.live if self.live is not None else (self.registry.read.entries if self.registry.read else {})
             # Home Assistant answers None for an entity id it hasn't got.
-            entries = {entity: live.get(entity) for entity in messages[0]["entity_ids"]}
-            return [{entity: entry and {"entity_id": entry.entity_id, "platform": entry.platform,
-                                        "unique_id": entry.unique_id}
-                     for entity, entry in entries.items()}]
-        if isinstance(self.answer, Exception):
-            raise self.answer
-        return [self.answer]
+            entries = {entity: live.get(entity) for entity in message["entity_ids"]}
+            return {entity: entry and {"entity_id": entry.entity_id, "platform": entry.platform,
+                                       "unique_id": entry.unique_id}
+                    for entity, entry in entries.items()}
+        answer = self.answer
+        if message.get("type") == "script/config":
+            answer = self.loaded.get(message["entity_id"], HomeSocketError(
+                "script/config failed: {'code': 'not_found', 'message': 'Entity not found'}", code="not_found"))
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
     def lookups(self):
-        """The entity ids whose registry entries were looked up afresh, in order."""
+        """The entity ids whose keys were looked up afresh, in order - each in a call of its own message."""
         return [entity for messages, _ in self.calls
-                if messages[0].get("type") == "config/entity_registry/get_entries"
+                if [message.get("type") for message in messages] == ["config/entity_registry/get_entries"]
                 for entity in messages[0]["entity_ids"]]
 
     def lookup_calls(self):
         """How many times the socket was called to look scripts' keys up."""
-        return sum(messages[0].get("type") == "config/entity_registry/get_entries" for messages, _ in self.calls)
+        return sum([message.get("type") for message in messages] == ["config/entity_registry/get_entries"]
+                   for messages, _ in self.calls)
+
+    def loaded_asked(self):
+        """The script entities whose loaded configuration was asked for, in order."""
+        return [message["entity_id"] for messages, _ in self.calls for message in messages
+                if message.get("type") == "script/config"]
 
 
 class FakeRegistry:
@@ -2260,7 +2278,7 @@ def test_a_script_that_cant_be_read_is_said_once(make_home, caplog):
         home._session.answers["/api/config/script/config/laptop_sleep"] = FakeResponse({}, status=404)
         home.overview()
     said = [record for record in caplog.records if "script.laptop_sleep" in record.getMessage()]
-    assert len(said) == 2 and all(record.levelname == "INFO" for record in said)
+    assert len(said) == 2 and all(record.levelname == "WARNING" for record in said)
 
 
 def _cant_see_lines(caplog):
@@ -2268,22 +2286,20 @@ def _cant_see_lines(caplog):
     return [record for record in caplog.records if record.getMessage().startswith("Can't see what")]
 
 
-def test_scripts_home_assistant_wont_show_are_said_in_one_line_once_for_every_satellite(make_home, caplog):
+def test_scripts_nova_cant_see_into_are_said_in_one_line_once_for_every_satellite(make_home, caplog):
     # A house's YAML scripts were thirty warnings: one for each script, and again for each
     # satellite which connected, as each session has a HomeAssistant of its own. What's been
     # said is kept with the registry they all share, and a check says its scripts together.
-    scripts = {f"script.yaml_{number}": (f"YAML {number}", FakeResponse({}, status=404)) for number in range(12)}
-    scripts["script.from_blueprint"] = ("From blueprint", {"alias": "From blueprint",
-                                                           "use_blueprint": {"path": "lights.yaml", "input": {}}})
+    scripts = {f"script.yaml_{number}": (f"YAML {number}", FakeResponse({}, status=404)) for number in range(13)}
     bedroom, study = _scripted(make_home, scripts), _scripted(make_home, scripts)
     study.registry = bedroom.registry
     with caplog.at_level("INFO", logger="voice_assistant.home_assistant"):
         for home in (bedroom, study, bedroom):
             assert home.overview()["routines"] == []
     line, = _cant_see_lines(caplog)
-    assert line.levelname == "INFO"
+    assert line.levelname == "WARNING"
     assert all(entity in line.getMessage() for entity in scripts)
-    # It's a limit of Home Assistant's, not a fault, so nothing of the request is in it.
+    # Nothing of the request which found the editor hasn't got them is in it.
     assert "404" not in line.getMessage() and "8123" not in line.getMessage()
 
 
@@ -2322,6 +2338,172 @@ def test_scripts_whose_keys_the_registry_wont_give_are_one_warning_for_the_check
 def _script_entry(entity, key):
     """A script as the registry has it, under its own key - which renaming its entity id leaves as it was."""
     return Entry(entity, "script", None, None, key, None, (), True)
+
+
+# What Home Assistant's script editor answers for a script it hasn't got: one written in YAML
+# outside scripts.yaml. One made from a blueprint it has, but only as the blueprint's name.
+NOT_IN_EDITOR = FakeResponse({"message": "Resource not found"}, status=404)
+FROM_BLUEPRINT = {"alias": "Bedtime", "use_blueprint": {"path": "lights_off.yaml", "input": {"light": "light.lamp"}}}
+LIGHTS_OUT = _config("Bedtime", _step("light.turn_off", entity_id="light.lamp"))
+
+
+def _loaded(make_home, scripts, *others, editor=NOT_IN_EDITOR):
+    """
+    A house whose scripts the script editor can't show, each read as Home Assistant has it
+    loaded instead - {entity id: (name, what script/config answers for it)}. The registry
+    has each as a script, under its object id as its key.
+    """
+    home = _scripted(make_home, {entity: (name, editor) for entity, (name, _) in scripts.items()}, *others,
+                     entries=[_script_entry(entity, entity.partition(".")[2]) for entity in scripts])
+    home.socket.loaded = {entity: answer for entity, (_, answer) in scripts.items()}
+    return home
+
+
+@pytest.mark.parametrize("editor", [NOT_IN_EDITOR, FROM_BLUEPRINT])
+def test_a_script_the_editor_cant_show_is_read_as_its_loaded_and_checked_like_any_other(make_home, editor):
+    # Written in YAML outside scripts.yaml, or made from a blueprint: the script editor has
+    # none of its steps, but Home Assistant will say what it has loaded - which then goes
+    # through the same check as any script's.
+    home = _loaded(make_home, {"script.bedtime": ("Bedtime", {"config": LIGHTS_OUT})}, LAMP, editor=editor)
+    assert not home.works_guarded("script.bedtime", *_now(home))
+    assert home.run_script("bedtime") == {"success": True, "message": "Started Bedtime."}
+    assert home.run("script.bedtime") == {"success": True, "message": "Started Bedtime."}
+    assert [routine["id"] for routine in home.overview()["routines"]] == ["script.bedtime"]
+    home.socket.answer = _debugged(_match("HassTurnOn", "script.bedtime"))
+    assert home.command("run bedtime", wider=True) == {"success": True, "message": "Done", "chime": True}
+    # Its registry entry is read afresh in the same exchange as its configuration.
+    exchange = next(messages for messages, _ in home.socket.calls if len(messages) == 2)
+    assert exchange == [{"type": "config/entity_registry/get_entries", "entity_ids": ["script.bedtime"]},
+                        {"type": "script/config", "entity_id": "script.bedtime"}]
+
+    # One which unlocks is refused as a lock is, by voice, by Claude and from the page.
+    home = _loaded(make_home, {"script.bedtime": ("Bedtime", {"config": UNLOCKS})}, FRONT_DOOR, editor=editor)
+    assert home.works_guarded("script.bedtime", *_now(home))
+    assert home.run_script("bedtime") == {"success": False, "message": REFUSED["message"]}
+    assert home.run("script.bedtime") == {"success": False,
+                                          "message": "Nova doesn't run anything which locks, unlocks or opens."}
+    assert home.overview()["routines"] == []
+    home.socket.answer = _debugged(_match("HassTurnOn", "script.bedtime"))
+    assert home.command("run bedtime", wider=True) == REFUSED
+    assert _ran(home) == [] and "/api/conversation/process" not in _paths(home)
+
+
+def test_a_blueprint_script_with_steps_of_its_own_is_read_as_its_loaded_too(make_home):
+    # Home Assistant runs such an entry joined with its blueprint, so the editor's answer
+    # isn't the whole of it, whatever steps it shows.
+    editor = {**FROM_BLUEPRINT, "sequence": [_step("light.turn_off", entity_id="light.lamp")]}
+    home = _loaded(make_home, {"script.bedtime": ("Bedtime", {"config": UNLOCKS})}, LAMP, FRONT_DOOR, editor=editor)
+    assert home.run_script("bedtime") == {"success": False, "message": REFUSED["message"]}
+    assert _ran(home) == []
+
+
+@pytest.mark.parametrize("answer", [
+    HomeSocketError("timed out"),
+    HomeSocketError("script/config failed: {'code': 'unauthorized', 'message': 'Unauthorized'}", code="unauthorized"),
+    HomeSocketError("script/config failed: {'code': 'not_found', 'message': 'Entity not found'}", code="not_found"),
+    None, {}, [], "light.turn_off", {"config": None}, {"config": [_step("light.turn_off", entity_id="light.lamp")]},
+    {"config": {"alias": "Bedtime"}}, LIGHTS_OUT,
+    # Still a blueprint's name, so not all its steps are there.
+    {"config": {**LIGHTS_OUT, "use_blueprint": {"path": "lights_off.yaml"}}},
+])
+def test_a_loaded_script_which_cant_be_read_or_isnt_one_cant_be_checked(make_home, answer):
+    # Whatever goes wrong with the second read, it ends as "can't see", never as allowed.
+    home = _loaded(make_home, {"script.bedtime": ("Bedtime", answer)}, LAMP)
+    assert home.works_guarded("script.bedtime", *_now(home))
+    assert home.run_script("bedtime") == {"success": False, "message": UNSEEN.format("Bedtime")}
+    assert home.run("script.bedtime")["success"] is False
+    assert home.overview()["routines"] == []
+    home.socket.answer = _debugged(_match("HassTurnOn", "script.bedtime"))
+    assert home.command("run bedtime", wider=True) == _refused(UNSEEN.format("Bedtime"))
+    assert _ran(home) == [] and "/api/conversation/process" not in _paths(home)
+
+
+@pytest.mark.parametrize("editor", [FakeResponse({}, status=500), FakeResponse({}, status=401),
+                                    requests.ReadTimeout("slow"), NotJSON("<html>Bad gateway</html>"),
+                                    ["light.turn_off"], {"alias": "Bedtime"}])
+def test_a_read_of_the_editor_which_failed_isnt_made_up_for_another_way(make_home, editor):
+    # Only what the editor is known not to have is asked for as it's loaded.
+    home = _loaded(make_home, {"script.bedtime": ("Bedtime", {"config": LIGHTS_OUT})}, LAMP, editor=editor)
+    assert home.run_script("bedtime") == {"success": False, "message": UNSEEN.format("Bedtime")}
+    assert home.socket.loaded_asked() == [] and _ran(home) == []
+
+
+def test_a_script_the_editor_shows_is_never_asked_for_as_its_loaded(make_home):
+    home = _scripted(make_home, {"script.bedtime": ("Bedtime", LIGHTS_OUT)}, LAMP,
+                     entries=[_script_entry("script.bedtime", "bedtime")])
+    home.socket.loaded = {"script.bedtime": {"config": UNLOCKS}}
+    assert home.run_script("bedtime") == {"success": True, "message": "Started Bedtime."}
+    assert home.socket.loaded_asked() == []
+
+
+def test_a_loaded_script_is_only_read_for_the_one_script_the_registry_has_under_its_key(make_home):
+    # script/config is asked by entity id, and the check reads by key - so the entity is
+    # the one script the registry's snapshot has under that key, and none other.
+    home = _loaded(make_home, {"script.bedtime": ("Bedtime", {"config": LIGHTS_OUT})}, LAMP)
+    entries = dict(home.registry.read.entries)
+    # Another integration's entity under the same unique id isn't that script.
+    home.registry.read = _registry(*entries.values(), _entry("script.night", "demo"),
+                                   Entry("switch.bedtime", "script", None, None, "bedtime", None, (), True))
+    assert home.run_script("bedtime") == {"success": True, "message": "Started Bedtime."}
+    # Two scripts under the one key can't both be it, so neither is read.
+    home.registry.read = _registry(*entries.values(), _script_entry("script.night", "bedtime"))
+    asked = len(home.socket.loaded_asked())
+    assert home.run_script("bedtime") == {"success": False, "message": UNSEEN.format("Bedtime")}
+    # Nor is one the snapshot has under no key that fits, though the registry has it now.
+    home.registry.read = _registry(_entry("script.bedtime"), _entry("light.lamp"))
+    home.socket.live = entries
+    assert home.run("script.bedtime")["success"] is False
+    assert len(home.socket.loaded_asked()) == asked
+
+
+def test_a_script_run_by_its_own_action_is_read_as_its_loaded_by_the_entity_of_that_key(make_home):
+    # {"action": "script.leaving"} runs the script whose key is "leaving", whatever its
+    # entity id - here script.leave_home, in YAML outside scripts.yaml, which unlocks.
+    states = [_thing("script.evening", "Evening"), _thing("script.leave_home", "Leave home"), FRONT_DOOR, LAMP]
+    home = make_home({"/api/states": states, "/api/services/script/turn_on": [],
+                      "/api/config/script/config/evening": _config("Evening", {"action": "script.leaving"}),
+                      "/api/config/script/config/leaving": NOT_IN_EDITOR})
+    home.registry.read = _registry(_script_entry("script.evening", "evening"),
+                                   _script_entry("script.leave_home", "leaving"), _entry("lock.front_door"),
+                                   _entry("light.lamp"))
+    home.socket.loaded = {"script.leave_home": {"config": UNLOCKS}}
+    assert home.run_script("evening") == {"success": False, "message": REFUSED["message"]}
+    assert home.socket.loaded_asked() == ["script.leave_home"]
+    # Once it only works the lights, Evening runs.
+    home.socket.loaded = {"script.leave_home": {"config": LIGHTS_OUT}}
+    assert home.run_script("evening") == {"success": True, "message": "Started Evening."}
+    # With no script of that key in the registry, there's none to ask about.
+    home.registry.read = _registry(_script_entry("script.evening", "evening"), _entry("lock.front_door"),
+                                   _entry("light.lamp"))
+    assert home.run_script("evening") == {"success": False, "message": UNSEEN.format("Evening")}
+    assert _ran(home) == [("/api/services/script/turn_on", {"entity_id": "script.evening"})]
+
+
+def test_a_loaded_script_isnt_taken_for_the_one_its_entity_id_belonged_to(make_home):
+    # The registry's snapshot can be five minutes behind. It still has the script of key
+    # "leaving" at script.leaving - but that entity id has since been given to a script of
+    # key "b", which only works the lights, and "leaving", which unlocks, is script.leave_home
+    # now. Evening runs the one of key "leaving": what's loaded at script.leaving isn't it.
+    states = [_thing("script.evening", "Evening"), _thing("script.leaving", "Leaving"),
+              _thing("script.leave_home", "Leave home"), FRONT_DOOR, LAMP]
+    home = make_home({"/api/states": states, "/api/services/script/turn_on": [],
+                      "/api/config/script/config/evening": _config("Evening", {"action": "script.leaving"}),
+                      "/api/config/script/config/leaving": NOT_IN_EDITOR})
+    home.registry.read = _registry(_script_entry("script.evening", "evening"),
+                                   _script_entry("script.leaving", "leaving"), _entry("lock.front_door"),
+                                   _entry("light.lamp"))
+    home.socket.live = {entry.entity_id: entry for entry in (
+        _script_entry("script.evening", "evening"), _script_entry("script.leaving", "b"),
+        _script_entry("script.leave_home", "leaving"))}
+    home.socket.loaded = {"script.leaving": {"config": LIGHTS_OUT}, "script.leave_home": {"config": UNLOCKS}}
+    assert home.run_script("evening") == {"success": False, "message": UNSEEN.format("Evening")}
+    # Nor when Home Assistant has no entry for that entity id any more, or one that's no script's.
+    for now in (None, _entry("script.leaving", "demo")):
+        home.socket.live["script.leaving"] = now
+        assert home.run_script("evening") == {"success": False, "message": UNSEEN.format("Evening")}, now
+    home.socket.lookup_answer = "odd"
+    assert home.run("script.evening")["success"] is False
+    assert _ran(home) == []
 
 
 def test_a_script_called_by_its_key_is_walked_after_its_entity_id_is_renamed(make_home):
