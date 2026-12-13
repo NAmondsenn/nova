@@ -7,6 +7,7 @@ mistake in the install's file is caught rather than ignored.
 import json
 import logging
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -207,6 +208,12 @@ def test_the_real_config_yaml_reads(tmp_path):
     # Every setting the repository ships has to be readable as the defaults.
     config = Config(path=str(tmp_path / "none.yaml"))
     assert config.section("music")["player"] in ("navidrome", "spotify")
+
+
+def test_the_real_config_yaml_speaks_to_whoever_installs_it():
+    # It's what a stranger reads to set Nova up, so it says "you", never "him" for its owner.
+    text = (Path(__file__).parent.parent / "config.yaml").read_text()
+    assert [line for line in text.splitlines() if re.search(r"\b(he|him|his)\b", line)] == []
 
 
 def test_a_computers_two_ends_for_a_recording_are_set_to_18_db_and_1_5_seconds(tmp_path):

@@ -7,8 +7,13 @@
 # That file is this install's own, outside the repository, so an update never touches
 # it. It's checked against this one as Nova starts, so a misspelt setting is caught.
 # Keys and passwords go in ~/.config/nova/.env. See voice_assistant/paths.py.
+#
+# None of these has to be set before Nova works: what it needs, a Claude key and
+# Tailscale, aren't settings - see the README.
 
 assistant:
+  # What Nova calls itself, and the wake word it tells you to say. Neither changes what
+  # it listens for, which is the wake word model's.
   name: "Nova"
   wake_word: "Hey Nova"
 
@@ -37,6 +42,8 @@ llm:
   max_retries: 1
 
 audio:
+  # The rate a satellite's microphone and speaker run at, in samples a second. Set on the
+  # satellite, which tells the brain.
   sample_rate: 48000
   # Takes what Nova plays itself - music from Navidrome, its voice, timers - back out
   # of what the microphone hears, so "Hey Nova" can be heard over the music. Uses the
@@ -65,7 +72,7 @@ music:
 
 updates:
   # How long "Update Nova" waits for Nova to be free - nothing playing, no timer ringing and
-  # no conversation going - before it gives up and says so, so it never cuts in on him. Read
+  # no conversation going - before it gives up and says so, so it never cuts in on you. Read
   # when an update starts, so a change is used straight away. A whole number, 1 to 60.
   idle_wait_minutes: 10
 
@@ -83,7 +90,11 @@ soulsync:
   url: ""
 
 spotify:
+  # The Spotify Connect speaker music plays on: the name set for it on the Pi when it was
+  # set up (setup.sh asks, and suggests this). A satellite which says its own speaker
+  # plays on that instead.
   device_name: "Voice-Assistant"
+  # Whether Spotify pauses while Nova talks, and plays on after. Used straight away.
   pause_while_speaking: true
 
 backend:
@@ -255,7 +266,7 @@ computer:
   screen_orb_size: medium
 
 # Big actions (removing a calendar event, a big music download, and changing these
-# settings upwards) need his OK first, from a passkey on his phone or Windows Hello at
+# settings upwards) need your OK first, from a passkey on your phone or Windows Hello at
 # the PC. Lowering any of these needs no OK. All of it is used straight away.
 approvals:
   # Minutes one approval lasts: anything big asked in this time goes ahead without asking
@@ -273,13 +284,16 @@ approvals:
 # Each search is billed by Anthropic on top of token costs.
 web_search:
   enabled: true
+  # The most searches Claude may make for one request.
   max_uses: 3
 
 # What Nova spends on Claude, shown in Home Assistant's AI dashboard. Each call is
 # costed in dollars when it's made, at the prices below, and the log keeps that cost
 # even if a price changes later. Only the dollars are kept: they're turned into pounds
 # at pounds_per_dollar as it is when the dashboard asks, so changing it changes the
-# pounds shown for past days too. All of it is used straight away.
+# pounds shown for past days too. All of it is used straight away. The alerts and the
+# dashboard always say pounds: to count in another currency, set pounds_per_dollar to
+# its rate (1 for dollars) and daily_limit in it, and read "pounds" as that currency.
 usage:
   # In pounds. ntfy's phone topic is told once a day, the first time the day's spending
   # passes it, in a message saying so and nothing else. 0 switches the alert off.
@@ -328,9 +342,13 @@ thresholds:
   # Only used if the voice activity model can't be loaded: volume below which audio
   # counts as silence.
   silence_threshold: 0.05
-  # How long to wait for the user to start talking after the wake word before canceling.
+  # How long to wait for the user to start talking after the wake word before cancelling,
+  # in seconds.
   speech_timeout: 3.0
+  # The same after Nova has asked something, for the answer.
   follow_up_timeout: 6.0
+  # How many questions in a row Nova listens for an answer to without the wake word.
+  # A conversation listens after every reply, however many.
   max_follow_ups: 3
   # The longest one request may last, in seconds, from the wake word to the end of what
   # you say. Each satellite is told it, but never records for more than 30 seconds
@@ -349,8 +367,10 @@ thresholds:
   # misses you. 0 is no check, as is having none trained.
   voice_check: 0.2
 
+# Read once, as Nova starts.
 timers:
-  # Reminders are announced twice in quick succession.
+  # Each time a timer or reminder sounds, it's said this many times in a row, with
+  # repeat_gap seconds between.
   announcements: 2
   repeat_gap: 1.5
   # Reminders come back every 30 seconds for 5 minutes, then expire.
@@ -375,6 +395,8 @@ timers:
   alarm_ramp: 30
 
 sounds:
+  # The chime which says something was done, in place of words. With it off, what was done
+  # is said instead.
   chime_enabled: true
   # The sound before an alert or a battery warning. What the clock rings - a timer,
   # a reminder or an alarm - always has its sound, whatever this says.
@@ -382,6 +404,7 @@ sounds:
   # A short blip after the wake word (and before a follow-up answer) to say it's listening,
   # and the same blip backwards when it gave up without hearing anything.
   listening_enabled: true
+  # How much "turn it up" or "down" changes the volume, in percentage points, from 1 to 50.
   volume_step: 10
 
 wake_clips:
@@ -522,7 +545,8 @@ clean_check:
   # no explicit copy comes for is left out, not kept (decision 0044).
   swap_tries: 2
   # Where Navidrome's music is on this machine, so Nova can find a song's file: a full path
-  # starting /, or empty for none. See docs/decisions/0022.
+  # starting /, or empty for none. See docs/decisions/0022. The brain's service may write
+  # to /mnt/music; another folder needs its own line there - see nova-backend.service.
   music_folder: "/mnt/music"
   # The SoulSync profile Nova signs in as to take away a swapped song's old row: a second
   # profile with admin rights, made in SoulSync's own Settings. Its password goes under Keys on
