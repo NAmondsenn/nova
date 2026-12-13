@@ -638,14 +638,14 @@ def test_a_refused_key_says_which_key_to_check(soulsync, http, refusal):
                 lambda: soulsync.request_album("Rumours", "Fleetwood Mac")):
         with pytest.raises(SoulSyncError) as error:
             ask()
-        assert error.value.reason == ("SoulSync didn't accept its key, so SoulSync's key, under Keys in Settings, "
-                                      "needs checking.")
+        assert error.value.reason == ("SoulSync didn't accept its key, so SoulSync's key, on the settings page, "
+                                      "under Keys, needs checking.")
 
 
 def test_a_refused_key_or_password_is_named_as_the_settings_page_names_it():
     # Spoken: never a setting's name in capitals, which the voice would spell out.
-    assert ADMIN_REFUSED == ("SoulSync didn't accept Nova's admin profile, so the SoulSync admin password, under Keys "
-                             "in Settings, needs checking.")
+    assert ADMIN_REFUSED == ("SoulSync didn't accept Nova's admin profile, so the SoulSync admin password, on the "
+                             "settings page, under Keys, needs checking.")
     assert "SOULSYNC" not in KEY_REFUSED + ADMIN_REFUSED
 
 
@@ -674,8 +674,8 @@ def test_an_error_answered_without_a_reason_says_what_to_check(soulsync, http, c
     http.answers[SEARCH] = answer
     with pytest.raises(SoulSyncError) as error:
         soulsync.find_song("Gooba", "6ix9ine")
-    assert error.value.reason == ("SoulSync answered with an error, so its address in Settings and its API switch "
-                                  "need checking.")
+    assert error.value.reason == ("SoulSync answered with an error, so its address on the settings page, under Music, "
+                                  "and its API switch need checking.")
     assert str(answer[0]) in caplog.text
 
 
@@ -686,7 +686,7 @@ def test_an_address_which_cant_be_asked_says_so(soulsync, http, caplog, failure)
     http.fail = failure
     with pytest.raises(SoulSyncError) as error:
         soulsync.find_song("Gooba", "6ix9ine")
-    assert error.value.reason == "SoulSync's address in Settings doesn't look right."
+    assert error.value.reason == "SoulSync's address on the settings page, under Music, doesn't look right."
     assert "the-key" not in caplog.text
 
 

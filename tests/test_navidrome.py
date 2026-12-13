@@ -281,7 +281,7 @@ def test_liked_songs_with_none_liked_say_its_the_navidrome_user_nova_signs_in_as
     player = make_player({"getStarred2": {"starred2": {}}})
     assert player.play_playlist("liked songs") == {"success": False, "missing": True, "message": (
         "The Navidrome user Nova signs in as hasn't liked any songs. Like some as that user, "
-        "or have Nova sign in as you in Settings, under Music.")}
+        "or have Nova sign in as you on the settings page, under Music.")}
 
 
 def test_something_not_in_the_library_says_so(make_player):

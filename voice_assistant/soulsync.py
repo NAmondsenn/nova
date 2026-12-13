@@ -82,17 +82,18 @@ SET_UP = "Add its address on the settings page, under Music, and its key under K
 NOT_ANSWERING = "SoulSync isn't answering."
 # An error with no message of SoulSync's own, or an answer that isn't SoulSync's: its REST API switched off, its
 # address pointing at something else, or SoulSync failing.
-ANSWERED_WITH_ERROR = "SoulSync answered with an error, so its address in Settings and its API switch need checking."
+ANSWERED_WITH_ERROR = ("SoulSync answered with an error, so its address on the settings page, under Music, "
+                       "and its API switch need checking.")
 # An address requests can't ask at all - malformed - or https to a SoulSync which answers plain http.
-ADDRESS_WRONG = "SoulSync's address in Settings doesn't look right."
+ADDRESS_WRONG = "SoulSync's address on the settings page, under Music, doesn't look right."
 # Spoken, so each names a key as the settings page's Keys do, never by its name in .env.
-KEY_REFUSED = "SoulSync didn't accept its key, so SoulSync's key, under Keys in Settings, needs checking."
+KEY_REFUSED = "SoulSync didn't accept its key, so SoulSync's key, on the settings page, under Keys, needs checking."
 NOT_FOUND = "SoulSync couldn't find it."
 MCP_OFF = "SoulSync's MCP is off, so it can't download albums. Turn it on in SoulSync's settings."
 
 # The reasons a swap couldn't make SoulSync forget a song, listed with it on the settings page.
-ADMIN_REFUSED = ("SoulSync didn't accept Nova's admin profile, so the SoulSync admin password, under Keys in Settings, "
-                 "needs checking.")
+ADMIN_REFUSED = ("SoulSync didn't accept Nova's admin profile, so the SoulSync admin password, on the settings page, "
+                 "under Keys, needs checking.")
 ADMIN_NOT_ALLOWED = "SoulSync didn't let Nova's admin profile remove a song, so it needs admin rights."
 NOT_FORGOTTEN = "SoulSync couldn't forget the song's old copy."
 NOT_IN_MUSIC_FOLDER = "Nova couldn't tell SoulSync which file it was."
