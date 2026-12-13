@@ -2286,7 +2286,28 @@ def test_a_retry_forgets_the_copy_with_the_songs_own_id_even_when_a_try_is_liste
 
     swapper.retry(entry)
 
-    assert swapper.fakes.admin.forgot == [("endless", "Gunna", ENDLESS_REL)]
+    # The original first, then the try's copy.
+    assert swapper.fakes.admin.forgot == [("endless", "Gunna", ENDLESS_REL),
+                                          ("endless", "Gunna", "Gunna/The Last Wun/other.mp3")]
+
+
+def test_a_retry_forgets_the_rows_of_the_last_tries_copies_before_asking_again(make_swapper, music, store):
+    # A swap's last try only sets its copies aside: SoulSync still has rows for them, and its wishlist would drop
+    # the retry as already owned.
+    entry = _left_out_entry(make_swapper, store, music, forgotten=True)
+    attempt = {"original": "Gunna/The Last Wun/endless (2).mp3", "held": "Gunna/The Last Wun/endless (2).mp3",
+               "sidecars": [], "id": "t1"}
+    entry = {**entry, "held": entry["held"] + [attempt]}
+    swapper = make_swapper()
+    forgot_before_asking = []
+    swapper.fakes.soulsync.lands = [None]
+    swapper.fakes.admin.on_forget = lambda: forgot_before_asking.append(swapper.fakes.soulsync.requested == [])
+
+    swapper.retry(entry)
+
+    # The original's row was forgotten already, so only the try's is - and before SoulSync is asked.
+    assert swapper.fakes.admin.forgot == [("endless", "Gunna", "Gunna/The Last Wun/endless (2).mp3")]
+    assert forgot_before_asking == [True] and swapper.fakes.soulsync.requested == ["deezer-1"]
 
 
 def test_the_swapper_says_a_song_is_in_hand_from_its_start_to_its_end(make_swapper, music, store):

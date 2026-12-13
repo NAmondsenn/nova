@@ -613,8 +613,10 @@ class Swapper:
     def retry(self, entry: Dict, cancel: Optional[Callable[[], bool]] = None) -> Optional[Outcome]:
         """
         Asks again for a song which is Left out (decision 0044, section 5): its original is already
-        in .nova-held, so nothing is moved first. SoulSync forgets the original's row, if it hasn't,
-        then the song is fetched through the wishlist and every copy judged, as a swap does.
+        in .nova-held, so nothing is moved first. SoulSync forgets the original's row, if it hasn't, and
+        the row of every other copy held - the last try's were only set aside, and SoulSync's wishlist
+        would drop the request as already owned while it has a row for one - then the song is fetched
+        through the wishlist and every copy judged, as a swap does.
 
         An explicit copy ends it "swapped": the entry leaves the Left out list for Swapped, and the
         copies held stay held. Otherwise it ends as a swap does, with every new copy set aside too, and
@@ -639,7 +641,13 @@ class Swapper:
         if not (original and original.get("original") and original.get("held") and song_id and title):
             return None
         forgotten = bool(entry.get("forgotten"))
-        parts = self._parts(admin_needed=not forgotten)
+        artist = entry.get("artist") or ""
+        # Each copy whose row SoulSync may still have, the original first; one with no row is soon done.
+        rows = ([] if forgotten else [original]) + [saved for saved in held if saved is not original
+                                                    and isinstance(saved.get("original"), str)]
+        forget = [{"id": saved.get("id"), "title": title, "artist": artist, "rel": saved["original"]}
+                  for saved in rows]
+        parts = self._parts(admin_needed=bool(forget))
         if isinstance(parts, str):
             logger.info(f"{name} isn't asked for again now: {parts}")
             return None
@@ -648,13 +656,15 @@ class Swapper:
                 return None
             self._starting.add(song_id)
         try:
-            swap = {"key": uuid.uuid4().hex, "stage": FETCHING if forgotten else FORGETTING, "song_id": song_id,
+            swap = {"key": uuid.uuid4().hex, "stage": FORGETTING if forget else FETCHING, "song_id": song_id,
                     "name": name, "named": name, "satellite": None, "quiet": True, "title": title,
-                    "artist": entry.get("artist") or "", "album": entry.get("album"),
-                    "copy": {"id": song_id, "title": title, "artist": entry.get("artist") or "",
-                             "rel": original["original"]},
+                    "artist": artist, "album": entry.get("album"),
+                    "copy": forget[0] if forget else {"id": song_id, "title": title, "artist": artist,
+                                                      "rel": original["original"]},
                     "held": deepcopy(held), "tries": 0, "forgotten": forgotten,
                     "retry": {"at": entry.get("at"), "tried": entry.get("tried")}}
+            if forget[1:]:
+                swap["forget_too"] = forget[1:]
             with self._running_lock:
                 self._running.add(swap["key"])
                 if cancel is not None:
@@ -977,7 +987,11 @@ class Swapper:
                     return self._leave_out(swap, parts, reason)
                 # The original is the first copy forgotten; a later retry forgets it first if it wasn't.
                 swap["forgotten"] = True
-                if swap.get("pending"):
+                if swap.get("forget_too"):
+                    # A retry's other held copies, each forgotten in its turn before the song is asked for.
+                    swap["copy"] = swap["forget_too"].pop(0)
+                    self._next(swap, FORGETTING)
+                elif swap.get("pending"):
                     # Another clean copy the same try brought, set aside in its turn.
                     swap["copy"] = swap["pending"].pop(0)
                     self._next(swap, SETTING_ASIDE)
