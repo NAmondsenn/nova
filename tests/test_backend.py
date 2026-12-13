@@ -40,11 +40,13 @@ def test_with_no_command_the_brain_runs_until_stopped(monkeypatch, make_config):
     monkeypatch.setattr(backend, "Config", lambda: config)
     monkeypatch.setattr(backend.paths, "load_secrets", lambda: happened.append("secrets"))
     monkeypatch.setattr(backend, "setup_logging", lambda path: happened.append("logging"))
+    # Settings an update's new defaults would change are kept before anything reads them - the logs' first.
+    monkeypatch.setattr(backend, "keep_old_defaults", lambda given: happened.append(("kept", given)))
     monkeypatch.setattr(backend, "log_transcripts", lambda kept: happened.append(("transcripts", kept)))
     monkeypatch.setattr(backend.signal, "signal", lambda kind, handler: handlers.__setitem__(kind, handler))
     backend.main([])
 
-    assert happened == ["secrets", "logging", ("transcripts", False), ("made", config), "ran"]
+    assert happened == ["secrets", "logging", ("kept", config), ("transcripts", False), ("made", config), "ran"]
     # Ctrl+C and systemd's stop both end it properly.
     assert handlers == {signal.SIGINT: made[0].shutdown, signal.SIGTERM: made[0].shutdown}
 
@@ -66,6 +68,7 @@ def test_a_restart_from_the_settings_page_exits_with_the_status_systemd_restarts
     monkeypatch.setattr(backend, "Config", lambda: make_config(logging={"log_transcripts": False}))
     monkeypatch.setattr(backend.paths, "load_secrets", lambda: None)
     monkeypatch.setattr(backend, "setup_logging", lambda path: None)
+    monkeypatch.setattr(backend, "keep_old_defaults", lambda config: None)
     monkeypatch.setattr(backend, "log_transcripts", lambda kept: None)
     monkeypatch.setattr(backend.signal, "signal", lambda kind, handler: None)
     with pytest.raises(SystemExit) as stopped:

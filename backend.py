@@ -30,6 +30,7 @@ from typing import List, Optional
 from voice_assistant import paths
 from voice_assistant.brain import RESTART_EXIT_STATUS, Brain
 from voice_assistant.config import Config, ConfigError
+from voice_assistant.kept_settings import keep_old_defaults
 from voice_assistant.logging_setup import log_transcripts, setup_logging
 from voice_assistant.satellite_passwords import SatellitePasswords, name_problem
 
@@ -109,6 +110,8 @@ def main(argv: Optional[List[str]] = None):
         said += "" if said.endswith((".", "?")) else "."
         logger.error(f"{said} Nova hasn't started: put that right in the file, then start it again.")
         sys.exit(1)
+    # An install which ran before a default changed keeps what it had - before anything reads it.
+    keep_old_defaults(config)
     # Whether what's said, and the replies, are kept in the logs - see logging_setup.py.
     log_transcripts(config.section("logging").get("log_transcripts", True))
     brain = Brain(config)
