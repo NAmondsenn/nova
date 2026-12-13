@@ -658,12 +658,13 @@ class ActionExecutor:
             ring: The satellite it was set to ring on.
 
         Returns:
-            result, with " It'll ring on the {ring}." on its message if it was set and rings
-            on a satellite which isn't in the room of the one asked.
+            result, with " It'll ring on the Pi." on its message if it was set and rings on a
+            satellite which isn't in the room of the one asked - by what Nova calls it
+            elsewhere, not its machine name.
         """
         if not result.get("success") or ring is None or ring in self.room_of(self.satellite):
             return result
-        return {**result, "message": f"{result['message']} It'll ring on the {ring}."}
+        return {**result, "message": f"{result['message']} It'll ring on {self.spoken_name(ring)}."}
 
     @classmethod
     def tools(cls) -> Dict[str, Callable]:

@@ -859,10 +859,25 @@ def test_a_timer_set_at_the_pc_rings_on_the_pi():
 def test_a_timer_handed_to_another_room_says_so():
     clock = RecordingClock()
     actions = ActionExecutor(clock=clock, satellite="pc", ring_on=lambda name: "kitchen",
-                             room_of=lambda name: [name])
+                             room_of=lambda name: [name], spoken_name=lambda name: "the kitchen Pi")
     result = actions.execute(Action("set_timer", {"duration_seconds": 600}))
     assert clock.set == [("timer", "kitchen")]
-    assert result.say == "Timer set for 10 minutes. It'll ring on the kitchen."
+    assert result.say == "Timer set for 10 minutes. It'll ring on the kitchen Pi."
+
+
+def test_where_it_rings_is_said_by_the_name_nova_calls_the_satellite_elsewhere():
+    # It was the satellite's machine name, read out as written - "on the
+    # voice-assistant" - where every other reply says "the Pi", or the name given to
+    # it on the settings page.
+    clock = RecordingClock()
+    names = {"voice-assistant": "the Pi", "study": "Desk"}
+    actions = ActionExecutor(clock=clock, satellite="pc", ring_on=lambda name: "voice-assistant",
+                             room_of=lambda name: [name], spoken_name=names.get)
+    assert actions.execute(Action("set_timer", {"duration_seconds": 600})).say == \
+        "Timer set for 10 minutes. It'll ring on the Pi."
+    actions.ring_on = lambda name: "study"
+    assert actions.execute(Action("set_timer", {"duration_seconds": 600})).say == \
+        "Timer set for 10 minutes. It'll ring on Desk."
 
 
 def test_an_alarm_set_at_the_pc_rings_on_the_pi():
@@ -874,8 +889,9 @@ def test_an_alarm_set_at_the_pc_rings_on_the_pi():
     assert result.say == "7:00 AM."
 
     other = ActionExecutor(clock=clock, satellite="pc", ring_on=lambda name: "kitchen",
-                           room_of=lambda name: [name])
-    assert other.execute(Action("set_alarm", {"hour": 7, "minute": 0})).say == "7:00 AM. It'll ring on the kitchen."
+                           room_of=lambda name: [name], spoken_name=lambda name: "the kitchen Pi")
+    assert other.execute(Action("set_alarm", {"hour": 7, "minute": 0})).say == \
+        "7:00 AM. It'll ring on the kitchen Pi."
 
 
 def test_nothing_is_added_when_a_timer_wasnt_set_or_rings_where_asked():
@@ -3484,12 +3500,12 @@ def test_claude_is_never_offered_the_leave_reminder():
 def test_a_leave_reminder_set_at_the_pc_rings_where_its_timers_do():
     journeys = FakeJourneys()
     executor = ActionExecutor(journeys=journeys, satellite="pc", ring_on=lambda name: "kitchen",
-                              room_of=lambda name: [name])
+                              room_of=lambda name: [name], spoken_name=lambda name: "the kitchen Pi")
     params = {"place": "Work", "destination": "zone.work", "origin": "zone.home", "mode": "driving",
               "arrive": 1000.5, "leave_by": 900.5, "watch": True}
     result = executor.execute(Action("set_leave_reminder", params))
     assert journeys.reminded[0][7] == "kitchen"
-    assert result.say == "I'll remind you at 8:15 AM. It'll ring on the kitchen."
+    assert result.say == "I'll remind you at 8:15 AM. It'll ring on the kitchen Pi."
     # Handed to the Pi in the same room, there's nothing more to say.
     executor.ring_on, executor.room_of = (lambda name: "bedroom"), (lambda name: [name, "bedroom"])
     assert executor.execute(Action("set_leave_reminder", params)).say == "I'll remind you at 8:15 AM."
