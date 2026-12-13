@@ -76,6 +76,10 @@ class FakeLibrary:
     def song_file(self, song_id):
         return {"path": f"Artist/One/{song_id}.mp3", **self.files.get(song_id, FILE)}
 
+    def find_songs(self, title, artist, also=None):
+        return [song for songs in self.albums.values() for song in songs
+                if song.get("title") == title and song.get("artist") == artist]
+
     def start_scan(self):
         self.scans += 1
         return not self.scan_refused
@@ -1208,6 +1212,38 @@ def test_a_left_out_song_put_back_or_swapped_meanwhile_isnt_asked_for(make_check
     finished(check)
 
     assert len(check.fakes.swapper.retries) == 1
+
+
+@pytest.mark.parametrize("how", ["judged", "his word"])
+def test_a_left_out_song_with_an_explicit_copy_in_the_library_now_isnt_asked_for_again(make_check, store, how):
+    # Downloaded since under another id, or put there by hand: SoulSync would drop the request as owned.
+    left_out_entry(store, "l1", "A - Song", NOW - 40 * DAY, title="Song", artist="A")
+    if how == "judged":
+        store.set_verdict("x9", 4096, "2026-11-16T10:00:00Z", EXPLICIT, "A - Song")
+    else:
+        store.give_word("Artist/One/x9.mp3", 4096, "A - Song")
+    check = make_check(library=FakeLibrary({"Album": [{"id": "x9", "title": "Song", "artist": "A"}]}))
+
+    check.start()
+    finished(check)
+
+    assert check.fakes.swapper.retries == []
+    assert store.listed("only_clean") == []
+    [entry] = store.listed("swapped")
+    assert (entry["name"], entry["reason"]) == ("A - Song", "an explicit copy is already in the library")
+    # Its copies stay held, and listed: the only record of where they are. Not counted as this week's swap.
+    assert entry["held"][0]["held"] == "A/l1.mp3" and entry["at"] == 0
+
+
+def test_a_left_out_song_whose_copy_in_the_library_isnt_explicit_is_asked_for_again(make_check, store):
+    left_out_entry(store, "l1", "A - Song", NOW - 40 * DAY, title="Song", artist="A")
+    store.set_verdict("x9", 4096, "2026-11-16T10:00:00Z", Verdict("too_few", 2, 0), "A - Song")
+    check = make_check(library=FakeLibrary({"Album": [{"id": "x9", "title": "Song", "artist": "A"}]}))
+
+    check.start()
+    finished(check)
+
+    assert check.fakes.swapper.retries == ["l1"] and store.listed("swapped") == []
 
 
 # Judging the library once more (decision 0044, section 7)

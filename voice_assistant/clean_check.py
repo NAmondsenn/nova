@@ -517,6 +517,9 @@ class CleanCheck:
             if entry is None or self._being_swapped(song_id):
                 continue
             name = entry.get("name") or song_id
+            if self._explicit_copy_had(entry):
+                self._already_had(entry, name)
+                continue
             with self._lock:
                 self._progress["current"] = f"{name} (asking for it again)"
             try:
@@ -528,6 +531,45 @@ class CleanCheck:
             if outcome is not None:
                 logger.info(f"The library check asked for {name} again and it ended {outcome}"
                             + (f": {outcome.reason}" if outcome.reason else ""))
+
+    def _explicit_copy_had(self, entry: Dict) -> bool:
+        """
+        Whether Navidrome lists a copy of a Left out song, by its title and artist, which Nova judged explicit
+        with the file it has now, or which he put back on his word - downloaded since under another id, or put
+        there by hand. The library's songs are judged before the retries, so each has a fresh verdict by then.
+        Only explicit counts: too few swears, or nothing to judge, says nothing of a song once judged clean.
+        False if Navidrome can't be asked, when the song is asked for again as before.
+        """
+        library = self._library()
+        if library is None or not entry.get("title"):
+            return False
+        try:
+            for copy in library.find_songs(entry["title"], entry.get("artist") or None):
+                file = library.song_file(copy["id"])
+                if self._store.on_his_word(file.get("path"), file.get("size")):
+                    return True
+                if self._store.known(copy["id"], file.get("size"), file.get("updated")) and ((
+                        self._store.verdict(copy["id"]) or {}).get("verdict") or {}).get("kind") == "explicit":
+                    return True
+        except NAVIDROME_ERRORS as e:
+            logger.info(f"Couldn't look for an explicit copy of {entry.get('name')} in Navidrome "
+                        f"({type(e).__name__}), so it's asked for again")
+        return False
+
+    def _already_had(self, entry: Dict, name: str):
+        """
+        Takes a Left out song with an explicit copy in the library now off the Left out list, for Clean and
+        swapped, with nothing asked of SoulSync - its copies held and listed, as Put back leaves them.
+        """
+        logger.info(f"{name} has an explicit copy in the library now, so it isn't asked for again")
+        try:
+            # Listed before the Left out entry goes, so a list which can't be saved loses no held copy. Its time is
+            # 0, so the weekly note doesn't count it as Nova's swap.
+            self._store.add("swapped", name, "an explicit copy is already in the library", song_id=entry["song_id"],
+                            held=entry["held"], at=0)
+            self._store.discard("only_clean", entry["song_id"])
+        except OSError as e:
+            logger.error(f"Couldn't take {name} off the Left out list: {type(e).__name__}")
 
     def _listed(self, library: NavidromeLibrary) -> Optional[List[Dict]]:
         """
