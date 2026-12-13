@@ -382,7 +382,7 @@ No repo code. Needs his named job ("run the foreground test on the PC"). Proves 
   - "search Google for Stevenage fixtures".
   - "close Calculator", and "close this" on a Notepad window with unsaved text (Notepad asks to save).
   - "go to sleep" at the PC (the reply is heard, then sleep), and "I'm going to sleep" (nothing).
-  - "shut down" (asks) and "no".
+  - Not said aloud: "shut down" asking first is proved by its tests, as a power word said as a check can take the PC down with whatever is open.
   - "volume up" at the PC (Windows changes, Pi doesn't), "volume down on the Pi" at the PC, and "mute" / "unmute" at both.
   - Mark the ones that make sound in his room.
 - Also check once, read-only, that HASS.Agent's `media_player.windows_pc` `volume_level` is still wrong while Windows is not at 0 (the spec's reason for Core Audio) and write the result into 0034.

@@ -158,7 +158,7 @@ Steps the script takes, in order (spec section 5): read `job.json` with the venv
 - Create: `docs/decisions/0042-the-mac-updates-itself.md` (0040's shape: context, his decision B, builder's choices with Task 0's result, known limits from the spec, anti-goals, setting it up)
 - Modify: `docs/release-checklist.md` (checks numbered from the highest on main, 193 today), `docs/roadmap.md` (0042), 0040's choice 5 line "the Mac says none until it has an installer" gets "(until 0042)", `scripts/deploy_mac.sh` header (first install and mending only)
 
-- [ ] **Step 1:** Write the record and the checks: an update with Nova running; the Mac asleep at the press catching up on wake; a take-back with a throwaway commit whose satellite won't reconnect; an update changing `nova_launcher.swift` keeping the microphone, "close this" and shut down; Nova quit (catches up when opened); a busy Mac holding the restart; the Mac row in each state; the bootstrap deploy asking for the grants once.
+- [ ] **Step 1:** Write the record and the checks: an update with Nova running; the Mac asleep at the press catching up on wake; a take-back with a throwaway commit whose satellite won't reconnect; an update changing `nova_launcher.swift` keeping the microphone and "close this" (Automation, which only shut down and restart use, is never said as a check); Nova quit (catches up when opened); a busy Mac holding the restart; the Mac row in each state; the bootstrap deploy asking for the grants once.
 - [ ] **Step 2:** Whole suite on the Pi, London then `TZ_OVERRIDE=UTC`, under the load limits; ruff; `node --test tests/web/`. Expected: all pass, same skips as main.
 - [ ] **Step 3:** Commit "0042: the Mac updates itself".
 
