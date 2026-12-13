@@ -6693,11 +6693,12 @@ def _over_a_reply(brain, connect, make_session, *texts, ready=True, setup=None):
     return session, pi
 
 
-def _open_microphone(pi, after=2):
+def _open_microphone(pi, after=2, talking=None):
     """
     Has the satellite send what its open microphone hears, into whichever listen is the brain's, from once
     the brain has asked it to listen `after` times: quiet without end, and whatever the test puts in the
-    queue returned, in its place, as it comes.
+    queue returned, in its place, as it comes. While talking, an Event, is set, what it hears between is a
+    voice which goes on, rather than quiet.
     """
     heard = queue.Queue()
 
@@ -6708,7 +6709,7 @@ def _open_microphone(pi, after=2):
                 try:
                     pi.send_audio(heard.get_nowait())
                 except queue.Empty:
-                    pi.send_audio(np.zeros(800, np.int16))
+                    pi.send_audio(np.full(800, 8000 if talking is not None and talking.is_set() else 0, np.int16))
                     time.sleep(0.05)
         except (OSError, ValueError):
             pass
@@ -7172,11 +7173,19 @@ class _LateWords(FakeTranscription):
 def test_a_voice_still_going_as_the_reply_ends_starts_the_next_turn(brain, connect, make_session):
     # His words, still to be heard as the reply ends - so it stays dipped and carries on to its end.
     session, pi = _over_a_reply(brain, connect, make_session, _LateWords("Hang on"), "Hang on, and Tuesday?")
-    heard = _open_microphone(pi)
+    talking = threading.Event()
+    heard = _open_microphone(pi, talking=talking)
     reply = pi.messages("play_stream")[1]["id"]
     heard.put(said(seconds=1.0, before=0.96, after=0))
+    # And he talks on until the next turn has begun. A second of his voice, sent at once and then quiet,
+    # left the reply's end to race the second of quiet after a voice which has his words judged: lost on a
+    # busy machine, they were judged while the reply still played, and stopped it. Now his voice can't end
+    # before the reply has.
+    talking.set()
     assert wait_for(lambda: _fades(pi, reply))
     pi.say("played", id=reply)
+    assert wait_for(lambda: len(brain.stt.made) >= 4, seconds=TURNS)
+    talking.clear()
     assert wait_for(lambda: len(pi.messages("play_stream")) >= 3, seconds=TURNS)
     # Never stopped, nor brought back up once it had finished.
     assert not _stopped(pi, reply) and _fades(pi, reply) == [(0.21, 0.05)]
