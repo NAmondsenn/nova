@@ -782,7 +782,10 @@ class LLMHandler:
             # Only here, so a conversation at another satellite, and ordinary requests, are never
             # answered by the bigger model.
             model = self.open_conversation.model(self.model_name) if talking else self.model_name
-            can_move_up = talking and not self.open_conversation.bigger
+            # Which conversation, by its number, so a move up Claude asks for is never the next one's,
+            # should this end and another begin here while it's asked.
+            number = self.open_conversation.number_at(self.satellite) if talking else None
+            can_move_up = number is not None and not self.open_conversation.bigger
 
             # Maintains a conversation history to provide context for the model's responses.
             messages = []
@@ -919,14 +922,14 @@ class LLMHandler:
             # reply. Before anything else of this response is read, so nothing else it called is run
             # and nothing of it is kept - the history only has the second answer, one exchange for the
             # turn. What's said first is said before that request is made, not after.
-            # Only this satellite's conversation is moved, so one which ended while this was being asked, and
-            # another begun elsewhere, is left on the usual model.
+            # Only this satellite's conversation is moved, and only the one this was asked in, so one which
+            # ended while this was being asked, and another begun elsewhere or here, is left on the usual model.
             if (can_move_up and stop_reason not in STOPPED_SHORT and any(use.name == THINK_HARDER for use in uses)
-                    and self.open_conversation.move_up(self.satellite)):
+                    and self.open_conversation.move_up(self.satellite, number=number)):
                 logger.info("Claude asked to think harder, so the bigger model is asked instead")
                 self._say_first(LET_ME_THINK)
                 # Not if it ended while that was said, which would ask the same model again - and again.
-                if self._talking_here() and self.open_conversation.bigger:
+                if self.open_conversation.number_at(self.satellite) == number and self.open_conversation.bigger:
                     return self.process_query(text, context=context, lights=lights, read=read,
                                               playing=playing, device=device)
 

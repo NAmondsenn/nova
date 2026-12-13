@@ -5378,6 +5378,96 @@ def test_a_session_let_go_of_leaves_the_next_conversation_at_its_satellite_alone
     assert given[-1] == []
 
 
+def test_a_turn_whose_conversation_ended_as_it_was_answered_isnt_noted_in_the_next_one_begun_there(
+        brain, connect, make_session):
+    # Switched off in Home Assistant while "let's make a plan" was being answered, and the turn then began the
+    # next conversation itself: heard in the one before, it was noted as the new one's first exchange, and went
+    # into its plan.
+    ended, noted = [], []
+    talk = brain.open_conversation = OpenConversation(
+        lambda: {"enabled": True}, ended=lambda exchanges, number: ended.append(exchanges),
+        answered=lambda exchanges, number: noted.append(exchanges))
+    satellite, pi = connect(conversations=True)
+    session = make_session(satellite)
+    here = satellite.name
+    assert talk.start(here) == "started"
+
+    class EndedAndBegunAgain(ScriptedConversation):
+        def handle(self, text, follow_up=False, timeline=None):
+            self.heard.append((text, follow_up))
+            # As the switch does, from Home Assistant's thread - and then the turn's own start.
+            talk.end("switch", satellite=here)
+            assert talk.start(here) == "started"
+            return Reply(say="Go ahead. I'll write it up as we go.")
+
+    session.conversation = EndedAndBegunAgain()
+    brain.stt.texts = ["Let's make a plan."]
+    feed = AudioFeed()
+    feed.feed(said())
+    feed.end()
+    session._handle_interaction(feed, timeline=FakeTimeline())
+
+    assert session.conversation.heard == [("Let's make a plan.", False)] and talk.on_at(here)
+    # Nothing for a plan to be kept up to date from, and nothing in the new conversation as it ends.
+    assert noted == []
+    talk.end("said")
+    assert ended[-1] == []
+
+
+class _Plans:
+    """Stands in for Plans: which conversations were asked to be written up, each "over" unless it's on."""
+
+    ready = True
+
+    def __init__(self, talk):
+        self.talk = talk
+        self.marked = []
+
+    def mark(self, satellite, number):
+        self.marked.append(number)
+        return "started" if self.talk.number_at(satellite) == number else "over"
+
+    def writing(self, number):
+        return False
+
+
+def test_a_slow_turn_of_a_session_let_go_of_cant_end_move_up_or_mark_the_next_conversation_there(
+        brain, connect, make_session):
+    # Its satellite connected again while a web search or the bigger model was waited for, and the new session
+    # began a conversation of its own: what the old turn then runs was asked for in the one before.
+    brain.open_conversation = talk = OpenConversation(lambda: {"enabled": True})
+    brain.plans = plans = _Plans(talk)
+    satellite, pi = connect(conversations=True)
+    session = make_session(satellite)
+    here = satellite.name
+    assert talk.start(here) == "started"
+    results = []
+
+    class LetGoOfMidTurn(ScriptedConversation):
+        def handle(self, text, follow_up=False, timeline=None):
+            self.heard.append((text, follow_up))
+            # As Brain._let_go does - and then the new session's start.
+            session.close()
+            session.satellite.close()
+            talk.end("gone", satellite=here)
+            assert talk.start(here) == "started"
+            results.extend(session.actions.execute(Action(tool))
+                           for tool in ("end_conversation", "use_bigger_model", "write_up_plan"))
+            return Reply(say="Okay.")
+
+    session.conversation = LetGoOfMidTurn()
+    brain.stt.texts = ["Write that up, then that's all."]
+    thread = running(session)
+    pi.wake(said())
+    thread.join(TURNS)
+
+    assert not thread.is_alive() and len(session.conversation.heard) == 1
+    # Still on, on the usual model, and not marked to be written up.
+    assert talk.on_at(here) and not talk.bigger
+    assert talk.number_at(here) not in plans.marked
+    assert [result.ok for result in results] == [False, False, False]
+
+
 def _let_go_of_mid_turn(brain, connect, make_session, start):
     """
     A session whose satellite drops and connects again while its "let's talk" turn is still being answered: the

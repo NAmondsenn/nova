@@ -1892,6 +1892,24 @@ def test_think_harder_isnt_asked_again_if_the_conversation_ended_meanwhile(make_
     assert (result["response"], result["actions"]) == ("Okay.", [])
 
 
+def test_think_harder_never_moves_up_the_next_conversation_begun_there_meanwhile(make_config, clock):
+    # Ended from elsewhere while Claude was asked, and another begun at the same satellite: the move was asked
+    # for in the one before, and the new one stays on the usual model.
+    handler, conversation, _ = _planner(make_config, clock)
+
+    class EndingAndBeginning(FakeClient):
+        def create(self, **request):
+            reply = super().create(**request)
+            conversation.end("switch")
+            conversation.start("pc")
+            return reply
+
+    handler.client = EndingAndBeginning([_reply("Okay.", _tool("think_harder"))])
+    result = handler.process_query("help me plan my week")
+    assert not conversation.bigger and len(handler.client.requests) == 1
+    assert (result["response"], result["actions"]) == ("Okay.", [])
+
+
 def test_the_tool_is_hidden_when_it_may_not_move_itself(make_config, clock):
     settings = {"enabled": True, "switch_itself": False}
     conversation = OpenConversation(lambda: settings)

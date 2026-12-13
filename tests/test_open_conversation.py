@@ -261,6 +261,35 @@ def test_a_late_turn_from_another_satellite_isnt_noted_in_this_conversation():
     assert [e["user"] for e in given[0]] == ["new"]
 
 
+def test_a_late_turn_of_the_conversation_before_at_the_same_satellite_is_told_apart_by_its_number():
+    # A turn still being answered when its conversation ended and another began at the same satellite: only
+    # the conversation's number tells them apart, and what it asks for must not fall to the next one.
+    given, noted = [], []
+    conversation, clock, _ = make(ended=kept(given), answered=kept(noted))
+    conversation.start("pc")
+    first = conversation.number_at("pc")
+    conversation.end("switch")
+    conversation.start("pc")
+    second = conversation.number_at("pc")
+    clock.now += 100
+
+    conversation.answered("late", "reply", "claude-haiku-5-5", satellite="pc", number=first)
+    assert conversation.idle_in() == 200 and noted == []
+    assert [conversation.not_for_nova(satellite="pc", number=first) for _ in range(3)] == [False, False, False]
+    assert not conversation.move_up("pc", number=first) and not conversation.bigger
+    assert conversation.end("said", satellite="pc", number=first) is False and conversation.on_at("pc")
+
+    # A turn of the one which is on counts as it does without a number.
+    conversation.answered("new", "reply", "claude-haiku-5-5", satellite="pc", number=second)
+    assert conversation.idle_in() == 300 and len(noted) == 1
+    assert conversation.move_up("pc", number=second) and conversation.bigger
+    assert not conversation.move_down("pc", number=first) and conversation.bigger
+    assert conversation.move_down("pc", number=second) and not conversation.bigger
+    assert [conversation.not_for_nova(satellite="pc", number=second) for _ in range(3)] == [False, False, True]
+    assert conversation.end("said", satellite="pc", number=second) is True
+    assert [e["user"] for e in given[-1]] == ["new"]
+
+
 def test_an_end_for_another_satellite_ends_nothing():
     # The Pi going, say, just as a conversation starts at the PC.
     given = []

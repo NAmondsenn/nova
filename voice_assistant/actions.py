@@ -653,6 +653,12 @@ class ActionExecutor:
         self.noted = noted
         self.updater = updater
         self.plans = plans
+        # Which open conversation the turn being answered was heard in, as OpenConversation numbers them,
+        # while the session answers one of a conversation's (see Session._reply_to): what the turn asks
+        # of its conversation - its end, the bigger model, the write-up - is asked of that one, never of
+        # another begun at the satellite since. None the rest of the time - an ordinary request, a routine
+        # run by itself, Home Assistant - for whichever is on here.
+        self.turn_conversation: Optional[int] = None
         # The music's level before "mute", for "unmute" to put it back to - see _mute_music.
         self._level_before_mute: Optional[int] = None
         # What was last asked, and what the assistant said - or the last alert, and
@@ -2832,7 +2838,8 @@ class ActionExecutor:
     )
     def end_conversation(self):
         # Where it's on here only: it may have ended, and another begun elsewhere, since the tool was offered.
-        if not self.conversation.end("said", satellite=self.satellite):
+        # And only the one the turn was heard in, should another have begun here.
+        if not self.conversation.end("said", satellite=self.satellite, number=self.turn_conversation):
             # It ended itself since the tool was offered.
             return ActionResult(False, UNAVAILABLE["conversation_open"])
         return ActionResult(True, CONVERSATION_ENDED)
@@ -2860,7 +2867,10 @@ class ActionExecutor:
     )
     def write_up_plan(self):
         # Tied to the conversation it was asked in, which may end before the mark: never the next one.
-        conversation = self.conversation.number_at(self.satellite)
+        # The one the turn was heard in, where the session says, which is "over" to the mark once it has ended.
+        conversation = self.turn_conversation
+        if conversation is None:
+            conversation = self.conversation.number_at(self.satellite)
         if conversation is None:
             return ActionResult(False, UNAVAILABLE["conversation_open"])
         started = self.plans.mark(self.satellite, conversation)
@@ -2890,13 +2900,13 @@ class ActionExecutor:
     @tool("Move the open conversation up to the bigger model.", needs="conversation_open", for_model=False)
     def use_bigger_model(self):
         # Where it's on here only: it may have ended, and another begun elsewhere, since it was asked for.
-        if not self.conversation.move_up(self.satellite):
+        if not self.conversation.move_up(self.satellite, number=self.turn_conversation):
             return ActionResult(False, UNAVAILABLE["conversation_open"])
         return ActionResult(True)
 
     @tool("Go back to the usual model in the open conversation.", needs="conversation_open", for_model=False)
     def use_quick_model(self):
-        if not self.conversation.move_down(self.satellite):
+        if not self.conversation.move_down(self.satellite, number=self.turn_conversation):
             return ActionResult(False, UNAVAILABLE["conversation_open"])
         return ActionResult(True, QUICK_ANSWERS)
 

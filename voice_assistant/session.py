@@ -2465,17 +2465,23 @@ class Session:
         self.heard = text
         self._show(f"You: {text}")
 
-        # Whether it was heard in an open conversation - not the turn which started one.
-        conversing = self._conversation_here()
+        # Which open conversation it was heard in, by its number - None for none, the turn which starts
+        # one included. Read before the reply is worked out, as the conversation may end while it is, and
+        # another begin here, which this turn was never in.
+        talk = self.brain.open_conversation
+        number = talk.number_at(self.satellite.name) if talk is not None else None
         # Everything between hearing the request and answering it - see conversation.py.
         with self._conversation_lock:
             # Only while this turn's own words are acted on, under the lock a routine run by itself
-            # holds too, so a note of its is never marked.
+            # holds too, so a note of its is never marked - nor its steps tied to this turn's
+            # conversation (see ActionExecutor.turn_conversation).
             self._cut_short = cut_short
+            self.actions.turn_conversation = number
             try:
                 reply = self.conversation.handle(text, follow_up=follow_up, timeline=timeline)
             finally:
                 self._cut_short = False
+                self.actions.turn_conversation = None
 
         if reply.listen_again:
             # Known to be a question before it's said, so an answer typed back while it
@@ -2494,8 +2500,8 @@ class Session:
             heard_over = self._say(say, timeline=timeline, listen=True)
         # Once it's said, talked over or not - or when there was nothing to say.
         self._run_after(reply.after)
-        if conversing:
-            self._noted_in_conversation(text, reply)
+        if number is not None:
+            self._noted_in_conversation(text, reply, number)
         # A question talked over goes unanswered.
         self._asked = bool(reply.listen_again) and heard_over is None
         if heard_over is not None:
@@ -2505,7 +2511,7 @@ class Session:
             return heard_over, bool(reply.listen_again)
         return None, bool(reply.listen_again)
 
-    def _noted_in_conversation(self, text: str, reply) -> None:
+    def _noted_in_conversation(self, text: str, reply, number: Optional[int] = None) -> None:
         """
         Notes a turn of an open conversation once its reply has been said: one Nova answered
         puts off the quiet spell, and is kept for the conversation's end; one Claude took for
@@ -2514,6 +2520,8 @@ class Session:
         Args:
             text: What the user said or typed.
             reply: The Reply to it.
+            number: Which conversation the turn was heard in (see OpenConversation.number_at), so it is
+                left out of another begun here since. None for whichever is on here.
         """
         talk = self.brain.open_conversation
         here = self.satellite.name
@@ -2522,11 +2530,11 @@ class Session:
             # satellite is the new session's, which this turn was never in.
             return
         if reply.not_for_me:
-            if talk.not_for_nova(satellite=here):
+            if talk.not_for_nova(satellite=here, number=number):
                 self.end_conversation("not for nova")
             return
         model = talk.model(self.llm.model_name) if reply.claude_answered else "local"
-        talk.answered(text, reply.say, model, satellite=here)
+        talk.answered(text, reply.say, model, satellite=here, number=number)
 
     @staticmethod
     def _run_after(after: List[Callable[[], Dict]]) -> None:

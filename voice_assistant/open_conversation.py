@@ -106,7 +106,7 @@ class OpenConversation:
         with self._lock:
             return self._bigger
 
-    def move_up(self, satellite: Optional[str]) -> bool:
+    def move_up(self, satellite: Optional[str], number: Optional[int] = None) -> bool:
         """
         Moves the conversation up to the bigger model, if one is on at this satellite.
 
@@ -114,30 +114,40 @@ class OpenConversation:
             satellite: Where the turn which asks for it was heard. A turn still being answered when
                 its conversation ended from another thread - and another began, at this satellite
                 or another - must not leave the bigger model on for what follows.
+            number: Which conversation that turn was heard in (see number_at), which tells it from
+                another begun at the same satellite since. None for whichever is on there.
 
         Returns:
-            Whether it was moved, False if none is on there.
+            Whether it was moved, False if none is on there, or it isn't that one.
         """
-        return self._move(satellite, True)
+        return self._move(satellite, True, number)
 
-    def move_down(self, satellite: Optional[str]) -> bool:
+    def move_down(self, satellite: Optional[str], number: Optional[int] = None) -> bool:
         """
         Moves the conversation back to the usual model, if one is on at this satellite.
 
         Args:
             satellite: Where the turn which asks for it was heard.
+            number: Which conversation that turn was heard in, as for move_up.
 
         Returns:
-            Whether it was moved, False if none is on there.
+            Whether it was moved, False if none is on there, or it isn't that one.
         """
-        return self._move(satellite, False)
+        return self._move(satellite, False, number)
 
-    def _move(self, satellite: Optional[str], bigger: bool) -> bool:
+    def _move(self, satellite: Optional[str], bigger: bool, number: Optional[int] = None) -> bool:
         with self._lock:
-            if satellite is None or self._satellite != satellite:
+            if satellite is None or self._satellite != satellite or self._another(number):
                 return False
             self._bigger = bigger
             return True
+
+    def _another(self, number: Optional[int]) -> bool:
+        """
+        Whether a turn heard in conversation `number` was heard in another than the one on now, so what it
+        asks for isn't this one's - never for None, a turn which doesn't say. Call with the lock held.
+        """
+        return number is not None and number != self._number
 
     def on_at(self, satellite: Optional[str]) -> bool:
         """Whether a conversation is on at this satellite. False for None."""
@@ -184,7 +194,8 @@ class OpenConversation:
         self._tell_changed()
         return "started"
 
-    def end(self, reason: str, satellite: Optional[str] = None, by: Optional[object] = None) -> bool:
+    def end(self, reason: str, satellite: Optional[str] = None, by: Optional[object] = None,
+            number: Optional[int] = None) -> bool:
         """
         Ends the conversation, handing what was said in it to the `ended` step.
 
@@ -196,14 +207,16 @@ class OpenConversation:
                 can't end that one.
             by: If given, it is ended only if this started it (see start), so a session let
                 go of ends only one it started itself.
+            number: If given, it is ended only if it is this one (see number_at), so a turn
+                which asks for the end of its own conversation never ends the next.
 
         Returns:
-            False if none was on (there, if given, and started by `by`, if given), when
-            nothing is called.
+            False if none was on (there, if given, started by `by`, if given, and with this
+            number, if given), when nothing is called.
         """
         cap = self._cap()
         with self._lock:
-            if self._satellite is None or satellite not in (None, self._satellite):
+            if self._satellite is None or satellite not in (None, self._satellite) or self._another(number):
                 return False
             if by is not None and self._by is not by:
                 return False
@@ -232,7 +245,8 @@ class OpenConversation:
                 # A thread which couldn't be woken must not stop a conversation starting or ending.
                 logger.error(f"The step for a conversation starting or ending failed: {type(e).__name__}")
 
-    def answered(self, user: str, assistant: str, model: str, satellite: Optional[str] = None):
+    def answered(self, user: str, assistant: str, model: str, satellite: Optional[str] = None,
+                 number: Optional[int] = None):
         """
         Notes a turn Nova answered, which puts off the quiet spell and ends the run of turns
         not meant for it. Does nothing if no conversation is on.
@@ -243,10 +257,12 @@ class OpenConversation:
             model: The model which answered.
             satellite: Where the turn was heard. If given and the conversation is on
                 elsewhere, the turn is from one which has ended, and is left out of this one.
+            number: Which conversation the turn was heard in (see number_at). If given and
+                another is on now, even at the same satellite, the turn is left out of it too.
         """
         cap = self._cap()
         with self._lock:
-            if self._satellite is None or satellite not in (None, self._satellite):
+            if self._satellite is None or satellite not in (None, self._satellite) or self._another(number):
                 return
             self._exchanges.append({"user": user, "assistant": assistant,
                                     "at": datetime.now().isoformat(timespec="seconds"), "model": model})
@@ -264,20 +280,22 @@ class OpenConversation:
                 # A plan which couldn't be kept up to date must not stop the turn.
                 logger.error(f"The step for a conversation's turn failed: {type(e).__name__}")
 
-    def not_for_nova(self, satellite: Optional[str] = None) -> bool:
+    def not_for_nova(self, satellite: Optional[str] = None, number: Optional[int] = None) -> bool:
         """
         Notes a turn Claude judged not meant for Nova. It doesn't put off the quiet spell.
 
         Args:
             satellite: Where the turn was heard. If given and the conversation is on
                 elsewhere, the turn is from one which has ended, and isn't counted.
+            number: Which conversation the turn was heard in, as for answered: one of another
+                than the one on now isn't counted either.
 
         Returns:
             True if it is the NOT_FOR_ME_MOST-th in a row, when the caller is to end the
             conversation. False if none is on.
         """
         with self._lock:
-            if self._satellite is None or satellite not in (None, self._satellite):
+            if self._satellite is None or satellite not in (None, self._satellite) or self._another(number):
                 return False
             self._not_for_me += 1
             return self._not_for_me >= NOT_FOR_ME_MOST
