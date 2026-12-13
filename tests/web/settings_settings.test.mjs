@@ -381,7 +381,7 @@ test("a choice is shown in proper words while what is saved stays the setting's 
   await shown.context.load();
   const texts = (key) => shown.input(key).children.map((option) => option.textContent);
   assert.deepEqual(texts("conversation.talk_over"),
-    ["Your voice, at a computer with headphones", "Your voice, anywhere", "The wake word or a press"]);
+    ["Your voice, with headphones", "Your voice, anywhere", "The wake word or a press"]);
   assert.deepEqual(texts("conversation.bigger_model"), ["Sonnet 5.5", "Opus 5.5"]);
   assert.deepEqual(texts("computer.search_site"), ["Google", "DuckDuckGo", "Bing"]);
   assert.deepEqual(texts("journeys.distance_unit"), ["Miles", "Kilometres"]);

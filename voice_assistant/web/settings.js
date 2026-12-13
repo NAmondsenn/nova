@@ -173,7 +173,7 @@ const SETTINGS_HINTS = { journeys: "Places are your zones in Home Assistant." };
 // still what is saved. A choice not here reads well as its word with a capital ("Navidrome").
 const CHOICE_WORDS = {
   "conversation.talk_over": {
-    voice_at_computers: "Your voice, at a computer with headphones",
+    voice_at_computers: "Your voice, with headphones",
     voice: "Your voice, anywhere",
     wake_word_or_press: "The wake word or a press",
   },
