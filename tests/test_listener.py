@@ -125,11 +125,21 @@ def test_a_worker_that_dies_mid_song_raises_and_the_next_song_gets_a_fresh_one(t
     """)
     listeners.append(heard)
 
-    with pytest.raises(ListenError):
+    with pytest.raises(ListenError) as raised:
         heard.transcribe(SECOND, timeout=10)
+    # The listening's own failure, not the song's, so it never counts towards doubt.
+    assert raised.value.broken
     assert heard.transcribe(SECOND, timeout=10) == "made it"
     first, second = pids(tmp_path)
     assert first != second and gone(first)
+
+
+def test_a_worker_that_cant_start_is_the_listenings_failure(tmp_path):
+    heard = Listener("models/nemotron", command=[str(tmp_path / "no-such-worker")])
+
+    with pytest.raises(ListenError, match="^couldn't start listening$") as raised:
+        heard.transcribe(SECOND, timeout=10)
+    assert raised.value.broken
 
 
 def test_a_worker_that_dies_before_reading_the_song_raises(tmp_path, listeners):
@@ -212,8 +222,10 @@ def test_a_workers_error_is_raised_with_its_reason_and_it_is_restarted(tmp_path,
     """)
     listeners.append(heard)
 
-    with pytest.raises(ListenError, match="^couldn't hear the song$"):
+    with pytest.raises(ListenError, match="^couldn't hear the song$") as raised:
         heard.transcribe(SECOND, timeout=10)
+    # This song's failure, which counts towards doubt while listening works.
+    assert not raised.value.broken
     assert heard.transcribe(SECOND, timeout=10) == "fine"
     first, second = pids(tmp_path)
     assert first != second and gone(first)
@@ -438,18 +450,20 @@ def test_decode_that_ffmpeg_fails_raises(monkeypatch):
     monkeypatch.setattr(listener.subprocess, "run", lambda command, **kwargs: subprocess.CompletedProcess(
         command, 1, b"", b"pipe:0: Invalid data found when processing input"))
 
-    with pytest.raises(ListenError, match="^couldn't decode the song$"):
+    with pytest.raises(ListenError, match="^couldn't decode the song$") as raised:
         decode(b"not a song")
+    assert not raised.value.broken
 
 
-def test_decode_without_ffmpeg_raises(monkeypatch):
+def test_decode_without_ffmpeg_raises_as_the_listenings_own_failure(monkeypatch):
     def run(command, **kwargs):
         raise FileNotFoundError("ffmpeg")
 
     monkeypatch.setattr(listener.subprocess, "run", run)
 
-    with pytest.raises(ListenError, match="^couldn't decode the song$"):
+    with pytest.raises(ListenError, match="^ffmpeg couldn't be run to decode the song$") as raised:
         decode(b"an mp3")
+    assert raised.value.broken
 
 
 class FakeNemotron:

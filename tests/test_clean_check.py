@@ -89,9 +89,14 @@ class FakeEars:
         self.busy = list(busy)
         # Set by a test to run as a song is heard.
         self.on_hear = None
+        # Why listening isn't working, set by a test, as Ears says it after songs in a row fail.
+        self.broken = None
 
     def busy_with_download(self):
         return self.busy.pop(0) if self.busy else False
+
+    def listening_broken(self):
+        return self.broken
 
     def hear(self, song, download=False):
         assert not download
@@ -748,6 +753,23 @@ def test_a_check_with_navidrome_gone_pauses_with_its_queue_and_carries_on_next_t
     state = finished(again)
     assert again.fakes.ears.heard == ["a1", "b1", "c1", "d1", "e1"] and library.pages == [0]
     assert state["done"] == 5 and state["paused"] is False and state["error"] is None
+
+
+def test_a_check_whose_listening_isnt_working_pauses_with_its_queue_and_says_why(make_check, store):
+    # A broken worker or ffmpeg would otherwise have each song fail, night after night.
+    ears = FakeEars()
+    check = make_check(ears=ears)
+    ears.on_hear = lambda song: setattr(ears, "broken", "the listening stopped part way through") \
+        if song["id"] == "b1" else None
+
+    check.start()
+    state = finished(check)
+
+    assert ears.heard == ["a1", "b1"]
+    assert state["paused"] is True and state["done"] == 2
+    assert state["error"] == ("Listening isn't working (the listening stopped part way through), so the check "
+                              "stopped here and carries on next time.")
+    assert [song["id"] for song in store.check()["queue"]] == ["c1", "d1", "e1"]
 
 
 def test_start_carries_a_paused_check_on_from_its_queue(make_check, store):

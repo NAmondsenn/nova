@@ -13,7 +13,8 @@ for again. A download's hearing goes ahead: the check waits while one is being h
 The check says nothing aloud and sends nothing to the phone; how it went is on the settings
 page. Its progress is saved after each song, so a restart carries it on from the song it was
 on, and the page's Stop ends it once the song it's on is done. With Navidrome out of reach it
-tries the same song again each minute for a while, then pauses, to carry on at the next start.
+tries the same song again each minute for a while, then pauses, to carry on at the next start. It
+pauses too once songs in a row can't be heard, as listening isn't working, and the page says why.
 """
 
 import logging
@@ -74,6 +75,8 @@ UNREACHED = "unreached"
 NO_NAVIDROME = "Navidrome isn't set up, so the library can't be checked."
 WENT_WRONG = "Something went wrong part way through the check, so it stopped."
 PAUSED = "Navidrome couldn't be reached, so the check stopped here and carries on next time."
+# Songs in a row couldn't be heard, so every song after would fail the same way (see Ears.listening_broken).
+LISTENING_BROKEN = "Listening isn't working ({reason}), so the check stopped here and carries on next time."
 
 
 def out_of_reach(error: Exception) -> bool:
@@ -408,6 +411,10 @@ class CleanCheck:
                 continue
             failures = 0
             self._update(queue=self._progress["queue"][1:], done=self._progress.get("done", 0) + 1)
+            broken = self._ears.listening_broken()
+            if broken:
+                self._pause(LISTENING_BROKEN.format(reason=broken))
+                return
         if not self._progress["queue"] and not self._ending():
             self._retry_left_out()
         self._ended()

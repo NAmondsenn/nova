@@ -58,7 +58,15 @@ DECODE_TIMEOUT = 300
 
 
 class ListenError(Exception):
-    """A song couldn't be heard. Its message is the reason, plain enough to be said."""
+    """
+    A song couldn't be heard. Its message is the reason, plain enough to be said. broken is True when
+    it's the listening itself which failed - no ffmpeg to run, a worker which couldn't start, died or
+    answered nonsense - not this song, so the failure says nothing of the song (see Ears).
+    """
+
+    def __init__(self, reason: str, broken: bool = False):
+        super().__init__(reason)
+        self.broken = broken
 
 
 def decode(audio: bytes, command: Optional[List[str]] = None) -> np.ndarray:
@@ -79,9 +87,13 @@ def decode(audio: bytes, command: Optional[List[str]] = None) -> np.ndarray:
     try:
         done = subprocess.run(_niced(command or DECODE), input=audio, capture_output=True,
                               timeout=DECODE_TIMEOUT)
-    except (OSError, subprocess.TimeoutExpired) as e:
+    except subprocess.TimeoutExpired as e:
         logger.warning(f"Couldn't decode a song to listen to: {type(e).__name__}")
         raise ListenError("couldn't decode the song") from e
+    except OSError as e:
+        # No ffmpeg, or one which can't be run: no song could be decoded.
+        logger.warning(f"Couldn't decode a song to listen to: {type(e).__name__}")
+        raise ListenError("ffmpeg couldn't be run to decode the song", broken=True) from e
     if done.returncode:
         logger.warning(f"Couldn't decode a song to listen to: "
                        f"{done.stderr[:2000].decode(errors='replace').strip()}")
@@ -214,7 +226,7 @@ class Listener:
                          if name in os.environ})
             except OSError as e:
                 logger.warning(f"Couldn't start the listening worker: {type(e).__name__}")
-                raise ListenError("couldn't start listening") from e
+                raise ListenError("couldn't start listening", broken=True) from e
             process = self._process
         threading.Thread(target=_log_complaints, args=(process.stderr,), daemon=True,
                          name="listener-log").start()
@@ -250,7 +262,8 @@ class Listener:
         if isinstance(line, Exception) and not isinstance(line, (OSError, ValueError)):
             logger.warning(f"Couldn't send a song to the listening worker: {type(line).__name__}")
         if isinstance(line, Exception) or not line:
-            raise ListenError("the listening stopped part way through")
+            # The worker died, or never got going: its model's folder wrong, or killed for memory.
+            raise ListenError("the listening stopped part way through", broken=True)
         try:
             answer = json.loads(line)
         except ValueError:
@@ -258,7 +271,7 @@ class Listener:
         if isinstance(answer, dict) and isinstance(answer.get("error"), str):
             raise ListenError(answer["error"])
         if not (isinstance(answer, dict) and isinstance(answer.get("text"), str)):
-            raise ListenError("the listening gave an answer that couldn't be read")
+            raise ListenError("the listening gave an answer that couldn't be read", broken=True)
         return answer["text"]
 
     def _end(self, process: subprocess.Popen):

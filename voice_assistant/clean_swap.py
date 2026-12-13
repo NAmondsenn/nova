@@ -65,6 +65,10 @@ FAILURES_ALLOWED = 3
 # What a not judged verdict's detail says when the failure counts towards that: the listening went wrong,
 # not Navidrome being out of reach, which is tried again without counting.
 LISTEN_FAILED = "listening failed"
+# Songs in a row whose listening fails before listening counts as not working: the library check then stops,
+# and no failure counts towards doubt until a song is heard to the end again - a broken worker or ffmpeg
+# would otherwise fail every song the same way, and take each out on its third night.
+FAILED_IN_A_ROW = 3
 
 # The reason of the verdict a file put back from Left out is given: his word, which no check judges
 # again until the file changes (decision 0044, section 6). It starts with one of clean_store.GIVEN_BY_HAND.
@@ -190,6 +194,12 @@ class Ears:
         # there are any, so a download is said sooner.
         self._downloads = 0
         self._count_lock = threading.Lock()
+        # Whether listening is known to work - a song heard to the end since it last failed for itself, or for
+        # FAILED_IN_A_ROW songs in a row - and how many songs in a row it has failed for, with the last reason.
+        # Only a failure while it works counts towards doubt: it is then the song's, not the listening's.
+        self._listening_works = False
+        self._failed_in_a_row = 0
+        self._last_failure = ""
 
     def busy_with_download(self) -> bool:
         """Whether a download's song is being heard, or waiting for the worker."""
@@ -222,6 +232,14 @@ class Ears:
             if download:
                 with self._count_lock:
                     self._downloads -= 1
+
+    def listening_broken(self) -> Optional[str]:
+        """
+        Why listening isn't working, once FAILED_IN_A_ROW songs in a row have failed to be heard - the last
+        one's reason, e.g. "the listening stopped part way through" - or None while it works, or no song has
+        failed that often. The library check stops on it, as every song after would fail the same way.
+        """
+        return self._last_failure if self._failed_in_a_row >= FAILED_IN_A_ROW else None
 
     def hear_each(self, copies: List[Dict], download: bool = False) -> List[Tuple[Verdict, Dict]]:
         """
@@ -298,15 +316,29 @@ class Ears:
         except NavidromeError as e:
             return self._not_judged(lyrics, thresholds, str(e)), file
         except ListenError as e:
-            return self._not_judged(lyrics, thresholds, str(e), counts=True), file
+            self._listening_failed(str(e), e.broken)
+            return self._not_judged(lyrics, thresholds, str(e), counts=self._listening_works), file
         except MusicFolderError as e:
             return self._not_judged(lyrics, thresholds, e.reason), file
         except requests.RequestException as e:
             # Its kind alone: the error itself can hold a signed address.
             return self._not_judged(lyrics, thresholds, f"couldn't reach Navidrome ({type(e).__name__})"), file
         if len(heard.split()) < HEARD_ENOUGH:
-            return self._not_judged(lyrics, thresholds, "heard too little", counts=True), file
+            self._listening_failed("heard too little", broken=False)
+            return self._not_judged(lyrics, thresholds, "heard too little", counts=self._listening_works), file
+        self._listening_works, self._failed_in_a_row = True, 0
         return replace(judge(lyrics, heard, thresholds), settled=settled), file
+
+    def _listening_failed(self, reason: str, broken: bool):
+        """
+        Notes a song which couldn't be heard. Listening is no longer known to work once it failed for itself
+        (ListenError.broken) or for FAILED_IN_A_ROW songs in a row - and the one which makes the row isn't
+        counted towards doubt either.
+        """
+        self._failed_in_a_row += 1
+        self._last_failure = reason
+        if broken or self._failed_in_a_row >= FAILED_IN_A_ROW:
+            self._listening_works = False
 
     def _compare(self, library: NavidromeLibrary, song: Dict) -> Tuple[Optional[str], str, Optional[object], bool]:
         """
@@ -389,8 +421,8 @@ class Ears:
             lyrics: The song's lyrics, or None.
             thresholds: The settings to judge by.
             reason: Why.
-            counts: Whether it's the listening which failed, which counts towards doubt - see
-                _count_failure.
+            counts: Whether the failure counts towards doubt - this song's listening failed while
+                listening works - see _count_failure.
         """
         if lyrics is None:
             return Verdict("not_judged", 0, 0, reason)
@@ -399,8 +431,8 @@ class Ears:
     def _count_failure(self, song: Dict, file: Optional[Dict], verdict: Verdict) -> Verdict:
         """
         Counts a failure to listen to a song whose lyrics have enough swears to judge it by, for its
-        file: the third such failure counts as doubt, and so as clean, so a song which can never be
-        heard isn't left in for good. Anything else is given back as it is.
+        file, while listening is known to work: the third such failure counts as doubt, and so as clean,
+        so a song which can never be heard isn't left in for good. Anything else is given back as it is.
 
         Returns:
             The verdict, or an "unsure" one in its place on the third failure.

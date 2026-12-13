@@ -280,10 +280,22 @@ def test_a_song_heard_saying_too_little_isnt_taken_for_clean(make_ears, store):
     assert not store.known("e1", 4096, "2026-11-16T10:00:00Z")
 
 
-def test_a_file_which_fails_to_be_checked_three_times_counts_as_doubt(make_ears, store):
-    ears = make_ears(listener=FakeListener([ListenError("listening took too long")]))
+def _other(number):
+    """Another song, heard fine between one song's failures, so listening is known to work."""
+    return {"id": f"o{number}", "title": f"Other {number}", "artist": "Artist", "duration": 120}
 
-    first, second = ears.hear(ENDLESS), ears.hear(ENDLESS)
+
+def test_a_file_which_fails_to_be_checked_three_times_counts_as_doubt(make_ears, store):
+    # Each failure comes after another song was heard to the end, so it is this file's, not the listening's.
+    timeout = ListenError("listening took too long")
+    ears = make_ears(listener=FakeListener([EXPLICIT_HEARD, timeout, EXPLICIT_HEARD, timeout, EXPLICIT_HEARD,
+                                            timeout]))
+
+    ears.hear(_other(1))
+    first = ears.hear(ENDLESS)
+    ears.hear(_other(2))
+    second = ears.hear(ENDLESS)
+    ears.hear(_other(3))
     assert (first.kind, second.kind) == ("not_judged", "not_judged")
     third = ears.hear(ENDLESS)
 
@@ -293,12 +305,56 @@ def test_a_file_which_fails_to_be_checked_three_times_counts_as_doubt(make_ears,
     assert [entry["song_id"] for entry in store.listed("unsure")] == ["e1"]
 
 
+@pytest.mark.parametrize("reason, broken", [("couldn't start listening", True), ("listening took too long", False)])
+def test_a_file_whose_listening_fails_while_listening_has_never_worked_is_never_counted_as_doubt(make_ears, store,
+                                                                                                reason, broken):
+    # No ffmpeg, a worker which can't start or dies, the model folder wrong: every song would go in three nights.
+    failure = ListenError(reason, broken=True) if broken else ListenError(reason)
+    ears = make_ears(listener=FakeListener([failure]))
+
+    assert [ears.hear(ENDLESS).kind for _ in range(4)] == ["not_judged"] * 4
+    assert store.listed("unsure") == []
+
+
+def test_listening_broken_for_itself_is_never_counted_even_after_it_worked(make_ears, store):
+    died = ListenError("the listening stopped part way through", broken=True)
+    ears = make_ears(listener=FakeListener([EXPLICIT_HEARD, died, EXPLICIT_HEARD, died, EXPLICIT_HEARD, died]))
+
+    kinds = []
+    for number in range(3):
+        ears.hear(_other(number))
+        kinds.append(ears.hear(ENDLESS).kind)
+
+    assert kinds == ["not_judged"] * 3 and store.listed("unsure") == []
+
+
+def test_three_songs_in_a_row_which_cant_be_heard_say_listening_isnt_working(make_ears, store):
+    timeout = ListenError("listening took too long")
+    ears = make_ears(listener=FakeListener([EXPLICIT_HEARD, timeout, timeout, timeout, EXPLICIT_HEARD]))
+    ears.hear(_other(0))
+
+    ears.hear(_other(1))
+    ears.hear(_other(2))
+    assert ears.listening_broken() is None
+    ears.hear(_other(3))
+
+    assert ears.listening_broken() == "listening took too long"
+    # The third wasn't counted towards doubt: listening is no longer known to work.
+    assert [(store.verdict(f"o{number}") or {}).get("failures") for number in (1, 2, 3)] == [1, 1, None]
+    ears.hear(_other(4))
+    assert ears.listening_broken() is None
+
+
 def test_failures_are_counted_for_the_same_file_only(make_ears, store):
     library = FakeLibrary()
-    ears = make_ears(library=library, listener=FakeListener([ListenError("listening took too long")]))
-    ears.hear(ENDLESS)
-    ears.hear(ENDLESS)
+    timeout = ListenError("listening took too long")
+    ears = make_ears(library=library, listener=FakeListener([EXPLICIT_HEARD, timeout, EXPLICIT_HEARD, timeout,
+                                                             EXPLICIT_HEARD, timeout]))
+    for number in range(2):
+        ears.hear(_other(number))
+        ears.hear(ENDLESS)
     library.files["e1"] = {"path": "a.mp3", "size": 9999, "updated": "2026-11-17T10:00:00Z"}
+    ears.hear(_other(2))
 
     assert ears.hear(ENDLESS).kind == "not_judged"
 
