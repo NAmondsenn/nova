@@ -52,6 +52,12 @@ LIGHTS_TIMEOUT = 1.5
 # nothing plays - as when nothing was caught at all.
 NOT_CAUGHT = "Sorry, I didn't catch that."
 
+# Said for an action which raised - see Conversation._execute.
+COULDNT_DO = "Sorry, I couldn't do that."
+
+# A routine's steps by their place, as said when one of them fails - routines.MOST_STEPS of them.
+STEP_PLACES = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth")
+
 # The whole of what may be said back to "Do you want me to download it?" to do it, and to leave it. Not
 # Clock.answer_to_offer, which takes "stop", "cancel" or "thanks" for a yes - harmless for a
 # reminder, but for a download it'd start one - and "yes" with a request after it ("yes, play
@@ -597,7 +603,7 @@ class Conversation:
         # to have landed first.
         self.music.wait()
         refused = ActionExecutor.routine_refusals() if in_routine else {}
-        results = [ActionResult(False, refused[action.tool]) if action.tool in refused else self.actions.execute(action)
+        results = [ActionResult(False, refused[action.tool]) if action.tool in refused else self._execute(action)
                    for action in actions]
         if not in_routine:
             return results
@@ -607,6 +613,18 @@ class Conversation:
         return [ActionResult(False, PC_NOT_IN_A_ROUTINE)
                 if result.ok and isinstance(result.ask_first, Action) and result.ask_first.tool == "press_pc_button"
                 else result for result in results]
+
+    def _execute(self, action: Action) -> ActionResult:
+        """
+        Runs one action, a fault in it said as not done - so the rest of the turn, or of a routine, still runs
+        and is said. Claude's tool calls aren't checked for type, and "loud" for a number would otherwise end
+        the turn with the others unconfirmed.
+        """
+        try:
+            return self.actions.execute(action)
+        except Exception:
+            logger.exception(f"{action.tool} failed")
+            return ActionResult(False, COULDNT_DO)
 
     def run_routine(self, routine: Dict, timeline: Optional[Timeline] = None) -> Reply:
         """
@@ -623,8 +641,14 @@ class Conversation:
         """
         logger.info(f"Running the {routine['name']} routine", extra=TRANSCRIPT)
         said, shown, sounds, after = [], [], [], []
-        for step in routine["steps"]:
-            reply = self.handle(step, timeline=timeline, in_routine=True)
+        for number, step in enumerate(routine["steps"]):
+            # One step's fault is said by its place, and the steps after it still run.
+            try:
+                reply = self.handle(step, timeline=timeline, in_routine=True)
+            except Exception:
+                logger.exception(f"Step {number + 1} of the {routine['name']} routine failed")
+                reply = Reply(say=f"The {STEP_PLACES[number]} step didn't work." if number < len(STEP_PLACES)
+                              else f"Step {number + 1} didn't work.")
             self.progress()
             said.append(reply.say)
             shown.append(reply.shown)

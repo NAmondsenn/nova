@@ -909,6 +909,51 @@ def test_a_routines_steps_are_each_done_as_if_said_and_their_answers_said_togeth
     assert reply.say == "It's sunny." and reply.sounds == [("success_chime.wav", "general")]
 
 
+class RaisingActions(FakeActions):
+    """Runs every action, but the one named raises, as a tool given a word for a number would."""
+
+    def __init__(self, raises, results=None):
+        super().__init__(results)
+        self.raises = raises
+
+    def execute(self, action):
+        result = super().execute(action)
+        if action.tool == self.raises:
+            raise ValueError("could not convert string to float: 'loud'")
+        return result
+
+
+def test_a_tool_which_raises_is_said_not_done_and_the_rest_of_the_turn_still_runs(caplog):
+    # It ended the turn with the session's "Sorry, something went wrong there.", the actions
+    # before it done and unconfirmed, those after it never run.
+    llm = FakeLLM(_answer("Okay.", Action("set_timer", {}), Action("set_volume", {"amount": "loud"}),
+                          Action("control_playback", {"action": "pause"})))
+    actions = RaisingActions("set_volume", {"set_timer": ActionResult(True, "Timer set for 10 minutes."),
+                                            "control_playback": ActionResult(True, "Paused.")})
+    with caplog.at_level(logging.ERROR):
+        reply = _conversation(llm=llm, actions=actions).handle("set a timer, turn it up and pause")
+    assert actions.run == ["set_timer", "set_volume", "control_playback"]
+    assert reply.say == "Timer set for 10 minutes. Sorry, I couldn't do that. Paused."
+    assert "set_volume" in caplog.text
+
+
+def test_a_routine_step_which_raises_says_which_and_the_later_steps_still_run(caplog):
+    # One step raising lost what the earlier steps would have said, skipped every later one and
+    # said nothing at all.
+    class RaisingIntents(FakeIntents):
+        def match(self, text, only=None):
+            if text == "pause":
+                raise RuntimeError("a fault in a rule")
+            return super().match(text, only)
+
+    llm = FakeLLM(_answer("It's sunny."), _answer("Lights on."))
+    with caplog.at_level(logging.ERROR):
+        reply = _conversation(intents=RaisingIntents(), llm=llm, routines=FakeRoutines(MORNING)).handle("good morning")
+    assert llm.asked == ["what's the weather", "turn on the lights"]
+    assert reply.say == "It's sunny. The second step didn't work. Lights on."
+    assert "Good morning" in caplog.text
+
+
 def test_a_routine_step_removing_an_event_asks_first():
     # A routine is run for him, but a step which removes an event still waits for his OK.
     class RemovingCalendar(FakeCalendar):
