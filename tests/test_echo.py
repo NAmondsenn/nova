@@ -364,6 +364,8 @@ def test_one_match_doesnt_make_a_loudspeaker_of_headphones_found_since_the_devic
     _play_unheard(canceller, _music(16.0))
     assert canceller.unheard and canceller.ready
     _measuring(monkeypatch, canceller, [1650, None, 5000, None])
+    # Only these measurements' lines are read: finding the headphones, above, said so once already.
+    caplog.clear()
     with caplog.at_level(logging.INFO, logger="voice_assistant.echo"):
         for _ in range(4):
             canceller.measure()
