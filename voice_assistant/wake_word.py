@@ -288,10 +288,11 @@ class WakeWordDetector:
         Args:
             until: Called between each 80ms - listening stops once it returns True.
                 For hearing the wake word over a reply, until the reply has
-                finished. Called every quarter of a second, too, while the next 80ms
-                is waited for and the microphone gives nothing, so one which has
-                died doesn't keep the satellite from being stopped or restarted.
-                None listens until the wake word is heard.
+                finished. Called while the next 80ms is waited for, too - as each
+                block of it arrives, about twice in every 80ms, and every quarter of a
+                second while the microphone gives nothing - so one which has died
+                doesn't keep the satellite from being stopped or restarted, and so it
+                must cost next to nothing. None listens until the wake word is heard.
 
         Returns:
             The confidence score as a float, or None if `until` stopped it first.

@@ -394,9 +394,12 @@ class Microphone:
         reopening the stream along the way if it seems to have died.
 
         Args:
-            until: Called each time the wait for them has gone a quarter of a second with
-                not enough heard - the wait is given up once it returns True. None waits
-                for as long as it takes, which with no microphone is for ever.
+            until: Called each time the wait for them ends with not enough heard yet - the
+                wait is given up once it returns True. That is whenever a block of audio
+                arrives which doesn't complete them, so every 30ms or so while a longer
+                read fills, and every quarter of a second while nothing arrives at all: it
+                must cost next to nothing. None waits for as long as it takes, which with
+                no microphone is for ever.
 
         Returns:
             Tuple of (where the samples actually start, the samples). That's later
@@ -481,9 +484,11 @@ class MicrophoneReader:
 
         Args:
             count: How many samples to read.
-            until: Called every quarter of a second while they haven't all been heard yet:
-                the wait is given up once it returns True, as the wake word's listening
-                is. Without it a microphone which gives nothing is waited on for ever.
+            until: Called while they haven't all been heard yet - each time more audio
+                arrives which doesn't complete them, and every quarter of a second while
+                none does, so it must cost next to nothing. The wait is given up once it
+                returns True, as the wake word's listening is. Without it a microphone
+                which gives nothing is waited on for ever.
 
         Returns:
             16-bit samples at 16kHz - or None if `until` gave the wait up, with the
