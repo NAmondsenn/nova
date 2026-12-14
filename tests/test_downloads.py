@@ -20,7 +20,7 @@ from voice_assistant.actions import Action
 from voice_assistant.clean_ear import Verdict
 from voice_assistant.clean_store import CleanStore
 from voice_assistant.clean_swap import Ears, Outcome
-from voice_assistant.downloads import NOT_SET_UP, POLL_EVERY, SCAN_AFTER, Downloads, Wanted, _bare_title
+from voice_assistant.downloads import NOT_SET_UP, PHONE, POLL_EVERY, SCAN_AFTER, Downloads, Wanted, _bare_title
 from voice_assistant.navidrome import NavidromeLibrary
 from voice_assistant.soulsync import (KEY_REFUSED, MCP_OFF, NOT_ANSWERING, NOT_FOUND, AlbumRequest, SongRequest,
                                       SoulSync, SoulSyncError)
@@ -661,6 +661,210 @@ def test_a_song_soulsync_found_but_couldnt_request_is_named_as_found(watching, c
     assert said == [("kitchen", f"I couldn't download endless by Gunna. {KEY_REFUSED}")]
 
 
+# A track already chosen, which Nova's page and Home Assistant hand over (decision 0048)
+
+SONG_ONE = {"id": "s1", "title": "Song One", "artist": "Artist One", "album": "Album One", "explicitStatus": "explicit"}
+SONG_ONE_CLEAN = {"id": "s2", "title": "Song One", "artist": "Artist One", "album": "Album One (Clean)",
+                  "explicitStatus": ""}
+SONG_ONE_WANTED = Wanted("Song One", "Artist One", "track")
+SONG_ONE_NAMES = (("Song One", "Artist One"),)
+# The track the user tapped, as the search gave it.
+SONG_ONE_CHOSEN = SongRequest("Song One", "Artist One", {"id": "t1", "name": "Song One", "artists": ["Artist One"]})
+
+
+def _chosen_soulsync():
+    """A SoulSync which has searched for nothing, as the chosen track is the one it would request."""
+    soulsync = FakeSoulSync()
+    soulsync.found = SONG_ONE_CHOSEN
+    return soulsync
+
+
+def test_chosen_track_skips_the_search(watching, clock, said):
+    soulsync = _chosen_soulsync()
+    library = FakeLibrary(clock, songs=[[], [], [SONG_ONE]], names=SONG_ONE_NAMES)
+
+    result = watching(soulsync, library)._watch(SONG_ONE_WANTED, PHONE, chosen=SONG_ONE_CHOSEN)
+
+    assert result == "Song One by Artist One has been downloaded."
+    assert soulsync.searched == [] and soulsync.requested == [("Song One", "Artist One")]
+    assert said == [(PHONE, "Song One by Artist One requested."), (PHONE, "Song One by Artist One has been downloaded.")]
+
+
+def test_chosen_track_is_named_as_it_was_chosen_not_as_asked(watching, clock, said):
+    # The words asked for are only a label: what's looked for and said is the track tapped.
+    chosen = SongRequest("Song One (Live)", "Artist One", {"id": "t2", "name": "Song One (Live)"})
+    soulsync = FakeSoulSync()
+    soulsync.found = chosen
+    live = dict(SONG_ONE, id="s3", title="Song One (Live)")
+
+    watching(soulsync, FakeLibrary(clock, songs=[[], [live]], names=(("Song One", "Artist One"),)))._watch(
+        SONG_ONE_WANTED, "kitchen", chosen=chosen)
+
+    assert said[0] == ("kitchen", "Song One (Live) by Artist One requested.")
+    assert soulsync.searched == [] and soulsync.requested == [("Song One (Live)", "Artist One")]
+
+
+def test_chosen_track_still_looks_in_navidrome_first(watching, clock, said, store):
+    heard_clean(store, SONG_ONE_CLEAN)
+    soulsync = _chosen_soulsync()
+    library = FakeLibrary(clock, songs=[[SONG_ONE_CLEAN, SONG_ONE]], names=SONG_ONE_NAMES)
+
+    result = watching(soulsync, library)._watch(SONG_ONE_WANTED, PHONE, chosen=SONG_ONE_CHOSEN)
+
+    assert result == "You've already got Song One by Artist One."
+    assert said == [(PHONE, "You've already got Song One by Artist One.")]
+    assert soulsync.searched == [] and soulsync.requested == [] and clock.time == 0
+
+
+def test_chosen_track_only_clean_runs_the_swap(watching, clock, said, store, ears, swapper):
+    # Heard clean before, so the explicit one is wanted: the clean copy is swapped, as for a voice request.
+    heard_clean(store, SONG_ONE_CLEAN)
+    ears.kinds["s2"] = "clean"
+    soulsync = _chosen_soulsync()
+
+    result = watching(soulsync, FakeLibrary(clock, songs=[[SONG_ONE_CLEAN]], names=SONG_ONE_NAMES))._watch(
+        SONG_ONE_WANTED, PHONE, chosen=SONG_ONE_CHOSEN)
+
+    assert result == "Song One by Artist One has been downloaded."
+    assert said == [(PHONE, "Song One by Artist One requested."), (PHONE, "Song One by Artist One has been downloaded.")]
+    assert swapper.swaps == [("s2", SONG_ONE_WANTED, PHONE, False)]
+    assert soulsync.searched == [] and soulsync.requested == []
+
+
+def test_start_hands_the_chosen_track_and_done_to_the_watch(watching, clock, said):
+    soulsync = _chosen_soulsync()
+    library = FakeLibrary(clock, songs=[[], [SONG_ONE]], names=SONG_ONE_NAMES)
+    told = []
+    downloads = watching(soulsync, library)
+
+    assert downloads.start(SONG_ONE_WANTED, PHONE, chosen=SONG_ONE_CHOSEN, done=told.append) is True
+    assert _all_ended()
+
+    assert soulsync.searched == [] and told == ["Song One by Artist One has been downloaded."]
+    assert downloads.waiting() == []
+
+
+def test_done_gets_the_last_message(watching, clock, said):
+    told = []
+    watching(_chosen_soulsync(), FakeLibrary(clock, songs=[[], [SONG_ONE]], names=SONG_ONE_NAMES))._watch(
+        SONG_ONE_WANTED, PHONE, chosen=SONG_ONE_CHOSEN, done=told.append)
+
+    # Said last, after "requested" - and once.
+    assert told == ["Song One by Artist One has been downloaded."] and said[-1][1] == told[0]
+
+
+def test_done_gets_what_was_said_of_an_unforeseen_failure(watching, clock, said):
+    class Broken(FakeLibrary):
+        def find_songs(self, title, artist, also=None):
+            raise RuntimeError("made up")
+
+    told = []
+    watching(_chosen_soulsync(), Broken(clock, names=SONG_ONE_NAMES))._watch(
+        SONG_ONE_WANTED, PHONE, chosen=SONG_ONE_CHOSEN, done=told.append)
+
+    assert told == ["I couldn't download Song One by Artist One."] and said == [(PHONE, told[0])]
+
+
+def test_done_gets_nothing_when_nova_stopped(watching, clock, said):
+    downloads = watching(_chosen_soulsync(), FakeLibrary(clock, songs=[[], []], names=SONG_ONE_NAMES))
+    clock.later.append((POLL_EVERY, downloads.stop))
+    told = []
+
+    assert downloads._watch(SONG_ONE_WANTED, PHONE, chosen=SONG_ONE_CHOSEN, done=told.append) == ""
+    assert told == [""]
+
+
+def test_a_done_which_raises_is_logged_and_the_watch_still_cleans_up(watching, clock, said, caplog):
+    def broken(last):
+        raise RuntimeError("made up")
+
+    downloads = watching(_chosen_soulsync(), FakeLibrary(clock, songs=[[], [SONG_ONE]], names=SONG_ONE_NAMES))
+    with caplog.at_level(logging.ERROR, logger="voice_assistant.downloads"):
+        assert downloads.start(SONG_ONE_WANTED, PHONE, chosen=SONG_ONE_CHOSEN, done=broken) is True
+        assert _all_ended()
+
+    assert downloads.waiting() == []
+    assert any("done" in record.getMessage() for record in caplog.records)
+
+
+def test_every_watch_end_is_told_once_it_is_no_longer_waiting(watching, clock, said, caplog):
+    downloads = watching(_chosen_soulsync(), FakeLibrary(clock, songs=[[], [SONG_ONE]], names=SONG_ONE_NAMES))
+    ended = []
+
+    def listener(title, artist):
+        ended.append((title, artist, downloads.is_waiting_for(title, artist)))
+
+    def broken(title, artist):
+        raise RuntimeError("made up")
+
+    downloads.add_watch_ended(broken)
+    downloads.add_watch_ended(listener)
+    told = []
+    with caplog.at_level(logging.ERROR, logger="voice_assistant.downloads"):
+        # A watch with a done, then one without, as a voice request's is.
+        assert downloads.start(SONG_ONE_WANTED, PHONE, chosen=SONG_ONE_CHOSEN, done=told.append) is True
+        assert _all_ended()
+        downloads._watch(SONG_ONE_WANTED, "kitchen", chosen=SONG_ONE_CHOSEN)
+
+    # After done, no longer waiting, each told once; a listener which raises is only logged.
+    assert told == ["Song One by Artist One has been downloaded."]
+    assert ended == [("Song One", "Artist One", False)] * 2
+    assert any("watch ended" in record.getMessage() for record in caplog.records)
+
+
+def test_a_watch_not_started_never_calls_done(watching, clock):
+    downloads = watching(_chosen_soulsync(), FakeLibrary(clock, songs=[[], []], names=SONG_ONE_NAMES))
+    downloads._waiting[SONG_ONE_WANTED.key] = SONG_ONE_WANTED
+    told = []
+
+    assert downloads.start(SONG_ONE_WANTED, PHONE, chosen=SONG_ONE_CHOSEN, done=told.append) is False
+    assert told == []
+
+
+def test_is_waiting_for(watching, clock):
+    downloads = watching(FakeSoulSync(), FakeLibrary(clock))
+    assert downloads.is_waiting_for("Song One", "Artist One") is False
+
+    downloads._waiting[SONG_ONE_WANTED.key] = SONG_ONE_WANTED
+    # However it's spelt or cased, as a request is told from another; and only a song.
+    assert downloads.is_waiting_for("Song One", "Artist One") and downloads.is_waiting_for("song one", "ARTIST ONE")
+    assert not downloads.is_waiting_for("Song One", "Artist Two") and not downloads.is_waiting_for("Song One", None)
+    downloads._waiting.clear()
+    downloads._waiting[Wanted("Song One", "Artist One", "album").key] = Wanted("Song One", "Artist One", "album")
+    assert downloads.is_waiting_for("Song One", "Artist One") is False
+
+
+def test_already_have(watching, clock, store):
+    heard_clean(store, SONG_ONE_CLEAN)
+
+    # A copy which isn't heard clean: had.
+    assert watching(FakeSoulSync(), FakeLibrary(clock, songs=[[SONG_ONE]], names=SONG_ONE_NAMES)).already_have(
+        "Song One", "Artist One") is True
+    # Only a copy heard clean: not had, as the explicit one is wanted.
+    assert watching(FakeSoulSync(), FakeLibrary(clock, songs=[[SONG_ONE_CLEAN]], names=SONG_ONE_NAMES)).already_have(
+        "Song One", "Artist One") is False
+    # Nothing at all.
+    assert watching(FakeSoulSync(), FakeLibrary(clock, songs=[[]], names=SONG_ONE_NAMES)).already_have(
+        "Song One", "Artist One") is False
+
+
+@pytest.mark.parametrize("error", [requests.ConnectionError("made up"), ValueError("not JSON")])
+def test_already_have_is_false_when_navidrome_cant_be_asked(watching, clock, error):
+    library = FakeLibrary(clock, songs=[error], names=SONG_ONE_NAMES)
+    assert watching(FakeSoulSync(), library).already_have("Song One", "Artist One") is False
+
+
+def test_already_have_is_false_with_no_library_and_never_raises(config, clock, said):
+    downloads = Downloads(config, lambda satellite, message: None, library=lambda: None, now=clock.now)
+    assert downloads.already_have("Song One", "Artist One") is False
+
+    def unset():
+        raise requests.ConnectionError("made up")
+
+    assert Downloads(config, lambda satellite, message: None, library=unset, now=clock.now).already_have(
+        "Song One", "Artist One") is False
+
+
 # An album
 
 def test_an_album_is_downloaded_once_every_track_soulsync_named_is_in(watching, clock, said):
@@ -1058,6 +1262,35 @@ def test_a_downloads_swap_carried_on_is_waiting_while_it_runs(running, set_up, c
     _resumes_ended()
     # The library check's swaps aren't downloads, and every one is gone once over.
     assert downloads.waiting() == []
+
+
+def test_a_downloads_swap_carried_on_tells_the_watch_ended_listeners_once_over(running, set_up, clock, swapper,
+                                                                              caplog):
+    # A song shown Getting because of the swap stops showing it, as for a watch's end; the
+    # library check's quiet swaps aren't downloads, so tell nothing.
+    swapper.saved = [{"key": "made-up", "title": "Song One", "artist": "Artist One", "named": "Song One by Artist One",
+                      "quiet": False},
+                     {"key": "quiet", "title": "Song Two", "artist": "Artist One", "named": "Song Two",
+                      "quiet": True}]
+    downloads = running(FakeSoulSync(), FakeLibrary(clock), set_up)
+    ended = []
+
+    def listener(title, artist):
+        ended.append((title, artist, downloads.is_waiting_for(title, artist)))
+
+    def broken(title, artist):
+        raise RuntimeError("made up")
+
+    downloads.add_watch_ended(broken)
+    downloads.add_watch_ended(listener)
+    with caplog.at_level(logging.ERROR, logger="voice_assistant.downloads"):
+        downloads.resume_swaps()
+        _resumes_ended()
+
+    # Told once it's no longer waiting; a listener which raises is only logged.
+    assert ended == [("Song One", "Artist One", False)]
+    assert downloads.waiting() == []
+    assert any("watch ended" in record.getMessage() for record in caplog.records)
 
 
 def test_stopping_says_one_download_for_one_and_nothing_with_none(running, clock, caplog):

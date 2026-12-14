@@ -19,6 +19,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from dataclasses import replace
 from types import SimpleNamespace
 from urllib.parse import parse_qs, parse_qsl, quote, urlsplit
 
@@ -49,6 +50,7 @@ from voice_assistant.ha_registry import Entry, Snapshot
 from voice_assistant import journeys as journeys_module
 from voice_assistant.journeys import JOURNEY_DEFAULTS, Journeys
 from voice_assistant.lists import Lists
+from voice_assistant.music_search import Found, Row
 from voice_assistant.navidrome import CLIP_BITRATE, NavidromeError
 from voice_assistant.ntfy import Ntfy
 from voice_assistant.page_password import Logins, PagePassword
@@ -1696,6 +1698,16 @@ def test_the_lists_rules_are_served_and_loaded_before_the_pages_script(served):
     assert page.count(b'<script src="settings_list.js" defer></script>') == 1
     assert page.index(b'src="settings_list.js"') < page.index(b'src="settings.js"')
     assert "settings_list.js" in page_module.PAGE_FILES
+
+
+def test_find_musics_rules_are_served_and_loaded_before_the_pages_script(served):
+    status, headers, body = _ask(served, "/music_search.js")
+    assert status == 200 and headers["Content-Type"] == page_module.FILES["/music_search.js"][1]
+    assert b"globalThis.NovaMusicSearch" in body
+    page = _ask(served, "/")[2]
+    assert page.count(b'<script src="music_search.js" defer></script>') == 1
+    assert page.index(b'src="music_search.js"') < page.index(b'src="settings.js"')
+    assert "music_search.js" in page_module.PAGE_FILES
 
 
 def test_the_page_has_a_login_form_and_log_out_buttons(served):
@@ -6052,3 +6064,204 @@ def test_a_change_needs_the_pages_own_header(approving):
         status, _, said = _ask(approving.page, path, body)
         assert (status, said) == (403, b"Changes can only be made from the page itself."), path
     assert request.outcome is None and len(approving.passkeys.all()) == 1 and approving.rooms.can_approve("pc")
+
+
+# Find music: the page's own search, covers and Get
+
+class FakeMusicSearch:
+    """Stands in for the brain's MusicSearch: what it was asked, in order, and what it answers."""
+
+    def __init__(self, found=None, known=("1", "2")):
+        self.found = found or Found([Row("1", "Song One", ["Artist One"], "Album One", None, True, True),
+                                     Row("2", "Song Two", ["Artist One"], "Album One", "Live", False, False)])
+        self.known = set(known)
+        self.calls = []
+        # What each id stands at now, as shown() says, where it isn't Get.
+        self.states = {}
+
+    def find(self, query):
+        self.calls.append(("find", query))
+        return self.found
+
+    def look_up(self, rows):
+        self.calls.append(("look_up", [row.id for row in rows]))
+
+    def shown(self, rows):
+        self.calls.append(("shown", [row.id for row in rows]))
+        return [replace(row, state=self.states.get(row.id, (row.state, None))[0]) for row in rows]
+
+    def get(self, track_id):
+        self.calls.append(("get", track_id))
+        if track_id not in self.known:
+            raise KeyError(track_id)
+        return replace(self.found.rows[0], state="getting")
+
+    def state_of(self, track_id):
+        if track_id not in self.known:
+            raise KeyError(track_id)
+        return self.states.get(track_id, ("get", None))
+
+    def cover_of(self, track_id):
+        return (b"cover " + track_id.encode(), "image/jpeg") if track_id == "1" else None
+
+
+def _searching(**kept):
+    return _page(music_search=FakeMusicSearch(**kept))
+
+
+def test_a_search_finds_looks_up_and_shows_before_it_answers():
+    page = _searching()
+    page.brain.music_search.states["2"] = ("getting", None)
+    answer = page.search_music("Song One by Artist One")
+    assert page.brain.music_search.calls == [("find", "Song One by Artist One"), ("look_up", ["1", "2"]),
+                                             ("shown", ["1", "2"])]
+    assert answer["problem"] is None
+    assert [(row["id"], row["state"]) for row in answer["rows"]] == [("1", "get"), ("2", "getting")]
+    assert answer["rows"][0]["title"] == "Song One" and answer["rows"][1]["label"] == "Live"
+
+
+def test_a_blank_search_asks_nothing():
+    page = _searching()
+    for query in ("", "   ", None):
+        assert page.search_music(query) == {"rows": [], "problem": None}
+    assert page.brain.music_search.calls == []
+
+
+def test_a_search_is_cut_to_a_hundred_characters():
+    page = _searching()
+    page.search_music("x" * 150)
+    assert page.brain.music_search.calls[0] == ("find", "x" * 100)
+
+
+def test_a_search_with_a_problem_says_it_and_looks_nothing_up():
+    page = _searching(found=Found([], "No songs found."))
+    assert page.search_music("nothing") == {"rows": [], "problem": "No songs found."}
+    assert [call[0] for call in page.brain.music_search.calls] == ["find"]
+
+
+def test_a_search_without_a_brain_search_says_so_rather_than_failing():
+    answer = _page().search_music("Song One")
+    assert answer["rows"] == [] and answer["problem"]
+
+
+def test_the_search_words_are_logged_only_as_a_transcript(caplog):
+    caplog.set_level(logging.INFO)
+    _searching().search_music("Song One by Artist One")
+    said = [record for record in caplog.records if record.name == page_module.__name__]
+    assert said
+    for record in said:
+        if "Song One" in record.getMessage():
+            assert getattr(record, "transcript", False)
+
+
+def test_get_music_gets_by_id_and_says_who_without_the_title(caplog):
+    caplog.set_level(logging.INFO)
+    page = _searching()
+    answer = page.get_music("1", LOGIN)
+    assert answer["success"] and answer["row"]["id"] == "1" and answer["row"]["state"] == "getting"
+    assert page.brain.music_search.calls == [("get", "1")]
+    logged = [record.getMessage() for record in caplog.records]
+    assert any("Get pressed from the page" in line and LOGIN in line for line in logged)
+    assert not any("Song One" in line for line in logged)
+
+
+def test_get_music_of_an_unknown_id_says_so():
+    page = _searching()
+    for track_id in ("nope", "", 5, None):
+        assert page.get_music(track_id, LOGIN) == {"success": False,
+                                                   "message": "That song isn't in a recent search."}
+
+
+def test_get_music_that_cant_start_says_so_not_500():
+    page = _searching()
+
+    def broken(track_id):
+        raise RuntimeError("secret detail")
+
+    page.brain.music_search.get = broken
+    answer = page.get_music("1", LOGIN)
+    assert answer["success"] is False and "secret" not in answer["message"]
+
+
+def test_the_states_of_the_ids_asked_for():
+    page = _searching()
+    page.brain.music_search.states["2"] = ("failed", "Not found")
+    assert page.music_search_states(["1", "2", "gone"]) == {"states": {"1": {"state": "get", "reason": None},
+                                                                      "2": {"state": "failed", "reason": "Not found"}}}
+    assert page.music_search_states([]) == {"states": {}}
+
+
+def test_at_most_24_states_are_asked_for():
+    ids = [str(n) for n in range(40)]
+    page = _searching(known=ids)
+    assert len(page.music_search_states(ids)["states"]) == 24
+
+
+def test_the_cover_of_an_id():
+    page = _searching()
+    assert page.music_cover("1") == (b"cover 1", "image/jpeg")
+    assert page.music_cover("2") is None and page.music_cover("gone") is None and page.music_cover(None) is None
+
+
+@pytest.fixture
+def searching_served(files, monkeypatch):
+    monkeypatch.setattr(page_module, "STOP_CHECK", 0.02)
+    page = _searching()
+    page.start()
+    yield page
+    page.stop()
+
+
+def test_music_search_routes(searching_served):
+    status, headers, body = _ask(searching_served, "/api/music/search?q=" + quote("Song One by Artist One"))
+    answer = json.loads(body)
+    assert status == 200 and headers["Content-Type"] == "application/json"
+    assert [row["id"] for row in answer["rows"]] == ["1", "2"] and answer["problem"] is None
+    assert searching_served.brain.music_search.calls[0] == ("find", "Song One by Artist One")
+    # No words, or none given: nothing is searched.
+    for path in ("/api/music/search?q=", "/api/music/search"):
+        assert json.loads(_ask(searching_served, path)[2]) == {"rows": [], "problem": None}
+    assert sum(call[0] == "find" for call in searching_served.brain.music_search.calls) == 1
+
+    status, _, body = _ask(searching_served, "/api/music/get", {"id": "1"}, X_Nova="page")
+    assert status == 200 and json.loads(body)["row"]["state"] == "getting"
+    assert json.loads(_ask(searching_served, "/api/music/get", {"id": "x"}, X_Nova="page")[2])["success"] is False
+    # No id is a refusal, as for any change.
+    assert json.loads(_ask(searching_served, "/api/music/get", {}, X_Nova="page")[2]) == {
+        "success": False, "message": "That didn't make sense."}
+    # A change, so only from the page itself.
+    assert _ask(searching_served, "/api/music/get", {"id": "1"})[0] == 403
+
+    status, _, body = _ask(searching_served, "/api/music/search/state?ids=1,gone,2")
+    assert status == 200 and set(json.loads(body)["states"]) == {"1", "2"}
+    assert json.loads(_ask(searching_served, "/api/music/search/state")[2]) == {"states": {}}
+
+    status, headers, body = _ask(searching_served, "/api/music/search/cover?id=1")
+    assert (status, headers["Content-Type"], body) == (200, "image/jpeg", b"cover 1")
+    for path in ("/api/music/search/cover?id=2", "/api/music/search/cover?id=gone", "/api/music/search/cover"):
+        status, _, body = _ask(searching_served, path)
+        assert status == 404 and not json.loads(body)["success"], path
+    # Only the tailnet's own login.
+    for path in ("/api/music/search?q=x", "/api/music/search/state?ids=1", "/api/music/search/cover?id=1"):
+        assert _ask(searching_served, path, login="someone@else.com")[0] == 403, path
+
+
+def test_music_search_needs_login_through_npm(files, monkeypatch):
+    monkeypatch.setattr(page_module, "STOP_CHECK", 0.02)
+    page = _npm_page(files, password=PASSWORD)
+    page.brain.music_search = search = FakeMusicSearch()
+    page.start()
+    try:
+        for path in ("/api/music/search?q=x", "/api/music/search/state?ids=1", "/api/music/search/cover?id=1"):
+            status, _, body = _through_npm(page, path)
+            assert (status, json.loads(body)) == (401, {"success": False, "message": "Log in first."}), path
+        status, _, body = _through_npm(page, "/api/music/get", {"id": "1"}, X_Nova="page")
+        assert status == 401
+        assert search.calls == []
+        _, token = _log_in(page)
+        assert json.loads(_through_npm(page, "/api/music/search?q=x", cookie=token)[2])["problem"] is None
+        assert _through_npm(page, "/api/music/search/cover?id=1", cookie=token)[2] == b"cover 1"
+        status, _, body = _through_npm(page, "/api/music/get", {"id": "1"}, cookie=token, X_Nova="page")
+        assert status == 200 and json.loads(body)["success"]
+    finally:
+        page.stop()

@@ -104,6 +104,21 @@ For [decision 0047](decisions/0047-the-wrapped-as-a-story.md). Only the brain ne
 239. Safari on the Mac. Open a Wrapped in Safari at the page's address, logged in, and tap to start: its songs play, as on the phone. Safari plays media only from a server which answers byte ranges, which a clip does. If a clip doesn't play there while it does on the phone, note what the brain's log says about clips.
 240. The motion, on the phone. Watch a whole month through once, with the sound on: the covers' wall, the minutes' reels, the fanned covers, the bobbing circles, the rising sun and the move from card to card all run smoothly, with no stutter or lag, and the sound doesn't break up while they do. Note which card it is if one stutters.
 
+## Music search
+
+For [decision 0048](decisions/0048-music-search-in-home-assistant.md). Only the brain needs the branch, and a restart; the dashboards come from `ha-dashboard` and are saved live only after his OK. SoulSync and Navidrome must be set up, as under Music, and `ntfy.phone` for the notes. Use a song you don't have, and one you do. The same search is on the phone's Music view, the desktop's and Nova's page.
+
+241. A search, from out of the house. On your phone, off the home WiFi and over Tailscale, type a song's title and press enter in Find music on the Music view. The status says "Searching", then "1 to 8 of N". The rows have covers, a title, artists and album, and a Get on each. Nothing is clean or edited. Another version shows its label ("Live", "Remix", "Sped up"). Type "Song One by Artist One" with a real title and artist: the first row is marked "Best match".
+242. Get on a Live row. Tap Get on a row labelled Live (or another version): the row says Getting, and nothing downloads from any other tap on the row. When it lands, the row says In library.
+250. A song with a credit or a remaster in its title. Search for a song which SoulSync lists with "(feat. ...)" or "- 2011 Remaster" (or the like) after its title. If you already have it, its row says In library, not Get. If you don't, tap Get: the phone says "... requested." with SoulSync's full title, and when it lands the row says In library and the phone says it's been downloaded, though the copy in Navidrome may be tagged with the bare title. Say "download" and the bare title and artist first, then search: the row shows Getting.
+243. A song already held. Search for a song in your library and tap nothing: its row says In library, with no Get. Search for one you have only as a clean copy, if you have one: it shows Get, and Get swaps it as "download X" would, and says so on the phone.
+244. A phone note. When a Get lands (or Nova gives up, after 10 minutes) a note arrives on the phone, in the voice path's words, at any hour. With the Pi and the PC in the room, nothing is spoken on either, for the search or the Get.
+245. More and Clear. With more than eight songs found, More shows the next eight and the status reads "9 to 16 of N", then the last page ("17 to N of N"), then the first again. Clear empties the rows and the box.
+246. The same on the desktop and the page. Search and Get on the desktop dashboard, then on Nova's page under Music, in Find music (through NPM, logged in): the same rows, covers, labels and states. A search on the page doesn't change what the dashboards show, but a song Getting in one shows Getting in the other.
+247. A second search while one is Getting. Tap Get, then search for something else before it lands: the new rows appear, and when the first song lands its note still comes. Search for the first song again: it shows Getting while it waits, or In library after.
+248. A voice request for the same song. Say "download" and a song's title, then search for it before it lands: its row shows Getting, and In library when it ends.
+249. Nothing without a tap. Search and page through the rows, tap a row's title, its cover and its label: nothing is requested. A row which Couldn't get shows its reason and no button. With SoulSync stopped, the status says "SoulSync isn't answering." and no rows show.
+
 ## Timers, reminders and alarms
 
 14. A one-minute timer; when it rings, "Hey Nova, stop". It stops straight away, not at the end of its sound - and the log says "Dismissed by voice without asking the model", even if it was heard as something like "bus stop" or "soap".

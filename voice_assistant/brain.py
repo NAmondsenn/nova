@@ -44,7 +44,7 @@ from voice_assistant.devices import RangLately
 from voice_assistant.display_feed import DisplayFeed
 from voice_assistant.display_server import DisplayServer
 from voice_assistant.displays import Displays
-from voice_assistant.downloads import Downloads
+from voice_assistant.downloads import PHONE, Downloads
 from voice_assistant.following import FollowWatcher
 from voice_assistant.football import Football
 from voice_assistant.football_watch import FootballChoices, FootballWatcher, user_home
@@ -62,6 +62,7 @@ from voice_assistant.memory import Memory
 from voice_assistant.music_device import MusicDevice
 from voice_assistant.music_folder import MusicFolder
 from voice_assistant.music_resume import MusicResume
+from voice_assistant.music_search import Board, MusicSearch
 from voice_assistant.network import home_networks
 from voice_assistant.new_music import NewMusicPlaylist
 from voice_assistant.notes import NO_NOTES
@@ -512,9 +513,6 @@ class Brain:
         # What was rung through Google's Find My lately, one for the whole house, so a phone rung at one
         # satellite stops at "found it" said at another - see devices.RangLately.
         self.find_my_rang = RangLately()
-        # The brain's second device in Home Assistant, showing that snapshot - or None with no MQTT
-        # broker set. Made here as it needs the listening stats. Started by run().
-        self.music_device = MusicDevice.from_config(config, os.getenv("MQTT_PASSWORD"), self.listening)
         # What's playing, for each satellite's wake word in its own room - see media_watch.py
         # and Session.playing_here. Started by run().
         self.media = MediaWatcher(self.home, on_change=self._send_states) if self.home else None
@@ -596,6 +594,16 @@ class Brain:
         # on two is only requested once.
         self.downloads = Downloads(config, say=self._say_download, ears=self.ears, swapper=self.swapper,
                                    store=self.clean_store, approvals=self.approvals)
+        # Find music: one search, and the one board of its rows which Home Assistant shows (and the
+        # page's own Find music asks the search for itself). Made after the downloads, which a Get goes
+        # to. SoulSync is made at each search from the settings as they are then, as the downloads have it.
+        self.music_search = MusicSearch(lambda: SoulSync.from_config(self.config, os.getenv("SOULSYNC_API_KEY")),
+                                        self.downloads, on_change=self._music_changed)
+        self.music_board = Board(self.music_search, on_change=self._music_changed)
+        # The brain's second device in Home Assistant, showing the listening stats snapshot and the board -
+        # or None with no MQTT broker set. Made here as it needs both. Started by run().
+        self.music_device = MusicDevice.from_config(config, os.getenv("MQTT_PASSWORD"), self.listening,
+                                                    board=self.music_board)
 
         # One Piper, and one Nemotron, which every session shares.
         self.tts = TextToSpeech(config)
@@ -2285,6 +2293,11 @@ class Brain:
             logger.warning(f"{what} wasn't said")
         return bool(said)
 
+    def _music_changed(self) -> None:
+        """Republishes Find music to Home Assistant on a change in it, if there is a music device."""
+        if self.music_device:
+            self.music_device.publish_state()
+
     def _say_download(self, satellite: Optional[str], message: str) -> None:
         """
         Says how a download went on the satellite which asked for it, as Downloads has
@@ -2293,21 +2306,24 @@ class Brain:
         Never raises: with no phone topic either, it's only logged.
 
         Args:
-            satellite: The satellite which asked, or None for the default one.
+            satellite: The satellite which asked, or None for the default one - or PHONE,
+                for a download asked for by a tap on Get, which goes to the phone and
+                never to a speaker.
             message: What to say, e.g. "Gooba by 6ix9ine has been downloaded."
         """
         where = f"the {satellite} satellite" if satellite else "the default satellite"
-        try:
-            session = self.session_for(satellite)
-            if session is None:
-                logger.warning(f"A download message wasn't said, as {where} isn't connected")
-            elif session.announce(message):
-                return
-            else:
-                logger.warning(f"A download message wasn't said on {where}")
-        except Exception:
-            # The satellite going away mid-sentence, most likely.
-            logger.exception(f"A download message couldn't be said on {where}")
+        if satellite != PHONE:
+            try:
+                session = self.session_for(satellite)
+                if session is None:
+                    logger.warning(f"A download message wasn't said, as {where} isn't connected")
+                elif session.announce(message):
+                    return
+                else:
+                    logger.warning(f"A download message wasn't said on {where}")
+            except Exception:
+                # The satellite going away mid-sentence, most likely.
+                logger.exception(f"A download message couldn't be said on {where}")
         # Read once, so a topic cleared on the settings page meanwhile is never sent to as "".
         phone = self.ntfy.phone if self.ntfy else ""
         if not phone:

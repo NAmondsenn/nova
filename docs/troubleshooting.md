@@ -109,6 +109,18 @@ The Wrapped's songs are clips of 30 seconds which the brain gets from Navidrome 
 - **One card is silent and the others play** - the song isn't in Navidrome any more, as it was taken out of the library after the Wrapped was made, so there is nothing to play for that card. Or the song is an MP3 whose bitrate Navidrome doesn't know (none given, or 0; Navidrome's own page shows a song's bitrate): it plays no clip, by design. Navidrome sends an MP3 as it is stored, from its start, if it is asked for its own rate or more. So Nova asks for a little less, which has Navidrome convert it and start a third of the way in, except for an MP3 of 64 kbit/s or under, which is asked for at its own rate and plays from its start, cut at 30 seconds' worth. Without the rate Nova can't tell which of the two to do, nor cut the clip to 30 seconds by its size, so the song could be sent from its start for far more than 30 seconds. Neither is logged, as neither is a fault.
 - **Silent until the first tap, or after muting** - by design. A phone allows no sound before a tap, and the sound button's mute is kept on that device. A story which is paused is silent too, and so is one in a tab or app which isn't showing.
 
+## Find music shows no songs
+
+On the brain. Find music is on the Music view in Home Assistant and under Music on the settings page ([decision 0048](decisions/0048-music-search-in-home-assistant.md)). Its log says `Searched, N songs` (`Searched, 1 song` for one), or `Searched, no songs: ` and the problem, with the words searched (`Searched for '...'`) only when "log transcripts" is on.
+
+- **"Downloading music isn't set up. SoulSync's address goes in Settings, under Music, and its key under Keys."** - `soulsync.url` or `SOULSYNC_API_KEY` is missing, as for a voice download: see "Music doesn't download" below.
+- **"SoulSync isn't answering.", or "SoulSync didn't accept its key..."** - as the same lines there. Searching only reads, so a key which can't search is wrong or deleted.
+- **"SoulSync couldn't search."** - SoulSync answered with an error and no reason, or something unforeseen went wrong in the search, when the brain's log has the line `Searching for music failed` with the traceback. Search again; if it keeps happening, SoulSync's own log says why.
+- **"No songs found."** - SoulSync found nothing, or only clean versions, which are never listed. Try the title with "by" and the artist, which also puts Nova's best match first. A song which a search shows but a Get won't fetch is a voice request's problem, below.
+- **A Get says Getting for a long time, then "Couldn't get"** - the wait is the one for voice requests, 10 minutes for a song (the "Minutes to wait for a song to download" setting under Music). Nothing is spoken: the note, or the reason, goes to the phone through ntfy, so with no `ntfy.phone` topic it is only on the row.
+- **A clean copy was shown, or came down** - a song Deezer hasn't marked and whose title has no clean word can look explicit until it lands. 0044's check after landing swaps it as for voice. If Deezer couldn't be reached in 5 seconds, only the words rule was used for that search.
+- **No covers** - they come from Deezer's picture hosts through the brain. A cover which can't be fetched is left as a tile and the row is unaffected.
+
 ## Music doesn't download
 
 On the brain, which asks SoulSync for every satellite - see the README's "Fetching music by voice". Its log says each thing said about a download (`For the ... satellite: ...`), and a failed request to SoulSync only as the kind of error, never with its key or address.

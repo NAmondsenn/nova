@@ -65,6 +65,7 @@ from voice_assistant.config import CHOICES, LIMITS, Config, ConfigError, check, 
 from voice_assistant.devices import AppDevice
 from voice_assistant.football import FootballUnavailable
 from voice_assistant.google_calendar import READ_FAILURES, ClientRefused, GoogleSignInError, SignInNeeded
+from voice_assistant.logging_setup import TRANSCRIPT
 from voice_assistant.music import _chosen, why_no_player
 from voice_assistant.navidrome import CLIP_BITRATE, NavidromeError
 from voice_assistant.ntfy import RETOPIC
@@ -84,6 +85,8 @@ FILES = {"/": ("settings.html", "text/html; charset=utf-8"),
          "/settings.js": ("settings.js", "text/javascript; charset=utf-8"),
          # The list's rules, which never touch the page - loaded before settings.js.
          "/settings_list.js": ("settings_list.js", "text/javascript; charset=utf-8"),
+         # Find music's rules, which never touch the page either - loaded before settings.js too.
+         "/music_search.js": ("music_search.js", "text/javascript; charset=utf-8"),
          "/settings.css": ("settings.css", "text/css; charset=utf-8"),
          # The night sky behind the settings page and the phone's approval page.
          "/sky.js": ("sky.js", "text/javascript; charset=utf-8"),
@@ -123,8 +126,8 @@ FILES = {"/": ("settings.html", "text/html; charset=utf-8"),
 # update that it's out of date - see page_version. Not the Wrapped's or the plans': they are
 # read once, as they're opened, and ask for nothing after, so a change to one would only reload
 # a settings page for nothing. The approval page's are, as it asks the brain for the request it shows.
-PAGE_FILES = ("settings.html", "settings_list.js", "settings.js", "settings.css", "sky.js", "base64url.js",
-              "approve.html", "approve.js")
+PAGE_FILES = ("settings.html", "settings_list.js", "music_search.js", "settings.js", "settings.css", "sky.js",
+              "base64url.js", "approve.html", "approve.js")
 
 # Sent with every answer: nothing but the page's own files may run in it, no other
 # site may show it in a frame, and nothing is kept in a cache.
@@ -275,6 +278,13 @@ GOOGLE_OUT_OF_REACH = "Nova can't reach Google just now."
 
 # The most a request may send, in bytes.
 MOST_BODY = 64 * 1024
+
+# Find music: the most characters of a search that's used, and of ids whose states are answered at once
+# (a page of rows is 8, so this is three pages' worth).
+MOST_SEARCH_WORDS = 100
+MOST_STATES = 24
+NOT_IN_SEARCH = "That song isn't in a recent search."
+MUSIC_SEARCH_UNAVAILABLE = "Music search isn't available."
 
 # The cookie an NPM login is kept in, and the longest password or cookie looked at -
 # anything longer is refused unchecked, so a megabyte sent as a guess costs nothing.
@@ -1058,6 +1068,86 @@ class SettingsPage:
         session, _ = self._session(satellite)
         music = session.music_player if session is not None else None
         return music.cover() if music is not None else None
+
+    # Find music
+
+    def search_music(self, query: Optional[str]) -> Dict:
+        """
+        Searches for songs by the words typed, for the page's Find music. Nothing is downloaded.
+
+        Args:
+            query: The words typed. Cut to MOST_SEARCH_WORDS characters; blank searches nothing.
+
+        Returns:
+            {"rows": the songs as they stand now, the best match first, "problem": why there are
+            none, or None}. The search's states are looked up before it answers, as the page has
+            no way to be told of them later.
+        """
+        words = query.strip()[:MOST_SEARCH_WORDS] if isinstance(query, str) else ""
+        if not words:
+            return {"rows": [], "problem": None}
+        search = getattr(self.brain, "music_search", None)
+        if search is None:
+            return {"rows": [], "problem": MUSIC_SEARCH_UNAVAILABLE}
+        logger.info(f"Settings page: searched for '{words}'", extra=TRANSCRIPT)
+        found = search.find(words)
+        if not found.rows:
+            return {"rows": [], "problem": found.problem}
+        search.look_up(found.rows)
+        return {"rows": [row.as_dict() for row in search.shown(found.rows)], "problem": found.problem}
+
+    def get_music(self, track_id: Any, who: str) -> Dict:
+        """
+        Gets a song the page's search showed, by its id: the track is the brain's own, never the page's.
+
+        Args:
+            track_id: The row's id.
+            who: The login that pressed it.
+
+        Returns:
+            {"success": True, "row": the song as it stands now}, or success False and why.
+        """
+        search = getattr(self.brain, "music_search", None)
+        if search is None or not isinstance(track_id, str):
+            return {"success": False, "message": NOT_IN_SEARCH}
+        # Who pressed it is logged here; the song's title and artist are logged by MusicSearch.get, as
+        # a voice request's are.
+        logger.info(f"Settings page: Get pressed from the page by {who}")
+        try:
+            row = search.get(track_id)
+        except KeyError:
+            return {"success": False, "message": NOT_IN_SEARCH}
+        except Exception:
+            logger.exception("Settings page: a Get from the page couldn't start")
+            return {"success": False, "message": "Couldn't start that."}
+        return {"success": True, "row": row.as_dict()}
+
+    def music_search_states(self, ids: List[str]) -> Dict:
+        """
+        Where songs the page's search showed stand now, for its rows to refresh by while one is Getting.
+
+        Args:
+            ids: Rows' ids; only the first MOST_STATES are answered.
+
+        Returns:
+            {"states": {id: {"state", "reason"}}}, with no entry for an id the search no longer knows.
+        """
+        search = getattr(self.brain, "music_search", None)
+        states = {}
+        for track_id in ids[:MOST_STATES] if search is not None else ():
+            try:
+                state, reason = search.state_of(track_id)
+            except KeyError:
+                continue
+            states[track_id] = {"state": state, "reason": reason}
+        return {"states": states}
+
+    def music_cover(self, track_id: Optional[str]) -> Optional[Tuple[bytes, str]]:
+        """A song's cover from the page's search, as an image and its type, or None if there's none."""
+        search = getattr(self.brain, "music_search", None)
+        if search is None or not isinstance(track_id, str):
+            return None
+        return search.cover_of(track_id)
 
     def wrapped_state(self, key: Optional[str] = None) -> Optional[Dict]:
         """
@@ -3437,6 +3527,7 @@ ACTIONS: Dict[str, Callable[[SettingsPage, Dict, str], Dict]] = {
     "/api/forget": lambda page, body, who: page.forget(body["fact"], who),
     "/api/keys": lambda page, body, who: page.set_key(body["name"], body["value"], who),
     "/api/settings": lambda page, body, who: page.save_settings(body["changes"], who),
+    "/api/music/get": lambda page, body, who: page.get_music(body["id"], who),
     "/api/restart": lambda page, body, who: page.restart(who),
     "/api/stop": lambda page, body, who: page.press_stop(who),
     "/api/mute": lambda page, body, who: page.set_muted(body["muted"], who, body.get("satellite")),
@@ -3600,6 +3691,17 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json(page.approvals_state())
         elif path == "/api/approvals/request":
             self._send_json(page.approval_request((parse_qs(url.query).get("id") or [None])[0]))
+        elif path == "/api/music/search":
+            self._send_json(page.search_music((parse_qs(url.query).get("q") or [""])[0]))
+        elif path == "/api/music/search/state":
+            ids = [each for each in (parse_qs(url.query).get("ids") or [""])[0].split(",") if each]
+            self._send_json(page.music_search_states(ids))
+        elif path == "/api/music/search/cover":
+            cover = page.music_cover((parse_qs(url.query).get("id") or [None])[0])
+            if cover is None:
+                self._send_json({"success": False, "message": "There's no such cover."}, 404)
+            else:
+                self._send(200, *cover)
         elif path == "/api/wrapped":
             found = page.wrapped_state((parse_qs(url.query).get("key") or [None])[0])
             if found is None:

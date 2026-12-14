@@ -39,7 +39,8 @@ from voice_assistant.approvals import Approvals
 from voice_assistant.batteries import Battery, BatteryChoices, BatteryWatcher
 from voice_assistant.config import Config
 from voice_assistant.displays import Displays
-from voice_assistant.downloads import Downloads
+from voice_assistant.clean_swap import Outcome
+from voice_assistant.downloads import PHONE, Downloads
 from voice_assistant.clean_schedule import CleanSchedule
 from voice_assistant.computers import ComputerControl, ComputerHooks
 from voice_assistant.following import FollowWatcher
@@ -52,6 +53,7 @@ from voice_assistant.listening import Listening
 from voice_assistant.wrapped import WrappedStore, WrappedWatcher
 from voice_assistant.media_watch import MediaWatcher
 from voice_assistant.music_device import MusicDevice
+from voice_assistant.music_search import Board, MusicSearch
 from voice_assistant.navidrome import NavidromeLibrary, normalise
 from voice_assistant.new_music import NewMusicPlaylist
 from voice_assistant.ntfy import Alert
@@ -4357,6 +4359,69 @@ def test_a_download_message_with_nowhere_to_go_is_logged_and_never_raises(brain,
     assert any("Rumours requested." in warning for warning in warnings)
 
 
+def test_phone_target_goes_to_ntfy_only(brain, connect):
+    # The phone is where a search's Get says how it went: never a speaker, whichever satellites are connected.
+    brain.ntfy = FakeNtfy()
+    serving(brain)
+    connect(brain)
+    connect(brain, "kitchen", KITCHEN)
+    bedroom, kitchen = connected(brain), connected(brain, "kitchen")
+    asked = []
+    original = brain.session_for
+    brain.session_for = lambda name: asked.append(name) or original(name)
+
+    brain._say_download(PHONE, "Song One by Artist One has been downloaded.")
+
+    assert brain.ntfy.sent == [("phone", "Music download", "Song One by Artist One has been downloaded.")]
+    assert asked == [] and bedroom.announced == [] and kitchen.announced == []
+
+
+def test_phone_target_with_no_ntfy_is_logged(brain, connect, caplog):
+    serving(brain)
+    connect(brain)
+    bedroom = connected(brain)
+    assert brain.ntfy is None
+    with caplog.at_level(logging.WARNING, logger="voice_assistant.brain"):
+        brain._say_download(PHONE, "Song One by Artist One requested.")
+        # And with ntfy, but no phone topic.
+        brain.ntfy = FakeNtfy()
+        brain.ntfy.phone = ""
+        brain._say_download(PHONE, "Song One by Artist One requested.")
+
+    assert brain.ntfy.sent == [] and bedroom.announced == []
+    warnings = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
+    assert len(warnings) == 2 and all("Song One by Artist One requested." in warning for warning in warnings)
+
+
+def test_phone_target_which_cant_be_sent_is_logged_and_never_raises(brain, caplog):
+    class Unstartable(FakeNtfy):
+        def send_soon(self, topic, message, title="", priority=0):
+            raise RuntimeError("can't start new thread")
+
+    brain.ntfy = Unstartable()
+    with caplog.at_level(logging.ERROR, logger="voice_assistant.brain"):
+        brain._say_download(PHONE, "Song One by Artist One has been downloaded.")
+    assert any("Song One by Artist One has been downloaded." in record.getMessage() for record in caplog.records)
+
+
+def test_phone_target_survives_a_saved_swap(brain, connect):
+    # A swap saved with the phone as where to say how it went, and resumed after a restart, ends at ntfy
+    # - not on the default satellite, which a satellite name the brain doesn't know would fall to.
+    brain.ntfy = FakeNtfy()
+    serving(brain)
+    connect(brain)
+    bedroom = connected(brain)
+    brain.clean_store.save_swap({"key": "made-up", "stage": "watching", "name": "Artist One - Song One",
+                                 "named": "Song One by Artist One", "satellite": PHONE, "quiet": False,
+                                 "title": "Song One", "artist": "Artist One", "held": []})
+    swap = brain.clean_store.swaps()[0]
+
+    brain.swapper._tell(swap, Outcome("swapped"))
+
+    assert brain.ntfy.sent == [("phone", "Music download", "Song One by Artist One has been downloaded.")]
+    assert bedroom.announced == []
+
+
 # The speech-to-text the brain loads, with its second model for what Nemotron misses.
 
 @pytest.fixture
@@ -4631,6 +4696,38 @@ def test_without_an_mqtt_host_there_is_no_music_device(make_brain):
 def test_with_an_mqtt_host_the_music_device_shows_the_listening_stats(make_brain):
     brain = make_brain(usage=USAGE, mqtt={"host": "192.0.2.50", "port": 1883, "username": "nova"})
     assert isinstance(brain.music_device, MusicDevice) and brain.music_device.listening is brain.listening
+
+
+def test_brain_makes_search_and_board(make_brain):
+    brain = make_brain(usage=USAGE, mqtt={"host": "192.0.2.50", "port": 1883, "username": "nova"})
+    assert isinstance(brain.music_search, MusicSearch) and isinstance(brain.music_board, Board)
+    # The device shows the board, and both tell it of a change, so Home Assistant's page is republished.
+    assert brain.music_device.board is brain.music_board
+    published = []
+    brain.music_device.publish_state = lambda: published.append(1)
+    brain.music_search._on_change()
+    brain.music_board._on_change()
+    assert len(published) == 2
+
+
+def test_the_page_can_search_without_a_music_device(make_brain):
+    brain = make_brain(usage=USAGE)
+    assert brain.music_device is None
+    assert isinstance(brain.music_search, MusicSearch) and isinstance(brain.music_board, Board)
+    # Told of a change with nobody to tell: nothing happens.
+    brain.music_search._on_change()
+    brain.music_board._on_change()
+    # Not set up here, so it says so, as the page's search will.
+    assert brain.music_search.find("Song One").problem
+
+
+def test_the_search_asks_soulsync_as_the_settings_are_now(make_brain, monkeypatch):
+    brain = make_brain(usage=USAGE)
+    made = []
+    monkeypatch.setattr(brain_module.SoulSync, "from_config", staticmethod(lambda config, key: made.append(key)))
+    monkeypatch.setenv("SOULSYNC_API_KEY", "a-key")
+    assert brain.music_search.find("Song One").problem
+    assert made == ["a-key"]
 
 
 class Device:
