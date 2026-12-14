@@ -476,22 +476,24 @@ class Satellite:
                 never does.
 
         Raises:
-            ConfigError: There's no brain to connect to, as backend.address or the
-                password, NOVA_BACKEND_TOKEN, isn't set.
+            NotSetUp: There's no brain to connect to, as backend.address or the
+                password, NOVA_BACKEND_TOKEN, isn't set - a ConfigError.
         """
         audio_config = config.section("audio")
         backend_config = config.section("backend")
         self.address = backend_config.get("address", "")
         self.password = os.getenv("NOVA_BACKEND_TOKEN", "")
         # Only what is missing, each with the file this install keeps it in - a PC's and a
-        # Mac's aren't the Pi's.
+        # Mac's aren't the Pi's - and each again in the few words a computer's icon has room for.
         missing = []
         if not self.address:
-            missing.append(f"its brain's address, as backend.address in {paths.CONFIG_FILE}")
+            missing.append((f"its brain's address, as backend.address in {paths.CONFIG_FILE}",
+                            f"No brain address in {paths.CONFIG_FILE}"))
         if not self.password:
-            missing.append(f"its password, as NOVA_BACKEND_TOKEN in {paths.SECRETS_FILE}")
+            missing.append((f"its password, as NOVA_BACKEND_TOKEN in {paths.SECRETS_FILE}",
+                            f"No password in {paths.SECRETS_FILE}"))
         if missing:
-            raise ConfigError("A satellite needs " + ", and ".join(missing))
+            raise NotSetUp("A satellite needs " + ", and ".join(said for said, _ in missing), shown=missing[0][1])
         self.hostname = socket.gethostname()
         self.name = backend_config.get("satellite") or self.hostname
         self.sample_rate = audio_config.get("sample_rate", 48000)
@@ -3749,31 +3751,138 @@ class Satellite:
 # password, a mistake in its settings - having said what in its log: the brain's own number
 # for the same thing (see backend.py). systemd doesn't start a Pi's again for it
 # (RestartPreventExitStatus in voice-assistant.service), as it would only fail the same way,
-# every ten seconds for ever.
+# every ten seconds for ever. A computer only ends with it when its icon couldn't be shown to
+# say what's wrong, and its launcher, which has the same number, then says so in a box.
 NOT_STARTED_EXIT_STATUS = 78
 
 
-def not_started(problem: ConfigError):
+class NotSetUp(ConfigError):
+    """
+    A satellite with no brain to connect to yet: no address for it, or no password.
+
+    Attributes:
+        shown: The same in a few words, with the file, for a computer's icon to say - see
+            CantStart.
+    """
+
+    def __init__(self, said: str, shown: str):
+        super().__init__(said)
+        self.shown = shown
+
+
+class CantStart:
+    """
+    What a computer shows in the satellite's place when Nova can't start until something is
+    put right: its grey icon in the tray or the menu bar, which says what, with a menu of
+    Restart Nova and Quit. It stays until one of them is chosen, so the launcher is never
+    part way through a long wait when the file has been put right; and it is run, stopped
+    and told of a Quit as a satellite is, so whatever runs a satellite runs this.
+    """
+
+    def __init__(self, shown: str):
+        """
+        Args:
+            shown: What's wrong in a few words, with the file, e.g. "No password in <file>".
+        """
+        self._shown = shown
+        self._exit_code: Optional[int] = None
+        self._asked = threading.Event()
+        # There's no shortcut, so nothing is ever pressed or taken.
+        if _on_mac():
+            self.tray = Tray(self._app_state, self._menu_chosen, lambda: None, lambda taken: None,
+                             MAC_ICONS_FOLDER, icon_files=MAC_ICON_FILES)
+        else:
+            self.tray = Tray(self._app_state, self._menu_chosen, lambda: None, lambda taken: None, ICONS_FOLDER)
+
+    def _app_state(self, opening: bool = False) -> AppState:
+        """Gives what the tray shows: not connected, nothing which works, and why Nova can't start."""
+        return AppState(connected=False, mic_muted=None, playing=None, shortcut=None, page=False,
+                        at_logon=not os.path.exists(NO_LOGON_MARK), music=False, mac=_on_mac(),
+                        reason="cant_start", detail=self._shown)
+
+    def _menu_chosen(self, choice: str):
+        """
+        Ends with the launcher's code for Restart Nova or Quit, on the tray's own thread. The
+        icon is run()'s to take away, at once: the tray may call this before it has even
+        been handed back to __init__.
+        """
+        code = {"restart": RESTART_CODE, "quit": QUIT_CODE}.get(choice)
+        if code is None:
+            return
+        logger.info(f"{'Quit' if code == QUIT_CODE else 'Restart Nova'} was chosen in the menu of a Nova which "
+                    f"couldn't start")
+        self.stop(code)
+
+    def run(self):
+        """
+        Keeps the icon up until stopped.
+
+        Raises:
+            SystemExit: Once stopped, with the code it was stopped with - RESTART_CODE or
+                QUIT_CODE from the menu, which the launcher reads.
+        """
+        try:
+            # In short waits, as a signal's handler - Ctrl+C, where Nova is run by hand - only
+            # runs between them.
+            while not self._asked.wait(1):
+                pass
+        finally:
+            self.tray.close()
+        raise SystemExit(self._exit_code)
+
+    def stop(self, code: int = 0):
+        """Has run() end with this code, from any thread - the first stop's, or a Quit's, as Satellite.stop."""
+        if self._exit_code is None or code == QUIT_CODE:
+            self._exit_code = code
+        self._asked.set()
+
+    def quitting(self):
+        """The stop which follows is the user's Quit, which a satellite needs to know: here there's nothing to end."""
+
+    def shutdown(self, *args):
+        """Ctrl+C or a stop signal: ends run() from inside, as Satellite.shutdown does."""
+        raise SystemExit(0)
+
+    def _open_page(self):
+        """The app was opened again on a Mac: with no brain there's no page to open, and the icon says why."""
+
+
+def not_started(problem: ConfigError) -> CantStart:
     """
     Logs why the satellite can't start, and what to do about it, in one line - it was the
-    last line of a traceback, in the journal or the launcher's copy of stderr alone - then
-    exits with NOT_STARTED_EXIT_STATUS.
+    last line of a traceback, in the journal or the launcher's copy of stderr alone. A
+    computer then shows its grey icon saying so, for as long as it takes; a Pi, or a computer
+    whose icon can't be shown, exits with NOT_STARTED_EXIT_STATUS.
 
     Args:
         problem: What's wrong, in a sentence which names the file and the setting.
+
+    Returns:
+        What shows the icon, to be run in the satellite's place.
     """
     said = str(problem).rstrip()
     said += "" if said.endswith((".", "?")) else "."
-    logger.error(f"{said} Nova hasn't started: put that right in the file, then start it again.")
-    sys.exit(NOT_STARTED_EXIT_STATUS)
+    said += " Nova hasn't started: put that right in the file"
+    if not _on_a_computer():
+        logger.error(f"{said}, then start it again.")
+        sys.exit(NOT_STARTED_EXIT_STATUS)
+    # A mistake in the settings has a sentence too long for the icon, which names the file
+    # and leaves the rest to the log.
+    shown = CantStart(getattr(problem, "shown", f"A mistake in {paths.CONFIG_FILE}"))
+    if not shown.tray.available:
+        # Last, as the launcher shows the user the last line written before this exit.
+        logger.error(f"{said}. Its icon couldn't be shown either, so it has stopped.")
+        sys.exit(NOT_STARTED_EXIT_STATUS)
+    logger.error(f"{said}, then choose Restart Nova in its icon's menu.")
+    return shown
 
 
-def _make() -> Satellite:
-    """Makes the satellite from this install's settings, or says why it can't start - see not_started."""
+def _make() -> Union[Satellite, CantStart]:
+    """Makes the satellite from this install's settings, or what says why it can't start - see not_started."""
     try:
         return Satellite(Config())
     except ConfigError as e:
-        not_started(e)
+        return not_started(e)
 
 
 def _run_on_mac() -> int:

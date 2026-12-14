@@ -122,6 +122,24 @@ def test_a_live_microphone_he_asked_to_have_muted_is_said_before_anything_else()
     assert first_reason(["password", "mic_live", "away"]) == "mic_live"
 
 
+def test_a_nova_which_cant_start_says_why_and_offers_only_restart_and_quit():
+    # Nothing showed at all, so nothing said why: there was no icon until Nova had started.
+    file = r"C:\Users\someone\AppData\Local\nova\config\.env"
+    stopped = AppState(False, None, None, None, False, True, music=False, reason="cant_start",
+                       detail=f"No password in {file}")
+    assert (icon(stopped), hover(stopped)) == ("offline", f"Nova: can't start. No password in {file}")
+    # Nothing else in the menu could work, so only what starts it again or ends it is there.
+    assert items(stopped) == [Item("reason", f"Can't start. No password in {file}", enabled=False), SEPARATOR,
+                              Item("restart", "Restart Nova"), Item("quit", "Quit")]
+    # It never mends itself, so it comes before everything the link can say.
+    order = list(REASONS)
+    assert order.index("mic_live") < order.index("cant_start") < order.index("password")
+    assert first_reason(["not_connected", "cant_start"]) == "cant_start"
+    # A file whose name holds braces is said as it is.
+    assert hover(stopped._replace(detail="No password in C:\\{odd}\\.env")) == (
+        "Nova: can't start. No password in C:\\{odd}\\.env")
+
+
 def test_a_mac_away_from_home_says_so_and_anything_wrong_is_said_instead():
     # Where Nova took the Mac to be showed nowhere, though it decides where its timers ring.
     away = ready._replace(mac=True, reason="away")

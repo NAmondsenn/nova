@@ -12,11 +12,14 @@ from typing import Dict, Iterable, List, NamedTuple, Optional
 # after "Nova: " and the menu's first line says it with a capital. Their order here is the order
 # which wins when more than one holds - what stops Nova answering first, and of those what never
 # mends itself before what may - so a new one is given its place here and nothing else changes.
-# {computer} is "Mac" on a Mac and "computer" anywhere else.
+# {computer} is "Mac" on a Mac and "computer" anywhere else, and {detail} is AppState's.
 REASONS: Dict[str, str] = {
     # A microphone which became the default during Nova's mute and can't be muted: before
     # everything else, as nothing else here is his being heard when he asked not to be.
     "mic_live": "can't mute the microphone that's just been connected, so it's live",
+    # Nova hasn't started, and won't until something is put right: {detail} is what, with the
+    # file it is in ("No password in <the file>"). Nothing below can hold then, as nothing runs.
+    "cant_start": "can't start. {detail}",
     # The brain turned this satellite's password away, or has no satellite of its name.
     "password": "wrong password. Press New password for this {computer} on the settings page",
     "unknown": "the brain doesn't know this {computer}. Add it on the settings page",
@@ -54,6 +57,8 @@ class AppState(NamedTuple):
             "Start with Windows".
         reason: The one thing wrong, as one of REASONS' kinds - first_reason picks it - or None
             when nothing is.
+        detail: What the reason's sentence is finished with, where it has a {detail}: only
+            "cant_start" has.
     """
 
     connected: bool
@@ -65,6 +70,7 @@ class AppState(NamedTuple):
     music: bool = True
     mac: bool = False
     reason: Optional[str] = None
+    detail: str = ""
 
 
 class Item(NamedTuple):
@@ -108,7 +114,7 @@ def _wrong(state: AppState) -> Optional[str]:
     """What is wrong as its sentence, without a capital, or None when nothing is."""
     if state.reason is None:
         return None
-    return REASONS[state.reason].format(computer="Mac" if state.mac else "computer")
+    return REASONS[state.reason].format(computer="Mac" if state.mac else "computer", detail=state.detail)
 
 
 def items(state: AppState) -> List[Item]:
@@ -123,7 +129,8 @@ def items(state: AppState) -> List[Item]:
         restart and quit. The music is greyed while not connected or without media controls,
         mute while the microphone can't be reached, and settings while there's no address for
         the page. When something is wrong, its sentence comes first, greyed, as "reason", with
-        a separator under it.
+        a separator under it - and when that is "cant_start", only restart and quit follow, as
+        nothing else could work.
     """
     if state.playing is None:
         play_pause = "Play / Pause"
@@ -132,6 +139,8 @@ def items(state: AppState) -> List[Item]:
     music = state.connected and state.music
     wrong = _wrong(state)
     first = [] if wrong is None else [Item("reason", wrong[0].upper() + wrong[1:], enabled=False), SEPARATOR]
+    if state.reason == "cant_start":
+        return first + [Item("restart", "Restart Nova"), Item("quit", "Quit")]
     return first + [
         Item("listen", "Listen", keys=state.shortcut or ""),
         Item("play_pause", play_pause, enabled=music),

@@ -2,17 +2,24 @@
 Satellite Start Test
 Checks what a satellite which can't start says, and where: the sentence names the files this
 install keeps its settings and its password in, whichever machine it is, and is one line of
-the log with an exit a Pi's unit doesn't start it again for. Needs numpy installed (as it is
-on the Pi), and is skipped anywhere it isn't.
+the log with an exit a Pi's unit doesn't start it again for; and that a computer shows its
+grey icon saying why, with Restart Nova and Quit, for as long as it takes to put right - under
+the real Tray, with a fake in place of the icon itself. Needs numpy installed (as it is on
+the Pi), and is skipped anywhere it isn't.
 """
 
 import os
+import queue
+import threading
+import time
 
 import pytest
 
 pytest.importorskip("numpy")
 
 import satellite
+from voice_assistant import tray as tray_module
+from voice_assistant.app_menu import SEPARATOR, AppState, Item, hover
 from voice_assistant.config import ConfigError
 
 # Where a PC keeps them, as its launcher sets NOVA_CONFIG.
@@ -135,15 +142,213 @@ def test_a_satellite_which_stops_itself_keeps_the_code_it_stopped_with(monkeypat
     assert caplog.records == []
 
 
-def test_on_a_mac_a_satellite_which_cant_start_stops_with_the_same_line_and_number(monkeypatch, caplog):
+# On a computer, the grey icon
+
+class FakeIcon:
+    """
+    Stands in for the icon itself, under the real Tray: keeps what is shown and each menu
+    drawn, and answers a menu with the next of the choices a test left.
+    """
+
+    def __init__(self):
+        self.shown = []
+        self.menus = []
+        self.choices = []
+        self.destroyed = threading.Event()
+        self._events = queue.Queue()
+
+    def click(self):
+        self._events.put("click")
+
+    def show(self, icon_path, hover_text):
+        self.shown.append((icon_path, hover_text))
+
+    def menu(self, menu_items):
+        self.menus.append(menu_items)
+        return self.choices.pop(0) if self.choices else None
+
+    def wait(self, seconds):
+        try:
+            return [self._events.get(timeout=seconds)]
+        except queue.Empty:
+            return []
+
+    def wake(self):
+        self._events.put("woken")
+
+    def destroy(self):
+        self.destroyed.set()
+
+
+@pytest.fixture
+def icon(monkeypatch, pc_files):
+    """A computer, whose tray is the real one over a fake icon - which is given back."""
+    made = FakeIcon()
+    monkeypatch.setattr(satellite, "_on_a_computer", lambda: True)
+    monkeypatch.setattr(satellite, "Tray",
+                        lambda *given, **more: tray_module.Tray(*given, backend=lambda: made, **more))
+
+    class Watched(satellite.CantStart):
+        """Stopped with a code of the test's own after ten seconds, so a choice which is lost fails a test, not hangs it."""
+
+        def __init__(self, shown):
+            super().__init__(shown)
+            watch = threading.Timer(10, self.stop, args=(99,))
+            watch.daemon = True
+            watch.start()
+
+    monkeypatch.setattr(satellite, "CantStart", Watched)
+    return made
+
+
+def _errors(caplog):
+    return [record.getMessage() for record in caplog.records
+            if record.name == satellite.logger.name and record.levelname == "ERROR"]
+
+
+def test_a_computer_which_cant_start_shows_its_grey_icon_saying_why_until_restart_is_chosen(
+        monkeypatch, icon, make_config, caplog):
+    # Nothing showed at all, for ever: no icon, and the launcher trying again every five minutes.
+    icon.choices = ["restart"]
+    icon.click()
+    with caplog.at_level("INFO"):
+        code = _start(monkeypatch, satellite.Satellite, config=lambda: make_config(backend={"address": "nova:10400"}))
+
+    # Restart's own code, so the launcher starts it again after its shortest wait.
+    assert code == satellite.RESTART_CODE == 11
+    assert icon.shown == [(os.path.join(satellite.ICONS_FOLDER, "nova-offline.ico"),
+                           f"Nova: can't start. No password in {PC_SECRETS}")]
+    assert icon.menus == [[Item("reason", f"Can't start. No password in {PC_SECRETS}", enabled=False), SEPARATOR,
+                           Item("restart", "Restart Nova"), Item("quit", "Quit")]]
+    # The reason is in the satellite's own log, in one line, with what to do next.
+    assert _errors(caplog) == [
+        f"A satellite needs its password, as NOVA_BACKEND_TOKEN in {PC_SECRETS}. Nova hasn't started: "
+        "put that right in the file, then choose Restart Nova in its icon's menu."]
+    assert all(record.exc_info is None for record in caplog.records)
+    # And the icon is taken away as it goes.
+    assert icon.destroyed.wait(2)
+
+
+def test_quit_from_the_icon_of_a_nova_which_cant_start_ends_it(monkeypatch, icon, make_config):
+    icon.choices = [None, "quit"]
+    # A menu closed with nothing chosen leaves it up. (The tray takes a click straight after
+    # a menu closes for the one which closed it, which the test's two aren't.)
+    monkeypatch.setattr(tray_module, "REOPEN_GAP", 0)
+    icon.click()
+    icon.click()
+    code = _start(monkeypatch, satellite.Satellite, config=lambda: make_config(backend={"address": "nova:10400"}))
+    # Quit's own code, which ends the launcher too.
+    assert code == satellite.QUIT_CODE == 10
+    assert len(icon.menus) == 2
+
+
+def test_a_mistake_in_the_settings_is_said_on_the_icon_by_its_file(monkeypatch, icon, caplog):
+    def bad_settings():
+        raise ConfigError(f"{PC_SETTINGS}: 'audio.sample_rat' isn't a setting. Did you mean 'sample_rate'?")
+
+    icon.choices = ["quit"]
+    icon.click()
+    with caplog.at_level("ERROR"):
+        assert _start(monkeypatch, None, config=bad_settings) == satellite.QUIT_CODE
+    # The whole sentence is too long for the icon, so it names the file, and the log has the rest.
+    assert icon.shown[0][1] == f"Nova: can't start. A mistake in {PC_SETTINGS}"
+    assert _errors(caplog) == [
+        f"{PC_SETTINGS}: 'audio.sample_rat' isn't a setting. Did you mean 'sample_rate'? Nova hasn't started: "
+        "put that right in the file, then choose Restart Nova in its icon's menu."]
+
+
+def test_no_brain_address_is_said_on_the_icon_with_the_settings_file(monkeypatch, icon, make_config):
+    monkeypatch.setenv("NOVA_BACKEND_TOKEN", "a-password")
+    icon.choices = ["quit"]
+    icon.click()
+    _start(monkeypatch, satellite.Satellite, config=lambda: make_config(backend={"address": ""}))
+    assert icon.shown[0][1] == f"Nova: can't start. No brain address in {PC_SETTINGS}"
+
+
+def test_what_the_icon_says_fits_the_hover_windows_shows():
+    # Windows cuts a hover at 127 characters, and the longest name it gives an account is 20.
+    folder = "C:\\Users\\" + "a" * 20 + "\\AppData\\Local\\nova\\config\\"
+    stopped = AppState(False, None, None, None, False, True, reason="cant_start")
+    for detail in (f"No password in {folder}.env", f"No brain address in {folder}config.yaml",
+                   f"A mistake in {folder}config.yaml"):
+        assert len(hover(stopped._replace(detail=detail))) <= 127
+
+
+def test_a_computer_whose_icon_cant_be_made_stops_with_the_number_its_launcher_tells_the_user_for(
+        monkeypatch, icon, make_config, caplog):
+    def no_icon():
+        raise OSError("no taskbar to put an icon in")
+
+    monkeypatch.setattr(satellite, "Tray", lambda *given, **more: tray_module.Tray(*given, backend=no_icon, **more))
+    with caplog.at_level("ERROR"):
+        code = _start(monkeypatch, satellite.Satellite, config=lambda: make_config(backend={"address": "nova:10400"}))
+    assert code == satellite.NOT_STARTED_EXIT_STATUS
+    # The last line it writes is the reason, which its launcher shows in a box.
+    assert _errors(caplog)[-1] == (
+        f"A satellite needs its password, as NOVA_BACKEND_TOKEN in {PC_SECRETS}. Nova hasn't started: "
+        "put that right in the file. Its icon couldn't be shown either, so it has stopped.")
+
+
+class Loop:
+    """The main thread's loop on a Mac: calls tick until stopped, or five seconds have gone by."""
+
+    def __init__(self):
+        self.stopped = threading.Event()
+
+    def start(self, tick, reopen):
+        deadline = time.monotonic() + 5
+        while not self.stopped.is_set() and time.monotonic() < deadline:
+            tick()
+            time.sleep(0.01)
+
+    def stop(self):
+        self.stopped.set()
+
+
+def test_on_a_mac_the_grey_icon_is_in_the_menu_bar_beside_appkits_loop(monkeypatch, icon, make_config):
+    run = satellite.mac_main.run
+    monkeypatch.setattr(satellite, "_on_mac", lambda: True)
+    monkeypatch.setattr(satellite, "Config", lambda: make_config(backend={"address": "nova:10400"}))
+    monkeypatch.setattr(satellite.mac_main, "run", lambda make, **others: run(make, loop=Loop(), **others))
+    icon.choices = ["restart"]
+    icon.click()
+    assert satellite._run_on_mac() == satellite.RESTART_CODE
+    assert icon.shown == [(os.path.join(satellite.MAC_ICONS_FOLDER, "nova-offline.png"),
+                           f"Nova: can't start. No password in {PC_SECRETS}")]
+    assert icon.menus[0][0].label == f"Can't start. No password in {PC_SECRETS}"
+
+
+def test_on_a_mac_whose_icon_cant_be_made_it_stops_with_the_same_line_and_number(monkeypatch, icon, make_config,
+                                                                                 caplog):
     # mac_main logged it as "The satellite stopped with an error", with a traceback, and gave 1.
-    makes = []
-    monkeypatch.setattr(satellite.mac_main, "run", lambda make, **others: makes.append(make) or 0)
-    monkeypatch.setattr(satellite, "Config", lambda: "settings")
-    monkeypatch.setattr(satellite, "Satellite", _no_password)
-    satellite._run_on_mac()
-    with caplog.at_level("ERROR", logger=satellite.logger.name), pytest.raises(SystemExit) as stopped:
-        makes[0]()
-    assert stopped.value.code == 78
-    [record] = caplog.records
-    assert "Nova hasn't started: put that right in the file" in record.getMessage() and record.exc_info is None
+    def no_icon():
+        raise TimeoutError("the main thread didn't finish the work within 5 seconds")
+
+    run = satellite.mac_main.run
+    monkeypatch.setattr(satellite, "_on_mac", lambda: True)
+    monkeypatch.setattr(satellite, "Tray", lambda *given, **more: tray_module.Tray(*given, backend=no_icon, **more))
+    monkeypatch.setattr(satellite, "Config", lambda: make_config(backend={"address": "nova:10400"}))
+    monkeypatch.setattr(satellite.mac_main, "run", lambda make, **others: run(make, loop=Loop(), **others))
+    with caplog.at_level("ERROR"):
+        assert satellite._run_on_mac() == satellite.NOT_STARTED_EXIT_STATUS
+    assert _errors(caplog)[-1].endswith("Its icon couldn't be shown either, so it has stopped.")
+    assert all(record.exc_info is None for record in caplog.records)
+
+
+def test_a_nova_which_cant_start_is_stopped_as_a_satellite_is(icon, make_config):
+    # mac_main stops whatever it made with a code, tells it of macOS ending the app, and hands it a reopen.
+    with pytest.raises(ConfigError) as refused:
+        satellite.Satellite(make_config(backend={"address": "nova:10400"}))
+    shown = satellite.not_started(refused.value)
+    shown.quitting()
+    shown._open_page()
+    shown.stop(satellite.QUIT_CODE)
+    # Only the first code counts, as for a satellite: a signal after a Quit leaves the Quit's.
+    shown.stop(0)
+    with pytest.raises(SystemExit) as stopped:
+        shown.run()
+    assert stopped.value.code == satellite.QUIT_CODE
+    assert icon.destroyed.wait(2)
+    # Ctrl+C, where Nova is run by hand, ends it from inside, as it does a satellite.
+    with pytest.raises(SystemExit):
+        shown.shutdown()
