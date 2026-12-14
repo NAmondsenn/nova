@@ -421,6 +421,74 @@ def test_a_satellites_device_is_named_from_its_own_hostname(monkeypatch, make_co
     assert device.identifier == "nova_home_assistant"
 
 
+def _ids(device):
+    """Each control's unique id and the entity id it asks Home Assistant for, as announced - none for one being removed."""
+    return {control: (settings["unique_id"], settings.get("default_entity_id"))
+            for control, settings in device.discovery()["cmps"].items() if len(settings) > 1}
+
+
+def _whole(nova, player, push_to_talk):
+    """Every control a satellite's session gives its device: the boxes, the switch and the music."""
+    return dataclasses.replace(player.controls(nova), ask=lambda text: None, say=lambda text: None,
+                               add_timer=lambda text: None, add_alarm=lambda text: None,
+                               conversations=lambda: True, in_conversation=lambda: False,
+                               set_conversation=lambda on: None, playlist_tiles=not push_to_talk)
+
+
+# What a satellite Home Assistant already has was given, which it keeps and a dashboard reads:
+# the bare entity ids are the first satellite's to connect, and the first eleven controls and the
+# switch asked for none, so Home Assistant named those itself.
+OLD_PI = "nova_home_assistant"
+OLD_PI_IDS = {
+    "status": (f"{OLD_PI}_status", None), "volume": (f"{OLD_PI}_volume", None),
+    "alarm_volume": (f"{OLD_PI}_alarm_volume", None), "music_volume": (f"{OLD_PI}_music_volume", None),
+    "next_alarm": (f"{OLD_PI}_next_alarm", None), "timers": (f"{OLD_PI}_timers", None),
+    "stop": (f"{OLD_PI}_stop", None), "restart": (f"{OLD_PI}_restart", None), "speak": (f"{OLD_PI}_speak", None),
+    "backend": (f"{OLD_PI}_backend", None), "muted": (f"{OLD_PI}_muted", None),
+    "conversation": (f"{OLD_PI}_conversation", None),
+    "playing": (f"{OLD_PI}_playing", "sensor.nova_playing"), "cover": (f"{OLD_PI}_cover", "image.nova_playing_cover"),
+    "play_pause": (f"{OLD_PI}_play_pause", "button.nova_play_pause"),
+    "next_track": (f"{OLD_PI}_next_track", "button.nova_next_track"),
+    "previous_track": (f"{OLD_PI}_previous_track", "button.nova_previous_track"),
+    "playlist": (f"{OLD_PI}_playlist", "select.nova_playlist"),
+    "playlist_1": (f"{OLD_PI}_playlist_1", "button.nova_playlist_1"),
+    "playlist_1_cover": (f"{OLD_PI}_playlist_1_cover", "image.nova_playlist_1"),
+    "playlist_2": (f"{OLD_PI}_playlist_2", "button.nova_playlist_2"),
+    "playlist_2_cover": (f"{OLD_PI}_playlist_2_cover", "image.nova_playlist_2"),
+    "ask": (f"{OLD_PI}_ask", "text.nova_ask"), "say": (f"{OLD_PI}_say", "text.nova_say"),
+    "add_timer": (f"{OLD_PI}_add_timer", "text.nova_add_timer"),
+    "add_alarm": (f"{OLD_PI}_add_alarm", "text.nova_add_alarm"),
+}
+
+
+def test_a_satellite_home_assistant_already_has_keeps_every_id_it_was_given(monkeypatch, make_config, nova, player):
+    # His dashboard reads these, so his satellites' devices, unique ids, client ids and entity ids
+    # stay exactly as they are, whatever new satellites are given.
+    monkeypatch.setattr(ha_device, "MUSIC_EVERY", 3600)
+    monkeypatch.setattr(ha_device.socket, "gethostname", lambda: "nova")
+    settings = {"host": "192.168.1.20", "port": 1883, "username": "nova", "name": "Nova"}
+    made = []
+    pi = NovaDevice.from_config(make_config(mqtt=settings), "pw", _whole(nova, player, False),
+                                hostname="home-assistant.local")
+    pi._client_factory = lambda client_id: made.append(FakeClient(client_id)) or made[-1]
+    pi.refresh_playlists()
+    assert _ids(pi) == OLD_PI_IDS
+    announced = pi.discovery()
+    assert announced["dev"]["ids"] == [OLD_PI] and announced["dev"]["name"] == "Nova"
+    assert announced["availability_topic"] == f"nova/{OLD_PI}/availability"
+    assert pi._discovery_topic == f"homeassistant/device/{OLD_PI}/config"
+    pi.start()
+    try:
+        assert made[0].client_id == OLD_PI
+    finally:
+        pi.stop()
+    # A computer the same, with no playlist tiles.
+    pc = NovaDevice.from_config(make_config(mqtt=settings), "pw", _whole(nova, player, True), hostname="desktop-pc")
+    pc.refresh_playlists()
+    assert _ids(pc) == {control: (unique.replace(OLD_PI, "nova_desktop_pc"), entity)
+                        for control, (unique, entity) in OLD_PI_IDS.items() if not control.startswith("playlist_")}
+
+
 def test_stopping_says_its_offline(started):
     device, client = started
     client.connects()

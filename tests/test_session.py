@@ -2477,6 +2477,27 @@ def test_the_device_is_named_from_the_satellites_hostname(brain, connect, make_s
     assert make_session(satellite).device.identifier == "nova_home_assistant"
 
 
+def test_a_satellite_the_brain_knew_before_keeps_the_entity_ids_home_assistant_gave_it(
+        brain, connect, make_session, monkeypatch, tmp_path):
+    # His satellites are in the rooms file a brain from before wrote: Home Assistant has their
+    # entities, under ids his dashboard reads, so each asks for exactly what it always did.
+    monkeypatch.setattr(ha_device.socket, "gethostname", lambda: "nova")
+    (tmp_path / "kept.json").write_text(json.dumps({"bedroom": {"push_to_talk": False, "area": "Bedroom",
+                                                                "machine": "pi"}}))
+    brain.rooms = SatelliteRooms(str(tmp_path / "kept.json"))
+    brain.config.data["mqtt"] = {"host": "192.168.1.20", "port": 1883, "username": "nova", "name": "Nova"}
+    satellite, _ = connect("bedroom", "home-assistant.local", conversations=True)
+    device = make_session(satellite).device
+    announced = device.discovery()["cmps"]
+    asked = {control: settings.get("default_entity_id") for control, settings in announced.items() if len(settings) > 1}
+    assert device.identifier == "nova_home_assistant"
+    assert {control: entity for control, entity in asked.items() if entity} == {
+        "ask": "text.nova_ask", "say": "text.nova_say", "add_timer": "text.nova_add_timer",
+        "add_alarm": "text.nova_add_alarm"}
+    assert {settings["unique_id"] for settings in announced.values() if len(settings) > 1} == {
+        f"nova_home_assistant_{control}" for control in asked}
+
+
 # Things which go off by themselves
 
 def test_an_alert_is_said_like_a_timer_and_can_then_be_sent_on(make_session):
