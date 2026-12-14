@@ -7,6 +7,12 @@ included - and the default microphone's mute, which every program hears through.
 docs/superpowers/specs/2026-11-19-pc-open-close-and-commands-design.md and
 docs/superpowers/specs/2026-11-20-mute-means-the-microphone-design.md.
 
+A microphone has a name, which the computer keeps for it across restarts and across its
+being unplugged and plugged in again - on Windows the endpoint's id, on a Mac the device's
+UID - so one Nova muted is looked at and turned back on by that name, whichever microphone
+is the default by then. The name "" stands for the default one, whichever it is: what a
+computer which can't name its microphones gives, and what an hour kept by an older Nova means.
+
 It goes through Core Audio's IAudioEndpointVolume, by COM, with comtypes: the two short
 interfaces it needs are written out here rather than taken from another package.
 comtypes is only on the PC, imported only on Windows and only on the volume's own
@@ -20,7 +26,7 @@ import logging
 import queue
 import sys
 import threading
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -193,56 +199,116 @@ class SystemVolume:
         """
         return self._unmute(lambda backend: backend.endpoint())
 
-    def mute_microphone(self, mute: bool) -> bool:
+    def microphone(self) -> Tuple[str, bool]:
         """
-        Mutes or unmutes Windows' default microphone, for every program which listens to it.
-
-        Args:
-            mute: True to mute, False to unmute.
+        Looks at the default microphone.
 
         Returns:
-            Whether it's muted now, as Windows has it.
+            Its name (see the module's note), and whether it's muted now, by anything.
 
         Raises:
             RuntimeError: There's no volume to change here.
-            TimeoutError or OSError: Windows didn't answer, or refused - or there's no microphone.
+            TimeoutError or OSError: The computer didn't answer, or refused - or there's no microphone.
         """
         if self._backend is None:
-            raise RuntimeError("Windows' volume can't be reached")
+            raise RuntimeError("The computer's volume can't be reached")
         backend = self._backend
 
-        def work() -> bool:
+        def work() -> Tuple[str, bool]:
             microphone = backend.microphone()
-            microphone.set_mute(bool(mute))
-            return microphone.muted()
+            return microphone.id, bool(microphone.muted())
 
-        return bool(self._do(work, JOB_WAIT))
+        return self._do(work, JOB_WAIT)
 
     def microphone_muted(self) -> bool:
         """
-        Whether Windows' default microphone is muted now, by anything.
+        Whether the default microphone is muted now, by anything.
 
         Raises:
             RuntimeError: There's no volume to change here.
-            TimeoutError or OSError: Windows didn't answer, or refused - or there's no microphone.
+            TimeoutError or OSError: The computer didn't answer, or refused - or there's no microphone.
         """
-        if self._backend is None:
-            raise RuntimeError("Windows' volume can't be reached")
-        backend = self._backend
-        return bool(self._do(lambda: backend.microphone().muted(), JOB_WAIT))
+        return self.microphone()[1]
 
-    def unmute_microphone_if_muted(self) -> bool:
+    def mute_microphone(self, mute: bool, device: Optional[str] = None) -> Tuple[str, bool]:
         """
-        Unmutes Windows' default microphone if it's muted, as a press of the key starts listening.
+        Mutes or unmutes a microphone, for every program which listens to it.
+
+        Args:
+            mute: True to mute, False to unmute.
+            device: The microphone's name, or None for the default one.
 
         Returns:
-            True if it was muted and now isn't, False if it wasn't muted.
+            Its name, and whether it's muted now, as the computer has it.
 
         Raises:
             RuntimeError: There's no volume to change here.
-            TimeoutError or OSError: Windows didn't answer, or refused - or there's no microphone.
+            TimeoutError or OSError: The computer didn't answer, or refused - or that microphone
+                isn't there.
         """
-        return self._unmute(lambda backend: backend.microphone())
+        if self._backend is None:
+            raise RuntimeError("The computer's volume can't be reached")
+        backend = self._backend
+
+        def work() -> Tuple[str, bool]:
+            microphone = backend.microphone() if device is None else backend.microphone_named(device)
+            microphone.set_mute(bool(mute))
+            return microphone.id, bool(microphone.muted())
+
+        return self._do(work, JOB_WAIT)
+
+    def unmute_microphone_if_muted(self) -> Tuple[str, bool]:
+        """
+        Unmutes the default microphone if it's muted, as a press of the key starts listening.
+
+        Returns:
+            Its name, and True if it was muted and now isn't, False if it wasn't muted.
+
+        Raises:
+            RuntimeError: There's no volume to change here.
+            TimeoutError or OSError: The computer didn't answer, or refused - or there's no microphone.
+        """
+        if self._backend is None:
+            raise RuntimeError("The computer's volume can't be reached")
+        backend = self._backend
+
+        def work() -> Tuple[str, bool]:
+            microphone = backend.microphone()
+            return microphone.id, _unmuted(microphone)
+
+        return self._do(work, JOB_WAIT)
+
+    def unmute_microphones(self, devices: Sequence[str]) -> Dict[str, Optional[bool]]:
+        """
+        Unmutes each of these microphones which is muted, as a mute of them by Nova ends.
+
+        Args:
+            devices: Their names.
+
+        Returns:
+            For each name: True if it was muted and now isn't, False if it wasn't muted, and
+            None if it couldn't be reached - it isn't there now (a headset switched off), or
+            the computer refused - so it is still as it was.
+
+        Raises:
+            RuntimeError: There's no volume to change here.
+            TimeoutError: The computer didn't answer, so nothing is known of any of them.
+        """
+        if self._backend is None:
+            raise RuntimeError("The computer's volume can't be reached")
+        backend = self._backend
+
+        def work() -> Dict[str, Optional[bool]]:
+            reached: Dict[str, Optional[bool]] = {}
+            for device in devices:
+                try:
+                    reached[device] = _unmuted(backend.microphone_named(device))
+                except Exception as e:
+                    logger.debug(f"A microphone Nova muted can't be reached now ({type(e).__name__})")
+                    reached[device] = None
+            return reached
+
+        return self._do(work, JOB_WAIT)
 
     def _unmute(self, which: Callable[[object], "_Endpoint"]) -> bool:
         """
@@ -258,14 +324,7 @@ class SystemVolume:
             raise RuntimeError("Windows' volume can't be reached")
         backend = self._backend
 
-        def work() -> bool:
-            endpoint = which(backend)
-            if not endpoint.muted():
-                return False
-            endpoint.set_mute(False)
-            return True
-
-        return bool(self._do(work, JOB_WAIT))
+        return bool(self._do(lambda: _unmuted(which(backend)), JOB_WAIT))
 
     def close(self):
         """Lets the owning thread go, as the satellite stops."""
@@ -273,11 +332,20 @@ class SystemVolume:
             self._jobs.put(None)
 
 
-class _Endpoint:
-    """A default endpoint's master volume, as 0 to 1, and its mute - the output's, or the microphone's."""
+def _unmuted(endpoint) -> bool:
+    """Unmutes an endpoint if it's muted, on the owning thread: True if it was muted and now isn't."""
+    if not endpoint.muted():
+        return False
+    endpoint.set_mute(False)
+    return True
 
-    def __init__(self, volume):
+
+class _Endpoint:
+    """An endpoint's master volume, as 0 to 1, and its mute - the default output's, or a microphone's, which has a name."""
+
+    def __init__(self, volume, id: str = ""):
         self._volume = volume
+        self.id = id
 
     def level(self) -> float:
         return float(self._volume.GetMasterVolumeLevelScalar())
@@ -311,8 +379,9 @@ class _CoreAudio:
     CONSOLE = 0
 
     def __init__(self):
+        import ctypes
         from ctypes import POINTER, c_float, c_int, c_uint, c_void_p
-        from ctypes.wintypes import BOOL, DWORD
+        from ctypes.wintypes import BOOL, DWORD, LPCWSTR
 
         # The first import of comtypes starts COM on the thread importing it - this one.
         import comtypes
@@ -354,6 +423,10 @@ class _CoreAudio:
                 COMMETHOD([], HRESULT, "Activate", (["in"], POINTER(GUID), "iid"), (["in"], DWORD, "dwClsCtx"),
                           (["in"], c_void_p, "pActivationParams"),
                           (["out", "retval"], POINTER(POINTER(IUnknown)), "ppInterface")),
+                COMMETHOD([], HRESULT, "OpenPropertyStore", (["in"], DWORD, "stgmAccess"),
+                          (["out", "retval"], POINTER(c_void_p), "ppProperties")),
+                # The id comes as the address of a string which is this caller's to free: see _name.
+                COMMETHOD([], HRESULT, "GetId", (["out", "retval"], POINTER(c_void_p), "ppstrId")),
             ]
 
         class IMMDeviceEnumerator(IUnknown):
@@ -363,10 +436,17 @@ class _CoreAudio:
                           (["in"], DWORD, "dwStateMask"), (["out", "retval"], POINTER(c_void_p), "ppDevices")),
                 COMMETHOD([], HRESULT, "GetDefaultAudioEndpoint", (["in"], c_int, "dataFlow"), (["in"], c_int, "role"),
                           (["out", "retval"], POINTER(POINTER(IMMDevice)), "ppEndpoint")),
+                COMMETHOD([], HRESULT, "GetDevice", (["in"], LPCWSTR, "pwstrId"),
+                          (["out", "retval"], POINTER(POINTER(IMMDevice)), "ppDevice")),
             ]
 
         self._interface = IAudioEndpointVolume
         self._clsctx = comtypes.CLSCTX_ALL
+        # Reads the string at an address, and frees one Windows allocated for its caller
+        # (CoTaskMemFree, in ole32) - the two halves of reading an endpoint's id.
+        free = ctypes.windll.ole32.CoTaskMemFree
+        free.argtypes, free.restype = [c_void_p], None
+        self._text, self._free = ctypes.wstring_at, free
         self._enumerator = comtypes.CoCreateInstance(GUID(self.CLSID_ENUMERATOR), IMMDeviceEnumerator,
                                                      comtypes.CLSCTX_INPROC_SERVER)
         # Reached once now, so a PC with no output says so as the satellite starts.
@@ -377,11 +457,40 @@ class _CoreAudio:
         return self._default(self.RENDER)
 
     def microphone(self) -> _Endpoint:
-        """The default microphone's volume and mute - looked up each time, as a headset plugged in changes it."""
-        return self._default(self.CAPTURE)
+        """The default microphone's mute, and its name - looked up each time, as a headset plugged in changes it."""
+        device = self._enumerator.GetDefaultAudioEndpoint(self.CAPTURE, self.CONSOLE)
+        return self._endpoint(device, self._name(device))
+
+    def microphone_named(self, id: str) -> _Endpoint:
+        """
+        The mute of the microphone with this name, whether or not it's the default - or of the
+        default one for "". Raises while it isn't there: Windows knows an endpoint which is
+        unplugged or switched off by its id still, but has no volume to give for it.
+        """
+        if id == "":
+            return self.microphone()
+        return self._endpoint(self._enumerator.GetDevice(id), id)
 
     def _default(self, flow: int) -> _Endpoint:
         """The default endpoint for sound out or in, through the same IAudioEndpointVolume."""
-        device = self._enumerator.GetDefaultAudioEndpoint(flow, self.CONSOLE)
+        return self._endpoint(self._enumerator.GetDefaultAudioEndpoint(flow, self.CONSOLE))
+
+    def _endpoint(self, device, id: str = "") -> _Endpoint:
+        """A device's volume and mute, through IAudioEndpointVolume."""
         activated = device.Activate(self._interface._iid_, self._clsctx, None)
-        return _Endpoint(activated.QueryInterface(self._interface))
+        return _Endpoint(activated.QueryInterface(self._interface), id)
+
+    def _name(self, device) -> str:
+        """
+        An endpoint's id (IMMDevice::GetId): the string Windows knows it by, which stays the
+        same across restarts and across the device being unplugged and plugged in again.
+        """
+        got = device.GetId()
+        # The address as a number, or still in its c_void_p.
+        address = getattr(got, "value", got)
+        if not address:
+            raise OSError("Windows gave the microphone no id")
+        try:
+            return self._text(address)
+        finally:
+            self._free(address)

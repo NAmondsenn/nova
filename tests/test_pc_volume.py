@@ -14,11 +14,12 @@ from voice_assistant.pc_volume import SystemVolume
 
 
 class FakeEndpoint:
-    """The default output's volume, as 0 to 1, and its mute - noting the thread each call is made on."""
+    """An endpoint's volume, as 0 to 1, its mute and its name - noting the thread each call is made on."""
 
-    def __init__(self, level=0.4, muted=False):
+    def __init__(self, level=0.4, muted=False, id="desk"):
         self._level = level
         self._muted = muted
+        self.id = id
         self.threads = set()
 
     def level(self):
@@ -39,18 +40,29 @@ class FakeEndpoint:
 
 
 class FakeCoreAudio:
+    """Core Audio with one output and its microphones by name, one of them the default; any may be away."""
+
     def __init__(self, endpoint, microphone=None):
         self.made_on = threading.current_thread().name
         self._endpoint = endpoint
-        self._microphone = microphone
+        self.microphones = {} if microphone is None else {microphone.id: microphone}
+        self.default = None if microphone is None else microphone.id
+        self.away = set()
 
     def endpoint(self):
         return self._endpoint
 
     def microphone(self):
-        if self._microphone is None:
+        if self.default is None:
             raise OSError("no microphone")
-        return self._microphone
+        return self.microphones[self.default]
+
+    def microphone_named(self, id):
+        if id == "":
+            return self.microphone()
+        if id in self.away or id not in self.microphones:
+            raise OSError("not there now")
+        return self.microphones[id]
 
 
 @pytest.fixture
@@ -183,7 +195,7 @@ def test_a_stuck_thread_is_given_no_more_work_until_it_answers(monkeypatch, endp
             except TimeoutError:
                 assert time.monotonic() < deadline
                 time.sleep(0.01)
-        assert made.mute_microphone(True) is True and microphone._muted is True
+        assert made.mute_microphone(True) == ("desk", True) and microphone._muted is True
     finally:
         made._backend.let_go.set()
         made.close()
@@ -210,9 +222,9 @@ def test_unmute_if_muted_without_a_volume_raises():
 # The microphone (20 Nov): "mute the mic" at the PC mutes Windows' own, for everything.
 
 def test_the_microphone_is_muted_and_unmuted_on_its_own_thread(volume, endpoint, microphone):
-    assert volume.mute_microphone(True) is True
+    assert volume.mute_microphone(True) == ("desk", True)
     assert microphone._muted is True and microphone._level == 0.8
-    assert volume.mute_microphone(False) is False
+    assert volume.mute_microphone(False) == ("desk", False)
     assert microphone._muted is False
     assert microphone.threads == {"windows-volume"}
     # The output is left as it was.
@@ -227,11 +239,56 @@ def test_microphone_muted_reads_it_on_its_own_thread(volume, microphone):
 
 
 def test_unmute_microphone_if_muted_only_unmutes_a_muted_one(volume, endpoint, microphone):
-    assert volume.unmute_microphone_if_muted() is False
+    assert volume.unmute_microphone_if_muted() == ("desk", False)
     microphone._muted = True
-    assert volume.unmute_microphone_if_muted() is True
+    assert volume.unmute_microphone_if_muted() == ("desk", True)
     assert microphone._muted is False and microphone._level == 0.8
     assert endpoint._muted is False
+
+
+# A microphone has a name: a mute by Nova is of the one which was the default then, and is
+# looked at and turned back on by that name, whichever is the default by now.
+
+def with_a_headset(volume):
+    """A headset is switched on, and its microphone is the default."""
+    headset = FakeEndpoint(level=0.6, id="headset")
+    volume._backend.microphones["headset"] = headset
+    volume._backend.default = "headset"
+    return headset
+
+
+def test_the_default_microphone_is_looked_at_with_its_name(volume, microphone):
+    assert volume.microphone() == ("desk", False)
+    microphone._muted = True
+    assert volume.microphone() == ("desk", True)
+    with_a_headset(volume)
+    assert volume.microphone() == ("headset", False)
+    assert microphone.threads == {"windows-volume"}
+
+
+def test_a_microphone_is_muted_and_unmuted_by_its_name_whichever_is_the_default(volume, microphone):
+    assert volume.mute_microphone(True) == ("desk", True)
+    headset = with_a_headset(volume)
+    # The default now is the headset, which a mute of the default takes.
+    assert volume.mute_microphone(True) == ("headset", True)
+    assert volume.mute_microphone(False, device="desk") == ("desk", False)
+    assert microphone._muted is False and headset._muted is True
+    # The name "" is the default one, whichever it is.
+    assert volume.mute_microphone(False, device="") == ("headset", False)
+
+
+def test_each_microphone_nova_muted_is_turned_back_on_by_name_and_one_which_is_away_is_said(volume, microphone):
+    headset = with_a_headset(volume)
+    spare = volume._backend.microphones["spare"] = FakeEndpoint(id="spare")
+    microphone._muted = headset._muted = True
+    volume._backend.away.add("headset")
+    volume._backend.default = "spare"
+    # Muted and now on, away, and on already.
+    assert volume.unmute_microphones(["desk", "headset", "spare"]) == {"desk": True, "headset": None, "spare": False}
+    assert microphone._muted is False and headset._muted is True and spare._muted is False
+    volume._backend.away.clear()
+    assert volume.unmute_microphones(["headset"]) == {"headset": True}
+    assert volume.unmute_microphones([]) == {}
 
 
 def test_no_microphone_is_raised_to_the_caller(endpoint):
@@ -241,6 +298,8 @@ def test_no_microphone_is_raised_to_the_caller(endpoint):
             made.mute_microphone(True)
         with pytest.raises(OSError):
             made.unmute_microphone_if_muted()
+        with pytest.raises(OSError):
+            made.mute_microphone(True, device="headset")
         # The output still works.
         assert made.change(level=20) == {"level": 20, "muted": False}
     finally:
@@ -253,31 +312,97 @@ def test_the_microphone_without_a_volume_raises():
         made.mute_microphone(True)
     with pytest.raises(RuntimeError):
         made.unmute_microphone_if_muted()
+    with pytest.raises(RuntimeError):
+        made.microphone()
+    with pytest.raises(RuntimeError):
+        made.unmute_microphones(["desk"])
     made.close()
+
+
+class FakeEnumerator:
+    """Windows' device enumerator: the default endpoint for each flow, and any endpoint by its id."""
+
+    def __init__(self, asked):
+        self.asked = asked
+
+    def GetDefaultAudioEndpoint(self, flow, role):
+        self.asked.append((flow, role))
+        return FakeDevice(self.asked, "{0.0.1.00000000}.{default}")
+
+    def GetDevice(self, id):
+        self.asked.append(("GetDevice", id))
+        return FakeDevice(self.asked, id)
+
+
+class FakeDevice:
+    def __init__(self, asked, id):
+        self.asked = asked
+        self.id = id
+
+    def Activate(self, iid, context, params):
+        return self
+
+    def QueryInterface(self, interface):
+        return f"volume of {self.id}"
+
+    def GetId(self):
+        # The address of a string which is the caller's to free.
+        self.asked.append("GetId")
+        return 0x5000
+
+
+def fake_core_audio(asked):
+    """_CoreAudio over a fake enumerator, with fakes of the two calls which read and free an id's string."""
+    core = pc_volume._CoreAudio.__new__(pc_volume._CoreAudio)
+    core._enumerator, core._interface, core._clsctx = FakeEnumerator(asked), type("I", (), {"_iid_": "iid"}), 0
+    core._text = lambda address: (asked.append(("read", address)), "{0.0.1.00000000}.{default}")[1]
+    core._free = lambda address: asked.append(("free", address))
+    return core
 
 
 def test_core_audio_asks_for_the_default_capture_endpoint_for_the_microphone():
     # eCapture and eConsole, through the same IAudioEndpointVolume as the output.
     asked = []
-
-    class Enumerator:
-        def GetDefaultAudioEndpoint(self, flow, role):
-            asked.append((flow, role))
-            return Device()
-
-    class Device:
-        def Activate(self, iid, context, params):
-            return Activated()
-
-    class Activated:
-        def QueryInterface(self, interface):
-            return "volume"
-
-    core = pc_volume._CoreAudio.__new__(pc_volume._CoreAudio)
-    core._enumerator, core._interface, core._clsctx = Enumerator(), type("I", (), {"_iid_": "iid"}), 0
+    core = fake_core_audio(asked)
     core.microphone()
     core.endpoint()
-    assert asked == [(1, 0), (0, 0)]
+    assert [ask for ask in asked if isinstance(ask, tuple) and isinstance(ask[0], int)] == [(1, 0), (0, 0)]
+
+
+def test_core_audio_names_the_default_microphone_by_its_endpoint_id_and_frees_the_string():
+    asked = []
+    microphone = fake_core_audio(asked).microphone()
+    assert microphone.id == "{0.0.1.00000000}.{default}"
+    assert microphone._volume == "volume of {0.0.1.00000000}.{default}"
+    # Read, then freed, as the id's string is Windows' to allocate and the caller's to free.
+    assert asked == [(1, 0), "GetId", ("read", 0x5000), ("free", 0x5000)]
+    # The output is asked for no name.
+    asked.clear()
+    assert fake_core_audio(asked).endpoint().id == "" and asked == [(0, 0)]
+
+
+def test_core_audio_frees_the_ids_string_even_when_it_cant_be_read():
+    asked = []
+    core = fake_core_audio(asked)
+
+    def unreadable(address):
+        raise ValueError("not a string")
+
+    core._text = unreadable
+    with pytest.raises(ValueError):
+        core.microphone()
+    assert asked[-1] == ("free", 0x5000)
+
+
+def test_core_audio_reaches_a_named_microphone_through_get_device_and_the_unnamed_one_as_the_default():
+    asked = []
+    core = fake_core_audio(asked)
+    microphone = core.microphone_named("{0.0.1.00000000}.{headset}")
+    assert microphone.id == "{0.0.1.00000000}.{headset}"
+    assert microphone._volume == "volume of {0.0.1.00000000}.{headset}"
+    assert asked == [("GetDevice", "{0.0.1.00000000}.{headset}")]
+    asked.clear()
+    assert core.microphone_named("").id == "{0.0.1.00000000}.{default}" and asked[0] == (1, 0)
 
 
 def test_the_mac_uses_osascript(monkeypatch):
