@@ -42,7 +42,9 @@ NEW = "b" * 40
 # version in app/COMMIT if STUB_CONFIRMS is set, as the new code does once it reconnects.
 # With STUB_SPAWN_FAILS=N the first N kickstarts exit 0 but don't make the file, as launchd does when
 # its spawn fails, and launchctl print then says why. sleep waits a moment only, so the counted
-# waits are quick.
+# waits are quick, and moves the clock date +%s reads on by its second: by an hour instead for
+# each wait numbered in STUB_ASLEEP (the Mac slept through it), and the wait numbered
+# STUB_CONFIRMS_AT confirms the version, as the new code does once the Mac is properly awake.
 STUBS = {
     "launchctl": r'''
 if [ "$1" = print ]; then
@@ -68,8 +70,24 @@ fi
     "pgrep": 'if [ -n "${STUB_NEVER_STOPS:-}" ] || [ -e "$STUB_DIR/running" ]; then exit 0; fi\nexit 1\n',
     "pkill": 'if [ -z "${STUB_NEVER_STOPS:-}" ]; then rm -f "$STUB_DIR/running"; fi\n',
     "ditto": 'cp -R "$1" "$2"\n',
-    "sleep": "/bin/sleep 0.01\n",
+    "sleep": r'''/bin/sleep 0.01
+if [ "$1" = 1 ]; then
+    count=$(( $(cat "$STUB_DIR/sleeps" 2> /dev/null || echo 0) + 1 ))
+    echo "$count" > "$STUB_DIR/sleeps"
+    step=1
+    for asleep in ${STUB_ASLEEP:-}; do if [ "$asleep" = "$count" ]; then step=3600; fi; done
+    echo $(( $(cat "$STUB_DIR/clock" 2> /dev/null || echo 1000000) + step )) > "$STUB_DIR/clock"
+    if [ "$count" = "${STUB_CONFIRMS_AT:-}" ]; then cp "$NOVA_MAC_BASE/app/COMMIT" "$NOVA_MAC_BASE/data/update/confirmed"; fi
+fi
+''',
 }
+
+# The clock, as the sleep stand-in moves it; any other date is the real one. Not logged, so the
+# order of the calls the tests look at is the script's own.
+DATE_STUB = r'''#!/bin/bash
+if [ "$1" = +%s ]; then cat "$STUB_DIR/clock" 2> /dev/null || echo 1000000; exit 0; fi
+exec /bin/date "$@"
+'''
 
 # install.sh as the new code has it: copies the code over as the real one does, then does
 # what STUB_INSTALL says. "packages" changes the venv; "fail" fails saying why on its last
@@ -158,6 +176,8 @@ class Mac:
             stub.write_text('#!/bin/bash\nprintf "%s" "$(basename "$0")" >> "$STUB_LOG"\nprintf " %s" "$@" >> "$STUB_LOG"\n'
                             'echo >> "$STUB_LOG"\n' + body)
             stub.chmod(0o755)
+        (self.stubs / "date").write_text(DATE_STUB)
+        (self.stubs / "date").chmod(0o755)
         self.log.write_text("")
         # The satellite was running to receive the offer.
         self.running.write_text("")
@@ -379,13 +399,49 @@ def test_nova_which_wont_stop_changes_nothing(tmp_path):
 def test_the_confirm_wait_counts_seconds_waited(tmp_path):
     script = SCRIPT.read_text()
     code = "\n".join(line for line in script.splitlines() if not line.lstrip().startswith("#"))
-    assert not re.search(r"\bdate\b", code) and "SECONDS" not in code
+    # Seconds waited awake, never a deadline: bash's SECONDS runs on through a sleep.
+    assert "SECONDS" not in code
     assert 'CONFIRM_WAIT="${NOVA_CONFIRM_WAIT:-180}"' in script
     assert 'HOLD_MOST="${NOVA_HOLD_MOST:-600}"' in script
-    assert re.search(r"do sleep 1; waited=\$\(\(waited \+ 1\)\); done", script)
     assert re.search(r"do sleep 2; waited=\$\(\(waited \+ 2\)\); done", script)
     # And run: five waits of a second, then taken back.
     mac = Mac(tmp_path)
+    mac.run(NOVA_CONFIRM_WAIT="5")
+    assert mac.calls("sleep").count("sleep 1") == 5
+    assert mac.result()["error"] == NO_CONFIRM
+
+
+@needs_rsync
+def test_a_mac_asleep_during_the_wait_isnt_judged_until_it_has_been_awake_for_all_of_it(tmp_path):
+    # As on the night a good release was taken back: handed over, then asleep, with the Mac's
+    # own wakes of a second or two (each wait it slept through took an hour by the clock), none
+    # long enough for the new code to reach the brain; then properly awake, when it does.
+    mac = Mac(tmp_path)
+    process = mac.run(NOVA_CONFIRM_WAIT="5", STUB_ASLEEP="3 6 9 12 15", STUB_CONFIRMS_AT="18")
+    assert process.returncode == 0, process.stdout + process.stderr
+    assert mac.result() is None and mac.result("failed.json") is None
+    assert (mac.app / "COMMIT").read_text().strip() == NEW
+    # Said once, not at every wake.
+    assert process.stdout.count("The Mac slept") == 1
+
+
+@needs_rsync
+def test_a_mac_awake_after_a_sleep_has_the_whole_wait_from_then_and_no_more(tmp_path):
+    mac = Mac(tmp_path)
+    mac.run(NOVA_CONFIRM_WAIT="5", STUB_ASLEEP="3")
+    # Two waits, the one it slept through, then five awake, then taken back.
+    assert mac.calls("sleep").count("sleep 1") == 8
+    assert mac.result()["error"] == NO_CONFIRM
+    mac.assert_old()
+
+
+@needs_rsync
+def test_a_clock_put_back_during_the_wait_is_an_ordinary_second(tmp_path):
+    mac = Mac(tmp_path)
+    (tmp_path / "clock").write_text("1000000\n")
+    # The clock goes back a day at the third wait: no sleep, so the wait is not made longer.
+    (mac.stubs / "sleep").write_text((mac.stubs / "sleep").read_text().replace(
+        'step=1\n', 'step=1\n    if [ "$count" = 3 ]; then step=-86400; fi\n'))
     mac.run(NOVA_CONFIRM_WAIT="5")
     assert mac.calls("sleep").count("sleep 1") == 5
     assert mac.result()["error"] == NO_CONFIRM

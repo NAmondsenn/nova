@@ -14,8 +14,8 @@
 # stops Nova, snapshots what it is about to replace (previous/app, Nova.app whole, the two
 # marks which say how the venv and Nova.app were built, and the whole venv only if the
 # packages are about to change), runs the new code's install.sh --from-update, notes the
-# commit, starts uk.amondsen.nova.start and waits up to 3 minutes for the file `confirmed` to
-# hold the version: the new code writes it itself once it has reconnected to the brain
+# commit, starts uk.amondsen.nova.start and waits up to 3 minutes, awake, for the file
+# `confirmed` to hold the version: the new code writes it itself once it has reconnected to the brain
 # (voice_assistant/update_state.py). Nothing is written to result.json when it goes well, as
 # the new code writes that too. When install.sh rebuilt Nova.app ad hoc, a line in `notes`
 # tells him the Mac needs its permissions again.
@@ -33,8 +33,11 @@
 
 set -uo pipefail
 
-# How long the new code has to reconnect, in seconds.
+# How long the new code has to reconnect, in seconds the Mac is awake in one stretch.
 CONFIRM_WAIT="${NOVA_CONFIRM_WAIT:-180}"
+# How long a wait of one second may take by the clock before the Mac is taken to have slept
+# through it, in seconds: the same ten seconds the satellite's link takes for a sleep.
+SLEPT_AT_LEAST=10
 # How long to wait while the satellite says it is busy, in seconds, before stopping it anyway.
 HOLD_MOST="${NOVA_HOLD_MOST:-600}"
 
@@ -261,8 +264,25 @@ rm -f -- "$confirmed_file"
 start_nova
 
 confirmed() { [ "$(cat "$confirmed_file" 2> /dev/null)" = "$version" ]; }
+# The 3 minutes are counted in waits of a second, and start again whenever one took far longer
+# by the clock: the Mac slept through it. A Mac which sleeps just after the hand-over (a shut
+# lid, its own idle sleep) wakes by itself now and then for a second or two, too briefly for
+# the new code to start and reach the brain, and those wakes mustn't add up to a verdict. So the
+# update waits, unjudged, until the Mac is next properly awake. A clock put back counts as a
+# second.
 waited=0
-while ! confirmed && [ "$waited" -lt "$CONFIRM_WAIT" ]; do sleep 1; waited=$((waited + 1)); done
+slept=no
+while ! confirmed && [ "$waited" -lt "$CONFIRM_WAIT" ]; do
+    before=$(date +%s)
+    sleep 1
+    if [ $(( $(date +%s) - before )) -ge "$SLEPT_AT_LEAST" ]; then
+        if [ "$slept" = no ]; then echo "The Mac slept, so the 3 minutes start again each time it wakes"; fi
+        slept=yes
+        waited=0
+    else
+        waited=$((waited + 1))
+    fi
+done
 if confirmed; then
     trap - HUP INT TERM
     echo "The new code reconnected"
