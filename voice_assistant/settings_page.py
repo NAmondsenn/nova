@@ -409,6 +409,9 @@ VAULT_ADDRESS = ("plans", "repository")
 # goes from the settings file once it's saved, so it can never come back from under it.
 PAGE_ADDRESS = ("settings_page", "address")
 OLD_PAGE_ADDRESS = ("wrapped", "link")
+# Said under its row while it's blank, which an empty box alone didn't say it may be.
+NO_PAGE_ADDRESS = ("Left blank, Nova works it out itself once this page is opened at the brain's Tailscale address "
+                   "or a passkey is added. Until then, Settings in the computers' menus stays greyed.")
 SERVER_ADDRESSES_ONLY_TAILNET = "Server addresses are changed at the page's Tailscale address."
 # The phone's page, at the address its notification opens.
 APPROVE_PAGE = re.compile(r"/approve/[0-9a-f]{32}")
@@ -1038,6 +1041,8 @@ class SettingsPage:
             # What the page says under it, if there's something to know of it as things are now.
             if (section, name) == VOICE_CHECK and self._no_voice_check():
                 setting["note"] = NO_VOICE_CHECK
+            if (section, name) == PAGE_ADDRESS and not value:
+                setting["note"] = NO_PAGE_ADDRESS
             # One of a few words, which the page offers as a list to pick from.
             if (section, name) in CHOICES:
                 setting["choices"] = list(CHOICES[(section, name)])

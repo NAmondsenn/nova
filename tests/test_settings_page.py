@@ -2512,6 +2512,22 @@ def test_an_address_set_where_it_was_kept_before_shows_in_its_row_and_moves_when
     assert running.section("wrapped")["link"] == ""
 
 
+def test_the_pages_address_left_blank_says_nova_works_it_out_and_what_waits_for_it(files):
+    # It was an empty box with nothing to say it may be left so, or what having none holds up.
+    page, running = _running(files)
+    shown = {setting["key"]: setting for setting in page.state()["settings"]}
+    assert shown["settings_page.address"]["note"] == (
+        "Left blank, Nova works it out itself once this page is opened at the brain's Tailscale address or a "
+        "passkey is added. Until then, Settings in the computers' menus stays greyed.")
+    # Once there's an address in the row, there's nothing more to say of it.
+    assert page.save_settings({"settings_page.address": "https://nova.example.com"}, LOGIN)["success"]
+    shown = {setting["key"]: setting for setting in page.state()["settings"]}
+    assert "note" not in shown["settings_page.address"]
+    page, _ = _running(files, "wrapped:\n  link: https://old.example.com\n")
+    shown = {setting["key"]: setting for setting in page.state()["settings"]}
+    assert "note" not in shown["settings_page.address"]
+
+
 def test_an_address_set_where_it_was_kept_before_can_be_emptied(files):
     page, running = _running(files, "wrapped:\n  link: https://old.example.com\n  monthly: false\n")
     assert page.save_settings({"settings_page.address": ""}, LOGIN)["success"]
