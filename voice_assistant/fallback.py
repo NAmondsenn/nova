@@ -402,7 +402,7 @@ class FallbackRinger:
 
 
 class Phrase:
-    """The recorded "I can't reach my server", the brain's own if it has sent one."""
+    """The recorded "I can't reach Nova", the brain's own if it has sent one."""
 
     def __init__(self, path: str = os.path.join(paths.DATA_DIR, "fallback_phrase.wav"),
                  default: str = os.path.join(paths.SOUNDS_DIR, "cant_reach_server.wav")):

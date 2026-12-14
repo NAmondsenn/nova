@@ -21,7 +21,7 @@ aplay -l && arecord -l
 
 ## Nova says it can't reach its server
 
-The satellite says "Sorry, I can't reach my server right now" when it can't reach the brain - for the wake word, or when the brain goes part way through a request. Until it can, it still rings the timers and alarms from its own copy, and the wake word stops them.
+The satellite says "Sorry, I can't reach Nova right now" when it can't reach the brain - for the wake word, or when the brain goes part way through a request. Until it can, it still rings the timers and alarms from its own copy, and the wake word stops them.
 
 - **The satellite's log says `Can't connect to the brain at nova (...)`** - check the brain is running (`systemctl status nova-backend`, on the brain, as root), that Tailscale passes port 10400 on to it (`tailscale serve status`, on the brain, as root - see the README for the `tailscale serve` command), and the brain's address in the satellite's `~/.config/nova/config.yaml` (`backend.address`, `nova:10400`).
 - **The brain's log says `Refused a satellite: No satellite called ...`** - the brain doesn't know it. It's known by the satellite's machine's name, unless `backend.satellite` in the satellite's settings gives another: add it by that name on the settings page, under Satellites (or on the brain, `runuser -u nova -- venv/bin/python backend.py add-satellite NAME`). Then, on the satellite, run `bash setup.sh --new-password` from its clone and type in the password it was given - it saves it and restarts the satellite.

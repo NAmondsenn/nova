@@ -507,7 +507,7 @@ class Plans:
         for saving in found:
             if self._save(saving):
                 self._once(saving, "late", f"Plan '{saving.title}' reached the vault late "
-                                           "(the brain was down).")
+                                           "(Nova was down).")
             else:
                 self._failed(saving)
 

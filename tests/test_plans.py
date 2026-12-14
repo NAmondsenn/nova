@@ -440,8 +440,8 @@ def test_start_pushes_leftover_and_tells_once(rig):
         ("save", "2026-11-27-garage-shelving.md", "Add plan: Garage shelving")]
     assert os.listdir(rig.waiting) == []
     assert sorted(rig.told) == [
-        "Plan 'Bike rack' reached the vault late (the brain was down).",
-        "Plan 'Garage shelving' reached the vault late (the brain was down)."]
+        "Plan 'Bike rack' reached the vault late (Nova was down).",
+        "Plan 'Garage shelving' reached the vault late (Nova was down)."]
     rig.vault.leftover_names = []
     rig.later()
     rig.later()
@@ -493,7 +493,7 @@ def test_start_ahead_plan_lands_late(rig):
     rig.vault.ahead_list = ["2026-11-27-garage-shelving.md"]
     rig.plans.start()
     assert rig.plans.wait_idle(WAIT)
-    assert rig.told == ["Plan 'Garage shelving' reached the vault late (the brain was down)."]
+    assert rig.told == ["Plan 'Garage shelving' reached the vault late (Nova was down)."]
 
 
 def test_pulls_every_ten_minutes_while_idle(rig):

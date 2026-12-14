@@ -454,9 +454,9 @@ def test_a_satellite_which_connects_gets_its_state_alarms_and_phrase(brain, conn
     # Its own timers, and nobody else's, to ring while it can't reach the brain.
     entries = satellite.messages("alarms")[0]["entries"]
     assert entries == brain.clock.copy_for("bedroom") and len(entries) == 1
-    # "I can't reach my server", as the brain's Piper says it.
+    # "I can't reach Nova", as the brain's Piper says it.
     message, payload = satellite.received[2]
-    assert brain.tts.said[0] == "Sorry, I can't reach my server right now."
+    assert brain.tts.said[0] == "Sorry, I can't reach Nova right now."
     assert message["rate"] == 22050
     assert np.array_equal(np.frombuffer(payload, "<i2"), np.full(2205, 16383))
     assert connected(brain).satellite.hostname == "bedroom-pi"

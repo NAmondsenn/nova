@@ -170,7 +170,7 @@ STOP_CHECK = 0.5
 
 # What a satellite says when it can't reach the brain, in the brain's own voice - see
 # fallback.Phrase.
-FALLBACK_PHRASE = "Sorry, I can't reach my server right now."
+FALLBACK_PHRASE = "Sorry, I can't reach Nova right now."
 
 # What's said when there's no music to move, and when the player can't move it - Spotify's
 # can't hand its music over, and plays on one speaker of its own.
@@ -795,7 +795,7 @@ class Brain:
         try:
             self._send_phrase()
         except Exception:
-            logger.exception("The phrase for when the server can't be reached couldn't be made again, "
+            logger.exception("The phrase for when the brain can't be reached couldn't be made again, "
                              "so it stays at the old speaking speed")
         return True
 
@@ -805,7 +805,7 @@ class Brain:
         phrase = self._make_phrase()
         if phrase is None:
             # The old one is better than none - for a satellite connecting later too.
-            logger.warning("The phrase for when the server can't be reached stays at the old speaking speed")
+            logger.warning("The phrase for when the brain can't be reached stays at the old speaking speed")
             return
         # Which are connected is seen with the lock held, so one just connecting either
         # is sent it here or is caught up after, with it - see _catch_up.
@@ -2283,11 +2283,11 @@ class Brain:
         """
         pieces = list(self.tts.stream(FALLBACK_PHRASE, remember=False))
         if not pieces:
-            logger.warning("Piper didn't say the phrase for when the server can't be reached")
+            logger.warning("Piper didn't say the phrase for when the brain can't be reached")
             return None
         audio = (np.clip(np.concatenate(pieces), -1, 1) * 32767).astype("<i2").tobytes()
         if len(audio) > protocol.MAX_AUDIO:
-            logger.warning("The phrase for when the server can't be reached is too long to send")
+            logger.warning("The phrase for when the brain can't be reached is too long to send")
             return None
         return audio, self.tts.sample_rate
 
