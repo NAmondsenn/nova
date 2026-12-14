@@ -3,13 +3,14 @@ Satellite Link Module.
 
 The satellite's connection to its brain - see docs/decisions/0006. It connects,
 proves the password, and keeps itself connected: reconnecting when the connection
-goes, pinging so a silent brain is noticed, and logging why it can't connect once
-rather than on every try.
+goes, pinging so a silent brain is noticed, noticing that the computer slept, and
+logging why it can't connect once rather than on every try.
 """
 
 import logging
 import socket
 import threading
+import time
 from time import monotonic
 from typing import Callable, Dict, Optional, Tuple
 
@@ -31,6 +32,80 @@ RETRY_LONGEST = 30.0
 # How often to ping, and how long hearing nothing at all means the connection has gone.
 PING_EVERY = 5.0
 SILENT_FOR = 15.0
+
+# How much longer a wait has to take than it could have taken awake before the computer is
+# taken to have slept through it, in seconds. The brain gives up on a satellite it hasn't heard
+# for SILENT_FOR, so a nap shorter than this may leave the connection as it was.
+SLEPT_AT_LEAST = 10.0
+
+# How often a wait to try again looks at whether the computer slept through some of it.
+WAKE_LOOK = 2.0
+
+# Linux's clock which counts the time asleep, where there is one: nowhere but on Linux.
+_BOOTTIME = getattr(time, "CLOCK_BOOTTIME", None)
+
+
+def _through_sleep() -> float:
+    """
+    A clock which goes on counting while the computer sleeps, in seconds: the wall clock,
+    which a Mac and Windows put right as they wake - or, where there is one, Linux's own for
+    it, which nothing sets, so a Pi with no battery having its clock put right by hours as it
+    starts is not taken for a sleep.
+    """
+    if _BOOTTIME is not None:
+        return time.clock_gettime(_BOOTTIME)
+    return time.time()
+
+
+class SleepWatch:
+    """
+    Notices that the computer slept, from the waits of whoever uses it: one which could only
+    have taken so long awake, and took far longer by a clock which counts the time asleep, was
+    slept through.
+
+    That is all it rests on, and not on what time.monotonic does through a sleep, which
+    differs: it stops on a Mac and on Linux, and counts on on Windows. Where it stops it says
+    how long the wait took awake, so the sleep's length is exact, and a sleep shows even in a
+    wait nobody can put a length to; where it counts on, the wait's own length stands in.
+
+    Any thread may ask, and a sleep is given to the first which does and to no other.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        # The longest the wait under way can take awake - None when there's no telling - and
+        # when it began, by the clock which counts sleep and by the steady one.
+        self._most: Optional[float] = None
+        self._began = (_through_sleep(), monotonic())
+
+    def waiting(self, most: Optional[float] = None):
+        """
+        Says a wait starts now.
+
+        Args:
+            most: The longest it can take awake, in seconds - or None when there's no telling,
+                as while a name is looked up or a handler runs.
+        """
+        with self._lock:
+            self._most = most
+            self._began = (_through_sleep(), monotonic())
+
+    def slept(self) -> float:
+        """
+        Returns:
+            How many seconds the computer has slept since the wait began, if SLEPT_AT_LEAST
+            or more - once, as the wait then counts from now - and otherwise 0.0.
+        """
+        with self._lock:
+            now = (_through_sleep(), monotonic())
+            awake = now[1] - self._began[1]
+            if self._most is not None:
+                awake = min(awake, self._most)
+            asleep = now[0] - self._began[0] - awake
+            if asleep < SLEPT_AT_LEAST:
+                return 0.0
+            self._began = now
+            return asleep
 
 
 def _kind_of(error: Exception) -> str:
@@ -315,6 +390,10 @@ class SatelliteLink:
         self._last_ping = 0.0
         # What the brain has to send on this connection, and by when - see expect.
         self._expected: Optional[Tuple[str, float]] = None
+        # Whether the computer slept through one of this thread's waits, and when by
+        # time.monotonic that was last noticed - see slept_since.
+        self._sleep = SleepWatch()
+        self._woke_at: Optional[float] = None
 
     @property
     def connected(self) -> bool:
@@ -335,6 +414,38 @@ class SatelliteLink:
     def nonces(self) -> Optional[Tuple[str, str]]:
         """This connection's handshake nonces (satellite's, brain's), or None while not connected."""
         return self._nonces if self._connected else None
+
+    def slept_since(self, moment: float) -> bool:
+        """
+        Whether the computer has slept since a moment, as far as the link can tell - looking
+        now, from any thread, so a sleep its own thread hasn't met yet counts, and the
+        connection which that sleep left dead is closed.
+
+        Args:
+            moment: A time.monotonic() value.
+
+        Returns:
+            True if a sleep has been noticed since then.
+        """
+        self._look_for_sleep()
+        woke_at = self._woke_at
+        return woke_at is not None and woke_at >= moment
+
+    def _look_for_sleep(self) -> bool:
+        """
+        Looks at whether the computer slept through the link's last wait, from any thread. A
+        sleep is noted for slept_since, and the connection is closed: the brain gave up on it
+        while the computer slept, though nothing here has said so yet, and until something
+        did it was shown as ready and sent into.
+
+        Returns:
+            True if this look found one.
+        """
+        if not self._sleep.slept():
+            return False
+        self._woke_at = monotonic()
+        self._close()
+        return True
 
     def start(self):
         """Starts connecting, and keeps at it until stop."""
@@ -363,6 +474,8 @@ class SatelliteLink:
             False if it wasn't sent, because the satellite isn't connected or the
             connection failed just now.
         """
+        # Nothing is sent into a connection the computer slept with: it would seem to go.
+        self._look_for_sleep()
         with self._lock:
             if not self._connected or self._stream is None:
                 return False
@@ -408,6 +521,9 @@ class SatelliteLink:
         delay = RETRY_FIRST
         last_failure = None
         while not self._stopping.is_set():
+            # Finding the brain's name takes as long as it takes, so nothing says how long.
+            self._sleep.waiting()
+            began = monotonic()
             try:
                 self._connect()
             except (OSError, ProtocolError, Refused) as e:
@@ -419,8 +535,9 @@ class SatelliteLink:
                     logger.warning(_cant_connect(self.address[0], e, self.machine))
                     last_failure = failure
                 self._set_failure(_kind_of(e))
-                self._stopping.wait(delay)
-                delay = min(delay * 2, RETRY_LONGEST)
+                # A computer which slept may have woken somewhere the brain answers, so its
+                # tries start again from the first.
+                delay = RETRY_FIRST if self._wait(delay, began) else min(delay * 2, RETRY_LONGEST)
                 continue
             last_failure = None
             self._failure = None
@@ -439,8 +556,38 @@ class SatelliteLink:
                     logger.warning(f"Lost the brain at {self.address[0]} ({e})")
             finally:
                 self._close()
+                # Before whoever is told takes as long as it takes, and with a last look, as
+                # saying a new wait starts forgets the one before.
+                self._look_for_sleep()
+                self._sleep.waiting()
                 self._set_connected(False)
-            self._stopping.wait(delay)
+            # Not at all after a sleep: the connection went with it, and is made again at once.
+            self._wait(delay, began)
+
+    def _wait(self, seconds: float, since: float) -> bool:
+        """
+        Waits before the next try, unless the link is stopped first - or the computer has
+        slept, which is looked at before the wait and every WAKE_LOOK seconds of it, as a wait
+        on a steady clock which stops for a sleep would go on for what was left of it.
+
+        Args:
+            seconds: How long to wait.
+            since: The time.monotonic() value from which a sleep ends the wait.
+
+        Returns:
+            True if the computer slept, so the next try is due now.
+        """
+        left = seconds
+        while not self._stopping.is_set():
+            if self.slept_since(since):
+                return True
+            if left <= 0:
+                break
+            step = min(left, WAKE_LOOK)
+            self._sleep.waiting(step)
+            self._stopping.wait(step)
+            left -= step
+        return False
 
     def _connect(self):
         """Connects and proves the password, leaving the socket and stream ready, and connected True."""
@@ -492,9 +639,17 @@ class SatelliteLink:
 
     def _heard(self):
         self._last_heard = monotonic()
+        # More of the message may follow, each piece within SOCKET_TIMEOUT of the last.
+        self._look_for_sleep()
+        self._sleep.waiting(SOCKET_TIMEOUT)
 
     def _check_in(self):
-        """Run whenever the brain has been quiet for a moment: pings, or gives up on it."""
+        """
+        Run on every pass of _serve, and whenever the brain has been quiet for a moment: gives
+        up on a connection the computer slept through, or on a brain gone silent, and pings.
+        """
+        if self._look_for_sleep():
+            raise ConnectionError("The connection was closed")
         now = monotonic()
         # Neither is a ConnectionError, which the stream takes for the socket closing,
         # and says so instead.
@@ -506,6 +661,8 @@ class SatelliteLink:
         if now - self._last_ping >= PING_EVERY:
             self._last_ping = now
             self.send("ping")
+        # What follows is a read, which is over within SOCKET_TIMEOUT whether anything comes or not.
+        self._sleep.waiting(SOCKET_TIMEOUT)
 
     def _serve(self):
         """Reads what the brain sends until the connection ends."""
@@ -514,6 +671,8 @@ class SatelliteLink:
             # small pieces, reads never time out, but it still wants its pings.
             self._check_in()
             message, payload = receive(self._stream)
+            # A handler takes as long as it takes.
+            self._sleep.waiting()
             if self._expected is not None and message["type"] == self._expected[0]:
                 self._expected = None
             if message["type"] == "pong":

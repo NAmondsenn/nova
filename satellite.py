@@ -172,6 +172,13 @@ PROGRESS_EVERY = 1.0
 # nothing happens - the microphone is closed then, and is no other sign of it.
 PRESS_WAIT = 1.0
 
+# For how long after the computer wakes a press with no brain waits for it, and for how long
+# it then waits, in seconds, before saying the brain can't be reached. The connection the
+# computer slept with is dead, and the new one is usually 2 to 10 seconds coming. At any other
+# time a press with no brain is told so at once.
+WOKE_FOR = 30.0
+PRESS_HOLDS = 10.0
+
 # While Nova speaks on another satellite, this one ignores the wake word - see
 # docs/decisions/0029. Never for longer than QUIET_MOST seconds without being told again,
 # so a brain which goes before saying it has stopped can't leave it deaf, and for
@@ -1107,9 +1114,12 @@ class Satellite:
             start: Where the recording starts, a moment earlier for the wake word - see
                 pre_roll - and the same for a press.
             pressed: Whether it was a press, which also plays the satellite's own sound
-                for it, and says so to the brain.
+                for it, and says so to the brain - and which, made just after the computer
+                woke, waits for the brain first (see _wait_out_a_wake).
         """
         recording = None
+        if pressed:
+            self._wait_out_a_wake()
         with self._waking:
             # Without waiting for the lock, which is held while the brain is sent to - up
             # to 2 seconds on a full socket, with the reply, what rings and the music
@@ -1173,6 +1183,27 @@ class Satellite:
             # No turn follows, nor perhaps a disconnect, if the brain went just as this began.
             self._mute_mic_again()
             self._say_cant_reach()
+
+    def _wait_out_a_wake(self):
+        """
+        Holds a press made just after the computer woke until the brain is reached again, for
+        up to PRESS_HOLDS seconds - opening the lid to ask something is the usual case, and the
+        press got "can't reach" with the brain fine. Not one which only dismisses what rings,
+        which needs no brain.
+        """
+        link = self.link
+        # Asked first, as asking is also what drops a connection the computer slept with,
+        # if the link's own thread hasn't met the sleep yet.
+        if not link.slept_since(time.monotonic() - WOKE_FOR) or link.connected:
+            return
+        with self._lock:
+            if self.ringer.ringing:
+                return
+        logger.info("Pressed just after the computer woke, so the press waits for the brain")
+        watchdog.beat()
+        until = time.monotonic() + PRESS_HOLDS
+        while not link.connected and time.monotonic() < until and self._exit_code is None:
+            time.sleep(0.05)
 
     def _send_follow_up(self):
         """Sends the brain the user's answer to its question, from the moment it asked to hear it."""

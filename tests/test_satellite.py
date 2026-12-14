@@ -2087,6 +2087,70 @@ def test_a_press_with_no_brain_gets_the_phrase(brain, make):
     assert wait_for(lambda: PHRASE in made.speaker.files())
 
 
+@pytest.fixture
+def asleep(monkeypatch):
+    """
+    Puts the computer to sleep for so many seconds, as the link's two clocks show it: the one
+    which counts time asleep runs on, and the steady one stops, as on a Mac. Awake, both keep
+    real time.
+    """
+    ahead = [0.0]
+    # Not raising: a link from before it looked for sleep has no such clock, and sleeps on.
+    monkeypatch.setattr(satellite_link, "_through_sleep", lambda: time.time() + ahead[0], raising=False)
+
+    def asleep(seconds):
+        ahead[0] += seconds
+
+    return asleep
+
+
+def test_a_press_just_after_the_computer_woke_waits_for_the_brain(brain, make, asleep):
+    # Opening the lid to ask something: the connection it slept with is dead and the new one
+    # a few seconds coming, and the press got "I can't reach the server" with the brain fine.
+    made = pressable(brain, make)
+    # Asleep for ten minutes, the brain let its connection go long ago, and the network isn't back yet.
+    brain.up = False
+    asleep(600)
+    brain.sockets[-1].shutdown(socket.SHUT_RDWR)
+    made._pressed()
+    time.sleep(0.3)
+    assert PHRASE not in made.speaker.files()
+    assert brain.messages("wake") == []
+
+    brain.up = True
+    assert wait_for(lambda: brain.messages("wake"))
+    assert brain.messages("wake")[0]["pressed"] is True
+    assert wait_for(lambda: len(brain.recordings()) >= 1)
+    assert PHRASE not in made.speaker.files()
+    brain.say("stop_listening")
+
+
+def test_a_press_just_after_the_computer_woke_waits_only_so_long(brain, make, asleep, monkeypatch):
+    monkeypatch.setattr(satellite, "PRESS_HOLDS", 0.5, raising=False)
+    made = pressable(brain, make)
+    brain.up = False
+    asleep(600)
+    brain.sockets[-1].shutdown(socket.SHUT_RDWR)
+    made._pressed()
+    time.sleep(0.2)
+    assert PHRASE not in made.speaker.files()
+    # No brain by then, so it's said as it always is.
+    assert wait_for(lambda: PHRASE in made.speaker.files())
+    assert brain.messages("wake") == []
+
+
+def test_a_press_just_after_the_computer_woke_still_dismisses_at_once(brain, make, asleep, tmp_path):
+    # What rings while the brain is away is stopped by the press alone, which waits for nobody.
+    brain.up = False
+    AlarmCopy(str(tmp_path / "alarm_copy.json")).replace([entry(time.time() - 1)])
+    made = make(satellite={"trigger": "push_to_talk"})
+    assert wait_for(lambda: made.ringer.ringing)
+    asleep(600)
+    made._pressed()
+    assert wait_for(lambda: not made.ringer.ringing, seconds=2)
+    assert PHRASE not in made.speaker.files()
+
+
 def test_losing_the_brain_during_a_pressed_recording_says_the_phrase(brain, make):
     made = pressable(brain, make)
     made._pressed()

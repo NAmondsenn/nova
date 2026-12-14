@@ -144,6 +144,26 @@ def brain():
     brain.close()
 
 
+@pytest.fixture
+def asleep(monkeypatch):
+    """
+    Puts the computer to sleep for so many seconds, as the link's two clocks show it: the one
+    which counts time asleep runs on, and the steady one stops, as on a Mac - or runs on too
+    with counted=True, as on Windows. Awake, both keep real time.
+    """
+    ahead = {"through": 0.0, "steady": 0.0}
+    # Not raising: a link from before it looked for sleep has no such clock, and sleeps on.
+    monkeypatch.setattr(satellite_link, "_through_sleep", lambda: time.time() + ahead["through"], raising=False)
+    monkeypatch.setattr(satellite_link, "monotonic", lambda: time.monotonic() + ahead["steady"])
+
+    def asleep(seconds, counted=False):
+        ahead["through"] += seconds
+        if counted:
+            ahead["steady"] += seconds
+
+    return asleep
+
+
 def test_the_link_says_its_spotify_speaker_each_time_it_connects(brain, make):
     link, events, messages = make(brain.address, speaker="Bedroom Pi")
     link.start()
@@ -463,6 +483,121 @@ def test_a_brain_which_goes_is_why_once_a_try_to_reach_it_again_fails(brain, mak
     assert not link.connected
 
 
+@pytest.mark.parametrize("counted", [False, True], ids=["the steady clock stops, as on a Mac",
+                                                        "the steady clock runs on, as on Windows"])
+def test_a_computer_which_slept_drops_its_dead_connection_and_connects_again_at_once(brain, make, asleep,
+                                                                                    monkeypatch, counted):
+    # It went on showing the connection it slept with as ready, until a ping met a reset or 15
+    # seconds had passed, and then waited before trying again: a press meanwhile was lost.
+    monkeypatch.setattr(satellite_link, "RETRY_FIRST", 30)
+    link, events, messages = make(brain.address)
+    link.start()
+    assert wait_for(lambda: events == [True])
+    before = satellite_link.monotonic()
+    assert not link.slept_since(before)
+    asleep(600, counted)
+    # Without the thirty seconds a connection lost any other way waits.
+    assert wait_for(lambda: events == [True, False, True], seconds=3)
+    assert len(brain.hellos) == 2
+    assert link.slept_since(before)
+    # Not since it was noticed, though.
+    assert not link.slept_since(satellite_link.monotonic())
+
+
+def test_a_computer_which_wakes_while_waiting_to_try_again_tries_at_once(make, asleep, monkeypatch):
+    monkeypatch.setattr(satellite_link, "RETRY_FIRST", 30)
+    monkeypatch.setattr(satellite_link, "RETRY_LONGEST", 30)
+    monkeypatch.setattr(satellite_link, "WAKE_LOOK", 0.05, raising=False)
+    tries = []
+
+    def nobody_home(address, timeout=None):
+        tries.append(address)
+        raise ConnectionRefusedError(111, "Connection refused")
+
+    monkeypatch.setattr(satellite_link.socket, "create_connection", nobody_home)
+    link, events, messages = make("nova:10400")
+    link.start()
+    assert wait_for(lambda: len(tries) == 1)
+    time.sleep(0.2)
+    # Thirty seconds to wait, awake.
+    assert len(tries) == 1
+    asleep(600)
+    assert wait_for(lambda: len(tries) == 2, seconds=3)
+
+
+def test_a_nap_too_short_for_the_brain_to_give_up_leaves_the_connection(brain, make, asleep):
+    link, events, messages = make(brain.address)
+    link.start()
+    assert wait_for(lambda: events == [True])
+    before = satellite_link.monotonic()
+    asleep(5)
+    time.sleep(0.3)
+    assert events == [True] and link.connected
+    assert not link.slept_since(before)
+
+
+def test_a_send_into_a_connection_the_computer_slept_with_isnt_made(brain, make, asleep, monkeypatch):
+    # Whichever thread first looks notices, and a press just after waking sends before the
+    # link's own thread has looked.
+    monkeypatch.setattr(satellite_link, "SOCKET_TIMEOUT", 5)
+    link, events, messages = make(brain.address)
+    link.start()
+    assert wait_for(lambda: events == [True])
+    # Let the link's thread settle into its five-second read.
+    time.sleep(0.2)
+    asleep(600)
+    assert link.send("wake", talked_over=False) is False
+    assert "wake" not in brain.received
+    # And the link's thread is woken by it, to connect again.
+    assert wait_for(lambda: events == [True, False, True], seconds=3)
+
+
+def test_a_handler_which_takes_long_is_not_a_sleep(brain, make, asleep):
+    # Nothing says how long a handler may take, so only a clock which stopped could show a
+    # sleep in one - and here both ran on, as they do through a slow handler.
+    link, events, messages = make(brain.address)
+    link._on_message = lambda message, payload: asleep(12, counted=True)
+    link.start()
+    assert wait_for(lambda: events == [True])
+    before = satellite_link.monotonic()
+    brain.say("listen")
+    time.sleep(0.3)
+    assert not link.slept_since(before)
+    assert link.connected
+
+
+def test_the_sleep_watch_gives_a_sleep_once_and_only_past_what_the_wait_could_take(asleep):
+    watch = satellite_link.SleepWatch()
+    watch.waiting(2.0)
+    asleep(9)
+    assert watch.slept() == 0.0
+    asleep(600)
+    assert watch.slept() == pytest.approx(609, abs=1)
+    # Given once.
+    assert watch.slept() == 0.0
+
+    # Where the steady clock counts the sleep too, the wait's own length is all it could have taken awake.
+    watch.waiting(2.0)
+    asleep(600, counted=True)
+    assert watch.slept() == pytest.approx(598, abs=1)
+
+    # With no telling how long, only a steady clock which stopped shows it.
+    watch.waiting()
+    asleep(600, counted=True)
+    assert watch.slept() == 0.0
+    asleep(600)
+    assert watch.slept() == pytest.approx(600, abs=1)
+
+
+def test_the_clock_which_counts_sleep_is_linuxs_own_where_there_is_one(monkeypatch):
+    # The wall clock would do, but a Pi with no battery has it put right by hours as it starts,
+    # which is no sleep.
+    if hasattr(time, "CLOCK_BOOTTIME"):
+        assert satellite_link._through_sleep() == pytest.approx(time.clock_gettime(time.CLOCK_BOOTTIME), abs=1)
+    monkeypatch.setattr(satellite_link, "_BOOTTIME", None)
+    assert satellite_link._through_sleep() == pytest.approx(time.time(), abs=1)
+
+
 def test_nothing_heard_for_15_seconds_counts_as_dropped(make, monkeypatch):
     brain = FakeBrain(answer_pings=False)
     now = [1000.0]
@@ -632,6 +767,8 @@ def test_handlers_which_raise_are_logged_and_the_link_goes_on(brain, make, caplo
 
 def test_stopping_while_waiting_to_try_again_stops_at_once(make, monkeypatch):
     monkeypatch.setattr(satellite_link, "RETRY_FIRST", 30)
+    # In one piece, where it is otherwise cut up to look for a sleep.
+    monkeypatch.setattr(satellite_link, "WAKE_LOOK", 30, raising=False)
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
