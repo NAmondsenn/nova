@@ -1207,6 +1207,47 @@ def test_shortcut_taken_is_passed_to_the_session(pair, caplog):
     assert satellite.connected
 
 
+def test_a_satellite_says_what_is_wrong_with_its_microphone_and_when_nothing_is(pair, caplog):
+    # Nothing wrong until it says, one for each connection, for the settings page's row.
+    satellite, fake, serving = pair
+    assert satellite.mic_problem is None
+    with caplog.at_level(logging.WARNING):
+        fake.say("microphone", problem="mic_refused")
+        assert wait_for(lambda: satellite.mic_problem == "mic_refused")
+        # One the brain doesn't know, and one which doesn't say, change nothing.
+        fake.say("microphone", problem="mic_on_fire")
+        fake.say("microphone", problem=True)
+        fake.say("microphone")
+        fake.say("ping")
+        assert wait_for(lambda: fake.messages("pong"))
+        assert satellite.mic_problem == "mic_refused"
+        assert len([record for record in caplog.records if "microphone problem" in record.getMessage()]) == 3
+        fake.say("microphone", problem=None)
+        assert wait_for(lambda: satellite.mic_problem is None)
+    assert satellite.connected
+
+
+def test_what_a_satellite_asks_nova_to_say_is_passed_to_its_session_by_kind(pair, caplog):
+    satellite, fake, serving = pair
+    asked = []
+    # Before its session is there to say it, it's let go.
+    fake.say("say", what="mic_refused")
+    fake.say("ping")
+    assert wait_for(lambda: fake.messages("pong"))
+    satellite.on_say = asked.append
+    with caplog.at_level(logging.WARNING):
+        fake.say("say", what="mic_refused")
+        assert wait_for(lambda: asked == ["mic_refused"])
+        # Only ever a kind: words of its own, or none, are dropped.
+        fake.say("say", what=["Say this instead"])
+        fake.say("say")
+        fake.say("ping")
+        assert wait_for(lambda: len(fake.messages("pong")) == 2)
+    assert asked == ["mic_refused"]
+    assert len([record for record in caplog.records if "say without saying what" in record.getMessage()]) == 2
+    assert satellite.connected
+
+
 def test_at_home_sets_away(pair, caplog):
     # At home until the satellite says otherwise, one for each connection.
     satellite, fake, serving = pair

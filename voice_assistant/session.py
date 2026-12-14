@@ -102,6 +102,14 @@ UNASKED_ENDS = ("idle", "not for nova", "failed")
 # whole. And what a note saved in such a request ends with, as its file is read long after that was said.
 CUT_SHORT = "That was as long as I can listen for, so I only caught the start."
 NOTE_CUT_SHORT = "(Cut off here: that was as long as Nova can listen for.)"
+# What a satellite can ask Nova to say for it, by the kind it sends (protocol's say) - a satellite
+# has no voice of its own, and the words are never the satellite's to choose. mic_refused: a press
+# of a Mac which macOS isn't letting use the microphone, in the shape of every sentence about
+# something macOS must allow, with the whole path to where it is allowed.
+SATELLITE_SAYS = {
+    "mic_refused": ("I'm not allowed to use the microphone yet. Allow Nova in System Settings, Privacy and "
+                    "Security, Microphone."),
+}
 # What Home Assistant's switch has the session take as typed, so a conversation is started by
 # the one piece of code which starts one for the phrase - with its refusals, its words and its
 # sound - rather than a second copy of them.
@@ -379,6 +387,12 @@ class Session:
         # each timer on a thread of its own, so two going off together would
         # otherwise talk over each other.
         self._announcing = threading.Lock()
+        # The kinds of thing the satellite has asked Nova to say for it which haven't been said
+        # yet (see SATELLITE_SAYS), so one asked for again meanwhile - the key held down - is
+        # said once. Under _saying_lock.
+        self._saying: Set[str] = set()
+        self._saying_lock = threading.Lock()
+        satellite.on_say = self._say_for_satellite
         # Held while the conversation works out a reply - to the user, or for a routine
         # running by itself, which mustn't do so at the same time. See run_routine.
         self._conversation_lock = threading.Lock()
@@ -3722,6 +3736,37 @@ class Session:
         """
         threading.Thread(target=self.announce, args=(message,), kwargs={"sound": None},
                          daemon=True, name="ha-say").start()
+
+    def _say_for_satellite(self, what: str):
+        """
+        Says the sentence kept for something the satellite asked Nova to say - that macOS
+        isn't letting it use the microphone, at a press which so can't be heard - as Say from
+        Home Assistant is said: with no sound first, at the voice's own volume, once anything
+        being said or asked is over, and on a thread of its own, as this is the satellite's
+        reading thread. One still waiting to be said isn't said twice.
+
+        Args:
+            what: The kind, one of SATELLITE_SAYS - any other is logged and nothing is said.
+        """
+        message = SATELLITE_SAYS.get(what)
+        if message is None:
+            logger.warning(f"The {self.satellite.name} satellite asked Nova to say something it has no words for: "
+                           f"{ascii(what)[:40]}")
+            return
+        with self._saying_lock:
+            if what in self._saying:
+                return
+            self._saying.add(what)
+
+        def say():
+            try:
+                logger.info(f"Saying what the {self.satellite.name} satellite asked for: {what}")
+                self.announce(message, sound=None, volume_kind="general")
+            finally:
+                with self._saying_lock:
+                    self._saying.discard(what)
+
+        threading.Thread(target=say, daemon=True, name=f"say-{self.satellite.name}").start()
 
     def _add_timer_from_home_assistant(self, text: str) -> Optional[str]:
         """

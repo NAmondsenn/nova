@@ -82,6 +82,20 @@ def test_may_control_asks_system_events_something_harmless():
         assert mac_power.may_control(run=FakeRun(fails=fails)) is False
 
 
+def test_the_microphone_pane_is_opened_by_its_address():
+    # The menu's line saying macOS won't let Nova have the microphone opens where it is allowed.
+    run = FakeRun()
+    mac_power.open_pane("microphone", run=run)
+    assert run.commands == [(["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"],
+                             {"check": True, "timeout": 10, "capture_output": True})]
+    # A pane Nova doesn't know opens nothing, and a failure to open is passed on.
+    with pytest.raises(KeyError):
+        mac_power.open_pane("camera", run=run)
+    assert len(run.commands) == 1
+    with pytest.raises(subprocess.CalledProcessError):
+        mac_power.open_pane("microphone", run=FakeRun(fails=subprocess.CalledProcessError(1, ["open"])))
+
+
 def test_the_kinds_are_the_protocols():
     from voice_assistant.protocol import POWER_KINDS
     assert POWER_KINDS == ("sleep", "lock", "screen_off", "off", "restart")

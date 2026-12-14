@@ -20,9 +20,10 @@ presses.
 """
 
 import logging
+import sys
 import threading
 import time
-from typing import Optional, Tuple
+from typing import Any, Callable, Optional, Tuple
 
 import numpy as np
 import sounddevice as sd
@@ -55,6 +56,71 @@ STAMP_WITHIN = 2.0
 
 # The longest wait between attempts to reopen a microphone which has gone quiet.
 MAX_RETRY_SECONDS = 30.0
+
+# macOS's answers to whether an app may use the microphone (AVAuthorizationStatus), as Nova
+# says them: restricted - a profile or Screen Time forbids it - is refused as denied is, since
+# either way the app is handed silence.
+MAC_PERMISSIONS = {0: "unasked", 1: "refused", 2: "refused", 3: "allowed"}
+
+
+def _av_foundation() -> Any:
+    """PyObjC's AVFoundation, which is only on a Mac. Raises ImportError anywhere else."""
+    import AVFoundation
+
+    return AVFoundation
+
+
+def mac_permission(av: Any = None) -> Optional[str]:
+    """
+    How macOS stands on Nova using the microphone. macOS doesn't fail a stream opened by an
+    app it has refused: it hands it silence, so a Mac which was never allowed, or no longer
+    is, looked connected and ready and heard nothing. This is the only way to know.
+
+    Args:
+        av: AVFoundation, or a stand-in with the same names - PyObjC's when None.
+
+    Returns:
+        "allowed", "refused" (he said no, or a profile forbids it), "unasked" (macOS has yet to
+        ask him) - or None where there is nothing to ask or it couldn't be asked: off a Mac,
+        without PyObjC's AVFoundation, or an answer Nova doesn't know. None is never a refusal,
+        and is for the caller to say once: this is asked at every press.
+    """
+    if av is None and sys.platform != "darwin":
+        return None
+    try:
+        av = av if av is not None else _av_foundation()
+        status = av.AVCaptureDevice.authorizationStatusForMediaType_(av.AVMediaTypeAudio)
+        return MAC_PERMISSIONS.get(int(status))
+    except Exception as e:
+        logger.debug(f"Couldn't ask macOS whether Nova may use the microphone ({type(e).__name__})")
+        return None
+
+
+def ask_mac_permission(answered: Callable[[bool], None], av: Any = None) -> bool:
+    """
+    Has macOS ask him whether Nova may use the microphone, in its own prompt, and returns at
+    once. Only one which is "unasked" is ever asked: macOS answers for the rest without a
+    prompt. Asked as Nova first starts, rather than left to the first press, whose recording
+    was then silence for as long as the prompt went unanswered.
+
+    Args:
+        answered: Called once he has answered, on a thread of macOS's own, with whether he
+            allowed it.
+        av: AVFoundation, or a stand-in with the same names - PyObjC's when None.
+
+    Returns:
+        Whether macOS was asked - False off a Mac, or if asking failed, when answered is never called.
+    """
+    if av is None and sys.platform != "darwin":
+        return False
+    try:
+        av = av if av is not None else _av_foundation()
+        av.AVCaptureDevice.requestAccessForMediaType_completionHandler_(
+            av.AVMediaTypeAudio, lambda granted: answered(bool(granted)))
+    except Exception as e:
+        logger.warning(f"Couldn't have macOS ask whether Nova may use the microphone ({type(e).__name__})")
+        return False
+    return True
 
 
 def _heard_at(time_info, stream, seconds: float) -> Optional[float]:

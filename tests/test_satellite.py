@@ -6612,6 +6612,9 @@ def mac(monkeypatch, downloads):
     monkeypatch.setattr(satellite, "WindowsMedia", FakeWindowsMedia)
     monkeypatch.setattr(satellite, "TouchID", FakeTouchID)
     monkeypatch.setattr(satellite, "WindowsHello", FakeWindowsHello)
+    # macOS lets it have the microphone, and was asked long ago: see the permission fixture.
+    monkeypatch.setattr(satellite, "mac_permission", lambda: "allowed")
+    monkeypatch.setattr(satellite, "ask_mac_permission", lambda answered: False)
     return fake
 
 
@@ -6652,6 +6655,197 @@ def test_close_this_without_accessibility_says_so(brain, make, mac):
     mac.windows.allowed = False
     assert ask_computer(brain, "computer-1", action="close_front")["error"] == satellite.NEEDS_ACCESS
     assert satellite.NEEDS_ACCESS == "Nova needs Accessibility, in System Settings, to close a window."
+
+
+class FakePermission:
+    """Stands in for macOS's word on the microphone: how it stands now, and its prompt when asked."""
+
+    def __init__(self, status):
+        self.status = status
+        self.asked = []
+
+    def look(self):
+        return self.status
+
+    def ask(self, answered):
+        self.asked.append(answered)
+        return True
+
+
+@pytest.fixture
+def permission(monkeypatch, mac):
+    """Has a Mac's satellites ask this how macOS stands on the microphone: allowed, until a test says otherwise."""
+    fake = FakePermission("allowed")
+    monkeypatch.setattr(satellite, "mac_permission", fake.look)
+    monkeypatch.setattr(satellite, "ask_mac_permission", fake.ask)
+    # The looks between presses are for the tests which set this to make.
+    monkeypatch.setattr(satellite, "ALLOWED_EVERY", 1000)
+    return fake
+
+
+REFUSED_SAID = [{"type": "say", "what": "mic_refused"}]
+
+
+def test_a_mac_refused_the_microphone_shows_it_and_tells_the_brain_before_any_press(brain, make, permission, caplog):
+    # macOS hands a refused app silence, so it looked connected and ready, and was deaf.
+    permission.status = "refused"
+    with caplog.at_level(logging.WARNING):
+        made = tray_pressable(brain, make)
+    assert wait_for(lambda: brain.messages("microphone") == [{"type": "microphone", "problem": "mic_refused"}])
+    assert made._app_state().reason == "mic_refused" and made._app_state().connected is True
+    assert caplog.text.count(satellite.MIC_REFUSED) == 1
+    # Nothing is asked of him, said or recorded until he presses.
+    assert permission.asked == [] and brain.messages("say") == [] and brain.messages("wake") == []
+
+
+def test_a_press_on_a_mac_refused_the_microphone_has_nova_say_so_and_records_nothing(brain, make, permission):
+    # It played the press sound, showed the orb listening, sent the brain silence, and then nothing.
+    permission.status = "refused"
+    made = pressable(brain, make)
+    made._pressed()
+    assert wait_for(lambda: brain.messages("say") == REFUSED_SAID)
+    assert wait_for(lambda: not made._press_pending and made._recording is None)
+    assert brain.messages("wake") == [] and brain.recordings() == []
+    assert made.speaker.files() == [] and made.microphone.holds == 0
+    # Each press is told again - and a look which fails isn't taken for macOS having allowed it.
+    permission.status = None
+    made._pressed()
+    assert wait_for(lambda: brain.messages("say") == REFUSED_SAID * 2)
+    assert made._app_state().reason == "mic_refused" and brain.messages("wake") == []
+
+    # Allowed since, in System Settings: the next press finds out there and then, and is heard.
+    permission.status = "allowed"
+    made._pressed()
+    assert wait_for(lambda: brain.recordings())
+    assert brain.messages("say") == REFUSED_SAID * 2
+    assert made.speaker.files() == [os.path.join(made.sounds_folder, "listening.wav")]
+    assert wait_for(lambda: brain.messages("microphone")[-1] == {"type": "microphone", "problem": None})
+    assert made._app_state().reason != "mic_refused"
+    brain.say("stop_listening")
+
+
+def test_a_refused_press_unmutes_the_mac_first_so_nova_is_heard(brain, make, permission):
+    permission.status = "refused"
+    made = pressable(brain, make)
+    made.system_volume.muted = True
+    made._pressed()
+    assert wait_for(lambda: brain.messages("say") == REFUSED_SAID)
+    assert made.system_volume.unmutes == 1 and made.system_volume.muted is False
+    # The microphone's own mute is left alone, as nothing is recorded.
+    assert made.system_volume.mic_unmutes == 0 and made._mic_held_open is False
+
+    # A Mac which can't be asked whether it is muted still has it said.
+    made.system_volume.fail = True
+    made._pressed()
+    assert wait_for(lambda: brain.messages("say") == REFUSED_SAID * 2)
+
+
+def test_a_refused_press_with_no_brain_gets_the_phrase_as_any_press_does(brain, make, permission):
+    # Nova can only say it through the brain: without one, that is what the press is told.
+    brain.up = False
+    permission.status = "refused"
+    made = make(satellite={"trigger": "push_to_talk"})
+    made._pressed()
+    assert wait_for(lambda: PHRASE in made.speaker.files())
+    assert made.speaker.files() == [PHRASE]
+    assert wait_for(lambda: made._recording is None and not made._press_pending)
+
+
+def test_a_mac_which_never_asked_for_the_microphone_asks_as_nova_starts(brain, make, permission, caplog):
+    # macOS only asked at the first press, whose recording was silence until he answered.
+    permission.status = "unasked"
+    with caplog.at_level(logging.INFO):
+        made = tray_pressable(brain, make)
+        assert wait_for(lambda: len(permission.asked) == 1)
+        assert "macOS has never asked whether Nova may use the microphone, so it asks now" in caplog.text
+        # Nothing is wrong yet, and nothing was pressed.
+        assert made._app_state().reason != "mic_refused" and brain.messages("microphone") == []
+        # He says no to macOS's prompt, which answers on a thread of its own.
+        permission.status = "refused"
+        threading.Thread(target=permission.asked[0], args=(False,), daemon=True).start()
+        assert wait_for(lambda: brain.messages("microphone") == [{"type": "microphone", "problem": "mic_refused"}])
+    assert made._app_state().reason == "mic_refused"
+    assert "He refused Nova the microphone when macOS asked" in caplog.text and satellite.MIC_REFUSED in caplog.text
+    # The icon is told, to draw it again.
+    assert made.tray.changes
+
+
+@pytest.mark.parametrize("status", ["unasked", None])
+def test_a_press_while_macos_has_yet_to_answer_or_cant_be_asked_goes_ahead_as_it_always_has(brain, make, permission,
+                                                                                           status, caplog):
+    # Opening the microphone is what raised macOS's prompt until now, and a Mac which can't be
+    # asked is never taken for one which refused.
+    permission.status = status
+    with caplog.at_level(logging.WARNING):
+        made = pressable(brain, make)
+        made._pressed()
+        assert wait_for(lambda: brain.recordings())
+        brain.say("stop_listening")
+        assert wait_for(lambda: made._recording is None)
+    # One which can't be asked is said once, as Nova starts, however often it is pressed.
+    assert caplog.text.count("macOS couldn't be asked whether Nova may use the microphone") == (status is None)
+    assert brain.messages("say") == [] and brain.messages("microphone") == []
+    assert made.speaker.files() == [os.path.join(made.sounds_folder, "listening.wav")]
+
+
+def test_a_mac_allowed_the_microphone_again_mends_its_icon_without_a_press(brain, make, permission, monkeypatch,
+                                                                           caplog):
+    monkeypatch.setattr(satellite, "ALLOWED_EVERY", 0.02)
+    permission.status = "refused"
+    made = tray_pressable(brain, make)
+    assert wait_for(lambda: brain.messages("microphone") == [{"type": "microphone", "problem": "mic_refused"}])
+    before = len(made.tray.changes)
+    with caplog.at_level(logging.INFO):
+        permission.status = "allowed"
+        assert wait_for(lambda: len(brain.messages("microphone")) == 2)
+    assert brain.messages("microphone")[1] == {"type": "microphone", "problem": None}
+    assert made._app_state().reason != "mic_refused" and len(made.tray.changes) > before
+    assert "macOS is letting Nova use the microphone again" in caplog.text
+    # Told once for each change, however many looks find the same.
+    time.sleep(0.1)
+    assert len(brain.messages("microphone")) == 2
+
+
+def test_a_refused_microphone_is_told_to_each_brain_reached(brain, make, permission):
+    # A brain started again knows nothing of it, and one with nothing wrong is told nothing.
+    permission.status = "refused"
+    made = pressable(brain, make)
+    assert wait_for(lambda: len(brain.messages("microphone")) == 1)
+    brain.up = False
+    brain.sockets[-1].shutdown(socket.SHUT_RDWR)
+    assert wait_for(lambda: not connected(made))
+    brain.up = True
+    assert wait_for(lambda: len(brain.messages("microphone")) == 2)
+    assert brain.messages("microphone")[1] == {"type": "microphone", "problem": "mic_refused"}
+
+
+def test_the_menus_line_for_a_refused_microphone_opens_where_it_is_allowed(brain, make, permission, monkeypatch,
+                                                                           caplog):
+    opened = []
+    monkeypatch.setattr(satellite.mac_power, "open_pane", opened.append)
+    made = tray_pressable(brain, make)
+    made._menu_chosen("microphone_pane")
+    assert opened == ["microphone"]
+
+    # One which can't be opened is logged, and never raised into the tray's thread.
+    def fails(pane):
+        raise subprocess.TimeoutExpired(["open"], 10)
+
+    monkeypatch.setattr(satellite.mac_power, "open_pane", fails)
+    with caplog.at_level(logging.WARNING):
+        made._menu_chosen("microphone_pane")
+    assert "Couldn't open System Settings (TimeoutExpired)" in caplog.text
+
+
+def test_nothing_is_asked_about_the_microphone_off_a_mac(brain, make, pc, monkeypatch):
+    monkeypatch.setattr(satellite, "mac_permission", lambda: pytest.fail("asked off a Mac"))
+    monkeypatch.setattr(satellite, "ask_mac_permission", lambda answered: pytest.fail("asked off a Mac"))
+    made = pressable(brain, make)
+    assert made._look_at_mic_permission() is None
+    made._pressed()
+    assert wait_for(lambda: brain.recordings())
+    assert brain.messages("microphone") == [] and brain.messages("say") == []
+    brain.say("stop_listening")
 
 
 def test_power_at_a_mac_answers_then_acts(brain, make, mac, monkeypatch, caplog):

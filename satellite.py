@@ -42,7 +42,7 @@ from voice_assistant.logging_setup import OLD_LOGS_KEPT, setup_logging
 from voice_assistant.mac_auth import TouchID
 from voice_assistant.mac_media import MacMedia
 from voice_assistant.machine import downloads_folder, machine_kind
-from voice_assistant.microphone import RATE, Microphone
+from voice_assistant.microphone import RATE, Microphone, ask_mac_permission, mac_permission
 from voice_assistant.notes import NoteRefused, save_note
 from voice_assistant.orb_drawing import SIZES
 from voice_assistant.pc_volume import CantBeMuted, SystemVolume
@@ -163,6 +163,11 @@ MIC_MUTED_AGAIN = "A microphone Nova muted was on when it was next the default, 
 # so, in app_menu.REASONS' "mic_live", which is the sentence for his ear.
 MIC_LIVE = "A microphone which became the computer's default during Nova's mute can't be muted, so it's live"
 
+# What's logged when macOS is found not to let Nova have the microphone, as Nova starts and
+# each time it changes to that - a warning, as Nova can't hear until he allows it.
+MIC_REFUSED = ("macOS isn't letting Nova use the microphone, so a press can't be heard: allow Nova in "
+               "System Settings, Privacy and Security, Microphone")
+
 # Played, and heard to the end, before Windows is muted by voice, which would silence it; the longest
 # the wait for it goes on, in seconds (his ruling, 20 Nov: muting the sound sounds as the mic does).
 MUTE_SOUND = "mic_off.wav"
@@ -252,6 +257,10 @@ WINDOWS_EVERY = 3
 # connection - so the brain hears it has gone to a café within one look, though Tailscale keeps the
 # connection up throughout. See whereabouts.py.
 WHEREABOUTS_EVERY = 30
+
+# How often, in seconds, a Mac is asked how it stands on what it must allow Nova - the
+# microphone - so its icon mends itself once he has allowed it. A press asks there and then.
+ALLOWED_EVERY = 30
 
 # The most apps and window names sent, as many as the brain takes (remote.MOST_APPS and
 # MOST_WINDOWS): more than a person has, so only a guard.
@@ -689,6 +698,23 @@ class Satellite:
         # Whether this computer is away from home, as it last worked out - with or without
         # a brain to tell - for the tray to show. False until it knows.
         self._away = False
+        # How macOS stands on Nova using the microphone, as it last said: "allowed", "refused",
+        # "unasked" - or None anywhere but a Mac, and where it can't be asked, which is never
+        # taken for a refusal (see microphone.mac_permission). Looked at here, before the icon
+        # is made, so its first state says it; then at each press and every ALLOWED_EVERY
+        # seconds. And what is wrong with the microphone as the brain was last told on this
+        # connection, for its settings page - None for nothing, which is where each connection
+        # starts - under _allowed_lock, held while the brain is told, so two threads' tells
+        # reach it in order.
+        self._allowed_lock = threading.Lock()
+        self._mic_permission: Optional[str] = mac_permission() if _on_mac() else None
+        self._mic_problem_told: Optional[str] = None
+        if self._mic_permission == "refused":
+            logger.warning(MIC_REFUSED)
+        elif _on_mac() and self._mic_permission is None:
+            # Once, here: it is asked again at every press, and would say this each time.
+            logger.warning("macOS couldn't be asked whether Nova may use the microphone, so Nova can't tell if it "
+                           "has been refused")
 
         # Made in run(), once it's known whether the last run stopped properly.
         self.link: Optional[SatelliteLink] = None
@@ -896,6 +922,11 @@ class Satellite:
                 threading.Thread(target=self._keep_windows, daemon=True, name="windows").start()
             if self.machine == "mac":
                 threading.Thread(target=self._keep_whereabouts, daemon=True, name="whereabouts").start()
+            if _on_mac():
+                # As Nova first starts, not at the first press, whose recording would be silence
+                # for as long as macOS's prompt went unanswered.
+                self._ask_for_the_microphone()
+                threading.Thread(target=self._watch_what_mac_allows, daemon=True, name="mac-allows").start()
             logger.info(f"Satellite '{self.name}' ready, for its brain at {self.address}")
             self._listen_forever()
         finally:
@@ -1212,6 +1243,8 @@ class Satellite:
         recording = None
         if pressed:
             self._wait_out_a_wake()
+            if self._press_refused():
+                return
         # After that wait: the sleep it waited out isn't one this turn was lost to.
         began = time.monotonic()
         with self._waking:
@@ -1304,6 +1337,32 @@ class Satellite:
         until = time.monotonic() + PRESS_HOLDS
         while not link.connected and time.monotonic() < until and self._exit_code is None:
             time.sleep(0.05)
+
+    def _press_refused(self) -> bool:
+        """
+        Whether a press can't be listened to, as macOS isn't letting Nova have the microphone -
+        asked there and then, as he may have allowed it since the last look. macOS would hand
+        the recording silence, so there is none: no sound for the press and nothing for the
+        brain to listen to, only Nova saying so in its own voice, with where to allow it (the
+        brain's say). The Mac is unmuted for that first if it is muted, as for any press.
+
+        Returns:
+            True when the press ends here. False when the microphone isn't refused - and when it
+            is but there's no brain to say so, where the press goes on as any press with no
+            brain does and is told the brain can't be reached.
+        """
+        if self._look_at_mic_permission() != "refused" or not self.link.connected:
+            return False
+        if self.system_volume is not None:
+            try:
+                if self.system_volume.unmute_if_muted():
+                    logger.info("The computer was muted, so it's unmuted for what Nova says of the microphone")
+            except Exception as e:
+                logger.warning(f"Couldn't check whether the computer is muted ({type(e).__name__})")
+        if not self.link.send("say", what="mic_refused"):
+            return False
+        logger.info("Pressed, but macOS isn't letting Nova use the microphone, so Nova says so and nothing is recorded")
+        return True
 
     def _send_follow_up(self):
         """Sends the brain the user's answer to its question, from the moment it asked to hear it."""
@@ -1916,9 +1975,97 @@ class Satellite:
             # So the menu says "Start at login", and shows the shortcut as macOS does.
             mac=mac,
             # Everything which is wrong, for the one which wins to be shown - see app_menu.REASONS.
-            reason=first_reason(["mic_live" if self._mic_live_said() else None, no_brain,
+            reason=first_reason(["mic_live" if self._mic_live_said() else None, no_brain, self._mic_problem(),
                                  "no_page" if self._page is None else None, "away" if self._away else None]),
         )
+
+    def _mic_problem(self) -> Optional[str]:
+        """
+        What is wrong with the microphone, as the icon, its menu and the settings page say it -
+        one of protocol.MIC_PROBLEMS, which are app_menu.REASONS' kinds too - or None.
+        """
+        return "mic_refused" if self._mic_permission == "refused" else None
+
+    def _look_at_mic_permission(self) -> Optional[str]:
+        """
+        Asks macOS how it stands on Nova using the microphone, on a Mac - from the main loop at
+        a press, the thread which looks every ALLOWED_EVERY seconds, and macOS's own once he
+        has answered its prompt. A change is shown on the icon and told to the brain, and one
+        to or from a refusal is logged.
+
+        Returns:
+            "allowed", "refused", "unasked", or None anywhere but a Mac or where it can't be
+            asked - see microphone.mac_permission. A look which fails after one which didn't
+            changes nothing, and gives what macOS last said.
+        """
+        if not _on_mac():
+            return None
+        permission = mac_permission()
+        if permission is None:
+            return self._mic_permission
+        with self._allowed_lock:
+            was, self._mic_permission = self._mic_permission, permission
+        if permission != was:
+            if permission == "refused":
+                logger.warning(MIC_REFUSED)
+            elif was == "refused":
+                logger.info("macOS is letting Nova use the microphone again")
+            self._tray_changed()
+            self._tell_brain_of_microphone()
+        return permission
+
+    def _ask_for_the_microphone(self):
+        """
+        Has macOS ask him whether Nova may use the microphone, if it never has. Its answer comes
+        on a thread of macOS's own, which looks again, so the icon and the brain follow it.
+        """
+        if self._mic_permission != "unasked":
+            return
+
+        def answered(allowed: bool):
+            try:
+                logger.info(f"He {'allowed' if allowed else 'refused'} Nova the microphone when macOS asked")
+                self._look_at_mic_permission()
+            except Exception:
+                # Never into macOS's own thread.
+                logger.exception("Couldn't take macOS's answer about the microphone")
+
+        if ask_mac_permission(answered):
+            logger.info("macOS has never asked whether Nova may use the microphone, so it asks now")
+
+    def _watch_what_mac_allows(self):
+        """Looks every ALLOWED_EVERY seconds at what macOS must allow Nova, until stopped - see _look_at_mic_permission."""
+        while not self._finished.wait(ALLOWED_EVERY):
+            self._look_at_mic_permission()
+
+    def _tell_brain_of_microphone(self, connecting: bool = False):
+        """
+        Tells the brain what is wrong with this satellite's microphone, or that nothing is any
+        more, for its settings page - whenever that isn't what it was last told on this
+        connection. From whichever thread found the change, and the link's as it connects.
+
+        Args:
+            connecting: Whether a connection has just been made, whose brain has been told
+                nothing yet and takes that for nothing wrong - so it is told only if something is.
+        """
+        link = self.link
+        if link is None:
+            return
+        with self._allowed_lock:
+            if connecting:
+                self._mic_problem_told = None
+            problem = self._mic_problem()
+            # Not noted as told unless it was sent, so the next look, or connection, tries again.
+            if problem != self._mic_problem_told and link.send("microphone", problem=problem):
+                self._mic_problem_told = problem
+
+    def _open_pane(self, pane: str):
+        """Opens the pane of System Settings where something Nova needs is allowed - one of mac_power.PANES - from the menu's line."""
+        logger.info(f"Opening System Settings, where Nova is allowed the {pane.replace('_', ' ')}")
+        try:
+            mac_power.open_pane(pane)
+        except Exception as e:
+            logger.warning(f"Couldn't open System Settings ({type(e).__name__})")
 
     def _mic_for_the_tray(self, opening: bool) -> Optional[bool]:
         """Whether the tray shows the microphone as muted (see _mic_shown), looking first if the menu is opening."""
@@ -2055,6 +2202,8 @@ class Satellite:
             "next": lambda: self._media_pressed("next"),
             "mute": self._menu_mute,
             "settings": self._open_page,
+            # The line saying macOS won't let Nova have the microphone - see app_menu.OPENS.
+            "microphone_pane": lambda: self._open_pane("microphone"),
             "at_logon": self._menu_at_logon,
             "restart": lambda: self._leave(RESTART_CODE, "Restarting, as he chose in the tray's menu"),
             "quit": lambda: self._leave(QUIT_CODE, "Quitting, as he chose in the tray's menu"),
@@ -3532,6 +3681,8 @@ class Satellite:
         # started hears it too. Not under _lock: the tray's own thread tells it as well.
         if self.tray is not None:
             self._tell_brain_shortcut_taken()
+        # What is wrong with the microphone, if anything is, for the brain's settings page.
+        self._tell_brain_of_microphone(connecting=True)
         with self._lock:
             # The brain takes over whatever is still ringing, which it hears is - having
             # been off as it came due, it wouldn't know to ring it otherwise. It's only

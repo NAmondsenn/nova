@@ -3298,6 +3298,54 @@ def _waiting_for_a_typed_answer(session):
     return session._typed_question is not None and session._idle.is_set() and session.activity == "idle"
 
 
+def test_what_a_satellite_asks_nova_to_say_is_said_in_novas_voice_with_no_sound_first(brain, connect, make_session,
+                                                                                         caplog):
+    # A Mac refused the microphone played its press sound and then nothing: no word anywhere.
+    satellite, pi = connect("mac", "mac.local")
+    session = make_session(satellite)
+    session.volume.set("general", 40)
+    session.volume.set("alarm", 90)
+    thread = running(session)
+    with caplog.at_level(logging.WARNING):
+        pi.say("say", what="mic_refused")
+        assert wait_for(lambda: pi.messages("play_stream") and pi.messages("stream_end"))
+        said = ("I'm not allowed to use the microphone yet. Allow Nova in System Settings, Privacy and Security, "
+                "Microphone.")
+        assert brain.tts.said == [said] and session_module.SATELLITE_SAYS["mic_refused"] == said
+        # As something said by itself, at the voice's volume and not the alarms', and with no chime.
+        (stream,) = pi.messages("play_stream")
+        assert stream["kind"] == "announcement" and stream["volume"] == 0.4
+        assert pi.messages("play_sound") == []
+        assert wait_for(lambda: not session._saying)
+        # A kind Nova has no words for says nothing, and is logged.
+        pi.say("say", what="read_out_his_diary")
+        assert wait_for(lambda: "has no words for" in caplog.text)
+    assert brain.tts.said == [said]
+    pi.go()
+    thread.join(5)
+
+
+def test_a_sentence_still_waiting_to_be_said_isnt_said_twice(brain, connect, make_session):
+    # The shortcut held down presses many times a second, and each press asks.
+    satellite, pi = connect("mac", "mac.local")
+    session = make_session(satellite)
+    thread = running(session)
+    # Held up as it would be behind a turn or another announcement.
+    with session._announcing:
+        for _ in range(5):
+            pi.say("say", what="mic_refused")
+        pi.say("ping")
+        assert wait_for(lambda: pi.messages("pong"))
+        assert brain.tts.said == []
+    assert wait_for(lambda: pi.messages("stream_end") and not session._saying)
+    assert len(brain.tts.said) == 1
+    # Once said, the next press is told again.
+    pi.say("say", what="mic_refused")
+    assert wait_for(lambda: len(brain.tts.said) == 2)
+    pi.go()
+    thread.join(5)
+
+
 def test_a_typed_request_is_answered_without_the_microphone(brain, connect, make_session, caplog):
     caplog.set_level(logging.DEBUG)
     satellite, pi = connect()

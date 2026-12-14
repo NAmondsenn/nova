@@ -171,6 +171,24 @@ def test_no_address_for_the_page_says_why_settings_is_greyed():
     assert order.index("not_connected") < order.index("no_page") < order.index("away")
 
 
+def test_a_mac_refused_the_microphone_says_so_on_a_line_which_opens_where_to_allow_it():
+    # macOS hands a refused app silence: the icon said "Nova", ready, and a press heard nothing.
+    refused = ready._replace(mac=True, reason="mic_refused")
+    said = "ot allowed to use the microphone. Allow Nova in System Settings, Privacy and Security, Microphone"
+    assert hover(refused) == "Nova: n" + said
+    # Not greyed, and with an id of its own: choosing it opens the Microphone pane.
+    assert items(refused)[:2] == [Item("microphone_pane", "N" + said), SEPARATOR]
+    assert items(refused)[2:] == items(refused._replace(reason=None))
+    # The brain is connected and nothing is muted, so the icon is the ready one.
+    assert icon(refused) == "ready"
+    # Below everything the link can say - with no brain a press says that anyway - and above
+    # what only stops a line of the menu.
+    order = list(REASONS)
+    assert order.index("not_connected") < order.index("mic_refused") < order.index("no_page")
+    assert first_reason(["mic_refused", "no_answer"]) == "no_answer"
+    assert first_reason(["away", "no_page", "mic_refused"]) == "mic_refused"
+
+
 def test_every_reason_fits_the_hover_windows_shows():
     # Windows cuts a hover at 127 characters, which would end a sentence part way.
     for kind in REASONS:

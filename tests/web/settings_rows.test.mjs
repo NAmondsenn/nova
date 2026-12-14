@@ -1050,6 +1050,19 @@ test("a satellite whose room isn't known says what Nova needs to know it", async
                + `${detailsOf(satelliteRow(shown, "pc")).includes(line)}`, "false true");
 });
 
+test("a satellite's row says what is wrong with its microphone, and where to put it right", async () => {
+  // A Mac which macOS isn't letting use the microphone looks connected and ready, and hears nothing.
+  const seen = MACHINES_SEEN.map((one) => ({ ...one, connected: true, microphone: one.name === "mac" ? "mic_refused"
+    : one.name === "lab" ? "mic_unheard_of" : null }));
+  const shown = page({ state: { ...STATE, satellites: seen, satellite: "home-assistant" } });
+  await shown.context.load();
+  const wrong = (name) => detailsOf(satelliteRow(shown, name)).filter((line) => /microphone/.test(line)).join("|");
+  assert.equal(wrong("mac"), "Not allowed to use the microphone: on that Mac, allow Nova in System Settings, "
+    + "Privacy and Security, Microphone");
+  // Nothing for one with nothing wrong, one which doesn't say, or a problem this page doesn't know.
+  assert.equal(`${wrong("home-assistant")}|${wrong("pc")}|${wrong("old")}|${wrong("lab")}`, "|||");
+});
+
 test("a satellite's row says when its computer is away from home, and what that means for its timers", async () => {
   const seen = MACHINES_SEEN.map((one) => ({ ...one, away: one.name === "pc" }));
   const shown = page({ state: { ...STATE, satellites: seen, satellite: "home-assistant" } });

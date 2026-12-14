@@ -60,6 +60,14 @@ After the handshake, what a satellite sends the brain:
     at_home  {"home": true|false}  (whether a computer which goes out of the house - the Mac - is on
         the home network the brain sent it, as it connects and each time that changes; one which never
         says is at home - see whereabouts.py)
+    microphone  {"problem": one of MIC_PROBLEMS, or null}  (what is wrong with its microphone, for
+        the settings page - mic_refused: macOS isn't letting Nova use it - or null for nothing any
+        more; said each time it changes, and as it connects only if something is wrong, so one
+        which never says has nothing wrong)
+    say  {"what": ...}  (asks Nova to say, in its own voice, the one sentence the brain keeps for
+        that kind - session.SATELLITE_SAYS - as a satellite has no voice of its own: mic_refused
+        at a press of a Mac which macOS isn't letting use the microphone. Never the words
+        themselves; a brain which doesn't know the kind says nothing)
 
 and what the brain sends a satellite:
 
@@ -213,6 +221,10 @@ FEISHIN_PROBLEMS = ("closed", "remote_off", "refused", "signed_out", "failed")
 
 # The ways Feishin repeats, as the state's repeat and repeat's mode.
 FEISHIN_REPEATS = ("off", "track", "all")
+
+# What can be wrong with a satellite's microphone, as microphone's problem - each also the kind
+# of its sentence in app_menu.REASONS, which the satellite's own icon says.
+MIC_PROBLEMS = ("mic_refused",)
 
 # The power words a Mac does itself, as computer's kind with the action "power".
 POWER_KINDS = ("sleep", "lock", "screen_off", "off", "restart")

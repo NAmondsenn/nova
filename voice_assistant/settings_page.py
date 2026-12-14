@@ -985,6 +985,9 @@ class SettingsPage:
                           # isn't connected.
                           "wake_word": session.satellite.wake_word if session is not None else None,
                           "wake_stand_in": session is not None and session.satellite.wake_stand_in,
+                          # What it said is wrong with its microphone, one of protocol.MIC_PROBLEMS - None
+                          # for nothing, for one which doesn't say, and for one not connected.
+                          "microphone": session.satellite.mic_problem if session is not None else None,
                           # Never true without journeys, which is what keeps it.
                           "travels": journeys is not None and journeys.travels(name),
                           "machine": rooms.machine(name), "called": rooms.called(name),

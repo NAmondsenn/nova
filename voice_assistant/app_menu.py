@@ -31,6 +31,9 @@ REASONS: Dict[str, str] = {
     "no_answer": "the brain isn't answering",
     # Not connected, with no try having failed yet: starting, or only just lost.
     "not_connected": "not connected",
+    # macOS won't let Nova have the microphone, so a press could only record silence. Below the
+    # link's, as with no brain a press says that anyway. Its line of the menu opens the pane.
+    "mic_refused": "not allowed to use the microphone. Allow Nova in System Settings, Privacy and Security, Microphone",
     # The brain knows no address for the settings page, so Settings is greyed - which stops one line
     # of the menu, not Nova. Opening the page at the brain's Tailscale address teaches it one.
     "no_page": "no address for the settings page yet. Open it once at the brain's Tailscale address",
@@ -38,6 +41,10 @@ REASONS: Dict[str, str] = {
     # what is set at it rings.
     "away": "away from home",
 }
+
+# The reasons whose line of the menu can be chosen, as there is a place on the computer where
+# each is put right, with the id the app is given when it is: it opens that place.
+OPENS: Dict[str, str] = {"mic_refused": "microphone_pane"}
 
 
 class AppState(NamedTuple):
@@ -129,8 +136,8 @@ def items(state: AppState) -> List[Item]:
         restart and quit. The music is greyed while not connected or without media controls,
         mute while the microphone can't be reached, and settings while there's no address for
         the page. When something is wrong, its sentence comes first, greyed, as "reason", with
-        a separator under it - and when that is "cant_start", only restart and quit follow, as
-        nothing else could work.
+        a separator under it - or, for one of OPENS, not greyed and with the id there - and when
+        that is "cant_start", only restart and quit follow, as nothing else could work.
     """
     if state.playing is None:
         play_pause = "Play / Pause"
@@ -138,7 +145,8 @@ def items(state: AppState) -> List[Item]:
         play_pause = "Pause" if state.playing else "Play"
     music = state.connected and state.music
     wrong = _wrong(state)
-    first = [] if wrong is None else [Item("reason", wrong[0].upper() + wrong[1:], enabled=False), SEPARATOR]
+    first = [] if wrong is None else [Item(OPENS.get(state.reason, "reason"), wrong[0].upper() + wrong[1:],
+                                           enabled=state.reason in OPENS), SEPARATOR]
     if state.reason == "cant_start":
         return first + [Item("restart", "Restart Nova"), Item("quit", "Quit")]
     return first + [

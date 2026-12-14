@@ -12,6 +12,9 @@ the Apple menu's do - which needs Nova to be allowed Automation of System Events
 is login.framework's SACLockScreenImmediate, loaded by ctypes, with the display put to sleep
 instead if it can't be. Every call to the Mac goes through the run and lock given to act,
 which the tests replace, so this imports and is tested on any system.
+
+Here too is how the pane of System Settings is opened where he allows Nova something macOS
+has refused it (open_pane), as the menu's line saying so does.
 """
 
 import ctypes
@@ -41,6 +44,12 @@ NEEDS_AUTOMATION = ("off", "restart")
 
 # Where SACLockScreenImmediate is - a private framework, as macOS has no public call to lock.
 LOGIN_FRAMEWORK = "/System/Library/PrivateFrameworks/login.framework/Versions/Current/login"
+
+# The panes of System Settings where Nova is allowed what it needs, as the addresses macOS
+# opens them by: Privacy and Security, Microphone.
+PANES = {
+    "microphone": "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
+}
 
 # Each power word but lock, as the command which does it.
 COMMANDS = {
@@ -86,6 +95,23 @@ def may_control(run: Callable[..., Any] = subprocess.run) -> bool:
         logger.warning(f"Nova may not tell System Events what to do ({type(e).__name__})")
         return False
     return True
+
+
+def open_pane(pane: str, run: Callable[..., Any] = subprocess.run) -> None:
+    """
+    Opens System Settings at the pane where Nova is allowed something.
+
+    Args:
+        pane: One of PANES.
+        run: Runs a command, as subprocess.run does - replaced by the tests.
+
+    Raises:
+        KeyError: pane isn't one of them.
+        subprocess.CalledProcessError: macOS couldn't open it.
+        subprocess.TimeoutExpired: It took longer than COMMAND_WAIT seconds.
+        OSError: The open command isn't there.
+    """
+    run(["open", PANES[pane]], check=True, timeout=COMMAND_WAIT, capture_output=True)
 
 
 def act(kind: str, run: Callable[..., Any] = subprocess.run, lock: Optional[Callable[[], None]] = None) -> None:

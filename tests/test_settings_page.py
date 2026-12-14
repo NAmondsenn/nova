@@ -69,7 +69,7 @@ LOGIN = "you@example.com"
 # saves notes or opens things, or which PC it is.
 UNKNOWN = {"away": False, "machine": None, "area": None, "called": [], "saves_notes": False, "opens": False, "opens_on": True, "ready_sound": True, "apps_found": 0,
            "music_in": "nova", "music_in_offered": False, "music_in_missing": False, "app_names": {}, "pc_device": None, "shortcut": "ctrl+alt+n", "shortcut_taken": False,
-           "wake_word": None, "wake_stand_in": False}
+           "wake_word": None, "wake_stand_in": False, "microphone": None}
 
 
 class FakeVolume:
@@ -217,7 +217,7 @@ class FakeSession:
         # and what it said it listens for, None for one which didn't either.
         self.satellite = SimpleNamespace(speaker_name=speaker, feishin=False, wake_word=wake_word,
                                          wake_stand_in=stand_in, checks_voice=checks_voice,
-                                         push_to_talk=push_to_talk)
+                                         push_to_talk=push_to_talk, mic_problem=None)
         # As Session has it: what the satellite said, else the brain's own.
         self.wake_word = wake_word or "Hey Nova"
         self.music_player, self.actions, self.home = music, actions, home
@@ -2807,7 +2807,7 @@ def test_the_satellite_list_says_which_computer_is_away_from_home(files):
     sessions = _two_satellites()
     sessions["kitchen"].satellite = SimpleNamespace(speaker_name=None, feishin=False, connected=True, away=True,
                                                     wake_word=None, wake_stand_in=False, checks_voice=None,
-                                                    push_to_talk=False)
+                                                    push_to_talk=False, mic_problem=None)
     page = _page(sessions=sessions, known=["bedroom", "kitchen", "garage"])
     assert [(each["name"], each["away"]) for each in page.state()["satellites"]] == [
         ("bedroom", False), ("kitchen", True), ("garage", False)]
@@ -3455,6 +3455,17 @@ def test_satellites_say_their_shortcut_and_whether_its_taken(files, tmp_path):
     # Away, nothing is holding it.
     away = _page(sessions={}, known=["pc"], rooms=_rooms(tmp_path, ("pc", "pc", True)))
     assert away.state()["satellites"][0]["shortcut_taken"] is False
+
+
+def test_satellites_say_what_is_wrong_with_their_microphone(files, tmp_path):
+    # A Mac which macOS isn't letting use the microphone looked connected and ready on the page.
+    page = _opening(tmp_path)
+    page.brain.sessions["mac"].satellite.mic_problem = "mic_refused"
+    shown = {each["name"]: each for each in page.state()["satellites"]}
+    assert (shown["mac"]["microphone"], shown["pc"]["microphone"]) == ("mic_refused", None)
+    # One which isn't connected can't say.
+    away = _page(sessions={}, known=["mac"], rooms=_rooms(tmp_path, ("mac", "mac", True)))
+    assert away.state()["satellites"][0]["microphone"] is None
 
 
 def test_a_macs_shortcut_is_shown_in_the_macs_own_key_names(files, tmp_path):

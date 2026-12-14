@@ -1175,6 +1175,11 @@ function showProblems() {
 // doesn't say, have none: there's no word for what it is that would help.
 const MACHINES = { pi: "Raspberry Pi", pc: "PC", mac: "Mac" };
 
+// What a satellite says is wrong with its microphone, by the kind it sends, in words with what to do.
+const MIC_PROBLEMS = {
+  mic_refused: "Not allowed to use the microphone: on that Mac, allow Nova in System Settings, Privacy and Security, Microphone",
+};
+
 // Each satellite, which is the default, what machine it is and whether it saves notes,
 // and whether it's connected - with the other names he gives it, a way to give it a new
 // password, and a choice of which to look after below, when there's more than one.
@@ -1200,6 +1205,10 @@ function showSatellites(state) {
       what.append(element("span", `“${satellite.wake_word}” is standing in, as this satellite has no model for the `
         + "wake word it was set up with. Add its model or choose a stock wake word: the README's “The wake word "
         + "model” says how.", "detail"));
+    }
+    // What it said is wrong with its microphone, with what to do: it looks connected and ready, and can't hear.
+    if (satellite.connected && MIC_PROBLEMS[satellite.microphone]) {
+      what.append(element("span", MIC_PROBLEMS[satellite.microphone], "detail"));
     }
     // Where the brain takes a computer which goes out of the house to be, as that decides where its timers ring.
     if (satellite.away) what.append(element("span", "Away from home: timers and alarms set at it ring on it", "detail"));

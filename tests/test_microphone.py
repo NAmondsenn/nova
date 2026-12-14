@@ -6,6 +6,7 @@ using a fake in place of the real input stream, so no sound card is needed. Need
 numpy and soxr installed (as they are on the Pi), and is skipped anywhere they aren't.
 """
 
+import logging
 import threading
 import time
 from types import SimpleNamespace
@@ -506,3 +507,78 @@ def test_the_times_it_overflowed_are_counted(streams):
     streams[0].callback(block, 480, None, SimpleNamespace(input_overflow=False))
     assert microphone.overflowed.total == 1
     microphone.close()
+
+
+class FakeCaptureDevice:
+    """AVCaptureDevice's two class methods: how the permission stands, and asking for it."""
+
+    def __init__(self, status):
+        self.status = status
+        self.asked = []
+        self.raises = None
+
+    def authorizationStatusForMediaType_(self, media):
+        if self.raises is not None:
+            raise self.raises
+        self.asked.append(("status", media))
+        return self.status
+
+    def requestAccessForMediaType_completionHandler_(self, media, handler):
+        if self.raises is not None:
+            raise self.raises
+        self.asked.append(("request", media))
+        self.handler = handler
+
+
+def av_foundation(status):
+    """Stands in for PyObjC's AVFoundation, which is only on a Mac."""
+    return SimpleNamespace(AVCaptureDevice=FakeCaptureDevice(status), AVMediaTypeAudio="soun")
+
+
+@pytest.mark.parametrize("status, permission", [(0, "unasked"), (1, "refused"), (2, "refused"), (3, "allowed"),
+                                                (7, None)])
+def test_a_mac_says_how_it_stands_on_the_microphone(status, permission):
+    # macOS hands a refused app silence rather than failing its stream, so only asking tells.
+    av = av_foundation(status)
+    assert microphone_module.mac_permission(av) == permission
+    # Asked of the microphone, not the camera.
+    assert av.AVCaptureDevice.asked == [("status", "soun")]
+
+
+def test_a_permission_which_cant_be_asked_is_not_a_refusal(monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)
+    av = av_foundation(3)
+    av.AVCaptureDevice.raises = RuntimeError("no tccd")
+    assert microphone_module.mac_permission(av) is None
+    # Asked at every press, so never louder than this: whoever asks says it once.
+    assert [(record.levelname, record.getMessage()) for record in caplog.records] == [
+        ("DEBUG", "Couldn't ask macOS whether Nova may use the microphone (RuntimeError)")]
+
+    # Off a Mac nothing is asked or imported, and nothing is logged.
+    caplog.clear()
+    monkeypatch.setattr(microphone_module.sys, "platform", "linux")
+    monkeypatch.setattr(microphone_module, "_av_foundation", lambda: pytest.fail("imported off a Mac"))
+    assert microphone_module.mac_permission() is None
+    assert microphone_module.ask_mac_permission(lambda allowed: None) is False
+    assert caplog.text == ""
+
+    # On a Mac whose PyObjC has no AVFoundation, it can't be asked either.
+    def missing():
+        raise ImportError("No module named 'AVFoundation'")
+
+    monkeypatch.setattr(microphone_module.sys, "platform", "darwin")
+    monkeypatch.setattr(microphone_module, "_av_foundation", missing)
+    assert microphone_module.mac_permission() is None
+    assert microphone_module.ask_mac_permission(lambda allowed: None) is False
+
+
+def test_asking_a_mac_for_the_microphone_passes_on_his_answer():
+    av = av_foundation(0)
+    answers = []
+    assert microphone_module.ask_mac_permission(answers.append, av) is True
+    assert av.AVCaptureDevice.asked == [("request", "soun")]
+    # Nothing until he answers macOS's prompt, then a plain yes or no, whatever PyObjC hands over.
+    assert answers == []
+    av.AVCaptureDevice.handler(1)
+    av.AVCaptureDevice.handler(0)
+    assert answers == [True, False]

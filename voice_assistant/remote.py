@@ -718,6 +718,12 @@ class RemoteSatellite:
         # Whether it is away from home, as it last said - see whereabouts.py. False until it
         # says, so a Pi, the PC and each new connection are at home.
         self.away: bool = False
+        # What it last said is wrong with its microphone, one of protocol.MIC_PROBLEMS - None
+        # until it says, and from one which never does, so each connection starts with nothing wrong.
+        self.mic_problem: Optional[str] = None
+        # Set by its session: called with the kind of each thing the satellite asks Nova to say
+        # for it - see protocol's say.
+        self.on_say: Optional[Callable[[str], None]] = None
         self._stream = stream
         # Guards writing to the stream, so messages sent from several threads at once
         # can't be interleaved.
@@ -749,6 +755,8 @@ class RemoteSatellite:
             "media": self._media,
             "shortcut_taken": self._shortcut_taken,
             "at_home": self._at_home,
+            "microphone": self._microphone,
+            "say": self._say,
             "echo_ready": self._echo_ready,
             "cut_in": self._cut_in,
             "apps": self._apps,
@@ -1438,6 +1446,25 @@ class RemoteSatellite:
             self.shortcut_taken = taken
         else:
             logger.warning(f"The {self.name} satellite sent shortcut_taken without true or false: {ascii(taken)[:40]}")
+
+    def _microphone(self, message: Dict, payload: bytes):
+        """What the satellite says is wrong with its microphone, or that nothing is any more - kept only if it is one the brain knows."""
+        problem = message.get("problem", "")
+        if problem is None or (isinstance(problem, str) and problem in protocol.MIC_PROBLEMS):
+            if problem != self.mic_problem:
+                logger.info(f"The {self.name} satellite's microphone: {problem or 'nothing wrong any more'}")
+            self.mic_problem = problem
+        else:
+            logger.warning(f"The {self.name} satellite sent a microphone problem the brain doesn't know: "
+                           f"{ascii(problem)[:40]}")
+
+    def _say(self, message: Dict, payload: bytes):
+        """Something the satellite asks Nova to say for it, by its kind - passed to its session, which has the sentences."""
+        what = message.get("what")
+        if not isinstance(what, str):
+            logger.warning(f"The {self.name} satellite sent a say without saying what: {ascii(what)[:40]}")
+        elif self.on_say is not None:
+            self.on_say(what)
 
     def _at_home(self, message: Dict, payload: bytes):
         """Whether the satellite is on the home network, as it says on connecting and each time that changes."""
