@@ -129,7 +129,7 @@ const APPROVALS = {
 // each { state, hash }, which belong to another load of a document - going back to one is a
 // whole new load, not a popstate. `state` is what Nova says of itself.
 function page({ hash = "", entry = null, before = [], loggedIn = true, wide = false, state = STATE, route = null,
-                approvals = APPROVALS, post = null } = {}) {
+                approvals = APPROVALS, post = null, protocol = "https:" } = {}) {
   const nodes = new Map();
   const document = {
     hidden: false,
@@ -146,7 +146,7 @@ function page({ hash = "", entry = null, before = [], loggedIn = true, wide = fa
   };
   // The address and the history, as the browser keeps them: the entries, which is the
   // current one, and what the page did to them, in words.
-  const location = { hash, pathname: "/settings", search: "" };
+  const location = { hash, pathname: "/settings", search: "", protocol };
   const entries = [...before.map((one) => ({ ...one, other: true })), { state: entry, hash }];
   let at = before.length;
   const done = [];
@@ -637,6 +637,49 @@ test("an approval whose phone couldn't be told is listed as that, in words", asy
   await shown.context.loadApprovals();
   const texts = descendants(shown.node("recent-approvals")).map((one) => one.text).filter(Boolean);
   assert.equal(texts.includes("Couldn't reach your phone"), true);
+});
+
+test("with no topic for the phone, the section says so and never counts the phone as a way to approve", async () => {
+  const shown = page({ approvals: { ...APPROVALS, phone_topic: false } });
+  await arrived(shown);
+  await shown.context.loadApprovals();
+  // A passkey answers only from the phone's notification, which can't be sent.
+  assert.equal(shown.context.checkWords(), "Check the PC.");
+  const texts = descendants(shown.node("passkeys")).map((one) => one.text).filter(Boolean);
+  assert.equal(texts.includes("Phone"), true);
+  assert.equal(texts.includes("Your phone can't be asked yet: set Topic for sending things to your phone, "
+                              + "under Notifications."), true);
+  // With the topic set, the phone is asked and nothing more is said.
+  const set = page({ approvals: { ...APPROVALS, phone_topic: true } });
+  await arrived(set);
+  await set.context.loadApprovals();
+  assert.equal(set.context.checkWords(), "Check your phone or the PC.");
+  assert.equal(descendants(set.node("passkeys")).some((one) => one.text.startsWith("Your phone can't")), false);
+});
+
+test("a new user with no passkey and no topic for the phone is told both", async () => {
+  const none = { ...APPROVALS, passkeys: [], satellites: [], phone_topic: false };
+  const shown = page({ approvals: none });
+  await arrived(shown);
+  await shown.context.loadApprovals();
+  const texts = descendants(shown.node("passkeys")).map((one) => one.text).filter(Boolean);
+  assert.equal(texts.includes("No passkey yet. Set Topic for sending things to your phone, under Notifications, "
+                              + "then add one on your phone, and it can approve big actions."), true);
+  // And a passkey with no topic is no way to approve at all, which the list warns of.
+  const kept = page({ approvals: { ...none, passkeys: APPROVALS.passkeys } });
+  await arrived(kept);
+  await kept.context.loadApprovals();
+  assert.equal(kept.node("line-approvals").textContent, "1 passkey, but no topic for your phone");
+});
+
+test("adding a passkey at a plain http address says which address it can be added at", async () => {
+  const shown = page({ protocol: "http:" });
+  await arrived(shown);
+  await shown.context.loadApprovals();
+  shown.node("passkey-name").value = "Phone";
+  await shown.context.addPasskey({ preventDefault() {} });
+  assert.equal(shown.node("toast").textContent, "Passkeys can only be added at the page's https address: https:// "
+               + "and the brain's name on your tailnet, once HTTPS certificates are on in Tailscale's admin page.");
 });
 
 test("a satellite which can approve is named as it's said, with its machine name under it", async () => {

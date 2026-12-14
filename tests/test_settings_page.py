@@ -6061,7 +6061,10 @@ def test_a_passkey_begun_free_isnt_added_once_another_is_there(no_passkeys):
 def test_a_registration_from_http_is_refused(no_passkeys):
     for origin in ("http://nova.example.ts.net", None):
         said = _register(no_passkeys, FakeAuthenticator(), origin=origin)
-        assert said == {"success": False, "message": "Passkeys can only be added at the page's https address."}
+        # Saying where that is, and what has to be on for it to be there.
+        assert said == {"success": False, "message": "Passkeys can only be added at the page's https address: "
+                                                     "https:// and the brain's name on your tailnet, once HTTPS "
+                                                     "certificates are on in Tailscale's admin page."}
         assert no_passkeys.post("/api/passkeys/begin", {}, origin=origin)[1] == said
     assert no_passkeys.passkeys.all() == []
 
@@ -6147,6 +6150,14 @@ def test_raising_the_trust_minutes_needs_an_approval_and_lowering_doesnt(approvi
     approving.rooms.set_can_approve("pc", False)
     assert approving.post("/api/settings", {"changes": {"approvals.album_count": 20}})[1]["success"]
     assert len(approving.ntfy.sent) == sent
+
+
+def test_the_approvals_section_is_told_whether_the_phone_can_be_asked(approving):
+    # A passkey answers only from the phone's notification, so the page mustn't count the phone
+    # as a way to approve, nor leave a new user thinking a passkey is all it takes, without a topic.
+    assert json.loads(_ask(approving.page, "/api/approvals")[2])["phone_topic"] is True
+    approving.ntfy.phone = ""
+    assert json.loads(_ask(approving.page, "/api/approvals")[2])["phone_topic"] is False
 
 
 def test_switching_can_approve_on_needs_an_approval_and_off_doesnt(approving):
@@ -6294,7 +6305,8 @@ def test_a_passkey_begun_free_isnt_added_once_a_pc_may_approve(no_passkeys):
 
 def test_without_approvals_each_endpoint_says_so(served):
     assert json.loads(_ask(served, "/api/approvals")[2]) == {"passkeys": [], "satellites": [],
-                                                              "trusted_until": None, "recent": []}
+                                                              "trusted_until": None, "recent": [],
+                                                              "phone_topic": False}
     assert json.loads(_ask(served, f"/api/approvals/request?id={REQUEST_ID}")[2])["state"] == "unknown"
     for path, body in (("/api/approvals/answer", {"id": REQUEST_ID}), ("/api/approvals/refuse", {"id": REQUEST_ID}),
                        ("/api/passkeys/begin", {}), ("/api/passkeys/remove", {"id": "abc"}),

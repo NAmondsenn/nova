@@ -403,7 +403,8 @@ REQUEST_ID = re.compile(r"[0-9a-f]{32}")
 NO_APPROVALS = "Approvals aren't set up."
 NEEDS_OK = "That needs your OK first, so nothing was changed."
 TOO_LONG = "Start again: that took too long."
-NOT_HTTPS = "Passkeys can only be added at the page's https address."
+NOT_HTTPS = ("Passkeys can only be added at the page's https address: https:// and the brain's name on your tailnet, "
+             "once HTTPS certificates are on in Tailscale's admin page.")
 DIDNT_CHECK_OUT = "That passkey didn't check out."
 ADDED_MEANWHILE = "Start again: another passkey was added meanwhile."
 # Said of a passkey begun free when a PC has since been let approve.
@@ -3213,19 +3214,21 @@ class SettingsPage:
     def approvals_state(self) -> Dict:
         """
         The Approvals section: his passkeys (never their keys), each satellite which said
-        it can approve with its "Can approve" switch, when the trust window closes, and
-        the recent approvals.
+        it can approve with its "Can approve" switch, when the trust window closes, the
+        recent approvals, and whether the phone can be told of a request - without its topic
+        a passkey approves nothing, which the page says.
         """
         approvals, passkeys = self._approval_parts()
         if approvals is None or passkeys is None:
-            return {"passkeys": [], "satellites": [], "trusted_until": None, "recent": []}
+            return {"passkeys": [], "satellites": [], "trusted_until": None, "recent": [], "phone_topic": False}
         rooms = self.brain.rooms
         # Each with what it's called when said - "the PC" - as the page names who can approve.
         satellites = [{"name": name, "spoken": self.brain.spoken_name(name),
                        "connected": self.brain.session_for(name) is not None, "can_approve": rooms.can_approve(name)}
                       for name in self._satellite_names() or [] if rooms.approves(name)]
         return {"passkeys": [{"id": each.id, "name": each.name, "added": each.added} for each in passkeys.all()],
-                "satellites": satellites, "trusted_until": approvals.trusted_until(), "recent": approvals.recent()}
+                "satellites": satellites, "trusted_until": approvals.trusted_until(), "recent": approvals.recent(),
+                "phone_topic": approvals.phone_topic_set()}
 
     def approval_request(self, id) -> Dict:
         """

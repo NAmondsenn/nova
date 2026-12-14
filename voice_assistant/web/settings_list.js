@@ -194,13 +194,17 @@
       return { text: `${satellites.filter((satellite) => satellite.connected).length} of ${satellites.length} connected` };
     },
     // His passkeys and the satellites which can approve, as "1 passkey, the PC" - a warning
-    // while there's no way to approve at all, as every big action is then refused.
+    // while there's no way to approve at all, as every big action is then refused. A passkey
+    // with no topic for the phone is none: it answers only from the phone's notification.
     approvals: (view) => {
       const approvals = view.approvals;
       if (!approvals) return { text: "" };
       if (approvals.npm) return { text: "Only at the page's Tailscale address" };
       const approvers = approvals.approvers || [];
       if (!approvals.passkeys && !approvers.length) return { text: "No passkey yet", warn: true };
+      if (approvals.phone === false && !approvers.length) {
+        return { text: `${count(approvals.passkeys, "passkey", "passkeys")}, but no topic for your phone`, warn: true };
+      }
       const passkeys = approvals.passkeys ? count(approvals.passkeys, "passkey", "passkeys") : "No passkey";
       return { text: [passkeys, ...approvers].join(", ") };
     },

@@ -76,6 +76,9 @@ const APPROVALS_EVERY = 20000;
 const PASSKEY_WAIT = 120000;
 // The most passkeys Nova keeps, as passkeys.py has it.
 const MOST_PASSKEYS = 3;
+// Where a passkey can be added, as Nova says it when one is begun elsewhere (settings_page.py's NOT_HTTPS).
+const NOT_HTTPS = "Passkeys can only be added at the page's https address: https:// and the brain's name on your "
+  + "tailnet, once HTTPS certificates are on in Tailscale's admin page.";
 
 // How long the page waits for Nova to begin answering, in milliseconds, before it gives
 // up on a request. Without it one that hangs holds up what asks next for good, as each
@@ -2017,10 +2020,12 @@ async function loadApprovals() {
 
 // Where his OK would be asked for now, as Nova says it - "Check your phone or the PC." - or
 // null when there's no way to give one, when nothing is asked. `without` is a passkey being
-// removed, which can't approve its own removal.
+// removed, which can't approve its own removal. The phone only with its topic set, as Nova
+// asks it then and only then.
 function checkWords(without) {
   if (!approvals) return null;
-  const ways = approvals.passkeys.some((passkey) => passkey.id !== without) ? ["your phone"] : [];
+  const phone = approvals.phone_topic !== false && approvals.passkeys.some((passkey) => passkey.id !== without);
+  const ways = phone ? ["your phone"] : [];
   ways.push(...approvals.satellites.filter((one) => one.can_approve && one.connected).map(spokenOf));
   return ways.length ? `Check ${ways.join(" or ")}.` : null;
 }
@@ -2064,14 +2069,23 @@ function addedOn(seconds) {
   return day === "Today" || day === "Yesterday" ? `Added ${day.toLowerCase()}` : `Added on ${day}`;
 }
 
+// What a passkey needs besides itself: the phone's topic, the one place its notification goes.
+const NO_PHONE_TOPIC = "set Topic for sending things to your phone, under Notifications";
+
 // Draws the section from what /api/approvals said. Each list is drawn again only as it changes,
 // and not while one of its controls is held down.
 function showApprovals() {
   const passkeys = document.getElementById("passkeys");
-  drawIfChanged("passkeys", approvals.passkeys, () => {
+  // A passkey answers only from the phone's notification, so without its topic it approves
+  // nothing - said under the passkeys, or with the first step before one is added.
+  const topic = approvals.phone_topic !== false;
+  drawIfChanged("passkeys", [approvals.passkeys, topic], () => {
     if (passkeys.querySelector(":active")) return false;
-    passkeys.replaceChildren(...(approvals.passkeys.length ? approvals.passkeys.map(passkeyRow)
-      : [emptyRow("No passkey yet. Add one on your phone, and it can approve big actions.", "warning")]));
+    const empty = topic ? "No passkey yet. Add one on your phone, and it can approve big actions."
+      : `No passkey yet. ${capitalised(NO_PHONE_TOPIC)}, then add one on your phone, and it can approve big actions.`;
+    const rows = approvals.passkeys.length ? approvals.passkeys.map(passkeyRow) : [emptyRow(empty, "warning")];
+    if (approvals.passkeys.length && !topic) rows.push(emptyRow(`Your phone can't be asked yet: ${NO_PHONE_TOPIC}.`, "warning"));
+    passkeys.replaceChildren(...rows);
   });
   document.getElementById("add-passkey").hidden = approvals.passkeys.length >= MOST_PASSKEYS;
 
@@ -2185,6 +2199,11 @@ async function addPasskey(event) {
   const name = field.value.trim();
   if (!name || passkeyComing) {
     field.focus();
+    return;
+  }
+  // A browser offers no passkeys at all at a plain http address, so that is said before anything else.
+  if (location.protocol === "http:") {
+    toast(NOT_HTTPS, false);
     return;
   }
   if (!window.PublicKeyCredential || !navigator.credentials) {
@@ -3757,7 +3776,7 @@ function currentView() {
     memories: state ? state.memories.length : null,
     keys: state && state.keys.length ? { set: state.keys.filter((one) => one.set).length, total: state.keys.length } : null,
     approvals: loginState && loginState.route === "npm" ? { npm: true }
-      : worked.approvals && approvals ? { passkeys: approvals.passkeys.length,
+      : worked.approvals && approvals ? { passkeys: approvals.passkeys.length, phone: approvals.phone_topic !== false,
                                           approvers: approvals.satellites.filter((one) => one.can_approve).map(spokenOf) } : null,
   };
 }

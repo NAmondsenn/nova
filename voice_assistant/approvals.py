@@ -239,9 +239,13 @@ class Approvals:
 
     # Asking.
 
+    def phone_topic_set(self) -> bool:
+        """Whether the phone can be told of a request: ntfy is set up, with the phone's topic. A passkey answers only from there."""
+        return self._ntfy is not None and bool(getattr(self._ntfy, "phone", ""))
+
     def _phone_keys(self, without: Optional[str]) -> List:
         """The passkeys which may answer, if the phone can be told; else none."""
-        if self._ntfy is None or not getattr(self._ntfy, "phone", ""):
+        if not self.phone_topic_set():
             return []
         return [each for each in self._passkeys.all() if each.id != without]
 
