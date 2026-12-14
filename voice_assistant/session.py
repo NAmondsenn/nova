@@ -583,12 +583,8 @@ class Session:
         # The satellite as a device of its own in Home Assistant, over MQTT, or None
         # until mqtt.host is set - see ha_device.py. It's named after the satellite's
         # own machine, so the Pi keeps the device, and the room, it had. Which device it
-        # is there is looked up while the session runs - see _look_up_device. Its entities
-        # ask for ids named after the satellite, unless an earlier brain knew it, when Home
-        # Assistant may have them under the shared ids already - see SatelliteRooms.own_entity_ids.
-        own_ids = brain.rooms.own_entity_ids(satellite.name)
-        self.device = NovaDevice.from_config(config, os.getenv("MQTT_PASSWORD"), self._device_controls(),
-                                             hostname=satellite.hostname, satellite=satellite.name if own_ids else None)
+        # is there is looked up while the session runs - see _look_up_device.
+        self.device = self._make_device(config)
         self._stop_looking_up = threading.Event()
 
         # What the satellite's own music is doing, sent to it as it changes, for Windows'
@@ -3428,6 +3424,41 @@ class Session:
             self._last_hearing = self.speaker.play_stream(tts.stream(HEAR_IT, speed=speed), tts.sample_rate,
                                                           volume=self.volume.get("general"))
             return True
+
+    def _make_device(self, config) -> Optional[NovaDevice]:
+        """
+        The satellite's device in Home Assistant, or None until mqtt.host is set. Its id, which is
+        also its MQTT client id, is made from its machine's hostname - unless another satellite
+        connected now has a device of that id, on a machine of the same name, when the two would be
+        one device and the broker would drop each as the other connected: this one's is then made
+        from its own name, from now on, and that's said once. Its entities ask for ids named after
+        the satellite, unless an earlier brain knew it, when Home Assistant may have them under the
+        shared ids already - see SatelliteRooms.own_entity_ids.
+        """
+        rooms, name = self.brain.rooms, self.satellite.name
+        controls = self._device_controls()
+        own_ids = name if rooms.own_entity_ids(name) else None
+
+        def make(named: bool) -> Optional[NovaDevice]:
+            return NovaDevice.from_config(config, os.getenv("MQTT_PASSWORD"), controls, hostname=self.satellite.hostname,
+                                          satellite=own_ids, named=name if named else None)
+
+        device = make(rooms.own_device_id(name))
+        if device is None or rooms.own_device_id(name):
+            return device
+        other = next((each.satellite.name for each in self.brain.connected_sessions()
+                      if each.device is not None and each.device.identifier == device.identifier), None)
+        if other is None:
+            return device
+        logger.warning(f"The {other} and {name} satellites are on machines both called "
+                       f"{(self.satellite.hostname or '').split('.')[0]}, so they'd be one device in Home Assistant, "
+                       f"each knocking the other off its broker: the {name} one is in Home Assistant by its own name now")
+        try:
+            rooms.set_own_device_id(name)
+        except OSError as e:
+            # By its own name all the same while the brain runs: said again after a restart.
+            logger.error(f"Could not save that the {name} satellite is in Home Assistant by its own name: {e}")
+        return make(True)
 
     def _device_controls(self) -> DeviceControls:
         """

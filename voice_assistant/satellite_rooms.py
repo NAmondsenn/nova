@@ -36,7 +36,8 @@ def _blank(own_entity_ids: bool = True) -> Dict:
     """Returns the entry of a satellite nothing is known of, with every field the file keeps."""
     return {"push_to_talk": False, "area": None, "machine": None, "saves_notes": False, "called": [],
             "opens_things": True, "ready_sound": True, "music_in": "nova", "app_names": {}, "pc_device": None,
-            "approves": False, "can_approve": None, "shortcut": shortcut.DEFAULT, "own_entity_ids": own_entity_ids}
+            "approves": False, "can_approve": None, "shortcut": shortcut.DEFAULT, "own_entity_ids": own_entity_ids,
+            "own_device_id": False}
 
 
 def _shortcut(stored: Any) -> str:
@@ -119,7 +120,8 @@ class SatelliteRooms:
                               # Not there before shortcuts, which is the default rather than none.
                               "shortcut": _shortcut(each["shortcut"]) if "shortcut" in each else shortcut.DEFAULT,
                               # Not there before either: one an earlier brain knew keeps the shared ids.
-                              "own_entity_ids": each.get("own_entity_ids") is True}
+                              "own_entity_ids": each.get("own_entity_ids") is True,
+                              "own_device_id": each.get("own_device_id") is True}
                        for name, each in stored.items()}
 
     def _new_entry(self) -> Dict:
@@ -463,6 +465,24 @@ class SatelliteRooms:
         """
         with self._lock:
             return self._known.get(name, {}).get("own_entity_ids", self._new_own_entity_ids)
+
+    def own_device_id(self, name: str) -> bool:
+        """
+        Returns whether a satellite's device in Home Assistant, and its MQTT client id, are made from its
+        own name rather than its machine's - as they are once it was found on a machine with the same
+        hostname as another satellite's, which would otherwise be the same device. See Session._make_device.
+        """
+        with self._lock:
+            return self._known.get(name, {}).get("own_device_id", False)
+
+    def set_own_device_id(self, name: str):
+        """
+        Notes that a satellite's device is made from its own name from now on - see own_device_id.
+
+        Raises:
+            OSError: If it couldn't be saved. It isn't kept in memory either then.
+        """
+        self._set_field(name, "own_device_id", True)
 
     def area(self, name: str) -> Optional[str]:
         """Returns the room a satellite is in, or None if it isn't known."""

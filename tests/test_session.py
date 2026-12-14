@@ -296,7 +296,7 @@ def brain(tmp_path, monkeypatch, make_config):
                            ring_on=lambda name: name, room_of=lambda name: [name], room_sessions=lambda name: [],
                            spoken_name=lambda name: name, notes_saved_on=lambda: [],
                            names_satellite=lambda said: False,
-                           session_for=lambda name: None,
+                           session_for=lambda name: None, connected_sessions=lambda: [],
                            routines=Routines(path=str(tmp_path / "routines.json")), ntfy=None, weather=None,
                            batteries=None, lists=None, pc=None, registry=None, calendar=None, media=None,
                            downloads=None, football=None, listening=None, wrapped_store=None, usage=None, new_music_playlist=None,
@@ -2475,6 +2475,28 @@ def test_the_device_is_named_from_the_satellites_hostname(brain, connect, make_s
     brain.config.data["mqtt"] = {"host": "192.168.1.20", "port": 1883, "username": "nova", "name": "Nova"}
     satellite, _ = connect("bedroom", "home-assistant.local")
     assert make_session(satellite).device.identifier == "nova_home_assistant"
+
+
+def test_two_satellites_on_machines_of_one_name_are_two_devices_in_home_assistant(
+        brain, connect, make_session, monkeypatch, caplog):
+    # Two Pis left on Raspberry Pi OS's own "raspberrypi" were one device, with one MQTT client id,
+    # so the broker dropped each as the other connected, for ever. The second is named by itself.
+    monkeypatch.setattr(ha_device.socket, "gethostname", lambda: "nova")
+    brain.config.data["mqtt"] = {"host": "192.168.1.20", "port": 1883, "username": "nova", "name": "Nova"}
+    kitchen = make_session(connect("kitchen", "raspberrypi")[0])
+    brain.connected_sessions = lambda: [kitchen]
+    with caplog.at_level(logging.WARNING):
+        bedroom = make_session(connect("bedroom", "raspberrypi.local")[0])
+    assert kitchen.device.identifier == "nova_raspberrypi" and bedroom.device.identifier == "nova_bedroom"
+    told = [record.getMessage() for record in caplog.records if "raspberrypi" in record.getMessage()]
+    assert len(told) == 1 and "kitchen" in told[0] and "bedroom" in told[0]
+    # Kept: connecting first after a restart, it's still the device it became, and nothing more is said.
+    brain.connected_sessions = lambda: []
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        again = make_session(connect("bedroom", "raspberrypi")[0])
+    assert again.device.identifier == "nova_bedroom"
+    assert not [record for record in caplog.records if "raspberrypi" in record.getMessage()]
 
 
 def test_a_satellite_new_to_the_brain_asks_home_assistant_for_entity_ids_named_after_it(

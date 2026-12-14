@@ -212,7 +212,7 @@ class NovaDevice:
 
     def __init__(self, host: str, port: int, username: str, password: str, controls: DeviceControls,
                  name: str = "Nova", node_id: Optional[str] = None, client_factory=None,
-                 hostname: Optional[str] = None, satellite: Optional[str] = None):
+                 hostname: Optional[str] = None, satellite: Optional[str] = None, named: Optional[str] = None):
         """
         Args:
             host: Home Assistant's broker - its own address on the home network, e.g.
@@ -234,12 +234,14 @@ class NovaDevice:
                 satellite Home Assistant has never seen. None asks for the ids every satellite
                 asked for before, from the name alone, which Home Assistant gave out in the order
                 they first connected ("text.nova_ask", "text.nova_ask_2") and keeps.
+            named: What the id is made from in place of the machine's name - a satellite's own
+                name, for one on a machine with the same hostname as another satellite's.
         """
         self.host, self.port = host, port
         self.username, self.password = username, password
         self.controls = controls
         self.name = name
-        self.node_id = node_id or _slug(f"{name}_{(hostname or socket.gethostname()).split('.')[0]}")
+        self.node_id = node_id or _slug(f"{name}_{named or (hostname or socket.gethostname()).split('.')[0]}")
         self._satellite = satellite
         # What every entity id asked for starts with, after its domain.
         self._entity_slug = _slug(f"{name}_{satellite}") if satellite else _slug(name)
@@ -320,7 +322,8 @@ class NovaDevice:
 
     @classmethod
     def from_config(cls, config, password: Optional[str], controls: DeviceControls,
-                    hostname: Optional[str] = None, satellite: Optional[str] = None) -> Optional["NovaDevice"]:
+                    hostname: Optional[str] = None, satellite: Optional[str] = None,
+                    named: Optional[str] = None) -> Optional["NovaDevice"]:
         """
         The device mqtt.host in config.yaml sets up, or None if it doesn't name a broker.
 
@@ -331,6 +334,7 @@ class NovaDevice:
             hostname: The satellite's own hostname, which names the device in place of
                 this machine's - so the Pi keeps the device it had, and with it its room.
             satellite: The satellite its entity ids are named after, or None - see __init__.
+            named: What its id is made from in place of the machine's name, or None - see __init__.
         """
         settings = config.section("mqtt")
         host = (settings.get("host") or "").strip()
@@ -341,7 +345,7 @@ class NovaDevice:
                            "so Home Assistant's broker will most likely turn Nova away")
         return cls(host, int(settings.get("port") or 1883), (settings.get("username") or "").strip(),
                    password or "", controls, name=(settings.get("name") or "").strip() or "Nova",
-                   hostname=hostname, satellite=satellite)
+                   hostname=hostname, satellite=satellite, named=named)
 
     @property
     def identifier(self) -> str:
