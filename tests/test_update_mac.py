@@ -352,6 +352,18 @@ def test_the_installs_output_reaches_the_log_as_it_runs(tmp_path):
     assert not (mac.folder / "install.out").exists()
 
 
+@needs_rsync
+def test_each_run_begins_the_log_with_its_date_and_time(tmp_path):
+    # launchd appends every run to one log, so without it nobody can tell when a line was written.
+    mac = Mac(tmp_path)
+    said = mac.run(STUB_CONFIRMS="1").stdout.splitlines()
+    assert re.fullmatch(r"== \d{4}-\d\d-\d\d \d\d:\d\d:\d\d [+-]\d{4} An update begins", said[0]), said[0]
+    assert sum(line.startswith("== ") for line in said) == 1
+    # Even a run which can do nothing else.
+    (mac.venv / "bin" / "python3").unlink()
+    assert mac.run().stdout.splitlines()[0].endswith(" An update begins")
+
+
 def test_no_python_says_so_in_the_log(tmp_path):
     mac = Mac(tmp_path)
     (mac.venv / "bin" / "python3").unlink()

@@ -205,6 +205,8 @@ fail() {
     exit 1
 }
 
+# launchd appends every run to one log, so each begins with when it ran.
+echo "== $(date '+%Y-%m-%d %H:%M:%S %z') An update begins"
 if [ ! -x "$(pick_python)" ]; then
     # Nothing can read the job or write a result, so the log is all there is.
     echo "There's no Python at $(pick_python) to read job.json with, so nothing was installed"
