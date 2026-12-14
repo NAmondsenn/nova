@@ -525,6 +525,93 @@ def test_a_computer_which_wakes_while_waiting_to_try_again_tries_at_once(make, a
     assert wait_for(lambda: len(tries) == 2, seconds=3)
 
 
+def link_lines(caplog, level=logging.INFO):
+    """What the link has logged at a level or above, as (level, line)."""
+    return [(record.levelno, record.getMessage()) for record in caplog.records
+            if record.name == "voice_assistant.satellite_link" and record.levelno >= level]
+
+
+@pytest.mark.parametrize("counted", [False, True], ids=["the steady clock stops, as on a Mac",
+                                                        "the steady clock runs on, as on Windows"])
+def test_a_sleep_is_one_line_saying_how_long_and_no_warning(brain, make, asleep, caplog, counted):
+    # Every sleep was two or three warnings - "Lost the brain", "Couldn't send 'ping'" with a
+    # raw error number, "Can't connect" - which was every warning a laptop ever logged.
+    link, events, messages = make(brain.address)
+    with caplog.at_level(logging.INFO, logger="voice_assistant.satellite_link"):
+        link.start()
+        assert wait_for(lambda: events == [True])
+        caplog.clear()
+        asleep(42 * 60, counted)
+        assert wait_for(lambda: events == [True, False, True], seconds=3)
+    assert link_lines(caplog) == [
+        (logging.INFO, "The computer slept for about 42 minutes, so its connection to the brain is made again"),
+        (logging.INFO, "Connected to the brain at 127.0.0.1")]
+
+
+def test_tries_which_fail_as_the_computer_wakes_are_warned_of_only_if_they_go_on(brain, make, asleep,
+                                                                                 monkeypatch, caplog):
+    # The network takes a few seconds to come back, which is no fault. A brain still out of
+    # reach after that is one, and is said again as one, once.
+    monkeypatch.setattr(satellite_link, "WAKING_FOR", 0.5, raising=False)
+    link, events, messages = make(brain.address)
+    link.start()
+    assert wait_for(lambda: events == [True])
+
+    def no_network(address, timeout=None):
+        raise socket.timeout("timed out")
+
+    monkeypatch.setattr(satellite_link.socket, "create_connection", no_network)
+    with caplog.at_level(logging.INFO, logger="voice_assistant.satellite_link"):
+        asleep(600)
+        assert wait_for(lambda: len(cant_connect(caplog)) == 1)
+        time.sleep(0.2)
+        assert link_lines(caplog) == [
+            (logging.INFO, "The computer slept for about 10 minutes, so its connection to the brain is made again"),
+            (logging.INFO, "Can't connect to the brain at 127.0.0.1 (timed out), and will keep trying")]
+        assert wait_for(lambda: len(cant_connect(caplog)) == 2)
+        time.sleep(0.3)
+    assert link_lines(caplog)[2:] == [
+        (logging.WARNING, "Can't connect to the brain at 127.0.0.1 (timed out), and will keep trying")]
+
+
+def test_a_connection_the_link_closed_itself_is_told_once(brain, make, monkeypatch, caplog):
+    # A send which failed closed the socket, and the reading thread then tripped over the
+    # closed one: one event, two warnings, the second "Bad file descriptor".
+    link, events, messages = make(brain.address)
+    real_send = satellite_link.send
+
+    def send_failing_for_wake(stream, kind, payload=b"", /, **fields):
+        if kind == "wake":
+            raise BrokenPipeError("Broken pipe")
+        real_send(stream, kind, payload, **fields)
+
+    monkeypatch.setattr(satellite_link, "send", send_failing_for_wake)
+    link.start()
+    assert wait_for(lambda: link.connected)
+    with caplog.at_level(logging.WARNING, logger="voice_assistant.satellite_link"):
+        assert link.send("wake", talked_over=False) is False
+        assert wait_for(lambda: events == [True, False, True])
+    assert link_lines(caplog, logging.WARNING) == [
+        (logging.WARNING, "Couldn't send 'wake' to the brain (Broken pipe), so the connection is closed")]
+
+
+def test_a_brain_lost_while_awake_is_still_a_warning(brain, make, caplog):
+    link, events, messages = make(brain.address)
+    link.start()
+    assert wait_for(lambda: link.connected)
+    with caplog.at_level(logging.WARNING, logger="voice_assistant.satellite_link"):
+        brain.drop_everyone()
+        assert wait_for(lambda: events == [True, False, True])
+    assert link_lines(caplog, logging.WARNING) == [
+        (logging.WARNING, "Lost the brain at 127.0.0.1 (The connection was closed)")]
+
+
+@pytest.mark.parametrize("seconds, words", [(12, "12 seconds"), (59.6, "1 minute"), (60, "1 minute"),
+                                            (42 * 60, "42 minutes"), (3600, "1 hour"), (7.6 * 3600, "8 hours")])
+def test_a_sleeps_length_is_said_in_its_largest_unit(seconds, words):
+    assert satellite_link._how_long(seconds) == words
+
+
 def test_a_nap_too_short_for_the_brain_to_give_up_leaves_the_connection(brain, make, asleep):
     link, events, messages = make(brain.address)
     link.start()

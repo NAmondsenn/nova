@@ -41,6 +41,10 @@ SLEPT_AT_LEAST = 10.0
 # How often a wait to try again looks at whether the computer slept through some of it.
 WAKE_LOOK = 2.0
 
+# For how long after a sleep a try to connect which fails is only the network coming back, in
+# seconds, and is logged as that. One which still fails after that is a fault like any other.
+WAKING_FOR = 30.0
+
 # Linux's clock which counts the time asleep, where there is one: nowhere but on Linux.
 _BOOTTIME = getattr(time, "CLOCK_BOOTTIME", None)
 
@@ -121,6 +125,14 @@ class SleepWatch:
                 self._ungiven = 0.0
                 self._began = now
             return asleep
+
+
+def _how_long(seconds: float) -> str:
+    """A length of time in words, in the largest unit it fills: "12 seconds", "42 minutes", "8 hours"."""
+    for size, unit in ((1, "second"), (60, "minute"), (3600, "hour")):
+        count = round(seconds / size)
+        if count < 60 or unit == "hour":
+            return f"{count} {unit}{'' if count == 1 else 's'}"
 
 
 def _kind_of(error: Exception) -> str:
@@ -412,6 +424,9 @@ class SatelliteLink:
         # Held while a look for a sleep is made and acted on, so a second thread which looks
         # finds the first's sleep noted and the connection closed, never one without the other.
         self._looking = threading.Lock()
+        # Whether the link closed this connection itself, and logged why as it did: the
+        # reading thread, which then finds its socket closed, has nothing to add.
+        self._told = False
 
     @property
     def connected(self) -> bool:
@@ -460,10 +475,15 @@ class SatelliteLink:
             True if this look found one.
         """
         with self._looking:
-            if not self._sleep.slept():
+            asleep = self._sleep.slept()
+            if not asleep:
                 return False
             self._woke_at = monotonic()
-            self._close()
+            with self._lock:
+                self._close_locked(told=True)
+            # All a sleep gets, and no warning: for a laptop it is every day's business.
+            logger.info(f"The computer slept for about {_how_long(asleep)}, so its connection to the "
+                        f"brain is made again")
             return True
 
     def start(self):
@@ -502,8 +522,8 @@ class SatelliteLink:
                 send(self._stream, kind, payload, **fields)
                 return True
             except OSError as e:
-                logger.warning(f"Couldn't send '{kind}' to the brain ({e})")
-                self._close_locked()
+                logger.warning(f"Couldn't send '{kind}' to the brain ({e}), so the connection is closed")
+                self._close_locked(told=True)
                 return False
 
     def expect(self, kind: str, within: float):
@@ -523,8 +543,16 @@ class SatelliteLink:
         with self._lock:
             self._close_locked()
 
-    def _close_locked(self):
-        """Closes the socket, which ends the reading thread's wait if it is in one."""
+    def _close_locked(self, told: bool = False):
+        """
+        Closes the socket, which ends the reading thread's wait if it is in one.
+
+        Args:
+            told: Whether why has just been logged, so nothing more is said of this
+                connection's end.
+        """
+        if told:
+            self._told = True
         if self._socket is not None:
             try:
                 self._socket.shutdown(socket.SHUT_RDWR)
@@ -538,7 +566,9 @@ class SatelliteLink:
 
     def _run(self):
         delay = RETRY_FIRST
+        # Why the last try failed, and the level it was logged at.
         last_failure = None
+        logged_at = logging.WARNING
         while not self._stopping.is_set():
             # Finding the brain's name takes as long as it takes, so nothing says how long.
             self._sleep.waiting()
@@ -548,11 +578,14 @@ class SatelliteLink:
             except (OSError, ProtocolError, Refused) as e:
                 if self._stopping.is_set():
                     break
-                # Say why once, however long the brain stays away.
+                # Say why once, however long the brain stays away - and without a warning
+                # while the computer is still waking, when it is the network coming back. Once
+                # more, as the fault it then is, if it goes on after that.
                 failure = f"{type(e).__name__}: {e}"
-                if failure != last_failure:
-                    logger.warning(_cant_connect(self.address[0], e, self.machine))
-                    last_failure = failure
+                level = logging.INFO if self.slept_since(monotonic() - WAKING_FOR) else logging.WARNING
+                if failure != last_failure or level > logged_at:
+                    logger.log(level, _cant_connect(self.address[0], e, self.machine))
+                    last_failure, logged_at = failure, level
                 self._set_failure(_kind_of(e))
                 # A computer which slept may have woken somewhere the brain answers, so its
                 # tries start again from the first.
@@ -571,7 +604,11 @@ class SatelliteLink:
             try:
                 self._serve()
             except (OSError, ProtocolError) as e:
-                if not self._stopping.is_set():
+                # With a look first: a connection which ended as the computer woke went with
+                # the sleep, which the look says. And one the link closed itself, having said
+                # why, ends here as a closed socket of one kind or another: nothing more.
+                self._look_for_sleep()
+                if not self._stopping.is_set() and not self._told:
                     logger.warning(f"Lost the brain at {self.address[0]} ({e})")
             finally:
                 self._close()
@@ -633,6 +670,7 @@ class SatelliteLink:
             # Under the same lock as the check, so a stop() from here on finds it True,
             # and its close leaves it False.
             self._connected = True
+            self._told = False
         self._last_heard = self._last_ping = monotonic()
         self._expected = None
         stream.when_idle = self._check_in

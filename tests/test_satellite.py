@@ -2185,6 +2185,20 @@ def test_a_recording_the_computer_slept_through_ends_without_a_word(brain, make,
     assert latency_lines(tmp_path)[-1]["outcome"] == "slept"
 
 
+def test_a_recording_the_computer_slept_through_is_no_warning(brain, make, asleep, caplog):
+    # A sleep is not a fault, and a laptop's log was a wall of warnings for them.
+    made = pressable(brain, make)
+    made._pressed()
+    assert wait_for(lambda: len(brain.recordings()) >= 2)
+    with caplog.at_level(logging.INFO):
+        asleep(600)
+        brain.drop()
+        assert wait_for(lambda: made._recording is None)
+        time.sleep(0.2)
+    assert [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING] == []
+    assert "Lost the brain part way through a recording" in caplog.text
+
+
 def test_an_answer_the_computer_slept_through_ends_without_a_word(brain, make, asleep):
     made = make()
     forgotten = noting_when_the_brain_is_forgotten(made)

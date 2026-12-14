@@ -1265,7 +1265,10 @@ class Satellite:
                     self.link.send("audio_end", reason="pressed")
                     return "pressed"
                 if not self.link.send("audio", audio.tobytes()):
-                    logger.warning("Lost the brain part way through a recording")
+                    # No fault if the computer slept through it, which the link has said.
+                    slept = self.link.slept_since(self._turn_from)
+                    logger.log(logging.INFO if slept else logging.WARNING,
+                               "Lost the brain part way through a recording")
                     return "dropped"
                 sent += len(audio)
                 if sent >= limit and not uncapped:
