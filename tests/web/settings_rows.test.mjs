@@ -723,7 +723,7 @@ function withWords(shown) {
     muteControl,
     loose: own("satellites", "label", "Loose label", { htmlFor: "" }),
     add: own("satellites", "button", "Add a satellite"),
-    placeholder: own("satellites", "input", "", { type: "text", placeholder: "Its Pi's machine name, e.g. bedroom" }),
+    placeholder: own("satellites", "input", "", { type: "text", placeholder: "Its machine's name, e.g. bedroom" }),
     alarm: own("clock", "button", "Add alarm"),
     empty: own("clock", "button", ""),
     hiddenOne: Object.assign(own("music", "button", "Playing hidden"), { hidden: true }),
@@ -807,7 +807,7 @@ test("a search reads each section's own words from the page: headings, labels, b
   };
   assert.equal(found("recent"), "status: Recent problems");
   assert.equal(found("mute"), "satellites: Mute the microphone");
-  assert.equal(found("machine name"), "satellites: Its Pi's machine name, e.g. bedroom");
+  assert.equal(found("machine's name"), "satellites: Its machine's name, e.g. bedroom");
   // The same words in two places are listed once.
   assert.equal(found("add a sat"), "satellites: Add a satellite");
   // A hidden button, one inside something hidden and an empty one aren't there.
@@ -1064,7 +1064,7 @@ test("a satellite's buttons and the questions asked before a change say it as it
   const button = (name, words) => satelliteRow(shown, name).querySelectorAll("button").find((one) => one.textContent === words);
   await shown.click(button("pc", "New password"));
   assert.equal(shown.node("renew-about").textContent.startsWith("Give the PC a new password? "), true);
-  assert.equal(shown.node("renew-about").textContent.includes("Nova stops answering on the PC until "), true);
+  assert.equal(shown.node("renew-about").textContent.includes(" Nova stops answering on the PC until "), true);
   // The machine name is the key: it is what's typed, and what Nova is asked by.
   assert.equal(shown.node("renew-label").textContent, "Type pc to go ahead");
   const posts = posting(shown, { success: true, message: "Done.", password: "made-up" });
@@ -1083,6 +1083,64 @@ test("a satellite's buttons and the questions asked before a change say it as it
   assert.equal(asked[0].startsWith("Remove the Pi? "), true);
   assert.equal(asked[0].includes(" Its timers and alarms move to the PC, and routines that ran on it run there instead."), true);
   assert.equal(asked[0].endsWith(" The PC becomes the default."), true);
+});
+
+// What a panel says, with what it shows as code between backticks and a new line for each line it breaks to.
+const withTicks = (node) => node.children.map((one) =>
+  (one.tag === "code" ? `\`${one.textContent}\`` : one.tag === "br" ? "\n" : one.textContent)).join("");
+
+test("a new password says where it goes on the kind of machine the satellite is, not a Pi's set-up for them all", async () => {
+  // Every satellite was sent to "bash setup.sh --new-password", which a PC and a Mac don't have.
+  const satellites = [...NAMED, { name: "garage", spoken: "garage", connected: false, default: false, travels: false,
+                                  machine: null, called: [] }];
+  const shown = page({ state: { ...STATE, satellites, satellite: "bedroom-pi" } });
+  await shown.context.load();
+  const asked = async (name) => {
+    await shown.click(satelliteRow(shown, name).querySelectorAll("button").find((one) => one.textContent === "New password"));
+    return withTicks(shown.node("renew-about"));
+  };
+  assert.equal(await asked("bedroom-pi"), "Give the Pi a new password? It is shown next, and Nova stops answering on the Pi "
+    + "until you run `bash setup.sh --new-password` there and paste it in.");
+  assert.equal(await asked("pc"), "Give the PC a new password? It is shown next, and Nova stops answering on the PC "
+    + "until you put it after `NOVA_BACKEND_TOKEN=` in `%LOCALAPPDATA%\\nova\\config\\.env`, then restart Nova on that computer.");
+  assert.equal(await asked("macbook"), "Give Laptop a new password? It is shown next, and Nova stops answering on Laptop "
+    + "until you put it after `NOVA_BACKEND_TOKEN=` in `~/Library/Application Support/Nova/config/.env`, then restart Nova "
+    + "on that computer.");
+  // One the brain has never heard from could be any kind, so none is said here: each is, once it has the password.
+  assert.equal(await asked("garage"), "Give garage a new password? It is shown next, and Nova stops answering on garage "
+    + "until it has it.");
+  // The panel which shows it says the same of the same machine.
+  const posts = posting(shown, { success: true, message: "Done.", password: "made-up" });
+  const given = async (name) => {
+    await asked(name);
+    shown.node("renew-name").value = name;
+    await shown.context.giveNewPassword();
+    return withTicks(shown.node("password-how"));
+  };
+  assert.equal(await given("pc"), "Nova stops answering on the PC until you put it after `NOVA_BACKEND_TOKEN=` in "
+    + "`%LOCALAPPDATA%\\nova\\config\\.env`, then restart Nova on that computer.");
+  assert.equal(await given("bedroom-pi"), "Nova stops answering on the Pi until you run `bash setup.sh --new-password` there "
+    + "and paste it in.");
+  assert.equal((await given("garage")).split("\n").join("|"), "Nova stops answering on garage until it has this password.|"
+    + "On a Raspberry Pi, run `bash setup.sh --new-password` there and paste it in.|"
+    + "On a PC, put it after `NOVA_BACKEND_TOKEN=` in `%LOCALAPPDATA%\\nova\\config\\.env`, then restart Nova on that computer.|"
+    + "On a Mac, put it after `NOVA_BACKEND_TOKEN=` in `~/Library/Application Support/Nova/config/.env`, then restart Nova on "
+    + "that computer.");
+  assert.equal(posts.length, 3);
+  // Nothing of a Pi's old way in, which was for a satellite from before its set-up asked.
+  assert.equal(SCRIPT.includes("not yet updated"), false);
+});
+
+test("a satellite just added is told where its password goes on each kind of machine, as which it is isn't known yet", () => {
+  // It said "Type this into setup.sh on the Pi." whatever was being added.
+  const shown = page();
+  shown.context.showPassword("study", "made-up", true);
+  assert.equal(withTicks(shown.node("password-how")).split("\n").join("|"),
+    "On a Raspberry Pi, type it in when `bash setup.sh` asks for it.|"
+    + "On a PC, put it after `NOVA_BACKEND_TOKEN=` in `%LOCALAPPDATA%\\nova\\config\\.env`, then start Nova.|"
+    + "On a Mac, put it after `NOVA_BACKEND_TOKEN=` in `~/Library/Application Support/Nova/config/.env`, then open Nova.");
+  // The box it is typed into names no kind of machine either.
+  assert.equal(HTML.includes(`placeholder="Its machine's name, e.g. bedroom"`), true);
 });
 
 test("a satellite just added is named by its machine name, as it was typed, in the panel which shows its password", () => {

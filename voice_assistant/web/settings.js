@@ -1331,6 +1331,44 @@ const MIC_PROBLEMS = {
   mic_silent: "No sound from its microphone: check it's connected and switched on",
 };
 
+// Where a satellite's password goes, by the kind of machine it is: for one being set up for the first time,
+// and again for one given a new password, each said after "On a PC, " or "until you ". What is between
+// backticks is shown as code. A Pi's set-up asks for it. A PC and a Mac keep it in a file, as the README
+// and their installers say; once those ask for it instead, these are the only words to change. A Linux
+// computer which isn't a Pi is set up as a Pi is.
+const PASSWORD_GOES = {
+  pi: {
+    kind: "a Raspberry Pi",
+    first: "type it in when `bash setup.sh` asks for it",
+    again: "run `bash setup.sh --new-password` there and paste it in",
+  },
+  pc: {
+    kind: "a PC",
+    first: "put it after `NOVA_BACKEND_TOKEN=` in `%LOCALAPPDATA%\\nova\\config\\.env`, then start Nova",
+    again: "put it after `NOVA_BACKEND_TOKEN=` in `%LOCALAPPDATA%\\nova\\config\\.env`, "
+      + "then restart Nova on that computer",
+  },
+  mac: {
+    kind: "a Mac",
+    first: "put it after `NOVA_BACKEND_TOKEN=` in `~/Library/Application Support/Nova/config/.env`, then open Nova",
+    again: "put it after `NOVA_BACKEND_TOKEN=` in `~/Library/Application Support/Nova/config/.env`, "
+      + "then restart Nova on that computer",
+  },
+};
+PASSWORD_GOES.linux = PASSWORD_GOES.pi;
+
+// A sentence as the pieces the page is given, with what is between backticks as code.
+function withCode(sentence) {
+  return sentence.split("`").map((piece, at) => (at % 2 ? element("code", piece) : piece)).filter((piece) => piece !== "");
+}
+
+// Where a password goes on each kind of machine, a line each, for a satellite whose kind isn't known: one
+// just added, or one the brain has never heard from. `when` is "first" or "again".
+function passwordGoesByKind(when) {
+  return [PASSWORD_GOES.pi, PASSWORD_GOES.pc, PASSWORD_GOES.mac].flatMap((goes, at) =>
+    [...(at ? [element("br")] : []), ...withCode(`On ${goes.kind}, ${goes[when]}.`)]);
+}
+
 // Each satellite, which is the default, what machine it is and whether it saves notes,
 // and whether it's connected - with the other names he gives it, a way to give it a new
 // password, and a choice of which to look after below, when there's more than one.
@@ -1620,11 +1658,12 @@ function newPassword(satellite) {
   // Its machine name is what is typed to go ahead, and what the brain is asked by.
   const name = satellite.name;
   const spoken = spokenOf(satellite);
+  const goes = PASSWORD_GOES[satellite.machine];
   renewing = name;
-  document.getElementById("renew-about").replaceChildren(
-    `Give ${spoken} a new password? Nova stops answering on ${spoken} until you run `,
-    element("code", "bash setup.sh --new-password"),
-    " on it and paste the password shown next.");
+  document.getElementById("renew-about").replaceChildren(...(goes
+    ? withCode(`Give ${spoken} a new password? It is shown next, and Nova stops answering on ${spoken} until you `
+               + `${goes.again}.`)
+    : [`Give ${spoken} a new password? It is shown next, and Nova stops answering on ${spoken} until it has it.`]));
   document.getElementById("renew-label").textContent = `Type ${name} to go ahead`;
   const field = document.getElementById("renew-name");
   field.value = "";
@@ -1655,13 +1694,15 @@ function cancelRenew() {
 async function giveNewPassword() {
   const name = renewing;
   if (name === null || document.getElementById("renew-name").value !== name) return;
-  // As it was said in the question, whatever the look that follows the change says of it.
+  // As it was said in the question, and the kind of machine it was then, whatever the look that follows
+  // the change says of it.
   const spoken = spokenByName(name);
+  const machine = (satellites.find((one) => one.name === name) || {}).machine;
   closeRenew();
   passwordComing = true;
   try {
     const result = await change("/api/satellites/password", { name });
-    if (result.success && result.password) showPassword(spoken, result.password, false);
+    if (result.success && result.password) showPassword(spoken, result.password, false, machine);
   } finally {
     passwordComing = false;
   }
@@ -1697,19 +1738,21 @@ async function removeSatellite(shown) {
 // A satellite's password, just made. It's put straight into the panel's text and
 // kept nowhere else once this returns - in no variable, nor anything the browser
 // keeps - and closing the panel takes it off the page. One just added is named by its
-// machine name, as it was typed, which is all that is known of it; one given a new
-// password, as it is said.
-function showPassword(name, password, added) {
+// machine name, as it was typed, which is all that is known of it - so where its password
+// goes is said for each kind of machine; one given a new password is named as it is said,
+// with where it goes on the kind of machine it is (`machine`), if the brain knows.
+function showPassword(name, password, added, machine) {
   closeRenew();
   document.getElementById("password-about").textContent = added
     ? `The password for ${name}, shown only this once:`
     : `${capitalised(name)}'s new password, shown only this once:`;
   document.getElementById("password-text").textContent = password;
-  document.getElementById("password-how").replaceChildren(...(added
-    ? ["Type this into setup.sh on the Pi."]
-    : [`Nova stops answering on ${name} until you run `, element("code", "bash setup.sh --new-password"),
-       " on it and paste this password in - or, on a Pi not yet updated, put it after ",
-       element("code", "NOVA_BACKEND_TOKEN="), " in ", element("code", "~/.config/nova/.env"), " and restart the satellite."]));
+  const goes = PASSWORD_GOES[machine];
+  let how;
+  if (added) how = passwordGoesByKind("first");
+  else if (goes) how = withCode(`Nova stops answering on ${name} until you ${goes.again}.`);
+  else how = [`Nova stops answering on ${name} until it has this password.`, element("br"), ...passwordGoesByKind("again")];
+  document.getElementById("password-how").replaceChildren(...how);
   const copy = document.getElementById("password-copy");
   copy.textContent = "Copy";
   document.getElementById("password-panel").hidden = false;
