@@ -7210,7 +7210,8 @@ def test_a_cough_dips_it_and_it_carries_on(brain, connect, make_session):
     assert wait_for(lambda: len(pi.messages("play_stream")) >= 3, seconds=TURNS)
     assert not _stopped(pi, reply)
     assert session.conversation.heard[2] == ("And Tuesday?", False)
-    assert session.conversation.started == [False, False, False]
+    # The turn after it may have begun by now: the satellite finishes the third reply as soon as it has it all.
+    assert session.conversation.started[:3] == [False, False, False]
     assert _listens_and_replies(pi)[:6] == ["play_stream", "listen", "listen", "play_stream", "listen",
                                             "play_stream"]
     # The dip which came back is counted, with no cut-in, in the timings of the turn whose reply it was.
