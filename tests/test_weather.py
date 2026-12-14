@@ -259,7 +259,10 @@ class OnlyHas(FakeHome):
             return super().forecasts(entity_id, kind)
         self.asked.append((entity_id, kind))
         if kind not in self.kinds:
-            raise requests.HTTPError("400", response=SimpleNamespace(status_code=400))
+            # As Home Assistant (2026.10) answers: a server error, with why in its message.
+            message = f"Weather entity '{entity_id}' does not support '{kind}' forecast"
+            raise requests.HTTPError("500 Server Error: Internal Server Error", response=SimpleNamespace(
+                status_code=500, json=lambda: {"message": message}))
         return list(self.twice_daily)
 
 
@@ -289,6 +292,17 @@ def test_an_integration_with_no_daily_forecast_still_says_the_weather(choices):
     assert _said(bare, choices) == "It's 12 degrees and partly cloudy at the moment."
     assert _said(bare, choices, "tomorrow") == "Home Assistant's forecast has nothing for tomorrow."
     assert bare.asked == []
+
+
+def test_a_kind_of_forecast_home_assistant_refuses_is_said_as_its_other_failures(choices):
+    # An entity which doesn't say which kinds it has is taken to have the daily one. Home Assistant refuses a
+    # kind its integration hasn't got with a server error, which is said as any other of its failures is.
+    home = OnlyHas("hourly")
+    for entity in home.entities:
+        del entity["attributes"]["supported_features"]
+    assert Weather(home, choices).forecast(now=NOW) == {
+        "success": False, "message": "Home Assistant had a problem with that."}
+    assert home.asked == [("weather.forecast_home", "daily")]
 
 
 def test_a_twice_daily_forecast_gives_the_high_and_low_where_theres_no_daily_one(choices, zone):
