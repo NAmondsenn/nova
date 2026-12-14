@@ -5828,9 +5828,13 @@ class PhoneNtfy:
 
     def __init__(self):
         self.sent = []
+        # Set, every try at sending gives up - the server down, or a wrong token.
+        self.fails = False
 
     def send_soon(self, topic, message, title="", priority=0, click="", waits=(), failed=None):
         self.sent.append({"topic": topic, "message": message, "title": title, "click": click})
+        if self.fails and failed is not None:
+            threading.Thread(target=failed, daemon=True).start()
 
 
 class Approving:
@@ -6134,6 +6138,27 @@ def test_removing_the_only_way_needs_nothing_and_another_needs_an_approval(files
     finally:
         world.approvals.stop()
         world.page.stop()
+
+
+UNREACHED = "Nova couldn't reach your phone to ask, so nothing was changed."
+
+
+def test_a_raise_the_phone_couldnt_be_asked_about_says_so_and_changes_nothing(approving, files):
+    # "That needs your OK first" read as if he had missed the notification, which never went.
+    before = (files / "config.yaml").read_text()
+    approving.ntfy.fails = True
+    said = approving.post("/api/settings", {"changes": {"approvals.trust_minutes": 10}})
+    assert said == (200, {"success": False, "message": UNREACHED})
+    assert (files / "config.yaml").read_text() == before
+    assert approving.running.section("approvals")["trust_minutes"] == 5
+
+
+def test_letting_a_satellite_approve_when_the_phone_couldnt_be_asked_says_so_and_changes_nothing(approving):
+    assert approving.post("/api/approvals/can-approve", {"name": "pc", "on": False})[1]["success"]
+    approving.ntfy.fails = True
+    said = approving.post("/api/approvals/can-approve", {"name": "pc", "on": True})
+    assert said == (200, {"success": False, "message": UNREACHED})
+    assert approving.rooms.can_approve("pc") is False
 
 
 def _trust_minutes_saved(files):

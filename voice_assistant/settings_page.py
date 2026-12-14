@@ -402,6 +402,8 @@ APPROVE_PAGE = re.compile(r"/approve/[0-9a-f]{32}")
 REQUEST_ID = re.compile(r"[0-9a-f]{32}")
 NO_APPROVALS = "Approvals aren't set up."
 NEEDS_OK = "That needs your OK first, so nothing was changed."
+# Said instead when the phone was the only way asked and its notification never went.
+PHONE_UNREACHED = "Nova couldn't reach your phone to ask, so nothing was changed."
 TOO_LONG = "Start again: that took too long."
 NOT_HTTPS = ("Passkeys can only be added at the page's https address: https:// and the brain's name on your tailnet, "
              "once HTTPS certificates are on in Tailscale's admin page.")
@@ -1878,10 +1880,9 @@ class SettingsPage:
             return None
         for description in [f"Change '{label}' to {value}" for label, value in raised] + [
                 f"Change '{label}'" for label in rerouted]:
-            if not approvals.ask(description, fresh=True):
-                logger.info(f"Settings page: {who} wasn't let {description[0].lower()}{description[1:]}, "
-                            f"without an approval")
-                return NEEDS_OK
+            refused = self._not_approved(approvals, description, who, fresh=True)
+            if refused:
+                return refused
         return None
 
     def _apply(self, changes: Dict[Tuple[str, str], Any]) -> List[Tuple[str, str]]:
@@ -3210,11 +3211,22 @@ class SettingsPage:
             logger.info(f"Settings page: {who} wasn't let {description[0].lower()}{description[1:]}, "
                         f"as no way to approve could be asked")
             return CANT_ASK
-        if not approvals.ask(description, without=without, fresh=without is None):
-            logger.info(f"Settings page: {who} wasn't let {description[0].lower()}{description[1:]}, "
-                        f"without an approval")
-            return NEEDS_OK
-        return None
+        return self._not_approved(approvals, description, who, without=without, fresh=without is None)
+
+    @staticmethod
+    def _not_approved(approvals, description: str, who: str, without: Optional[str] = None,
+                      fresh: bool = False) -> Optional[str]:
+        """
+        Asks for an approval and waits for it. Returns None once approved, else why nothing was
+        changed: NEEDS_OK, or PHONE_UNREACHED when the phone was the only way asked and couldn't be
+        told - which, like any outcome but an approval, changes nothing.
+        """
+        outcome = approvals.wait(approvals.request(description, without=without, fresh=fresh))
+        if outcome == "approved":
+            return None
+        logger.info(f"Settings page: {who} wasn't let {description[0].lower()}{description[1:]}, "
+                    f"without an approval ({outcome})")
+        return PHONE_UNREACHED if outcome == "unreached" else NEEDS_OK
 
     def approvals_state(self) -> Dict:
         """
