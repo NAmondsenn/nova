@@ -3810,7 +3810,9 @@ def test_a_microphone_which_is_away_when_the_hour_ends_is_turned_back_on_when_it
     assert wait_for(lambda: mic_on_sounds(made))
     assert volume.mics == {"desk": False, "headset": True}
     # Not forgotten: written down with no hour, and looked for.
-    assert storage.load_json(satellite.MIC_MUTE_FILE) == {"devices": ["headset"]}
+    kept = storage.load_json(satellite.MIC_MUTE_FILE)
+    # With when the mute ended, from which its seven days run.
+    assert kept == {"devices": ["headset"], "since": kept["since"]} and 0 <= time.time() - kept["since"] < 5
     assert "so that one is turned back on when it's next there" in caplog.text
     time.sleep(0.1)
     assert volume.mics["headset"] is True
@@ -3832,6 +3834,72 @@ def test_a_microphone_still_owed_is_turned_back_on_by_the_next_nova(brain, make,
     volume.connect("headset", muted=True)
     assert wait_for(lambda: volume.mics["headset"] is False)
     assert wait_for(lambda: not os.path.exists(satellite.MIC_MUTE_FILE))
+
+
+# A microphone which never comes back isn't looked for for ever, and one he mutes by hand long
+# after is not Nova's to turn on.
+
+def owed_since(days_ago, **more):
+    """A file as Nova leaves it when a mute ended with the headset away, that many days ago."""
+    storage.save_json(satellite.MIC_MUTE_FILE, {"devices": ["headset"], "since": time.time() - days_ago * 86400, **more})
+
+
+def test_a_microphone_nova_muted_is_forgotten_seven_days_after_the_mute_ended(brain, make, pc, monkeypatch, caplog):
+    caplog.set_level("INFO")
+    assert satellite.MIC_OWED_FOR == 7 * 24 * 60 * 60
+    monkeypatch.setattr(satellite, "MIC_LOOK_EVERY", 0.02)
+    owed_since(7.01)
+    made = pressable(brain, make)
+    assert wait_for(lambda: not os.path.exists(satellite.MIC_MUTE_FILE))
+    assert made._mic_devices == []
+    assert "hasn't been there for 7 days since Nova's mute ended, so Nova no longer looks for it" in caplog.text
+    # Back at last, muted - by his own hand, for all Nova knows: left as it is.
+    made.system_volume.connect("headset", muted=True)
+    time.sleep(0.15)
+    assert made.system_volume.mics["headset"] is True and mic_on_sounds(made) == []
+
+
+def test_a_microphone_nova_muted_is_still_turned_back_on_within_the_seven_days(brain, make, pc, monkeypatch):
+    monkeypatch.setattr(satellite, "MIC_LOOK_EVERY", 0.02)
+    owed_since(6.9)
+    made = pressable(brain, make)
+    time.sleep(0.1)
+    assert made._mic_devices == ["headset"] and os.path.exists(satellite.MIC_MUTE_FILE)
+    made.system_volume.connect("headset", muted=True)
+    assert wait_for(lambda: made.system_volume.mics["headset"] is False)
+    assert wait_for(lambda: not os.path.exists(satellite.MIC_MUTE_FILE))
+
+
+def test_the_seven_days_run_out_while_nova_runs_too(brain, make, pc, monkeypatch):
+    monkeypatch.setattr(satellite, "MIC_LOOK_EVERY", 0.02)
+    monkeypatch.setattr(satellite, "MIC_OWED_FOR", 0.3)
+    owed_since(0)
+    made = pressable(brain, make)
+    time.sleep(0.1)
+    assert made._mic_devices == ["headset"]
+    assert wait_for(lambda: not os.path.exists(satellite.MIC_MUTE_FILE))
+    assert made._mic_devices == []
+
+
+def test_a_new_mute_starts_the_seven_days_again_when_it_ends(brain, make, pc, monkeypatch):
+    # Muted again in a new hour, the microphone is Nova's again: its days run from that mute's end.
+    monkeypatch.setattr(satellite, "MIC_LOOK_EVERY", 0.02)
+    owed_since(6.9)
+    made = pressable(brain, make)
+    ask_computer(brain, "computer-1", action="mic", mute=True, minutes=60)
+    until = made._mic_until
+    assert storage.load_json(satellite.MIC_MUTE_FILE) == {"until": until, "devices": ["headset", "desk"]}
+    ask_computer(brain, "computer-2", action="mic", mute=False)
+    kept = storage.load_json(satellite.MIC_MUTE_FILE)
+    assert kept["devices"] == ["headset"] and 0 <= time.time() - kept["since"] < 5
+
+
+def test_a_file_of_owed_microphones_with_no_date_counts_its_days_from_now(brain, make, pc, monkeypatch):
+    monkeypatch.setattr(satellite, "MIC_LOOK_EVERY", 0.02)
+    storage.save_json(satellite.MIC_MUTE_FILE, {"devices": ["headset"], "since": "yesterday"})
+    made = pressable(brain, make)
+    time.sleep(0.1)
+    assert made._mic_devices == ["headset"] and 0 <= time.time() - made._mic_owed_since < 5
 
 
 def test_the_default_microphone_turned_on_by_hand_ends_the_mute_for_every_microphone(brain, make, pc, monkeypatch,
@@ -5594,7 +5662,7 @@ def test_quit_keeps_a_microphone_which_cant_be_turned_back_on_for_the_next_nova(
     made.system_volume.mic_fail = True
     made.tray.on_choice("quit")
     assert wait_for(lambda: made.exited)
-    assert storage.load_json(satellite.MIC_MUTE_FILE) == {"devices": ["desk"]}
+    assert storage.load_json(satellite.MIC_MUTE_FILE)["devices"] == ["desk"]
     assert "Couldn't turn the computer's microphone back on (OSError)" in caplog.text
     assert mic_on_sounds(made) == []
 
