@@ -12,6 +12,7 @@ import datetime
 import importlib.util
 import json
 import os
+import re
 import stat
 import types
 import zlib
@@ -570,6 +571,32 @@ def test_forced_it_is_saved_anyway_and_says_so(tmp_path):
     assert voice_check.load(str(check_path)) is not None
     assert ("Kept only 0 of 8 held-back requests (0%) at 0.2, under 90%, but saving the check anyway, "
             "as --force says.") in shown
+
+
+def test_the_example_clip_names_are_the_ones_the_satellite_writes(capsys):
+    # They were 2026-11-01-191502-0.81.wav, where the satellite writes 20261101-191502-0.81.wav
+    # (the wake's date and time, then its score - test_wake_clips.py pins the satellite's own).
+    with pytest.raises(SystemExit):
+        train.parse_arguments(["--help"])
+    told = train.__doc__ + capsys.readouterr().out
+    examples = re.findall(r"(\S+\.wav) (?:pos|neg|drop)\b", told)
+    assert examples
+    for name in examples:
+        assert re.fullmatch(r"\d{8}-\d{6}-\d\.\d\d\.wav", name), name
+
+
+def test_a_missing_labels_file_says_what_it_is_and_how_it_is_made(tmp_path):
+    # It was Python's own "[Errno 2] No such file or directory".
+    wake, labels, users = _wake_folder(tmp_path)
+    missing = tmp_path / "labels-not-written.txt"
+    with pytest.raises(ValueError) as refused:
+        train.train(str(wake), str(missing), str(tmp_path / "voice_check.json"), "hey_nova", Extract(users),
+                    rounds=2, show=lambda line: None, fit=FakeFit())
+    assert str(refused.value) == (
+        f"there's no labels file at {missing}. It says what each clip in {wake / 'clips'} was, one to a line - "
+        f"the clip's file name, then pos, neg or drop - and is written by hand, once the satellite has kept some "
+        f"clips with wake_clips.keep on: the top of this script says how")
+    assert not (tmp_path / "voice_check.json").exists()
 
 
 def test_the_labels_file_is_beside_the_clips_unless_another_is_given():

@@ -21,9 +21,10 @@ unless another is given, says what each clip in wake/clips was, one to a line - 
 name, then pos (you, asking Nova something), neg (it woke with nobody talking to it) or
 drop (not sure, so left out). Clips which aren't listed are left out too. It's kept out of
 the repository's checkout, which is public, as it says when you talked to Nova at home.
+Each clip is named for when it woke Nova and how sure the wake word was - for example:
 
-    2026-11-01-191502-0.81.wav pos
-    2026-11-01-203317-0.66.wav neg
+    20261101-191502-0.81.wav pos
+    20261101-203317-0.66.wav neg
 
 Before training on everything, it says how the check does on clips it hasn't learnt
 from: --rounds times, a quarter of each kind of clip is held back and the rest trained
@@ -442,8 +443,12 @@ def train(wake_folder: str, labels_path: str, check_path: str, model: str, extra
         # Imported here, so scikit-learn is only loaded to train.
         from openwakeword.custom_verifier_model import train_verifier_model as fit
 
-    labels = read_labels(labels_path)
     clips_folder = os.path.join(wake_folder, CLIPS_FOLDER)
+    if not os.path.exists(labels_path):
+        raise ValueError(f"there's no labels file at {labels_path}. It says what each clip in {clips_folder} was, one "
+                         f"to a line - the clip's file name, then pos, neg or drop - and is written by hand, once the "
+                         f"satellite has kept some clips with wake_clips.keep on: the top of this script says how")
+    labels = read_labels(labels_path)
     clips = _wavs(clips_folder)
     missing = sorted(set(labels) - set(clips))
     if missing:
