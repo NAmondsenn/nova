@@ -22,7 +22,7 @@ except ImportError as error:
     IMPORT_ERROR = error
 from voice_assistant import paths, storage, voice_check
 from voice_assistant.microphone import RATE, Microphone
-from voice_assistant.wake_phrase import DEFAULT_WAKE_WORD
+from voice_assistant.wake_phrase import DEFAULT_WAKE_WORD, STOCK_WAKE_WORDS
 
 logger = logging.getLogger(__name__)
 
@@ -39,10 +39,11 @@ CHUNK_SAMPLES = 1280
 # reply is most likely to say it.
 CATCH_UP_SECONDS = 2.0
 
-# One of openWakeWord's own models, listened for until the configured wake word's
-# model has been copied into models/. setup.sh downloads it along with the rest.
-STAND_IN_WAKE_WORD = "Hey Jarvis"
+# The one of openWakeWord's own models listened for when the configured wake word has no
+# model at all: none copied into models/, and it isn't one of the stock wake words.
+# setup.sh downloads every stock model, this one among them.
 STAND_IN_MODEL = "hey_jarvis"
+STAND_IN_WAKE_WORD = STOCK_WAKE_WORDS[STAND_IN_MODEL]
 
 def _wake_word_filename(phrase):
     """
@@ -54,7 +55,8 @@ def _wake_word_filename(phrase):
 class WakeWordDetector:
     """
     A simple wake word detector using the openWakeWord library. The wake word phrase,
-    whose .onnx model gets loaded, comes from config.yaml rather than being hardcoded.
+    whose .onnx model gets loaded, comes from config.yaml rather than being hardcoded: a
+    model of the user's own in models/, or one of openWakeWord's stock wake words.
     The sensitivity can be adjusted to make detection more or less strict, with a value
     between 0 and 1. Muted, from Home Assistant or the settings page, it never hears the
     wake word - but alarms and timers still ring, and Home Assistant's messages are
@@ -100,14 +102,28 @@ class WakeWordDetector:
         self.wake_word_key = _wake_word_filename(self.wake_word_phrase)
         model_path = os.path.join(paths.MODELS_DIR, f"{self.wake_word_key}.onnx")
 
-        # A custom wake word's model is trained separately and copied in by hand (see
-        # the README), so a fresh install doesn't have one - and it used to fail to
-        # start at all. Until it's there, openWakeWord's own "Hey Jarvis" stands in.
+        # Whether what's listened for is the stand-in, not the wake word that was asked for -
+        # said to the brain, for the settings page to say so.
+        self.stand_in = False
+        # A model of the user's own is trained separately and copied in by hand (see the
+        # README), and is what loads whenever it's there. Without one, a stock wake word
+        # is openWakeWord's own model, loaded by its bare name, which is also the name it
+        # scores under. Only a wake word with neither has "Hey Jarvis" stand in for it - a
+        # satellite which didn't start at all would be far worse.
         if not os.path.exists(model_path):
-            logger.warning(f"No wake word model at {model_path}, so listening for "
-                           f"'{STAND_IN_WAKE_WORD}' until it's copied in")
-            self.wake_word_phrase = STAND_IN_WAKE_WORD
-            self.wake_word_key = model_path = STAND_IN_MODEL
+            if self.wake_word_key in STOCK_WAKE_WORDS:
+                self.wake_word_phrase = STOCK_WAKE_WORDS[self.wake_word_key]
+                model_path = self.wake_word_key
+            else:
+                stock = list(STOCK_WAKE_WORDS.values())
+                logger.warning(f"No wake word model for '{self.wake_word_phrase}': there's none at {model_path}, "
+                               f"and it isn't one of openWakeWord's own, so listening for "
+                               f"'{STAND_IN_WAKE_WORD}' until its model's copied in. Or choose {', '.join(stock[:-1])} "
+                               f"or {stock[-1]} as the wake word, which need no model of their own (see \"The wake "
+                               f"word model\" in the README)")
+                self.stand_in = True
+                self.wake_word_phrase = STAND_IN_WAKE_WORD
+                self.wake_word_key = model_path = STAND_IN_MODEL
 
         logger.info(f"Loading openWakeWord model for '{self.wake_word_phrase}'...")
         # inference_framework is set to "onnx" rather than the default "tflite".

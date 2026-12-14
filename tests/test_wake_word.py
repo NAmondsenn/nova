@@ -11,6 +11,7 @@ aren't.
 import json
 import logging
 import math
+import os
 import threading
 
 import pytest
@@ -55,17 +56,29 @@ class FakePreprocessor:
 
 
 class FakeModel:
-    """Stands in for openWakeWord's Model, giving each chunk the next of a list of scores."""
+    """
+    Stands in for openWakeWord's Model, giving each chunk the next of a list of scores. It names
+    what it loads as openWakeWord 0.6.0 does: a file which exists by its name without ".onnx",
+    anything else by the bare name asked for, which must be one of the package's own.
+    """
 
     scores = []
     # How many frames of features the model judges each moment on.
     frames = voice_check_module.DEFAULT_FRAMES
+    # The models the package has of its own, as openwakeword.MODELS names them - the last two aren't wake words.
+    OWN = ("alexa", "hey_mycroft", "hey_jarvis", "hey_rhasspy", "timer", "weather")
 
     def __init__(self, wakeword_models, inference_framework):
         self.loaded = wakeword_models
         self.chunks = []
-        key = "hey_jarvis" if wakeword_models == ["hey_jarvis"] else "hey_nova"
-        self.model_inputs = {key: FakeModel.frames}
+        name = wakeword_models[0]
+        if os.path.exists(name):
+            self.key = os.path.splitext(os.path.basename(name))[0]
+        elif name in FakeModel.OWN:
+            self.key = name
+        else:
+            raise ValueError(f"Could not find pretrained model for model name '{name}'")
+        self.model_inputs = {self.key: FakeModel.frames}
         self.preprocessor = FakePreprocessor(self)
 
     def reset(self):
@@ -73,7 +86,7 @@ class FakeModel:
 
     def predict(self, chunk):
         self.chunks.append(len(chunk))
-        return {"hey_nova": FakeModel.scores[len(self.chunks) - 1]}
+        return {self.key: FakeModel.scores[len(self.chunks) - 1]}
 
 
 class FakeCheck:
@@ -268,12 +281,56 @@ def test_mute_lasts_through_a_restart(make_config, models):
     assert not WakeWordDetector(config=config).muted
 
 
-def test_without_its_model_a_stock_wake_word_stands_in(make_config, models):
+def warnings(caplog):
+    return [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING]
+
+
+@pytest.mark.parametrize("asked, key, phrase", [
+    ("Hey Jarvis", "hey_jarvis", "Hey Jarvis"), ("Alexa", "alexa", "Alexa"),
+    ("Hey Mycroft", "hey_mycroft", "Hey Mycroft"), ("Hey Rhasspy", "hey_rhasspy", "Hey Rhasspy"),
+    # Written by hand in the settings, in any case and spacing.
+    ("hey  mycroft", "hey_mycroft", "Hey Mycroft")])
+def test_a_stock_wake_word_loads_openwakewords_own_model_and_warns_of_nothing(make_config, models, stream, caplog,
+                                                                             asked, key, phrase):
+    # Only "Hey Jarvis" could be had, as the stand-in, and that with a warning of a missing model.
+    microphone, feed = stream
+    FakeModel.scores = [0.1, 0.9]
+    with caplog.at_level(logging.INFO, logger=wake_word_module.__name__):
+        detector = WakeWordDetector(config=make_config(assistant={"wake_word": asked}), microphone=microphone)
+        assert detector.model.loaded == [key] and detector.wake_word_key == key
+        assert detector.wake_word_phrase == phrase and not detector.stand_in
+        # It scores under the name it was loaded by, which is what's listened for.
+        feed(2)
+        assert detector.listen_once() == 0.9
+    assert warnings(caplog) == []
+
+
+def test_a_wake_word_with_no_model_anywhere_stands_in_and_the_warning_names_the_stock_choices(make_config, models,
+                                                                                             caplog):
     # A fresh install has no custom model yet, and used to fail to start at all.
     (models / "hey_nova.onnx").unlink()
-    detector = WakeWordDetector(config=make_config(assistant={"wake_word": "Hey Nova"}))
-    assert detector.wake_word_phrase == "Hey Jarvis"
+    with caplog.at_level(logging.INFO, logger=wake_word_module.__name__):
+        detector = WakeWordDetector(config=make_config(assistant={"wake_word": "Hey Nova"}))
+    assert detector.wake_word_phrase == "Hey Jarvis" and detector.stand_in
     assert detector.model.loaded == ["hey_jarvis"] and detector.wake_word_key == "hey_jarvis"
+    [warning] = warnings(caplog)
+    assert "'Hey Nova'" in warning and "listening for 'Hey Jarvis'" in warning
+    assert "Hey Jarvis, Alexa, Hey Mycroft or Hey Rhasspy" in warning
+
+
+def test_a_model_of_the_users_own_is_what_loads_even_under_a_stock_wake_words_name(make_config, models, caplog):
+    (models / "hey_jarvis.onnx").write_bytes(b"")
+    with caplog.at_level(logging.INFO, logger=wake_word_module.__name__):
+        detector = WakeWordDetector(config=make_config(assistant={"wake_word": "Hey Jarvis"}))
+    assert detector.model.loaded == [str(models / "hey_jarvis.onnx")] and detector.wake_word_key == "hey_jarvis"
+    assert detector.wake_word_phrase == "Hey Jarvis" and not detector.stand_in
+    assert warnings(caplog) == []
+
+
+def test_a_wake_word_with_its_own_model_isnt_a_stand_in(make_config, models):
+    detector = WakeWordDetector(config=make_config(assistant={"wake_word": "Hey Nova"}))
+    assert detector.model.loaded == [str(models / "hey_nova.onnx")] and detector.wake_word_key == "hey_nova"
+    assert detector.wake_word_phrase == "Hey Nova" and not detector.stand_in
 
 
 def wake_word_log(caplog):

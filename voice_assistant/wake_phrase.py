@@ -14,6 +14,12 @@ import re
 # Fallback wake word phrase if no config is passed in
 DEFAULT_WAKE_WORD = "Hey Nova"
 
+# openWakeWord's own wake words, which every satellite has once set-up has run: the name each
+# model is loaded by, and the words it hears. A satellite may be set to any of them with no
+# model of the user's own. The package's "timer" and "weather" models aren't wake words.
+STOCK_WAKE_WORDS = {"hey_jarvis": "Hey Jarvis", "alexa": "Alexa", "hey_mycroft": "Hey Mycroft",
+                    "hey_rhasspy": "Hey Rhasspy"}
+
 # How the wake word's last word has been heard on its own, as a recording of only the wake word: Nemotron's
 # "Novo", Parakeet's "Noble" (30 Nov) and "over" (24 Nov), as "Over." is already taken off. Real words only
 # count as it alone, so "Noble Rot" and "over the weekend" are kept.
