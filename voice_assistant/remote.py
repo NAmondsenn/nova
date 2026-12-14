@@ -83,6 +83,14 @@ MOST_NAME = 200
 # it's made safe, which removes slashes and the like first, so more than that is sent.
 MOST_TITLE_SENT = 4 * MOST_TITLE
 
+# How much of an update's chunk is written to the satellite at once, in bytes. Each write has
+# the connection's own time limit (SOCKET_TIMEOUT where the brain serves it), and a chunk of
+# protocol.UPDATE_CHUNK in one write needs a link of over 1 Mbit/s to go in it: slower, and the
+# satellite was dropped and offered the update again, for ever. In these slices a link which
+# carries 64 kbit/s takes it, only slowly. The satellite reads the same message whichever way
+# it is written, and waits for more of one for as long as more keeps coming.
+UPDATE_SLICE = 16 * 1024
+
 # Numbers for the notes the brain asks a satellite to save, counted for as long as the
 # brain runs for the reason _playback_ids is, so a late answer from the last connection
 # is never taken for one to a note on this.
@@ -569,6 +577,21 @@ class _Wait:
         self.answer: Optional[Dict] = None
 
 
+class _Sliced:
+    """A stream written to UPDATE_SLICE bytes at a time, each write with the stream's own time limit."""
+
+    def __init__(self, stream):
+        self._stream = stream
+
+    def write(self, data: bytes):
+        whole = memoryview(data)
+        for start in range(0, len(whole), UPDATE_SLICE):
+            self._stream.write(whole[start:start + UPDATE_SLICE])
+
+    def flush(self):
+        self._stream.flush()
+
+
 class RemoteSatellite:
     """
     The brain's view of one satellite, for as long as it stays connected: its speaker,
@@ -762,15 +785,18 @@ class RemoteSatellite:
         finally:
             self._lost()
 
-    def send(self, kind: str, payload: bytes = b"", /, **fields) -> bool:
+    def send(self, kind: str, payload: bytes = b"", /, _sliced: bool = False, **fields) -> bool:
         """
         Sends the satellite a message. Safe from several threads at once, and never
-        blocks for longer than the stream's timeout.
+        blocks for longer than the stream's timeout - or, sliced, for longer than that
+        without a slice going.
 
         Args:
             kind: What it is, e.g. "play_stream".
             payload: Audio to go with it - at most protocol.MAX_AUDIO bytes, the most
                 the satellite will take.
+            _sliced: Written UPDATE_SLICE bytes at a time, each with the stream's timeout:
+                for an update's chunks. The same message reaches the satellite.
             fields: Anything else it carries - even a "kind", as the arguments above
                 are positional only.
 
@@ -788,7 +814,7 @@ class RemoteSatellite:
             if not self._connected:
                 return False
             try:
-                protocol.send(self._stream, kind, payload, **fields)
+                protocol.send(_Sliced(self._stream) if _sliced else self._stream, kind, payload, **fields)
                 return True
             except OSError as e:
                 if isinstance(e, (BrokenPipeError, ConnectionResetError)):
@@ -1134,7 +1160,8 @@ class RemoteSatellite:
         Sends the satellite an update: an offer, the archive in chunks, then the end.
 
         The archive goes in pieces of at most protocol.UPDATE_CHUNK, each a payload, as
-        no message may carry more than protocol.MAX_AUDIO.
+        no message may carry more than protocol.MAX_AUDIO - and each written in slices,
+        so a slow link takes it slowly rather than not at all (see UPDATE_SLICE).
 
         Args:
             version: The commit it is of - 40 hex digits.
@@ -1154,7 +1181,7 @@ class RemoteSatellite:
             return False
         for index in range(chunks):
             piece = archive[index * protocol.UPDATE_CHUNK:(index + 1) * protocol.UPDATE_CHUNK]
-            if not self.send("update_chunk", piece, id=id, index=index):
+            if not self.send("update_chunk", piece, _sliced=True, id=id, index=index):
                 return False
         return self.send("update_end", id=id)
 

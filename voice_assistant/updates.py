@@ -13,6 +13,7 @@ import collections
 import logging
 import os
 import threading
+from time import monotonic
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 from voice_assistant import code_version, protocol, storage
@@ -32,6 +33,12 @@ OLD_REASON = "Update by hand once"
 # The kinds of machine updated only by a deploy of their own (deploy_mac.sh) until they have an
 # installer: one which takes no update is then as it should be, not old.
 OWN_DEPLOY = ("mac",)
+
+# How long after a transfer to a satellite failed it isn't offered the update again as it
+# connects, in seconds. A link too slow for even the brain's slices of a chunk (remote.
+# UPDATE_SLICE) drops the satellite part way; it is back seconds later, and was sent the whole
+# update again at every connection, for ever. The page's Update button asks at once whatever.
+HOLD_AFTER_FAILED = 10 * 60
 
 
 class Updates:
@@ -64,6 +71,8 @@ class Updates:
         # The satellites an offer is being made or sent to, so two archives are never
         # interleaved on one connection.
         self._offering: set = set()
+        # Each satellite a transfer to failed, and when it may be offered one again as it connects.
+        self._held_until: Dict[str, float] = {}
         try:
             loaded = storage.load_json(self._path(), {})
             if isinstance(loaded, dict):
@@ -151,13 +160,15 @@ class Updates:
 
         Args:
             satellite: The connected satellite.
-            retry: Whether this is the second go at the same version.
+            retry: Whether this is the second go at the same version: asked for, by the
+                page's Update button or by voice, rather than offered as it connected.
 
         Returns:
             Whether the update was sent. False, with nothing sent, if the satellite
             doesn't take updates, takes none of the formats, is on the brain's commit,
             the brain has no commit or has moved from it, or its password or nonces
-            aren't known; or if the archive couldn't be made or the satellite went.
+            aren't known, or, unless asked for, a transfer to it failed in the last
+            HOLD_AFTER_FAILED; or if the archive couldn't be made or the satellite went.
         """
         name = satellite.name
         if (not satellite.updates or satellite.update_format not in protocol.UPDATE_FORMATS
@@ -175,11 +186,16 @@ class Updates:
             logger.warning(f"Not offering the {name} satellite an update, as the brain has no password for it")
             return False
         with self._lock:
-            if name in self._offering:
+            held = not retry and monotonic() < self._held_until.get(name, 0.0)
+            if held or name in self._offering:
                 busy = True
             else:
                 busy = False
                 self._offering.add(name)
+        if held:
+            logger.info(f"Not offering the {name} satellite an update yet, as the last one sent to it was cut "
+                        f"off; the Update button sends it at once")
+            return False
         if busy:
             logger.info(f"Not offering the {name} satellite an update, as one is already being sent to it")
             return False
@@ -197,9 +213,14 @@ class Updates:
             self._set(name, "updating")
             logger.info(f"Offered the {name} satellite {code_version.short(self.version)}")
             if not satellite.send_update(self.version, satellite.update_format, archive, proof, retry):
-                logger.warning(f"The {name} satellite went while its update was being sent")
+                logger.warning(f"The {name} satellite went while its update was being sent, so it isn't offered "
+                               f"it again for {HOLD_AFTER_FAILED // 60} minutes")
                 self._set(name, "failed", "The connection went while the update was being sent")
+                with self._lock:
+                    self._held_until[name] = monotonic() + HOLD_AFTER_FAILED
                 return False
+            with self._lock:
+                self._held_until.pop(name, None)
             return True
         finally:
             with self._lock:

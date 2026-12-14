@@ -228,6 +228,42 @@ def test_a_lost_transfer_is_logged_and_marked_failed(repo, tmp_path, caplog):
     assert updates.versions(["pi"])["satellites"][0]["state"] == "failed"
 
 
+def test_a_satellite_whose_transfer_failed_isnt_offered_it_again_at_once(repo, tmp_path, monkeypatch):
+    # A link too slow even for the brain's slices: it was dropped, connected again two seconds
+    # later and was sent the whole update again, for as long as it was behind the brain.
+    from voice_assistant import updates as updates_module
+    now = [1000.0]
+    monkeypatch.setattr(updates_module, "monotonic", lambda: now[0], raising=False)
+    updates, commits = make(repo, tmp_path)
+    assert updates.offer(FakeSatellite(version=commits[0], format="zip", sends=False)) is False
+
+    # Its next connection, two seconds on: nothing is sent, and the page still says why it failed.
+    now[0] += 2
+    again = FakeSatellite(version=commits[0], format="zip")
+    assert updates.offer(again) is False and again.sent == []
+    assert updates.versions(["pi"])["satellites"][0]["reason"] == "The connection went while the update was being sent"
+    # Another satellite is offered as ever.
+    other = FakeSatellite(name="pc", version=commits[0], format="zip")
+    assert updates.offer(other) is True
+
+    # Once the pause is over, the next connection is offered it.
+    now[0] += updates_module.HOLD_AFTER_FAILED
+    assert updates.offer(again) is True and len(again.sent) == 1
+
+
+def test_the_update_button_asks_a_satellite_whose_transfer_failed_at_once(repo, tmp_path, monkeypatch):
+    from voice_assistant import updates as updates_module
+    now = [1000.0]
+    monkeypatch.setattr(updates_module, "monotonic", lambda: now[0], raising=False)
+    updates, commits = make(repo, tmp_path)
+    assert updates.offer(FakeSatellite(version=commits[0], format="zip", sends=False)) is False
+    pressed = FakeSatellite(version=commits[0], format="zip")
+    assert updates.offer(pressed, retry=True) is True
+    # A transfer which went ends the pause, so the next connection is offered as ever.
+    later = FakeSatellite(version=commits[0], format="zip")
+    assert updates.offer(later) is True
+
+
 def test_results_show_as_states(repo, tmp_path):
     updates, commits = make(repo, tmp_path)
     for name in ("pi", "pc", "mac", "tv"):

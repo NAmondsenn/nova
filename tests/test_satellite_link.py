@@ -925,6 +925,31 @@ def test_nothing_heard_for_15_seconds_counts_as_dropped(make, monkeypatch):
         brain.close()
 
 
+def test_a_message_which_keeps_arriving_is_never_taken_for_silence(make, monkeypatch):
+    # An update's chunk over a slow link: a quarter of a megabyte which takes far longer than the
+    # silence the link allows to arrive, but a little of it comes in every moment.
+    monkeypatch.setattr(satellite_link, "SILENT_FOR", 0.5)
+    brain = FakeBrain(answer_pings=False)
+    try:
+        link, events, messages = make(brain.address)
+        link.start()
+        assert wait_for(lambda: link.connected)
+        sock, _ = brain.streams[-1]
+        chunk = bytes(range(256)) * 256
+        whole = b'{"type": "update_chunk", "id": "update-1", "index": 0, "bytes": %d}\n' % len(chunk) + chunk
+        for start in range(0, len(whole), 2048):
+            sock.sendall(whole[start:start + 2048])
+            time.sleep(0.05)
+        assert wait_for(lambda: messages)
+        [(kind, payload)] = messages
+        same = payload == chunk
+        assert kind == "update_chunk" and same
+        # Connected all along: the 1.6 seconds it took never counted as silence.
+        assert events == [True] and link.connected
+    finally:
+        brain.close()
+
+
 def test_a_brain_gone_silent_is_logged_as_silent(make, monkeypatch, caplog):
     # It was logged as "The connection was closed", which it never was.
     brain = FakeBrain(answer_pings=False)

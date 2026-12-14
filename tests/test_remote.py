@@ -5,6 +5,7 @@ against a fake satellite over a socketpair, which reads what the brain sends wit
 real protocol. Needs numpy installed (as it is on the Pi), and is skipped anywhere it isn't.
 """
 
+import io
 import itertools
 import json
 import logging
@@ -2117,6 +2118,68 @@ def test_an_update_goes_in_chunks_inside_a_payload(pair):
     assert offer["id"].startswith("update-")
 
 
+def _slow_tcp_pair(rate_per_read: int, pause: float):
+    """
+    A TCP connection on this machine whose far end reads slowly and steadily - rate_per_read bytes
+    every pause seconds - with small buffers at both ends, as a slow link is to the brain. Returns
+    the brain's socket, what the far end has read so far, and its reading thread.
+    """
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    ours = socket.socket()
+    # Small and fixed, so the kernel doesn't grow them and take the whole update at once.
+    ours.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 8192)
+    ours.connect(listener.getsockname())
+    theirs, _ = listener.accept()
+    listener.close()
+    theirs.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8192)
+    read = bytearray()
+
+    def drain():
+        while True:
+            data = theirs.recv(rate_per_read)
+            if not data:
+                break
+            read.extend(data)
+            time.sleep(pause)
+        theirs.close()
+
+    reading = threading.Thread(target=drain, daemon=True)
+    reading.start()
+    return ours, read, reading
+
+
+def test_an_update_reaches_a_satellite_whose_link_is_slower_than_a_chunk_in_one_sends_time(monkeypatch):
+    # About 200 KB a second: a 256 KB chunk can't go in one send's half second, but a little of
+    # it goes in every moment, so the transfer is only slow, never cut off.
+    from voice_assistant.update_receive import UpdateReceiver
+    ours, read, reading = _slow_tcp_pair(4096, 0.02)
+    ours.settimeout(0.5)
+    satellite = RemoteSatellite(satellite_link.Stream(ours), dict(HELLO))
+    archive = bytes(range(256)) * ((protocol.UPDATE_CHUNK + 5000) // 256)
+    nonces = ("1" * 32, "2" * 32)
+    proof = protocol.update_proof("secret", *nonces, VERSION, "zip", archive)
+    try:
+        assert satellite.send_update(VERSION, "zip", archive, proof, False) is True
+    finally:
+        ours.close()
+    reading.join(30)
+    # Today's satellite takes it: the same messages, the offer's chunks the archive over UPDATE_CHUNK.
+    stream = io.BytesIO(bytes(read))
+    receiver = UpdateReceiver("secret", "zip")
+    offer, _ = protocol.receive(stream)
+    assert offer["chunks"] == 2
+    receiver.offer(offer, nonces)
+    for _ in range(2):
+        receiver.chunk(*protocol.receive(stream))
+    verified = receiver.end(protocol.receive(stream)[0])
+    # Compared first: pytest would otherwise work out how a quarter of a megabyte differs.
+    same = verified.archive == archive
+    assert same and verified.version == VERSION
+    assert stream.read() == b""
+
+
 class BreaksAfter(Breakable):
     """A stream which takes some writes, then fails as a hung-up connection does."""
 
@@ -2136,7 +2199,7 @@ def test_a_lost_satellite_stops_the_update_part_way():
     satellite = RemoteSatellite(stream, dict(HELLO))
     archive = b"x" * (3 * protocol.UPDATE_CHUNK)
     assert satellite.send_update(VERSION, "zip", archive, "p" * 64, False) is False
-    # The offer and one chunk went; nothing was tried after the failure.
+    # The offer and the first slice of a chunk went; nothing was tried after the failure.
     assert stream.written == 2
 
 
