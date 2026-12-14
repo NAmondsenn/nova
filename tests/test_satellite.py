@@ -3989,6 +3989,32 @@ def test_the_watch_has_a_new_default_microphone_muted_within_its_look(brain, mak
     assert wait_for(lambda: made._app_state().mic_muted is True)
 
 
+def test_a_volume_which_couldnt_be_reached_as_nova_started_still_ends_a_saved_hour(brain, make, pc, monkeypatch):
+    # Started before the computer's sound was up: the last Nova's mute is still read, the hello
+    # still says there's a volume, and the microphone comes back on once the computer answers.
+    from tests.test_pc_volume import FakeCoreAudio, FakeEndpoint
+    from voice_assistant import pc_volume
+
+    monkeypatch.setattr(satellite, "MIC_LOOK_EVERY", 0.02)
+    microphone, tries = FakeEndpoint(muted=True), []
+
+    def not_yet():
+        tries.append(1)
+        if len(tries) < 3:
+            raise OSError("the audio service isn't up yet")
+        return FakeCoreAudio(FakeEndpoint(), microphone)
+
+    monkeypatch.setattr(satellite, "SystemVolume", lambda: pc_volume.SystemVolume(not_yet))
+    storage.save_json(satellite.MIC_MUTE_FILE, {"until": time.time() - 5, "devices": ["desk"]})
+    made = pressable(brain, make)
+    assert made.system_volume is not None and brain.hellos[-1]["system_volume"] is True
+    assert wait_for(lambda: microphone._muted is False)
+    assert wait_for(lambda: not os.path.exists(satellite.MIC_MUTE_FILE))
+    assert wait_for(lambda: len(mic_on_sounds(made)) == 1)
+    # And "mute the mic" works, with nothing restarted.
+    assert ask_computer(brain, "computer-1", action="mic", mute=True, minutes=60)["muted"] is True
+
+
 def test_the_system_volume_is_closed_with_the_satellite(brain, make, pc):
     made = pressable(brain, make)
     volume = made.system_volume

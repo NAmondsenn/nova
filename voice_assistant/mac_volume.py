@@ -447,8 +447,8 @@ class MacAudio:
         self._devices: Optional[Any] = None
         # Whether Core Audio failing to name the default input has been logged, so it is once.
         self._unnamed = False
-        # Reached once now, so a Mac whose osascript can't be run says so as the satellite starts.
-        run("get volume settings")
+        # Nothing is run now: a first osascript which is slow, as one can be while the Mac logs
+        # in, is then one call's failure, not the volume's for as long as the satellite runs.
 
     def endpoint(self) -> _Output:
         """The output's volume and mute."""

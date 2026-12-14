@@ -4,8 +4,11 @@ Checks how the PC satellite changes Windows' own volume and mute, against a fake
 Audio's endpoint - comtypes is never imported: it's only on the PC.
 """
 
+import ctypes
+import sys
 import threading
 import time
+import types
 
 import pytest
 
@@ -132,8 +135,11 @@ def test_a_failure_is_raised_to_the_caller(endpoint):
         made.close()
 
 
-def test_a_backend_which_cant_be_made_leaves_no_volume():
+def test_a_backend_whose_package_is_missing_leaves_no_volume_and_isnt_tried_again(caplog):
+    tries = []
+
     def missing():
+        tries.append(1)
         raise ImportError("No module named 'comtypes'")
 
     made = SystemVolume(missing)
@@ -141,6 +147,85 @@ def test_a_backend_which_cant_be_made_leaves_no_volume():
         assert made.available is False
         with pytest.raises(RuntimeError):
             made.change(level=10)
+        assert len(tries) == 1
+        assert "The computer's volume can't be reached here, so Nova can't change it (ImportError)" in caplog.text
+    finally:
+        made.close()
+
+
+# Started with no speaker connected, or with a first call which fails: nothing is lost for the
+# run. The volume is made without asking for a device, each device is looked up at each use,
+# and a set-up which failed is tried again at the next use.
+
+def test_a_set_up_which_fails_as_nova_starts_is_tried_again_at_the_next_use(endpoint, microphone, caplog):
+    tries = []
+
+    def not_yet():
+        tries.append(threading.current_thread().name)
+        if len(tries) == 1:
+            raise OSError("the audio service isn't up yet")
+        return FakeCoreAudio(endpoint, microphone)
+
+    made = SystemVolume(not_yet)
+    try:
+        # Still a computer with a volume, as the hello says: only this first try failed.
+        assert made.available is True
+        assert ("Couldn't reach the computer's volume as Nova started, so it's tried again when it's next "
+                "needed (OSError)") in caplog.text
+        assert made.change(level=30) == {"level": 30, "muted": False}
+        assert made.microphone() == ("desk", False)
+        # Made at the first use after, once, and on the volume's own thread as ever.
+        assert tries == ["windows-volume", "windows-volume"]
+    finally:
+        made.close()
+
+
+def test_a_set_up_which_goes_on_failing_fails_each_call_and_is_tried_at_each(endpoint):
+    tries = []
+
+    def broken():
+        tries.append(1)
+        raise OSError("no audio service")
+
+    made = SystemVolume(broken)
+    try:
+        assert made.available is True
+        with pytest.raises(OSError):
+            made.change(level=10)
+        with pytest.raises(OSError):
+            made.unmute_microphones(["desk"])
+        assert len(tries) == 3
+    finally:
+        made.close()
+
+
+class NoOutputYet(FakeCoreAudio):
+    """A PC whose only speaker is a headset which is switched off: no default output until it's on."""
+
+    def __init__(self, endpoint, microphone):
+        super().__init__(endpoint, microphone)
+        self.output = False
+
+    def endpoint(self):
+        if not self.output:
+            raise OSError("Element not found")
+        return super().endpoint()
+
+
+def test_a_pc_with_no_output_keeps_its_microphone_and_has_its_volume_once_there_is_one(endpoint, microphone):
+    made = SystemVolume(lambda: NoOutputYet(endpoint, microphone))
+    try:
+        assert made.available is True
+        # Each call says for itself what isn't there.
+        with pytest.raises(OSError):
+            made.change(level=10)
+        with pytest.raises(OSError):
+            made.unmute_if_muted()
+        assert made.mute_microphone(True) == ("desk", True)
+        assert made.unmute_microphones(["desk"]) == {"desk": True}
+        # The headset is switched on: nothing has to be restarted.
+        made._backend.output = True
+        assert made.change(level=10) == {"level": 10, "muted": False}
     finally:
         made.close()
 
@@ -213,7 +298,7 @@ def test_unmute_if_muted_changes_nothing_when_not_muted(volume, endpoint):
 
 
 def test_unmute_if_muted_without_a_volume_raises():
-    made = SystemVolume(lambda: (_ for _ in ()).throw(OSError("none")))
+    made = SystemVolume(lambda: (_ for _ in ()).throw(ImportError("none")))
     with pytest.raises(RuntimeError):
         made.unmute_if_muted()
     made.close()
@@ -307,7 +392,7 @@ def test_no_microphone_is_raised_to_the_caller(endpoint):
 
 
 def test_the_microphone_without_a_volume_raises():
-    made = SystemVolume(lambda: (_ for _ in ()).throw(OSError("none")))
+    made = SystemVolume(lambda: (_ for _ in ()).throw(ImportError("none")))
     with pytest.raises(RuntimeError):
         made.mute_microphone(True)
     with pytest.raises(RuntimeError):
@@ -403,6 +488,84 @@ def test_core_audio_reaches_a_named_microphone_through_get_device_and_the_unname
     assert asked == [("GetDevice", "{0.0.1.00000000}.{headset}")]
     asked.clear()
     assert core.microphone_named("").id == "{0.0.1.00000000}.{default}" and asked[0] == (1, 0)
+
+
+def fake_comtypes(monkeypatch, enumerator):
+    """
+    comtypes and ole32 as _CoreAudio's set-up uses them, so the real set-up runs off Windows:
+    interfaces are declared as it declares them, and the enumerator it is given is this one.
+    """
+    made = types.SimpleNamespace(enumerator_interface=None)
+
+    class GUID(ctypes.Structure):
+        _fields_ = [("bytes", ctypes.c_byte * 16)]
+
+        def __init__(self, text=""):
+            super().__init__()
+            self.text = text
+
+    class IUnknown(ctypes.c_void_p):
+        pass
+
+    def create(clsid, interface, clsctx):
+        made.enumerator_interface = interface
+        return enumerator
+
+    module = types.ModuleType("comtypes")
+    module.COMMETHOD = lambda idlflags, restype, name, *arguments: (name, arguments)
+    module.GUID, module.HRESULT, module.IUnknown = GUID, ctypes.c_long, IUnknown
+    module.CoInitialize = lambda: None
+    module.CoCreateInstance = create
+    module.CLSCTX_ALL, module.CLSCTX_INPROC_SERVER = 23, 1
+    monkeypatch.setitem(sys.modules, "comtypes", module)
+    ole32 = types.SimpleNamespace(CoTaskMemFree=lambda address: None)
+    monkeypatch.setattr(ctypes, "windll", types.SimpleNamespace(ole32=ole32), raising=False)
+    return made
+
+
+def test_core_audio_is_made_without_asking_for_an_output(monkeypatch):
+    # A PC whose only sound device is a headset which is off as he signs in has no default
+    # output: asked for one as it was made, Core Audio failed, and with it the microphone's
+    # mute, the menu's line and the hour's timer, until Nova was restarted.
+    asked = []
+
+    class NoDevices:
+        def GetDefaultAudioEndpoint(self, flow, role):
+            asked.append((flow, role))
+            raise OSError("Element not found")
+
+    fake_comtypes(monkeypatch, NoDevices())
+    core = pc_volume._CoreAudio()
+    assert asked == []
+    # Each is looked up when it is used, and says then that it isn't there.
+    with pytest.raises(OSError):
+        core.endpoint()
+    with pytest.raises(OSError):
+        core.microphone()
+    assert asked == [(0, 0), (1, 0)]
+
+
+def test_core_audio_declares_each_interfaces_methods_in_windows_order(monkeypatch):
+    # COM finds a method by its place, so each list is mmdeviceapi.h's and endpointvolume.h's
+    # own order, as far as the last method used.
+    made = fake_comtypes(monkeypatch, object())
+    core = pc_volume._CoreAudio()
+
+    def names(interface):
+        return [name for name, _ in interface._methods_]
+
+    enumerator = made.enumerator_interface
+    assert names(enumerator) == ["EnumAudioEndpoints", "GetDefaultAudioEndpoint", "GetDevice"]
+    # The device's interface, from the type GetDefaultAudioEndpoint gives a pointer to.
+    device = enumerator._methods_[1][1][-1][1]._type_._type_
+    assert names(device) == ["Activate", "OpenPropertyStore", "GetId"]
+    assert names(core._interface) == [
+        "RegisterControlChangeNotify", "UnregisterControlChangeNotify", "GetChannelCount", "SetMasterVolumeLevel",
+        "SetMasterVolumeLevelScalar", "GetMasterVolumeLevel", "GetMasterVolumeLevelScalar", "SetChannelVolumeLevel",
+        "SetChannelVolumeLevelScalar", "GetChannelVolumeLevel", "GetChannelVolumeLevelScalar", "SetMute", "GetMute"]
+    assert (enumerator._iid_.text, device._iid_.text, core._interface._iid_.text) == (
+        "{A95664D2-9614-4F35-A746-DE8DB63617E6}", "{D666063F-1587-4E43-81F1-B948E807363F}",
+        "{5CDF2C82-841E-4546-9722-0CF74078229A}")
 
 
 def test_the_mac_uses_osascript(monkeypatch):

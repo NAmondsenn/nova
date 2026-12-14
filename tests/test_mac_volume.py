@@ -497,3 +497,31 @@ def test_core_audio_says_when_an_input_is_away_or_has_no_volume_it_can_set():
 def test_off_a_mac_core_audio_cant_be_loaded():
     with pytest.raises(OSError):
         mac_volume.MacDevices()
+
+
+# One slow osascript as Nova starts (a login, a busy Mac) took the volume, both mutes and the
+# hour's timer away until Nova was restarted: nothing is run as the volume is made now.
+
+def test_the_macs_volume_is_made_without_running_a_script(tmp_path):
+    fake = FakeOsascript()
+    system = volume(fake, tmp_path)
+    assert system.available is True and fake.scripts == []
+
+
+def test_a_first_script_which_takes_too_long_fails_that_call_alone(tmp_path):
+    fake = FakeOsascript(input=60)
+    scripts = []
+
+    def slow_once(script):
+        scripts.append(script)
+        if len(scripts) == 1:
+            # As run_script says a script which passed SCRIPT_WAIT.
+            raise OSError("osascript failed (TimeoutExpired)")
+        return fake(script)
+
+    system = SystemVolume(backend=lambda: MacAudio(run=slow_once, level_file=str(tmp_path / "level.json")))
+    assert system.available is True
+    with pytest.raises(OSError):
+        system.change()
+    assert system.change() == {"level": 44, "muted": False}
+    assert system.mute_microphone(True) == ("", True) and fake.settings["input volume"] == 0

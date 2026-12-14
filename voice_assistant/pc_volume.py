@@ -30,7 +30,7 @@ from typing import Callable, Dict, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
 
-# The most seconds the satellite waits for Windows' volume to be reached when it starts,
+# The most seconds the satellite waits for the computer's volume to be reached when it starts,
 # and for each change to it after - shorter than the brain waits for its answer
 # (remote.COMPUTER_WAIT), so the satellite's own sentence for a change which failed is said.
 SET_UP_WAIT = 10
@@ -94,6 +94,9 @@ class SystemVolume:
         """
         self._make = backend if backend is not None else _default_backend()
         self._backend = None
+        # Whether what the backend needs isn't installed here (comtypes, on a PC), which no
+        # later try would change - the one failure which means there's no volume at all.
+        self._missing = False
         self._jobs: "queue.Queue" = queue.Queue()
         self._owner: Optional[threading.Thread] = None
         # Set when the last job given up on is done - None while none has been - so a thread
@@ -107,19 +110,61 @@ class SystemVolume:
         # pointers are made and let go of here too.
         self._owner = threading.Thread(target=self._serve, daemon=True, name="windows-volume")
         self._owner.start()
+        # Tried once now, so the hello can say whether there's a volume here at all. A try
+        # which fails for any other reason than a missing package - the computer's sound not
+        # up yet as he signs in - is only this one's failure: _reach tries again at each use.
         try:
-            self._do(self._set_up, SET_UP_WAIT)
+            self._do(self._reach, SET_UP_WAIT)
+        except ImportError as e:
+            logger.warning(f"The computer's volume can't be reached here, so Nova can't change it ({type(e).__name__})")
         except Exception as e:
-            logger.warning(f"Couldn't reach Windows' volume, so Nova can't change it ({type(e).__name__})")
+            logger.warning("Couldn't reach the computer's volume as Nova started, so it's tried again when it's "
+                           f"next needed ({type(e).__name__})")
 
-    def _set_up(self):
-        """Makes the backend, on the owning thread."""
-        self._backend = self._make()
+    def _reach(self):
+        """
+        The backend, made on the owning thread at its first use - and made again at the next
+        use if it couldn't be, rather than given up for as long as the satellite runs.
+
+        Raises:
+            Exception: Whatever making it raised.
+        """
+        if self._backend is None:
+            try:
+                self._backend = self._make()
+            except ImportError:
+                self._missing = True
+                raise
+        return self._backend
+
+    def _ask(self, work: Callable[[object], object]):
+        """
+        Has the owning thread do something with the backend, and waits for it.
+
+        Args:
+            work: Given the backend, on the owning thread.
+
+        Returns:
+            What it gave.
+
+        Raises:
+            RuntimeError: There's no volume to change here.
+            TimeoutError: It took longer than JOB_WAIT seconds - see _do.
+            Exception: Whatever it raised, or making the backend did.
+        """
+        if not self.available:
+            raise RuntimeError("The computer's volume can't be reached")
+        return self._do(lambda: work(self._reach()), JOB_WAIT)
 
     @property
     def available(self) -> bool:
-        """Whether Windows' volume can be changed - and so whether the hello says there's a system volume."""
-        return self._backend is not None
+        """
+        Whether this computer has a volume Nova can change - and so whether the hello says
+        there's a system volume. True on any PC or Mac with what the backend needs installed,
+        whether or not a speaker or a microphone is connected just now: each call says for
+        itself when the device it needs isn't there.
+        """
+        return self._make is not None and not self._missing
 
     def _serve(self):
         """The thread which owns COM: does each job handed to it, in turn, until told to stop."""
@@ -181,10 +226,7 @@ class SystemVolume:
             RuntimeError: There's no volume to change here.
             TimeoutError or OSError: Windows didn't answer, or refused.
         """
-        if self._backend is None:
-            raise RuntimeError("Windows' volume can't be reached")
-        backend = self._backend
-        return self._do(lambda: _apply(backend.endpoint(), direction, step, level, mute), JOB_WAIT)
+        return self._ask(lambda backend: _apply(backend.endpoint(), direction, step, level, mute))
 
     def unmute_if_muted(self) -> bool:
         """
@@ -210,15 +252,11 @@ class SystemVolume:
             RuntimeError: There's no volume to change here.
             TimeoutError or OSError: The computer didn't answer, or refused - or there's no microphone.
         """
-        if self._backend is None:
-            raise RuntimeError("The computer's volume can't be reached")
-        backend = self._backend
-
-        def work() -> Tuple[str, bool]:
+        def work(backend) -> Tuple[str, bool]:
             microphone = backend.microphone()
             return microphone.id, bool(microphone.muted())
 
-        return self._do(work, JOB_WAIT)
+        return self._ask(work)
 
     def microphone_muted(self) -> bool:
         """
@@ -246,16 +284,12 @@ class SystemVolume:
             TimeoutError or OSError: The computer didn't answer, or refused - or that microphone
                 isn't there.
         """
-        if self._backend is None:
-            raise RuntimeError("The computer's volume can't be reached")
-        backend = self._backend
-
-        def work() -> Tuple[str, bool]:
+        def work(backend) -> Tuple[str, bool]:
             microphone = backend.microphone() if device is None else backend.microphone_named(device)
             microphone.set_mute(bool(mute))
             return microphone.id, bool(microphone.muted())
 
-        return self._do(work, JOB_WAIT)
+        return self._ask(work)
 
     def unmute_microphone_if_muted(self) -> Tuple[str, bool]:
         """
@@ -268,15 +302,11 @@ class SystemVolume:
             RuntimeError: There's no volume to change here.
             TimeoutError or OSError: The computer didn't answer, or refused - or there's no microphone.
         """
-        if self._backend is None:
-            raise RuntimeError("The computer's volume can't be reached")
-        backend = self._backend
-
-        def work() -> Tuple[str, bool]:
+        def work(backend) -> Tuple[str, bool]:
             microphone = backend.microphone()
             return microphone.id, _unmuted(microphone)
 
-        return self._do(work, JOB_WAIT)
+        return self._ask(work)
 
     def unmute_microphones(self, devices: Sequence[str]) -> Dict[str, Optional[bool]]:
         """
@@ -292,13 +322,10 @@ class SystemVolume:
 
         Raises:
             RuntimeError: There's no volume to change here.
-            TimeoutError: The computer didn't answer, so nothing is known of any of them.
+            TimeoutError or OSError: The computer didn't answer, or its volume couldn't be
+                reached at all, so nothing is known of any of them.
         """
-        if self._backend is None:
-            raise RuntimeError("The computer's volume can't be reached")
-        backend = self._backend
-
-        def work() -> Dict[str, Optional[bool]]:
+        def work(backend) -> Dict[str, Optional[bool]]:
             reached: Dict[str, Optional[bool]] = {}
             for device in devices:
                 try:
@@ -308,7 +335,7 @@ class SystemVolume:
                     reached[device] = None
             return reached
 
-        return self._do(work, JOB_WAIT)
+        return self._ask(work)
 
     def _unmute(self, which: Callable[[object], "_Endpoint"]) -> bool:
         """
@@ -320,11 +347,7 @@ class SystemVolume:
         Returns:
             True if it was muted and now isn't, False if it wasn't muted.
         """
-        if self._backend is None:
-            raise RuntimeError("Windows' volume can't be reached")
-        backend = self._backend
-
-        return bool(self._do(lambda: _unmuted(which(backend)), JOB_WAIT))
+        return bool(self._ask(lambda backend: _unmuted(which(backend))))
 
     def close(self):
         """Lets the owning thread go, as the satellite stops."""
@@ -447,10 +470,10 @@ class _CoreAudio:
         free = ctypes.windll.ole32.CoTaskMemFree
         free.argtypes, free.restype = [c_void_p], None
         self._text, self._free = ctypes.wstring_at, free
+        # The enumerator alone: no device is asked for until one is used, so a PC with no
+        # speaker or microphone connected as Nova starts still has its volume once it has one.
         self._enumerator = comtypes.CoCreateInstance(GUID(self.CLSID_ENUMERATOR), IMMDeviceEnumerator,
                                                      comtypes.CLSCTX_INPROC_SERVER)
-        # Reached once now, so a PC with no output says so as the satellite starts.
-        self.endpoint().level()
 
     def endpoint(self) -> _Endpoint:
         """The default output's volume - looked up each time, as headphones plugged in change which it is."""
