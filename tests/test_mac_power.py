@@ -88,6 +88,9 @@ def test_the_microphone_pane_is_opened_by_its_address():
     mac_power.open_pane("microphone", run=run)
     assert run.commands == [(["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"],
                              {"check": True, "timeout": 10, "capture_output": True})]
+    mac_power.open_pane("login_items", run=run)
+    assert run.commands[1][0] == ["open", "x-apple.systempreferences:com.apple.LoginItems-Settings.extension"]
+    del run.commands[1]
     # A pane Nova doesn't know opens nothing, and a failure to open is passed on.
     with pytest.raises(KeyError):
         mac_power.open_pane("camera", run=run)

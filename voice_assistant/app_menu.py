@@ -37,6 +37,9 @@ REASONS: Dict[str, str] = {
     # The last recording was given up because the microphone gave nothing at all: unplugged, or
     # the wrong one chosen on the computer. Until a recording next gets audio.
     "mic_silent": "no sound from the microphone. Check it's connected and switched on",
+    # macOS has been told not to run one of Nova's LaunchAgents in the background (Login Items),
+    # so it doesn't start at login, or can't be started for an update: it stops those, not Nova.
+    "background_off": "not allowed to run in the background. Allow Nova in System Settings, General, Login Items",
     # The brain knows no address for the settings page, so Settings is greyed - which stops one line
     # of the menu, not Nova. Opening the page at the brain's Tailscale address teaches it one.
     "no_page": "no address for the settings page yet. Open it once at the brain's Tailscale address",
@@ -47,7 +50,7 @@ REASONS: Dict[str, str] = {
 
 # The reasons whose line of the menu can be chosen, as there is a place on the computer where
 # each is put right, with the id the app is given when it is: it opens that place.
-OPENS: Dict[str, str] = {"mic_refused": "microphone_pane"}
+OPENS: Dict[str, str] = {"mic_refused": "microphone_pane", "background_off": "login_items_pane"}
 
 
 class AppState(NamedTuple):
@@ -60,7 +63,8 @@ class AppState(NamedTuple):
         playing: Whether music is playing, or None when the app was never told.
         shortcut: The shortcut as shown ("Ctrl+Alt+N"), or None when there is none or it's taken.
         page: Whether there's an address for the settings page.
-        at_logon: Whether the app starts when he signs in.
+        at_logon: Whether the app starts when he signs in: his own choice, and on a Mac
+            that macOS hasn't been told not to run what starts it.
         music: Whether the app has media controls, without which the brain ignores a press of
             Play / Pause or Next from it.
         mac: Whether this is the Mac's app, which says "Start at login" where Windows says

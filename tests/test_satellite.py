@@ -6799,6 +6799,8 @@ def mac(monkeypatch, downloads):
     # macOS lets it have the microphone, and was asked long ago: see the permission fixture.
     monkeypatch.setattr(satellite, "mac_permission", lambda: "allowed")
     monkeypatch.setattr(satellite, "ask_mac_permission", lambda answered: False)
+    # And lets all three of its LaunchAgents run in the background: see the background fixture.
+    monkeypatch.setattr(satellite, "agent_standing", lambda label: "on")
     return fake
 
 
@@ -7030,6 +7032,95 @@ def test_nothing_is_asked_about_the_microphone_off_a_mac(brain, make, pc, monkey
     assert wait_for(lambda: brain.recordings())
     assert brain.messages("microphone") == [] and brain.messages("say") == []
     brain.say("stop_listening")
+
+
+LOGON, START, UPDATE = "uk.amondsen.nova", "uk.amondsen.nova.start", "uk.amondsen.nova.update"
+
+
+@pytest.fixture
+def background(monkeypatch, mac, tmp_path):
+    """
+    Has a Mac's satellites ask this how macOS stands on each of Nova's LaunchAgents - all "on"
+    until a test says otherwise - with the mark for "Start at login" in a folder of the test's.
+    """
+    standing = {LOGON: "on", START: "on", UPDATE: "on"}
+    monkeypatch.setattr(satellite, "agent_standing", lambda label: standing[label])
+    monkeypatch.setattr(satellite, "NO_LOGON_MARK", str(tmp_path / "no_logon_start"))
+    monkeypatch.setattr(satellite, "ALLOWED_EVERY", 1000)
+    return standing
+
+
+def test_a_mac_which_wont_start_nova_at_login_doesnt_tick_it_and_says_where_to_allow_it(brain, make, background,
+                                                                                        monkeypatch, caplog):
+    # "Start at login" stayed ticked, and nothing started.
+    background[LOGON] = "off"
+    opened = []
+    monkeypatch.setattr(satellite.mac_power, "open_pane", opened.append)
+    with caplog.at_level(logging.WARNING):
+        made = tray_pressable(brain, make)
+    state = made._app_state()
+    assert state.at_logon is False and state.reason == "background_off"
+    assert caplog.text.count("macOS isn't letting Nova run in the background") == 1
+    assert "what starts it at login" in caplog.text
+    # The menu's line saying so opens Login Items.
+    made._menu_chosen("login_items_pane")
+    assert opened == ["login_items"]
+    # And so does choosing Start at login: Nova's own choice is already yes, and stays so.
+    made._menu_chosen("at_logon")
+    assert opened == ["login_items"] * 2 and not os.path.exists(satellite.NO_LOGON_MARK)
+
+
+def test_the_update_agent_switched_off_is_said_though_nova_still_starts_at_login(brain, make, background, caplog):
+    background[UPDATE] = "off"
+    with caplog.at_level(logging.WARNING):
+        made = tray_pressable(brain, make)
+    state = made._app_state()
+    assert state.at_logon is True and state.reason == "background_off"
+    assert "what installs its updates" in caplog.text
+    # His own choice still works as it always has.
+    made._menu_chosen("at_logon")
+    assert os.path.exists(satellite.NO_LOGON_MARK) and made._app_state().at_logon is False
+
+
+def test_a_login_agent_macos_cant_find_isnt_ticked_either(brain, make, background, caplog):
+    background[LOGON] = "missing"
+    with caplog.at_level(logging.WARNING):
+        made = tray_pressable(brain, make)
+    # Nothing to switch on in Login Items: Nova needs installing again, which the log says.
+    assert made._app_state().at_logon is False and made._app_state().reason != "background_off"
+    assert "macOS can't find Nova's LaunchAgent uk.amondsen.nova (what starts it at login)" in caplog.text
+
+
+def test_switching_nova_back_on_in_login_items_mends_the_menu_within_a_look(brain, make, background, monkeypatch,
+                                                                           caplog):
+    monkeypatch.setattr(satellite, "ALLOWED_EVERY", 0.02)
+    background[LOGON] = background[UPDATE] = "off"
+    made = tray_pressable(brain, make)
+    assert made._app_state().reason == "background_off"
+    before = len(made.tray.changes)
+    with caplog.at_level(logging.INFO):
+        background[LOGON] = background[UPDATE] = "on"
+        assert wait_for(lambda: made._app_state().reason != "background_off")
+    assert made._app_state().at_logon is True and len(made.tray.changes) > before
+    assert "macOS is letting all of Nova run in the background again" in caplog.text
+
+
+def test_a_mac_which_cant_be_asked_about_the_background_is_as_it_always_was(brain, make, background, caplog):
+    for label in background:
+        background[label] = None
+    with caplog.at_level(logging.WARNING):
+        made = tray_pressable(brain, make)
+    state = made._app_state()
+    assert state.at_logon is True and state.reason != "background_off"
+    made._menu_chosen("at_logon")
+    assert os.path.exists(satellite.NO_LOGON_MARK)
+    assert "background" not in caplog.text
+
+
+def test_nothing_is_asked_about_the_background_off_a_mac(brain, make, pc, monkeypatch):
+    monkeypatch.setattr(satellite, "agent_standing", lambda label: pytest.fail("asked off a Mac"))
+    made = tray_pressable(brain, make)
+    assert made._app_state().reason != "background_off"
 
 
 def test_power_at_a_mac_answers_then_acts(brain, make, mac, monkeypatch, caplog):

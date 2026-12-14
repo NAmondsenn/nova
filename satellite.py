@@ -52,8 +52,9 @@ from voice_assistant.screen_orb import PLACES, OrbStates, ScreenOrb
 from voice_assistant.speaker import BLOCK_SECONDS, Playback, Speaker
 from voice_assistant.timeline import Timeline
 from voice_assistant.tray import MAC_ICON_FILES, Tray
-from voice_assistant.update_install import (ELEVATED_TASK, InstallRefused, install_bundle, install_mac_zip,
-                                           install_zip, installer_running, update_task_elevated)
+from voice_assistant.update_install import (ELEVATED_TASK, NOVA_AGENTS, InstallRefused, agent_standing,
+                                           install_bundle, install_mac_zip, install_zip, installer_running,
+                                           update_task_elevated)
 from voice_assistant.update_receive import WRONG_FORMAT, UpdateReceiver, UpdateRefused, Verified
 from voice_assistant.update_state import UpdateState, clean_result
 from voice_assistant.wake_clips import WakeClips, clip_start
@@ -270,8 +271,15 @@ WINDOWS_EVERY = 3
 WHEREABOUTS_EVERY = 30
 
 # How often, in seconds, a Mac is asked how it stands on what it must allow Nova - the
-# microphone - so its icon mends itself once he has allowed it. A press asks there and then.
+# microphone, and running in the background - so its icon and menu mend themselves once he has
+# allowed it. A press asks about the microphone there and then.
 ALLOWED_EVERY = 30
+
+# Nova's three LaunchAgents on a Mac, which macOS lists under Login Items and can be told not to
+# run, and what each is for, as the log says it.
+LOGON_AGENT, START_AGENT, UPDATE_AGENT = NOVA_AGENTS
+AGENT_DOES = {LOGON_AGENT: "what starts it at login", START_AGENT: "what a deploy or an update starts it with",
+              UPDATE_AGENT: "what installs its updates"}
 
 # The most apps and window names sent, as many as the brain takes (remote.MOST_APPS and
 # MOST_WINDOWS): more than a person has, so only a guard.
@@ -723,6 +731,13 @@ class Satellite:
         # Whether the last recording was given up because its microphone gave nothing at all
         # (see NO_AUDIO_SECONDS) - shown and told as a refusal is, until one gets audio again.
         self._mic_silent = False
+        # How macOS stands on running each of Nova's LaunchAgents in the background, by its
+        # label - "on", "off", "missing", or None where it can't be asked (see
+        # update_install.agent_standing) - and nothing anywhere but a Mac. Looked at with the
+        # microphone's permission, and replaced, never changed, as the tray's thread reads it.
+        self._background: Dict[str, Optional[str]] = {}
+        if _on_mac():
+            self._note_background()
         if self._mic_permission == "refused":
             logger.warning(MIC_REFUSED)
         elif _on_mac() and self._mic_permission is None:
@@ -2020,12 +2035,14 @@ class Satellite:
             Whether the brain is connected, whether the microphone is muted - None when it
             can't be told, or there's no computer's volume to ask - whether music plays, the
             shortcut as shown (None for none, or while another program has it), whether
-            there's a page which can be opened, whether Nova starts at logon, and whether
-            there are media controls - whether it's the Mac's menu, which words and shows
-            its shortcut as macOS does - and the one thing wrong, if anything is.
+            there's a page which can be opened, whether Nova starts at logon (which on a Mac
+            macOS can stop), and whether there are media controls - whether it's the Mac's
+            menu, which words and shows its shortcut as macOS does - and the one thing wrong,
+            if anything is.
         """
         shortcut_now = self._shortcut
         mac = _on_mac()
+        background = self._background
         link = self.link
         connected = link is not None and link.connected
         # Why not, as far as the link knows - which is nothing until a try has failed.
@@ -2040,13 +2057,15 @@ class Satellite:
             shortcut=None if shortcut_now is None or self._shortcut_taken else shortcut.shown(shortcut_now, mac=mac),
             # Only where a page can be opened: without the computer's parts Settings could only fail.
             page=self._page is not None and self.opens,
-            at_logon=not os.path.exists(NO_LOGON_MARK),
+            # His own choice - and, on a Mac, that macOS hasn't been told not to run what starts it.
+            at_logon=not os.path.exists(NO_LOGON_MARK) and background.get(LOGON_AGENT) not in ("off", "missing"),
             # Feishin has the keys while it plays the music, so the menu has none of its own.
             music=self.media is not None and self._feishin is None,
             # So the menu says "Start at login", and shows the shortcut as macOS does.
             mac=mac,
             # Everything which is wrong, for the one which wins to be shown - see app_menu.REASONS.
             reason=first_reason(["mic_live" if self._mic_live_said() else None, no_brain, self._mic_problem(),
+                                 "background_off" if "off" in background.values() else None,
                                  "no_page" if self._page is None else None, "away" if self._away else None]),
         )
 
@@ -2107,9 +2126,46 @@ class Satellite:
             logger.info("macOS has never asked whether Nova may use the microphone, so it asks now")
 
     def _watch_what_mac_allows(self):
-        """Looks every ALLOWED_EVERY seconds at what macOS must allow Nova, until stopped - see _look_at_mic_permission."""
+        """
+        Looks every ALLOWED_EVERY seconds at what macOS must allow Nova, until stopped: the
+        microphone (see _look_at_mic_permission) and running in the background.
+        """
         while not self._finished.wait(ALLOWED_EVERY):
             self._look_at_mic_permission()
+            if self._note_background():
+                self._tray_changed()
+
+    def _note_background(self) -> bool:
+        """
+        Asks macOS how it stands on running each of Nova's LaunchAgents in the background, and
+        notes it for the menu: switched off under Login Items, launchd starts none of them, so
+        "Start at login" was ticked with nothing starting, and no update reached the Mac. Each
+        found switched off, or not found at all, is logged as it becomes so, and so is none
+        being off any more. A look which fails after one which answered changes nothing.
+
+        Returns:
+            Whether anything changed, for the caller to tell the tray.
+        """
+        was = self._background
+        standing = {}
+        for label in NOVA_AGENTS:
+            now = agent_standing(label)
+            standing[label] = now if now is not None else was.get(label)
+        if standing == was:
+            return False
+        self._background = standing
+        for label, now in standing.items():
+            if now == was.get(label):
+                continue
+            if now == "off":
+                logger.warning(f"macOS isn't letting Nova run in the background: {label} ({AGENT_DOES[label]}) is "
+                               f"switched off under System Settings, General, Login Items")
+            elif now == "missing":
+                logger.warning(f"macOS can't find Nova's LaunchAgent {label} ({AGENT_DOES[label]}): Nova needs "
+                               f"installing again")
+        if "off" in was.values() and "off" not in standing.values():
+            logger.info("macOS is letting all of Nova run in the background again")
+        return True
 
     def _tell_brain_of_microphone(self, connecting: bool = False):
         """
@@ -2275,8 +2331,10 @@ class Satellite:
             "next": lambda: self._media_pressed("next"),
             "mute": self._menu_mute,
             "settings": self._open_page,
-            # The line saying macOS won't let Nova have the microphone - see app_menu.OPENS.
+            # The lines saying macOS won't let Nova have the microphone, or run in the
+            # background - see app_menu.OPENS.
             "microphone_pane": lambda: self._open_pane("microphone"),
+            "login_items_pane": lambda: self._open_pane("login_items"),
             "at_logon": self._menu_at_logon,
             "restart": lambda: self._leave(RESTART_CODE, "Restarting, as he chose in the tray's menu"),
             "quit": lambda: self._leave(QUIT_CODE, "Quitting, as he chose in the tray's menu"),
@@ -2314,7 +2372,23 @@ class Satellite:
         self.speaker.play_file(os.path.join(self.sounds_folder, sound), volume=self.state.volume("general"))
 
     def _menu_at_logon(self):
-        """Has Nova start when he signs in if it doesn't, and not if it does: the mark is the file which says not."""
+        """
+        Has Nova start when he signs in if it doesn't, and not if it does: the mark is the file
+        which says not. On a Mac where macOS has what starts Nova switched off, the line shows
+        no tick whatever the mark says, and choosing it can only mean "start it": the mark goes,
+        and Login Items is opened, as that switch is his alone to turn.
+        """
+        if self._background.get(LOGON_AGENT) == "off":
+            try:
+                os.remove(NO_LOGON_MARK)
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                logger.warning(f"Couldn't change whether Nova starts at sign-in ({type(e).__name__})")
+            logger.info("Nova is to start when he signs in, but macOS has that switched off, so Login Items is opened")
+            self._open_pane("login_items")
+            self._tray_changed()
+            return
         try:
             if os.path.exists(NO_LOGON_MARK):
                 os.remove(NO_LOGON_MARK)

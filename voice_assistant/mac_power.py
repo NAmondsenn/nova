@@ -46,9 +46,11 @@ NEEDS_AUTOMATION = ("off", "restart")
 LOGIN_FRAMEWORK = "/System/Library/PrivateFrameworks/login.framework/Versions/Current/login"
 
 # The panes of System Settings where Nova is allowed what it needs, as the addresses macOS
-# opens them by: Privacy and Security, Microphone.
+# opens them by: Privacy and Security, Microphone; and General, Login Items, whose "Allow in the
+# Background" lists Nova's LaunchAgents.
 PANES = {
     "microphone": "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
+    "login_items": "x-apple.systempreferences:com.apple.LoginItems-Settings.extension",
 }
 
 # Each power word but lock, as the command which does it.

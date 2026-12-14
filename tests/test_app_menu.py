@@ -202,6 +202,20 @@ def test_a_microphone_which_gave_nothing_says_so_with_what_to_check():
     assert first_reason(["mic_silent", "not_connected"]) == "not_connected"
 
 
+def test_a_mac_which_wont_run_nova_in_the_background_says_so_on_a_line_which_opens_login_items():
+    # Switched off under Login Items, nothing started at login and no update reached the Mac,
+    # with "Start at login" still ticked.
+    off = ready._replace(mac=True, at_logon=False, reason="background_off")
+    said = "ot allowed to run in the background. Allow Nova in System Settings, General, Login Items"
+    assert hover(off) == "Nova: n" + said
+    assert items(off)[:2] == [Item("login_items_pane", "N" + said), SEPARATOR]
+    assert by_id(off)["at_logon"].ticked is False
+    # It stops Nova starting and updating, not answering: after everything which does, and
+    # before the page's address, which only greys a line.
+    order = list(REASONS)
+    assert order.index("mic_silent") < order.index("background_off") < order.index("no_page")
+
+
 def test_every_reason_fits_the_hover_windows_shows():
     # Windows cuts a hover at 127 characters, which would end a sentence part way.
     for kind in REASONS:

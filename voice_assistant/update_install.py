@@ -15,6 +15,11 @@ of either would be stopped with them.
 
 The Mac gets a zip too, and scripts/mac/update_mac.sh is run by the LaunchAgent
 uk.amondsen.nova.update, for the same reason: it stops what runs Nova.
+
+macOS lists that agent, and the two which start Nova, under System Settings, General, Login
+Items, "Allow in the Background", where each can be switched off - and launchd then starts
+none it was told not to. agent_standing asks macOS how one stands, so that is said rather than
+taken for an agent which was never installed.
 """
 
 import csv
@@ -26,7 +31,7 @@ import re
 import shutil
 import subprocess
 import sys
-from typing import Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from voice_assistant.update_archive import ArchiveError, unpack_zip, zip_commit
 
@@ -48,6 +53,20 @@ MAC_HELPER_FILES = ("update_mac.sh", "stop_nova.sh")
 
 # The LaunchAgent which runs the Mac's helper.
 UPDATE_AGENT = "uk.amondsen.nova.update"
+
+# The three LaunchAgents scripts/mac/install.sh writes, as macOS lists them in Login Items: what
+# starts Nova at login, what a deploy and an update start it with, and what installs an update.
+NOVA_AGENTS = ("uk.amondsen.nova", "uk.amondsen.nova.start", UPDATE_AGENT)
+
+# macOS's answers on a LaunchAgent's file (SMAppServiceStatus), as Nova says them: allowed to
+# run, waiting on his approval - switched off in Login Items, or never allowed - and no such
+# agent to be found. Its "not registered" (0) is for an app's own items, not a file's, so it is
+# no answer here.
+AGENT_STANDINGS = {1: "on", 2: "off", 3: "missing"}
+
+# What the page says he has to do when the update agent is switched off, which no deploy mends.
+UPDATES_SWITCHED_OFF = ("Nova's updates are switched off on the Mac. Switch Nova on in System Settings, General, "
+                        "Login Items, under Allow in the Background, then press Update Nova again.")
 
 # The scheduled task which runs the helper.
 UPDATE_TASK = "Nova update"
@@ -82,6 +101,71 @@ class InstallRefused(Exception):
         super().__init__(reason)
         self.reason = reason
         self.needs_you = needs_you
+
+
+class _BackgroundItems:
+    """
+    The one call of macOS's ServiceManagement Nova makes, loaded when this is made - which
+    raises where it can't be: without PyObjC, or before macOS 13, which has no SMAppService.
+    PyObjC has no package of its own for the framework among Nova's, so it is loaded by its
+    path, and the class looked up by name. Tests give agent_standing a stand-in instead.
+    """
+
+    FRAMEWORK = "/System/Library/Frameworks/ServiceManagement.framework"
+
+    def __init__(self):
+        import Foundation
+        import objc
+
+        objc.loadBundle("ServiceManagement", {}, bundle_path=self.FRAMEWORK)
+        self._service = objc.lookUpClass("SMAppService")
+        self._url = Foundation.NSURL.fileURLWithPath_
+
+    def status(self, plist: str) -> int:
+        """macOS's SMAppServiceStatus for the LaunchAgent whose file this is."""
+        return int(self._service.statusForLegacyURL_(self._url(plist)))
+
+
+# The one _BackgroundItems, made at the first ask - or False once it couldn't be made, so a Mac
+# which can't be asked isn't tried again at every look.
+_background_items: Any = None
+
+
+def agent_standing(label: str, items: Any = None, home: Optional[str] = None) -> Optional[str]:
+    """
+    How macOS stands on running one of Nova's LaunchAgents in the background.
+
+    Args:
+        label: The agent, one of NOVA_AGENTS.
+        items: What answers for macOS (status(plist) giving an SMAppServiceStatus number) -
+            the real one when None.
+        home: The home folder its file is under - the running user's when None.
+
+    Returns:
+        "on"; "off" - switched off under Login Items, Allow in the Background, or never
+        allowed there; "missing" - macOS finds no such agent - or None when macOS can't be
+        asked or gives an answer Nova doesn't know: off a Mac, before macOS 13, without PyObjC.
+        None is never taken for anything being wrong.
+    """
+    global _background_items
+    if items is None:
+        if sys.platform != "darwin" or _background_items is False:
+            return None
+        if _background_items is None:
+            try:
+                _background_items = _BackgroundItems()
+            except Exception as error:
+                logger.warning("Couldn't ask macOS which of Nova's agents may run in the background: %s",
+                               type(error).__name__)
+                _background_items = False
+                return None
+        items = _background_items
+    plist = os.path.join(home or os.path.expanduser("~"), "Library", "LaunchAgents", f"{label}.plist")
+    try:
+        return AGENT_STANDINGS.get(int(items.status(plist)))
+    except Exception as error:
+        logger.debug("Couldn't ask macOS how %s stands: %s", label, type(error).__name__)
+        return None
 
 
 def install_bundle(project: str, folder: str, version: str, archive: bytes,
@@ -249,19 +333,31 @@ def _start_task(run: Callable) -> None:
 
 
 def _start_agent(run: Callable, uid: int) -> None:
-    """Starts the Mac's update agent; InstallRefused, with the one deploy to run, if it won't."""
-    # The command is run on the machine that deploys, not on the Mac.
-    needs_you = {"why": "The Mac has no update agent yet, so it needs one deploy by hand.",
-                 "command": "bash scripts/deploy_mac.sh"}
+    """
+    Starts the Mac's update agent; InstallRefused, with what he has to do, if it won't: switch
+    Nova back on in Login Items if macOS says the agent is switched off there, which no deploy
+    mends - and otherwise the one deploy to run, as for an agent which was never installed.
+    macOS is only asked once the agent hasn't started, so its answer never stops a try.
+    """
     try:
         started = run(["launchctl", "kickstart", f"gui/{uid}/{UPDATE_AGENT}"], capture_output=True,
                       text=True, timeout=RUN_TIMEOUT)
     except (OSError, subprocess.SubprocessError) as error:
         logger.warning("launchctl didn't start: %s", error)
-        raise InstallRefused("The update agent couldn't be started.", needs_you)
+        raise InstallRefused("The update agent couldn't be started.", _agent_needs_you())
     if started.returncode != 0:
         logger.warning("launchctl refused: %s", (started.stderr or "").strip()[-200:])
-        raise InstallRefused("The update agent couldn't be started.", needs_you)
+        raise InstallRefused("The update agent couldn't be started.", _agent_needs_you())
+
+
+def _agent_needs_you() -> Dict:
+    """What he has to do about an update agent which wouldn't start, as {"why", "command"}."""
+    if agent_standing(UPDATE_AGENT) == "off":
+        # Nothing to run anywhere: it is a switch at the Mac.
+        return {"why": UPDATES_SWITCHED_OFF, "command": ""}
+    # The command is run on the machine that deploys, not on the Mac.
+    return {"why": "The Mac has no update agent yet, so it needs one deploy by hand.",
+            "command": "bash scripts/deploy_mac.sh"}
 
 
 def installer_running(update_format: str, version: str, run: Callable = subprocess.run,

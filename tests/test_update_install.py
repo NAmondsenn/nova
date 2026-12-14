@@ -307,6 +307,94 @@ def test_no_update_agent_needs_a_deploy_by_hand(tmp_path, mac_scripts):
     assert not [n for n in os.listdir(folder) if n.endswith((".sh", ".tmp"))]
 
 
+class FakeBackgroundItems:
+    """Stands in for macOS's own answer on a LaunchAgent, by its file: SMAppServiceStatus's numbers."""
+
+    def __init__(self, statuses):
+        self.statuses = statuses
+        self.asked = []
+
+    def status(self, plist):
+        self.asked.append(plist)
+        answer = self.statuses[os.path.basename(plist)]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+def test_macos_says_how_each_of_novas_agents_stands_in_the_background(tmp_path):
+    # Switched off under Login Items, Allow in the Background, launchd starts none of them, and
+    # nothing looked: 1 is allowed, 2 needs his approval, 3 is no agent macOS can find.
+    items = FakeBackgroundItems({"uk.amondsen.nova.plist": 1, "uk.amondsen.nova.start.plist": 2,
+                                 "uk.amondsen.nova.update.plist": 3})
+    home = str(tmp_path)
+    assert [update_install.agent_standing(label, items=items, home=home) for label in update_install.NOVA_AGENTS] == [
+        "on", "off", "missing"]
+    # Asked by the file install.sh writes, in his own LaunchAgents.
+    assert items.asked[0] == os.path.join(home, "Library", "LaunchAgents", "uk.amondsen.nova.plist")
+    assert update_install.NOVA_AGENTS == ("uk.amondsen.nova", "uk.amondsen.nova.start", "uk.amondsen.nova.update")
+    assert update_install.NOVA_AGENTS[2] == update_install.UPDATE_AGENT
+
+
+@pytest.mark.parametrize("answer", [0, 4, -1, RuntimeError("no such class SMAppService")])
+def test_an_answer_macos_cant_give_or_nova_doesnt_know_is_none_which_is_as_before(tmp_path, answer):
+    # "Not registered" (0) is not an answer about a LaunchAgent's file, so it isn't taken for one.
+    items = FakeBackgroundItems({"uk.amondsen.nova.update.plist": answer})
+    assert update_install.agent_standing(update_install.UPDATE_AGENT, items=items, home=str(tmp_path)) is None
+
+
+def test_off_a_mac_no_agent_is_asked_about(monkeypatch):
+    monkeypatch.setattr(update_install.sys, "platform", "linux")
+    monkeypatch.setattr(update_install, "_BackgroundItems", lambda: pytest.fail("made off a Mac"))
+    assert update_install.agent_standing(update_install.UPDATE_AGENT) is None
+
+
+def test_a_mac_whose_service_management_cant_be_loaded_is_asked_once_and_never_again(monkeypatch):
+    made = []
+
+    def broken():
+        made.append(1)
+        raise ImportError("No module named 'objc'")
+
+    monkeypatch.setattr(update_install.sys, "platform", "darwin")
+    monkeypatch.setattr(update_install, "_BackgroundItems", broken)
+    monkeypatch.setattr(update_install, "_background_items", None)
+    for _ in range(3):
+        assert update_install.agent_standing(update_install.UPDATE_AGENT) is None
+    assert made == [1]
+
+
+@pytest.mark.parametrize("standing, why, command", [
+    ("off", "Nova's updates are switched off on the Mac. Switch Nova on in System Settings, General, Login Items, "
+            "under Allow in the Background, then press Update Nova again.", ""),
+    ("missing", "The Mac has no update agent yet, so it needs one deploy by hand.", "bash scripts/deploy_mac.sh"),
+    ("on", "The Mac has no update agent yet, so it needs one deploy by hand.", "bash scripts/deploy_mac.sh"),
+    (None, "The Mac has no update agent yet, so it needs one deploy by hand.", "bash scripts/deploy_mac.sh")])
+def test_an_agent_which_wont_start_says_whether_it_is_switched_off_or_not_installed(tmp_path, mac_scripts,
+                                                                                   monkeypatch, standing, why, command):
+    # Every failure asked for a deploy, which can't mend an agent he has switched off.
+    asked = []
+    monkeypatch.setattr(update_install, "agent_standing", lambda label: asked.append(label) or standing)
+    version = "a" * 40
+    folder = tmp_path / "update"
+    with pytest.raises(update_install.InstallRefused) as refused:
+        update_install.install_mac_zip("p", str(folder), version, None, make_zip(version),
+                                       run=AgentRuns(code=113), uid=501)
+    assert refused.value.reason == "The update agent couldn't be started."
+    assert refused.value.needs_you == {"why": why, "command": command}
+    assert asked == ["uk.amondsen.nova.update"]
+    assert not (folder / "new").exists() and not (folder / "job.json").exists()
+
+
+def test_an_agent_which_starts_is_never_asked_about(tmp_path, mac_scripts, monkeypatch):
+    # What macOS says of it only ever chooses the words for a failure: it never stops a try.
+    monkeypatch.setattr(update_install, "agent_standing", lambda label: pytest.fail("asked of an agent which started"))
+    version = "a" * 40
+    run = AgentRuns()
+    update_install.install_mac_zip("p", str(tmp_path / "update"), version, None, make_zip(version), run=run, uid=501)
+    assert run.calls == [["launchctl", "kickstart", "gui/501/uk.amondsen.nova.update"]]
+
+
 @pytest.mark.parametrize("out, code, expected", [("\tstate = running\n", 0, True),
                                                  ("\tstate = not running\n", 0, False),
                                                  ("", 0, None),
