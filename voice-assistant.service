@@ -46,6 +46,11 @@ PrivateTmp=yes
 # excessive crashing.
 Restart=on-failure
 RestartSec=10
+# But not when it can't start until something is put right - no password yet, a mistake
+# in the settings - which it says in one line, the last that `systemctl --user status`
+# shows: started again it would only fail the same way, every ten seconds for ever (see
+# NOT_STARTED_EXIT_STATUS in satellite.py).
+RestartPreventExitStatus=78
 
 # Allows the assistant time to close the audio stream cleanly when stopped.
 KillSignal=SIGTERM

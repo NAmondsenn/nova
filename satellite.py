@@ -3745,6 +3745,37 @@ class Satellite:
         logger.info("Shut down cleanly")
 
 
+# What a satellite exits with when it can't start until something is put right - its
+# password, a mistake in its settings - having said what in its log: the brain's own number
+# for the same thing (see backend.py). systemd doesn't start a Pi's again for it
+# (RestartPreventExitStatus in voice-assistant.service), as it would only fail the same way,
+# every ten seconds for ever.
+NOT_STARTED_EXIT_STATUS = 78
+
+
+def not_started(problem: ConfigError):
+    """
+    Logs why the satellite can't start, and what to do about it, in one line - it was the
+    last line of a traceback, in the journal or the launcher's copy of stderr alone - then
+    exits with NOT_STARTED_EXIT_STATUS.
+
+    Args:
+        problem: What's wrong, in a sentence which names the file and the setting.
+    """
+    said = str(problem).rstrip()
+    said += "" if said.endswith((".", "?")) else "."
+    logger.error(f"{said} Nova hasn't started: put that right in the file, then start it again.")
+    sys.exit(NOT_STARTED_EXIT_STATUS)
+
+
+def _make() -> Satellite:
+    """Makes the satellite from this install's settings, or says why it can't start - see not_started."""
+    try:
+        return Satellite(Config())
+    except ConfigError as e:
+        not_started(e)
+
+
 def _run_on_mac() -> int:
     """
     Runs the satellite on a Mac. AppKit's loop has the main thread - for the menu bar, the
@@ -3762,11 +3793,12 @@ def _run_on_mac() -> int:
     # macOS ending the app (a log out, a restart, a Quit from Activity Monitor) is a Quit, so
     # the launcher ends rather than starting the satellite again - and where macOS itself asked
     # the app to end, the satellite is told it is one, which ends a mute of the microphone by Nova.
-    return mac_main.run(lambda: Satellite(Config()), on_reopen=reopen, terminate_code=QUIT_CODE,
+    return mac_main.run(_make, on_reopen=reopen, terminate_code=QUIT_CODE,
                         on_terminate=lambda made: made.quitting())
 
 
-if __name__ == "__main__":
+def main():
+    """Runs the satellite until it is stopped, or says why it can't start."""
     paths.make_folders()
     # The log the README and the soak monitor point to.
     setup_logging(os.path.join(paths.LOGS_DIR, "smart_assistant.log"))
@@ -3774,8 +3806,19 @@ if __name__ == "__main__":
     paths.load_secrets()
     if sys.platform == "darwin":
         sys.exit(_run_on_mac())
-    satellite = Satellite(Config())
-    # Ctrl+C and systemd's stop both end the main loop - see Satellite.shutdown.
-    signal.signal(signal.SIGINT, satellite.shutdown)
-    signal.signal(signal.SIGTERM, satellite.shutdown)
-    satellite.run()
+    try:
+        satellite = _make()
+        # Ctrl+C and systemd's stop both end the main loop - see Satellite.shutdown.
+        signal.signal(signal.SIGINT, satellite.shutdown)
+        signal.signal(signal.SIGTERM, satellite.shutdown)
+        satellite.run()
+    except Exception:
+        # Anything else may not happen again, so it's left for systemd, or the launcher, to
+        # start it again - with the traceback in the satellite's log too, as setup_logging
+        # only catches other threads'.
+        logger.exception("Nova stopped on an error it didn't expect")
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
