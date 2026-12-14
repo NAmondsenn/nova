@@ -356,7 +356,7 @@ def test_a_pc_command_without_the_registry_says_when_an_administrator_is_what_it
     home.not_administrator = True
     assert power.act("lock") == {
         "success": False,
-        "message": "Home Assistant only lets an administrator do that. Nova's user there needs to be one."}
+        "message": "Home Assistant only lets an administrator do that. My user there needs to be one."}
     # While Home Assistant answers and it's only the registry's read that's failing, it's as before.
     home.not_administrator = False
     assert power.act("lock") == {"success": False, "message": "I can't check your PC's buttons just now."}

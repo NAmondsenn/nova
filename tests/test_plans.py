@@ -305,7 +305,7 @@ def test_push_fails_then_lands_tells_twice(rig):
     plans.ended(turns(1), 1)
     assert plans.wait_idle(WAIT)
     assert rig.told == ["Plan 'Garage shelving' is saved on Nova but not in the vault yet: "
-                        "couldn't reach GitHub. I'll keep trying."]
+                        "couldn't reach GitHub. Nova will keep trying."]
     assert plans.status()["waiting"] == ["2026-11-28-garage-shelving.md"]
     for _ in range(3):
         rig.later()
@@ -355,7 +355,7 @@ def test_not_reachable_goes_to_waiting_then_moves_in(rig):
     assert plans.wait_idle(WAIT)
     assert rig.vault.saves() == []
     assert rig.told == ["Plan 'Garage shelving' is saved on Nova but not in the vault yet: "
-                        "couldn't reach GitHub. I'll keep trying."]
+                        "couldn't reach GitHub. Nova will keep trying."]
     assert plans.status()["waiting"] == [name]
     assert [entry.name for entry in plans.latest(5)] == [name]
     # Meanwhile he wrote a plan of the same name on his side.
@@ -457,7 +457,7 @@ def test_start_leftover_failing_joins_retries(rig):
     rig.plans.start()
     assert rig.plans.wait_idle(WAIT)
     assert rig.told == ["Plan 'Garage shelving' is saved on Nova but not in the vault yet: "
-                        "couldn't reach GitHub. I'll keep trying."]
+                        "couldn't reach GitHub. Nova will keep trying."]
     rig.vault.save_ok = True
     rig.later()
     assert rig.told[1:] == ["Plan 'Garage shelving' is in the vault now."]
@@ -476,7 +476,7 @@ def test_start_pushes_a_commit_left_ahead(rig):
     assert rig.vault.saves() == []
     assert [call for call in rig.vault.calls if call[0] == "push"] == [("push",)]
     assert rig.told == ["Plan 'Garage shelving' is saved on Nova but not in the vault yet: "
-                        "couldn't reach GitHub. I'll keep trying."]
+                        "couldn't reach GitHub. Nova will keep trying."]
     assert rig.plans.status()["waiting"] == ["2026-11-27-garage-shelving.md"]
     rig.vault.push_ok = True
     rig.later()
@@ -723,4 +723,4 @@ def test_vault_no_longer_set_up_at_the_end_still_gives_a_reason(rig):
     plans.ended(turns(1), 1)
     assert plans.wait_idle(WAIT)
     assert rig.told == ["Plan 'Garage shelving' is saved on Nova but not in the vault yet: "
-                        "the vault isn't set up. I'll keep trying."]
+                        "the vault isn't set up. Nova will keep trying."]

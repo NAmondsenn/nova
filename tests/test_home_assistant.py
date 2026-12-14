@@ -3979,7 +3979,7 @@ def test_dimming_with_no_room_known_asks_which(make_home):
 
 
 # What's said when Home Assistant accepts Nova's token, but not for what only an administrator may ask.
-NOT_ADMINISTRATOR = "Home Assistant only lets an administrator do that. Nova's user there needs to be one."
+NOT_ADMINISTRATOR = "Home Assistant only lets an administrator do that. My user there needs to be one."
 TOKEN_REFUSED = "Home Assistant didn't accept my token. Check it on the settings page, under Keys."
 
 

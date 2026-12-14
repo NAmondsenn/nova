@@ -242,7 +242,7 @@ def test_unknown_shape_is_unavailable(listening, http, break_it):
     listening.refresh()
     with pytest.raises(ListeningUnavailable) as unavailable:
         listening.require()
-    assert str(unavailable.value) == "SoulSync's stats have changed shape, so Nova can't read them." == SHAPE_CHANGED
+    assert str(unavailable.value) == "SoulSync's stats have changed shape, so they can't be read." == SHAPE_CHANGED
 
 
 def test_an_old_snapshot_survives_a_change_of_shape(listening, http):

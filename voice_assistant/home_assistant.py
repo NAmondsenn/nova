@@ -108,7 +108,7 @@ CLAUDE_TOLD_UNREACHABLE = "Home Assistant can't be reached just now, so nothing 
 # not for what only an administrator may ask, which it answers with the same status (see
 # HomeAssistant._template). The first is put right under Keys; the second in Home Assistant.
 TOKEN_REFUSED = "Home Assistant didn't accept my token. Check it on the settings page, under Keys."
-NOT_ADMINISTRATOR = "Home Assistant only lets an administrator do that. Nova's user there needs to be one."
+NOT_ADMINISTRATOR = "Home Assistant only lets an administrator do that. My user there needs to be one."
 # How long Home Assistant's word on whether it accepts the token at all is gone by, before it's
 # asked again - so a house whose user isn't an administrator isn't asked with every template.
 TOKEN_CHECK_SECONDS = 60

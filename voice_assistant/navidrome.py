@@ -125,8 +125,8 @@ DASH = re.compile(" [-\u2013\u2014] ")
 
 # Said for "play my liked songs" when there are none: stars are each Navidrome user's own, so a user
 # made for Nova has none of yours.
-NO_LIKED_SONGS = ("The Navidrome user Nova signs in as hasn't liked any songs. Like some as that user, "
-                  "or have Nova sign in as you on the settings page, under Music.")
+NO_LIKED_SONGS = ("The Navidrome user I sign in as hasn't liked any songs. Like some as that user, "
+                  "or have me sign in as you on the settings page, under Music.")
 
 
 class NavidromeError(Exception):

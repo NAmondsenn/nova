@@ -19,7 +19,7 @@ from voice_assistant.protocol import FEISHIN_CHUNK, parse_feishin_state
 LINES = {
     "closed": "I couldn't open Feishin.",
     "remote_off": "Feishin's remote control is off. Turn it on in Feishin's settings, under General.",
-    "refused": "Feishin turned Nova down. Check the remote control's user and password in Nova's .env on this computer.",
+    "refused": "Feishin turned me down. Check the remote control's user and password in Nova's .env on this computer.",
     "signed_out": "Feishin isn't signed in to Navidrome.",
     "failed": "Feishin didn't answer.",
 }
@@ -195,7 +195,7 @@ def test_nothing_found_says_so_as_navidrome_does(make_player):
 def test_liked_songs_with_none_liked_say_so_as_navidrome_does(make_player):
     player, satellite = make_player(answers={"getStarred2": {"starred2": {}}})
     assert player.play_playlist("liked songs")["message"].startswith(
-        "The Navidrome user Nova signs in as hasn't liked any songs.")
+        "The Navidrome user I sign in as hasn't liked any songs.")
     assert satellite.asked == []
 
 

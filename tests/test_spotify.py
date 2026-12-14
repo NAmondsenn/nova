@@ -662,7 +662,7 @@ class Refusing(FakeSpotifyAPI):
     (spotify_controller.SpotifyOauthError("error: invalid_grant", error="invalid_grant"),
      spotify_controller.SIGN_IN_AGAIN),
     (RuntimeError(spotify_controller.SIGN_IN_AGAIN), spotify_controller.SIGN_IN_AGAIN),
-    (SpotifyRefusal(403, "PREMIUM_REQUIRED"), "Spotify only lets Nova play music on a Premium account."),
+    (SpotifyRefusal(403, "PREMIUM_REQUIRED"), "Spotify only lets me play music on a Premium account."),
     (SpotifyRefusal(429), "Spotify is asking me to slow down. Try again in a minute."),
 ])
 def test_a_refused_command_says_what_spotify_said_was_wrong(make_controller, error, says):

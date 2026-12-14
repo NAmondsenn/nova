@@ -1172,14 +1172,14 @@ class LLMHandler:
             if planning:
                 return ("Sorry, Claude doesn't know the model chosen for planning. Choose another on the settings page, "
                         "under Conversation.")
-            return "Sorry, Claude doesn't know the model I'm set to use, so Nova needs updating."
+            return "Sorry, Claude doesn't know the model I'm set to use, so I need updating."
         if isinstance(error, anthropic.APIStatusError):
             status = getattr(error, "status_code", None)
             # An empty balance is a 400 like any other, told apart only by what it says.
             if status == 400 and "credit" in str(error).lower():
                 return "Sorry, my Claude account is out of credit. Top it up at console.anthropic.com."
             if isinstance(status, int) and status < 500:
-                return "Sorry, Claude wouldn't take that request. Nova's log says why."
+                return "Sorry, Claude wouldn't take that request. My log says why."
             return "Sorry, Claude is having problems at the moment. Try again shortly."
         return "Sorry, I'm having trouble connecting right now."
 

@@ -172,7 +172,7 @@ def why_no_player(config, spoken: bool = False) -> str:
         return _not_chosen(spoken)
     if choice not in PLAYERS:
         # Which make_player logged - so it isn't either one's to be blamed.
-        return f"Nova's music player isn't Navidrome or Spotify. Choose one {_on_the_page(spoken)}under Music."
+        return f"The music player chosen isn't Navidrome or Spotify. Choose one {_on_the_page(spoken)}under Music."
     name = "Spotify" if choice == "spotify" else "Navidrome"
     missing = _missing(config, choice, spoken)
     if missing:

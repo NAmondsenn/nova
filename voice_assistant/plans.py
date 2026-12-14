@@ -458,7 +458,7 @@ class Plans:
         reason = self._vault.last_error if self._vault.set_up else ""
         reason = reason or "the vault isn't set up"
         self._once(saving, "failed", f"Plan '{saving.title}' is saved on Nova but not in the "
-                                     f"vault yet: {reason}. I'll keep trying.")
+                                     f"vault yet: {reason}. Nova will keep trying.")
 
     def _try_again(self, but: Optional[_Saving] = None) -> None:
         """Tries every plan on the list again (but one just tried), telling him of each that lands."""

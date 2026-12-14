@@ -55,7 +55,7 @@ SIGN_IN_AGAIN = "Spotify needs signing in again on the settings page, under Musi
 
 # Said when Spotify refuses a command as the account hasn't Premium, which playing on a speaker needs,
 # and when it's asked too often - see _said_for.
-PREMIUM_NEEDED = "Spotify only lets Nova play music on a Premium account."
+PREMIUM_NEEDED = "Spotify only lets me play music on a Premium account."
 SLOW_DOWN = "Spotify is asking me to slow down. Try again in a minute."
 
 # What's asked of the Spotify account. playlist-read is needed to look up the user's own

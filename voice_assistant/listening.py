@@ -45,10 +45,11 @@ REFRESH_EVERY = 30 * 60
 # view and the Wrapped show five, and a picture is a request to SoulSync for each.
 PICTURES_OF = 5
 
-# What is said when there is nothing to answer from.
+# What is said when there is nothing to answer from. The last two are also kept beside the last good stats,
+# which are shown, so neither has an "I" in it.
 NOT_YET = "I haven't got your listening stats from SoulSync yet."
 NOT_SET_UP = f"Listening stats need SoulSync, which isn't set up. {SET_UP_SOULSYNC}"
-SHAPE_CHANGED = "SoulSync's stats have changed shape, so Nova can't read them."
+SHAPE_CHANGED = "SoulSync's stats have changed shape, so they can't be read."
 FAILED = "SoulSync couldn't give your listening stats."
 
 # What a window's answer must have to be one Nova can read, and the year's.

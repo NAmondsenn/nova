@@ -85,7 +85,7 @@ UNAVAILABLE = {
     # reach, as neither tool is offered then.
     "conversation": "Conversations are switched off.",
     "conversation_open": "We're not in a conversation.",
-    "plans": "Plans need your notes vault, which isn't set up. Add its git address and Nova's key for it on the "
+    "plans": "Plans need your notes vault, which isn't set up. Add its git address and my key for it on the "
              "settings page, under Plans.",
     # Which only a race can reach too: the tool is offered only while it can move up.
     "think_harder": "I can't move up to the bigger model right now.",
@@ -122,7 +122,7 @@ LET_ME_THINK = "Let me think about that."
 
 # What's said when the new-music playlist isn't there - before Nova's first morning making it,
 # see new_music.py - or isn't set, and when Spotify, which has none of it, is the player.
-NEW_MUSIC_MISSING = "Your new-music playlist isn't made yet; Nova makes it each morning from what's arrived."
+NEW_MUSIC_MISSING = "Your new-music playlist isn't made yet. I make it each morning from what's arrived."
 NO_NEW_MUSIC_PLAYLIST = "New music needs a playlist, which isn't set up. Name one on the settings page, under Music."
 NEW_MUSIC_NOT_ON_SPOTIFY = "New music plays from Navidrome, and Spotify is your music player right now."
 

@@ -3429,7 +3429,7 @@ def test_find_new_music_with_the_recorded_playlist_gone_says_it_isnt_made(make_e
     player = FakePlaylistPlayer(reply={"success": False, "missing": True, "message": "I couldn't find it."})
     result = make_executor(player, config=config, new_music=FakeNewMusic({"New Music": "pl7"})).execute(FIND_NEW)
     assert (result.ok, result.say) == (
-        False, "Your new-music playlist isn't made yet; Nova makes it each morning from what's arrived.")
+        False, "Your new-music playlist isn't made yet. I make it each morning from what's arrived.")
     assert player.played == [("New Music", "pl7")]
 
 
@@ -3446,7 +3446,7 @@ def test_new_music_playlist_missing(make_executor, make_config):
     config = make_config(new_music={"playlist": "Discovery Shuffle"})
     result = make_executor(FakePlaylistPlayer(), config=config).execute(FIND_NEW)
     assert (result.ok, result.say) == (
-        False, "Your new-music playlist isn't made yet; Nova makes it each morning from what's arrived.")
+        False, "Your new-music playlist isn't made yet. I make it each morning from what's arrived.")
 
 
 def test_new_music_playlist_not_found_is_only_said_when_navidrome_answered(make_executor, make_config):
@@ -4492,7 +4492,7 @@ def test_without_an_updater_the_tool_isnt_offered():
 # Plans
 
 # What's said of plans while the vault isn't set up, written out.
-NO_VAULT = "Plans need your notes vault, which isn't set up. Add its git address and Nova's key for it on the settings page, under Plans."
+NO_VAULT = "Plans need your notes vault, which isn't set up. Add its git address and my key for it on the settings page, under Plans."
 
 
 class FakePlans:

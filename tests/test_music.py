@@ -132,7 +132,7 @@ def test_why_theres_no_music_is_said(make_config, monkeypatch):
     assert why_no_player(with_address) == "Navidrome couldn't be set up. Recent problems, under Status, says why."
     # Not one of the two, so neither's to blame.
     assert why_no_player(make_config(music={"player": "winamp"})) == (
-        "Nova's music player isn't Navidrome or Spotify. Choose one under Music.")
+        "The music player chosen isn't Navidrome or Spotify. Choose one under Music.")
 
 
 def test_why_theres_no_music_said_aloud_names_the_settings_page(make_config, monkeypatch):
@@ -148,7 +148,7 @@ def test_why_theres_no_music_said_aloud_names_the_settings_page(make_config, mon
     assert why_no_music(navidrome) == (
         "Navidrome couldn't be set up. Recent problems, on the settings page, under Status, says why.")
     assert why_no_music(make_config(music={"player": "winamp"})) == (
-        "Nova's music player isn't Navidrome or Spotify. Choose one on the settings page, under Music.")
+        "The music player chosen isn't Navidrome or Spotify. Choose one on the settings page, under Music.")
 
 
 def test_a_new_install_has_no_music_player_until_one_is_chosen(tmp_path):
