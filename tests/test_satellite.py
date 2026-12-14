@@ -1381,7 +1381,9 @@ def test_with_no_brain_due_alarms_ring_and_the_wake_word_dismisses_them(brain, m
     # Listening again, as the satellite does once it has done all the wake word does -
     # it lets the announcements back only after the ringing has stopped.
     assert wait_for(lambda: not made.ringer.ringing and made.wake.listening)
-    assert made.alarms.away_report() == {"rang": ["alarm-1@1729587600"], "dismissed": ["alarm-1@1729587600"]}
+    # The ringer stops its rings and only then has the copy record them as dismissed, so the record is waited for.
+    assert wait_for(lambda: made.alarms.away_report() == {"rang": ["alarm-1@1729587600"],
+                                                          "dismissed": ["alarm-1@1729587600"]})
     # Dismissing is all the wake word does.
     assert PHRASE not in made.speaker.files()
     assert "announcement" not in made.speaker.silenced
@@ -2544,7 +2546,9 @@ def test_a_press_while_the_fallback_rings_dismisses_it(brain, make, tmp_path):
     made._pressed()
 
     assert wait_for(lambda: not made.ringer.ringing)
-    assert made.alarms.away_report() == {"rang": ["alarm-1@1729587600"], "dismissed": ["alarm-1@1729587600"]}
+    # The ringer stops its rings and only then has the copy record them as dismissed, so the record is waited for.
+    assert wait_for(lambda: made.alarms.away_report() == {"rang": ["alarm-1@1729587600"],
+                                                          "dismissed": ["alarm-1@1729587600"]})
     # Dismissing is all it does, as for the wake word: no recording, no sound, no phrase.
     assert wait_for(lambda: "announcement" not in made.speaker.silenced)
     assert made.speaker.files() == [alarm]
