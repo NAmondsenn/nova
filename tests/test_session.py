@@ -7247,7 +7247,8 @@ def test_a_press_cuts_in(brain, connect, make_session):
     # His turn begins there and then, in the same listen, said over a reply - with nothing for speech-to-text
     # to hear over the reply first.
     assert session.conversation.heard[2] == ("What about Tuesday?", False)
-    assert session.conversation.started == [False, False, True]
+    # The turn after it may have begun by now: the satellite finishes the third reply as soon as it has it all.
+    assert session.conversation.started[:3] == [False, False, True]
     # A turn begun on a press, as one woken by a press is.
     assert session.conversation.pressed[2] is True
     assert brain.stt.made[2].finished_with is not None
