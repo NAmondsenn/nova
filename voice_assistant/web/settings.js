@@ -678,10 +678,15 @@ function updateName(name) {
 
 // A command to run, in a line of its own with a Copy button. Copied from the line's own text, as
 // the password is - and where the browser gives no clipboard, which it only does over HTTPS, it is
-// selected, to be copied from there.
+// selected, to be copied from there. Each word is a span the stylesheet keeps whole, so a command
+// breaks only at a space: a browser would otherwise break it after a hyphen, and "-Confirm" read
+// as "- Confirm".
 function commandLine(command) {
   const line = element("div", undefined, "command");
-  const code = element("code", command);
+  const code = element("code");
+  for (const piece of command.split(/(\s+)/)) {
+    if (piece) code.append(/\s/.test(piece) ? piece : element("span", piece));
+  }
   const copy = element("button", "Copy", "button quiet");
   copy.type = "button";
   copy.addEventListener("click", async () => {

@@ -12,6 +12,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 
 const SCRIPT = readFileSync(new URL("../../voice_assistant/web/settings.js", import.meta.url), "utf8");
+const STYLE = readFileSync(new URL("../../voice_assistant/web/settings.css", import.meta.url), "utf8");
 
 // An element, as far as the block uses one.
 class Node {
@@ -231,6 +232,23 @@ test("a command line's Copy puts the command on the clipboard", async () => {
   await copy.click();
   assert.deepEqual(shown.copied, ["pip install thing"]);
   assert.equal(copy.textContent, "Copied");
+});
+
+test("a command breaks only at its spaces, each word kept whole and one too long for the line scrolling", () => {
+  // On a phone the PC's command broke after its hyphen, as "-" and "Confirm:$false" on two lines,
+  // which reads as "- Confirm" to someone typing it from the screen.
+  const command = "Unregister-ScheduledTask 'Nova update' -Confirm:$false";
+  const shown = page();
+  shown.context.showUpdates(updates({ versions: { brain: BRAIN, satellites: [
+    { ...PC, name: "pc", state: "needs_you", reason: "Why", command }] } }));
+  const code = all(rows(shown)[1], "code")[0];
+  assert.equal(code.textContent, command);
+  assert.equal(all(code, "span").map((word) => word.textContent).join("|"),
+               "Unregister-ScheduledTask|'Nova|update'|-Confirm:$false");
+  const rule = (selector) => STYLE.match(new RegExp(`\\n${selector.replace(/\./g, "\\.")} \\{([^}]*)\\}`))[1];
+  assert.match(rule(".updates .command code span"), /white-space: nowrap;/);
+  assert.match(rule(".updates .command code"), /overflow-x: auto;/);
+  assert.doesNotMatch(rule(".updates .command code"), /overflow-wrap: anywhere;/);
 });
 
 test("Last updated gives the time as the page gives others, and nothing without an outcome", () => {
