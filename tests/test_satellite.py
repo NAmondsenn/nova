@@ -2157,7 +2157,8 @@ def test_a_media_button_inside_the_links_wait_after_a_sleep_has_the_brain_tried_
 
 
 def test_a_press_just_after_the_computer_woke_waits_only_so_long(brain, make, asleep, monkeypatch):
-    monkeypatch.setattr(satellite, "PRESS_HOLDS", 0.5, raising=False)
+    # Long enough that a slow moment between the press and the look below isn't taken for the wait being over.
+    monkeypatch.setattr(satellite, "PRESS_HOLDS", 1.5)
     made = pressable(brain, make)
     brain.up = False
     asleep(600)
@@ -2219,6 +2220,8 @@ def test_a_recording_the_computer_slept_through_ends_without_a_word(brain, make,
 def test_a_recording_the_computer_slept_through_is_no_warning(brain, make, asleep, caplog):
     # A sleep is not a fault, and a laptop's log was a wall of warnings for them.
     made = pressable(brain, make)
+    # Far longer than the test, so the recording can't end at its limit before the sleep, however slow the run.
+    made.longest_request = 600
     made._pressed()
     assert wait_for(lambda: len(brain.recordings()) >= 2)
     with caplog.at_level(logging.INFO):

@@ -151,7 +151,9 @@ def asleep(monkeypatch):
     """
     Puts the computer to sleep for so many seconds, as the link's two clocks show it: the one
     which counts time asleep runs on, and the steady one stops, as on a Mac - or runs on too
-    with counted=True, as on Windows. Awake, both keep real time.
+    with counted=True, as on Windows. Awake, both keep real time - and asleep.awake(seconds)
+    has that many more seconds pass awake, as far as anything which only counts them can tell:
+    the steady clock alone moves on, so no wait has overrun and nothing was slept through.
     """
     ahead = {"through": 0.0, "steady": 0.0}
     # Not raising: a link from before it looked for sleep has no such clock, and sleeps on.
@@ -163,6 +165,10 @@ def asleep(monkeypatch):
         if counted:
             ahead["steady"] += seconds
 
+    def awake(seconds):
+        ahead["steady"] += seconds
+
+    asleep.awake = awake
     return asleep
 
 
@@ -368,9 +374,12 @@ class LettingGo(FakeBrain):
     """A brain which lets each satellite in - and, while at_once is set, lets it go again straight away."""
 
     at_once = True
+    # How many connections it has been given to keep.
+    kept = 0
 
     def _serve(self, sock):
         if not self.at_once:
+            self.kept += 1
             return super()._serve(sock)
         stream = sock.makefile("rwb")
         self.streams.append((sock, stream))
@@ -381,10 +390,9 @@ class LettingGo(FakeBrain):
             pass
 
 
-def test_a_connection_let_go_within_seconds_is_waited_longer_for_each_time(make, monkeypatch):
+def test_a_connection_let_go_within_seconds_is_waited_longer_for_each_time(make, asleep):
     # Two computers set up under one name each pushed the other out and were back two
     # seconds later to do it again, for ever: every try was let in, so the wait never grew.
-    monkeypatch.setattr(satellite_link, "HELD_AFTER", 0.3, raising=False)
     brain = LettingGo()
     waits = []
 
@@ -400,15 +408,15 @@ def test_a_connection_let_go_within_seconds_is_waited_longer_for_each_time(make,
         assert wait_for(lambda: len(brain.hellos) >= 5)
         assert waits[:4] == pytest.approx([0.02, 0.04, 0.08, 0.08])
 
-        # One which holds puts the wait back to the first, for when it next goes.
+        # One which holds puts the wait back to the first, for when it next goes. The link
+        # only connects again once its last connection is over, so one the brain was given
+        # to keep is the one it is on.
         brain.at_once = False
-        # Time for one already on its way out to go, and then for the next to have held.
-        time.sleep(0.3)
-        assert wait_for(lambda: link.connected)
-        time.sleep(0.5)
-        assert link.connected
+        assert wait_for(lambda: brain.kept == 1 and link.connected)
         del waits[:]
-        brain.drop_everyone()
+        # A minute and more on, awake: it has held - and, nothing having been heard in all
+        # that time, the link gives up on it.
+        asleep.awake(satellite_link.HELD_AFTER + 1)
         assert wait_for(lambda: waits)
         assert waits[0] == pytest.approx(0.02)
         link.stop()
@@ -550,9 +558,9 @@ def test_a_computer_which_slept_drops_its_dead_connection_and_connects_again_at_
     before = satellite_link.monotonic()
     assert not link.slept_since(before)
     asleep(600, counted)
-    # Without the thirty seconds a connection lost any other way waits.
-    assert wait_for(lambda: events == [True, False, True], seconds=3)
-    assert len(brain.hellos) == 2
+    # Without the thirty seconds a connection lost any other way waits. The brain notes a
+    # hello a moment after it lets the satellite in, so that is waited for too.
+    assert wait_for(lambda: events == [True, False, True] and len(brain.hellos) == 2, seconds=3)
     assert link.slept_since(before)
     # Not since it was noticed, though.
     assert not link.slept_since(satellite_link.monotonic())
@@ -561,22 +569,32 @@ def test_a_computer_which_slept_drops_its_dead_connection_and_connects_again_at_
 def test_a_wake_shorter_than_the_wait_after_a_sleep_makes_no_try(brain, make, asleep, monkeypatch):
     # A sleeping laptop wakes by itself many times a day, for a second or two with nobody at
     # it, and the link tried the brain in every one: a connection made to be given up on.
-    monkeypatch.setattr(satellite_link, "WAKE_SETTLE", 0.6)
+    # A wait of three pieces, each a length which adds up exactly.
+    monkeypatch.setattr(satellite_link, "WAKE_SETTLE", 0.375)
+    monkeypatch.setattr(satellite_link, "WAKE_LOOK", 0.125)
     link, events, messages = make(brain.address)
+    pieces, tried = [], []
+
+    class Nudge(threading.Event):
+        def wait(self, timeout=None):
+            # How many connections the brain has had as each piece of the wait begins.
+            tried.append(len(brain.hellos))
+            pieces.append(timeout)
+            if len(pieces) == 1:
+                # Asleep again part way through the wait, and awake once more - on the link's
+                # own thread, so no clock decides whether the test gets there in time.
+                asleep(600)
+            return super().wait(timeout)
+
+    link._nudge = Nudge()
     link.start()
-    assert wait_for(lambda: events == [True])
+    assert wait_for(lambda: events == [True] and len(brain.hellos) == 1)
     asleep(600)
-    assert wait_for(lambda: events == [True, False])
-    time.sleep(0.3)
-    assert len(brain.hellos) == 1
-    # Asleep again before the wait is over: awake once more, the wait starts afresh, though
-    # the two wakes together are longer than it.
-    asleep(600)
-    time.sleep(0.45)
-    assert len(brain.hellos) == 1
-    # Awake for as long as the wait, it connects.
-    assert wait_for(lambda: events == [True, False, True], seconds=3)
-    assert len(brain.hellos) == 2
+    assert wait_for(lambda: events == [True, False, True] and len(brain.hellos) == 2, seconds=5)
+    # The sleep in its first piece started the wait again, so four pieces and not three, though
+    # the two wakes together were longer than it - and the brain wasn't tried until the last was over.
+    assert pieces == pytest.approx([0.125] * 4)
+    assert tried == [1, 1, 1, 1]
 
 
 @pytest.mark.parametrize("noticed_by", ["the link's own thread", "whoever hurries it"])
@@ -664,9 +682,9 @@ def test_tries_which_fail_as_the_computer_wakes_are_warned_of_only_if_they_go_on
                                                                                  monkeypatch, caplog):
     # The network takes a few seconds to come back, which is no fault. A brain still out of
     # reach after that is one, and is said again as one, once.
-    monkeypatch.setattr(satellite_link, "WAKING_FOR", 0.5, raising=False)
     link, events, messages = make(brain.address)
     link.start()
+    # Connected, which is logged a moment before it is told.
     assert wait_for(lambda: events == [True])
 
     def no_network(address, timeout=None):
@@ -674,14 +692,20 @@ def test_tries_which_fail_as_the_computer_wakes_are_warned_of_only_if_they_go_on
 
     monkeypatch.setattr(satellite_link.socket, "create_connection", no_network)
     with caplog.at_level(logging.INFO, logger="voice_assistant.satellite_link"):
+        # Whatever was caught of the connection being made, where another test has left
+        # the log taking INFO: only what follows the sleep is looked at.
+        caplog.clear()
         asleep(600)
         assert wait_for(lambda: len(cant_connect(caplog)) == 1)
-        time.sleep(0.2)
+        # The half minute is nowhere near over, so nothing more can come yet.
         assert link_lines(caplog) == [
             (logging.INFO, "The computer slept for about 10 minutes, so its connection to the brain is made again"),
             (logging.INFO, "Can't connect to the brain at 127.0.0.1 (timed out), and will keep trying")]
+        # Half a minute on, awake, and still failing.
+        asleep.awake(satellite_link.WAKING_FOR + 1)
         assert wait_for(lambda: len(cant_connect(caplog)) == 2)
         time.sleep(0.3)
+    # Once more, as a warning, and then no more of it.
     assert link_lines(caplog)[2:] == [
         (logging.WARNING, "Can't connect to the brain at 127.0.0.1 (timed out), and will keep trying")]
 
@@ -714,8 +738,9 @@ def test_a_brain_lost_while_awake_is_still_a_warning(brain, make, caplog):
     with caplog.at_level(logging.WARNING, logger="voice_assistant.satellite_link"):
         brain.drop_everyone()
         assert wait_for(lambda: events == [True, False, True])
-    assert link_lines(caplog, logging.WARNING) == [
-        (logging.WARNING, "Lost the brain at 127.0.0.1 (The connection was closed)")]
+    # One warning. Its reason is whichever way the socket said it: closed, or reset.
+    (lost,) = link_lines(caplog, logging.WARNING)
+    assert lost[1].startswith("Lost the brain at 127.0.0.1 (")
 
 
 @pytest.mark.parametrize("seconds, words", [(12, "12 seconds"), (59.6, "1 minute"), (60, "1 minute"),
