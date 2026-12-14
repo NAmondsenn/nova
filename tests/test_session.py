@@ -5896,6 +5896,8 @@ def test_a_noise_heard_before_the_answer_to_a_question_leaves_the_question_stand
     brain.stt.texts = ["Turn the lights on.", "", FakeTranscription("", imagined=True), "He was never going to.",
                        "The kitchen.", "Now turn them off."]
     pi.answers = [said(before=0, after=2) for _ in range(5)]
+    # The last reply plays on, so no turn after it has begun - which would start the conversation a third time.
+    pi.held = {3}
     running(session)
 
     pi.wake(said())
@@ -5906,6 +5908,8 @@ def test_a_noise_heard_before_the_answer_to_a_question_leaves_the_question_stand
                                           ("The kitchen.", True), ("Now turn them off.", False)]
     # Not started again until then, so what a yes would do is still there for it.
     assert len(session.conversation.started) == 2
+    assert wait_for(lambda: len(pi.messages("play_stream")) >= 3)
+    pi.say("played", id=pi.messages("play_stream")[2]["id"])
     _ended(session)
 
 
