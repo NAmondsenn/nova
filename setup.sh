@@ -302,11 +302,15 @@ write_settings() {
         skipped "${SETTINGS_FILE} already exists, so it's left as it is"
         return
     fi
-    local name wake_word speaker address=""
-    echo "  The name and wake word only change what Nova says - what it listens for is"
-    echo "  the wake word model's (see below)."
+    local name wake_word="Hey Nova" speaker address=""
+    echo "  The name only changes what Nova calls itself."
     name=$(ask "Assistant name" "Nova")
-    wake_word=$(ask "Wake word" "Hey Nova")
+    # Each satellite's own, which it tells the brain: the brain listens for nothing.
+    if [ "$ROLE" = "satellite" ]; then
+        wake_word=$(ask_wake_word)
+    else
+        echo "  Each satellite has a wake word of its own, chosen when it's set up."
+    fi
     speaker=$(ask "Spotify Connect speaker name" "Voice-Assistant")
     if [ "$ROLE" = "satellite" ]; then
         address=$(ask "The brain's address, as name:port on your tailnet" "nova:10400")
@@ -460,14 +464,65 @@ new_password() {
     done_ "Saved, and the satellite restarted"
 }
 
+# openWakeWord's own wake words, one a line, as the satellite knows them - the one list
+# of them, in voice_assistant/wake_phrase.py.
+stock_wake_words() {
+    (cd "$PROJECT_DIRECTORY" && "$PYTHON" -c 'from voice_assistant.wake_phrase import STOCK_WAKE_WORDS; print("\n".join(STOCK_WAKE_WORDS.values()))')
+}
+
+# Asks which wake word this satellite listens for: one of openWakeWord's own, which
+# need nothing more, or a model of the user's own, by the words it hears. No model
+# comes with Nova, so the first stock one is the default, and what --yes takes. The
+# choices go to the screen and only the answer comes back, as with ask.
+ask_wake_word() {
+    local stock=() listed choice number
+    if ! listed=$(stock_wake_words) || [ -z "$listed" ]; then
+        problem "Couldn't read the stock wake words from Nova's own code - see the error above."
+        exit 1
+    fi
+    mapfile -t stock <<< "$listed"
+    if [ "$ASSUME_YES" = true ]; then
+        echo "${stock[0]}"
+        return
+    fi
+    {
+        echo "  The wake word is what this satellite listens for:"
+        for number in "${!stock[@]}"; do
+            echo "    $((number + 1))) ${stock[$number]}"
+        done
+        echo "    $((${#stock[@]} + 1))) A model of your own (see \"The wake word model\" in the README)"
+    } >&2
+    while true; do
+        choice=$(ask "Wake word, by its number" "1")
+        if [ "$choice" = "$((${#stock[@]} + 1))" ]; then
+            ask "The words your model listens for" "Hey Nova"
+            return
+        fi
+        for number in "${!stock[@]}"; do
+            # By its number, or typed out, in any case.
+            if [ "$choice" = "$((number + 1))" ] || [ "${choice,,}" = "${stock[$number],,}" ]; then
+                echo "${stock[$number]}"
+                return
+            fi
+        done
+        problem "'${choice}' isn't one of the choices - give a number from 1 to $((${#stock[@]} + 1))."
+    done
+}
+
 find_wake_word_model() {
     step "Wake word model"
-    local wake_word key found=()
+    local wake_word key stock found=()
     wake_word=$(cd "$PROJECT_DIRECTORY" && "$PYTHON" -c 'from voice_assistant.config import Config; print(Config().section("assistant")["wake_word"])')
     key=$(echo "$wake_word" | tr '[:upper:]' '[:lower:]' | tr -s ' ' '_')
     mkdir -p "$MODELS_DIRECTORY"
     if [ -f "${MODELS_DIRECTORY}/${key}.onnx" ]; then
         skipped "models/${key}.onnx is already there"
+        return
+    fi
+    # One of openWakeWord's own needs no file here: its model came with the others.
+    stock=$(cd "$PROJECT_DIRECTORY" && "$PYTHON" -c 'import sys; from voice_assistant.wake_phrase import STOCK_WAKE_WORDS; print(STOCK_WAKE_WORDS.get(sys.argv[1], ""))' "$key")
+    if [ -n "$stock" ]; then
+        done_ "Listening for openWakeWord's own \"${stock}\", which needs no model of yours"
         return
     fi
     # openWakeWord's own models and Piper's voices are .onnx files too, so they're left out.
@@ -477,7 +532,7 @@ find_wake_word_model() {
         cp "${found[0]}" "${MODELS_DIRECTORY}/${key}.onnx"
         done_ "Copied ${found[0]} to models/${key}.onnx"
     else
-        problem "No ${key}.onnx found. Copy it to ${MODELS_DIRECTORY}/ - until then, Nova listens for 'Hey Jarvis'."
+        problem "No ${key}.onnx found for \"${wake_word}\". Copy it to ${MODELS_DIRECTORY}/ and restart the satellite - until then, Nova listens for 'Hey Jarvis'."
     fi
 }
 

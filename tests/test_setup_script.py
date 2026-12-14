@@ -12,6 +12,7 @@ import pwd
 import shutil
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -225,11 +226,104 @@ def test_setup_sends_the_user_to_the_page_to_add_a_satellite(tmp_path):
 def test_no_spotify_chooses_navidrome_as_the_brains_music_player(tmp_path, flags, role, player):
     import yaml
 
-    done = run_setup(tmp_path, f"ASSUME_YES=true; {flags}; write_settings", role=role)
+    done = run_setup(tmp_path, WITH_PYTHON + f"ASSUME_YES=true; {flags}; write_settings", role=role)
 
     assert done.returncode == 0, done.stderr
     settings = yaml.safe_load((tmp_path / "config" / "config.yaml").read_text()) or {}
     assert (settings.get("music") or {}).get("player") == player
+
+
+# The Python which runs these tests, for a step which asks Nova's own code something: the
+# clone under test has no venv of its own.
+WITH_PYTHON = f'PYTHON="{sys.executable}"; '
+STOCK = ["Hey Jarvis", "Alexa", "Hey Mycroft", "Hey Rhasspy"]
+
+
+def saved_settings(tmp_path):
+    import yaml
+
+    return yaml.safe_load((tmp_path / "config" / "config.yaml").read_text()) or {}
+
+
+def test_a_satellites_setup_offers_each_stock_wake_word_by_name(tmp_path):
+    # It asked "Wake word [Hey Nova]" as free text, having said the answer only changes what
+    # Nova says. The name, the second stock word, then the speaker and the brain's address.
+    done = run_setup(tmp_path, WITH_PYTHON + "write_settings", "\n2\n\n\n")
+    assert done.returncode == 0, done.stderr
+    # Shown where the questions are, so only the answer is what the step takes.
+    for number, phrase in enumerate(STOCK, 1):
+        assert f"{number}) {phrase}" in done.stderr
+    assert "5) A model of your own" in done.stderr
+    assert saved_settings(tmp_path)["assistant"]["wake_word"] == "Alexa"
+
+
+def test_a_model_of_your_own_is_asked_its_wake_word(tmp_path):
+    done = run_setup(tmp_path, WITH_PYTHON + "write_settings", "\n5\nHey Zebra\n\n\n")
+    assert done.returncode == 0, done.stderr
+    assert saved_settings(tmp_path)["assistant"]["wake_word"] == "Hey Zebra"
+
+
+def test_an_answer_which_is_no_choice_is_asked_again_and_a_stock_word_may_be_typed_out(tmp_path):
+    done = run_setup(tmp_path, WITH_PYTHON + "write_settings", "\n9\nhey mycroft\n\n\n")
+    assert done.returncode == 0, done.stderr
+    assert "isn't one of the choices" in done.stderr
+    assert saved_settings(tmp_path)["assistant"]["wake_word"] == "Hey Mycroft"
+
+
+def test_under_yes_a_new_satellite_listens_for_the_first_stock_wake_word(tmp_path):
+    # Nothing is asked, and no model comes with Nova: the default "Hey Nova" would only stand in.
+    done = run_setup(tmp_path, WITH_PYTHON + "ASSUME_YES=true; write_settings")
+    assert done.returncode == 0, done.stderr
+    assert saved_settings(tmp_path)["assistant"]["wake_word"] == "Hey Jarvis"
+
+
+def test_the_brains_setup_asks_no_wake_word(tmp_path):
+    # The wake word is each satellite's own, which says what it listens for. So the second
+    # answer is the speaker's name, here the one it has anyway, and nothing is left to save.
+    done = run_setup(tmp_path, WITH_PYTHON + "write_settings", "\nVoice-Assistant\n", role="brain")
+    assert done.returncode == 0, done.stderr
+    assert "1) Hey Jarvis" not in done.stdout + done.stderr
+    assert "assistant" not in saved_settings(tmp_path) and "spotify" not in saved_settings(tmp_path)
+
+
+def wake_word_model_step(tmp_path, wake_word, stdin=""):
+    """Runs the "Wake word model" step for a satellite set to a wake word, with a models folder of its own."""
+    config = tmp_path / "config"
+    config.mkdir(mode=0o700, exist_ok=True)
+    (config / "config.yaml").write_text(f'assistant:\n  wake_word: "{wake_word}"\n')
+    return run_setup(tmp_path, WITH_PYTHON + f'MODELS_DIRECTORY="{tmp_path / "models"}"; find_wake_word_model', stdin)
+
+
+@pytest.mark.parametrize("phrase", STOCK)
+def test_a_stock_wake_word_is_a_tick_at_the_wake_word_model_step(tmp_path, phrase):
+    # It was a cross: "No hey_jarvis.onnx found. Copy it to ..." for a choice which needs no file.
+    done = wake_word_model_step(tmp_path, phrase)
+    assert done.returncode == 0, done.stderr
+    assert f"✓ Listening for openWakeWord's own \"{phrase}\"" in done.stdout
+    assert "✗" not in done.stderr and ".onnx" not in done.stdout + done.stderr
+
+
+def test_a_wake_word_of_your_own_with_no_model_found_is_still_a_cross(tmp_path):
+    done = wake_word_model_step(tmp_path, "Hey Zebra Kone")
+    assert done.returncode == 0, done.stderr
+    assert "✗ No hey_zebra_kone.onnx found" in done.stderr and "'Hey Jarvis'" in done.stderr
+
+
+def test_a_model_of_your_own_found_nearby_is_still_copied_in(tmp_path):
+    (tmp_path / "hey_zebra_kone.onnx").write_bytes(b"a model")
+    done = wake_word_model_step(tmp_path, "Hey Zebra Kone", "y\n")
+    assert done.returncode == 0, done.stderr
+    assert (tmp_path / "models" / "hey_zebra_kone.onnx").read_bytes() == b"a model"
+    assert "✗" not in done.stderr
+
+
+def test_a_model_of_your_own_already_in_place_is_left_even_under_a_stock_words_name(tmp_path):
+    # As the satellite itself loads it: a file in models/ wins.
+    (tmp_path / "models").mkdir()
+    (tmp_path / "models" / "hey_jarvis.onnx").write_bytes(b"a model")
+    done = wake_word_model_step(tmp_path, "Hey Jarvis")
+    assert done.returncode == 0, done.stderr
+    assert "models/hey_jarvis.onnx is already there" in done.stdout
 
 
 def test_a_satellite_installs_the_echo_cancellers_library(tmp_path):

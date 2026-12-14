@@ -12,9 +12,12 @@
 # Tailscale, aren't settings - see the README.
 
 assistant:
-  # What Nova calls itself, and the wake word it tells you to say. Neither changes what
-  # it listens for, which is the wake word model's.
+  # What Nova calls itself.
   name: "Nova"
+  # What a satellite listens for, which is each satellite's own, in its own settings: one
+  # of openWakeWord's stock wake words ("Hey Jarvis", "Alexa", "Hey Mycroft", "Hey
+  # Rhasspy"), or the words of a model of your own in models/ (see the README). On the
+  # brain it only stands for a satellite which doesn't say what it listens for.
   wake_word: "Hey Nova"
 
 llm:
