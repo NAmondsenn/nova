@@ -336,6 +336,18 @@ def test_macos_says_how_each_of_novas_agents_stands_in_the_background(tmp_path):
     assert update_install.NOVA_AGENTS[2] == update_install.UPDATE_AGENT
 
 
+def test_an_agent_macos_says_it_cant_find_is_only_missing_once_its_file_has_gone(tmp_path):
+    # "Not found" for a file which is plainly there is no answer Nova can act on: told as missing,
+    # the menu would lose its tick and the log say to install Nova again, with nothing wrong.
+    items = FakeBackgroundItems({"uk.amondsen.nova.plist": 3})
+    agents = tmp_path / "Library" / "LaunchAgents"
+    agents.mkdir(parents=True)
+    (agents / "uk.amondsen.nova.plist").write_text("<plist/>")
+    assert update_install.agent_standing("uk.amondsen.nova", items=items, home=str(tmp_path)) is None
+    (agents / "uk.amondsen.nova.plist").unlink()
+    assert update_install.agent_standing("uk.amondsen.nova", items=items, home=str(tmp_path)) == "missing"
+
+
 @pytest.mark.parametrize("answer", [0, 4, -1, RuntimeError("no such class SMAppService")])
 def test_an_answer_macos_cant_give_or_nova_doesnt_know_is_none_which_is_as_before(tmp_path, answer):
     # "Not registered" (0) is not an answer about a LaunchAgent's file, so it isn't taken for one.

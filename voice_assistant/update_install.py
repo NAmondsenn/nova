@@ -143,9 +143,10 @@ def agent_standing(label: str, items: Any = None, home: Optional[str] = None) ->
 
     Returns:
         "on"; "off" - switched off under Login Items, Allow in the Background, or never
-        allowed there; "missing" - macOS finds no such agent - or None when macOS can't be
-        asked or gives an answer Nova doesn't know: off a Mac, before macOS 13, without PyObjC.
-        None is never taken for anything being wrong.
+        allowed there; "missing" - macOS finds no such agent, and its file isn't there - or
+        None when macOS can't be asked or gives an answer Nova can't act on: off a Mac,
+        before macOS 13, without PyObjC, a number Nova doesn't know, or "not found" for a file
+        which is plainly there. None is never taken for anything being wrong.
     """
     global _background_items
     if items is None:
@@ -162,10 +163,13 @@ def agent_standing(label: str, items: Any = None, home: Optional[str] = None) ->
         items = _background_items
     plist = os.path.join(home or os.path.expanduser("~"), "Library", "LaunchAgents", f"{label}.plist")
     try:
-        return AGENT_STANDINGS.get(int(items.status(plist)))
+        standing = AGENT_STANDINGS.get(int(items.status(plist)))
     except Exception as error:
         logger.debug("Couldn't ask macOS how %s stands: %s", label, type(error).__name__)
         return None
+    # Only believed when Nova can see as much itself: launchd loads a file which is there at
+    # the next login whatever this says of it, so there is nothing to install again.
+    return None if standing == "missing" and os.path.exists(plist) else standing
 
 
 def install_bundle(project: str, folder: str, version: str, archive: bytes,
