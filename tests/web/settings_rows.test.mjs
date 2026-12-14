@@ -659,7 +659,7 @@ test("the default satellite being away needs attention, and the volume, journeys
                                 keys: [{ set: true }, { set: false }, { set: true }], journeys: { requests: 21, cap: 3000 },
                                 memories: ["a"] } });
   await shown.context.load();
-  assert.equal(shown.attention().join("|"), "satellites: The bedroom satellite isn't connected");
+  assert.equal(shown.attention().join("|"), "satellites: Bedroom isn't connected");
   assert.equal(shown.line("satellites"), "0 of 1 connected");
   assert.equal(shown.line("keys"), "2 of 3 set");
   assert.equal(shown.line("journeys"), "21 of 3,000 asks used this month");
@@ -964,9 +964,13 @@ test("the choice of satellite to look after has its caption, shown and hidden wi
   assert.equal(shown.node("satellite-choice-title").hidden, true);
 });
 
-// A satellite's row as the page draws it, by its name - which the page puts first in the row's `what`, as text.
-const satelliteRow = (shown, name) => shown.node("satellites").children
-  .find((one) => one.querySelector(".what").children[0].text === name) || assert.fail(`No row for ${name}`);
+// A satellite's row as the page draws it, by its machine name: the rows are in the order Nova gave the satellites.
+const satelliteRow = (shown, name) => shown.node("satellites").children[
+  shown.given.state.satellites.findIndex((one) => one.name === name)] || assert.fail(`No row for ${name}`);
+// What heads a satellite's row - the name it's said by, which the page puts first in the row's `what`, as text -
+// and its machine name small beside it, or "" where there is none.
+const headOf = (row) => row.querySelector(".what").children[0].text;
+const machineOf = (row) => row.querySelectorAll("small").map((one) => one.textContent).join("|");
 const badgesOf = (row) => row.querySelectorAll(".badge").map((one) => one.textContent);
 const detailsOf = (row) => row.querySelectorAll(".detail").map((one) => one.textContent);
 // The box of the names a satellite is also called, and the words beside it.
@@ -992,6 +996,100 @@ function posting(shown, said = { success: true, message: "Done." }) {
   };
   return posts;
 }
+
+// A Pi and a PC said by their machine's word, a Mac given a name of its own, and two Pis which would each be
+// "the Pi", so the brain says each by its machine name - as /api/state gives them.
+const NAMED = [
+  { name: "bedroom-pi", spoken: "the Pi", connected: true, default: true, travels: false, machine: "pi", called: [] },
+  { name: "pc", spoken: "the PC", connected: true, default: false, travels: false, machine: "pc", called: [], push_to_talk: true },
+  { name: "macbook", spoken: "Laptop", connected: false, default: false, travels: false, machine: "mac", called: ["Laptop"] },
+];
+const TWO_PIS = [
+  { name: "kitchen", spoken: "kitchen", connected: true, default: true, travels: false, machine: "pi", called: [] },
+  { name: "hall", spoken: "hall", connected: true, default: false, travels: false, machine: "pi", called: [] },
+];
+
+test("a satellite's row is headed by the name it's said by, with its machine name small beside it where that says more", async () => {
+  // The rows were headed by the machine name, "pc", which the Updates section called "PC" and Approvals "The PC".
+  const shown = page({ state: { ...STATE, satellites: NAMED, satellite: "bedroom-pi" } });
+  await shown.context.load();
+  assert.equal(NAMED.map((one) => headOf(satelliteRow(shown, one.name))).join("|"), "The Pi|The PC|Laptop");
+  assert.equal(NAMED.map((one) => machineOf(satelliteRow(shown, one.name))).join("|"), "bedroom-pi|pc|macbook");
+  // Said by its machine name, there is nothing more for the small one to say.
+  shown.given.state = { ...STATE, satellites: TWO_PIS, satellite: "kitchen" };
+  await shown.context.load();
+  assert.equal(TWO_PIS.map((one) => headOf(satelliteRow(shown, one.name))).join("|"), "Kitchen|Hall");
+  assert.equal(TWO_PIS.map((one) => machineOf(satelliteRow(shown, one.name))).join("|"), "|");
+});
+
+test("the choice of which to look after, the masthead and the headings name a satellite as its row does", async () => {
+  const shown = page({ state: { ...STATE, satellites: NAMED, satellite: "pc" } });
+  // The headings which say whose they are, as the HTML has them.
+  const whose = Object.assign(shown.context.document.createElement("span"), { hidden: true });
+  whose.className = "whose";
+  shown.node("list").append(whose);
+  await shown.context.load();
+  assert.equal(shown.node("satellite-choice").children.map((chip) => chip.textContent).join("|"), "The Pi|The PC|Laptop");
+  assert.equal(shown.node("satellite-choice").children.map((chip) => chip.getAttribute("aria-pressed")).join("|"),
+               "false|true|false");
+  // In the middle of a line, so as it's said: "Nova · the PC".
+  assert.equal(whose.textContent, " ·\u00a0the PC");
+  // A name given since is drawn, though the machine names are as they were.
+  shown.given.state = { ...STATE, satellites: [NAMED[0], { ...NAMED[1], spoken: "Desk" }, NAMED[2]], satellite: "pc" };
+  await shown.context.load();
+  assert.equal(shown.node("satellite-choice").children.map((chip) => chip.textContent).join("|"), "The Pi|Desk|Laptop");
+  assert.equal(whose.textContent, " ·\u00a0Desk");
+});
+
+test("a routine's Runs on and a clock's Hears through offer each satellite by the name it's said by, and send its machine name", async () => {
+  const displays = { port: 0, list: [{ id: "d1", name: "Desk", satellite: "old-pi", brightness: 50, home_after: 60 }] };
+  const shown = page({ state: { ...STATE, satellites: NAMED, satellite: "bedroom-pi", displays } });
+  await shown.context.load();
+  const options = (select) => select.children.map((option) => `${option.textContent}=${option.value}`).join("|");
+  shown.context.showRunsOn("");
+  assert.equal(options(shown.node("routine-satellite")), "The default (the Pi)=|The Pi=bedroom-pi|The PC=pc|Laptop=macbook");
+  assert.equal(options(shown.node("add-display-satellite")),
+               "The default (the Pi)=|The Pi=bedroom-pi|The PC=pc|Laptop=macbook");
+  // One removed since has only its machine name left to go by.
+  assert.equal(options(shown.node("display-satellite-d1")),
+               "The default (the Pi)=|The Pi=bedroom-pi|The PC=pc|Laptop=macbook|Old-pi (removed)=old-pi");
+});
+
+test("a satellite's buttons and the questions asked before a change say it as its row does, and what is typed is its machine name", async () => {
+  const shown = page({ state: { ...STATE, satellites: NAMED, satellite: "bedroom-pi" } });
+  await shown.context.load();
+  const labels = (name) => satelliteRow(shown, name).querySelectorAll("button").map((one) => one.getAttribute("aria-label")).join("|");
+  assert.equal(labels("pc"), "Make the PC the default|Give the PC a new password|Remove the PC");
+  assert.equal(labels("macbook"), "Make Laptop the default|Give Laptop a new password|Remove Laptop");
+  const button = (name, words) => satelliteRow(shown, name).querySelectorAll("button").find((one) => one.textContent === words);
+  await shown.click(button("pc", "New password"));
+  assert.equal(shown.node("renew-about").textContent.startsWith("Give the PC a new password? "), true);
+  assert.equal(shown.node("renew-about").textContent.includes("Nova stops answering on the PC until "), true);
+  // The machine name is the key: it is what's typed, and what Nova is asked by.
+  assert.equal(shown.node("renew-label").textContent, "Type pc to go ahead");
+  const posts = posting(shown, { success: true, message: "Done.", password: "made-up" });
+  shown.node("renew-name").value = "pc";
+  await shown.context.giveNewPassword();
+  assert.equal(posts.map((one) => `${one.path} ${one.name}`).join("|"), "/api/satellites/password pc");
+  assert.equal(shown.node("password-about").textContent, "The PC's new password, shown only this once:");
+  // Removing the default: what is its goes to the next, each said as its row says it.
+  const asked = [];
+  shown.context.confirm = (question) => {
+    asked.push(question);
+    return false;
+  };
+  await shown.click(button("bedroom-pi", "Remove"));
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].startsWith("Remove the Pi? "), true);
+  assert.equal(asked[0].includes(" Its timers and alarms move to the PC, and routines that ran on it run there instead."), true);
+  assert.equal(asked[0].endsWith(" The PC becomes the default."), true);
+});
+
+test("a satellite just added is named by its machine name, as it was typed, in the panel which shows its password", () => {
+  const shown = page();
+  shown.context.showPassword("pc", "made-up", true);
+  assert.equal(shown.node("password-about").textContent, "The password for pc, shown only this once:");
+});
 
 test("a satellite's row says what machine it is, if it says, and whether it saves notes", async () => {
   const shown = page({ state: { ...STATE, satellites: MACHINES_SEEN, satellite: "home-assistant" } });

@@ -400,10 +400,16 @@ test("a settings problem is Everything else's, in a sentence of the page's own a
                    ["else: Nova can't read its saved settings"]);
 });
 
-test("a default satellite which isn't connected is Satellites'", () => {
-  const satellites = [{ name: "lounge", connected: false, isDefault: false }, { name: "bedroom", connected: false, isDefault: true }];
-  assert.deepEqual(attention({ satellites }), ["satellites: The bedroom satellite isn't connected"]);
-  assert.deepEqual(attention({ satellites: [{ name: "bedroom", connected: true, isDefault: true }] }), []);
+test("a default satellite which isn't connected is Satellites', by the name it's said by", () => {
+  const satellites = [{ name: "lounge", spoken: "the PC", connected: false, isDefault: false },
+                      { name: "bedroom", spoken: "the Pi", connected: false, isDefault: true }];
+  assert.deepEqual(attention({ satellites }), ["satellites: The Pi isn't connected"]);
+  // A name he gave it, and one the page was given no other name for.
+  assert.deepEqual(attention({ satellites: [{ name: "bedroom", spoken: "Desk", connected: false, isDefault: true }] }),
+                   ["satellites: Desk isn't connected"]);
+  assert.deepEqual(attention({ satellites: [{ name: "bedroom", connected: false, isDefault: true }] }),
+                   ["satellites: Bedroom isn't connected"]);
+  assert.deepEqual(attention({ satellites: [{ name: "bedroom", spoken: "the Pi", connected: true, isDefault: true }] }), []);
 });
 
 test("each low battery is Batteries'", () => {
@@ -428,7 +434,7 @@ test("what needs attention comes in the contract's order", () => {
   const all = {
     restart: true,
     settingsProblem: "Bad setting",
-    satellites: [{ name: "bedroom", connected: false, isDefault: true }],
+    satellites: [{ name: "bedroom", spoken: "the Pi", connected: false, isDefault: true }],
     batteries: [{ name: "Tablet", percent: 14, low: true }],
     google: "out",
     spotify: "out",
@@ -437,7 +443,7 @@ test("what needs attention comes in the contract's order", () => {
   assert.deepEqual(attention(all), [
     "status: Nova needs a restart to use what's been saved",
     "else: Nova can't read its saved settings",
-    "satellites: The bedroom satellite isn't connected",
+    "satellites: The Pi isn't connected",
     "batteries: Tablet is at 14%",
     "calendars: Sign in to Google",
     "music: Sign in to Spotify",

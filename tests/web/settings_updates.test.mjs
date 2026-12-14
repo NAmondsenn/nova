@@ -132,7 +132,7 @@ test("the brain is listed first, then each satellite by name, with its commit, d
   shown.context.showUpdates(updates());
   const lines = rows(shown).map(said);
   assert.equal(lines.length, 3);
-  assert.match(lines[0], /^Brain/);
+  assert.match(lines[0], /^The brain/);
   assert.match(lines[0], /bbbbbbb/);
   assert.match(lines[0], /26 Nov/);
   assert.match(lines[0], /Up to date/);
@@ -353,32 +353,36 @@ test("a needs-you state has no colon, and a brain with no reason of its own give
   assert.doesNotMatch(said(rows(shown)[0]), /Needs you:/);
 });
 
+// What heads a machine's row: its name, which is the row's first piece of text.
+const head = (row) => row.children[0].children[0].textContent;
+
 test("satellites are named as the rest of the page names them, or capitalised with PC and Pi in the right case", () => {
   const shown = page();
   vm.runInContext('satellites = [{ name: "bedroom", spoken: "the PC" }]', shown.context);
-  assert.equal(shown.context.updateName("bedroom"), "The PC");
-  assert.equal(shown.context.updateName("pc"), "PC");
-  assert.equal(shown.context.updateName("pi"), "Pi");
-  assert.equal(shown.context.updateName("lounge"), "Lounge");
-  shown.context.showUpdates(updates({ versions: { brain: BRAIN, satellites: [{ ...PI, name: "bedroom" }, PC] } }));
-  assert.match(said(rows(shown)[1]), /^The PC/);
-  assert.match(said(rows(shown)[2]), /^PC/);
+  assert.equal(shown.context.spokenByName("bedroom"), "the PC");
+  // One the page was told nothing of is its machine name, with PC and Pi in their usual case.
+  assert.equal(shown.context.spokenByName("pc"), "PC");
+  assert.equal(shown.context.spokenByName("pi"), "Pi");
+  assert.equal(shown.context.spokenByName("lounge"), "lounge");
+  shown.context.showUpdates(updates({ versions: { brain: BRAIN, satellites: [{ ...PI, name: "bedroom" }, PC, { ...PC, name: "lounge" }] } }));
+  assert.equal(rows(shown).map(head).join("|"), "The brain|The PC|PC|Lounge");
   const machines = JSON.parse(JSON.stringify(shown.context.updateMachines(updates({ versions: {
     brain: BRAIN, satellites: [{ ...PI, name: "bedroom" }] } }))));
   assert.equal(machines[1].spoken, "the PC");
   assert.equal(machines[0].spoken, "the brain");
 });
 
-test("a satellite named by its hostname is written by its machine: Pi in a row, the Pi in a sentence", () => {
+test("a machine's row is headed as the Satellites section heads it: The Pi, not Pi, and the brain is The brain", () => {
+  // The rows said "Brain", "Pi" and "PC" where every other part of the page said "the Pi" and "the PC".
   const shown = page();
   vm.runInContext('satellites = [{ name: "home-assistant", machine: "pi", spoken: "the Pi" }]', shown.context);
-  assert.equal(shown.context.updateName("home-assistant"), "Pi");
-  assert.equal(shown.context.updateSpoken("home-assistant"), "the Pi");
+  assert.equal(shown.context.spokenByName("home-assistant"), "the Pi");
   shown.context.showUpdates(updates({ versions: { brain: BRAIN, satellites: [{ ...PI, name: "home-assistant", state: "failed", reason: "x" }] } }));
-  assert.match(said(rows(shown)[1]), /^Pi/);
-  // A name he gave it stays as he gave it.
+  assert.equal(rows(shown).map(head).join("|"), "The brain|The Pi");
+  // A name he gave it stays as he gave it, with a capital to head the row.
   vm.runInContext('satellites = [{ name: "home-assistant", machine: "pi", spoken: "the den" }]', shown.context);
-  assert.equal(shown.context.updateName("home-assistant"), "The den");
+  shown.context.showUpdates(updates({ versions: { brain: BRAIN, satellites: [{ ...PI, name: "home-assistant" }] } }));
+  assert.equal(head(rows(shown)[1]), "The den");
 });
 
 test("a check which found the brain current but offered satellites says it is updating them", () => {
@@ -397,12 +401,12 @@ test("a check which found the brain current but offered satellites says it is up
 test("a satellite whose spoken name is just its raw machine name is written as PC, Pi or Mac", () => {
   const shown = page();
   vm.runInContext('satellites = [{ name: "pc", spoken: "pc" }, { name: "pi", spoken: "pi" }, { name: "den", spoken: "the den" }]', shown.context);
-  assert.equal(shown.context.updateName("pc"), "PC");
-  assert.equal(shown.context.updateSpoken("pi"), "Pi");
+  assert.equal(shown.context.spokenByName("pc"), "PC");
+  assert.equal(shown.context.spokenByName("pi"), "Pi");
   // A name he gave it stays as he gave it.
-  assert.equal(shown.context.updateSpoken("den"), "the den");
+  assert.equal(shown.context.spokenByName("den"), "the den");
   vm.runInContext('satellites = [{ name: "pc", spoken: "Pc" }]', shown.context);
-  assert.equal(shown.context.updateName("pc"), "Pc");
+  assert.equal(shown.context.spokenByName("pc"), "Pc");
 });
 
 

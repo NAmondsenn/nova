@@ -112,13 +112,16 @@
     return newest;
   };
 
+  // A machine or a satellite to start a line with. `spoken` is how the page says it mid-sentence, "the PC",
+  // so it is given its capital here.
+  const named = (one) => {
+    const spoken = String(one.spoken || one.name || "");
+    return `${spoken.charAt(0).toUpperCase()}${spoken.slice(1)}`;
+  };
+
   // The machines whose update failed or waits on him, and what the list says of one.
   const needsYou = (machines) => machines.filter((machine) => machine.state === "failed" || machine.state === "needs_you");
-  // `spoken` is how the page says the machine mid-sentence, "the PC", so it is capitalised to start one.
-  const updateNeed = (machine) => {
-    const spoken = String(machine.spoken || machine.name || "");
-    return `${spoken.charAt(0).toUpperCase()}${spoken.slice(1)} needs you for its update`;
-  };
+  const updateNeed = (machine) => `${named(machine)} needs you for its update`;
   const DIDNT_START = "Nova's update didn't start";
 
   // Each row's line: what it says and whether it is marked as a warning. A part of the view
@@ -287,7 +290,8 @@
     // which the top of each section's settings says in full.
     if (view.settingsProblem) found.push({ section: "else", text: "Nova can't read its saved settings" });
     const away = (view.satellites || []).find((satellite) => satellite.isDefault && !satellite.connected);
-    if (away) found.push({ section: "satellites", text: `The ${away.name} satellite isn't connected` });
+    // As the masthead says it of the one looked after.
+    if (away) found.push({ section: "satellites", text: `${named(away)} isn't connected` });
     for (const battery of view.batteries || []) {
       if (battery.low && isNumber(battery.percent)) found.push({ section: "batteries", text: `${battery.name} is at ${battery.percent}%` });
     }

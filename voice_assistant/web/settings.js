@@ -420,6 +420,33 @@ function capitalised(text) {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+// One name for a satellite, wherever the page says one: the name Nova says it by - "the PC", or the
+// first name given it under "Also called" - which the brain sends as `spoken`, and which is its machine
+// name where two would be said alike. The machine name is otherwise only for what is typed: into its
+// set-up, and to go ahead with a new password.
+
+// A machine name which is only the kind of machine, in its usual case, for a satellite the brain has
+// no other word for yet: one added and not yet heard from.
+const MACHINE_NAMES = { pc: "PC", pi: "Pi", mac: "Mac" };
+
+// How a satellite is said in the middle of a line: "the PC", "Desk".
+function spokenOf(satellite) {
+  const spoken = satellite.spoken || satellite.name;
+  return spoken === satellite.name && MACHINE_NAMES[spoken] ? MACHINE_NAMES[spoken] : spoken;
+}
+
+// The same for one known here only by its machine name - in the updates' list, or as a clock's or a
+// routine's satellite - from the satellites /api/state last gave. One it doesn't have, removed since,
+// is its machine name.
+function spokenByName(name) {
+  return spokenOf(satellites.find((one) => one.name === name) || { name });
+}
+
+// The same where it starts a line or heads a row: "The PC", "Desk".
+function nameOf(satellite) {
+  return capitalised(spokenOf(satellite));
+}
+
 function counted(count, one, many) {
   return `${count} ${count === 1 ? one : many}`;
 }
@@ -675,8 +702,9 @@ async function load() {
   drawIfChanged("memories", state.memories, showMemories);
   drawIfChanged("own-routines", state.routines, showOwnRoutines);
   displaysPort = state.displays.port;
-  // Drawn again as satellites come and go too, for each clock's "Hears through".
-  drawIfChanged("displays", [state.displays.list, satellites.map((satellite) => [satellite.name, satellite.default])],
+  // Drawn again as satellites come and go, or are given a name, too, for each clock's "Hears through".
+  drawIfChanged("displays", [state.displays.list,
+                             satellites.map((satellite) => [satellite.name, spokenOf(satellite), satellite.default])],
     () => showDisplays(state.displays.list));
   drawIfChanged("keys", state.keys, showKeys);
   drawIfChanged("updates", state.updates, showUpdates);
@@ -750,10 +778,10 @@ function brainUpdateState(updates) {
 }
 
 // What a running brain update waits for, in words - "Waiting for Nova to be free: talking at the
-// Pi" - or null if it isn't waiting. A satellite is named as the rest of the section names one.
+// Pi" - or null if it isn't waiting. A satellite is named as the rest of the page names one.
 function updateWaiting(waiting) {
   if (!waiting || typeof waiting.what !== "string" || !waiting.what) return null;
-  const where = typeof waiting.satellite === "string" && waiting.satellite ? ` at ${updateSpoken(waiting.satellite)}` : "";
+  const where = typeof waiting.satellite === "string" && waiting.satellite ? ` at ${spokenByName(waiting.satellite)}` : "";
   return `Waiting for Nova to be free: ${waiting.what}${where}`;
 }
 
@@ -762,28 +790,7 @@ function updateMachines(updates) {
   const brain = brainUpdateState(updates);
   return [{ name: "brain", spoken: "the brain", state: brain.state },
           ...(updates.versions.satellites || []).map((one) => ({
-            name: one.name, spoken: updateSpoken(one.name), state: one.state }))];
-}
-
-// How the page says a satellite mid-sentence, "the PC" or the name he gave it, from what the state
-// says of the satellites - or, for one it hasn't, its own name with PC and Pi in their usual case.
-const UPDATE_MACHINE_WORDS = { pc: "PC", pi: "Pi", mac: "Mac" };
-
-function updateSpoken(name) {
-  const known = satellites.find((one) => one.name === name);
-  const spoken = known ? spokenOf(known) : name;
-  // Only the raw machine name is written as the machine is; a name he gave it stays as he gave it.
-  return spoken === name && UPDATE_MACHINE_WORDS[name] ? UPDATE_MACHINE_WORDS[name] : spoken;
-}
-
-// The same to start a sentence, or to head a row.
-function updateName(name) {
-  const known = satellites.find((one) => one.name === name);
-  const word = known && UPDATE_MACHINE_WORDS[known.machine];
-  const spoken = updateSpoken(name);
-  // A row names a machine by its word ("Pi") rather than "The Pi", as a satellite is only named
-  // by its hostname; a name he gave it is capitalised as it was given.
-  return word && spoken === `the ${word}` ? word : capitalised(spoken);
+            name: one.name, spoken: spokenByName(one.name), state: one.state }))];
 }
 
 // A command to run, in a line of its own with a Copy button. Copied from the line's own text, as
@@ -876,11 +883,11 @@ function showUpdates(updates) {
     return;
   }
   const brain = brainUpdateState(updates);
-  const machines = [{ name: "Brain", state: brain.state, reason: brain.reason, commands: brain.commands, waiting: brain.waiting,
+  const machines = [{ name: "The brain", state: brain.state, reason: brain.reason, commands: brain.commands, waiting: brain.waiting,
                       version: updates.versions.brain.version, short: updates.versions.brain.short, date: updates.versions.brain.date,
                       release: updates.versions.brain.release, offline: false }];
   for (const one of updates.versions.satellites || []) {
-    machines.push({ name: updateName(one.name), state: one.state, reason: one.reason, commands: one.command ? [one.command] : [],
+    machines.push({ name: capitalised(spokenByName(one.name)), state: one.state, reason: one.reason, commands: one.command ? [one.command] : [],
                     version: one.version, short: one.short, date: one.date, release: one.release, offline: !one.connected });
   }
   document.getElementById("updates-machines").replaceChildren(...machines.map(updateRow));
@@ -898,7 +905,7 @@ function showUpdates(updates) {
     // Unless satellites were offered it: the brain was current but they were not.
     const offered = Array.isArray(updates.last.updating) ? updates.last.updating : [];
     if (updates.last.state === "current" && offered.length) {
-      const names = offered.map(updateSpoken);
+      const names = offered.map(spokenByName);
       const said = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
       last.textContent = `Last checked ${when}, updating ${said}`;
     } else if (updates.last.state === "current") last.textContent = `Last checked ${when}, already up to date`;
@@ -1210,7 +1217,7 @@ function showActivity() {
 
 // A satellite which isn't connected, by the name it's said by: "The PC isn't connected".
 function notConnected(satellite) {
-  return `${capitalised(spokenOf(satellite))} isn't connected`;
+  return `${nameOf(satellite)} isn't connected`;
 }
 
 // What the looked-after satellite waits for, for the masthead while it does nothing else: nothing
@@ -1332,7 +1339,12 @@ function showSatellites(state) {
   const rows = satellites.map((satellite) => {
     const row = element("li");
     const what = element("span", undefined, "what");
-    what.append(satellite.name);
+    what.append(nameOf(satellite));
+    // Its machine name small beside it, here alone, as it is what is typed into its set-up and for a new
+    // password - unless it would only say the name over again.
+    if (spokenOf(satellite).toLowerCase() !== satellite.name.toLowerCase()) {
+      what.append(" ", element("small", satellite.name, "machine"));
+    }
     if (MACHINES[satellite.machine]) what.append(element("span", MACHINES[satellite.machine], "badge"));
     if (satellite.push_to_talk) what.append(element("span", "push-to-talk", "badge"));
     // What belongs to no satellite - ntfy's alerts, say - goes to this one.
@@ -1522,18 +1534,18 @@ function showSatellites(state) {
     if (!satellite.default) {
       const makeDefault = element("button", "Make default", "button quiet");
       makeDefault.type = "button";
-      makeDefault.setAttribute("aria-label", `Make ${satellite.name} the default`);
+      makeDefault.setAttribute("aria-label", `Make ${spokenOf(satellite)} the default`);
       makeDefault.addEventListener("click", () => change("/api/satellites/default", { name: satellite.name }));
       actions.append(makeDefault);
     }
     const renew = element("button", "New password", "button quiet");
     renew.type = "button";
-    renew.setAttribute("aria-label", `Give ${satellite.name} a new password`);
-    renew.addEventListener("click", () => newPassword(satellite.name));
+    renew.setAttribute("aria-label", `Give ${spokenOf(satellite)} a new password`);
+    renew.addEventListener("click", () => newPassword(satellite));
     buttons.set(satellite.name, renew);
     const remove = element("button", "Remove", "button quiet danger");
     remove.type = "button";
-    remove.setAttribute("aria-label", `Remove ${satellite.name}`);
+    remove.setAttribute("aria-label", `Remove ${spokenOf(satellite)}`);
     remove.addEventListener("click", () => removeSatellite(satellite));
     actions.append(renew, remove);
     row.append(dot(satellite.connected ? "good" : "off"), what, actions);
@@ -1563,9 +1575,9 @@ function showSatellites(state) {
   }
 
   // With more than one, the one looked after is named at the top, and over the sections
-  // which are its own: "Nova · bedroom", "Sound · bedroom". The dot's held to the name, so
+  // which are its own: "Nova · the PC", "Sound and voice · the PC". The dot's held to the name, so
   // a line too narrow for both breaks before it, not after.
-  const whose = satellites.length > 1 && state.satellite ? ` ·\u00a0${state.satellite}` : "";
+  const whose = satellites.length > 1 && state.satellite ? ` ·\u00a0${spokenByName(state.satellite)}` : "";
   for (const shown of document.querySelectorAll(".whose")) {
     shown.textContent = whose;
     shown.hidden = !whose;
@@ -1574,9 +1586,9 @@ function showSatellites(state) {
   const choice = document.getElementById("satellite-choice");
   choice.hidden = satellites.length < 2;
   document.getElementById("satellite-choice-title").hidden = choice.hidden;
-  drawIfChanged("satellite-choice", [satellites.map((satellite) => satellite.name), state.satellite], () => {
+  drawIfChanged("satellite-choice", [satellites.map((satellite) => [satellite.name, spokenOf(satellite)]), state.satellite], () => {
     choice.replaceChildren(...satellites.map((satellite) => {
-      const chip = element("button", satellite.name, "button quiet");
+      const chip = element("button", nameOf(satellite), "button quiet");
       chip.type = "button";
       chip.setAttribute("aria-pressed", String(satellite.name === state.satellite));
       chip.addEventListener("click", () => choose(satellite.name));
@@ -1586,7 +1598,7 @@ function showSatellites(state) {
 
   // The routine editor's "Runs on" too, while it's open, as satellites come and go -
   // keeping the choice made if it's still offered. Closed, it's drawn as it opens.
-  drawIfChanged("runs-on", satellites.map((satellite) => [satellite.name, satellite.default]), () => {
+  drawIfChanged("runs-on", satellites.map((satellite) => [satellite.name, spokenOf(satellite), satellite.default]), () => {
     if (document.getElementById("routine-editor").hidden) return false;
     showRunsOn(document.getElementById("routine-satellite").value);
   });
@@ -1604,10 +1616,13 @@ let renewButtons = new Map();
 // land between the two and lose the password for good.
 let passwordComing = false;
 
-function newPassword(name) {
+function newPassword(satellite) {
+  // Its machine name is what is typed to go ahead, and what the brain is asked by.
+  const name = satellite.name;
+  const spoken = spokenOf(satellite);
   renewing = name;
   document.getElementById("renew-about").replaceChildren(
-    `Give ${name} a new password? Nova stops answering on ${name} until you run `,
+    `Give ${spoken} a new password? Nova stops answering on ${spoken} until you run `,
     element("code", "bash setup.sh --new-password"),
     " on it and paste the password shown next.");
   document.getElementById("renew-label").textContent = `Type ${name} to go ahead`;
@@ -1640,11 +1655,13 @@ function cancelRenew() {
 async function giveNewPassword() {
   const name = renewing;
   if (name === null || document.getElementById("renew-name").value !== name) return;
+  // As it was said in the question, whatever the look that follows the change says of it.
+  const spoken = spokenByName(name);
   closeRenew();
   passwordComing = true;
   try {
     const result = await change("/api/satellites/password", { name });
-    if (result.success && result.password) showPassword(name, result.password, false);
+    if (result.success && result.password) showPassword(spoken, result.password, false);
   } finally {
     passwordComing = false;
   }
@@ -1662,12 +1679,12 @@ async function removeSatellite(shown) {
   const satellite = satellites.find((other) => other.name === name);
   if (!satellite) return;
   const others = satellites.filter((other) => other.name !== name);
-  const next = satellite.default ? others[0]?.name : satellites.find((other) => other.default)?.name;
-  let question = `Remove ${name}? It's let go now, and can't connect again until it's added again.`;
+  const next = satellite.default ? others[0] : satellites.find((other) => other.default);
+  let question = `Remove ${spokenOf(satellite)}? It's let go now, and can't connect again until it's added again.`;
   question += next
-    ? ` Its timers and alarms move to ${next}, and routines that ran on it run there instead.`
+    ? ` Its timers and alarms move to ${spokenOf(next)}, and routines that ran on it run there instead.`
     : " Its timers and alarms go to the next satellite added.";
-  if (satellite.default && next) question += ` ${next} becomes the default.`;
+  if (satellite.default && next) question += ` ${nameOf(next)} becomes the default.`;
   if (!satellite.connected) {
     question += " It still has a copy of its alarms for the next week. If it's switched on before then, it'll ring"
       + " them too, so wipe it or connect it first.";
@@ -1679,12 +1696,14 @@ async function removeSatellite(shown) {
 
 // A satellite's password, just made. It's put straight into the panel's text and
 // kept nowhere else once this returns - in no variable, nor anything the browser
-// keeps - and closing the panel takes it off the page.
+// keeps - and closing the panel takes it off the page. One just added is named by its
+// machine name, as it was typed, which is all that is known of it; one given a new
+// password, as it is said.
 function showPassword(name, password, added) {
   closeRenew();
   document.getElementById("password-about").textContent = added
-    ? `The ${name} satellite's password, shown only this once:`
-    : `The ${name} satellite's new password, shown only this once:`;
+    ? `The password for ${name}, shown only this once:`
+    : `${capitalised(name)}'s new password, shown only this once:`;
   document.getElementById("password-text").textContent = password;
   document.getElementById("password-how").replaceChildren(...(added
     ? ["Type this into setup.sh on the Pi."]
@@ -1715,10 +1734,10 @@ let displayKeyComing = false;
 // for a clock still set to it, so it isn't shown as the default's when it isn't.
 function displaySatelliteOptions(current) {
   const fallback = satellites.find((satellite) => satellite.default);
-  const options = [new Option(fallback ? `The default (${fallback.name})` : "The default", ""),
-                   ...satellites.map((satellite) => new Option(satellite.name, satellite.name))];
+  const options = [new Option(fallback ? `The default (${spokenOf(fallback)})` : "The default", ""),
+                   ...satellites.map((satellite) => new Option(nameOf(satellite), satellite.name))];
   if (current && !satellites.some((satellite) => satellite.name === current)) {
-    options.push(new Option(`${current} (removed)`, current));
+    options.push(new Option(`${capitalised(spokenByName(current))} (removed)`, current));
   }
   return options;
 }
@@ -1887,7 +1906,7 @@ function cantMute() {
   if (lookedAfter === null) return "No satellite to mute yet";
   if (lookedAfter && !lookedAfter.connected) return notConnected(lookedAfter);
   if (lookedAfter && lookedAfter.push_to_talk) {
-    return `${capitalised(spokenOf(lookedAfter))} only listens when its key is pressed, so there's nothing to mute`;
+    return `${nameOf(lookedAfter)} only listens when its key is pressed, so there's nothing to mute`;
   }
   return null;
 }
@@ -2405,11 +2424,6 @@ async function finishSignIn(service, reload) {
 // approve (the PC, with Windows Hello), the approval settings, drawn with the others, and the
 // recent approvals. Through NPM Nova refuses all of it, so it isn't asked for and only that is said.
 
-// A satellite which can approve, as it's said: "the PC".
-function spokenOf(satellite) {
-  return satellite.spoken || satellite.name;
-}
-
 async function loadApprovals() {
   const npm = Boolean(loginState && loginState.route === "npm");
   document.getElementById("approvals-body").hidden = npm;
@@ -2552,16 +2566,16 @@ function passkeyRow(passkey) {
 function approverRow(satellite) {
   const row = element("li");
   const what = element("span", undefined, "what");
-  // As it's said - "The PC" - with its machine name, as the Satellites section has it, under it.
-  what.append(element("span", capitalised(spokenOf(satellite)), "name"));
-  what.append(element("span", `${satellite.name} · ${satellite.connected ? "Connected" : "Not connected"}`, "detail"));
+  // As it's said - "The PC" - which is how the Satellites section heads it too.
+  what.append(element("span", nameOf(satellite), "name"));
+  what.append(element("span", satellite.connected ? "Connected" : NOT_CONNECTED, "detail"));
   const actions = element("span", undefined, "actions");
   const choice = element("label", undefined, "choice");
   const words = element("span", "Can approve");
   const box = element("input");
   Object.assign(box, { type: "checkbox", checked: Boolean(satellite.can_approve) });
   box.setAttribute("role", "switch");
-  box.setAttribute("aria-label", `${capitalised(spokenOf(satellite))} can approve`);
+  box.setAttribute("aria-label", `${nameOf(satellite)} can approve`);
   // Off while its change is out, so it can't be flipped back and forth under a request still waiting.
   box.addEventListener("change", async () => {
     box.disabled = true;
@@ -2597,7 +2611,7 @@ function answeredBy(by) {
   if (by === "phone") return "Your phone";
   if (by === "trust") return "Covered by an approval just before";
   const satellite = approvals.satellites.find((one) => one.name === by);
-  return satellite ? capitalised(spokenOf(satellite)) : by;
+  return satellite ? nameOf(satellite) : by;
 }
 
 // One approval: what it was for, when, who answered and how it ended.
@@ -3551,8 +3565,8 @@ function showRunsOn(chosen) {
   const field = document.getElementById("routine-satellite-field");
   field.hidden = satellites.length < 2;
   const fallback = satellites.find((satellite) => satellite.default);
-  const options = [new Option(fallback ? `The default (${fallback.name})` : "The default", ""),
-                   ...satellites.map((satellite) => new Option(satellite.name, satellite.name))];
+  const options = [new Option(fallback ? `The default (${spokenOf(fallback)})` : "The default", ""),
+                   ...satellites.map((satellite) => new Option(nameOf(satellite), satellite.name))];
   document.getElementById("routine-satellite").replaceChildren(...options);
   // A satellite since removed is no longer offered, so it starts at the default.
   document.getElementById("routine-satellite").value = satellites.some((satellite) => satellite.name === chosen) ? chosen : "";
@@ -4221,7 +4235,8 @@ function currentView() {
     spotify: worked.music && music ? (!music.spotify ? "off" : music.spotify.signed_in ? "in" : "out") : null,
     routines: state ? state.routines.length : null,
     updates: state && state.updates ? { machines: updateMachines(state.updates) } : null,
-    satellites: readable ? state.satellites.map((one) => ({ name: one.name, connected: Boolean(one.connected),
+    satellites: readable ? state.satellites.map((one) => ({ name: one.name, spoken: spokenOf(one),
+                                                            connected: Boolean(one.connected),
                                                             isDefault: Boolean(one.default) })) : null,
     voice: Number.isFinite(volume) ? Math.round(volume) : null,
     webSearch: typeof searching === "boolean" ? searching : null,

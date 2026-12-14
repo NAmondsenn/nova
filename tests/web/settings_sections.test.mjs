@@ -694,13 +694,15 @@ test("adding a passkey at a plain http address says which address it can be adde
                + "and the brain's name on your tailnet, once HTTPS certificates are on in Tailscale's admin page.");
 });
 
-test("a satellite which can approve is named as it's said, with its machine name under it", async () => {
+test("a satellite which can approve is named as it's said, with whether it's connected under it and no machine name", async () => {
   const shown = page();
   await arrived(shown);
   await shown.context.loadApprovals();
   const texts = descendants(shown.node("approvers")).map((one) => one.text).filter(Boolean);
   assert.equal(texts.includes("The PC"), true);
-  assert.equal(texts.includes("pc · Connected"), true);
+  assert.equal(texts.includes("Connected"), true);
+  // Its machine name is for the Satellites section, where it is what's typed.
+  assert.equal(texts.some((text) => /\bpc\b/.test(text)), false);
 });
 
 // What a part says before its first answer, and if that answer fails.
