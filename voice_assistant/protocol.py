@@ -130,7 +130,8 @@ brain's to the satellite, without the password itself ever being sent:
 
     hello  {name, hostname, sample_rate, unclean, nonce, speaker?, push_to_talk?, machine?,
             saves_notes?, media_controls?, opens?, system_volume?, approves?,
-            conversations?, fresh?, feishin?, version?, updates?, update_format?}    (satellite; feishin:
+            conversations?, fresh?, slept?, feishin?, version?, updates?, update_format?}    (satellite; slept:
+            true when its computer has slept since the brain last let it in; feishin:
             true when its app can drive Feishin on its computer; version: the
             40-digit commit its code is, updates: true and update_format: "zip" or "bundle", said
             only together with a version; the version is said alone by a satellite which can't update)
@@ -382,7 +383,7 @@ def greet(stream: BinaryIO, name: str, hostname: str, password: str, sample_rate
           saves_notes: bool = False, media_controls: bool = False, opens: bool = False,
           system_volume: bool = False, approves: bool = False, conversations: bool = False,
           version: Optional[str] = None, update_format: Optional[str] = None,
-          fresh: bool = False, feishin: bool = False) -> Tuple[str, str]:
+          fresh: bool = False, feishin: bool = False, slept: bool = False) -> Tuple[str, str]:
     """
     The satellite's side of the handshake.
 
@@ -417,6 +418,8 @@ def greet(stream: BinaryIO, name: str, hostname: str, password: str, sample_rate
         fresh: Whether this is its first connection to the brain since its process started,
             which is what has the brain play it the ready sound - left out of the hello if False.
         feishin: Whether it can drive Feishin on its computer - left out of the hello if False.
+        slept: Whether its computer has slept since the brain last let it in, which is why that
+            connection went - left out of the hello if False.
 
     Returns:
         The satellite's nonce and the brain's, in that order: this connection's, which an
@@ -454,6 +457,8 @@ def greet(stream: BinaryIO, name: str, hostname: str, password: str, sample_rate
     # Only when it is, so the hello of a satellite which has been connected before is as it was.
     if fresh:
         extra["fresh"] = True
+    if slept:
+        extra["slept"] = True
     if feishin:
         extra["feishin"] = True
     # The version whenever there is one, so the brain knows a satellite's commit even if it
@@ -492,7 +497,8 @@ def admit(stream: BinaryIO, password_for: Callable[[str], Optional[str]]) -> Dic
         notes. The last two are None and False if the hello leaves them out or says what
         makes no sense, which never keeps a satellite out: they are extras. So are whether
         it opens things, whether it has system volume, whether it approves and whether it
-        knows conversations, whether this is its first connection since it started (fresh)
+        knows conversations, whether this is its first connection since it started (fresh),
+        whether its computer has slept since it was last let in (slept)
         and whether it can drive Feishin, each False in the same cases. Also its version (None unless it
         is a commit id), whether it updates (False unless it has a version and an
         update_format), its update_format (one of UPDATE_FORMATS, else None) and the
@@ -547,6 +553,7 @@ def admit(stream: BinaryIO, password_for: Callable[[str], Optional[str]]) -> Dic
     approves = _flag(name, hello, "approves", "approves")
     conversations = _flag(name, hello, "conversations", "knows conversations")
     fresh = _flag(name, hello, "fresh", "has only just started")
+    slept = _flag(name, hello, "slept", "slept")
     feishin = _flag(name, hello, "feishin", "can drive Feishin")
     version = hello.get("version")
     if version is not None and not (isinstance(version, str) and COMMIT.fullmatch(version)):
@@ -564,7 +571,8 @@ def admit(stream: BinaryIO, password_for: Callable[[str], Optional[str]]) -> Dic
     return {"name": name, "hostname": hostname, "sample_rate": sample_rate, "unclean": unclean,
             "speaker": speaker, "push_to_talk": push_to_talk, "machine": machine, "saves_notes": saves_notes,
             "media_controls": media_controls, "opens": opens, "system_volume": system_volume,
-            "approves": approves, "conversations": conversations, "fresh": fresh, "feishin": feishin,
+            "approves": approves, "conversations": conversations, "fresh": fresh, "slept": slept,
+            "feishin": feishin,
             "version": version,
             "updates": updates, "update_format": update_format, "nonces": (nonce, brain_nonce)}
 

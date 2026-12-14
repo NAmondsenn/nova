@@ -1734,6 +1734,17 @@ def test_the_satellite_says_it_can_drive_feishin():
         theirs.close()
 
 
+def test_whether_the_satellites_computer_slept_is_kept_as_it_said():
+    ours, theirs = socket.socketpair()
+    try:
+        assert RemoteSatellite(satellite_link.Stream(ours), dict(HELLO, slept=True)).slept is True
+        # One which doesn't say was awake all along, as far as the brain knows.
+        assert RemoteSatellite(satellite_link.Stream(ours), dict(HELLO)).slept is False
+    finally:
+        ours.close()
+        theirs.close()
+
+
 FEISHIN_STATE = {"song": {"id": "s1", "title": "Song", "artist": "Artist", "album": "Album", "duration": 215.5},
                  "playing": True, "position": 12.25, "volume": 40, "shuffle": False, "repeat": "off",
                  "queue": ["s0", "s1"], "index": 1, "start": 5, "length": 30}

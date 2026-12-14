@@ -399,6 +399,9 @@ class SatelliteLink:
         # Whether the next hello is the first since this process started, which the brain plays
         # the ready sound for. Cleared by the first connection which is let in, like _unclean.
         self._fresh = True
+        # Whether the computer has slept since the brain last let this in, said in each hello
+        # until one is let in, like the two above.
+        self._slept = False
         self._on_message = on_message
         self._on_connected = on_connected
         self._on_failure = on_failure
@@ -479,6 +482,7 @@ class SatelliteLink:
             if not asleep:
                 return False
             self._woke_at = monotonic()
+            self._slept = True
             with self._lock:
                 self._close_locked(told=True)
             # All a sleep gets, and no warning: for a laptop it is every day's business.
@@ -649,17 +653,22 @@ class SatelliteLink:
         """Connects and proves the password, leaving the socket and stream ready, and connected True."""
         sock = socket.create_connection(self.address, timeout=SOCKET_TIMEOUT)
         stream = Stream(sock)
+        # As it is now: a sleep noticed while this hello is on its way is the next one's to say.
+        slept = self._slept
         try:
             nonces = greet(stream, self.name, self.hostname, self.password, self.sample_rate, self._unclean,
                   self.speaker, self.push_to_talk, self.machine, self.saves_notes, self.media_controls,
                   opens=self.opens, system_volume=self.system_volume, approves=self.approves,
                   conversations=self.conversations, version=self.version,
-                  update_format=self.update_format, fresh=self._fresh, feishin=self.feishin)
+                  update_format=self.update_format, fresh=self._fresh, feishin=self.feishin,
+                  slept=slept)
         except BaseException:
             sock.close()
             raise
         self._unclean = False
         self._fresh = False
+        if slept:
+            self._slept = False
         with self._lock:
             if self._stopping.is_set():
                 sock.close()

@@ -118,6 +118,7 @@ def test_the_handshake_admits_a_satellite_which_knows_its_password():
                                 "push_to_talk": False, "machine": None, "saves_notes": False,
                                 "media_controls": False, "opens": False, "system_volume": False,
                                 "approves": False, "conversations": False, "fresh": False,
+                                "slept": False,
                                 "feishin": False, "version": None, "updates": False, "update_format": None,
                                 "nonces": outcome["brain"]["nonces"]}
     assert len(outcome["brain"]["nonces"]) == 2
@@ -261,6 +262,26 @@ def test_admit_reads_whether_a_hello_is_the_satellites_first_since_it_started():
 def test_a_fresh_which_isnt_true_or_false_is_taken_as_absent(said):
     # Only an extra, so it never keeps a satellite out.
     assert _admitted(fresh=said)["fresh"] is False
+
+
+def test_hello_says_slept_only_for_a_satellite_whose_computer_has_slept():
+    assert _hello_sent(slept=True)["slept"] is True
+    # Left out otherwise, so the hello of a satellite which stayed awake is as it was.
+    assert "slept" not in _hello_sent()
+    assert "slept" not in _hello_sent(slept=False)
+
+
+def test_admit_reads_whether_the_satellites_computer_slept():
+    # An old satellite says nothing, and is taken to have been awake all along.
+    assert _admitted()["slept"] is False
+    assert _admitted(slept=True)["slept"] is True
+    assert _admitted(slept=False)["slept"] is False
+
+
+@pytest.mark.parametrize("said", ["yes", 1, 0, None, ["x"]], ids=["text", "one", "zero", "null", "list"])
+def test_a_slept_which_isnt_true_or_false_is_taken_as_absent(said):
+    # Only an extra, so it never keeps a satellite out.
+    assert _admitted(slept=said)["slept"] is False
 
 
 def test_hello_says_media_controls_only_when_there_are_some():
@@ -482,7 +503,7 @@ def test_a_hello_without_a_speaker_still_connects():
                                               "machine": None, "saves_notes": False,
                                               "media_controls": False, "opens": False,
                                               "system_volume": False, "approves": False,
-                                              "conversations": False, "fresh": False,
+                                              "conversations": False, "fresh": False, "slept": False,
                                               "feishin": False, "version": None, "updates": False, "update_format": None}
     # Up to 64 characters, of any language.
     assert _admitted(speaker="x" * 64)["speaker"] == "x" * 64

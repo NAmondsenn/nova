@@ -622,6 +622,10 @@ class RemoteSatellite:
         # Whether this is its first connection since it started, which it is played the ready
         # sound for - False from a satellite which doesn't say.
         self.fresh: bool = bool(hello.get("fresh", False))
+        # Whether its computer has slept since it was last connected, so that connection went
+        # with the sleep rather than with the network - False from a satellite which doesn't
+        # say. What a sleep cut off is not to be carried on as if the link had only blinked.
+        self.slept: bool = bool(hello.get("slept", False))
         # Whether its echo canceller is taking Nova's own sound out, as it last said - False
         # until it does, so each connection starts as if nothing had been said.
         self.echo_ready: bool = False

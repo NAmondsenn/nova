@@ -246,7 +246,7 @@ def test_the_link_connects_and_reports_it(brain, make):
                              "speaker": None, "push_to_talk": False, "machine": None,
                              "saves_notes": False, "media_controls": False, "opens": False,
                              "system_volume": False, "approves": False, "conversations": False,
-                             "fresh": True, "feishin": False, "version": None, "updates": False,
+                             "fresh": True, "slept": False, "feishin": False, "version": None, "updates": False,
                              "update_format": None}]
 
     brain.say("listen")
@@ -610,6 +610,36 @@ def test_a_brain_lost_while_awake_is_still_a_warning(brain, make, caplog):
                                             (42 * 60, "42 minutes"), (3600, "1 hour"), (7.6 * 3600, "8 hours")])
 def test_a_sleeps_length_is_said_in_its_largest_unit(seconds, words):
     assert satellite_link._how_long(seconds) == words
+
+
+def test_the_hello_after_a_sleep_says_the_computer_slept_and_the_next_doesnt(brain, make, asleep):
+    # So the brain can tell a satellite which went to sleep from one whose link only blinked.
+    link, events, messages = make(brain.address)
+    link.start()
+    assert wait_for(lambda: len(brain.hellos) == 1 and link.connected)
+    asleep(600)
+    assert wait_for(lambda: len(brain.hellos) == 2 and link.connected)
+    brain.drop_everyone()
+    assert wait_for(lambda: len(brain.hellos) == 3)
+    assert [hello["slept"] for hello in brain.hellos] == [False, True, False]
+
+
+def test_a_hello_the_brain_refused_doesnt_use_up_the_word_that_it_slept(make, asleep):
+    # Only a connection which was let in has told the brain, as with its first since it started.
+    brain = FakeBrain(refuse=True)
+    try:
+        link, events, messages = make(brain.address)
+        link.start()
+        assert wait_for(lambda: brain.refused)
+        asleep(600)
+        assert wait_for(lambda: brain.refused[-1].get("slept") is True)
+        brain.refuse = False
+        assert wait_for(lambda: brain.hellos)
+        link.stop()
+    finally:
+        brain.close()
+    assert "slept" not in brain.refused[0]
+    assert brain.hellos[0]["slept"] is True
 
 
 def test_a_nap_too_short_for_the_brain_to_give_up_leaves_the_connection(brain, make, asleep):

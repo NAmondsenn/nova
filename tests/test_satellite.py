@@ -1408,8 +1408,8 @@ def test_the_away_report_is_sent_on_connecting(brain, make, tmp_path):
                              "unclean": True, "speaker": None,
                              "push_to_talk": False, "machine": "pi", "saves_notes": False,
                              "media_controls": False, "opens": False, "system_volume": False,
-                             "approves": False, "conversations": True, "fresh": True, "feishin": False,
-                             "version": None, "updates": False, "update_format": None}]
+                             "approves": False, "conversations": True, "fresh": True, "slept": False,
+                             "feishin": False, "version": None, "updates": False, "update_format": None}]
 
 
 def test_the_satellite_says_fresh_only_in_its_first_connection_since_it_started(brain, make):
