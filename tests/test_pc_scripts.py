@@ -407,10 +407,28 @@ def test_the_helper_installs_from_update_and_writes_the_commit():
     removed = code.index("Remove-Item -LiteralPath $confirmedFile")
     started = code.index("Start-ScheduledTask -TaskName 'Nova start'")
     waited = code.index("Test-Confirmed")
-    assert installed < commit < removed < started < code.index("$deadline")
+    assert installed < commit < removed < started < code.index("$before = [DateTime]::UtcNow")
     assert "Remove-Item -LiteralPath (Join-Path $folder 'new')" in code
     assert code.index("finally {") < code.index("Remove-Item -LiteralPath (Join-Path $folder 'new')")
     assert waited > 0
+
+
+def test_the_helpers_three_minutes_are_awake_in_one_stretch():
+    """A deadline by the clock was met by a PC asleep past it the moment it woke, and the update taken back."""
+    code = helper_code()
+    assert "$deadline" not in code and "Get-Date" not in code
+    start = code.index("while (-not (Test-Confirmed) -and $waited -lt $confirmWait) {")
+    wait = code[start:code.index("if (-not (Test-Confirmed)) {")]
+    lines = [line.strip() for line in wait.splitlines()]
+    assert lines[:4] == ["while (-not (Test-Confirmed) -and $waited -lt $confirmWait) {",
+                         "$before = [DateTime]::UtcNow", "Start-Sleep -Seconds 1",
+                         "if (([DateTime]::UtcNow - $before).TotalSeconds -ge $sleptAtLeast) {"]
+    # A wait it slept through starts the count again, said once; any other counts one.
+    slept, counted = wait.index("$waited = 0"), wait.index("else { $waited++ }")
+    assert slept < counted
+    assert "if (-not $slept) { Write-Host 'The PC slept, so the 3 minutes start again each time it wakes' }" in wait
+    # The count starts from nothing, after the hold's wait has used the same name.
+    assert code[:start].rstrip().endswith("$waited = 0\n        $slept = $false")
 
 
 def test_the_helper_restores_and_restarts_without_confirmation():

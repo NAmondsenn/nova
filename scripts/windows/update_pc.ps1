@@ -10,8 +10,8 @@
 # stops both and a child of either would be stopped with them. It stops Nova, snapshots what
 # it is about to replace (previous\app, the three files which say how the venv was built, and
 # the whole venv only if the packages are about to change), runs the new code's install.ps1
-# -FromUpdate, notes the commit, starts "Nova start" and waits up to 3 minutes for the file
-# `confirmed` to hold the version: the new code writes it itself once it has reconnected to
+# -FromUpdate, notes the commit, starts "Nova start" and waits up to 3 minutes, awake, for the
+# file `confirmed` to hold the version: the new code writes it itself once it has reconnected to
 # the brain (voice_assistant/update_state.py). Nothing is written to result.json when it goes
 # well, as the new code writes that too.
 #
@@ -34,8 +34,11 @@
 
 $ErrorActionPreference = 'Stop'
 
-# How long the new code has to reconnect, in seconds.
+# How long the new code has to reconnect, in seconds the PC is awake in one stretch.
 $confirmWait = 180
+# How long a wait of one second may take by the clock before the PC is taken to have slept
+# through it, in seconds: the same ten seconds the satellite's link takes for a sleep.
+$sleptAtLeast = 10
 # How long to wait while the satellite says it is busy, in seconds, before stopping it anyway.
 $holdMost = 600
 
@@ -152,8 +155,23 @@ try {
         # An old one would be taken for the new code's own say-so.
         Remove-Item -LiteralPath $confirmedFile -Force -ErrorAction SilentlyContinue
         Start-ScheduledTask -TaskName 'Nova start'
-        $deadline = (Get-Date).AddSeconds($confirmWait)
-        while (-not (Test-Confirmed) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
+        # The 3 minutes are counted in waits of a second, and start again whenever one took far
+        # longer by the clock: the PC slept through it. A deadline by the clock was met by a PC
+        # asleep past it the moment it woke, before the new code could reach the brain. So the
+        # update waits, unjudged, until the PC is awake. UTC, so summer time is no jump; a clock
+        # put back counts as a second.
+        $waited = 0
+        $slept = $false
+        while (-not (Test-Confirmed) -and $waited -lt $confirmWait) {
+            $before = [DateTime]::UtcNow
+            Start-Sleep -Seconds 1
+            if (([DateTime]::UtcNow - $before).TotalSeconds -ge $sleptAtLeast) {
+                if (-not $slept) { Write-Host 'The PC slept, so the 3 minutes start again each time it wakes' }
+                $slept = $true
+                $waited = 0
+            }
+            else { $waited++ }
+        }
         if (-not (Test-Confirmed)) {
             $failure = "The new code didn't reconnect to the brain within 3 minutes, so it was taken back."
         }

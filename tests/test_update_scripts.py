@@ -245,6 +245,68 @@ def test_a_failure_is_kept_in_failed_json_for_the_brains_next_offer(tmp_path):
     assert UpdateState(str(folder)).failed_before(two) == result["error"]
 
 
+def stub_clock(tmp_path, asleep: str, confirms_at: int = 0, pi=None, folder=None):
+    """
+    Stand-ins for sleep and date: each wait of a second moves a clock file on by a second, or
+    by an hour for the waits numbered in asleep (the machine slept through them), and the wait
+    numbered confirms_at confirms what the clone holds, as the new code does once it reconnects.
+    """
+    bin_directory = tmp_path / "bin"
+    bin_directory.mkdir(exist_ok=True)
+    confirm = (f'if [ "$count" = {confirms_at} ]; then git -C "{pi}" rev-parse HEAD > "{folder}/confirmed"; fi\n'
+               if confirms_at else "")
+    (bin_directory / "sleep").write_text(
+        "#!/bin/bash\n"
+        f'count=$(( $(cat "{tmp_path}/sleeps" 2> /dev/null || echo 0) + 1 ))\n'
+        f'echo "$count" > "{tmp_path}/sleeps"\n'
+        "step=1\n"
+        f'for asleep in {asleep}; do if [ "$asleep" = "$count" ]; then step=3600; fi; done\n'
+        f'echo $(( $(cat "{tmp_path}/clock" 2> /dev/null || echo 1000000) + step )) > "{tmp_path}/clock"\n'
+        + confirm)
+    (bin_directory / "date").write_text(
+        "#!/bin/bash\n"
+        f'if [ "$1" = +%s ]; then cat "{tmp_path}/clock" 2> /dev/null || echo 1000000; exit 0; fi\n'
+        'exec /bin/date "$@"\n')
+    for name in ("sleep", "date"):
+        (bin_directory / name).chmod(0o755)
+
+
+def test_a_wait_the_satellite_slept_through_starts_the_three_minutes_again(tmp_path):
+    brain, pi, one, two = setup_world(tmp_path)
+    stub_clock(tmp_path, asleep="2")
+    process, folder, result = run_script(tmp_path, pi, two, bundle_of(brain, tmp_path), mode="silent")
+    # One wait, the one it slept through, then the two of NOVA_CONFIRM_WAIT awake, then taken back.
+    assert (tmp_path / "sleeps").read_text().strip() == "4"
+    assert result["error"] == "The new code didn't reconnect to the brain within 3 minutes, so it was taken back."
+    assert git(pi, "rev-parse", "HEAD") == one
+
+
+def test_new_code_which_reconnects_once_the_satellite_is_awake_is_kept(tmp_path):
+    brain, pi, one, two = setup_world(tmp_path)
+    folder = tmp_path / "updates"
+    stub_clock(tmp_path, asleep="2 4", confirms_at=5, pi=pi, folder=folder)
+    process, folder, result = run_script(tmp_path, pi, two, bundle_of(brain, tmp_path), mode="silent")
+    assert result is None, process.stdout + process.stderr
+    assert git(pi, "rev-parse", "HEAD") == two
+    # Said once, not at every jump.
+    assert process.stdout.count("start again") == 1
+
+
+def test_the_three_update_scripts_give_the_new_code_the_same_three_minutes_awake():
+    mac = (ROOT / "scripts" / "mac" / "update_mac.sh").read_text()
+    pc = (ROOT / "scripts" / "windows" / "update_pc.ps1").read_text()
+    for script in (SCRIPT.read_text(), mac):
+        assert 'CONFIRM_WAIT="${NOVA_CONFIRM_WAIT:-180}"' in script
+        assert "SLEPT_AT_LEAST=10\n" in script
+        assert "before=$(date +%s)\n    sleep 1\n" in script
+        assert 'if [ $(( $(date +%s) - before )) -ge "$SLEPT_AT_LEAST" ]; then' in script
+    assert "$confirmWait = 180\n" in pc and "$sleptAtLeast = 10\n" in pc
+    assert "$before = [DateTime]::UtcNow\n            Start-Sleep -Seconds 1\n" in pc
+    assert "if (([DateTime]::UtcNow - $before).TotalSeconds -ge $sleptAtLeast) {" in pc
+    # Never a deadline by the clock, which a machine asleep past it meets as it wakes.
+    assert "$deadline" not in pc and "Get-Date" not in pc
+
+
 def test_update_sh_is_told_where_the_satellite_holds_it_off(tmp_path):
     brain, pi, one, two = setup_world(tmp_path)
     process, folder, result = run_script(tmp_path, pi, two, bundle_of(brain, tmp_path))

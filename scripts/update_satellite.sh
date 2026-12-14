@@ -19,7 +19,11 @@ project="${1:?project}"
 version="${2:?version}"
 bundle="${3:?bundle}"
 folder="${4:?folder}"
+# How long the new code has to reconnect, in seconds awake in one stretch.
 CONFIRM_WAIT="${NOVA_CONFIRM_WAIT:-180}"
+# How long a wait of one second may take by the clock before the machine is taken to have
+# slept through it, in seconds: the same ten seconds the satellite's link takes for a sleep.
+SLEPT_AT_LEAST=10
 SERVICE_NAME="voice-assistant"
 
 # The bundle is the brain's to send once, so it goes whatever happens.
@@ -123,14 +127,27 @@ if [ "$status" != 0 ]; then
 fi
 
 confirmed() { [ "$(cat "${folder}/confirmed" 2> /dev/null)" = "$version" ]; }
+# The 3 minutes are counted in waits of a second, and start again whenever one took far longer
+# by the clock, as the Mac's and the PC's do: there it means the computer slept, and wakes too
+# short for the new code to reach the brain mustn't add up to a verdict. A Pi doesn't sleep, so
+# here it is only a clock put forward, which costs the wait a few minutes more. A clock put back
+# counts as a second.
 waited=0
+slept=no
 while [ "$waited" -lt "$CONFIRM_WAIT" ]; do
     if confirmed; then
         trap - HUP INT TERM
         exit 0
     fi
+    before=$(date +%s)
     sleep 1
-    waited=$((waited + 1))
+    if [ $(( $(date +%s) - before )) -ge "$SLEPT_AT_LEAST" ]; then
+        if [ "$slept" = no ]; then echo "The clock jumped during the wait, so the 3 minutes start again"; fi
+        slept=yes
+        waited=0
+    else
+        waited=$((waited + 1))
+    fi
 done
 if confirmed; then
     trap - HUP INT TERM
