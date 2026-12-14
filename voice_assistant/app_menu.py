@@ -19,10 +19,15 @@ REASONS: Dict[str, str] = {
     "unknown": "the brain doesn't know this {computer}. Add it on the settings page",
     # The brain's name wasn't found, which is Tailscale's to find.
     "no_name": "can't find the brain. Is Tailscale on?",
-    # It didn't answer, refused the connection, or hung up part way.
+    # It didn't answer, refused the connection, or hung up part way - first on a computer which
+    # knows it is away from home, where the brain is only reached through Tailscale.
+    "no_answer_away": "can't reach the brain from here. Is Tailscale on?",
     "no_answer": "the brain isn't answering",
     # Not connected, with no try having failed yet: starting, or only just lost.
     "not_connected": "not connected",
+    # Nothing wrong, so last: where the brain takes this computer to be, which decides where
+    # what is set at it rings.
+    "away": "away from home",
 }
 
 

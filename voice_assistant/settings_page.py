@@ -920,7 +920,8 @@ class SettingsPage:
     def _satellites(self, names: List[str]) -> List[Dict]:
         """
         Each satellite the brain lets in, whether it's the default, and whether it's
-        connected - with what it's doing, its mute, whether it records on a press of a
+        connected - with whether it has said its computer is away from home, what it's
+        doing, its mute, whether it records on a press of a
         key, whether it travels with the user, what machine it is (None if it hasn't said),
         whether it saves notes, the other names he has given it, what the brain calls it in a reply and, if Spotify is the
         player, the speaker it plays on. Never its password. Its shortcut, as written, and whether another
@@ -963,6 +964,8 @@ class SettingsPage:
             can_feishin = session is not None and bool(session.satellite.feishin)
             set_to_feishin = rooms.music_in(name) == "feishin"
             found.append({"name": name, "spoken": spoken[name], "connected": session is not None,
+                          # A computer which said it is away from home - never one not connected.
+                          "away": self.brain.away(name),
                           "activity": session.activity if session is not None else "idle",
                           "muted": session is not None and session.muted, "default": name == default,
                           "spotify_speaker": speaker, "push_to_talk": rooms.push_to_talk(name),

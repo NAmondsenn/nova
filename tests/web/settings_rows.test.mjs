@@ -1019,6 +1019,16 @@ test("a satellite whose room isn't known says what Nova needs to know it", async
                + `${detailsOf(satelliteRow(shown, "pc")).includes(line)}`, "false true");
 });
 
+test("a satellite's row says when its computer is away from home, and what that means for its timers", async () => {
+  const seen = MACHINES_SEEN.map((one) => ({ ...one, away: one.name === "pc" }));
+  const shown = page({ state: { ...STATE, satellites: seen, satellite: "home-assistant" } });
+  await shown.context.load();
+  const away = (name) => detailsOf(satelliteRow(shown, name)).filter((line) => /Away/.test(line)).join("|");
+  assert.equal(away("pc"), "Away from home: timers and alarms set at it ring on it");
+  // Not one at home, nor one which isn't connected: the brain doesn't know where that is.
+  assert.equal(`${away("home-assistant")}|${away("mac")}|${away("lab")}`, "||");
+});
+
 test("a satellite's row has a box for what else it's called, which holds them as written and sends the text on change", async () => {
   const shown = page({ state: { ...STATE, satellites: MACHINES_SEEN, satellite: null } });
   await shown.context.load();

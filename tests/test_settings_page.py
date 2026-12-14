@@ -66,7 +66,7 @@ LOGIN = "you@example.com"
 
 # What the page says of a satellite nothing is known of: not what machine it is, what else it's called, whether it
 # saves notes or opens things, or which PC it is.
-UNKNOWN = {"machine": None, "area": None, "called": [], "saves_notes": False, "opens": False, "opens_on": True, "ready_sound": True, "apps_found": 0,
+UNKNOWN = {"away": False, "machine": None, "area": None, "called": [], "saves_notes": False, "opens": False, "opens_on": True, "ready_sound": True, "apps_found": 0,
            "music_in": "nova", "music_in_offered": False, "music_in_missing": False, "app_names": {}, "pc_device": None, "shortcut": "ctrl+alt+n", "shortcut_taken": False}
 
 
@@ -343,6 +343,9 @@ class FakeBrain:
 
     def spoken_name(self, name):
         return Brain.spoken_name(self, name)
+
+    def away(self, name):
+        return Brain.away(self, name)
 
     def run_routine(self, routine):
         self.ran.append(routine)
@@ -2657,6 +2660,15 @@ def test_the_page_lists_each_satellite(files):
          "spotify_speaker": None, "push_to_talk": False, "travels": False, **UNKNOWN}]
     # What's shown below is the default's, unless another is asked for.
     assert state["muted"] is False and page.state("kitchen")["muted"] is True
+
+
+def test_the_satellite_list_says_which_computer_is_away_from_home(files):
+    # It decides where that computer's timers ring, and the page showed it nowhere.
+    sessions = _two_satellites()
+    sessions["kitchen"].satellite = SimpleNamespace(speaker_name=None, feishin=False, connected=True, away=True)
+    page = _page(sessions=sessions, known=["bedroom", "kitchen", "garage"])
+    assert [(each["name"], each["away"]) for each in page.state()["satellites"]] == [
+        ("bedroom", False), ("kitchen", True), ("garage", False)]
 
 
 def test_the_satellite_list_marks_push_to_talk(files):

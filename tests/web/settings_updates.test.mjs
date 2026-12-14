@@ -143,13 +143,16 @@ test("the brain is listed first, then each satellite by name, with its commit, d
   assert.match(lines[2], /Up to date/);
 });
 
-test("a satellite which is away says so beside the version it last had", () => {
+test("a satellite which isn't connected says so beside the version it last had", () => {
   const shown = page();
   shown.context.showUpdates(updates());
-  const away = said(rows(shown)[2]);
-  assert.match(away, /Away/);
-  assert.match(away, /ccccccc/);
-  assert.doesNotMatch(said(rows(shown)[1]), /Away/);
+  const badges = (row) => all(row, "span").filter((span) => /badge/.test(span.className)).map((span) => span.textContent);
+  // It said "Away", which everywhere else is where a computer is: one asleep on the desk at
+  // home was "Away", and one connected from a cafe was not.
+  assert.equal(badges(rows(shown)[2]).join("|"), "Not connected");
+  assert.match(said(rows(shown)[2]), /ccccccc/);
+  assert.equal(badges(rows(shown)[1]).join("|"), "");
+  assert.doesNotMatch(rows(shown).map(said).join("|"), /Away/);
 });
 
 test("each state of a satellite is said in words", () => {

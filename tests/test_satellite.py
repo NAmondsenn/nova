@@ -5984,6 +5984,28 @@ def test_a_change_of_network_is_told_within_one_look(brain, make, mac, where, mo
     assert wait_for(lambda: told_home(brain) == [True, False, True])
 
 
+def test_a_mac_away_from_home_shows_it_and_points_at_tailscale_when_the_brain_doesnt_answer(brain, make, mac,
+                                                                                            where, monkeypatch):
+    # The brain was told, and nothing on the Mac showed what it had been told.
+    monkeypatch.setattr(satellite, "machine_kind", lambda: "mac")
+    monkeypatch.setattr(satellite, "WHEREABOUTS_EVERY", 0.05)
+    made = tray_pressable(brain, make)
+    brain.say("state", volumes={}, muted=False, app={"home_network": "192.0.2.0/24"})
+    assert wait_for(lambda: told_home(brain) == [True])
+    assert made._app_state().reason is None
+    told = len(made.tray.changes)
+    where.source = "198.51.100.7"
+    assert wait_for(lambda: told_home(brain) == [True, False])
+    assert wait_for(lambda: made._app_state().reason == "away" and len(made.tray.changes) > told)
+
+    # With no answer from away, Tailscale is the first thing to look at - which the Mac goes
+    # on knowing with no brain to tell.
+    brain.drop()
+    assert wait_for(lambda: made._app_state().reason == "no_answer_away")
+    where.source = "192.0.2.20"
+    assert wait_for(lambda: made._app_state().reason == "no_answer")
+
+
 def test_a_bad_home_network_is_logged_once_and_the_last_kept(brain, make, mac, where, monkeypatch, caplog):
     monkeypatch.setattr(satellite, "machine_kind", lambda: "mac")
     made = pressable(brain, make)

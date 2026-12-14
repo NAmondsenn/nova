@@ -109,6 +109,24 @@ def test_only_the_first_reason_in_the_order_is_shown():
     assert first_reason([None]) is None and first_reason([]) is None
 
 
+def test_a_mac_away_from_home_says_so_and_anything_wrong_is_said_instead():
+    # Where Nova took the Mac to be showed nowhere, though it decides where its timers ring.
+    away = ready._replace(mac=True, reason="away")
+    assert (icon(away), hover(away)) == ("ready", "Nova: away from home")
+    assert items(away)[:2] == [Item("reason", "Away from home", enabled=False), SEPARATOR]
+    # It is no fault, so it comes last.
+    assert list(REASONS)[-1] == "away"
+    assert first_reason(["away", "not_connected"]) == "not_connected"
+
+
+def test_a_brain_which_doesnt_answer_a_mac_away_from_home_points_at_tailscale():
+    # From away the brain is only reached through Tailscale, whatever its address is written as.
+    order = list(REASONS)
+    assert order.index("no_name") < order.index("no_answer_away") < order.index("no_answer")
+    wrong = ready._replace(connected=False, mac=True, reason="no_answer_away")
+    assert hover(wrong) == "Nova: can't reach the brain from here. Is Tailscale on?"
+
+
 def test_every_reason_fits_the_hover_windows_shows():
     # Windows cuts a hover at 127 characters, which would end a sentence part way.
     for kind in REASONS:

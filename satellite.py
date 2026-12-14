@@ -625,6 +625,9 @@ class Satellite:
         # tells the brain whether it's away, at once.
         self._home_networks: List[ipaddress.IPv4Network] = []
         self._whereabouts_wanted = threading.Event()
+        # Whether this computer is away from home, as it last worked out - with or without
+        # a brain to tell - for the tray to show. False until it knows.
+        self._away = False
 
         # Made in run(), once it's known whether the last run stopped properly.
         self.link: Optional[SatelliteLink] = None
@@ -1801,6 +1804,9 @@ class Satellite:
         connected = link is not None and link.connected
         # Why not, as far as the link knows - which is nothing until a try has failed.
         no_brain = None if connected else (link.failure if link is not None else None) or "not_connected"
+        if no_brain == "no_answer" and self._away:
+            # From away the brain is reached through Tailscale alone, so that is where to look.
+            no_brain = "no_answer_away"
         return AppState(
             connected=connected,
             mic_muted=self._mic_for_the_tray(opening),
@@ -1814,7 +1820,7 @@ class Satellite:
             # So the menu says "Start at login", and shows the shortcut as macOS does.
             mac=mac,
             # Everything which is wrong, for the one which wins to be shown - see app_menu.REASONS.
-            reason=first_reason([no_brain]),
+            reason=first_reason([no_brain, "away" if self._away else None]),
         )
 
     def _mic_for_the_tray(self, opening: bool) -> Optional[bool]:
@@ -2171,6 +2177,9 @@ class Satellite:
                 if home is None and told[1] is not None:
                     # No home network any more, after one was known: what the brain takes on its own.
                     home = True
+                if home is not None and self._away == home:
+                    self._away = not home
+                    self._tray_changed()
                 link = self.link
                 if home is not None and told != (connection, home) and link is not None:
                     # Not noted as told if it wasn't sent, so the next look, or connection, tries again.
