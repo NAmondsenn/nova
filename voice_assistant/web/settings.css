@@ -1059,8 +1059,10 @@ input[type="range"]:focus-visible::-moz-range-thumb {
 .settings-of { margin-top: 24px; }
 .heading + .settings-of { margin-top: 0; }
 
-/* The same with something hidden between them - Journeys' count of asks, while there is none. */
-.heading + [hidden] + .settings-of { margin-top: 0; }
+/* The same with something hidden between them - the note said until Nova's first answer, and
+   Journeys' count of asks, while there is none. */
+.heading + [hidden] + .settings-of,
+.heading + [hidden] + [hidden] + .settings-of { margin-top: 0; }
 
 /* A section whose settings have no sub-heading: the fields have the whole width. */
 .group.bare { grid-template-columns: minmax(0, 1fr); }
