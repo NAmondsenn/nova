@@ -28,14 +28,17 @@ the repository's checkout, which is public, as it says when you talked to Nova a
 Before training on everything, it says how the check does on clips it hasn't learnt
 from: --rounds times, a quarter of each kind of clip is held back and the rest trained
 on, and a held-back clip counts as kept if any moment of it the wake model scored 0.5
-or more passes the check - at 0.2, 0.3 and 0.5, the settings worth choosing between. A
-clip with no such moment when it's scored again is counted on its own line. The
+or more passes the check - at 0.2, 0.3 and 0.5, the settings worth choosing between, and
+at the satellite's own setting if it's another. A clip with no such moment when it's
+scored again is counted on its own line. The
 recordings are always trained on, and each run gives the same results as the last.
 Then it trains on everything and saves the check, readable by you only, as
 ~/.local/share/nova/voice_check.json, keeping the one before as voice_check.json.previous
 and the one before that as voice_check.json.previous-2.
 The satellite loads it when it starts - any start, so a check which kept under 90% of the
-held-back requests at 0.2 isn't saved at all, unless --force says to.
+held-back requests isn't saved at all, unless --force says to. That is judged at how sure
+the check must be as the settings page last told the satellite, which it keeps - or at 0.2,
+Nova's default, if it was never told, or the check is switched off - and it says which.
 
 It deletes nothing. Once you're happy with the check, the recordings and the clips can
 be deleted, and wake_clips.keep switched back off.
@@ -56,7 +59,7 @@ sys.path.insert(0, PROJECT_DIRECTORY)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from record_wake_samples import HEY_NOVA_FOLDER, MIN_SCORE, NOT_HEY_NOVA_FOLDER, RATE
-from voice_assistant import storage, voice_check, wake_clips
+from voice_assistant import paths, storage, voice_check, wake_clips
 
 # Where record_wake_samples.py and the satellite keep what's trained on.
 WAKE_FOLDER = os.path.dirname(wake_clips.FOLDER)
@@ -75,16 +78,15 @@ ROUNDS = 20
 # user's requests through in the trial (0.2) to stopping the most false wakes (0.5).
 SETTINGS = (0.2, 0.3, 0.5)
 
-# The share of the held-back requests a check must keep at GUARD_SETTING to be saved,
-# without --force. A labels file with pos and neg swapped keeps none, and the satellite
-# would load it at its next restart of any kind - a reboot, the watchdog - and stop the
-# user. The trial's kept all 140.
+# The share of the held-back requests a check must keep to be saved, without --force, at
+# the setting the satellite would use it at (see guard_setting). A labels file with pos and
+# neg swapped keeps none, and the satellite would load it at its next restart of any kind -
+# a reboot, the watchdog - and stop the user. The trial's kept all 140.
 KEEP_AT_LEAST = 0.9
 
-# The setting a check is judged at for that: Nova's default, as the page's setting is
-# the brain's, which the Pi doesn't know. Only SETTINGS are counted, so it has to be one
-# of them - the tests check it is.
-GUARD_SETTING = voice_check.DEFAULT_THRESHOLD
+# Where the satellite keeps what the brain last sent it - fallback.StateCopy's file, not
+# imported from there as that would load the speaker - the voice check's setting among it.
+STATE_FILE = os.path.join(paths.DATA_DIR, "satellite_state.json")
 
 # openWakeWord works through audio 80ms at a time - wake_word.py's CHUNK_SAMPLES, which
 # isn't imported, so this file needn't load openWakeWord for --help or its tests.
@@ -99,6 +101,33 @@ LEAD_IN_SECONDS = 2
 
 # Each 80ms of a file: the wake word model's score, and its features for that moment.
 Steps = List[Tuple[float, np.ndarray]]
+
+
+def guard_setting(state_path: str = STATE_FILE) -> Tuple[float, str]:
+    """
+    The setting a check is judged at before it's saved: how sure it must be as the settings
+    page last told the satellite, which it keeps - or Nova's default if it was never told,
+    or the check is switched off there (0, at which every check would pass).
+
+    Args:
+        state_path: The satellite's saved state.
+
+    Returns:
+        The setting, and a sentence saying which it is, for the user.
+    """
+    try:
+        kept = (storage.load_json(state_path, {}) or {}).get("voice_check")
+    except (OSError, ValueError, AttributeError):
+        # Unreadable, the satellite takes it for nothing said too.
+        kept = None
+    if not voice_check.is_threshold(kept):
+        why = "the brain hasn't told this satellite a setting yet"
+    elif not kept:
+        why = "the settings page has the check switched off"
+    else:
+        return kept, f"Judging the check at {kept}, how sure it must be as the settings page last told this satellite."
+    default = voice_check.DEFAULT_THRESHOLD
+    return default, f"Judging the check at {default}, Nova's default, as {why}."
 
 
 def read_labels(path: str) -> Dict[str, str]:
@@ -228,10 +257,10 @@ def _share(count: int, total: int, things: str) -> str:
 
 
 def held_back(recordings: Tuple[List[Steps], List[Steps]], requests: List[Steps], false_wakes: List[Steps],
-              rounds: int, fit: Callable, show: Callable[[str], None]) -> Tuple[int, int]:
+              rounds: int, fit: Callable, show: Callable[[str], None], guard: float) -> Tuple[int, int]:
     """
     Says how the check does on clips it hasn't learnt from, holding back a quarter of
-    each kind of clip a number of times, at each of SETTINGS. A held-back clip with no
+    each kind of clip a number of times, at each of SETTINGS and the guard's. A held-back clip with no
     moment at MIN_SCORE or more, scored again from silence, couldn't have woken Nova
     whatever the check said, so it's counted on its own rather than as kept or stopped.
 
@@ -242,9 +271,10 @@ def held_back(recordings: Tuple[List[Steps], List[Steps]], requests: List[Steps]
         rounds: How many times.
         fit: openWakeWord's train_verifier_model.
         show: Shows the user a line.
+        guard: The setting the check is judged at - see guard_setting.
 
     Returns:
-        How many held-back requests were kept at GUARD_SETTING, and out of how many
+        How many held-back requests were kept at the guard's setting, and out of how many
         which could have woken it.
     """
     held_requests, held_false_wakes = len(requests) // 4, len(false_wakes) // 4
@@ -256,7 +286,8 @@ def held_back(recordings: Tuple[List[Steps], List[Steps]], requests: List[Steps]
     # The same clips held back each run - and the features and the training are the same
     # each run too - so the results only change when the files or the labels do.
     rng = np.random.default_rng(0)
-    kept = {setting: [0, 0] for setting in SETTINGS}
+    settings = sorted(set(SETTINGS) | {guard})
+    kept = {setting: [0, 0] for setting in settings}
     reached, unheard = [0, 0], [0, 0]
     for _ in range(rounds):
         out_requests = set(rng.permutation(len(requests))[:held_requests])
@@ -271,27 +302,28 @@ def held_back(recordings: Tuple[List[Steps], List[Steps]], requests: List[Steps]
                     unheard[side] += 1
                     continue
                 reached[side] += 1
-                for setting in SETTINGS:
+                for setting in settings:
                     kept[setting][side] += best >= setting
-    for setting in SETTINGS:
+    for setting in settings:
         requests_kept, false_wakes_kept = kept[setting]
         show(f"  at {setting}, kept {_share(requests_kept, reached[0], 'requests')} and stopped "
              f"{_share(reached[1] - false_wakes_kept, reached[1], 'false wakes')}")
     if any(unheard):
         show(f"  {unheard[0]} requests and {unheard[1]} false wakes held back never scored {MIN_SCORE} or more "
              f"again, so they're left out")
-    return kept[GUARD_SETTING][0], reached[0]
+    return kept[guard][0], reached[0]
 
 
-def enough_kept(kept: int, reached: int, force: bool, show: Callable[[str], None]):
+def enough_kept(kept: int, reached: int, force: bool, show: Callable[[str], None], guard: float):
     """
     Refuses a check which kept too few of the held-back requests to be saved, unless forced.
 
     Args:
-        kept: How many held-back requests it kept at GUARD_SETTING.
+        kept: How many held-back requests it kept at the guard's setting.
         reached: Out of how many.
         force: Save it whatever, as --force says.
         show: Shows the user a line.
+        guard: That setting.
 
     Raises:
         ValueError: It kept under KEEP_AT_LEAST of them, or there were none to tell by,
@@ -300,7 +332,7 @@ def enough_kept(kept: int, reached: int, force: bool, show: Callable[[str], None
     if not reached:
         problem = "there were no held-back requests to tell how it does"
     elif kept < KEEP_AT_LEAST * reached:
-        problem = (f"kept only {_share(kept, reached, 'held-back requests')} at {GUARD_SETTING}, "
+        problem = (f"kept only {_share(kept, reached, 'held-back requests')} at {guard}, "
                    f"under {round(100 * KEEP_AT_LEAST)}%")
     else:
         return
@@ -349,7 +381,7 @@ def _wavs(folder: str) -> List[str]:
 
 def train(wake_folder: str, labels_path: str, check_path: str, model: str, extract: Callable[[str], Steps],
           rounds: int = ROUNDS, show: Callable[[str], None] = print, fit: Optional[Callable] = None,
-          force: bool = False) -> dict:
+          force: bool = False, guard: float = voice_check.DEFAULT_THRESHOLD) -> dict:
     """
     Trains the check on the recordings and the labelled clips, says how it does on
     held-back clips, and saves it - if it kept enough of them - keeping the last one.
@@ -365,6 +397,7 @@ def train(wake_folder: str, labels_path: str, check_path: str, model: str, extra
         show: Shows the user a line.
         fit: openWakeWord's train_verifier_model, unless it's a test.
         force: Save it even if it kept too few held-back requests - see enough_kept.
+        guard: The setting it's judged at for that - see guard_setting.
 
     Returns:
         The check's data, as saved.
@@ -399,7 +432,7 @@ def train(wake_folder: str, labels_path: str, check_path: str, model: str, extra
     requests = [extract(os.path.join(clips_folder, name)) for name in pos]
     false_wakes = [extract(os.path.join(clips_folder, name)) for name in neg]
 
-    enough_kept(*held_back(recordings, requests, false_wakes, rounds, fit, show), force, show)
+    enough_kept(*held_back(recordings, requests, false_wakes, rounds, fit, show, guard), force, show, guard)
 
     pipeline = fit(*training_set(recordings[0] + requests, recordings[1] + false_wakes))
     counts = {HEY_NOVA_FOLDER: len(hey_nova), NOT_HEY_NOVA_FOLDER: len(not_hey_nova), "pos": len(pos),
@@ -442,7 +475,7 @@ def parse_arguments(argv: Optional[List[str]] = None) -> argparse.Namespace:
                         help=f"how many times clips are held back to say how it does (default {ROUNDS})")
     parser.add_argument("--force", action="store_true",
                         help=f"save the check even if it keeps under {round(100 * KEEP_AT_LEAST)}%% of the "
-                             f"held-back requests at {GUARD_SETTING}")
+                             "held-back requests at the satellite's setting")
     return parser.parse_args(argv)
 
 
@@ -459,12 +492,14 @@ def main():
         # would leave the user waiting to see how far it's got.
         print(line, flush=True)
 
+    guard, said = guard_setting(STATE_FILE)
+    show(said)
     # The same wake word model as Nova, so the features are the ones it scores the check on.
     detector = WakeWordDetector(config=Config())
     try:
         train(WAKE_FOLDER, arguments.labels, voice_check.FILE, detector.wake_word_key,
               lambda path: steps(read_wav(path), detector.model, detector.wake_word_key),
-              rounds=arguments.rounds, show=show, force=arguments.force)
+              rounds=arguments.rounds, show=show, force=arguments.force, guard=guard)
     except (OSError, ValueError) as e:
         sys.exit(f"Couldn't train the voice check: {e}")
 

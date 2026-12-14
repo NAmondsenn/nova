@@ -409,19 +409,87 @@ def test_a_check_which_stops_the_users_held_back_requests_isnt_saved(tmp_path):
     assert not os.path.exists(str(check_path) + ".previous")
 
 
-def test_the_check_is_judged_at_novas_default_which_is_one_of_the_settings_counted():
-    # Were it not one of them, nothing would be counted at it, and every check refused.
-    assert train.GUARD_SETTING == voice_check.DEFAULT_THRESHOLD
-    assert train.GUARD_SETTING in train.SETTINGS
+def test_novas_default_is_one_of_the_settings_counted():
+    assert voice_check.DEFAULT_THRESHOLD in train.SETTINGS
 
 
-def test_a_check_is_refused_by_what_it_kept_at_the_guards_setting(tmp_path, monkeypatch):
-    monkeypatch.setattr(train, "GUARD_SETTING", 0.5)
+def test_a_check_is_refused_by_what_it_kept_at_the_guards_setting(tmp_path):
     wake, labels, users = _wake_folder(tmp_path)
     # Every moment scores 0.3, so passes at 0.2 and 0.3, and is stopped at 0.5.
     with pytest.raises(ValueError, match=r"kept only 0 of 8 held-back requests \(0%\) at 0.5"):
         train.train(str(wake), str(labels), str(tmp_path / "voice_check.json"), "hey_nova", Extract(users),
-                    rounds=4, show=lambda line: None, fit=FakeFit(score=0.3))
+                    rounds=4, show=lambda line: None, fit=FakeFit(score=0.3), guard=0.5)
+
+
+def test_a_setting_which_isnt_one_of_the_three_shown_is_counted_too(tmp_path):
+    # The page's setting can be any from 0 to 0.99: were it not counted, every check would be refused.
+    wake, labels, users = _wake_folder(tmp_path)
+    shown = []
+    with pytest.raises(ValueError, match=r"kept only 0 of 8 held-back requests \(0%\) at 0.35"):
+        train.train(str(wake), str(labels), str(tmp_path / "voice_check.json"), "hey_nova", Extract(users),
+                    rounds=4, show=shown.append, fit=FakeFit(score=0.3), guard=0.35)
+    assert [line.split(",")[0] for line in shown if line.startswith("  at ")] == [
+        "  at 0.2", "  at 0.3", "  at 0.35", "  at 0.5"]
+
+    train.train(str(wake), str(labels), str(tmp_path / "voice_check.json"), "hey_nova", Extract(users),
+                rounds=4, show=lambda line: None, fit=FakeFit(score=0.4), guard=0.35)
+    assert voice_check.load(str(tmp_path / "voice_check.json")) is not None
+
+
+def _state(tmp_path, text):
+    path = tmp_path / "satellite_state.json"
+    path.write_text(text)
+    return str(path)
+
+
+def test_a_check_is_judged_at_the_setting_the_brain_last_sent_this_satellite(tmp_path):
+    # It was judged at 0.2 whatever the page said, as if the Pi couldn't know: it keeps what the brain sent.
+    path = _state(tmp_path, '{"volumes": {}, "muted": false, "voice_check": 0.35}')
+    assert train.guard_setting(path) == (0.35, "Judging the check at 0.35, how sure it must be as the settings "
+                                               "page last told this satellite.")
+
+
+@pytest.mark.parametrize("text, why", [
+    (None, "the brain hasn't told this satellite a setting yet"),
+    ('{"volumes": {}, "muted": false}', "the brain hasn't told this satellite a setting yet"),
+    ('{"voice_check": "0.3"}', "the brain hasn't told this satellite a setting yet"),
+    ("not json", "the brain hasn't told this satellite a setting yet"),
+    ('{"voice_check": 0}', "the settings page has the check switched off"),
+])
+def test_with_no_setting_kept_or_the_check_switched_off_it_is_judged_at_novas_default(tmp_path, text, why):
+    path = _state(tmp_path, text) if text is not None else str(tmp_path / "none.json")
+    assert train.guard_setting(path) == (0.2, f"Judging the check at 0.2, Nova's default, as {why}.")
+
+
+def test_the_setting_is_read_where_the_satellite_keeps_it():
+    import inspect
+
+    from voice_assistant import fallback
+    assert train.STATE_FILE == inspect.signature(fallback.StateCopy).parameters["path"].default
+
+
+def test_the_trainer_says_which_setting_it_judges_at_and_judges_at_it(tmp_path, monkeypatch, capsys):
+    import sys
+
+    class Detector:
+        wake_word_key = "hey_nova"
+        model = None
+
+        def __init__(self, config):
+            pass
+
+    monkeypatch.setitem(sys.modules, "voice_assistant.wake_word", types.SimpleNamespace(WakeWordDetector=Detector))
+    monkeypatch.setattr("voice_assistant.config.Config", lambda: None)
+    monkeypatch.setattr(train, "STATE_FILE", _state(tmp_path, '{"voice_check": 0.35}'))
+    monkeypatch.setattr(sys, "argv", ["train_voice_check.py"])
+    trained = []
+    monkeypatch.setattr(train, "train", lambda *args, **kwargs: trained.append(kwargs))
+
+    train.main()
+
+    assert trained[0]["guard"] == 0.35
+    assert "Judging the check at 0.35, how sure it must be as the settings page last told this satellite." in (
+        capsys.readouterr().out)
 
 
 def test_with_too_few_clips_to_tell_it_isnt_saved(tmp_path):
