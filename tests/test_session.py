@@ -7597,7 +7597,8 @@ def test_a_wake_word_over_a_reply_listened_over_still_stops_it(brain, connect, m
     assert wait_for(lambda: _stopped(pi, reply))
     assert wait_for(lambda: len(session.conversation.heard) >= 3, seconds=TURNS)
     assert session.conversation.heard[2] == ("What about Tuesday?", False)
-    assert session.conversation.started == [False, False, True]
+    # The turn after it may have begun by now: the satellite finishes the third reply as soon as it has it all.
+    assert session.conversation.started[:3] == [False, False, True]
     _ended(session)
 
 
