@@ -79,7 +79,7 @@ UNAVAILABLE = {
     "notes": NO_NOTES,
     "computer": "There's no computer here to open things on.",
     "microphone": "The microphone can't be muted from here.",
-    "computer_mic": "This device's own microphone can't be muted by Nova.",
+    "computer_mic": "I can't mute a computer's microphone from here.",
     "mac": ONLY_AT_THE_MAC,
     # Switched off on the settings page - or, for the end, none on here - which only a race can
     # reach, as neither tool is offered then.

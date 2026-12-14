@@ -2671,20 +2671,30 @@ def test_the_ready_sound_isnt_played_to_a_satellite_it_is_switched_off_for(brain
 def test_an_unclean_satellite_is_told_to_the_phone(brain, connect):
     brain.ntfy = FakeNtfy()
     serving(brain)
-    clean = connect(brain)
+    clean = connect(brain, machine="pi")
     assert wait_for(lambda: clean.messages("phrase"))
     assert brain.ntfy.sent == []
 
     # Started again without having stopped properly - a crash, the watchdog, or the power.
-    connect(brain, unclean=True)
+    connect(brain, machine="pi", unclean=True)
     assert wait_for(lambda: brain.ntfy.sent)
-    assert brain.ntfy.sent == [("homelab", "Restarted",
-                                "Nova's bedroom satellite stopped unexpectedly, and has started again.")]
+    assert brain.ntfy.sent == [("homelab", "Restarted", "Nova on the Pi stopped unexpectedly, and has started again.")]
 
     # And not again straight away, if it keeps happening.
-    again = connect(brain, unclean=True)
+    again = connect(brain, machine="pi", unclean=True)
     assert wait_for(lambda: again.messages("phrase"))
     assert len(brain.ntfy.sent) == 1
+
+
+def test_an_unclean_satellite_is_told_to_the_phone_by_the_name_it_is_called(brain, connect):
+    # By what a reply calls it, never its machine's name - and as Nova, whatever the name setting says.
+    brain.ntfy, brain.name = FakeNtfy(), "Jarvis"
+    brain.rooms.seen("bedroom", True, "pc")
+    brain.rooms.set_called("bedroom", ["Desk"])
+    serving(brain)
+    connect(brain, machine="pc", push_to_talk=True, unclean=True)
+    assert wait_for(lambda: brain.ntfy.sent)
+    assert brain.ntfy.sent == [("homelab", "Restarted", "Nova on Desk stopped unexpectedly, and has started again.")]
 
 
 def test_a_satellite_with_the_wrong_password_is_logged_once_by_name(brain, connect, caplog):
@@ -3177,7 +3187,9 @@ def test_a_start_after_a_run_which_didnt_stop_properly_is_told_to_the_phone(brai
     brain._note_start()
     assert brain.ntfy.sent == []
 
-    # Started again without having stopped properly - a crash, or the watchdog.
+    # Started again without having stopped properly - a crash, or the watchdog. As Nova, whatever the name
+    # setting says.
+    brain.name = "Jarvis"
     brain._note_start()
     assert brain.ntfy.sent == [("homelab", "Restarted", "Nova stopped unexpectedly, and has started again.")]
 
@@ -3282,12 +3294,26 @@ def test_a_routine_more_than_an_hour_late_is_said_to_have_been_skipped(brain, co
     brain._run_timed(routine, time.time() - brain_module.MISSED_ROUTINE_GRACE - 1)
 
     serving(brain)
-    connect(brain)
+    connect(brain, machine="pi")
     bedroom = connected(brain)
     brain._catch_up_routines()
     assert wait_for(lambda: bedroom.announced)
-    assert bedroom.announced == ["Your 7 AM routine didn't run - I couldn't reach the speaker."]
+    assert bedroom.announced == ["Your 7 AM routine didn't run, as I couldn't reach the Pi."]
     assert bedroom.routines == []
+
+
+def test_a_skipped_routine_is_said_with_the_name_its_satellite_is_called(brain, connect):
+    routine = brain.routines.save(MORNING)["routine"]
+    brain._run_timed(routine, time.time() - brain_module.MISSED_ROUTINE_GRACE - 1)
+    brain.rooms.seen("bedroom", True, "pc")
+    brain.rooms.set_called("bedroom", ["Desk"])
+
+    serving(brain)
+    connect(brain, machine="pc", push_to_talk=True)
+    bedroom = connected(brain)
+    brain._catch_up_routines()
+    assert wait_for(lambda: bedroom.announced)
+    assert bedroom.announced == ["Your 7 AM routine didn't run, as I couldn't reach Desk."]
 
 
 def test_several_routines_skipped_are_said_together(brain, connect):
@@ -3295,11 +3321,11 @@ def test_several_routines_skipped_are_said_together(brain, connect):
         brain._run_timed(brain.routines.save(routine)["routine"], time.time() - 2 * brain_module.MISSED_ROUTINE_GRACE)
 
     serving(brain)
-    connect(brain)
+    connect(brain, machine="pi")
     bedroom = connected(brain)
     brain._catch_up_routines()
     assert wait_for(lambda: bedroom.announced)
-    assert bedroom.announced == ["Your 7 AM and 9:30 PM routines didn't run - I couldn't reach the speaker."]
+    assert bedroom.announced == ["Your 7 AM and 9:30 PM routines didn't run, as I couldn't reach the Pi."]
 
 
 def test_routines_said_to_have_been_skipped_are_kept_until_its_said(brain, connect):
@@ -3307,13 +3333,13 @@ def test_routines_said_to_have_been_skipped_are_kept_until_its_said(brain, conne
     routine = brain.routines.save(MORNING)["routine"]
     brain._run_timed(routine, time.time() - brain_module.MISSED_ROUTINE_GRACE - 1)
     serving(brain)
-    connect(brain)
+    connect(brain, machine="pi")
     bedroom = connected(brain)
     bedroom.said = False
 
     brain._catch_up_routines()
     assert wait_for(lambda: brain.routines.missed_satellites() == {"bedroom"})
-    assert bedroom.announced == ["Your 7 AM routine didn't run - I couldn't reach the speaker."]
+    assert bedroom.announced == ["Your 7 AM routine didn't run, as I couldn't reach the Pi."]
 
     # Said next time - once.
     bedroom.said = True
@@ -3348,19 +3374,19 @@ def test_a_notice_of_skipped_routines_which_keeps_failing_is_handed_back_three_t
 
 def skipped(*times):
     """What's said of routines at these times, e.g. "7:00", which didn't run while their satellite was away."""
-    return brain_module._skipped_message([{"at": at} for at in times])
+    return brain_module._skipped_message([{"at": at} for at in times], "the Pi")
 
 
 @pytest.mark.parametrize("at, said", [("7:00", "7 AM"), ("19:00", "7 PM"), ("0:00", "midnight"), ("12:00", "noon"),
                                       ("7:05", "7:05 AM"), ("21:30", "9:30 PM")])
 def test_a_skipped_routines_time_is_said_with_am_or_pm(at, said):
     # On the hour it said "7 o'clock", which is 7 in the morning or the evening.
-    assert skipped(at) == f"Your {said} routine didn't run - I couldn't reach the speaker."
+    assert skipped(at) == f"Your {said} routine didn't run, as I couldn't reach the Pi."
 
 
 def test_two_skipped_routines_at_one_time_are_routines_not_a_routine():
-    assert skipped("7:00", "7:00") == "Your 7 AM routines didn't run - I couldn't reach the speaker."
-    assert skipped("7:00", "7:00", "21:30") == "Your 7 AM and 9:30 PM routines didn't run - I couldn't reach the speaker."
+    assert skipped("7:00", "7:00") == "Your 7 AM routines didn't run, as I couldn't reach the Pi."
+    assert skipped("7:00", "7:00", "21:30") == "Your 7 AM and 9:30 PM routines didn't run, as I couldn't reach the Pi."
 
 
 def test_a_routine_deleted_while_its_satellite_was_away_is_let_go(brain, connect):

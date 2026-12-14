@@ -254,13 +254,14 @@ def _music_source(room: List[Session], everyone: List[Session]) -> Optional[Sess
     return None
 
 
-def _skipped_message(skipped: List[Dict]) -> str:
+def _skipped_message(skipped: List[Dict], where: str) -> str:
     """
     What's said for routines which didn't run while their satellite was away, e.g.
-    "Your 7 AM routine didn't run - I couldn't reach the speaker."
+    "Your 7 AM routine didn't run, as I couldn't reach the Pi."
 
     Args:
         skipped: Each as Routines.take_missed has it.
+        where: The satellite, as a reply names it - see Brain.spoken_name.
     """
     times = []
     for entry in skipped:
@@ -273,8 +274,8 @@ def _skipped_message(skipped: List[Dict]) -> str:
     # By how many routines there were, not how many times: two at 7 AM are routines.
     routines = "routine" if len(skipped) == 1 else "routines"
     if len(times) == 1:
-        return f"Your {times[0]} {routines} didn't run - I couldn't reach the speaker."
-    return f"Your {', '.join(times[:-1])} and {times[-1]} {routines} didn't run - I couldn't reach the speaker."
+        return f"Your {times[0]} {routines} didn't run, as I couldn't reach {where}."
+    return f"Your {', '.join(times[:-1])} and {times[-1]} {routines} didn't run, as I couldn't reach {where}."
 
 
 class _Server(socketserver.ThreadingTCPServer):
@@ -2812,7 +2813,7 @@ class Brain:
             skipped: Each as Routines.take_missed gave it.
         """
         try:
-            said = session.announce(_skipped_message(skipped))
+            said = session.announce(_skipped_message(skipped, self.spoken_name(satellite)))
         except Exception:
             logger.exception(f"Couldn't tell the {satellite} satellite routines didn't run while it was away")
             said = False
@@ -2868,8 +2869,9 @@ class Brain:
                 return
             self._restarts_told[satellite] = time.time()
         logger.warning(f"The {satellite} satellite didn't stop properly, so telling the user's phone")
+        # By the name a reply calls it, and as Nova's app on it: the computer itself didn't stop.
         self.ntfy.send_soon(topic,
-                            f"{self.name}'s {satellite} satellite stopped unexpectedly, and has started again.",
+                            f"Nova on {self.spoken_name(satellite)} stopped unexpectedly, and has started again.",
                             title="Restarted")
 
     def _note_start(self):
@@ -2886,8 +2888,7 @@ class Brain:
         topic = self.ntfy.restarts if self.ntfy else ""
         if last is not None and topic and time.time() - told_at >= RESTART_NOTICE_GAP:
             logger.warning("The last run didn't stop properly, so telling the user's phone")
-            self.ntfy.send_soon(topic, f"{self.name} stopped unexpectedly, and has started again.",
-                                title="Restarted")
+            self.ntfy.send_soon(topic, "Nova stopped unexpectedly, and has started again.", title="Restarted")
             told_at = time.time()
         try:
             storage.save_json(RUNNING_MARK, {"started_at": time.time(), "told_at": told_at})

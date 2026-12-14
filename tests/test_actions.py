@@ -410,6 +410,7 @@ def test_the_pcs_own_microphone_is_offered_only_at_a_pc_which_can_reach_it(pc_an
     assert "mute_computer_mic" not in {tool["name"] for tool in pc_and_pi.pi.actions.tool_schemas()}
     refused = pc_and_pi.pi.actions.execute(Action("mute_computer_mic", {"muted": True}))
     assert not refused.ok and pc_and_pi.windows.asked == []
+    assert refused.say == "I can't mute a computer's microphone from here."
 
 
 def test_mute_which_asks_the_mic_or_the_audio(pc_and_pi):
