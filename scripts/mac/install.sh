@@ -13,8 +13,9 @@
 # canceller's library) is fetched again only if it isn't the pinned one, the settings file is
 # left alone if there is one, and a LaunchAgent's file is written only if it differs. It never
 # writes .env: the password the brain's `add-satellite mac` gave goes in config/.env by hand, as
-# NOVA_BACKEND_TOKEN=<password>. It never touches the logon choice (data/no_logon_start),
-# and starts and stops nothing.
+# NOVA_BACKEND_TOKEN=<password>. Nova's folder, its config and its data are closed to every
+# other account on the Mac, and that file and the settings file with them. It never touches the
+# logon choice (data/no_logon_start), and starts and stops nothing.
 #
 # Nova.app is signed with a certificate of Nova's own, kept in a keychain of its own
 # (data/signing), so macOS keeps the microphone, Accessibility and Automation grants when it is
@@ -62,6 +63,14 @@ agents="$HOME/Library/LaunchAgents"
 uid=$(id -u)
 
 mkdir -p "$app" "$config" "$data" "$data/update" "$HOME/Applications" "$agents"
+
+# This install's own folders are his alone, as Nova means them to be (voice_assistant/paths.py):
+# the password the satellite proves itself to the brain with is in config/.env, and mkdir leaves
+# a folder open to every account on the Mac. Set at every install, so one made before this is
+# closed by its next update, and before anything is written into them. The password file too, if
+# it is there: written by hand, it is readable by all. It is still never made or written here.
+chmod 700 "$base" "$config" "$data"
+if [ -f "$config/.env" ]; then chmod 600 "$config/.env"; fi
 
 # The SHA-256 of a file, as hex.
 hash_of() {
@@ -152,6 +161,8 @@ YAML
 else
     echo "Leaving $settings as it is"
 fi
+# His alone too, as the Pi's is: it says where the brain is.
+chmod 600 "$settings"
 
 # Nova's signing certificate: a self-signed one, "Nova Code Signing", for code signing only,
 # in a keychain of Nova's own, data/signing/nova-signing.keychain-db, whose random password is

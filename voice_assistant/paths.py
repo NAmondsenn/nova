@@ -20,9 +20,13 @@ edited into the tracked config.yaml - so updating meant merging, and a reinstall
 meant copying everything across by hand.
 """
 
+import logging
 import os
+import stat
 
 from dotenv import load_dotenv
+
+logger = logging.getLogger(__name__)
 
 PROJECT_DIRECTORY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -52,9 +56,30 @@ class NotInstalled(FileNotFoundError):
 
 
 def make_folders():
-    """Makes the install's own folders, readable by this user only."""
+    """
+    Makes the install's own folders, readable by this user only - and closes any which are
+    already there and open to other accounts, with the file its password is in. A folder's
+    mode is only set as it is made, and on a Mac the install script makes them first, as
+    mkdir does: open to every account, with the password written into one by hand readable
+    by all of them. One which is already closed, however far, is left exactly as it is.
+
+    Not on Windows, whose modes say nothing of who may read: its folders are the user's by
+    where they are. One which can't be closed is warned of - before the log is set up, so on
+    standard error - and Nova starts all the same.
+    """
     for folder in (CONFIG_DIR, DATA_DIR, LOGS_DIR):
         os.makedirs(folder, mode=0o700, exist_ok=True)
+    if os.name != "posix":
+        return
+    for path, mode in ((CONFIG_DIR, 0o700), (DATA_DIR, 0o700), (LOGS_DIR, 0o700), (SECRETS_FILE, 0o600)):
+        try:
+            if stat.S_IMODE(os.stat(path).st_mode) & 0o077:
+                os.chmod(path, mode)
+        except FileNotFoundError:
+            # No password file yet, which is the satellite's to say.
+            pass
+        except OSError as e:
+            logger.warning(f"Couldn't close {path} to other accounts ({type(e).__name__})")
 
 
 def load_secrets():

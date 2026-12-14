@@ -529,6 +529,38 @@ def test_a_rebuild_says_how_it_was_signed(tmp_path):
     assert 'echo "Nova.app rebuilt, signed: $signed"' in function(script, "say_rebuilt")
 
 
+def test_install_closes_the_folders_and_the_password_file_to_other_accounts(tmp_path):
+    # mkdir left them open to every account on the Mac, with the satellite's password, written
+    # by hand as the script says, readable by all of them.
+    mac = Mac(tmp_path)
+    base = mac.data.parent
+    closing = install_part("# This install's own folders are his alone", "# The SHA-256 of a file")
+    # One installed before this: open folders, and a password file as an editor leaves it.
+    for folder in (base, base / "config", base / "data"):
+        folder.mkdir(parents=True, exist_ok=True)
+        folder.chmod(0o755)
+    secrets = base / "config" / ".env"
+    secrets.write_text("NOVA_BACKEND_TOKEN=not-a-real-password\n")
+    secrets.chmod(0o644)
+    closed = mac.run(closing)
+    assert closed.returncode == 0, closed.stderr
+    assert [folder.stat().st_mode & 0o777 for folder in (base, base / "config", base / "data")] == [0o700] * 3
+    assert secrets.stat().st_mode & 0o777 == 0o600
+    assert secrets.read_text() == "NOVA_BACKEND_TOKEN=not-a-real-password\n"
+    # A new install has no password file yet, which is no failure - and none is made.
+    new = Mac(tmp_path / "new")
+    closed = new.run(closing)
+    assert closed.returncode == 0, closed.stderr
+    assert (new.data.parent / "config").stat().st_mode & 0o777 == 0o700
+    assert not (new.data.parent / "config" / ".env").exists()
+
+    script = code(INSTALL)
+    # Before anything is copied or written into them, and the settings file as it is written.
+    assert script.index('chmod 700 "$base" "$config" "$data"') < script.index("rsync")
+    assert script.index('settings="$config/config.yaml"') < script.index('chmod 600 "$settings"') < script.index(
+        "signing=")
+
+
 def test_the_update_agent_is_written_and_loaded(tmp_path):
     update = plistlib.loads(agent("uk.amondsen.nova.update").replace("$data", "D").encode())
     assert update["Label"] == "uk.amondsen.nova.update"
