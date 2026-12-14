@@ -362,6 +362,58 @@ def test_refusals_are_logged_once_and_backed_off(make, caplog):
     assert events == []
 
 
+class LettingGo(FakeBrain):
+    """A brain which lets each satellite in - and, while at_once is set, lets it go again straight away."""
+
+    at_once = True
+
+    def _serve(self, sock):
+        if not self.at_once:
+            return super()._serve(sock)
+        stream = sock.makefile("rwb")
+        self.streams.append((sock, stream))
+        try:
+            self.hellos.append(protocol.admit(stream, lambda name: PASSWORD))
+            sock.shutdown(socket.SHUT_RDWR)
+        except (OSError, protocol.ProtocolError, protocol.Refused):
+            pass
+
+
+def test_a_connection_let_go_within_seconds_is_waited_longer_for_each_time(make, monkeypatch):
+    # Two computers set up under one name each pushed the other out and were back two
+    # seconds later to do it again, for ever: every try was let in, so the wait never grew.
+    monkeypatch.setattr(satellite_link, "HELD_AFTER", 0.3, raising=False)
+    brain = LettingGo()
+    waits = []
+
+    class Recording(threading.Event):
+        def wait(self, timeout=None):
+            waits.append(timeout)
+            return super().wait(timeout)
+
+    try:
+        link, events, messages = make(brain.address)
+        link._stopping = Recording()
+        link.start()
+        assert wait_for(lambda: len(brain.hellos) >= 5)
+        assert waits[:4] == pytest.approx([0.02, 0.04, 0.08, 0.08])
+
+        # One which holds puts the wait back to the first, for when it next goes.
+        brain.at_once = False
+        # Time for one already on its way out to go, and then for the next to have held.
+        time.sleep(0.3)
+        assert wait_for(lambda: link.connected)
+        time.sleep(0.5)
+        assert link.connected
+        del waits[:]
+        brain.drop_everyone()
+        assert wait_for(lambda: waits)
+        assert waits[0] == pytest.approx(0.02)
+        link.stop()
+    finally:
+        brain.close()
+
+
 def test_a_hello_the_brain_refused_doesnt_use_up_the_fresh_one(make):
     # Only a connection which was let in is the first, so the one after a refusal still says so.
     brain = FakeBrain(refuse=True)

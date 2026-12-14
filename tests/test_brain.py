@@ -303,7 +303,7 @@ class Satellite:
 
     def __init__(self, brain, name="bedroom", password=BEDROOM, unclean=False, away=NOTHING_AWAY, push_to_talk=False,
                  machine=None, saves_notes=False, media_controls=False, opens=False, approves=False,
-                 version=None, update_format=None, fresh=False, feishin=False):
+                 version=None, update_format=None, fresh=False, feishin=False, hostname=None):
         self.socket = socket.create_connection(("127.0.0.1", brain.port), timeout=5)
         self.stream = self.socket.makefile("rwb")
         self.lock = threading.Lock()
@@ -312,7 +312,7 @@ class Satellite:
         self.gone = threading.Event()
         try:
             # Kept, as an update's proof is bound to them.
-            self.nonces = protocol.greet(self.stream, name, f"{name}-pi", password, 48000, unclean,
+            self.nonces = protocol.greet(self.stream, name, hostname or f"{name}-pi", password, 48000, unclean,
                                          push_to_talk=push_to_talk, machine=machine, saves_notes=saves_notes,
                                          media_controls=media_controls, opens=opens, approves=approves,
                                          version=version, update_format=update_format, fresh=fresh,
@@ -2668,6 +2668,38 @@ def test_a_satellite_with_the_wrong_password_is_logged_once_by_name(brain, conne
     # Most likely - it also hangs up on a brain too slow to answer it.
     assert len([line for line in caplog.messages
                 if "bedroom" in line and "password" in line and "most likely" in line]) == 1
+
+
+def replacing(brain, connect, hostname):
+    """Connects a computer as the bedroom satellite, and waits until it has taken the place of whichever had it."""
+    before = brain.session_for("bedroom")
+    made = connect(brain, hostname=hostname)
+    assert wait_for(lambda: brain.session_for("bedroom") not in (None, before))
+    return made
+
+
+def test_two_computers_set_up_as_one_satellite_are_warned_of_once(brain, connect, caplog):
+    # Each connection pushed the other's out, every two seconds, for ever, and neither
+    # computer's log nor the brain's said that two of them had one name.
+    serving(brain)
+    with caplog.at_level(logging.WARNING, logger="voice_assistant.brain"):
+        for hostname in ("study-pc", "kitchen-pc", "study-pc", "kitchen-pc", "study-pc"):
+            replacing(brain, connect, hostname)
+    doubles = [record.getMessage() for record in caplog.records if "Two computers" in record.getMessage()]
+    assert doubles == [
+        "Two computers, 'kitchen-pc' and 'study-pc', are both set up as the bedroom satellite, so each keeps "
+        "pushing the other out. Give one of them a name of its own: add that name on the settings page, under "
+        "Satellites, and set backend.satellite to it in that computer's settings"]
+
+
+def test_one_computer_whose_own_name_changed_is_not_taken_for_two(brain, connect, caplog):
+    # A laptop's name can follow the network it is on, and its last connection may not have
+    # been seen to go yet: only two computers swap back and forth.
+    serving(brain)
+    with caplog.at_level(logging.WARNING, logger="voice_assistant.brain"):
+        for hostname in ("laptop.local", "laptop.lan", "laptop.lan"):
+            replacing(brain, connect, hostname)
+    assert not [record for record in caplog.records if "Two computers" in record.getMessage()]
 
 
 def handshake_with(brain, satellite, paused=False):

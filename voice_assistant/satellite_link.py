@@ -29,6 +29,12 @@ SOCKET_TIMEOUT = 2.0
 RETRY_FIRST = 2.0
 RETRY_LONGEST = 30.0
 
+# How long a connection has to last to have held, in seconds. One which goes sooner counts as
+# a failure for the wait, though the brain let it in: two computers set up under one satellite
+# name each push the other out as they connect. Longer than the longest wait, so that those
+# two, each back as soon as its wait is over, never count as holding.
+HELD_AFTER = 60.0
+
 # How often to ping, and how long hearing nothing at all means the connection has gone.
 PING_EVERY = 5.0
 SILENT_FOR = 15.0
@@ -597,7 +603,7 @@ class SatelliteLink:
                 continue
             last_failure = None
             self._failure = None
-            delay = RETRY_FIRST
+            connected_at = monotonic()
             logger.info(f"Connected to the brain at {self.address[0]}")
             # connected has been True since _connect, a moment before on_connected(True)
             # runs, so a handler may send as it's told. A stop() in that moment has
@@ -621,8 +627,16 @@ class SatelliteLink:
                 self._look_for_sleep()
                 self._sleep.waiting()
                 self._set_connected(False)
+            # One which held starts the waits again from the first, as it always did. One which
+            # didn't is waited for longer each time, like a try which failed - see HELD_AFTER.
+            held = monotonic() - connected_at >= HELD_AFTER
+            if held:
+                delay = RETRY_FIRST
             # Not at all after a sleep: the connection went with it, and is made again at once.
-            self._wait(delay, began)
+            if self._wait(delay, began):
+                delay = RETRY_FIRST
+            elif not held:
+                delay = min(delay * 2, RETRY_LONGEST)
 
     def _wait(self, seconds: float, since: float) -> bool:
         """

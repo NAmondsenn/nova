@@ -25,7 +25,7 @@ import socketserver
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
 import anthropic
 import numpy as np
@@ -411,6 +411,11 @@ class Brain:
         # Why each satellite was last turned away, so it's logged once rather than at
         # every try - see _turned_away.
         self._why_turned_away: Dict[str, str] = {}
+        # For each satellite, the computer whose connection was last let go for another
+        # computer's and that other one, by hostname - and the pairs already warned of as
+        # two computers under one name. See _note_replaced.
+        self._replaced: Dict[str, Tuple[str, str]] = {}
+        self._doubles_told: Set[Tuple[str, FrozenSet[str]]] = set()
         # When each satellite's restart was last told to the user's phone.
         self._restarts_told: Dict[str, float] = {}
         # How many times each routine said to have been skipped has been kept to try the
@@ -1756,6 +1761,37 @@ class Brain:
             self._why_turned_away[name] = why
         logger.warning(why)
 
+    def _note_replaced(self, name: str, was: Optional[str], now: Optional[str]):
+        """
+        Warns, once for each pair, of two computers set up under one satellite name. The
+        brain keeps one connection for a name, so each of them pushes the other out as it
+        connects, every few seconds for as long as both run: music stops, presses land at
+        random, and neither computer's log can say why.
+
+        Told from one computer whose own name changed - a laptop's can, with its network - by
+        waiting for the swap back: only two computers take turns. Called with _connecting
+        held, which keeps the two notes in step.
+
+        Args:
+            name: The satellite's name.
+            was: The hostname of the computer whose connection is let go, or None if unknown.
+            now: The hostname of the one let in, or None if unknown.
+        """
+        if was is None or now is None or was == now:
+            return
+        swapped_back = self._replaced.get(name) == (now, was)
+        self._replaced[name] = (was, now)
+        pair = (name, frozenset((was, now)))
+        if not swapped_back or pair in self._doubles_told:
+            return
+        self._doubles_told.add(pair)
+        # As ascii() and cut short, as a hostname is whatever the hello said.
+        first, second = sorted(ascii(each)[:80] for each in (was, now))
+        logger.warning(f"Two computers, {first} and {second}, are both set up as the {name} satellite, so each "
+                       f"keeps pushing the other out. Give one of them a name of its own: add that name on "
+                       f"the settings page, under Satellites, and set backend.satellite to it in that "
+                       f"computer's settings")
+
     def _start_session(self, satellite: RemoteSatellite, password: Optional[str] = None) -> Optional[Session]:
         """
         Makes a satellite's session, in place of any it had - from a connection which
@@ -1776,6 +1812,9 @@ class Brain:
                 self._caught_up.discard(name)
             if old is not None:
                 logger.info(f"The {name} satellite connected again, so its last connection is let go")
+                # A session or a satellite a test puts in by hand may say nothing of its computer.
+                self._note_replaced(name, getattr(getattr(old, "satellite", None), "hostname", None),
+                                    getattr(satellite, "hostname", None))
                 # Before the new session is made, since both would be the same device
                 # in Home Assistant, connecting with the same MQTT client id.
                 self._let_go(old)
