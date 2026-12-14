@@ -1526,3 +1526,36 @@ test("a PC choice is shown only when Home Assistant lists more than one PC", asy
     assert.equal(choose(satelliteRow(one, "pc")), undefined);
   }
 });
+
+test("with Nova out of reach a line says so wherever the page is, the body is marked, and the song's bar stops", async () => {
+  const song = { ...MUSIC, now: { track: "Song", artist: "Artist", album: "", playing: true, cover: null, duration: 200, position: 50 } };
+  const shown = page({ music: song });
+  // The page's clock, held still: the song was heard of at 0 seconds, Nova lost at 10.
+  const at = (seconds) => vm.runInContext(`Date.now = () => ${1800000000000 + seconds * 1000}`, shown.context);
+  at(0);
+  await shown.loadAll();
+  const reach = shown.context.fetch;
+  const lost = async (path, options) => {
+    if (path === "/api/live") throw new Error("down");
+    return reach(path, options);
+  };
+  shown.context.fetch = lost;
+  at(10);
+  await shown.context.live();
+  assert.equal(shown.node("doing").textContent, "Can't reach Nova");
+  assert.equal(shown.body.classes.has("offline"), true);
+  assert.equal(shown.node("unreachable").hidden, false);
+  assert.equal(shown.node("unreachable").textContent, "Can't reach Nova: showing what it last said");
+  // A minute on, the song is where it was when Nova was lost.
+  at(70);
+  shown.context.drawProgress();
+  assert.equal(shown.node("elapsed").textContent, "1:00");
+  await shown.context.live();
+  shown.context.drawProgress();
+  assert.equal(shown.node("elapsed").textContent, "1:00");
+  // Back at the first look that answers - with what it asks again then left waiting, as it doesn't matter here.
+  shown.context.fetch = async (path, options) => (path === "/api/live" ? reach(path, options) : new Promise(() => {}));
+  await shown.context.live();
+  assert.equal(shown.body.classes.has("offline"), false);
+  assert.equal(shown.node("unreachable").hidden, true);
+});

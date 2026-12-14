@@ -143,6 +143,9 @@ const NO_PLAYER = "Music needs a music player, which isn't set up. Choose Navidr
 // NO_HOME, word for word.
 const NO_HOME = "This needs Home Assistant, which isn't set up. Add its address under Everything else, and its token under Keys.";
 
+// Said in a line kept in view while Nova can't be reached, as the masthead may be scrolled away.
+const UNREACHABLE = "Can't reach Nova: showing what it last said";
+
 // What a part of the page says until its first answer: while it's awaited, and once a look has failed.
 const ASKING = "Asking Nova…";
 const UNANSWERED = "Nova didn't answer for this. It will be tried again.";
@@ -274,6 +277,8 @@ const lights = {};
 // and whether every playlist is shown.
 let music = null;
 let musicAt = 0;
+// When Nova was found out of reach, while it is, or null: the song's bar stops there, as nothing says it played on.
+let unreachableSince = null;
 let allPlaylists = false;
 
 // The recent problems, newest first, as /api/state last said - and whether all of them are
@@ -924,6 +929,7 @@ async function live() {
   }
   // Stop is there only while there's something to stop, on any satellite.
   document.getElementById("stop").hidden = !stoppable || stopping;
+  if ((now === "offline") !== (activity === "offline")) showReach(now !== "offline");
   // Back after a restart, or being out of reach - so anything else may have changed too.
   if (activity === "offline" && now !== "offline") {
     load();
@@ -940,6 +946,17 @@ async function live() {
   showActivity();
   // Asked for often, so a reload held back by editing happens soon after it ends.
   reloadWhenReady();
+}
+
+// Whether Nova can be reached, as live() has just found. While it can't, the page says so in a line kept in view,
+// the body is marked for the stylesheet, and the song's bar stops: what's shown is what Nova last said. What
+// isn't saved stays as it is.
+function showReach(reached) {
+  document.body.classList.toggle("offline", !reached);
+  const line = document.getElementById("unreachable");
+  line.textContent = UNREACHABLE;
+  line.hidden = reached;
+  unreachableSince = reached ? null : Date.now();
 }
 
 // Runs work now, and again every so often while the page is in view - never two at
@@ -2062,13 +2079,15 @@ function showMusic() {
   drawIfChanged("playlists", music.playlists, showPlaylists);
 }
 
-// How far through the song is - carried on from what Nova last said, while it plays.
+// How far through the song is - carried on from what Nova last said, while it plays and Nova can be reached.
 function drawProgress() {
   const now = music && music.available && music.now;
   const shown = document.getElementById("progress");
   shown.hidden = !(now && now.duration);
   if (shown.hidden) return;
-  const played = Math.min(now.duration, now.position + (now.playing ? (Date.now() - musicAt) / 1000 : 0));
+  // Not on past where it was when Nova was lost - nor before it was last heard of, by an answer just in.
+  const until = unreachableSince === null ? Date.now() : Math.max(unreachableSince, musicAt);
+  const played = Math.min(now.duration, now.position + (now.playing ? (until - musicAt) / 1000 : 0));
   document.getElementById("progress-fill").style.width = `${(played / now.duration) * 100}%`;
   document.getElementById("elapsed").textContent = minutes(played);
   document.getElementById("length").textContent = minutes(now.duration);
