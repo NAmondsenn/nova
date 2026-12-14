@@ -211,12 +211,13 @@ class FakeSession:
     """Stands in for one connected satellite's session: its volumes, music, lights and mute."""
 
     def __init__(self, music=None, actions=None, home=None, activity="idle", speaker=None, wake_word=None,
-                 stand_in=False):
+                 stand_in=False, checks_voice=None, push_to_talk=False):
         self.volume = FakeVolume()
         # The Spotify speaker its satellite said as it connected - None for one which didn't -
         # and what it said it listens for, None for one which didn't either.
         self.satellite = SimpleNamespace(speaker_name=speaker, feishin=False, wake_word=wake_word,
-                                         wake_stand_in=stand_in)
+                                         wake_stand_in=stand_in, checks_voice=checks_voice,
+                                         push_to_talk=push_to_talk)
         # As Session has it: what the satellite said, else the brain's own.
         self.wake_word = wake_word or "Hey Nova"
         self.music_player, self.actions, self.home = music, actions, home
@@ -2633,6 +2634,32 @@ def test_a_spending_alert_saved_is_used_with_no_restart(files):
     assert (running.section("usage")["daily_limit"], running.section("usage")["input_price"]) == (0.5, 0.2)
 
 
+def _voice_check_note(*sessions):
+    """What the page says under the voice check's setting, with these satellites connected - None for nothing."""
+    page = _page(sessions={f"satellite-{number}": session for number, session in enumerate(sessions)})
+    (shown,) = [setting for setting in page.state()["settings"] if setting["key"] == "thresholds.voice_check"]
+    return shown.get("note")
+
+
+def test_the_voice_check_setting_says_when_no_connected_satellite_has_a_check(files):
+    # The setting read as a running check on an install which has none, where any voice wakes Nova.
+    note = ("No connected satellite has a trained voice check, so this does nothing yet and any voice can wake "
+            "Nova. One is trained on the satellite, from recordings of you saying its wake word.")
+    assert _voice_check_note(FakeSession(checks_voice=False)) == note
+    assert _voice_check_note(FakeSession(checks_voice=False), FakeSession(push_to_talk=True)) == note
+    # Nor has a computer on its own, or nothing at all.
+    assert _voice_check_note(FakeSession(push_to_talk=True)) == note
+    assert _voice_check_note() == note
+
+
+def test_the_voice_check_setting_says_nothing_more_once_a_satellite_has_a_check(files):
+    assert _voice_check_note(FakeSession(checks_voice=True)) is None
+    assert _voice_check_note(FakeSession(checks_voice=False), FakeSession(checks_voice=True)) is None
+    # Nor for a satellite from before this was said, which may well have one.
+    assert _voice_check_note(FakeSession()) is None
+    assert _voice_check_note(FakeSession(checks_voice=False), FakeSession()) is None
+
+
 def test_the_voice_check_is_on_the_page_from_0_to_0_95(files):
     label = "How sure Nova must be it's your voice (0 for no check)"
     page = _page()
@@ -2779,7 +2806,8 @@ def test_the_satellite_list_says_which_computer_is_away_from_home(files):
     # It decides where that computer's timers ring, and the page showed it nowhere.
     sessions = _two_satellites()
     sessions["kitchen"].satellite = SimpleNamespace(speaker_name=None, feishin=False, connected=True, away=True,
-                                                    wake_word=None, wake_stand_in=False)
+                                                    wake_word=None, wake_stand_in=False, checks_voice=None,
+                                                    push_to_talk=False)
     page = _page(sessions=sessions, known=["bedroom", "kitchen", "garage"])
     assert [(each["name"], each["away"]) for each in page.state()["satellites"]] == [
         ("bedroom", False), ("kitchen", True), ("garage", False)]

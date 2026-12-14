@@ -327,6 +327,22 @@ test("sub-headings are in the old groups' order, whatever order Nova lists the s
   assert.equal(shown.headings("else"), "Home,Privacy,Other");
 });
 
+test("a setting with a note says it under its label, and one without says nothing more", async () => {
+  const note = "No connected satellite has a trained voice check, so this does nothing yet.";
+  const settings = [{ ...number("thresholds.voice_check", 0.2), note }, number("thresholds.wake_word_confidence", 0.5)];
+  const shown = page({ state: { ...STATE, settings } });
+  await arrived(shown);
+  const notes = (key) => {
+    const field = descendants(shown.block("sound")).find((one) => one.children.includes(shown.input(key)));
+    return descendants(field).filter((one) => one.classes.has("detail")).map((one) => one.textContent).join("|");
+  };
+  assert.equal(notes("thresholds.voice_check"), note);
+  assert.equal(notes("thresholds.wake_word_confidence"), "");
+  // Read out with the field, as when a setting is used is.
+  const said = shown.input("thresholds.voice_check").attributes.get("aria-describedby");
+  assert.equal(said, "setting-thresholds.voice_check-note");
+});
+
 test("a section with no settings on this Nova has no block drawn and no sub-heading", async () => {
   const shown = page();
   await arrived(shown);

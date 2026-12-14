@@ -357,6 +357,7 @@ class SatelliteLink:
                  approves: bool = False, conversations: bool = False, version: Optional[str] = None,
                  update_format: Optional[str] = None, feishin: bool = False,
                  wake_word: Optional[str] = None, wake_stand_in: bool = False,
+                 checks_voice: Optional[bool] = None,
                  on_failure: Optional[Callable[[], None]] = None):
         """
         Args:
@@ -390,6 +391,8 @@ class SatelliteLink:
             wake_word: What it is listening for, e.g. "Hey Jarvis", said in every hello - None
                 for one pressed to talk, which says none.
             wake_stand_in: Whether that is openWakeWord's stand-in, said in every hello.
+            checks_voice: Whether it has a trained voice check, said in every hello - None
+                for one pressed to talk, which says nothing of one.
             on_failure: Called, on the link's own thread, each time failure becomes another
                 kind - not when it clears, which on_connected(True) says.
 
@@ -415,6 +418,7 @@ class SatelliteLink:
         self.feishin = feishin
         self.wake_word = wake_word
         self.wake_stand_in = wake_stand_in
+        self.checks_voice = checks_voice
         self._nonces: Optional[Tuple[str, str]] = None
         self._unclean = unclean
         # Whether the next hello is the first since this process started, which the brain plays
@@ -731,7 +735,8 @@ class SatelliteLink:
                   opens=self.opens, system_volume=self.system_volume, approves=self.approves,
                   conversations=self.conversations, version=self.version,
                   update_format=self.update_format, fresh=self._fresh, feishin=self.feishin,
-                  slept=slept, wake_word=self.wake_word, wake_stand_in=self.wake_stand_in)
+                  slept=slept, wake_word=self.wake_word, wake_stand_in=self.wake_stand_in,
+                  checks_voice=self.checks_voice)
         except BaseException:
             sock.close()
             raise

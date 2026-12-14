@@ -263,6 +263,12 @@ EDITABLE = [
 NOW = "Used straight away"
 LATER = "Used once Nova restarts"
 
+# How sure the voice check must be, and what's said under it while it does nothing: a new
+# install has no check, and the setting alone read as if one were running.
+VOICE_CHECK = ("thresholds", "voice_check")
+NO_VOICE_CHECK = ("No connected satellite has a trained voice check, so this does nothing yet and any voice can "
+                  "wake Nova. One is trained on the satellite, from recordings of you saying its wake word.")
+
 # The keys, and what each is for. Claude's can be under an older name too.
 KEYS = [("ANTHROPIC_API_KEY", "Claude"), ("HA_TOKEN", "Home Assistant (an administrator's token)"),
         ("MQTT_PASSWORD", "Home Assistant's MQTT"), ("NAVIDROME_PASSWORD", "Navidrome"),
@@ -1026,6 +1032,9 @@ class SettingsPage:
                 value = saved.section(OLD_PAGE_ADDRESS[0]).get(OLD_PAGE_ADDRESS[1]) or value
             setting = {"key": f"{section}.{name}", "label": label, "kind": _kind(default), "value": value,
                        "used": NOW if used == "now" else LATER}
+            # What the page says under it, if there's something to know of it as things are now.
+            if (section, name) == VOICE_CHECK and self._no_voice_check():
+                setting["note"] = NO_VOICE_CHECK
             # One of a few words, which the page offers as a list to pick from.
             if (section, name) in CHOICES:
                 setting["choices"] = list(CHOICES[(section, name)])
@@ -1091,6 +1100,21 @@ class SettingsPage:
             # The satellites' file can't be read - which state() says.
             stoppable = False
         return {"activity": session.activity if session is not None else "idle", "stoppable": stoppable}
+
+    def _no_voice_check(self) -> bool:
+        """
+        Whether the voice check's setting does nothing as things are, for the page to say so
+        under it: a new install has no check until one is trained, and any voice wakes it.
+
+        Returns:
+            True while no connected satellite has a trained voice check. False once one has -
+            or while one which listens for a wake word doesn't say either way, an older one,
+            which may well have one.
+        """
+        satellites = [session.satellite for session in self.brain.connected_sessions()]
+        if any(satellite.checks_voice for satellite in satellites):
+            return False
+        return not any(satellite.checks_voice is None and not satellite.push_to_talk for satellite in satellites)
 
     def _wake_word(self, session) -> str:
         """

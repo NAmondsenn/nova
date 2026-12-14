@@ -119,6 +119,7 @@ def test_the_handshake_admits_a_satellite_which_knows_its_password():
                                 "media_controls": False, "opens": False, "system_volume": False,
                                 "approves": False, "conversations": False, "fresh": False,
                                 "slept": False, "wake_word": None, "wake_stand_in": False,
+                                "checks_voice": None,
                                 "feishin": False, "version": None, "updates": False, "update_format": None,
                                 "nonces": outcome["brain"]["nonces"]}
     assert len(outcome["brain"]["nonces"]) == 2
@@ -314,6 +315,26 @@ def test_a_wake_word_which_cant_be_one_is_taken_as_not_said(said):
     # keeps a satellite out - and with no wake word there's nothing to be a stand-in.
     admitted = _admitted(wake_word=said, wake_stand_in=True)
     assert (admitted["wake_word"], admitted["wake_stand_in"]) == (None, False)
+
+
+def test_hello_says_whether_a_voice_check_is_loaded_only_for_a_satellite_which_could_have_one():
+    assert _hello_sent(checks_voice=True)["checks_voice"] is True
+    # Said when there's none too, which isn't the same as a satellite from before this was said.
+    assert _hello_sent(checks_voice=False)["checks_voice"] is False
+    # Left out by one pressed to talk, which checks no voice.
+    assert "checks_voice" not in _hello_sent()
+
+
+def test_admit_reads_whether_the_satellite_has_a_voice_check():
+    assert _admitted()["checks_voice"] is None
+    assert _admitted(checks_voice=True)["checks_voice"] is True
+    assert _admitted(checks_voice=False)["checks_voice"] is False
+
+
+@pytest.mark.parametrize("said", ["yes", 1, 0, ["x"]], ids=["text", "one", "zero", "list"])
+def test_a_voice_check_which_isnt_true_or_false_is_taken_as_not_said(said):
+    # Only an extra, so it never keeps a satellite out.
+    assert _admitted(checks_voice=said)["checks_voice"] is None
 
 
 @pytest.mark.parametrize("said", ["yes", 1, None, ["x"]], ids=["text", "one", "null", "list"])
@@ -542,7 +563,7 @@ def test_a_hello_without_a_speaker_still_connects():
                                               "media_controls": False, "opens": False,
                                               "system_volume": False, "approves": False,
                                               "conversations": False, "fresh": False, "slept": False,
-                                              "wake_word": None, "wake_stand_in": False,
+                                              "wake_word": None, "wake_stand_in": False, "checks_voice": None,
                                               "feishin": False, "version": None, "updates": False, "update_format": None}
     # Up to 64 characters, of any language.
     assert _admitted(speaker="x" * 64)["speaker"] == "x" * 64

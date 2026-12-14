@@ -1742,6 +1742,10 @@ def test_what_the_satellite_listens_for_is_kept_as_it_said():
         # One which doesn't say - an older one, or one pressed to talk.
         unsaid = RemoteSatellite(satellite_link.Stream(ours), dict(HELLO))
         assert (unsaid.wake_word, unsaid.wake_stand_in) == (None, False)
+        # Whether it has a voice check, which one that doesn't say is not taken to lack.
+        assert RemoteSatellite(satellite_link.Stream(ours), dict(HELLO, checks_voice=False)).checks_voice is False
+        assert RemoteSatellite(satellite_link.Stream(ours), dict(HELLO, checks_voice=True)).checks_voice is True
+        assert unsaid.checks_voice is None
     finally:
         ours.close()
         theirs.close()

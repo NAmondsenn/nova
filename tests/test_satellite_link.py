@@ -255,7 +255,7 @@ def test_the_link_connects_and_reports_it(brain, make):
                              "saves_notes": False, "media_controls": False, "opens": False,
                              "system_volume": False, "approves": False, "conversations": False,
                              "fresh": True, "slept": False, "wake_word": None, "wake_stand_in": False,
-                             "feishin": False, "version": None, "updates": False,
+                             "checks_voice": None, "feishin": False, "version": None, "updates": False,
                              "update_format": None}]
 
 
@@ -264,6 +264,13 @@ def test_the_hello_says_what_the_satellite_listens_for(brain, make):
     link.start()
     assert wait_for(lambda: len(brain.hellos) == 1)
     assert (brain.hellos[0]["wake_word"], brain.hellos[0]["wake_stand_in"]) == ("Hey Jarvis", True)
+
+
+def test_the_hello_says_whether_the_satellite_has_a_voice_check(brain, make):
+    link, events, messages = make(brain.address, checks_voice=False)
+    link.start()
+    assert wait_for(lambda: len(brain.hellos) == 1)
+    assert brain.hellos[0]["checks_voice"] is False
 
     brain.say("listen")
     brain.say("phrase", rate=22050)

@@ -130,12 +130,13 @@ brain's to the satellite, without the password itself ever being sent:
 
     hello  {name, hostname, sample_rate, unclean, nonce, speaker?, push_to_talk?, machine?,
             saves_notes?, media_controls?, opens?, system_volume?, approves?,
-            conversations?, fresh?, slept?, wake_word?, wake_stand_in?, feishin?, version?, updates?,
-            update_format?}    (satellite; slept:
+            conversations?, fresh?, slept?, wake_word?, wake_stand_in?, checks_voice?, feishin?,
+            version?, updates?, update_format?}    (satellite; slept:
             true when its computer has slept since the brain last let it in; wake_word: what
             it is listening for, e.g. "Hey Jarvis", said only by one which listens for a wake
             word, with wake_stand_in: true when that is openWakeWord's stand-in for a wake
-            word it has no model of; feishin:
+            word it has no model of, and checks_voice: true or false, whether it has a trained
+            voice check, said either way by one which listens for a wake word; feishin:
             true when its app can drive Feishin on its computer; version: the
             40-digit commit its code is, updates: true and update_format: "zip" or "bundle", said
             only together with a version; the version is said alone by a satellite which can't update)
@@ -391,7 +392,8 @@ def greet(stream: BinaryIO, name: str, hostname: str, password: str, sample_rate
           system_volume: bool = False, approves: bool = False, conversations: bool = False,
           version: Optional[str] = None, update_format: Optional[str] = None,
           fresh: bool = False, feishin: bool = False, slept: bool = False,
-          wake_word: Optional[str] = None, wake_stand_in: bool = False) -> Tuple[str, str]:
+          wake_word: Optional[str] = None, wake_stand_in: bool = False,
+          checks_voice: Optional[bool] = None) -> Tuple[str, str]:
     """
     The satellite's side of the handshake.
 
@@ -432,6 +434,9 @@ def greet(stream: BinaryIO, name: str, hostname: str, password: str, sample_rate
             None, as for a satellite pressed to talk.
         wake_stand_in: Whether that is openWakeWord's stand-in, for a wake word it has no
             model of - left out of the hello if False, or with no wake word.
+        checks_voice: Whether it has a trained voice check, so a wake word counts only in the
+            user's voice - said as true or false, and left out of the hello if None, as
+            for a satellite pressed to talk.
 
     Returns:
         The satellite's nonce and the brain's, in that order: this connection's, which an
@@ -477,6 +482,9 @@ def greet(stream: BinaryIO, name: str, hostname: str, password: str, sample_rate
         extra["wake_word"] = wake_word
         if wake_stand_in:
             extra["wake_stand_in"] = True
+    # Either way, as "none" isn't what a satellite from before this was said means by silence.
+    if checks_voice is not None:
+        extra["checks_voice"] = checks_voice
     if feishin:
         extra["feishin"] = True
     # The version whenever there is one, so the brain knows a satellite's commit even if it
@@ -520,6 +528,7 @@ def admit(stream: BinaryIO, password_for: Callable[[str], Optional[str]]) -> Dic
         and whether it can drive Feishin, each False in the same cases. What it is listening
         for (wake_word), None if it doesn't say or says what can't be a wake word, and whether
         that is a stand-in (wake_stand_in), False in the same cases and with no wake word.
+        Whether it has a trained voice check (checks_voice), None if it doesn't say either way.
         Also its version (None unless it
         is a commit id), whether it updates (False unless it has a version and an
         update_format), its update_format (one of UPDATE_FORMATS, else None) and the
@@ -581,6 +590,11 @@ def admit(stream: BinaryIO, password_for: Callable[[str], Optional[str]]) -> Dic
                        f"{ascii(hello['wake_word'])[:80]}")
     # Read whatever the wake word was, so one which makes no sense is still logged.
     wake_stand_in = _flag(name, hello, "wake_stand_in", "is on a stand-in wake word") and wake_word is not None
+    checks_voice = hello.get("checks_voice")
+    if checks_voice is not None and not isinstance(checks_voice, bool):
+        logger.warning(f"{name} said whether it has a voice check in a way which makes no sense, so it's taken "
+                       f"as not said: {ascii(checks_voice)[:80]}")
+        checks_voice = None
     feishin = _flag(name, hello, "feishin", "can drive Feishin")
     version = hello.get("version")
     if version is not None and not (isinstance(version, str) and COMMIT.fullmatch(version)):
@@ -599,7 +613,7 @@ def admit(stream: BinaryIO, password_for: Callable[[str], Optional[str]]) -> Dic
             "speaker": speaker, "push_to_talk": push_to_talk, "machine": machine, "saves_notes": saves_notes,
             "media_controls": media_controls, "opens": opens, "system_volume": system_volume,
             "approves": approves, "conversations": conversations, "fresh": fresh, "slept": slept,
-            "wake_word": wake_word, "wake_stand_in": wake_stand_in,
+            "wake_word": wake_word, "wake_stand_in": wake_stand_in, "checks_voice": checks_voice,
             "feishin": feishin,
             "version": version,
             "updates": updates, "update_format": update_format, "nonces": (nonce, brain_nonce)}

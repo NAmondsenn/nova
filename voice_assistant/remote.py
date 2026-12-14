@@ -631,6 +631,10 @@ class RemoteSatellite:
         # doesn't say: an older one, or one pressed to talk.
         self.wake_word: Optional[str] = hello.get("wake_word")
         self.wake_stand_in: bool = bool(hello.get("wake_stand_in", False))
+        # Whether it has a trained voice check, so its wake word counts only in the user's
+        # voice - None from a satellite which doesn't say: one pressed to talk, or an older
+        # one, which may well have one.
+        self.checks_voice: Optional[bool] = hello.get("checks_voice")
         # Whether its echo canceller is taking Nova's own sound out, as it last said - False
         # until it does, so each connection starts as if nothing had been said.
         self.echo_ready: bool = False

@@ -1415,7 +1415,7 @@ def test_the_away_report_is_sent_on_connecting(brain, make, tmp_path):
                              "push_to_talk": False, "machine": "pi", "saves_notes": False,
                              "media_controls": False, "opens": False, "system_volume": False,
                              "approves": False, "conversations": True, "fresh": True, "slept": False,
-                             "wake_word": "Hey Nova", "wake_stand_in": False,
+                             "wake_word": "Hey Nova", "wake_stand_in": False, "checks_voice": True,
                              "feishin": False, "version": None, "updates": False, "update_format": None}]
 
 
@@ -1438,6 +1438,22 @@ def test_a_satellite_pressed_to_talk_says_no_wake_word(brain, make):
     make(satellite={"trigger": "push_to_talk"})
     assert wait_for(lambda: brain.hellos)
     assert (brain.hellos[0]["wake_word"], brain.hellos[0]["wake_stand_in"]) == (None, False)
+    # Nor anything of a voice check, which it has no wake word to check.
+    assert brain.hellos[0]["checks_voice"] is None
+
+
+def test_a_satellite_with_no_voice_check_trained_says_so(brain, make, monkeypatch):
+    # Only its own log said so, and the page showed the setting as if a check were running.
+    class Unchecked(FakeWake):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.voice_check = None
+
+    monkeypatch.setattr(satellite, "WakeWordDetector", Unchecked)
+    brain.up = True
+    make()
+    assert wait_for(lambda: brain.hellos)
+    assert brain.hellos[0]["checks_voice"] is False
 
 
 def test_the_satellite_says_fresh_only_in_its_first_connection_since_it_started(brain, make):

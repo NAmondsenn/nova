@@ -3401,7 +3401,8 @@ function settingsGroup(name, members) {
   return group;
 }
 
-// A setting, with under its label when it's used if that is not straight away.
+// A setting, with under its label when it's used if that is not straight away, and what Nova
+// has to say of it as things are, if anything.
 function settingField(setting) {
   const id = `setting-${setting.key}`;
   const field = element("div", undefined, setting.kind === "yes/no" ? "field switch" : "field");
@@ -3424,6 +3425,13 @@ function settingField(setting) {
     about.append(used);
     input.setAttribute("aria-describedby", used.id);
     input.dataset.used = "yes";
+  }
+  if (setting.note) {
+    const note = element("span", setting.note, "detail");
+    note.id = `${id}-note`;
+    about.append(note);
+    // Read out with the field, after when it's used.
+    input.setAttribute("aria-describedby", [input.getAttribute("aria-describedby"), note.id].filter(Boolean).join(" "));
   }
   field.append(about, setting.choices ? selectBox(input) : input.type === "range" ? speedControl(input) : input);
   // Under the second of the night's two, so it's said once.

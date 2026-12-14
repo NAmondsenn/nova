@@ -875,6 +875,8 @@ class Satellite:
                                       # What it really listens for, which may not be what the brain would guess.
                                       wake_word=self.wake.wake_word_phrase if self.wake is not None else None,
                                       wake_stand_in=self.wake is not None and self.wake.stand_in,
+                                      # Whether a voice check is trained here, for the page to say when none is.
+                                      checks_voice=self.wake.voice_check is not None if self.wake is not None else None,
                                       # Why it can't connect is the tray's to show.
                                       on_failure=self._tray_changed)
             # Before the link, so a press can't have opened the microphone for a turn first.
