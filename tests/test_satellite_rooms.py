@@ -588,3 +588,27 @@ def test_a_mac_approves_by_the_pcs_rules(tmp_path):
     assert rooms.can_approve("other") is False
     rooms.forget_approval("other", None)
     assert _rooms(tmp_path).approves("other") is False
+
+
+def test_a_satellite_first_known_now_has_entity_ids_of_its_own_and_one_known_before_keeps_the_shared(tmp_path):
+    # Home Assistant may already have the entities of one an earlier brain knew, under the shared ids a
+    # dashboard reads, so only one first known now is named after itself - and stays so after a restart.
+    (tmp_path / "satellite_rooms.json").write_text(json.dumps({
+        "bedroom": {"push_to_talk": False, "area": "Bedroom", "machine": "pi"}}))
+    rooms = _rooms(tmp_path)
+    assert rooms.own_entity_ids("bedroom") is False
+    rooms.seen("bedroom", False, "pi", True)
+    rooms.seen("kitchen", False, "pi")
+    rooms.set_called("study", ["Desk"])
+    assert rooms.own_entity_ids("kitchen") is True and rooms.own_entity_ids("study") is True
+    again = _rooms(tmp_path)
+    assert (again.own_entity_ids("bedroom"), again.own_entity_ids("kitchen"), again.own_entity_ids("study")) == (
+        False, True, True)
+
+
+def test_with_a_rooms_file_which_cant_be_read_no_satellite_is_taken_as_new_to_home_assistant(tmp_path):
+    # Every satellite it held may be in Home Assistant already.
+    (tmp_path / "satellite_rooms.json").write_text("not json")
+    rooms = _rooms(tmp_path)
+    rooms.seen("bedroom", False, "pi")
+    assert rooms.own_entity_ids("bedroom") is False and _rooms(tmp_path).own_entity_ids("bedroom") is False

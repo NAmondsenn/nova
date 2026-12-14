@@ -2477,6 +2477,17 @@ def test_the_device_is_named_from_the_satellites_hostname(brain, connect, make_s
     assert make_session(satellite).device.identifier == "nova_home_assistant"
 
 
+def test_a_satellite_new_to_the_brain_asks_home_assistant_for_entity_ids_named_after_it(
+        brain, connect, make_session, monkeypatch):
+    monkeypatch.setattr(ha_device.socket, "gethostname", lambda: "nova")
+    brain.config.data["mqtt"] = {"host": "192.168.1.20", "port": 1883, "username": "nova", "name": "Nova"}
+    brain.rooms.seen("kitchen", False, "pi")
+    satellite, _ = connect("kitchen", "raspberrypi")
+    announced = make_session(satellite).device.discovery()["cmps"]
+    assert announced["ask"]["default_entity_id"] == "text.nova_kitchen_ask"
+    assert announced["status"]["default_entity_id"] == "sensor.nova_kitchen_status"
+
+
 def test_a_satellite_the_brain_knew_before_keeps_the_entity_ids_home_assistant_gave_it(
         brain, connect, make_session, monkeypatch, tmp_path):
     # His satellites are in the rooms file a brain from before wrote: Home Assistant has their

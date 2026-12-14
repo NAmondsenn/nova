@@ -489,6 +489,40 @@ def test_a_satellite_home_assistant_already_has_keeps_every_id_it_was_given(monk
                         for control, (unique, entity) in OLD_PI_IDS.items() if not control.startswith("playlist_")}
 
 
+def test_a_new_satellites_entity_ids_name_it_so_two_never_race(monkeypatch, make_config, nova, player):
+    # Every satellite asked for the same ids, so which machine got the bare ones, "_2" or "_3" was
+    # only the order they first connected in. One Home Assistant has never seen asks for ids of its
+    # own for every control - the first eleven and the switch, which asked for none, included.
+    monkeypatch.setattr(ha_device, "MUSIC_EVERY", 3600)
+    settings = {"host": "192.168.1.20", "port": 1883, "username": "nova", "name": "Nova"}
+    kitchen = NovaDevice.from_config(make_config(mqtt=settings), "pw", _whole(nova, player, False),
+                                     hostname="raspberrypi", satellite="kitchen")
+    kitchen.refresh_playlists()
+    ids = _ids(kitchen)
+    assert {control: entity for control, (_, entity) in ids.items() if control in (
+        "status", "volume", "alarm_volume", "music_volume", "next_alarm", "timers", "stop", "restart", "speak",
+        "backend", "muted", "conversation", "ask", "playing", "cover", "playlist_1", "playlist_1_cover")} == {
+        "status": "sensor.nova_kitchen_status", "volume": "number.nova_kitchen_volume",
+        "alarm_volume": "number.nova_kitchen_alarm_volume", "music_volume": "number.nova_kitchen_music_volume",
+        "next_alarm": "sensor.nova_kitchen_next_alarm", "timers": "sensor.nova_kitchen_timers",
+        "stop": "button.nova_kitchen_stop", "restart": "button.nova_kitchen_restart",
+        "speak": "notify.nova_kitchen_speak", "backend": "binary_sensor.nova_kitchen_backend",
+        "muted": "switch.nova_kitchen_microphone_muted", "conversation": "switch.nova_kitchen_conversation",
+        "ask": "text.nova_kitchen_ask", "playing": "sensor.nova_kitchen_playing",
+        "cover": "image.nova_kitchen_playing_cover", "playlist_1": "button.nova_kitchen_playlist_1",
+        "playlist_1_cover": "image.nova_kitchen_playlist_1"}
+    # Every control asks for one, each its own, and its domain is its platform's.
+    announced = kitchen.discovery()["cmps"]
+    assert all(entity and entity.split(".")[0] == announced[control]["p"] for control, (_, entity) in ids.items())
+    # The device itself is as before: its id still comes from the machine.
+    assert kitchen.identifier == "nova_raspberrypi" and ids["ask"][0] == "nova_raspberrypi_ask"
+    bedroom = NovaDevice.from_config(make_config(mqtt=settings), "pw", _whole(nova, player, True),
+                                     hostname="study-pc", satellite="bedroom")
+    bedroom.refresh_playlists()
+    theirs = {entity for _, entity in _ids(bedroom).values()}
+    assert len(theirs) == len(_ids(bedroom)) and not theirs & {entity for _, entity in ids.values()}
+
+
 def test_stopping_says_its_offline(started):
     device, client = started
     client.connects()

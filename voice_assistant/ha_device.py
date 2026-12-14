@@ -71,6 +71,13 @@ PLAYLIST_TILES = 12
 # What Nova can be doing, as each satellite's session has it - see session.py.
 STATUSES = ("idle", "listening", "thinking", "speaking")
 
+# The entity id each of the controls which had none asks for, after the device's own part, on a
+# satellite whose entities are named after it - see NovaDevice. As Home Assistant names them itself
+# from the device's name and the control's: "switch.nova_microphone_muted".
+OWN_IDS = {"status": "status", "volume": "volume", "alarm_volume": "alarm_volume", "music_volume": "music_volume",
+           "next_alarm": "next_alarm", "timers": "timers", "stop": "stop", "restart": "restart", "speak": "speak",
+           "backend": "backend", "muted": "microphone_muted", "conversation": "conversation"}
+
 # Nova's volumes, each with its control's id, its name in Home Assistant and its icon.
 VOLUMES = (("general", "volume", "Volume", "mdi:volume-high"),
            ("alarm", "alarm_volume", "Alarm volume", "mdi:alarm"),
@@ -205,7 +212,7 @@ class NovaDevice:
 
     def __init__(self, host: str, port: int, username: str, password: str, controls: DeviceControls,
                  name: str = "Nova", node_id: Optional[str] = None, client_factory=None,
-                 hostname: Optional[str] = None):
+                 hostname: Optional[str] = None, satellite: Optional[str] = None):
         """
         Args:
             host: Home Assistant's broker - its own address on the home network, e.g.
@@ -222,12 +229,20 @@ class NovaDevice:
                 the tests.
             hostname: The machine whose name goes in the id, if it isn't this one - a
                 satellite's, for the device the brain runs for it.
+            satellite: The satellite whose name every entity id it asks Home Assistant for is
+                built from, "text.nova_kitchen_ask", so two satellites never race for one - for a
+                satellite Home Assistant has never seen. None asks for the ids every satellite
+                asked for before, from the name alone, which Home Assistant gave out in the order
+                they first connected ("text.nova_ask", "text.nova_ask_2") and keeps.
         """
         self.host, self.port = host, port
         self.username, self.password = username, password
         self.controls = controls
         self.name = name
         self.node_id = node_id or _slug(f"{name}_{(hostname or socket.gethostname()).split('.')[0]}")
+        self._satellite = satellite
+        # What every entity id asked for starts with, after its domain.
+        self._entity_slug = _slug(f"{name}_{satellite}") if satellite else _slug(name)
         self._client_factory = client_factory
 
         base = f"nova/{self.node_id}"
@@ -305,7 +320,7 @@ class NovaDevice:
 
     @classmethod
     def from_config(cls, config, password: Optional[str], controls: DeviceControls,
-                    hostname: Optional[str] = None) -> Optional["NovaDevice"]:
+                    hostname: Optional[str] = None, satellite: Optional[str] = None) -> Optional["NovaDevice"]:
         """
         The device mqtt.host in config.yaml sets up, or None if it doesn't name a broker.
 
@@ -315,6 +330,7 @@ class NovaDevice:
             controls: What Home Assistant sees and does of Nova.
             hostname: The satellite's own hostname, which names the device in place of
                 this machine's - so the Pi keeps the device it had, and with it its room.
+            satellite: The satellite its entity ids are named after, or None - see __init__.
         """
         settings = config.section("mqtt")
         host = (settings.get("host") or "").strip()
@@ -325,7 +341,7 @@ class NovaDevice:
                            "so Home Assistant's broker will most likely turn Nova away")
         return cls(host, int(settings.get("port") or 1883), (settings.get("username") or "").strip(),
                    password or "", controls, name=(settings.get("name") or "").strip() or "Nova",
-                   hostname=hostname)
+                   hostname=hostname, satellite=satellite)
 
     @property
     def identifier(self) -> str:
@@ -384,13 +400,13 @@ class NovaDevice:
             controls["ask"] = {"p": "text", "name": "Ask Nova", "command_topic": self._ask_set,
                                "state_topic": self._ask, "value_template": BOX_TEMPLATE, "max": 255,
                                "icon": "mdi:keyboard-outline",
-                               "default_entity_id": f"text.{_slug(self.name)}_ask"}
+                               "default_entity_id": f"text.{self._entity_slug}_ask"}
         if self._has_say():
             # The same kind of box as Ask Nova, kept as empty the same way.
             controls["say"] = {"p": "text", "name": "Say on Nova", "command_topic": self._say_set,
                                "state_topic": self._say, "value_template": BOX_TEMPLATE, "max": 255,
                                "icon": "mdi:bullhorn-outline",
-                               "default_entity_id": f"text.{_slug(self.name)}_say"}
+                               "default_entity_id": f"text.{self._entity_slug}_say"}
         if self._has_clock_boxes():
             # Timers and alarms set from the Nova view, silently: the page shows them.
             for key, name, icon in (("add_timer", "Add timer", "mdi:timer-plus-outline"),
@@ -398,7 +414,12 @@ class NovaDevice:
                 topic = getattr(self, f"_{key}")
                 controls[key] = {"p": "text", "name": name, "command_topic": f"{topic}/set", "state_topic": topic,
                                  "value_template": BOX_TEMPLATE, "max": 40, "icon": icon,
-                                 "default_entity_id": f"text.{_slug(self.name)}_{key}"}
+                                 "default_entity_id": f"text.{self._entity_slug}_{key}"}
+        if self._satellite:
+            # The controls which asked for no id each ask for one too, named after the satellite.
+            for control, own in OWN_IDS.items():
+                if len(controls.get(control, {})) > 1:
+                    controls[control]["default_entity_id"] = f"{controls[control]['p']}.{self._entity_slug}_{own}"
         for control, settings in controls.items():
             # A component sent as its platform alone is being removed, and must stay so.
             if len(settings) == 1:
@@ -444,10 +465,10 @@ class NovaDevice:
         """
         The music's controls: what's playing, its cover, the three buttons and, if any
         playlists were read, the playlist to play. Each has its entity id set here, from the
-        device's name, since the Nova view is built on them - and none is "nova_music_...",
-        which is the Music device's.
+        device's name - and the satellite's, for one named after it - since the Nova view is
+        built on them; none is "nova_music_...", which is the Music device's.
         """
-        slug = _slug(self.name)
+        slug = self._entity_slug
         # Each read once, so what's announced is what's recorded as announced even if the
         # music thread changes them meanwhile.
         cover_type, playlists = self._cover_type, list(self._playlists)

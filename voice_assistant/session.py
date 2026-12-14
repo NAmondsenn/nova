@@ -583,9 +583,12 @@ class Session:
         # The satellite as a device of its own in Home Assistant, over MQTT, or None
         # until mqtt.host is set - see ha_device.py. It's named after the satellite's
         # own machine, so the Pi keeps the device, and the room, it had. Which device it
-        # is there is looked up while the session runs - see _look_up_device.
+        # is there is looked up while the session runs - see _look_up_device. Its entities
+        # ask for ids named after the satellite, unless an earlier brain knew it, when Home
+        # Assistant may have them under the shared ids already - see SatelliteRooms.own_entity_ids.
+        own_ids = brain.rooms.own_entity_ids(satellite.name)
         self.device = NovaDevice.from_config(config, os.getenv("MQTT_PASSWORD"), self._device_controls(),
-                                             hostname=satellite.hostname)
+                                             hostname=satellite.hostname, satellite=satellite.name if own_ids else None)
         self._stop_looking_up = threading.Event()
 
         # What the satellite's own music is doing, sent to it as it changes, for Windows'

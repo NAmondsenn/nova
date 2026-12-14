@@ -32,11 +32,11 @@ APPROVING_MACHINES = ("pc", "mac")
 MUSIC_IN = ("nova", "feishin")
 
 
-def _blank() -> Dict:
+def _blank(own_entity_ids: bool = True) -> Dict:
     """Returns the entry of a satellite nothing is known of, with every field the file keeps."""
     return {"push_to_talk": False, "area": None, "machine": None, "saves_notes": False, "called": [],
             "opens_things": True, "ready_sound": True, "music_in": "nova", "app_names": {}, "pc_device": None,
-            "approves": False, "can_approve": None, "shortcut": shortcut.DEFAULT}
+            "approves": False, "can_approve": None, "shortcut": shortcut.DEFAULT, "own_entity_ids": own_entity_ids}
 
 
 def _shortcut(stored: Any) -> str:
@@ -81,6 +81,10 @@ class SatelliteRooms:
         # Sessions each run on a thread of their own, and all say what they find.
         self._lock = threading.Lock()
         self._known: Dict[str, Dict] = {}
+        # Whether a satellite first known now is new to Home Assistant too, and so has entity ids
+        # named after it - see own_entity_ids. Not with a file which couldn't be read: any it held
+        # may be in Home Assistant already.
+        self._new_own_entity_ids = True
         # Told as a satellite's "Play music in" changes, see on_music_in_change.
         self._music_in_listeners: List[Callable[[str, str], None]] = []
         try:
@@ -93,6 +97,7 @@ class SatelliteRooms:
         except (OSError, ValueError) as e:
             logger.error(f"Could not read the satellites' rooms, so none are known until they connect "
                          f"({type(e).__name__}: {e})")
+            self._new_own_entity_ids = False
             return
         # The machine, notes and names are only extras, so a file from before them is read, and
         # one with something odd in them is read as not knowing, never thrown away.
@@ -112,8 +117,14 @@ class SatelliteRooms:
                               # None is no switch stored yet: no, until its hello stores one.
                               "can_approve": each["can_approve"] if isinstance(each.get("can_approve"), bool) else None,
                               # Not there before shortcuts, which is the default rather than none.
-                              "shortcut": _shortcut(each["shortcut"]) if "shortcut" in each else shortcut.DEFAULT}
+                              "shortcut": _shortcut(each["shortcut"]) if "shortcut" in each else shortcut.DEFAULT,
+                              # Not there before either: one an earlier brain knew keeps the shared ids.
+                              "own_entity_ids": each.get("own_entity_ids") is True}
                        for name, each in stored.items()}
+
+    def _new_entry(self) -> Dict:
+        """Returns the entry of a satellite first known now."""
+        return _blank(self._new_own_entity_ids)
 
     def _save(self):
         """Writes what's known. The caller holds the lock. One which can't be written is logged, and kept in memory."""
@@ -154,7 +165,7 @@ class SatelliteRooms:
             if each is not None and not first and all(each[key] == value for key, value in said.items()):
                 return
             if each is None:
-                each = self._known[name] = _blank()
+                each = self._known[name] = self._new_entry()
             each.update(said)
             if first:
                 each["can_approve"] = not guarded
@@ -174,7 +185,7 @@ class SatelliteRooms:
         if area is None:
             return
         with self._lock:
-            each = self._known.setdefault(name, _blank())
+            each = self._known.setdefault(name, self._new_entry())
             if each["area"] == area:
                 return
             each["area"] = area
@@ -194,7 +205,7 @@ class SatelliteRooms:
                 as the page tells him it failed.
         """
         with self._lock:
-            updated = {**self._known.get(name, _blank()), "called": list(called)}
+            updated = {**self._known.get(name, self._new_entry()), "called": list(called)}
             save_json(self.path, {**self._known, name: updated}, indent=2)
             self._known[name] = updated
 
@@ -206,7 +217,7 @@ class SatelliteRooms:
             OSError: If it couldn't be saved. It isn't kept in memory either then.
         """
         with self._lock:
-            updated = {**self._known.get(name, _blank()), field: value}
+            updated = {**self._known.get(name, self._new_entry()), field: value}
             save_json(self.path, {**self._known, name: updated}, indent=2)
             self._known[name] = updated
 
@@ -267,7 +278,7 @@ class SatelliteRooms:
             raise ValueError(f"music_in is one of {', '.join(MUSIC_IN)}, not {value!r}")
         with self._lock:
             before = self._known.get(name, {}).get("music_in", "nova")
-            updated = {**self._known.get(name, _blank()), "music_in": value}
+            updated = {**self._known.get(name, self._new_entry()), "music_in": value}
             save_json(self.path, {**self._known, name: updated}, indent=2)
             self._known[name] = updated
             listeners = list(self._music_in_listeners)
@@ -442,6 +453,16 @@ class SatelliteRooms:
         """Returns the keys a computer listens on, as shortcut.written gives them - "" for none, the default if never chosen."""
         with self._lock:
             return self._known.get(name, {}).get("shortcut", shortcut.DEFAULT)
+
+    def own_entity_ids(self, name: str) -> bool:
+        """
+        Returns whether a satellite's entities in Home Assistant are named after it ("text.nova_kitchen_ask"):
+        so for every one first known since they were, and never for one an earlier brain knew, which keeps
+        the shared ids Home Assistant gave it in the order they first connected ("text.nova_ask_2"), as a
+        dashboard may read them. See ha_device.NovaDevice.
+        """
+        with self._lock:
+            return self._known.get(name, {}).get("own_entity_ids", self._new_own_entity_ids)
 
     def area(self, name: str) -> Optional[str]:
         """Returns the room a satellite is in, or None if it isn't known."""
