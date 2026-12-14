@@ -1683,6 +1683,20 @@ test("a PC choice is shown only when Home Assistant lists more than one PC", asy
   }
 });
 
+test("a Mac which opens things is never asked which PC in Home Assistant it is", async () => {
+  // Every satellite which opens apps was asked, and a Mac does: but Nova only ever uses the answer for a PC,
+  // to tell whether it is off and which one a power word sleeps.
+  const mac = { ...OPENING[1], opens: true, apps_found: 12 };
+  const shown = page({ state: { ...STATE, satellites: [OPENING[0], mac], satellite: null },
+                       choices: choices([{ device: "desk", name: "Desk" }, { device: "laptop", name: "Laptop" }]) });
+  await shown.context.load();
+  await shown.context.loadHomeChoices();
+  const selects = (name) => satelliteRow(shown, name).querySelectorAll("select").length;
+  // The Mac still has its opening switch and its apps' names.
+  assert.equal(Boolean(opensSwitch(satelliteRow(shown, "mac"))), true);
+  assert.equal(`${selects("pc")} ${selects("mac")}`, "1 0");
+});
+
 test("with Nova out of reach a line says so wherever the page is, the body is marked, and the song's bar stops", async () => {
   const song = { ...MUSIC, now: { track: "Song", artist: "Artist", album: "", playing: true, cover: null, duration: 200, position: 50 } };
   const shown = page({ music: song });

@@ -1527,8 +1527,10 @@ function showSatellites(state) {
       });
       appNames.append(element("span", "Apps also called"), appNamesBox);
       actions.append(appNames);
-      // Which HASS.Agent PC it is, only when Home Assistant has more than one: with one, it is that one.
-      const pcs = satellitePcs();
+      // Which HASS.Agent PC it is, only when Home Assistant has more than one: with one, it is that one. Only
+      // a PC is asked: the brain uses the answer for a PC alone (whether it is off, which one a power word
+      // sleeps, whose headphones are on), and a Mac, which opens things too, is none of Home Assistant's PCs.
+      const pcs = satellite.machine === "pc" ? satellitePcs() : [];
       if (pcs.length > 1) {
         const pc = element("label", undefined, "choice");
         const wrap = element("span", undefined, "select");
