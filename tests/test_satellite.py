@@ -7491,8 +7491,10 @@ def test_a_pc_never_tells_its_whereabouts(brain, make, pc, where):
 def test_a_home_network_no_longer_known_is_told_as_home(brain, make, mac, where, monkeypatch):
     monkeypatch.setattr(satellite, "machine_kind", lambda: "mac")
     pressable(brain, make)
-    brain.say("state", volumes={}, muted=False, app={"home_network": "192.0.2.0/24"})
+    # Away before the home network is known, as the look it starts can come before the test's next line - and
+    # the one after that only in half a minute.
     where.source = "198.51.100.7"
+    brain.say("state", volumes={}, muted=False, app={"home_network": "192.0.2.0/24"})
     assert wait_for(lambda: told_home(brain) == [False])
     # The brain now knows no home network: the Mac mustn't be left away until it next connects.
     brain.say("state", volumes={}, muted=False, app={"home_network": ""})
