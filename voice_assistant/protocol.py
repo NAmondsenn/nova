@@ -312,6 +312,10 @@ class UnknownSatellite(Refused):
     """The brain has no satellite of the name the satellite gave, as the satellite finds out."""
 
 
+# What a WrongPassword says, whichever way the satellite found out.
+WRONG_PASSWORD = "This satellite's password isn't the one the brain has for it"
+
+
 def proof(password: str, role: str, first: str, second: str) -> str:
     """
     Proves the password without sending it.
@@ -358,14 +362,16 @@ def update_proof(password: str, satellite_nonce: str, brain_nonce: str, version:
     return message.hexdigest()
 
 
-def _expect(stream: BinaryIO, kind: str, *fields: str, refused: Refused) -> Dict:
+def _expect(stream: BinaryIO, kind: str, *fields: str, refused: Callable[[], Refused]) -> Dict:
     """
     Receives the next message, which has to be this kind with these fields as strings.
-    The brain refusing instead raises refused: what its refusal means at this point.
+    The brain refusing instead raises what refused makes: what its refusal means at this
+    point. Made only then, as an exception kept by the frame it is raised through keeps that
+    frame, and the connection it holds, from being let go when the exception is.
     """
     message, _ = receive(stream)
     if message["type"] == "refused":
-        raise refused
+        raise refused()
     if message["type"] != kind or not all(isinstance(message.get(f), str) for f in fields):
         raise ProtocolError(f"Expected {kind}, not {message['type']}")
     return message
@@ -459,15 +465,14 @@ def greet(stream: BinaryIO, name: str, hostname: str, password: str, sample_rate
         extra["update_format"] = update_format
     send(stream, "hello", name=name, hostname=hostname, sample_rate=sample_rate,
          unclean=unclean, nonce=nonce, **extra)
-    wrong_password = WrongPassword("This satellite's password isn't the one the brain has for it")
     # The brain refuses a hello only for its name: it hasn't seen anything of the password yet.
     challenge = _expect(stream, "challenge", "nonce", "proof",
-                        refused=UnknownSatellite(f"The brain doesn't know a satellite called {name}"))
+                        refused=lambda: UnknownSatellite(f"The brain doesn't know a satellite called {name}"))
     expected = proof(password, "brain", nonce, challenge["nonce"])
     if not hmac.compare_digest(expected, challenge["proof"]):
-        raise wrong_password
+        raise WrongPassword(WRONG_PASSWORD)
     send(stream, "proof", proof=proof(password, "satellite", challenge["nonce"], nonce))
-    _expect(stream, "ready", refused=wrong_password)
+    _expect(stream, "ready", refused=lambda: WrongPassword(WRONG_PASSWORD))
     return nonce, challenge["nonce"]
 
 

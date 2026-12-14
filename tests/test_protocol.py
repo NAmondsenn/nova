@@ -4,11 +4,13 @@ Checks messages between a Pi and the backend arrive as they were sent, and that
 anything which isn't a message is refused rather than read on for ever.
 """
 
+import gc
 import io
 import json
 import logging
 import socket
 import threading
+import weakref
 
 import pytest
 
@@ -592,6 +594,31 @@ def test_the_satellite_can_tell_a_wrong_password_from_a_name_the_brain_doesnt_kn
     # Each is still a refusal, to whoever only asks that.
     assert issubclass(protocol.WrongPassword, protocol.Refused)
     assert issubclass(protocol.UnknownSatellite, protocol.Refused)
+
+
+@pytest.mark.parametrize("answer, refusal", [("refused", protocol.UnknownSatellite),
+                                             ("challenge", protocol.WrongPassword)])
+def test_a_refusal_holds_on_to_nothing_once_it_is_let_go(answer, refusal):
+    # One kept by the frame it was raised through kept that frame, and the connection in it,
+    # until the collector next ran: a satellite which had closed its socket on a refusal had
+    # not yet hung up, as far as the brain could tell.
+    near, far = socket.socketpair()
+    near.settimeout(5)
+    brain_stream, satellite_stream = far.makefile("rwb"), near.makefile("rwb")
+    # The brain's answer, waiting before the hello is even sent: a refusal of the name, or a
+    # proof which no password makes.
+    protocol.send(brain_stream, answer, nonce="1" * 32, proof="0" * 64)
+    gc.disable()
+    try:
+        try:
+            protocol.greet(satellite_stream, "bedroom", "h", PASSWORD, 48000, False)
+        except refusal as e:
+            raised = weakref.ref(e)
+        assert raised() is None
+    finally:
+        gc.enable()
+        for closing in (brain_stream, satellite_stream, near, far):
+            closing.close()
 
 
 def test_a_brain_which_refuses_the_satellites_proof_is_a_wrong_password_too():
