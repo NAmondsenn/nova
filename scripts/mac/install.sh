@@ -462,6 +462,20 @@ fi
 # agents are loaded now if launchd hasn't them (loading one runs nothing), and reloaded if the
 # file changed while nothing runs from it; the logon agent is left for launchd to load at the
 # next login, since loading it now would start Nova, and an install starts nothing.
+#
+# The update agent runs through Nova.app's program too, though it only runs a shell script:
+# macOS names a LaunchAgent in Login Items by its program, and beside two lines called Nova a
+# third called "bash" looks like something to switch off, which stops updates reaching the Mac.
+# Nova.app's program is Python, so it is given one line of it, which hands straight over to
+# bash running the helper, in the same process: nothing of Nova is left running under the
+# update, and its command line is bash's, which stop_nova.sh never takes for one of Nova's.
+# First it puts back the two signals Python ignores (a closed pipe, a file too big), which
+# everything the helper runs would otherwise inherit, and takes out of the environment what
+# Nova.app's program put in for Python. The line names no file of the installed code, so an
+# update taken back, which puts the old code back but not this agent, leaves it working. It is
+# kept clear of the dollar signs, backticks and backslashes the heredoc below would act on, and
+# of the three characters XML keeps for itself.
+update_program='import os, signal, sys; signal.signal(signal.SIGPIPE, signal.SIG_DFL); signal.signal(signal.SIGXFSZ, signal.SIG_DFL); os.environ.pop("PYTHONEXECUTABLE", None); os.environ.pop("__PYVENV_LAUNCHER__", None); os.execv("/bin/bash", ["/bin/bash", sys.argv[1]])'
 write_logon_plist() {
     cat > "$1" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -524,7 +538,10 @@ write_update_plist() {
 	<string>uk.amondsen.nova.update</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/bin/bash</string>
+		<string>$nova</string>
+		<string>-P</string>
+		<string>-c</string>
+		<string>$update_program</string>
 		<string>$data/update/update_mac.sh</string>
 	</array>
 	<key>AbandonProcessGroup</key>

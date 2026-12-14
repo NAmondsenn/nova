@@ -18,7 +18,9 @@ import importlib.util
 import os
 import plistlib
 import re
+import signal
 import subprocess
+import sys
 
 import pytest
 
@@ -238,7 +240,13 @@ while [ $# -gt 0 ]; do
 done
 ''',
     "xcode-select": "",
-    "launchctl": 'if [ "$1" = print ]; then exit 1; fi\n',
+    # Not loaded, unless the test says what state launchd has every agent in.
+    "launchctl": r'''
+if [ "$1" = print ]; then
+    if [ -n "${LAUNCHCTL_STATE:-}" ]; then printf '\tstate = %s\n' "$LAUNCHCTL_STATE"; exit 0; fi
+    exit 1
+fi
+''',
 }
 
 PRELUDE = r'''set -euo pipefail
@@ -562,9 +570,10 @@ def test_install_closes_the_folders_and_the_password_file_to_other_accounts(tmp_
 
 
 def test_the_update_agent_is_written_and_loaded(tmp_path):
-    update = plistlib.loads(agent("uk.amondsen.nova.update").replace("$data", "D").encode())
+    update = plistlib.loads(agent("uk.amondsen.nova.update").replace("$data", "D").replace("$nova", "N")
+                            .replace("$update_program", "P").encode())
     assert update["Label"] == "uk.amondsen.nova.update"
-    assert update["ProgramArguments"] == ["/bin/bash", "D/update/update_mac.sh"]
+    assert update["ProgramArguments"] == ["N", "-P", "-c", "P", "D/update/update_mac.sh"]
     assert update["AbandonProcessGroup"] is True
     assert "RunAtLoad" not in update and "KeepAlive" not in update
     assert update["StandardOutPath"] == update["StandardErrorPath"] == "D/update/update_mac.log"
@@ -577,11 +586,81 @@ def test_the_update_agent_is_written_and_loaded(tmp_path):
     loaded = mac.run(agents)
     assert loaded.returncode == 0, loaded.stderr
     written = plistlib.loads((mac.agents / "uk.amondsen.nova.update.plist").read_bytes())
-    assert written["ProgramArguments"] == ["/bin/bash", f"{mac.data}/update/update_mac.sh"]
+    assert written["ProgramArguments"][0] == str(mac.nova)
+    assert written["ProgramArguments"][-1] == f"{mac.data}/update/update_mac.sh"
     for label in ("uk.amondsen.nova.start", "uk.amondsen.nova.update"):
         assert f"launchctl bootstrap gui/501 {mac.agents}/{label}.plist" in mac.calls()
     # The logon agent is left for the next login.
     assert not any("uk.amondsen.nova.plist" in call for call in mac.calls())
+
+
+def written_agents(tmp_path, **env):
+    """Runs install.sh's LaunchAgents part in a home of the test's, and gives the Mac and what it said."""
+    mac = Mac(tmp_path)
+    said = mac.run(install_part("# The three LaunchAgents", 'if [ ! -f "$config/.env" ]'), **env)
+    assert said.returncode == 0, said.stderr
+    return mac, said
+
+
+def test_the_update_agent_runs_through_nova_apps_own_program_and_hands_over_to_the_helper(tmp_path):
+    # macOS names a LaunchAgent in Login Items by its program: beside two lines called Nova
+    # the update agent was "bash", from an unidentified developer, which a stranger switches off.
+    mac, _ = written_agents(tmp_path)
+    program = plistlib.loads((mac.agents / "uk.amondsen.nova.update.plist").read_bytes())["ProgramArguments"]
+    start = plistlib.loads((mac.agents / "uk.amondsen.nova.start.plist").read_bytes())["ProgramArguments"]
+    assert program[0] == start[0] == str(mac.nova)
+    # Nothing of the installed code is named, which an update taken back would put back as it
+    # was before this: only Nova.app's program, a line of Python for it, and the helper.
+    assert program[1:3] == ["-P", "-c"] and len(program) == 5
+    assert str(mac.data.parent / "app") not in " ".join(program[1:])
+
+    # Run as launchd runs it, from /, with Python standing in for Nova.app's program (which is
+    # Python in a process of another name) and a helper which says how it was run.
+    helper = mac.data / "update" / "update_mac.sh"
+    out = tmp_path / "out"
+    helper.write_text(r'''#!/bin/bash
+printf '%s\n' "$0" "$#" "${PYTHONEXECUTABLE:-unset}" "${__PYVENV_LAUNCHER__:-unset}" "$KEPT" > "$OUT"
+yes | head -n 1 > /dev/null
+printf '%s\n' "${PIPESTATUS[0]}" >> "$OUT"
+if [ -r "/proc/$$/cmdline" ]; then tr '\0' ' ' < "/proc/$$/cmdline" >> "$OUT"; fi
+exit 7
+''')
+    # launchd starts an agent with no signal held back, which whatever runs these tests may not.
+    ran = subprocess.run([sys.executable] + program[1:], cwd="/", capture_output=True, text=True, timeout=60,
+                         preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_SETMASK, []),
+                         env={"PATH": os.environ["PATH"], "HOME": str(mac.home), "OUT": str(out), "KEPT": "kept",
+                              "PYTHONEXECUTABLE": sys.executable, "__PYVENV_LAUNCHER__": sys.executable})
+    # The helper's own exit is the agent's, as launchd and the satellite read it.
+    assert ran.returncode == 7, ran.stderr
+    said = out.read_text().splitlines()
+    # Run by bash, by its own path, with no arguments, as it always was; without what Nova.app's
+    # program adds to the environment for Python, and with the rest of it.
+    assert said[:5] == [str(helper), "0", "unset", "unset", "kept"]
+    # A pipe closing still ends what writes to it, as under a bash launchd started itself:
+    # Python sets that signal to be ignored, and what it runs would inherit it.
+    assert said[5] == "141"
+    if len(said) > 6:
+        # Its command line is bash's, so stopping everything of Nova's never stops the update.
+        assert said[6].strip() == f"/bin/bash {helper}"
+
+
+@pytest.mark.parametrize("state, said, reloaded", [
+    ("running", "Something runs from uk.amondsen.nova.update, so its new file is loaded at the next login", False),
+    ("not running", "Reloading uk.amondsen.nova.update", True)])
+def test_a_changed_agent_is_loaded_again_only_while_nothing_runs_from_it(tmp_path, state, said, reloaded):
+    # An update is run by the update agent itself: taking it away from under itself would end the update.
+    mac = Mac(tmp_path)
+    mac.agents.mkdir(parents=True)
+    old = mac.agents / "uk.amondsen.nova.update.plist"
+    old.write_text("the agent as an earlier install wrote it, run by /bin/bash")
+    wrote = mac.run(install_part("# The three LaunchAgents", 'if [ ! -f "$config/.env" ]'), LAUNCHCTL_STATE=state)
+    assert wrote.returncode == 0, wrote.stderr
+    # The new file is written either way.
+    assert plistlib.loads(old.read_bytes())["ProgramArguments"][0] == str(mac.nova)
+    assert said in wrote.stdout.splitlines()
+    out = [call for call in mac.calls() if call == "launchctl bootout gui/501/uk.amondsen.nova.update"]
+    back = [call for call in mac.calls() if call == f"launchctl bootstrap gui/501 {old}"]
+    assert (len(out), len(back)) == ((1, 1) if reloaded else (0, 0))
 
 
 def test_both_agents_and_logon_only_on_the_first():
