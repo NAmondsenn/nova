@@ -476,6 +476,10 @@ class MacAudio:
         """The default microphone's volume, and its mute, which is that volume at 0 - with its name."""
         return self._default_input(self._default_name())
 
+    def microphones(self) -> List[_Input]:
+        """Every microphone programs listen to unless told otherwise: on a Mac, the default one alone."""
+        return [self.microphone()]
+
     def microphone_named(self, id: str) -> _Input:
         """
         The microphone with this name, whether or not it's the default - or the default one

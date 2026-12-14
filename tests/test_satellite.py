@@ -2948,6 +2948,8 @@ class FakeSystemVolume:
         # Whether each microphone is muted, by name; which is the default; and which are away.
         self.mics = {"desk": False}
         self.default_mic = "desk"
+        # The default for calls, where the computer has another for them than the default device.
+        self.calls_mic = None
         self.away = set()
         self.mic_unmutes = 0
         self.mic_fail = False
@@ -3024,6 +3026,12 @@ class FakeSystemVolume:
     def microphone(self):
         name = self._named(None)
         return name, self.mics[name]
+
+    def microphones(self):
+        both = [self.microphone()]
+        if self.calls_mic not in (None, self.default_mic) and self.calls_mic not in self.away:
+            both.append((self.calls_mic, self.mics[self.calls_mic]))
+        return both
 
     def microphone_muted(self):
         return self.microphone()[1]
@@ -3987,6 +3995,57 @@ def test_the_watch_has_a_new_default_microphone_muted_within_its_look(brain, mak
     made.system_volume.connect("headset")
     assert wait_for(lambda: made.system_volume.mics["headset"] is True)
     assert wait_for(lambda: made._app_state().mic_muted is True)
+
+
+# Windows has a second default microphone, for calls, which programs such as Discord listen to.
+
+def with_a_headset_for_calls(made):
+    """The desk microphone is the default device, and a headset's the default for calls."""
+    made.system_volume.mics["headset"] = False
+    made.system_volume.calls_mic = "headset"
+    return made.system_volume
+
+
+def test_the_default_microphone_for_calls_is_muted_too_and_comes_back_with_the_rest(brain, make, pc, monkeypatch,
+                                                                                     caplog):
+    caplog.set_level("INFO")
+    monkeypatch.setattr(satellite, "MINUTE", 0.5)
+    made = pressable(brain, make)
+    volume = with_a_headset_for_calls(made)
+    ask_computer(brain, "computer-1", action="mic", mute=True, minutes=1)
+    until = made._mic_until
+    # At once, not at the hour's next slice: the mute itself wakes the look.
+    assert wait_for(lambda: volume.mics == {"desk": True, "headset": True}, seconds=0.3)
+    assert storage.load_json(satellite.MIC_MUTE_FILE) == {"until": until, "devices": ["desk", "headset"]}
+    assert "The computer's default microphone for calls is another one, so it's muted too" in caplog.text
+    assert wait_for(lambda: mic_on_sounds(made))
+    assert volume.mics == {"desk": False, "headset": False}
+    assert len(mic_on_sounds(made)) == 1 and not os.path.exists(satellite.MIC_MUTE_FILE)
+
+
+def test_the_microphone_for_calls_turned_on_by_hand_ends_the_mute_as_the_default_one_does(brain, make, pc,
+                                                                                         monkeypatch, caplog):
+    caplog.set_level("INFO")
+    monkeypatch.setattr(satellite, "MIC_LOOK_EVERY", 0.02)
+    made = pressable(brain, make)
+    volume = with_a_headset_for_calls(made)
+    ask_computer(brain, "computer-1", action="mic", mute=True, minutes=60)
+    assert wait_for(lambda: volume.mics["headset"] is True)
+    time.sleep(0.1)
+    # The headset's own button: he means to be heard on his call.
+    volume.mics["headset"] = False
+    assert wait_for(lambda: made._mic_until is None)
+    assert volume.mics == {"desk": False, "headset": False} and mic_on_sounds(made) == []
+    assert "turned back on by hand, so Nova's mute of it is over" in caplog.text
+
+
+def test_unmuting_by_voice_turns_the_microphone_for_calls_back_on_too(brain, make, pc):
+    made = pressable(brain, make)
+    volume = with_a_headset_for_calls(made)
+    ask_computer(brain, "computer-1", action="mic", mute=True, minutes=60)
+    assert wait_for(lambda: volume.mics["headset"] is True)
+    ask_computer(brain, "computer-2", action="mic", mute=False)
+    assert volume.mics == {"desk": False, "headset": False} and not os.path.exists(satellite.MIC_MUTE_FILE)
 
 
 def test_a_volume_which_couldnt_be_reached_as_nova_started_still_ends_a_saved_hour(brain, make, pc, monkeypatch):

@@ -48,8 +48,10 @@ class FakeCoreAudio:
     def __init__(self, endpoint, microphone=None):
         self.made_on = threading.current_thread().name
         self._endpoint = endpoint
-        self.microphones = {} if microphone is None else {microphone.id: microphone}
+        self.inputs = {} if microphone is None else {microphone.id: microphone}
         self.default = None if microphone is None else microphone.id
+        # The default for calls, where Windows has another for them than the default device.
+        self.communications = None
         self.away = set()
 
     def endpoint(self):
@@ -58,14 +60,20 @@ class FakeCoreAudio:
     def microphone(self):
         if self.default is None:
             raise OSError("no microphone")
-        return self.microphones[self.default]
+        return self.inputs[self.default]
+
+    def microphones(self):
+        both = [self.microphone()]
+        if self.communications not in (None, self.default):
+            both.append(self.inputs[self.communications])
+        return both
 
     def microphone_named(self, id):
         if id == "":
             return self.microphone()
-        if id in self.away or id not in self.microphones:
+        if id in self.away or id not in self.inputs:
             raise OSError("not there now")
-        return self.microphones[id]
+        return self.inputs[id]
 
 
 @pytest.fixture
@@ -337,7 +345,7 @@ def test_unmute_microphone_if_muted_only_unmutes_a_muted_one(volume, endpoint, m
 def with_a_headset(volume):
     """A headset is switched on, and its microphone is the default."""
     headset = FakeEndpoint(level=0.6, id="headset")
-    volume._backend.microphones["headset"] = headset
+    volume._backend.inputs["headset"] = headset
     volume._backend.default = "headset"
     return headset
 
@@ -364,7 +372,7 @@ def test_a_microphone_is_muted_and_unmuted_by_its_name_whichever_is_the_default(
 
 def test_each_microphone_nova_muted_is_turned_back_on_by_name_and_one_which_is_away_is_said(volume, microphone):
     headset = with_a_headset(volume)
-    spare = volume._backend.microphones["spare"] = FakeEndpoint(id="spare")
+    spare = volume._backend.inputs["spare"] = FakeEndpoint(id="spare")
     microphone._muted = headset._muted = True
     volume._backend.away.add("headset")
     volume._backend.default = "spare"
@@ -374,6 +382,21 @@ def test_each_microphone_nova_muted_is_turned_back_on_by_name_and_one_which_is_a
     volume._backend.away.clear()
     assert volume.unmute_microphones(["headset"]) == {"headset": True}
     assert volume.unmute_microphones([]) == {}
+
+
+def test_every_default_microphone_is_looked_at_the_one_for_calls_too_where_it_is_another(volume, microphone):
+    # Windows keeps a second default, for calls, which programs such as Discord listen to.
+    assert volume.microphones() == [("desk", False)]
+    headset = volume._backend.inputs["headset"] = FakeEndpoint(id="headset", muted=True)
+    volume._backend.communications = "headset"
+    assert volume.microphones() == [("desk", False), ("headset", True)]
+    assert headset.threads == {"windows-volume"}
+    # The same device for both is one microphone, once.
+    volume._backend.communications = "desk"
+    assert volume.microphones() == [("desk", False)]
+    # And the tray's look is still of the default device alone.
+    volume._backend.communications = "headset"
+    assert volume.microphone() == ("desk", False)
 
 
 def test_no_microphone_is_raised_to_the_caller(endpoint):
@@ -409,20 +432,29 @@ class FakeEnumerator:
 
     def __init__(self, asked):
         self.asked = asked
+        # The address GetId gave for each id's string, so a fake of reading it gives the id back.
+        self.strings = {}
+        # The id of the default capture device for calls (eCommunications), or None for none.
+        self.communications = "{0.0.1.00000000}.{default}"
 
     def GetDefaultAudioEndpoint(self, flow, role):
         self.asked.append((flow, role))
-        return FakeDevice(self.asked, "{0.0.1.00000000}.{default}")
+        if role == 2:
+            if self.communications is None:
+                raise OSError("Element not found")
+            return FakeDevice(self.asked, self.communications, self.strings)
+        return FakeDevice(self.asked, "{0.0.1.00000000}.{default}", self.strings)
 
     def GetDevice(self, id):
         self.asked.append(("GetDevice", id))
-        return FakeDevice(self.asked, id)
+        return FakeDevice(self.asked, id, self.strings)
 
 
 class FakeDevice:
-    def __init__(self, asked, id):
+    def __init__(self, asked, id, strings):
         self.asked = asked
         self.id = id
+        self.strings = strings
 
     def Activate(self, iid, context, params):
         return self
@@ -433,14 +465,16 @@ class FakeDevice:
     def GetId(self):
         # The address of a string which is the caller's to free.
         self.asked.append("GetId")
-        return 0x5000
+        address = 0x5000 + len(self.strings)
+        self.strings[address] = self.id
+        return address
 
 
 def fake_core_audio(asked):
     """_CoreAudio over a fake enumerator, with fakes of the two calls which read and free an id's string."""
     core = pc_volume._CoreAudio.__new__(pc_volume._CoreAudio)
     core._enumerator, core._interface, core._clsctx = FakeEnumerator(asked), type("I", (), {"_iid_": "iid"}), 0
-    core._text = lambda address: (asked.append(("read", address)), "{0.0.1.00000000}.{default}")[1]
+    core._text = lambda address: (asked.append(("read", address)), core._enumerator.strings[address])[1]
     core._free = lambda address: asked.append(("free", address))
     return core
 
@@ -488,6 +522,29 @@ def test_core_audio_reaches_a_named_microphone_through_get_device_and_the_unname
     assert asked == [("GetDevice", "{0.0.1.00000000}.{headset}")]
     asked.clear()
     assert core.microphone_named("").id == "{0.0.1.00000000}.{default}" and asked[0] == (1, 0)
+
+
+def test_core_audio_gives_the_default_microphone_for_calls_too_where_it_is_another_device(caplog):
+    asked = []
+    core = fake_core_audio(asked)
+    # One device for both, as on most PCs: one microphone.
+    assert [microphone.id for microphone in core.microphones()] == ["{0.0.1.00000000}.{default}"]
+    # eCapture with eConsole, then eCapture with eCommunications.
+    assert [ask for ask in asked if isinstance(ask, tuple) and isinstance(ask[0], int)] == [(1, 0), (1, 2)]
+    # Every id's string was freed.
+    assert [ask[1] for ask in asked if ask[0] == "free"] == sorted(core._enumerator.strings)
+    core._enumerator.communications = "{0.0.1.00000000}.{headset}"
+    both = core.microphones()
+    assert [microphone.id for microphone in both] == ["{0.0.1.00000000}.{default}", "{0.0.1.00000000}.{headset}"]
+    assert both[1]._volume == "volume of {0.0.1.00000000}.{headset}"
+
+
+def test_core_audio_with_no_default_for_calls_still_gives_the_default_microphone_and_says_so_once(caplog):
+    core = fake_core_audio([])
+    core._enumerator.communications = None
+    for _ in range(3):
+        assert [microphone.id for microphone in core.microphones()] == ["{0.0.1.00000000}.{default}"]
+    assert caplog.text.count("Couldn't ask Windows which microphone is the default for calls") == 1
 
 
 def fake_comtypes(monkeypatch, enumerator):

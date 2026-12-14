@@ -26,7 +26,7 @@ import logging
 import queue
 import sys
 import threading
-from typing import Callable, Dict, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -258,6 +258,22 @@ class SystemVolume:
 
         return self._ask(work)
 
+    def microphones(self) -> List[Tuple[str, bool]]:
+        """
+        Looks at every microphone programs listen to unless they're told otherwise: the default
+        one, first, and on Windows the default one for calls where that is another device,
+        which programs such as Discord listen to.
+
+        Returns:
+            The name of each, and whether it's muted now, by anything.
+
+        Raises:
+            RuntimeError: There's no volume to change here.
+            TimeoutError or OSError: The computer didn't answer, or refused - or there's no microphone.
+        """
+        return self._ask(lambda backend: [(microphone.id, bool(microphone.muted()))
+                                          for microphone in backend.microphones()])
+
     def microphone_muted(self) -> bool:
         """
         Whether the default microphone is muted now, by anything.
@@ -396,10 +412,14 @@ class _CoreAudio:
     IID_DEVICE = "{D666063F-1587-4E43-81F1-B948E807363F}"
     IID_ENDPOINT_VOLUME = "{5CDF2C82-841E-4546-9722-0CF74078229A}"
     # Sound out (eRender), sound in (eCapture), and the default device for each (eConsole) -
-    # the one the volume keys change, and the microphone programs hear unless told otherwise.
+    # the one the volume keys change, and the microphone programs hear unless told otherwise -
+    # and the default device for calls (eCommunications), which Windows lets be another.
     RENDER = 0
     CAPTURE = 1
     CONSOLE = 0
+    COMMUNICATIONS = 2
+    # Whether asking for the default microphone for calls has failed, so it's logged the once.
+    _calls_failed = False
 
     def __init__(self):
         import ctypes
@@ -483,6 +503,24 @@ class _CoreAudio:
         """The default microphone's mute, and its name - looked up each time, as a headset plugged in changes it."""
         device = self._enumerator.GetDefaultAudioEndpoint(self.CAPTURE, self.CONSOLE)
         return self._endpoint(device, self._name(device))
+
+    def microphones(self) -> List[_Endpoint]:
+        """
+        The default microphone, and after it the default one for calls where Windows has
+        another device for them. One which can't be asked for is left out, and said once: the
+        default one is still looked at and muted.
+        """
+        first = self.microphone()
+        try:
+            device = self._enumerator.GetDefaultAudioEndpoint(self.CAPTURE, self.COMMUNICATIONS)
+            id = self._name(device)
+            return [first] if id == first.id else [first, self._endpoint(device, id)]
+        except Exception as e:
+            if not self._calls_failed:
+                self._calls_failed = True
+                logger.warning("Couldn't ask Windows which microphone is the default for calls, so only the "
+                               f"default one is looked at ({type(e).__name__})")
+            return [first]
 
     def microphone_named(self, id: str) -> _Endpoint:
         """

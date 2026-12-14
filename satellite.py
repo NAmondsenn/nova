@@ -146,6 +146,11 @@ MIC_OFF_SOUND = "mic_off.wav"
 QUIT_CODE = 10
 RESTART_CODE = 11
 
+# What's logged as a microphone found on during Nova's mute is muted with the rest.
+MIC_MUTED_TOO = "A different microphone became the computer's default during Nova's mute, so it's muted too"
+MIC_FOR_CALLS_MUTED_TOO = "The computer's default microphone for calls is another one, so it's muted too"
+MIC_MUTED_AGAIN = "A microphone Nova muted was on when it was next the default, so it's muted again"
+
 # Played, and heard to the end, before Windows is muted by voice, which would silence it; the longest
 # the wait for it goes on, in seconds (his ruling, 20 Nov: muting the sound sounds as the mic does).
 MUTE_SOUND = "mic_off.wav"
@@ -605,9 +610,9 @@ class Satellite:
         self._mic_held_open = False
         # The name of the microphone the press opened, which is the one muted again.
         self._mic_opened = ""
-        # The default microphone at the last look of the hour, if it was muted then - so that
-        # only one seen muted and then on, the default all the while, is taken for his hand.
-        self._mic_looked: Optional[str] = None
+        # Each default microphone which was muted at the last look of the hour - so that only
+        # one seen muted and then on, a default all the while, is taken for his hand.
+        self._mic_looked: List[str] = []
         # Whether muting a microphone which became the default has failed, so it's logged the once.
         self._mic_new_failed = False
         self._mic_changed = threading.Event()
@@ -2575,7 +2580,8 @@ class Satellite:
             self._mic_held_open = False
             if muted:
                 self._keep_mic_mute(time.time() + minutes * MINUTE, _with_mic(self._mic_devices, device))
-                self._mic_looked = device
+                # The look which this wakes mutes the default one for calls too, where it's another.
+                self._mic_looked = [device]
             else:
                 # The default one is on; any other Nova muted comes back with it.
                 self._mic_devices = [other for other in self._mic_devices if other not in (device, "")]
@@ -2715,17 +2721,20 @@ class Satellite:
 
     def _look_at_muted_mics(self, until: float) -> bool:
         """
-        Looks at the default microphone during Nova's mute, once each slice of the wait for the
-        hour, and when the tray's watch finds it on. Not while a press's turn holds it open.
+        Looks at each default microphone during Nova's mute - the default one, and on Windows
+        the default one for calls where that is another - once each slice of the wait for the
+        hour, as a mute starts, and when the tray's watch finds the default one on. Not while a
+        press's turn holds it open.
 
-        If it is one Nova muted, was the default and muted at the look before, and is on now, he
-        has turned it back on himself (his mic's touch button, or Windows): Nova's mute is ended,
-        with nothing played - so a mute of his own after that isn't undone when the hour would
-        have run out - and any other microphone Nova muted comes back with it. Found on in any
-        other way, it has become the default since the look before (a headset switched on, or
-        the one before switched off) or since Nova started: he asked not to be heard, so it is
-        muted, and turned back on with the rest. A different microphone being on is never taken
-        for his hand, nor is one which was away and has come back on.
+        If one is a microphone Nova muted, was a default and muted at the look before, and is on
+        now, he has turned it back on himself (his mic's touch button, or Windows): Nova's mute
+        is ended, with nothing played - so a mute of his own after that isn't undone when the
+        hour would have run out - and any other microphone Nova muted comes back with it. Found
+        on in any other way, it has become a default since the look before (a headset switched
+        on, or the one before switched off) or since Nova started, or is the one for calls as
+        the mute starts: he asked not to be heard, so it is muted, and turned back on with the
+        rest. A different microphone being on is never taken for his hand, nor is one which was
+        away and has come back on.
 
         Args:
             until: When the mute is due to run out, so one changed since is left alone.
@@ -2733,54 +2742,70 @@ class Satellite:
         Returns:
             Whether the mute was ended.
         """
-        ended = added = again = False
+        ended, said = False, []
         with self._mic_lock:
             if self._mic_until != until or self._mic_held_open:
                 return False
             try:
-                device, muted = self.system_volume.microphone()
+                defaults = self.system_volume.microphones()
+                device, muted = defaults[0]
             except Exception as e:
                 # Logged once, rather than every 30 seconds; the hour runs out as it would have.
                 self._mic_look_failed_once(e)
                 return False
             changed = self._note_mic(muted)
-            mine = device in self._mic_devices or "" in self._mic_devices
-            if mine and device not in self._mic_devices:
-                # An hour an older Nova kept named no microphone: this is the one, from now on.
+            if "" in self._mic_devices and device != "":
+                # An hour an older Nova kept named no microphone: the default one is it, from now on.
                 self._keep_mic_mute(until, _with_mic(self._mic_devices, device))
-            if muted:
-                self._mic_looked = device
-            elif mine and device == self._mic_looked:
-                self._mic_looked = None
-                self._mic_devices = [other for other in self._mic_devices if other != device]
+            by_hand = [name for name, muted in defaults
+                       if not muted and name in self._mic_devices and name in self._mic_looked]
+            if by_hand:
+                self._mic_looked = []
+                self._mic_devices = [other for other in self._mic_devices if other not in by_hand]
                 self._mic_until = None
                 self._turn_mics_back_on()
                 ended = True
             else:
-                try:
-                    device, muted = self.system_volume.mute_microphone(True)
-                    refused = None if muted else "refused"
-                except Exception as e:
-                    muted, refused = False, type(e).__name__
-                if muted:
-                    self._keep_mic_mute(until, _with_mic(self._mic_devices, device))
-                    self._mic_looked = device
-                    changed = self._note_mic(True) or changed
-                    added, again = not mine, mine
-                elif not self._mic_new_failed:
-                    # Once, however often it is tried again.
-                    self._mic_new_failed = True
-                    logger.warning("A different microphone became the computer's default during Nova's mute, "
-                                   f"and it couldn't be muted ({refused})")
+                looked = []
+                for place, (name, muted) in enumerate(defaults):
+                    if not muted:
+                        mine = name in self._mic_devices
+                        muted = self._mute_default_mic(name)
+                        if muted:
+                            self._keep_mic_mute(until, _with_mic(self._mic_devices, name))
+                            said.append(MIC_MUTED_AGAIN if mine
+                                        else MIC_MUTED_TOO if place == 0 else MIC_FOR_CALLS_MUTED_TOO)
+                            if place == 0:
+                                changed = self._note_mic(True) or changed
+                    if muted:
+                        looked.append(name)
+                self._mic_looked = looked
         if changed:
             self._tray_changed()
         if ended:
             logger.info("The computer's microphone was turned back on by hand, so Nova's mute of it is over")
-        if added:
-            logger.info("A different microphone became the computer's default during Nova's mute, so it's muted too")
-        if again:
-            logger.info("A microphone Nova muted was on when it was next the default, so it's muted again")
+        for line in said:
+            logger.info(line)
         return ended
+
+    def _mute_default_mic(self, name: str) -> bool:
+        """
+        Mutes a default microphone found on during Nova's mute, by its name. Call with _mic_lock held.
+
+        Returns:
+            Whether it's muted now. One which couldn't be is logged the once, however often
+            it's tried again.
+        """
+        try:
+            _, muted = self.system_volume.mute_microphone(True, device=name)
+            refused = None if muted else "refused"
+        except Exception as e:
+            muted, refused = False, type(e).__name__
+        if not muted and not self._mic_new_failed:
+            self._mic_new_failed = True
+            logger.warning("A different microphone became the computer's default during Nova's mute, "
+                           f"and it couldn't be muted ({refused})")
+        return muted
 
     def _turn_mics_back_on(self) -> bool:
         """
