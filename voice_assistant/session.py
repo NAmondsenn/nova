@@ -357,8 +357,10 @@ class Session:
         assistant_config = config.section("assistant")
         self.assistant_name = assistant_config.get("name", "Assistant")
         # What wakes the satellite, which the recording sometimes catches the end of -
-        # see strip_wake_word.
-        self.wake_word = assistant_config.get("wake_word", DEFAULT_WAKE_WORD)
+        # see strip_wake_word. Each satellite says what it listens for, which is its own:
+        # one Pi's may be "Hey Nova" and another's a stock wake word. For one which doesn't
+        # say - an older one, or one pressed to talk - it's the brain's own setting.
+        self.wake_word = satellite.wake_word or assistant_config.get("wake_word", DEFAULT_WAKE_WORD)
 
         # How long each stage of every interaction took, one line per interaction,
         # for scripts/latency_report.py to summarise.

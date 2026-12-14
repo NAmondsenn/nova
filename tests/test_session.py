@@ -315,13 +315,13 @@ def connect():
     made = []
 
     def connect(name="bedroom", hostname="bedroom-pi.local", speaker=None, media_controls=False,
-                conversations=False):
+                conversations=False, **said):
         ours, theirs = socket.socketpair()
         # Short, so the brain's reading wakes often to check on the satellite.
         ours.settimeout(0.05)
         # One which knows conversations is sent their messages - open listens, and conversation on and off.
         hello = {"name": name, "hostname": hostname, "sample_rate": 48000, "unclean": False, "speaker": speaker,
-                 "media_controls": media_controls, "conversations": conversations}
+                 "media_controls": media_controls, "conversations": conversations, **said}
         satellite = RemoteSatellite(satellite_link.Stream(ours), hello)
         pi = Pi(theirs)
         threading.Thread(target=satellite.serve, daemon=True).start()
@@ -4815,6 +4815,36 @@ def test_a_sessions_local_rules_know_its_wake_word(brain, make_session):
     brain.config.data["assistant"]["wake_word"] = "Hey Jarvis"
     session = make_session()
     assert session.intents.match("Jarvispause.")["actions"][0].tool == "control_playback"
+
+
+def test_the_wake_word_a_satellite_says_it_listens_for_is_what_comes_off_what_it_hears(brain, connect, make_session):
+    # The brain took only its own "Hey Nova" off, so a satellite woken by "Hey Jarvis" had
+    # "Jarvis." left in front of every request which caught the end of it.
+    satellite, pi = connect(wake_word="Hey Jarvis")
+    session = make_session(satellite)
+    session.conversation = ScriptedConversation(Reply())
+    brain.stt.texts = ["Jarvis. What time is it?"]
+    feed = AudioFeed()
+    feed.feed(said())
+    feed.end()
+    session._handle_interaction(feed, timeline=FakeTimeline())
+    assert session.conversation.heard == [("What time is it?", False)]
+    # Speech-to-text is told the same, for a recording of nothing but it.
+    assert brain.stt.made[0].finished_how["wake_word"] == "Hey Jarvis"
+    assert session.intents.match("Jarvispause.")["actions"][0].tool == "control_playback"
+
+
+def test_a_satellite_which_doesnt_say_its_wake_word_is_heard_by_the_brains_own(brain, connect, make_session):
+    # An older satellite, or one pressed to talk.
+    brain.config.data["assistant"]["wake_word"] = "Hey Jarvis"
+    session = make_session(connect()[0])
+    session.conversation = ScriptedConversation(Reply())
+    brain.stt.texts = ["Jarvis. What time is it?"]
+    feed = AudioFeed()
+    feed.feed(said())
+    feed.end()
+    session._handle_interaction(feed, timeline=FakeTimeline())
+    assert session.conversation.heard == [("What time is it?", False)]
 
 
 def _stand_in_brain(session):

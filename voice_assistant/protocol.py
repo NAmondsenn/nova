@@ -130,8 +130,12 @@ brain's to the satellite, without the password itself ever being sent:
 
     hello  {name, hostname, sample_rate, unclean, nonce, speaker?, push_to_talk?, machine?,
             saves_notes?, media_controls?, opens?, system_volume?, approves?,
-            conversations?, fresh?, slept?, feishin?, version?, updates?, update_format?}    (satellite; slept:
-            true when its computer has slept since the brain last let it in; feishin:
+            conversations?, fresh?, slept?, wake_word?, wake_stand_in?, feishin?, version?, updates?,
+            update_format?}    (satellite; slept:
+            true when its computer has slept since the brain last let it in; wake_word: what
+            it is listening for, e.g. "Hey Jarvis", said only by one which listens for a wake
+            word, with wake_stand_in: true when that is openWakeWord's stand-in for a wake
+            word it has no model of; feishin:
             true when its app can drive Feishin on its computer; version: the
             40-digit commit its code is, updates: true and update_format: "zip" or "bundle", said
             only together with a version; the version is said alone by a satellite which can't update)
@@ -178,6 +182,9 @@ MAX_AUDIO = 10 * 16000 * 2
 
 # The longest Spotify speaker name a hello may carry, e.g. "Bedroom Pi".
 MAX_SPEAKER = 64
+
+# The longest wake word a hello may carry, e.g. "Hey Jarvis".
+MAX_WAKE_WORD = 64
 
 # The buttons of Windows' media controls a satellite passes on, as media's action.
 MEDIA_ACTIONS = ("play", "pause", "next", "previous")
@@ -383,7 +390,8 @@ def greet(stream: BinaryIO, name: str, hostname: str, password: str, sample_rate
           saves_notes: bool = False, media_controls: bool = False, opens: bool = False,
           system_volume: bool = False, approves: bool = False, conversations: bool = False,
           version: Optional[str] = None, update_format: Optional[str] = None,
-          fresh: bool = False, feishin: bool = False, slept: bool = False) -> Tuple[str, str]:
+          fresh: bool = False, feishin: bool = False, slept: bool = False,
+          wake_word: Optional[str] = None, wake_stand_in: bool = False) -> Tuple[str, str]:
     """
     The satellite's side of the handshake.
 
@@ -420,6 +428,10 @@ def greet(stream: BinaryIO, name: str, hostname: str, password: str, sample_rate
         feishin: Whether it can drive Feishin on its computer - left out of the hello if False.
         slept: Whether its computer has slept since the brain last let it in, which is why that
             connection went - left out of the hello if False.
+        wake_word: What it is listening for, e.g. "Hey Jarvis" - left out of the hello if
+            None, as for a satellite pressed to talk.
+        wake_stand_in: Whether that is openWakeWord's stand-in, for a wake word it has no
+            model of - left out of the hello if False, or with no wake word.
 
     Returns:
         The satellite's nonce and the brain's, in that order: this connection's, which an
@@ -459,6 +471,12 @@ def greet(stream: BinaryIO, name: str, hostname: str, password: str, sample_rate
         extra["fresh"] = True
     if slept:
         extra["slept"] = True
+    # What it really listens for, so the brain takes that off the front of what it hears
+    # and the settings page says it - a brain from before these goes by its own wake word.
+    if wake_word is not None:
+        extra["wake_word"] = wake_word
+        if wake_stand_in:
+            extra["wake_stand_in"] = True
     if feishin:
         extra["feishin"] = True
     # The version whenever there is one, so the brain knows a satellite's commit even if it
@@ -499,7 +517,10 @@ def admit(stream: BinaryIO, password_for: Callable[[str], Optional[str]]) -> Dic
         it opens things, whether it has system volume, whether it approves and whether it
         knows conversations, whether this is its first connection since it started (fresh),
         whether its computer has slept since it was last let in (slept)
-        and whether it can drive Feishin, each False in the same cases. Also its version (None unless it
+        and whether it can drive Feishin, each False in the same cases. What it is listening
+        for (wake_word), None if it doesn't say or says what can't be a wake word, and whether
+        that is a stand-in (wake_stand_in), False in the same cases and with no wake word.
+        Also its version (None unless it
         is a commit id), whether it updates (False unless it has a version and an
         update_format), its update_format (one of UPDATE_FORMATS, else None) and the
         handshake's nonces, (satellite's, brain's).
@@ -554,6 +575,12 @@ def admit(stream: BinaryIO, password_for: Callable[[str], Optional[str]]) -> Dic
     conversations = _flag(name, hello, "conversations", "knows conversations")
     fresh = _flag(name, hello, "fresh", "has only just started")
     slept = _flag(name, hello, "slept", "slept")
+    wake_word = _plain(hello.get("wake_word"), MAX_WAKE_WORD)
+    if wake_word is None and hello.get("wake_word") is not None:
+        logger.warning(f"{name} said a wake word which can't be one, so the brain goes by its own for it: "
+                       f"{ascii(hello['wake_word'])[:80]}")
+    # Read whatever the wake word was, so one which makes no sense is still logged.
+    wake_stand_in = _flag(name, hello, "wake_stand_in", "is on a stand-in wake word") and wake_word is not None
     feishin = _flag(name, hello, "feishin", "can drive Feishin")
     version = hello.get("version")
     if version is not None and not (isinstance(version, str) and COMMIT.fullmatch(version)):
@@ -572,6 +599,7 @@ def admit(stream: BinaryIO, password_for: Callable[[str], Optional[str]]) -> Dic
             "speaker": speaker, "push_to_talk": push_to_talk, "machine": machine, "saves_notes": saves_notes,
             "media_controls": media_controls, "opens": opens, "system_volume": system_volume,
             "approves": approves, "conversations": conversations, "fresh": fresh, "slept": slept,
+            "wake_word": wake_word, "wake_stand_in": wake_stand_in,
             "feishin": feishin,
             "version": version,
             "updates": updates, "update_format": update_format, "nonces": (nonce, brain_nonce)}
@@ -668,7 +696,24 @@ def _speaker(said) -> Optional[str]:
         It, if it's text of 1 to MAX_SPEAKER characters with no control characters or
         line breaks in it - a newline, say - else None.
     """
-    if not isinstance(said, str) or not 1 <= len(said) <= MAX_SPEAKER:
+    return _plain(said, MAX_SPEAKER, blank=True)
+
+
+def _plain(said, most: int, blank: bool = False) -> Optional[str]:
+    """
+    A name or phrase a hello says, if it makes sense as one - else None, so a satellite is
+    never kept out by what's only an extra, which is shown on the page.
+
+    Args:
+        said: What the hello says, which may be anything at all.
+        most: The most characters it may have.
+        blank: Whether one of nothing but spaces will do.
+
+    Returns:
+        It, if it's text of 1 to `most` characters with no control characters or line
+        breaks in it - a newline, say - else None.
+    """
+    if not isinstance(said, str) or not 1 <= len(said) <= most or not (blank or said.strip()):
         return None
     for character in said:
         category = unicodedata.category(character)

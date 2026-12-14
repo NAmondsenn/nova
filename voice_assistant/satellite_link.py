@@ -356,6 +356,7 @@ class SatelliteLink:
                  media_controls: bool = False, opens: bool = False, system_volume: bool = False,
                  approves: bool = False, conversations: bool = False, version: Optional[str] = None,
                  update_format: Optional[str] = None, feishin: bool = False,
+                 wake_word: Optional[str] = None, wake_stand_in: bool = False,
                  on_failure: Optional[Callable[[], None]] = None):
         """
         Args:
@@ -386,6 +387,9 @@ class SatelliteLink:
                 left out if None.
             update_format: How it can be updated, "zip" or "bundle", or None for not.
             feishin: Whether it can drive Feishin on its computer, said in every hello.
+            wake_word: What it is listening for, e.g. "Hey Jarvis", said in every hello - None
+                for one pressed to talk, which says none.
+            wake_stand_in: Whether that is openWakeWord's stand-in, said in every hello.
             on_failure: Called, on the link's own thread, each time failure becomes another
                 kind - not when it clears, which on_connected(True) says.
 
@@ -409,6 +413,8 @@ class SatelliteLink:
         self.version = version
         self.update_format = update_format
         self.feishin = feishin
+        self.wake_word = wake_word
+        self.wake_stand_in = wake_stand_in
         self._nonces: Optional[Tuple[str, str]] = None
         self._unclean = unclean
         # Whether the next hello is the first since this process started, which the brain plays
@@ -725,7 +731,7 @@ class SatelliteLink:
                   opens=self.opens, system_volume=self.system_volume, approves=self.approves,
                   conversations=self.conversations, version=self.version,
                   update_format=self.update_format, fresh=self._fresh, feishin=self.feishin,
-                  slept=slept)
+                  slept=slept, wake_word=self.wake_word, wake_stand_in=self.wake_stand_in)
         except BaseException:
             sock.close()
             raise

@@ -1734,6 +1734,19 @@ def test_the_satellite_says_it_can_drive_feishin():
         theirs.close()
 
 
+def test_what_the_satellite_listens_for_is_kept_as_it_said():
+    ours, theirs = socket.socketpair()
+    try:
+        said = RemoteSatellite(satellite_link.Stream(ours), dict(HELLO, wake_word="Hey Jarvis", wake_stand_in=True))
+        assert (said.wake_word, said.wake_stand_in) == ("Hey Jarvis", True)
+        # One which doesn't say - an older one, or one pressed to talk.
+        unsaid = RemoteSatellite(satellite_link.Stream(ours), dict(HELLO))
+        assert (unsaid.wake_word, unsaid.wake_stand_in) == (None, False)
+    finally:
+        ours.close()
+        theirs.close()
+
+
 def test_whether_the_satellites_computer_slept_is_kept_as_it_said():
     ours, theirs = socket.socketpair()
     try:

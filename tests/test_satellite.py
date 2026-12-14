@@ -173,6 +173,10 @@ class FakeMicrophone:
 class FakeWake:
     """Hears the wake word whenever the test says it - as long as it's listening for it then."""
 
+    # What it's listening for, and whether that's openWakeWord's stand-in, as the real one has them.
+    wake_word_phrase = "Hey Nova"
+    stand_in = False
+
     def __init__(self, config=None, microphone=None, playing=None):
         self.microphone = microphone
         # What the satellite says whether it's making a sound of its own with.
@@ -1411,7 +1415,29 @@ def test_the_away_report_is_sent_on_connecting(brain, make, tmp_path):
                              "push_to_talk": False, "machine": "pi", "saves_notes": False,
                              "media_controls": False, "opens": False, "system_volume": False,
                              "approves": False, "conversations": True, "fresh": True, "slept": False,
+                             "wake_word": "Hey Nova", "wake_stand_in": False,
                              "feishin": False, "version": None, "updates": False, "update_format": None}]
+
+
+def test_the_satellite_says_what_its_wake_word_really_is(brain, make, monkeypatch):
+    # The brain took its own wake word off the front of what every satellite heard, and the
+    # page said it, whatever the satellite was listening for.
+    class OnTheStandIn(FakeWake):
+        wake_word_phrase = "Hey Jarvis"
+        stand_in = True
+
+    monkeypatch.setattr(satellite, "WakeWordDetector", OnTheStandIn)
+    brain.up = True
+    make()
+    assert wait_for(lambda: brain.hellos)
+    assert (brain.hellos[0]["wake_word"], brain.hellos[0]["wake_stand_in"]) == ("Hey Jarvis", True)
+
+
+def test_a_satellite_pressed_to_talk_says_no_wake_word(brain, make):
+    brain.up = True
+    make(satellite={"trigger": "push_to_talk"})
+    assert wait_for(lambda: brain.hellos)
+    assert (brain.hellos[0]["wake_word"], brain.hellos[0]["wake_stand_in"]) == (None, False)
 
 
 def test_the_satellite_says_fresh_only_in_its_first_connection_since_it_started(brain, make):

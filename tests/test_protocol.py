@@ -118,7 +118,7 @@ def test_the_handshake_admits_a_satellite_which_knows_its_password():
                                 "push_to_talk": False, "machine": None, "saves_notes": False,
                                 "media_controls": False, "opens": False, "system_volume": False,
                                 "approves": False, "conversations": False, "fresh": False,
-                                "slept": False,
+                                "slept": False, "wake_word": None, "wake_stand_in": False,
                                 "feishin": False, "version": None, "updates": False, "update_format": None,
                                 "nonces": outcome["brain"]["nonces"]}
     assert len(outcome["brain"]["nonces"]) == 2
@@ -282,6 +282,44 @@ def test_admit_reads_whether_the_satellites_computer_slept():
 def test_a_slept_which_isnt_true_or_false_is_taken_as_absent(said):
     # Only an extra, so it never keeps a satellite out.
     assert _admitted(slept=said)["slept"] is False
+
+
+def test_hello_says_what_the_satellite_listens_for_only_when_it_listens_for_a_wake_word():
+    hello = _hello_sent(wake_word="Hey Jarvis", wake_stand_in=True)
+    assert (hello["wake_word"], hello["wake_stand_in"]) == ("Hey Jarvis", True)
+    # A stand-in is said only when it is one.
+    assert _hello_sent(wake_word="Alexa")["wake_word"] == "Alexa"
+    assert "wake_stand_in" not in _hello_sent(wake_word="Alexa")
+    # Left out by one pressed to talk, so its hello is as it was.
+    assert "wake_word" not in _hello_sent() and "wake_stand_in" not in _hello_sent()
+    # Never a stand-in for nothing.
+    assert "wake_stand_in" not in _hello_sent(wake_stand_in=True)
+
+
+def test_admit_reads_what_the_satellite_listens_for():
+    # An old satellite says nothing, and the brain goes by its own wake word for it.
+    assert (_admitted()["wake_word"], _admitted()["wake_stand_in"]) == (None, False)
+    admitted = _admitted(wake_word="Hey Jarvis", wake_stand_in=True)
+    assert (admitted["wake_word"], admitted["wake_stand_in"]) == ("Hey Jarvis", True)
+    assert _admitted(wake_word="Alexa")["wake_stand_in"] is False
+    # Up to 64 characters, of any language.
+    assert _admitted(wake_word="Hé Zoë")["wake_word"] == "Hé Zoë"
+    assert _admitted(wake_word="x" * 64)["wake_word"] == "x" * 64
+
+
+@pytest.mark.parametrize("said", ["x" * 65, 7, "", "   ", None, True, ["Hey Nova"], "Hey\nNova", "Hey\x00Nova"],
+                         ids=["long", "number", "empty", "spaces", "null", "true", "list", "newline", "control"])
+def test_a_wake_word_which_cant_be_one_is_taken_as_not_said(said):
+    # Only an extra, shown on the page and taken off the front of what's heard, so it never
+    # keeps a satellite out - and with no wake word there's nothing to be a stand-in.
+    admitted = _admitted(wake_word=said, wake_stand_in=True)
+    assert (admitted["wake_word"], admitted["wake_stand_in"]) == (None, False)
+
+
+@pytest.mark.parametrize("said", ["yes", 1, None, ["x"]], ids=["text", "one", "null", "list"])
+def test_a_stand_in_which_isnt_true_or_false_is_taken_as_not_one(said):
+    admitted = _admitted(wake_word="Hey Jarvis", wake_stand_in=said)
+    assert (admitted["wake_word"], admitted["wake_stand_in"]) == ("Hey Jarvis", False)
 
 
 def test_hello_says_media_controls_only_when_there_are_some():
@@ -504,6 +542,7 @@ def test_a_hello_without_a_speaker_still_connects():
                                               "media_controls": False, "opens": False,
                                               "system_volume": False, "approves": False,
                                               "conversations": False, "fresh": False, "slept": False,
+                                              "wake_word": None, "wake_stand_in": False,
                                               "feishin": False, "version": None, "updates": False, "update_format": None}
     # Up to 64 characters, of any language.
     assert _admitted(speaker="x" * 64)["speaker"] == "x" * 64

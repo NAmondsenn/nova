@@ -626,6 +626,11 @@ class RemoteSatellite:
         # with the sleep rather than with the network - False from a satellite which doesn't
         # say. What a sleep cut off is not to be carried on as if the link had only blinked.
         self.slept: bool = bool(hello.get("slept", False))
+        # What it is listening for, e.g. "Hey Jarvis", and whether that is openWakeWord's
+        # stand-in for a wake word it has no model of - None and False from a satellite which
+        # doesn't say: an older one, or one pressed to talk.
+        self.wake_word: Optional[str] = hello.get("wake_word")
+        self.wake_stand_in: bool = bool(hello.get("wake_stand_in", False))
         # Whether its echo canceller is taking Nova's own sound out, as it last said - False
         # until it does, so each connection starts as if nothing had been said.
         self.echo_ready: bool = False

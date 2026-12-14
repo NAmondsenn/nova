@@ -872,6 +872,9 @@ class Satellite:
                                       approves=self.hello is not None, conversations=True,
                                       version=self.version, update_format=self.update_format,
                                       feishin=self._feishin_login is not None,
+                                      # What it really listens for, which may not be what the brain would guess.
+                                      wake_word=self.wake.wake_word_phrase if self.wake is not None else None,
+                                      wake_stand_in=self.wake is not None and self.wake.stand_in,
                                       # Why it can't connect is the tray's to show.
                                       on_failure=self._tray_changed)
             # Before the link, so a press can't have opened the microphone for a turn first.

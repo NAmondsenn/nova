@@ -116,6 +116,9 @@ class Wake:
         self.sensitivity = 0.5
         self.voice_check = None
         self.voice_check_threshold = 0.2
+        # What it says of itself in the hello.
+        self.wake_word_phrase = "Hey Nova"
+        self.stand_in = False
         self._said = queue.Queue()
 
     def set_muted(self, muted):

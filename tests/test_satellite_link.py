@@ -254,8 +254,16 @@ def test_the_link_connects_and_reports_it(brain, make):
                              "speaker": None, "push_to_talk": False, "machine": None,
                              "saves_notes": False, "media_controls": False, "opens": False,
                              "system_volume": False, "approves": False, "conversations": False,
-                             "fresh": True, "slept": False, "feishin": False, "version": None, "updates": False,
+                             "fresh": True, "slept": False, "wake_word": None, "wake_stand_in": False,
+                             "feishin": False, "version": None, "updates": False,
                              "update_format": None}]
+
+
+def test_the_hello_says_what_the_satellite_listens_for(brain, make):
+    link, events, messages = make(brain.address, wake_word="Hey Jarvis", wake_stand_in=True)
+    link.start()
+    assert wait_for(lambda: len(brain.hellos) == 1)
+    assert (brain.hellos[0]["wake_word"], brain.hellos[0]["wake_stand_in"]) == ("Hey Jarvis", True)
 
     brain.say("listen")
     brain.say("phrase", rate=22050)
