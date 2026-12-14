@@ -727,7 +727,7 @@ class SettingsPage:
     """What the page shows and changes, and the server it's served from."""
 
     def __init__(self, allow: List[str], port: int = 8765, running=None, brain=None,
-                 wake_word: Optional[Callable[[], str]] = None, restart: Optional[Callable[[], str]] = None,
+                 restart: Optional[Callable[[], str]] = None,
                  started: Optional[float] = None, proxy_port: int = 0, proxy_from: Optional[List[str]] = None,
                  password: Optional[PagePassword] = None, logins: Optional[Logins] = None):
         """
@@ -738,8 +738,6 @@ class SettingsPage:
             brain: The Brain, which has what every satellite shares - the clock, memory,
                 ntfy, speech-to-text and routines - and the session of each satellite
                 connected, for its volumes, music, lights, mute and what it's doing.
-            wake_word: What Nova's listening for - openWakeWord's stand-in, if Nova's
-                own wake word model is missing.
             restart: Restarts the brain, returning what to tell the user - or None for Brain.restart.
             started: When the brain started, in seconds.
             proxy_port: Where to listen for Nginx Proxy Manager, on every address - 0
@@ -776,7 +774,6 @@ class SettingsPage:
         # fetch, so one asked for twice at once is only made once. See wrapped_clip.
         self._clips: OrderedDict[Tuple[str, str, str], bytes] = OrderedDict()
         self._clips_lock = threading.Lock()
-        self._listening_for = wake_word
         self._restart = restart
         self.started = started or time.time()
         # Worked out once, as the brain starts, rather than each time it's asked for -
@@ -929,7 +926,8 @@ class SettingsPage:
         Each satellite the brain lets in, whether it's the default, and whether it's
         connected - with whether it has said its computer is away from home, what it's
         doing, its mute, whether it records on a press of a
-        key, whether it travels with the user, what machine it is (None if it hasn't said),
+        key, the wake word it said it listens for and whether that's a stand-in, whether it
+        travels with the user, what machine it is (None if it hasn't said),
         whether it saves notes, the other names he has given it, what the brain calls it in a reply and, if Spotify is the
         player, the speaker it plays on. Never its password. Its shortcut, as written, and whether another
         program has it, which only a connected computer can say.
@@ -976,6 +974,11 @@ class SettingsPage:
                           "activity": session.activity if session is not None else "idle",
                           "muted": session is not None and session.muted, "default": name == default,
                           "spotify_speaker": speaker, "push_to_talk": rooms.push_to_talk(name),
+                          # What it said it listens for, and whether that's openWakeWord's stand-in for a
+                          # wake word it has no model of - None and False for one which doesn't say, or
+                          # isn't connected.
+                          "wake_word": session.satellite.wake_word if session is not None else None,
+                          "wake_stand_in": session is not None and session.satellite.wake_stand_in,
                           # Never true without journeys, which is what keeps it.
                           "travels": journeys is not None and journeys.travels(name),
                           "machine": rooms.machine(name), "called": rooms.called(name),
@@ -1053,7 +1056,7 @@ class SettingsPage:
                 # Said as that, rather than as there being no satellites.
                 "satellites_unreadable": names is None,
                 "satellite": chosen,
-                "wake_word": self._wake_word(),
+                "wake_word": self._wake_word(session),
                 "muted": session is not None and session.muted,
                 "volumes": volume_levels(session.volume, session.music_player) if session is not None else {},
                 "clock": self.brain.clock.overview(satellite=chosen),
@@ -1089,9 +1092,23 @@ class SettingsPage:
             stoppable = False
         return {"activity": session.activity if session is not None else "idle", "stoppable": stoppable}
 
-    def _wake_word(self) -> str:
-        """What wakes Nova, for the page to say it's waiting for it."""
-        return self._listening_for() if self._listening_for else self.defaults["assistant"]["wake_word"]
+    def _wake_word(self, session) -> str:
+        """
+        What wakes the satellite looked after, for the page to say it's waiting for it.
+
+        Args:
+            session: Its session, or None if it isn't connected.
+
+        Returns:
+            What it said it listens for, which is its own - a stock wake word, or
+            openWakeWord's stand-in - or the brain's own wake word for one which doesn't
+            say, or isn't connected.
+        """
+        if session is not None:
+            return session.wake_word
+        config = self.brain.config
+        own = config.section("assistant").get("wake_word") if config is not None else None
+        return own or self.defaults["assistant"]["wake_word"]
 
     def music_state(self, satellite: Optional[str] = None) -> Dict:
         """
@@ -1558,7 +1575,8 @@ class SettingsPage:
         session.set_muted(muted)
         logger.info(f"Settings page: {who} {'muted' if muted else 'unmuted'} the {name} satellite's microphone")
         if muted:
-            return {"success": True, "message": f"Muted. Nova won't hear \"{self._wake_word()}\" until it's unmuted."}
+            return {"success": True,
+                    "message": f"Muted. Nova won't hear \"{self._wake_word(session)}\" until it's unmuted."}
         return {"success": True, "message": "Unmuted."}
 
     def add_alarm(self, at: str, repeat: Optional[str], who: str, satellite: Optional[str] = None) -> Dict:

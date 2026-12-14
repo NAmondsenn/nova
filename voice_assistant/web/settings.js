@@ -1188,10 +1188,19 @@ function showSatellites(state) {
     if (satellite.push_to_talk) what.append(element("span", "push-to-talk", "badge"));
     // What belongs to no satellite - ntfy's alerts, say - goes to this one.
     if (satellite.default) what.append(element("span", "Default", "badge"));
+    // Its own wake word, as it said: one satellite's may be "Hey Nova" and another's a stock one.
+    // An older satellite doesn't say.
+    const listening = satellite.wake_word ? `Listening for “${satellite.wake_word}”` : "Listening for its wake word";
     what.append(element("span",
       satellite.connected ? (DOING[satellite.activity] || (satellite.muted ? "Microphone muted"
-        : satellite.push_to_talk ? "Waiting for a key press" : "Listening for its wake word"))
+        : satellite.push_to_talk ? "Waiting for a key press" : listening))
         : "Not connected", "detail"));
+    // Said whatever it's doing, as saying the wake word it was set up with does nothing there.
+    if (satellite.wake_word && satellite.wake_stand_in) {
+      what.append(element("span", `“${satellite.wake_word}” is standing in, as this satellite has no model for the `
+        + "wake word it was set up with. Add its model or choose a stock wake word: the README's “The wake word "
+        + "model” says how.", "detail"));
+    }
     // Where the brain takes a computer which goes out of the house to be, as that decides where its timers ring.
     if (satellite.away) what.append(element("span", "Away from home: timers and alarms set at it ring on it", "detail"));
     if (satellite.spotify_speaker) what.append(element("span", `Spotify plays on ${satellite.spotify_speaker}`, "detail"));

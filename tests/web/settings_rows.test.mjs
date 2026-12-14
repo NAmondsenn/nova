@@ -1008,6 +1008,37 @@ test("a satellite's row says what machine it is, if it says, and whether it save
                "false true true false false");
 });
 
+test("a satellite's row says the wake word it listens for, and a stand-in says why and what to do", async () => {
+  // Each said "Listening for its wake word", and the page's other lines the brain's own "Hey Nova".
+  const pi = MACHINES_SEEN[0];
+  const satellites = [{ ...pi, wake_word: "Hey Nova", wake_stand_in: false },
+                      { ...pi, name: "kitchen", default: false, wake_word: "Hey Jarvis", wake_stand_in: true },
+                      { ...pi, name: "study", default: false, wake_word: "Alexa", wake_stand_in: false },
+                      // An older satellite, which doesn't say, and one pressed to talk, which has none.
+                      { ...pi, name: "older", default: false, wake_word: null, wake_stand_in: false },
+                      { ...MACHINES_SEEN[1], push_to_talk: true, wake_word: null, wake_stand_in: false }];
+  const shown = page({ state: { ...STATE, satellites, satellite: null } });
+  await shown.context.load();
+  const first = (name) => detailsOf(satelliteRow(shown, name))[0];
+  assert.equal(first("home-assistant"), "Listening for “Hey Nova”");
+  assert.equal(first("kitchen"), "Listening for “Hey Jarvis”");
+  assert.equal(first("study"), "Listening for “Alexa”");
+  assert.equal(first("older"), "Listening for its wake word");
+  assert.equal(first("pc"), "Waiting for a key press");
+  const standIn = (name) => detailsOf(satelliteRow(shown, name)).filter((line) => /standing in/.test(line)).join("|");
+  assert.equal(standIn("kitchen"), "“Hey Jarvis” is standing in, as this satellite has no model for the wake word it was "
+    + "set up with. Add its model or choose a stock wake word: the README's “The wake word model” says how.");
+  assert.equal(`${standIn("home-assistant")}|${standIn("study")}|${standIn("older")}|${standIn("pc")}`, "|||");
+});
+
+test("the masthead and the mute line say the wake word of the satellite looked after", async () => {
+  const shown = page({ state: { ...STATE, wake_word: "Hey Jarvis", satellites: [MACHINES_SEEN[0]], satellite: null } });
+  await shown.context.load();
+  shown.context.showActivity();
+  assert.equal(shown.node("doing").textContent, "Waiting for “Hey Jarvis”");
+  assert.equal(shown.node("mute-detail").textContent, "Listening for “Hey Jarvis”");
+});
+
 test("a satellite whose room isn't known says what Nova needs to know it", async () => {
   // A room needs Home Assistant, MQTT and an administrator's token, and its device in an area there.
   const satellites = [{ ...MACHINES_SEEN[0], area: "Bedroom" }, { ...MACHINES_SEEN[1], area: null }];

@@ -68,7 +68,8 @@ LOGIN = "you@example.com"
 # What the page says of a satellite nothing is known of: not what machine it is, what else it's called, whether it
 # saves notes or opens things, or which PC it is.
 UNKNOWN = {"away": False, "machine": None, "area": None, "called": [], "saves_notes": False, "opens": False, "opens_on": True, "ready_sound": True, "apps_found": 0,
-           "music_in": "nova", "music_in_offered": False, "music_in_missing": False, "app_names": {}, "pc_device": None, "shortcut": "ctrl+alt+n", "shortcut_taken": False}
+           "music_in": "nova", "music_in_offered": False, "music_in_missing": False, "app_names": {}, "pc_device": None, "shortcut": "ctrl+alt+n", "shortcut_taken": False,
+           "wake_word": None, "wake_stand_in": False}
 
 
 class FakeVolume:
@@ -209,10 +210,15 @@ class FakeHome:
 class FakeSession:
     """Stands in for one connected satellite's session: its volumes, music, lights and mute."""
 
-    def __init__(self, music=None, actions=None, home=None, activity="idle", speaker=None):
+    def __init__(self, music=None, actions=None, home=None, activity="idle", speaker=None, wake_word=None,
+                 stand_in=False):
         self.volume = FakeVolume()
-        # The Spotify speaker its satellite said as it connected - None for one which didn't.
-        self.satellite = SimpleNamespace(speaker_name=speaker, feishin=False)
+        # The Spotify speaker its satellite said as it connected - None for one which didn't -
+        # and what it said it listens for, None for one which didn't either.
+        self.satellite = SimpleNamespace(speaker_name=speaker, feishin=False, wake_word=wake_word,
+                                         wake_stand_in=stand_in)
+        # As Session has it: what the satellite said, else the brain's own.
+        self.wake_word = wake_word or "Hey Nova"
         self.music_player, self.actions, self.home = music, actions, home
         self.activity = activity
         self.muted = False
@@ -389,13 +395,13 @@ class FakeBrain:
         return Brain._send_states(self, but)
 
 
-def _page(running=None, sessions=None, known=None, wake_word=None, **parts):
+def _page(running=None, sessions=None, known=None, **parts):
     """A page over a brain with one satellite connected, the bedroom - or the sessions given."""
     if sessions is None:
         sessions = {"bedroom": FakeSession()}
     brain = FakeBrain(sessions, known, **parts)
     # The login as Tailscale might capitalise it, which mustn't matter.
-    page = SettingsPage([LOGIN.upper()], port=0, running=running, brain=brain, wake_word=wake_word,
+    page = SettingsPage([LOGIN.upper()], port=0, running=running, brain=brain,
                         restart=lambda: "Restarting.", started=1_800_000_000)
     return page
 
@@ -1300,10 +1306,36 @@ def test_a_routine_is_made_run_and_deleted_from_the_page(files):
     assert not page.save_routine("Good morning", LOGIN)["success"]
 
 
-def test_the_page_says_what_nova_is_waiting_to_hear(files):
-    # openWakeWord's stand-in, when Nova's own model is missing.
-    assert _page(wake_word=lambda: "Hey Jarvis").state()["wake_word"] == "Hey Jarvis"
-    assert _page().state()["wake_word"] == "Hey Nova"
+def test_the_page_says_what_the_satellite_looked_after_is_waiting_to_hear(files):
+    # It said the brain's own wake word whatever a satellite listened for: "Hey Nova" for
+    # one on openWakeWord's stand-in, the words which do nothing there.
+    sessions = {"bedroom": FakeSession(wake_word="Hey Nova"), "kitchen": FakeSession(wake_word="Hey Jarvis", stand_in=True),
+                "study": FakeSession(wake_word="Alexa"), "old": FakeSession()}
+    page = _page(sessions=sessions, known=["bedroom", "kitchen", "study", "old", "garage"])
+    assert page.state()["wake_word"] == "Hey Nova"
+    assert page.state("kitchen")["wake_word"] == "Hey Jarvis"
+    assert page.state("study")["wake_word"] == "Alexa"
+    # Each row says its own, and whether it's a stand-in - nothing for one which doesn't
+    # say, an older one, nor for one which isn't connected.
+    assert [(each["name"], each["wake_word"], each["wake_stand_in"]) for each in page.state()["satellites"]] == [
+        ("bedroom", "Hey Nova", False), ("kitchen", "Hey Jarvis", True), ("study", "Alexa", False),
+        ("old", None, False), ("garage", None, False)]
+    # Muting says the words which then go unheard there.
+    assert page.set_muted(True, LOGIN, "kitchen")["message"] == (
+        "Muted. Nova won't hear \"Hey Jarvis\" until it's unmuted.")
+    assert page.set_muted(True, LOGIN, "study")["message"] == "Muted. Nova won't hear \"Alexa\" until it's unmuted."
+
+
+def test_a_satellite_which_doesnt_say_is_waiting_for_the_brains_own_wake_word(files, make_config):
+    # An older one, one pressed to talk, or one which isn't connected: as the brain is set, which
+    # used to be shown as the default "Hey Nova" whatever the brain's own settings said.
+    sessions = {"bedroom": FakeSession()}
+    sessions["bedroom"].wake_word = "Hey Mycroft"
+    page = _page(sessions=sessions, known=["bedroom", "garage"], config=make_config(assistant={"wake_word": "Hey Mycroft"}))
+    assert page.state()["wake_word"] == "Hey Mycroft" and page.state("garage")["wake_word"] == "Hey Mycroft"
+    assert page.set_muted(True, LOGIN)["message"] == "Muted. Nova won't hear \"Hey Mycroft\" until it's unmuted."
+    # With no settings at all to go by, the default.
+    assert _page(sessions={}, known=["garage"]).state()["wake_word"] == "Hey Nova"
 
 
 def test_a_key_replaces_the_old_one_and_stays_private(files, caplog):
@@ -2746,7 +2778,8 @@ def test_the_page_lists_each_satellite(files):
 def test_the_satellite_list_says_which_computer_is_away_from_home(files):
     # It decides where that computer's timers ring, and the page showed it nowhere.
     sessions = _two_satellites()
-    sessions["kitchen"].satellite = SimpleNamespace(speaker_name=None, feishin=False, connected=True, away=True)
+    sessions["kitchen"].satellite = SimpleNamespace(speaker_name=None, feishin=False, connected=True, away=True,
+                                                    wake_word=None, wake_stand_in=False)
     page = _page(sessions=sessions, known=["bedroom", "kitchen", "garage"])
     assert [(each["name"], each["away"]) for each in page.state()["satellites"]] == [
         ("bedroom", False), ("kitchen", True), ("garage", False)]
