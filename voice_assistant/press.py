@@ -91,8 +91,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/quit":
             if not listener.is_this_runs_key(self.headers.get(QUIT_HEADER)):
-                # Never the key itself, nor what was sent: only that it happened.
-                logger.warning("A request to end Nova was refused, as it didn't carry this run's key")
+                listener.refused_an_end()
                 self._answer(403)
                 return
             action, failure = listener.asked_to_end, "A request to end Nova"
@@ -157,6 +156,8 @@ class PressListener:
         # Guards the time of the last press, as each request has a thread of its own.
         self._lock = threading.Lock()
         self._last_press: Optional[float] = None
+        # Whether a request to end Nova has been refused this run, so it's logged the once.
+        self._refused_an_end = False
 
     @property
     def port(self) -> int:
@@ -226,6 +227,16 @@ class PressListener:
         """Passes on one request which has been accepted as asking for the page to open."""
         if self._on_open is not None:
             self._on_open()
+
+    def refused_an_end(self):
+        """
+        Logs a request to end Nova refused for want of this run's key - once a run, so whatever
+        is posting them can't fill the log. Never the key itself, nor what was sent.
+        """
+        with self._lock:
+            told, self._refused_an_end = self._refused_an_end, True
+        if not told:
+            logger.warning("A request to end Nova was refused, as it didn't carry this run's key")
 
     def asked_to_end(self):
         """Passes on one request which has been accepted as asking Nova to end."""

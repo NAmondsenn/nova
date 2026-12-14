@@ -127,6 +127,14 @@ def test_asked_to_end_without_this_runs_key_nothing_ends(ending, caplog):
     assert ending.quit_key not in caplog.text and other.quit_key not in caplog.text
 
 
+def test_requests_to_end_nova_refused_again_and_again_are_logged_once(ending, caplog):
+    # Whatever else on the computer is posting them can't fill the log.
+    with caplog.at_level("WARNING"):
+        for _ in range(5):
+            assert ask(ending, path="/quit", headers={"X-Nova-Press": "1", "X-Nova-Quit": "0" * 64}) == 403
+    assert caplog.text.count("A request to end Nova was refused") == 1
+
+
 def test_each_run_has_a_key_of_its_own_and_one_with_nothing_to_end_has_none(listener):
     keys = {PressListener(0, lambda: None, on_quit=lambda: None).quit_key for _ in range(3)}
     assert len(keys) == 3 and all(len(key) == 64 for key in keys)
