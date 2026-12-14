@@ -53,9 +53,14 @@ ROLE="${NOVA_SETUP_ROLE:-}"
 
 # The satellite is a user service, so it shares the audio devices' session. The brain is
 # a system service, with no audio of its own to share.
-SERVICE_NAME="voice-assistant"
+SERVICE_NAME="nova-satellite"
 SERVICE_TEMPLATE="${PROJECT_DIRECTORY}/${SERVICE_NAME}.service"
 SERVICE_FILE="${HOME}/.config/systemd/user/${SERVICE_NAME}.service"
+# The satellite's name before 1.0.0. An install from before has its unit as a file of this
+# name, which install_service moves to the new one - and then keeps as a link to it, another
+# name for the same unit, as code from before restarts it by this one (see install_service).
+OLD_SERVICE_NAME="voice-assistant"
+OLD_SERVICE_FILE="${HOME}/.config/systemd/user/${OLD_SERVICE_NAME}.service"
 BRAIN_SERVICE_NAME="nova-backend"
 BRAIN_SERVICE_TEMPLATE="${PROJECT_DIRECTORY}/${BRAIN_SERVICE_NAME}.service"
 BRAIN_SERVICE_FILE="/etc/systemd/system/${BRAIN_SERVICE_NAME}.service"
@@ -457,8 +462,10 @@ new_password() {
         fi
         mv -f "$temporary" "$SECRETS_FILE"
     )
-    if ! systemctl --user restart "$SERVICE_NAME"; then
-        problem "Saved, but the satellite didn't restart - run 'systemctl --user restart ${SERVICE_NAME}'."
+    local service
+    service=$(satellite_service)
+    if ! systemctl --user restart "$service"; then
+        problem "Saved, but the satellite didn't restart - run 'systemctl --user restart ${service}'."
         exit 1
     fi
     done_ "Saved, and the satellite restarted"
@@ -812,6 +819,16 @@ install_raspotify() {
     echo "  It needs signing in to Spotify once - see 'Spotify on a satellite' in the README."
 }
 
+# The satellite's unit as this install has it: the old name while that is still a file of its
+# own, as an install from before has it until install_service moves it; the new name after.
+satellite_service() {
+    if [ -f "$OLD_SERVICE_FILE" ] && [ ! -L "$OLD_SERVICE_FILE" ]; then
+        echo "$OLD_SERVICE_NAME"
+    else
+        echo "$SERVICE_NAME"
+    fi
+}
+
 # Writes the service from its template, with this install's paths filled in - the
 # satellite's as a user service, the brain's as a system one. Run by update.sh too, so
 # a changed service file takes effect.
@@ -845,6 +862,17 @@ install_service() {
     mkdir -p "$(dirname "$SERVICE_FILE")"
     sed -e "s|__PROJECT_DIRECTORY__|${PROJECT_DIRECTORY}|g" -e "s|__PYTHON__|${PYTHON}|g" \
         "$SERVICE_TEMPLATE" > "$SERVICE_FILE"
+    # An install from before has its unit as a file of the old name. While that is still a unit
+    # of its own it is stopped (update.sh has stopped it already) and loses its boot link, as
+    # systemd won't take a running unit as another's second name. Then the file becomes a link
+    # to the new one in one step, so there is never a moment with no unit of the old name: code
+    # from before - the update script carrying out this very update among it - restarts Nova by
+    # that name, whatever fails after this. The link is kept for good; the unit's Alias= has
+    # enable keep it.
+    if [ "$(satellite_service)" = "$OLD_SERVICE_NAME" ]; then
+        systemctl --user disable -q --now "$OLD_SERVICE_NAME" || true
+    fi
+    ln -sfn "$SERVICE_FILE" "$OLD_SERVICE_FILE"
     systemctl --user daemon-reload
     systemctl --user enable -q "$SERVICE_NAME"
     # Lingering lets a user service start at boot without anyone logging in - the

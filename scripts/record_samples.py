@@ -7,9 +7,9 @@ given - to measure speech-to-text models on.
 
 Stop Nova first, so it isn't listening as well, and start it again afterwards:
 
-    systemctl --user stop voice-assistant
+    systemctl --user stop nova-satellite
     venv/bin/python scripts/record_samples.py my_prompts.txt
-    systemctl --user start voice-assistant
+    systemctl --user start nova-satellite
 
 The prompts file has one thing to say on each line. A line in square brackets, like
 "[from across the room]", says how the ones after it are said, and a "*" on its own

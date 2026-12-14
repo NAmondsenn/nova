@@ -942,7 +942,7 @@ def test_update_waits_for_nothing_unless_told_where_to_look(tmp_path):
 
 @pytest.mark.parametrize("role, shown", [
     ("brain", "root_do journalctl -u nova-backend -n 12 --no-pager -o cat"),
-    ("satellite", "journalctl --user-unit voice-assistant -n 12 --no-pager -o cat"),
+    ("satellite", "journalctl --user-unit nova-satellite -n 12 --no-pager -o cat"),
 ])
 def test_update_reads_the_brains_journal_as_root(role, shown):
     # Read when Nova didn't start - and a user outside the journal's group would be shown
@@ -951,7 +951,7 @@ def test_update_reads_the_brains_journal_as_root(role, shown):
     chosen = text[text.index('if [ "$ROLE" = "brain" ]; then\n    stop_service()'):
                   text.index("# The new code reads the settings")]
     script = ('root_do() { echo "root_do $*"; }\njournalctl() { echo "journalctl $*"; }\nsystemctl() { :; }\n'
-              f"ROLE={role} BRAIN_SERVICE_NAME=nova-backend SERVICE_NAME=voice-assistant\n{chosen}show_log 12\n")
+              f"ROLE={role} BRAIN_SERVICE_NAME=nova-backend SERVICE_NAME=nova-satellite\n{chosen}show_log 12\n")
     shown_by = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
 
     assert shown_by.stdout.strip() == shown, shown_by.stderr

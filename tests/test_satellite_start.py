@@ -89,7 +89,7 @@ def test_a_pi_which_cant_start_until_something_is_put_right_says_so_in_one_line_
         "A satellite needs its password, as NOVA_BACKEND_TOKEN in /home/pi/.config/nova/.env. "
         "Nova hasn't started: put that right in the file, then start it again.")
     assert record.exc_info is None
-    service = open(os.path.join(os.path.dirname(satellite.__file__), "voice-assistant.service")).read()
+    service = open(os.path.join(os.path.dirname(satellite.__file__), "nova-satellite.service")).read()
     assert "\nRestartPreventExitStatus=78\n" in service
     assert "\nRestart=on-failure\n" in service
 

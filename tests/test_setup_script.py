@@ -52,7 +52,12 @@ def run_setup(tmp_path, command, stdin="", role="satellite", restart_fails=False
     bin_directory = tmp_path / "bin"
     bin_directory.mkdir(exist_ok=True)
     systemctl = bin_directory / "systemctl"
+    # Each call is noted again in units.log with what the satellite's old unit name is at that
+    # moment: a file, a link, or none.
+    old = tmp_path / ".config" / "systemd" / "user" / "voice-assistant.service"
     systemctl.write_text(f'#!/bin/bash\necho "$*" >> "{tmp_path / "systemctl.log"}"\n'
+                         f'if [ -L "{old}" ]; then old=link; elif [ -f "{old}" ]; then old=file; else old=none; fi\n'
+                         f'echo "$* (old name: $old)" >> "{tmp_path / "units.log"}"\n'
                          + ("exit 1\n" if restart_fails else ""))
     systemctl.chmod(0o755)
     for name in INSTALLERS:
@@ -94,7 +99,7 @@ def test_new_password_replaces_only_the_token(tmp_path):
     assert result.returncode == 0, result.stderr
     assert env.read_text() == f"# Its password, from the brain\nNOVA_BACKEND_TOKEN={PASSWORD}\nOTHER=kept as it is \n"
     assert stat.S_IMODE(env.stat().st_mode) == 0o600
-    assert restarts(tmp_path) == ["--user restart voice-assistant"]
+    assert restarts(tmp_path) == ["--user restart nova-satellite"]
     assert "Saved, and the satellite restarted" in result.stdout
     # Nothing left beside it.
     assert sorted(path.name for path in env.parent.iterdir()) == [".env"]
@@ -108,7 +113,7 @@ def test_new_password_adds_a_token_line_if_there_isnt_one(tmp_path):
     assert result.returncode == 0, result.stderr
     assert env.read_text() == f"OTHER=1\nNOVA_BACKEND_TOKEN={PASSWORD}\n"
     assert stat.S_IMODE(env.stat().st_mode) == 0o600
-    assert restarts(tmp_path) == ["--user restart voice-assistant"]
+    assert restarts(tmp_path) == ["--user restart nova-satellite"]
 
 
 def test_new_password_refuses_a_short_one(tmp_path):
@@ -143,7 +148,7 @@ def test_new_password_says_so_if_the_restart_fails(tmp_path):
     assert "Saved, but the satellite didn't restart" in result.stderr
     # Still saved, so only the restart is left to do.
     assert env.read_text() == f"NOVA_BACKEND_TOKEN={PASSWORD}\n"
-    assert restarts(tmp_path) == ["--user restart voice-assistant"]
+    assert restarts(tmp_path) == ["--user restart nova-satellite"]
 
 
 def test_new_password_is_used_on_its_own(tmp_path):
@@ -451,6 +456,124 @@ def test_the_password_isnt_echoed(tmp_path):
     assert all(PASSWORD not in line for line in restarts(tmp_path))
 
 
+# The satellite's unit: nova-satellite, which was voice-assistant before 1.0.0. An install from
+# before has a unit of the old name, and code from before - an update taken back, the old
+# update_satellite.sh carrying out the update which brings this - restarts it by that name, so
+# the old name stays as another for the new unit.
+
+UNITS = ".config/systemd/user"
+
+
+def old_install(tmp_path):
+    """A scratch home with the unit as an install from before has it: a file of the old name, enabled."""
+    units = tmp_path / UNITS
+    (units / "default.target.wants").mkdir(parents=True)
+    (units / "voice-assistant.service").write_text("[Unit]\nDescription=Voice Assistant\n")
+    (units / "default.target.wants" / "voice-assistant.service").symlink_to(units / "voice-assistant.service")
+    return units
+
+
+def lingering(tmp_path):
+    """A loginctl which says the user already lingers, so install_service asks sudo for nothing."""
+    bin_directory = tmp_path / "bin"
+    bin_directory.mkdir(exist_ok=True)
+    loginctl = bin_directory / "loginctl"
+    loginctl.write_text("#!/bin/bash\necho Linger=yes\n")
+    loginctl.chmod(0o755)
+
+
+def unit_calls(tmp_path):
+    """What the stand-in systemctl was asked, each with what the old name was at that moment."""
+    log = tmp_path / "units.log"
+    return log.read_text().splitlines() if log.exists() else []
+
+
+def test_a_new_satellite_is_installed_as_nova_satellite_with_its_old_name_as_another_for_it(tmp_path):
+    lingering(tmp_path)
+
+    done = run_setup(tmp_path, "ROLE=satellite; install_service")
+
+    assert done.returncode == 0, done.stderr
+    units = tmp_path / UNITS
+    text = (units / "nova-satellite.service").read_text()
+    assert "\nDescription=Nova's satellite\n" in text
+    assert "\nAlias=voice-assistant.service\n" in text
+    assert f"ExecStart={SETUP.parent}/venv/bin/python {SETUP.parent}/satellite.py\n" in text
+    assert os.readlink(units / "voice-assistant.service") == str(units / "nova-satellite.service")
+    assert unit_calls(tmp_path) == ["--user daemon-reload (old name: link)", "--user enable -q nova-satellite (old name: link)"]
+    assert "Installed as the nova-satellite user service" in done.stdout
+
+
+def test_an_install_from_before_moves_to_the_new_name_and_is_never_without_the_old_one(tmp_path):
+    # The old unit is stopped and loses its boot link while it is still a file, then the file
+    # becomes the link in one step - so whatever fails after it, the old name still starts Nova.
+    units = old_install(tmp_path)
+    lingering(tmp_path)
+
+    done = run_setup(tmp_path, "ROLE=satellite; install_service")
+
+    assert done.returncode == 0, done.stderr
+    assert unit_calls(tmp_path) == ["--user disable -q --now voice-assistant (old name: file)",
+                                    "--user daemon-reload (old name: link)",
+                                    "--user enable -q nova-satellite (old name: link)"]
+    assert os.readlink(units / "voice-assistant.service") == str(units / "nova-satellite.service")
+    assert "Description=Nova's satellite" in (units / "voice-assistant.service").read_text()
+
+
+def test_an_install_already_moved_is_only_written_again(tmp_path):
+    # As the next update finds it, after a take-back to code from before too.
+    lingering(tmp_path)
+    assert run_setup(tmp_path, "ROLE=satellite; install_service").returncode == 0
+    (tmp_path / "units.log").unlink()
+
+    done = run_setup(tmp_path, "ROLE=satellite; install_service")
+
+    assert done.returncode == 0, done.stderr
+    assert unit_calls(tmp_path) == ["--user daemon-reload (old name: link)", "--user enable -q nova-satellite (old name: link)"]
+
+
+@pytest.mark.parametrize("before, stopped", [(True, "voice-assistant"), (False, "nova-satellite")])
+def test_update_stops_the_unit_installed_then_moves_it_and_starts_nova_satellite(tmp_path, before, stopped):
+    # update.sh's own stop, install and start, run as it runs them on a satellite.
+    if before:
+        old_install(tmp_path)
+    else:
+        lingering(tmp_path)
+        assert run_setup(tmp_path, "ROLE=satellite; install_service").returncode == 0
+        (tmp_path / "units.log").unlink()
+    lingering(tmp_path)
+    text = (SETUP.parent / "update.sh").read_text()
+    chosen = text[text.index('if [ "$ROLE" = "brain" ]; then\n    stop_service()'):
+                  text.index("# The new code reads the settings")]
+    script = tmp_path / "steps.sh"
+    script.write_text(chosen + "stop_service\ninstall_service\nstart_service\n")
+
+    done = run_setup(tmp_path, f'ROLE=satellite; source "{script}"')
+
+    assert done.returncode == 0, done.stderr
+    calls = [call.split(" (")[0] for call in unit_calls(tmp_path)]
+    assert calls[0] == f"--user stop {stopped}"
+    assert calls[-1] == "--user start nova-satellite"
+    assert os.path.islink(tmp_path / UNITS / "voice-assistant.service")
+
+
+@pytest.mark.parametrize("before, restarted", [(True, "voice-assistant"), (False, "nova-satellite")])
+def test_new_password_restarts_the_unit_installed(tmp_path, before, restarted):
+    if before:
+        old_install(tmp_path)
+    write_env(tmp_path, "NOVA_BACKEND_TOKEN=old\n")
+
+    result = run_setup(tmp_path, "new_password", PASSWORD + "\n")
+
+    assert result.returncode == 0, result.stderr
+    assert restarts(tmp_path) == [f"--user restart {restarted}"]
+
+
+def test_the_closing_hint_names_the_satellites_unit(tmp_path):
+    closing = run_setup(tmp_path, "say_whats_next")
+    assert "journalctl --user-unit nova-satellite -f" in closing.stdout
+
+
 # The brain's second speech model, Parakeet - downloaded, checked, unpacked and the
 # archive removed, as Nemotron is.
 
@@ -611,7 +734,7 @@ def test_only_the_brain_downloads_parakeet(tmp_path, role):
 UNINSTALL = SETUP.parent / "uninstall.sh"
 
 
-def run_uninstall(tmp_path, role, arguments=("--yes",), stdin="", change=None, service_home=None):
+def run_uninstall(tmp_path, role, arguments=("--yes",), stdin="", change=None, service_home=None, renamed=False):
     """
     Runs a copy of uninstall.sh, in a project folder of its own with a venv and models to
     lose and a home of its own, against stand-ins for sudo, systemctl and apt-get which only
@@ -626,6 +749,8 @@ def run_uninstall(tmp_path, role, arguments=("--yes",), stdin="", change=None, s
             the test's own folder.
         service_home: Runs it as root, as under sudo, with this as the home of the user who
             owns the clone, which the stand-in getent gives - and the scratch home above as root's.
+        renamed: Whether the unit is nova-satellite with voice-assistant a link to it, as an
+            install from 1.0.0 on has it, rather than an install from before's voice-assistant.
 
     Returns:
         The finished process, the project folder, and the file that notes what the stand-ins
@@ -643,8 +768,13 @@ def run_uninstall(tmp_path, role, arguments=("--yes",), stdin="", change=None, s
     (project / "uninstall.sh").write_text(script)
 
     home = tmp_path / "home"
-    (home / ".config" / "systemd" / "user").mkdir(parents=True)
-    (home / ".config" / "systemd" / "user" / "voice-assistant.service").write_text("")
+    units = home / ".config" / "systemd" / "user"
+    units.mkdir(parents=True)
+    if renamed:
+        (units / "nova-satellite.service").write_text("")
+        (units / "voice-assistant.service").symlink_to(units / "nova-satellite.service")
+    else:
+        (units / "voice-assistant.service").write_text("")
     config = tmp_path / "config"
     config.mkdir(mode=0o700)
     (config / "role").write_text(role + "\n")
@@ -692,6 +822,29 @@ def test_uninstall_still_takes_a_satellite_off(tmp_path):
     assert not (project / "venv").exists()
     assert (project / "models").is_dir()
     assert "systemctl --user disable -q --now voice-assistant" in log.read_text()
+
+
+def test_uninstall_takes_off_a_satellite_whose_unit_has_its_new_name(tmp_path):
+    result, project, log = run_uninstall(tmp_path, "satellite", renamed=True)
+
+    assert result.returncode == 0, result.stderr
+    asked = log.read_text().splitlines()
+    assert "systemctl --user disable -q --now nova-satellite" in asked
+    # The old name is only a link to it, so there's nothing more to stop.
+    assert not any("voice-assistant" in line for line in asked)
+    assert asked.count("systemctl --user daemon-reload") == 1
+    assert os.listdir(tmp_path / "home" / ".config" / "systemd" / "user") == []
+    assert "Stopped and removed" in result.stdout
+
+
+def test_uninstall_takes_off_an_install_from_before_by_its_old_name(tmp_path):
+    result, project, log = run_uninstall(tmp_path, "satellite")
+
+    assert result.returncode == 0, result.stderr
+    asked = log.read_text().splitlines()
+    assert "systemctl --user disable -q --now voice-assistant" in asked
+    assert not any("nova-satellite" in line for line in asked)
+    assert os.listdir(tmp_path / "home" / ".config" / "systemd" / "user") == []
 
 
 def test_uninstall_purges_raspotify_so_its_settings_go_too(tmp_path):

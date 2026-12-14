@@ -8,9 +8,9 @@ word model hears.
 
 Stop Nova first, so it isn't listening as well, and start it again afterwards:
 
-    systemctl --user stop voice-assistant
+    systemctl --user stop nova-satellite
     venv/bin/python scripts/record_wake_samples.py hey-nova --count 30 --label close
-    systemctl --user start voice-assistant
+    systemctl --user start nova-satellite
 
 There are three kinds, one for each run, and none of them ask you to type:
 

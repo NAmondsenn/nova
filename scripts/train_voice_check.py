@@ -6,7 +6,7 @@ film - on what scripts/record_wake_samples.py recorded and on the wake clips the
 satellite kept, and saves it where the satellite loads it from. Run it on the Pi:
 
     venv/bin/python scripts/train_voice_check.py
-    systemctl --user restart voice-assistant
+    systemctl --user restart nova-satellite
 
 It learns from the wake word model's own features, 80ms at a time, as Nova hears them,
 each file after 2 seconds of silence:

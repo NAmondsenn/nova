@@ -137,7 +137,9 @@ if [ "$ROLE" = "brain" ]; then
     service_is_active() { systemctl is-active -q "$BRAIN_SERVICE_NAME"; }
     show_log() { root_do journalctl -u "$BRAIN_SERVICE_NAME" -n "$1" --no-pager -o cat; }
 else
-    stop_service() { systemctl --user stop "$SERVICE_NAME" || true; }
+    # By the name installed: an install from before has its unit under the old one until
+    # install_service, just after this, moves it.
+    stop_service() { systemctl --user stop "$(satellite_service)" || true; }
     start_service() { systemctl --user start "$SERVICE_NAME"; }
     service_is_active() { systemctl --user is-active -q "$SERVICE_NAME"; }
     show_log() { journalctl --user-unit "$SERVICE_NAME" -n "$1" --no-pager -o cat; }

@@ -64,11 +64,14 @@ def bundle_of(repo, tmp_path, name="nova.bundle"):
     return path
 
 
-def run_script(tmp_path, pi, version, bundle, mode="confirm", seed_confirmed=None):
+def run_script(tmp_path, pi, version, bundle, mode="confirm", seed_confirmed=None, renamed=True):
+    """renamed: whether the Pi's unit is nova-satellite yet; if not, systemd knows no unit of that name."""
     bin_directory = tmp_path / "bin"
     bin_directory.mkdir(exist_ok=True)
     systemctl = bin_directory / "systemctl"
-    systemctl.write_text(f'#!/bin/bash\necho "$*" >> "{tmp_path / "systemctl.log"}"\n')
+    missing = "" if renamed else (
+        'if [[ "$*" == *nova-satellite* ]]; then echo "Unit nova-satellite.service not found." >&2; exit 5; fi\n')
+    systemctl.write_text(f'#!/bin/bash\necho "$*" >> "{tmp_path / "systemctl.log"}"\n' + missing)
     systemctl.chmod(0o755)
     folder = tmp_path / "updates"
     folder.mkdir(exist_ok=True)
@@ -86,6 +89,16 @@ def run_script(tmp_path, pi, version, bundle, mode="confirm", seed_confirmed=Non
 def calls(tmp_path):
     log = tmp_path / "systemctl.log"
     return log.read_text().splitlines() if log.exists() else []
+
+
+def test_a_pi_whose_unit_has_its_old_name_still_is_restarted_by_that(tmp_path):
+    # Its code moved by hand, without update.sh, so its unit is still voice-assistant: a take-back
+    # restarting only nova-satellite would leave Nova stopped.
+    brain, pi, one, two = setup_world(tmp_path)
+    bundle = bundle_of(brain, tmp_path)
+    process, folder, result = run_script(tmp_path, pi, two, bundle, mode="silent", renamed=False)
+    assert git(pi, "rev-parse", "HEAD") == one
+    assert calls(tmp_path)[-2:] == ["--user restart nova-satellite", "--user restart voice-assistant"]
 
 
 def test_a_newer_commit_is_fast_forwarded_installed_and_confirmed(tmp_path):
@@ -123,7 +136,7 @@ def test_local_changes_need_you_and_change_nothing(tmp_path):
     assert not (folder / "stub.log").exists()
     assert not bundle.exists()
     # Nothing changed, but the old code is restarted so it reconnects and sends the result.
-    assert "--user restart voice-assistant" in calls(tmp_path)
+    assert "--user restart nova-satellite" in calls(tmp_path)
 
 
 def test_a_clone_gone_its_own_way_needs_you(tmp_path):
@@ -156,7 +169,7 @@ def test_a_failed_update_sh_is_reported_with_its_last_line(tmp_path):
     assert result["error"].endswith("It broke here, at the last step")
     # HEAD was still the new version after the failure, so the script took it back.
     assert git(pi, "rev-parse", "HEAD") == one
-    assert "--user restart voice-assistant" in calls(tmp_path)
+    assert "--user restart nova-satellite" in calls(tmp_path)
 
 
 def test_no_confirmation_takes_the_code_back_and_restarts(tmp_path):
@@ -164,7 +177,7 @@ def test_no_confirmation_takes_the_code_back_and_restarts(tmp_path):
     bundle = bundle_of(brain, tmp_path)
     process, folder, result = run_script(tmp_path, pi, two, bundle, mode="silent")
     assert git(pi, "rev-parse", "HEAD") == one
-    assert "--user restart voice-assistant" in calls(tmp_path)
+    assert "--user restart nova-satellite" in calls(tmp_path)
     assert result == {"version": two, "ok": False,
                       "error": "The new code didn't reconnect to the brain within 3 minutes, so it was taken back."}
     assert not bundle.exists()
@@ -199,7 +212,7 @@ def test_a_refused_take_back_says_so_and_still_restarts(tmp_path):
     assert result["error"] == "The new code couldn't be taken back."
     assert result["needs_you"] == [{"why": "The new code couldn't be taken back.",
                                     "command": f"cd {pi} && git reset --keep {one}"}]
-    assert "--user restart voice-assistant" in calls(tmp_path)
+    assert "--user restart nova-satellite" in calls(tmp_path)
 
 
 def test_with_nothing_to_go_back_to_it_does_not_claim_a_take_back(tmp_path):
@@ -208,7 +221,7 @@ def test_with_nothing_to_go_back_to_it_does_not_claim_a_take_back(tmp_path):
     bundle = bundle_of(brain, tmp_path)
     process, folder, result = run_script(tmp_path, pi, two, bundle, mode="silent")
     assert "taken back" not in result["error"]
-    assert "--user restart voice-assistant" in calls(tmp_path)
+    assert "--user restart nova-satellite" in calls(tmp_path)
 
 
 def test_being_stopped_part_way_takes_the_code_back(tmp_path):
@@ -234,7 +247,7 @@ def test_being_stopped_part_way_takes_the_code_back(tmp_path):
     assert git(pi, "rev-parse", "HEAD") == one
     result = json.loads((folder / "result.json").read_text())
     assert result["error"] == "The update was stopped part way, so it was taken back."
-    assert "--user restart voice-assistant" in calls(tmp_path)
+    assert "--user restart nova-satellite" in calls(tmp_path)
 
 
 def test_a_failure_is_kept_in_failed_json_for_the_brains_next_offer(tmp_path):

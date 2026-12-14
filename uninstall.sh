@@ -34,9 +34,20 @@ DATA_DIRECTORY="${NOVA_DATA:-${SERVICE_HOME}/.local/share/nova}"
 echo "Removing Nova from ${PROJECT_DIRECTORY}"
 
 step "Service"
-if [ -f "$SERVICE_FILE" ]; then
-    systemctl --user disable -q --now "$SERVICE_NAME" || true
-    rm -f "$SERVICE_FILE"
+# The unit by either name - an install from before has it as voice-assistant, a newer one as
+# nova-satellite with the old name a link to it, which needs only removing.
+removed=false
+for name in "$SERVICE_NAME" "$OLD_SERVICE_NAME"; do
+    file="$(dirname "$SERVICE_FILE")/${name}.service"
+    if [ -f "$file" ] && [ ! -L "$file" ]; then
+        systemctl --user disable -q --now "$name" || true
+    fi
+    if [ -e "$file" ] || [ -L "$file" ]; then
+        rm -f "$file"
+        removed=true
+    fi
+done
+if [ "$removed" = true ]; then
     systemctl --user daemon-reload
     done_ "Stopped and removed"
 else

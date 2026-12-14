@@ -907,7 +907,7 @@ class Satellite:
 
         Args:
             code: What the program exits with. 1 has systemd start it again - see
-                voice-assistant.service. Only the first stop's code counts, so a SIGTERM
+                nova-satellite.service. Only the first stop's code counts, so a SIGTERM
                 after a Quit (mac_main.run stops with its terminate_code) leaves the Quit's code, which has
                 the launcher end, rather than one which has it start the satellite again.
                 A Quit's code wins over any earlier one too, so a Quit chosen just after the
@@ -3824,7 +3824,7 @@ class Satellite:
 # What a satellite exits with when it can't start until something is put right - its
 # password, a mistake in its settings - having said what in its log: the brain's own number
 # for the same thing (see backend.py). systemd doesn't start a Pi's again for it
-# (RestartPreventExitStatus in voice-assistant.service), as it would only fail the same way,
+# (RestartPreventExitStatus in nova-satellite.service), as it would only fail the same way,
 # every ten seconds for ever. A computer only ends with it when its icon couldn't be shown to
 # say what's wrong, and its launcher, which has the same number, then says so in a box.
 NOT_STARTED_EXIT_STATUS = 78

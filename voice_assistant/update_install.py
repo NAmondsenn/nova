@@ -4,7 +4,7 @@ Update Install Module (the bundle part and the zip part).
 How the Pi installs the update its brain sent: the git bundle is written to the update
 folder, checked to hold exactly the commit the brain said, and handed to
 scripts/update_satellite.sh in a detached `systemd-run --user` job. The job is detached
-because installing stops voice-assistant, and a child of the service would be stopped
+because installing stops nova-satellite, and a child of the service would be stopped
 with it. The script is copied out of the clone first, so moving the clone's files
 underneath it can't change the script while it runs.
 

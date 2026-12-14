@@ -4,7 +4,7 @@ Watchdog Module.
 Tells systemd the assistant is still working, so one which has hung is restarted
 rather than sitting there looking healthy.
 
-The service is Type=notify with a WatchdogSec (see voice-assistant.service), so
+The service is Type=notify with a WatchdogSec (see nova-satellite.service), so
 systemd restarts it if it hasn't heard "WATCHDOG=1" for that long. A thread of its
 own sends that every few seconds - but only while the main loop keeps checking in
 with beat(), so a main loop stuck somewhere stops the pings and systemd steps in.

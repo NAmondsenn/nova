@@ -1,7 +1,7 @@
 #!/bin/bash
 # Installs the update its brain sent, on a satellite, and takes it back if it doesn't
 # reconnect. Run detached by voice_assistant/update_install.py (systemd-run --user), so
-# it carries on while voice-assistant is stopped and restarted underneath it:
+# it carries on while the satellite is stopped and restarted underneath it:
 #
 #   bash update_satellite.sh <project> <version> <bundle> <folder>
 #
@@ -24,7 +24,11 @@ CONFIRM_WAIT="${NOVA_CONFIRM_WAIT:-180}"
 # How long a wait of one second may take by the clock before the machine is taken to have
 # slept through it, in seconds: the same ten seconds the satellite's link takes for a sleep.
 SLEPT_AT_LEAST=10
-SERVICE_NAME="voice-assistant"
+# The satellite's unit, and its name before 1.0.0, which an install keeps as another name for
+# it (see install_service in setup.sh) - and which is all a clone whose code was moved on by hand,
+# without update.sh, has yet.
+SERVICE_NAME="nova-satellite"
+OLD_SERVICE_NAME="voice-assistant"
 
 # The bundle is the brain's to send once, so it goes whatever happens.
 trap 'rm -f -- "$bundle"' EXIT
@@ -50,11 +54,16 @@ for name in ("failed.json", "result.json"):
 ' "$version" "$folder" "$@"
 }
 
-# Ends a run that changed nothing: says why, and restarts voice-assistant, which waited
+# Starts the satellite again, by its old name if systemd has no unit of the new one.
+restart_satellite() {
+    systemctl --user restart "$SERVICE_NAME" 2> /dev/null || systemctl --user restart "$OLD_SERVICE_NAME"
+}
+
+# Ends a run that changed nothing: says why, and restarts the satellite, which waited
 # to be free before this began, so the old code reconnects and sends the result at once.
 refuse() {
     write_failure "$@"
-    systemctl --user restart "$SERVICE_NAME"
+    restart_satellite
     exit 1
 }
 
@@ -74,12 +83,12 @@ fail_back() {
             && ! git -C "$project" reset -q --keep "$previous"; then
             write_failure "The new code couldn't be taken back." "The new code couldn't be taken back." \
                 "cd ${project} && git reset --keep ${previous}"
-            systemctl --user restart "$SERVICE_NAME"
+            restart_satellite
             exit 1
         fi
     fi
     write_failure "$error"
-    systemctl --user restart "$SERVICE_NAME"
+    restart_satellite
     exit 1
 }
 

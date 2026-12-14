@@ -42,7 +42,7 @@ class Target(NamedTuple):
 
 
 TARGETS = {
-    "satellite": Target("voice-assistant", True, "satellite.log"),
+    "satellite": Target("nova-satellite", True, "satellite.log"),
     "brain": Target("nova-backend", False, "backend.log"),
 }
 FIELDS = ["time", "pid", "rss_mb", "cpu_percent", "threads", "open_files", "restarts",

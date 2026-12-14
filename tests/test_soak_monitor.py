@@ -64,7 +64,7 @@ def test_the_brain_is_watched_as_a_system_service(monkeypatch):
     assert "nova-backend" in calls[0] and "--user" not in calls[0]
 
     soak_monitor._systemctl("MainPID", soak_monitor.TARGETS["satellite"])
-    assert "voice-assistant" in calls[1] and "--user" in calls[1]
+    assert "nova-satellite" in calls[1] and "--user" in calls[1]
 
 
 def test_errors_are_counted_since_the_last_reading(tmp_path, monkeypatch):
