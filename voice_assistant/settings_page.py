@@ -1763,9 +1763,9 @@ class SettingsPage:
 
     def undo(self, token, who: str) -> Dict:
         """
-        Puts back what was just removed, as the toast's Undo asks - once, and only for
-        UNDO_KEPT seconds after. One refused - for a clash, or a satellite gone - can
-        be tried again meanwhile.
+        Puts back what was just removed - a timer, an alarm, a fact, a followed team - as
+        the toast's Undo asks: once, and only for UNDO_KEPT seconds after. One refused -
+        for a clash, or a satellite gone - can be tried again meanwhile.
 
         Args:
             token: The token remove answered with, as the page sent it.
@@ -1778,6 +1778,9 @@ class SettingsPage:
             if kind == "fact":
                 logger.info(f"Settings page: {who} undid forgetting something")
                 return self.brain.memory.put_back(*item)
+            if kind == "team":
+                logger.info(f"Settings page: {who} undid unfollowing {item['called']!r}")
+                return self.brain.football.put_back(item)
             logger.info(f"Settings page: {who} undid removing {kind} {item['id']}")
             # Put back for a satellite the brain no longer lets in, it would ring
             # nowhere - a missed wake-up.
@@ -2567,20 +2570,26 @@ class SettingsPage:
     def unfollow_football(self, name, who: str) -> Dict:
         """
         Unfollows a team, or takes an entry which no team was found by out of Home
-        Assistant's box - see Football.unfollow.
+        Assistant's box - see Football.unfollow - keeping what was taken out a minute
+        so it can be put back - see undo.
 
         Args:
             name: The team's name, or the entry, as the page shows it.
             who: The login making the change.
 
         Returns:
-            {"success": ..., "message": ...}, what Football says of it.
+            {"success": ..., "message": ...}, what Football says of it - and once one is
+            taken out, 'undo', the token which puts it back.
         """
         refused = self._football_name_refused(name)
         if refused:
             return refused
         logger.info(f"Settings page: {who} asked to unfollow {name!r}")
-        return self.brain.football.unfollow(name)
+        result = self.brain.football.unfollow(name, keep=True)
+        answer = {"success": result["success"], "message": result["message"]}
+        if result.get("removed") is not None:
+            answer["undo"] = self._undo.put("team", result["removed"])
+        return answer
 
     def _football_name_refused(self, name) -> Optional[Dict]:
         """

@@ -4253,7 +4253,9 @@ class FakeFootball:
         self.fails = None
         self.reading = Reading(teams=(_team("285", "Stevenage"), _team("364", "Liverpool")),
                                unknown=("Stevnage",), trimmed=False)
-        self.followed, self.unfollowed = [], []
+        self.followed, self.unfollowed, self.put_back_asked = [], [], []
+        # What putting a team back answers with, for a test which has it refused.
+        self.put_back_says = {"success": True, "message": "You're following Everton again."}
         # Set for a test which has a follow wait, as one does for Home Assistant to show the team.
         self.waiting_in_follow = self.let_follow_finish = None
 
@@ -4269,9 +4271,15 @@ class FakeFootball:
             assert self.let_follow_finish.wait(5)
         return {"success": True, "message": f"You're now following {name}."}
 
-    def unfollow(self, name):
+    def unfollow(self, name, keep=False):
         self.unfollowed.append(name)
-        return {"success": True, "message": f"You've stopped following {name}."}
+        said = {"success": True, "message": f"You've stopped following {name}."}
+        # As Football does: what it took out, only for a caller which keeps it.
+        return {**said, "removed": {"entry": name, "at": 0, "called": name, "found": True}} if keep else said
+
+    def put_back(self, removed):
+        self.put_back_asked.append(removed)
+        return self.put_back_says
 
 
 def _football_page(tmp_path):
@@ -4341,12 +4349,33 @@ def test_a_football_change_which_makes_no_sense_is_refused(files, tmp_path, monk
         ("starting", "goals", "half_time", "second_half", "full_time"), True)
 
 
+def test_unfollowing_on_the_page_offers_an_undo_which_puts_the_team_back(files, tmp_path, caplog):
+    # Remove under a team unfollowed it at once, with no way back but following it again.
+    page, football, choices = _football_page(tmp_path)
+    with caplog.at_level(logging.INFO):
+        unfollowed = page.unfollow_football("Everton", LOGIN)
+    # Only the token, never what was taken out, which stays on the brain.
+    assert set(unfollowed) == {"success", "message", "undo"} and len(unfollowed["undo"]) >= 20
+    assert unfollowed["undo"] not in caplog.text
+    # Refused - Home Assistant out of reach, say - it can be tried again.
+    football.put_back_says = {"success": False, "message": "I can't reach Home Assistant right now."}
+    assert page.undo(unfollowed["undo"], LOGIN) == football.put_back_says
+    football.put_back_says = {"success": True, "message": "You're following Everton again."}
+    assert page.undo(unfollowed["undo"], LOGIN) == football.put_back_says
+    assert football.put_back_asked == [{"entry": "Everton", "at": 0, "called": "Everton", "found": True}] * 2
+    # Once, as any Undo.
+    assert page.undo(unfollowed["undo"], LOGIN) == {"success": False, "message": "That can't be undone now."}
+    # With nothing taken out there is nothing to undo.
+    football.unfollow = lambda name, keep=False: {"success": False, "message": "You're not following Chelsea."}
+    assert page.unfollow_football("Chelsea", LOGIN) == {"success": False, "message": "You're not following Chelsea."}
+
+
 def test_following_and_unfollowing_from_the_page(files, tmp_path, caplog):
     page, football, choices = _football_page(tmp_path)
     with caplog.at_level(logging.INFO):
         assert page.follow_football("Arsenal", LOGIN) == {"success": True, "message": "You're now following Arsenal."}
-        assert page.unfollow_football("Everton", LOGIN) == {"success": True,
-                                                            "message": "You've stopped following Everton."}
+        unfollowed = page.unfollow_football("Everton", LOGIN)
+    assert (unfollowed["success"], unfollowed["message"]) == (True, "You've stopped following Everton.")
     assert football.followed == ["Arsenal"] and football.unfollowed == ["Everton"]
     assert LOGIN in caplog.text and "Arsenal" in caplog.text and "Everton" in caplog.text
     # Football takes what it's given to be text with a team's name in it, so nothing else gets that far.

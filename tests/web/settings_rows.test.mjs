@@ -1711,6 +1711,52 @@ test("the page says its public address and spells Nginx Proxy Manager out once, 
   assert.equal(/NPM|Nginx/.test(read), false);
 });
 
+// A followed team as /api/football gives one, with every announcement on.
+const team = (id, name) => ({ id, name, stale: false,
+                              switches: { starting: true, goals: true, half_time: true, second_half: true, full_time: true } });
+const TEAMS = { available: true, teams: [team("364", "Liverpool"), team("359", "Arsenal")], unknown: ["Stevnage"], trimmed: false };
+
+test("Remove under a team is answered with an Undo, which puts it back and draws the teams again", async () => {
+  // It unfollowed at once with no way back but typing the team again, which Home Assistant can take a minute over.
+  const shown = page({ football: TEAMS });
+  shown.context.requestAnimationFrame = (run) => run();
+  await shown.loadAll();
+  const asked = [];
+  const reach = shown.context.fetch;
+  shown.context.fetch = async (path, options) => {
+    if (!options || options.method !== "POST") {
+      asked.push(path);
+      return reach(path, options);
+    }
+    const body = JSON.parse(options.body);
+    asked.push(`POST ${path} ${body.name || body.token}`);
+    const said = path === "/api/undo" ? { success: true, message: "You're following Arsenal again." }
+      : { success: true, message: "You've stopped following Arsenal.", undo: "made-up-token" };
+    return { ok: true, status: 200, json: async () => said, text: async () => "" };
+  };
+  const remove = (row) => row.querySelectorAll("button").find((one) => one.textContent === "Remove");
+  await shown.click(remove(shown.node("football").children[1]));
+  assert.equal(asked.join("|"), "POST /api/football/unfollow Arsenal|/api/football");
+  // Said in a toast of its own, with Undo, as a timer's removal is.
+  const [undo] = shown.node("undos").children;
+  assert.equal(undo.textContent, "You've stopped following Arsenal.Undo");
+  assert.equal(shown.node("toast").textContent, "");
+  await shown.click(undo.querySelector("button"));
+  // The teams are asked for again, not only the state, and again once Home Assistant's sensor has caught up.
+  assert.equal(asked.slice(2).join("|"), "POST /api/undo made-up-token|/api/football");
+  assert.equal(shown.node("undos").children.length, 0);
+  assert.equal(shown.node("toast").textContent, "You're following Arsenal again.");
+  const before = asked.length;
+  shown.wait(8000);
+  assert.equal(asked.slice(before).join("|"), "/api/football|/api/football");
+  // An entry Home Assistant found no team by is taken out the same way.
+  shown.given.football = TEAMS;
+  await shown.context.loadFootball();
+  await shown.click(remove(shown.node("football").children[2]));
+  assert.equal(asked.at(-2), "POST /api/football/unfollow Stevnage");
+  assert.equal(shown.node("undos").children.length, 1);
+});
+
 test("a Mac which opens things is never asked which PC in Home Assistant it is", async () => {
   // Every satellite which opens apps was asked, and a Mac does: but Nova only ever uses the answer for a PC,
   // to tell whether it is off and which one a power word sleeps.

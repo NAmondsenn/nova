@@ -538,8 +538,9 @@ function toast(message, ok) {
 // with. Each removal has a toast of its own, stacked above the one for everything
 // else, so a second removal doesn't take away the first's Undo. It goes once it's
 // worked, or after UNDO_SHOWN - one refused, as it would clash with an alarm set
-// since, can be tried again meanwhile.
-function undoToast(message, token) {
+// since, can be tried again meanwhile. `reload` shows the part of the page the
+// removal was in, as it did for the removal, once it's put back.
+function undoToast(message, token, reload) {
   const shown = element("div", message, "toast undoable");
   shown.setAttribute("role", "status");
   const button = element("button", "Undo", "button quiet");
@@ -551,7 +552,7 @@ function undoToast(message, token) {
   };
   button.addEventListener("click", async () => {
     button.disabled = true;
-    const result = await change("/api/undo", { token });
+    const result = await change("/api/undo", { token }, reload);
     if (result.success) gone();
     else button.disabled = false;
   });
@@ -615,7 +616,7 @@ async function change(path, body, reload = load, within = CHANGE_WITHIN) {
     result = { success: false, message: "Couldn't reach Nova." };
   }
   const message = result.message || (result.success ? "Done." : "That didn't work.");
-  if (result.undo) undoToast(message, result.undo);
+  if (result.undo) undoToast(message, result.undo, reload);
   else toast(message, result.success);
   await reload();
   return result;
@@ -3316,6 +3317,7 @@ async function loadFootball() {
 // showing what wasn't saved. A team followed or removed is drawn again once Home
 // Assistant's sensor has caught up too, or a removed team would stay shown until the
 // next look - not a switch, which is Nova's own and never touches Home Assistant's box.
+// One removed is answered with an Undo, as a timer is, which draws the teams the same way.
 function changeFootball(path, body) {
   return change(path, body, () => {
     delete drawn.football;
@@ -3347,7 +3349,7 @@ function showFootball(state) {
 }
 
 // A followed team: its name, a switch for each kind of announcement, and a way to stop
-// following it.
+// following it - at once, with an Undo, which brings it back with its switches as they were.
 function footballRow(team) {
   const row = element("li");
   const top = element("div", undefined, "top");

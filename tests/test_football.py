@@ -8,7 +8,7 @@ import pytest
 import requests
 
 from voice_assistant.football import (
-    BOX_HOLDS, LOOK_TIMEOUT, NOT_SET_UP, WAIT_FOR_SENSOR, Football, FootballUnavailable, Match, MatchEvent)
+    BOX_FULL, BOX_HOLDS, LOOK_TIMEOUT, NOT_SET_UP, WAIT_FOR_SENSOR, Football, FootballUnavailable, Match, MatchEvent)
 from voice_assistant.home_assistant import FOOTBALL_BOX, FOOTBALL_TEAMS, REQUEST_TIMEOUT
 
 # An instant well away from any change of clock, so that a test passes in whichever time zone it runs.
@@ -975,6 +975,69 @@ def test_football_cant_be_got_so_nothing_is_unfollowed():
     home = FakeHome({FOOTBALL_TEAMS: _sensor(_stevenage_and_liverpool(), age=301)}, box="Stevenage, Liverpool")
     assert _football(home).unfollow("Liverpool") == {"success": False, "message": "I can't get football right now."}
     assert home.written == []
+
+
+# A team unfollowed on the settings page can be put back: the entry goes back in the box where it was, and
+# Home Assistant is asked nothing of the team.
+
+def test_unfollowing_says_what_it_took_out_only_when_asked_to_keep_it():
+    home = _home_with_box()
+    # By voice the answer is what to say, and nothing else.
+    assert _football(home).unfollow("Stevenage") == {"success": True, "message": "You've stopped following Stevenage."}
+    home = _home_with_box()
+    kept = _football(home).unfollow("Stevenage", keep=True)
+    assert kept == {"success": True, "message": "You've stopped following Stevenage.",
+                    "removed": {"entry": "Stevenage", "at": 0, "called": "Stevenage", "found": True}}
+    # Nothing was taken out, so there is nothing to put back.
+    assert "removed" not in _football(home).unfollow("Chelsea", keep=True)
+
+
+def test_a_team_unfollowed_is_put_back_where_it_was_without_asking_home_assistant_of_it():
+    # Following it again asked Home Assistant what it made of the name, which can take a minute.
+    home = FakeHome({FOOTBALL_TEAMS: _sensor(_four_teams())}, box=MESSY_BOX)
+    football = _football(home)
+    removed = football.unfollow("QPR", keep=True)["removed"]
+    assert home.written == ["stevenage, Rangers, South Shields FC"]
+    assert football.put_back(removed) == {"success": True, "message": "You're following QPR again."}
+    # The entry as the box had it, in its place, so the same team is found by it.
+    assert home.written[-1] == "stevenage, Queens Park Rangers, Rangers, South Shields FC"
+    assert home.asked == []
+
+
+def test_an_entry_no_team_was_found_by_is_put_back_too():
+    home = FakeHome({FOOTBALL_TEAMS: _sensor(_stevenage_and_liverpool(), unknown=["Stevnage"])},
+                    box="Stevenage, Liverpool, Stevnage")
+    football = _football(home)
+    removed = football.unfollow("Stevnage", keep=True)["removed"]
+    assert football.put_back(removed) == {"success": True, "message": "Put Stevnage back on the list."}
+    assert home.written[-1] == "Stevenage, Liverpool, Stevnage"
+
+
+def test_a_team_followed_again_since_isnt_put_back_twice():
+    home = _home_with_box()
+    football = _football(home)
+    removed = football.unfollow("Liverpool", keep=True)["removed"]
+    home.box = "Stevenage, liverpool"
+    assert football.put_back(removed) == {"success": True, "message": "You're following Liverpool again."}
+    assert home.written == ["Stevenage"]
+
+
+def test_a_team_which_no_longer_fits_or_cant_be_written_isnt_put_back():
+    home = _home_with_box()
+    football = _football(home)
+    removed = football.unfollow("Liverpool", keep=True)["removed"]
+    # The box filled up meanwhile: nothing is written, as Home Assistant would drop it without a word.
+    home.box = ",".join(["A" * 34 + str(number) for number in range(7)])
+    assert football.put_back(removed) == {"success": False, "message": BOX_FULL}
+    home.box = "Stevenage"
+    home.write_fails = requests.ConnectionError("down")
+    assert football.put_back(removed)["success"] is False
+    assert home.written == ["Stevenage"]
+    # Nor while the box can't be read.
+    home.write_fails = None
+    home.box = requests.ConnectionError("down")
+    assert football.put_back(removed)["success"] is False
+    assert home.written == ["Stevenage"]
 
 
 def _bare_comma_box(*entries):

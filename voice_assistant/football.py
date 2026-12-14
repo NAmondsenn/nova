@@ -730,7 +730,7 @@ class Football:
             except FootballUnavailable as e:
                 return {"success": False, "message": str(e)}
 
-    def unfollow(self, name: str) -> Dict:
+    def unfollow(self, name: str, keep: bool = False) -> Dict:
         """
         Unfollows a team: finds which of the followed teams is meant, and takes the entry which found
         it out of the teams box - or an entry no team was found by, which is there to be cleared.
@@ -739,18 +739,52 @@ class Football:
             name: The team, as it was said. Which is meant is the one whose name, full name or entry
                 in the box is that, ignoring case and spaces; failing that, the one with every word said
                 in one of them. Where that is more than one, none is unfollowed.
+            keep: Whether the answer also says what was taken out, for put_back - as the settings page
+                asks, for its Undo. By voice it doesn't, and the answer is only what to say.
 
         Returns:
-            {"success": bool, "message": str}: what to say, and whether an entry was taken out.
+            {"success": bool, "message": str}: what to say, and whether an entry was taken out. With keep,
+            and one taken out, "removed" too: {"entry", "at", "called", "found"}, the entry as the box had
+            it, its place among the entries, what it is called and whether it found a team.
         """
         said = name.strip()
         if not _words(said):
             return {"success": False, "message": NO_TEAM}
         with self._changing:
             try:
-                return self._unfollow(said)
+                answer = self._unfollow(said)
             except FootballUnavailable as e:
                 return {"success": False, "message": str(e)}
+        if not keep:
+            answer.pop("removed", None)
+        return answer
+
+    def put_back(self, removed: Dict) -> Dict:
+        """
+        Puts an entry which unfollow took out back in the teams box, where it was - the settings page's Undo.
+        Home Assistant is asked nothing of the team, as a follow would ask: the entry is the one which found
+        it before, so the same team comes back, and its switches with it, which are kept by the team's id
+        whether it is followed or not (see FootballChoices). It doesn't wait for the sensor to show it either.
+
+        Args:
+            removed: What unfollow gave as "removed".
+
+        Returns:
+            {"success": bool, "message": str}: what to say, and whether the entry is in the box now - which
+            it is, too, where it was there already, followed again since. Not if the box can't be read or
+            written, or no longer has the room.
+        """
+        with self._changing:
+            try:
+                entries = self._entries()
+                if not any(_same_entry(entry, removed["entry"]) for entry in entries):
+                    entries.insert(min(removed["at"], len(entries)), removed["entry"])
+                    self._write(_joined(entries))
+            except FootballUnavailable as e:
+                return {"success": False, "message": str(e)}
+        if removed["found"]:
+            return {"success": True, "message": f"You're following {removed['called']} again."}
+        return {"success": True, "message": f"Put {removed['entry']} back on the list."}
 
     def _unfollow(self, said: str) -> Dict:
         """
@@ -760,7 +794,7 @@ class Football:
             said: The team, as it was said, without spaces round it.
 
         Returns:
-            What unfollow() returns.
+            What unfollow() returns with keep.
 
         Raises:
             FootballUnavailable: Whose text is what to say, if football can't be got, or the box
@@ -780,9 +814,12 @@ class Football:
         if len(kept) == len(entries):
             return {"success": False, "message": f"I couldn't take {chosen.called} off Home Assistant's list."}
         self._write(_joined(kept))
+        # The first of them as the box had it, and where: one typed twice goes back once.
+        at = next(index for index, entry in enumerate(entries) if _same_entry(entry, chosen.entry))
+        removed = {"entry": entries[at], "at": at, "called": chosen.called, "found": chosen.found}
         if chosen.found:
-            return {"success": True, "message": f"You've stopped following {chosen.called}."}
-        return {"success": True, "message": f"Taken {chosen.entry} off the list."}
+            return {"success": True, "message": f"You've stopped following {chosen.called}.", "removed": removed}
+        return {"success": True, "message": f"Taken {chosen.entry} off the list.", "removed": removed}
 
     def _follow(self, said: str) -> Dict:
         """
