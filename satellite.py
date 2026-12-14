@@ -3813,6 +3813,9 @@ class Satellite:
             self._save_timeline()
         self.speaker.close()
         self.microphone.close()
+        # Last, once nothing feeds it: see PlayedAudio.close.
+        if self.echo is not None:
+            self.echo.close()
         # Stopped properly, so the next start isn't taken for a restart after a problem.
         try:
             os.remove(RUNNING_MARK)

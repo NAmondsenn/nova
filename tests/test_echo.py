@@ -241,6 +241,52 @@ def test_a_missing_speexdsp_says_what_to_do_on_each_kind_of_machine(make_config,
                                    + told)
 
 
+# What the end of a satellite leaves. soxr is built with nanobind, which prints "nanobind: leaked
+# ..." - about fifteen lines, after "Shut down cleanly", read as a crash - for each of soxr's
+# resamplers still held as Python ends; and the satellite's threads which outlive its main one
+# hold much of it to the very end.
+ENDS_AS_THE_SATELLITE_DOES = """
+import threading, time
+import numpy as np
+from voice_assistant.echo import EchoCanceller, PlayedAudio
+
+class Quiet:
+    # Stands in for speexdsp, which isn't what this is about.
+    frame = 160
+    def cancel(self, heard, played):
+        return heard
+    def reset(self):
+        pass
+
+played = PlayedAudio(48000)
+played.played(np.zeros(4800, dtype=np.float32), None)
+echo = EchoCanceller(played, speex=Quiet())
+# One of the threads which outlive the main one, holding it as the satellite's do.
+threading.Thread(target=lambda held: time.sleep(3600), args=(echo,), daemon=True).start()
+echo.close()
+"""
+
+
+def test_an_echo_canceller_closed_as_a_satellite_ends_leaves_nothing_reported_as_leaked():
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    done = subprocess.run([sys.executable, "-c", ENDS_AS_THE_SATELLITE_DOES], cwd=Path(__file__).parent.parent,
+                          capture_output=True, text=True, timeout=120)
+
+    assert done.returncode == 0, done.stderr[-500:]
+    assert "nanobind" not in done.stderr, done.stderr[-500:]
+
+
+def test_what_is_played_after_the_echo_canceller_is_closed_is_left_alone():
+    # The speaker's last block can come after, should its device be slow to close.
+    played = PlayedAudio(48000)
+    played.close()
+    played.played(np.zeros(4800, dtype=np.float32), None)
+    assert played.total == 0
+
+
 def test_ready_only_once_the_gap_is_agreed(monkeypatch):
     canceller = _canceller(monkeypatch, FakeSpeex())
     assert not canceller.ready

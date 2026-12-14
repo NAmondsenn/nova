@@ -5651,6 +5651,26 @@ def test_an_update_asking_nova_to_end_takes_its_icon_away_and_ends_the_launcher_
     assert "Ending, as an update or a deploy asked" in caplog.text
 
 
+def test_the_echo_canceller_is_closed_last_once_nothing_feeds_it(brain, make, monkeypatch):
+    # It was never closed, and its thread held soxr's resampler as Python ended, which
+    # nanobind reports in about fifteen lines of "leaked" after "Shut down cleanly".
+    closed = []
+
+    class Echo:
+        played = None
+        ready = unheard = False
+        engaged = True
+
+        def close(self):
+            closed.append((made.speaker.closed, made.microphone.closed))
+
+    monkeypatch.setattr(satellite, "make_echo_canceller", lambda config, rate, engaged=True: Echo())
+    made = make()
+    made.stop()
+    assert wait_for(lambda: made.exited)
+    assert closed == [(True, True)]
+
+
 def test_quit_tells_the_brain_before_the_connection_closes(brain, make):
     # So the brain doesn't keep the music for a Nova started again within ten minutes.
     made = tray_pressable(brain, make)
@@ -5944,6 +5964,9 @@ class FakeEcho:
     @property
     def ready(self):
         return self._engaged and (self.lined_up or self.unheard)
+
+    def close(self):
+        pass
 
 
 @pytest.fixture

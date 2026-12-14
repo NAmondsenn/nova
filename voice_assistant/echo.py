@@ -273,10 +273,22 @@ class PlayedAudio(Samples):
             audio: float32 mono samples at the speaker's rate.
             dac_time: When its first sample leaves the speaker, by PortAudio's clock.
         """
-        if not self.keeping:
+        # Taken once, as close() may let go of it meanwhile.
+        resampler = self._resampler
+        if not self.keeping or resampler is None:
             return
-        resampled = self._resampler.resample_chunk(np.asarray(audio, dtype=np.float32))
+        resampled = resampler.resample_chunk(np.asarray(audio, dtype=np.float32))
         self.add((np.clip(resampled, -1.0, 1.0) * 32767).astype(np.int16), dac_time)
+
+    def close(self):
+        """
+        Lets go of the resampler, as the satellite ends. soxr is built with nanobind, which
+        prints about fifteen lines of "nanobind: leaked ..." for each of its resamplers still
+        held as Python ends - and the satellite's threads which outlive its main one hold
+        this to the very end. Anything played after is left alone.
+        """
+        self.keeping = False
+        self._resampler = None
 
 
 class Speex:
@@ -591,7 +603,9 @@ class EchoCanceller:
                     "so there's nothing to take out")
 
     def close(self):
+        """Stops measuring, and lets go of what was played - see PlayedAudio.close."""
         self._stopping.set()
+        self.played.close()
 
 
 def make_echo_canceller(config, speaker_rate: int, engaged: bool = True) -> Optional[EchoCanceller]:
