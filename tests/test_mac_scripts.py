@@ -160,6 +160,10 @@ def test_the_swift_launcher_tells_the_user_when_python_cant_be_run_at_all():
     reading = swift[swift.index("func launcherIsReading()"):]
     reading = reading[:reading.index("\n}\n")]
     assert "fstat(FileHandle.standardError.fileDescriptor, &info)" in reading and "S_IFIFO" in reading
+    # Each of the three numbers is made an Int32 before they meet, so the line compiles
+    # whichever integer types the toolchain gives st_mode and the two constants.
+    assert "(Int32(info.st_mode) & Int32(S_IFMT)) == Int32(S_IFIFO)" in reading
+    assert "info.st_mode & S_IFMT" not in reading
     # macOS's own alert, headed as the launcher's: never a notification, which would be shown as a script's.
     alert = swift[swift.index("func alertTheUser("):]
     alert = alert[:alert.index("\n}\n")]

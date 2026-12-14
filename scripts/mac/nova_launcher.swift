@@ -39,7 +39,12 @@ func pythonArguments(_ given: [String]) -> [String] {
 // a log and tells the user from. Opened by hand, or started by launchd at login, there is none.
 func launcherIsReading() -> Bool {
     var info = stat()
-    return fstat(FileHandle.standardError.fileDescriptor, &info) == 0 && (info.st_mode & S_IFMT) == S_IFIFO
+    if fstat(FileHandle.standardError.fileDescriptor, &info) != 0 {
+        return false
+    }
+    // Each number is made an Int32 before they meet, whichever integer type the system gives
+    // the file's kind and the two it is held against: none is ever more than sixteen bits.
+    return (Int32(info.st_mode) & Int32(S_IFMT)) == Int32(S_IFIFO)
 }
 
 // Adds a line to the launcher's own log, in the launcher's form: the time, the level, the words.
