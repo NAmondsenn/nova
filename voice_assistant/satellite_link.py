@@ -729,10 +729,11 @@ class SatelliteLink:
         up on a connection the computer slept through, or on a brain gone silent, and pings.
         """
         if self._look_for_sleep():
+            # Which the look has just done, and said why.
             raise ConnectionError("The connection was closed")
         now = monotonic()
-        # Neither is a ConnectionError, which the stream takes for the socket closing,
-        # and says so instead.
+        # Neither of these is a ConnectionError, which the stream takes for the socket
+        # closing, and says so instead.
         if now - self._last_heard >= SILENT_FOR:
             raise TimeoutError(f"Nothing heard from the brain for {SILENT_FOR:.0f} seconds")
         expected = self._expected

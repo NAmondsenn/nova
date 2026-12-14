@@ -148,7 +148,7 @@ test("a satellite which isn't connected says so beside the version it last had",
   shown.context.showUpdates(updates());
   const badges = (row) => all(row, "span").filter((span) => /badge/.test(span.className)).map((span) => span.textContent);
   // It said "Away", which everywhere else is where a computer is: one asleep on the desk at
-  // home was "Away", and one connected from a cafe was not.
+  // home was "Away", and one connected from a café was not.
   assert.equal(badges(rows(shown)[2]).join("|"), "Not connected");
   assert.match(said(rows(shown)[2]), /ccccccc/);
   assert.equal(badges(rows(shown)[1]).join("|"), "");
