@@ -4561,6 +4561,23 @@ def test_a_player_which_cant_say_its_song_leaves_the_state_to_be_sent(brain, con
     assert "Couldn't read the song on the pc satellite" in caplog.text
 
 
+def test_the_satellite_is_sent_the_usual_wake_confidence_beside_the_one_in_force(brain, connect, make_session):
+    # So it can log a wake which only the raised one dropped, which left no trace anywhere.
+    satellite, pi = connect()
+    session = _in_room(make_session(satellite), "Bedroom", "devbedroom")
+    brain.connected_sessions = lambda: [session]
+    brain.media = _playing(("media_player.bedroom_tv", "Bedroom TV", "Bedroom", "devtv", None))
+    assert _wake_confidence_sent(session, pi) == 0.75
+    assert pi.messages("state")[-1]["usual_wake_confidence"] == 0.5
+    # As the setting is now, and the same as the one in force while nothing plays.
+    brain.config.apply({("thresholds", "wake_word_confidence"): 0.6})
+    assert _wake_confidence_sent(session, pi) == 0.75
+    assert pi.messages("state")[-1]["usual_wake_confidence"] == 0.6
+    brain.media = _playing()
+    assert _wake_confidence_sent(session, pi) == 0.6
+    assert pi.messages("state")[-1]["usual_wake_confidence"] == 0.6
+
+
 def test_the_wake_confidence_is_never_lower_while_something_plays(brain, connect, make_session):
     satellite, pi = connect()
     session = _in_room(make_session(satellite), "Bedroom", "devbedroom")
@@ -4674,7 +4691,7 @@ def test_two_states_sent_at_once_arrive_in_the_order_they_were_read(brain, conne
     sent, sending, carry_on = [], threading.Event(), threading.Event()
 
     def set_state(volumes, muted, longest_request=None, wake_confidence=None, voice_check=None, screen_orb=None,
-                  app=None):
+                  app=None, usual_wake_confidence=None):
         # The first send stalls on the way, as one to a satellite slow to read can.
         if not sending.is_set():
             sending.set()

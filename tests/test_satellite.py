@@ -183,6 +183,7 @@ class FakeWake:
         self.playing = playing
         self.muted = False
         self.sensitivity = 0.5
+        self.usual_sensitivity = None
         # A trained check, as the user's Pi has - None for none.
         self.voice_check = "a trained check"
         self.voice_check_threshold = 0.2
@@ -653,6 +654,33 @@ def test_the_satellite_listens_as_surely_as_the_brain_says(brain, make, caplog):
     brain.say("state", volumes={}, muted=False)
     assert wait_for(lambda: made.wake.muted is False)
     assert made.wake.sensitivity == 0.75
+
+
+def test_the_satellite_keeps_the_usual_bar_the_brain_sends_beside_the_one_in_force(brain, make):
+    # For the log's line of a wake dropped under the raised one - see wake_word.py.
+    made = make()
+    assert wait_for(lambda: connected(made) and made.wake.listening)
+    assert made.wake.usual_sensitivity is None
+    brain.say("state", volumes={}, muted=False, wake_confidence=0.75, usual_wake_confidence=0.5)
+    assert wait_for(lambda: made.wake.usual_sensitivity == 0.5)
+    assert made.wake.sensitivity == 0.75
+
+    # An older brain sends none, and then there's no telling what was dropped: nothing is logged.
+    brain.say("state", volumes={}, muted=True, wake_confidence=0.75)
+    assert wait_for(lambda: made.wake.muted is True)
+    assert made.wake.usual_sensitivity is None
+
+
+@pytest.mark.parametrize("sent", ["0.5", True, float("nan"), float("inf"), 0, 1.5, 0.04, 1],
+                         ids=["text", "bool", "nan", "inf", "zero", "over-one", "below-0.05", "one"])
+def test_a_usual_bar_which_makes_no_sense_is_none_at_all(brain, make, sent):
+    made = make()
+    assert wait_for(lambda: connected(made) and made.wake.listening)
+    brain.say("state", volumes={}, muted=False, wake_confidence=0.75, usual_wake_confidence=0.5)
+    assert wait_for(lambda: made.wake.usual_sensitivity == 0.5)
+    brain.say("state", volumes={}, muted=True, wake_confidence=0.75, usual_wake_confidence=sent)
+    assert wait_for(lambda: made.wake.muted is True)
+    assert made.wake.usual_sensitivity is None and made.wake.sensitivity == 0.75
 
 
 @pytest.mark.parametrize("edge", [0.05, 0.99])

@@ -858,7 +858,8 @@ class RemoteSatellite:
 
     def set_state(self, volumes: Dict[str, float], muted: bool, longest_request: Optional[float] = None,
                   wake_confidence: Optional[float] = None, voice_check: Optional[float] = None,
-                  screen_orb: Optional[Dict] = None, app: Optional[Dict] = None) -> bool:
+                  screen_orb: Optional[Dict] = None, app: Optional[Dict] = None,
+                  usual_wake_confidence: Optional[float] = None) -> bool:
         """
         Sends the satellite its volumes and its mute, which the brain owns - for it to
         mute its wake word by, and ring its alarms by while it can't reach the brain.
@@ -881,6 +882,10 @@ class RemoteSatellite:
             app: What its app needs - {"shortcut": str, "page": str, "mic_mute_minutes": int} - or
                 None to leave it as it is. Only a push-to-talk satellite is given it, and one
                 which doesn't know it ignores it.
+            usual_wake_confidence: How sure it must usually be that it heard its wake word,
+                beside wake_confidence, which is higher while something plays in its room -
+                for it to log a wake which only the higher one dropped. None to send none,
+                and an older satellite ignores it.
 
         Returns:
             Whether it was sent.
@@ -888,6 +893,8 @@ class RemoteSatellite:
         fields = {} if longest_request is None else {"longest_request": longest_request}
         if wake_confidence is not None:
             fields["wake_confidence"] = wake_confidence
+        if usual_wake_confidence is not None:
+            fields["usual_wake_confidence"] = usual_wake_confidence
         if voice_check is not None:
             fields["voice_check"] = voice_check
         if screen_orb is not None:

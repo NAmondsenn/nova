@@ -1063,6 +1063,21 @@ def test_the_wake_confidence_goes_with_the_state_only_when_given(pair):
         ({"type": "state", "volumes": volumes, "muted": True, "wake_confidence": 0.5}, b"")]
 
 
+def test_the_usual_wake_confidence_goes_with_the_state_only_when_given(pair):
+    # Beside the one in force, so the satellite can log a wake the raised one dropped.
+    satellite, fake, serving = pair
+    volumes = {"general": 0.5, "alarm": 1.0, "music": 0.3}
+
+    satellite.set_state(volumes, False, wake_confidence=0.75)
+    satellite.set_state(volumes, False, wake_confidence=0.75, usual_wake_confidence=0.5)
+
+    assert wait_for(lambda: len(fake.received) == 2)
+    assert fake.received == [
+        ({"type": "state", "volumes": volumes, "muted": False, "wake_confidence": 0.75}, b""),
+        ({"type": "state", "volumes": volumes, "muted": False, "wake_confidence": 0.75,
+          "usual_wake_confidence": 0.5}, b"")]
+
+
 def test_the_voice_check_goes_with_the_state_only_when_given(pair):
     # Just another field, as the wake confidence is, so an older satellite ignores it.
     satellite, fake, serving = pair

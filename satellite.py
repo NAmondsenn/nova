@@ -1644,6 +1644,13 @@ class Satellite:
             # score at a time, and a change taking effect on the next one is fine.
             self.wake.sensitivity = confidence
             logger.info(f"Listening for the wake word at {confidence} now")
+        # The usual sensitivity, sent beside the one in force so a wake which only the raised
+        # one dropped can be logged - see WakeWordDetector. Held to the same range, and not
+        # kept from one state to the next: an older brain sends none, and then nothing can be
+        # said of what was dropped.
+        usual = message.get("usual_wake_confidence")
+        self.wake.usual_sensitivity = (usual if isinstance(usual, (int, float)) and not isinstance(usual, bool)
+                                       and 0.05 <= usual <= 0.99 else None)
         # From the copy, which has just taken the message's, if it made sense.
         self._check_voice_at(self.state.voice_check)
         # Before the unmute takes effect, so no wake or clip can ever see it unmuted with

@@ -735,7 +735,9 @@ class Session:
                                 f"so its wake word needs {wake_confidence:g}")
             return self.satellite.set_state(volumes, self._muted, self.thresholds.get("recording_timeout", 15.0),
                                             wake_confidence=wake_confidence, voice_check=voice_check,
-                                            screen_orb=self._screen_orb(), app=self._app())
+                                            screen_orb=self._screen_orb(), app=self._app(),
+                                            # Beside the one in force, for its log's line of a wake that one dropped.
+                                            usual_wake_confidence=self._wake_confidence([]))
 
     def _screen_orb(self) -> Optional[Dict]:
         """

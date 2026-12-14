@@ -114,6 +114,7 @@ class Wake:
         # What the satellite's state message sets, as on the real one.
         self.muted = False
         self.sensitivity = 0.5
+        self.usual_sensitivity = None
         self.voice_check = None
         self.voice_check_threshold = 0.2
         # What it says of itself in the hello.

@@ -574,3 +574,99 @@ def test_whats_playing_is_only_asked_when_the_check_would_stop_a_wake(make_confi
     feed(4)
     assert detector.listen_once() == 0.95
     assert asked == [1]
+
+
+# A wake dropped under the bar raised while something plays in the room
+
+DROPPED = "Heard 'Hey Nova' ({score}) but something's playing in the room, where it needs 0.75 rather than the usual 0.5, so not waking"
+
+
+def raised_bar(make_config, microphone, usual=0.5):
+    """A detector told what the brain says while something plays in its room: 0.75 in force, and the usual bar beside it."""
+    detector = WakeWordDetector(config=make_config(assistant={"wake_word": "Hey Nova"}), microphone=microphone)
+    detector.sensitivity = 0.75
+    detector.usual_sensitivity = usual
+    return detector
+
+
+def test_a_wake_dropped_under_the_raised_bar_is_logged_once_with_both_bars_and_the_voice_score(make_config, models,
+                                                                                              stream, caplog):
+    # It left no trace at all, so how many "Hey Nova"s the raised bar cost couldn't be counted.
+    microphone, feed = stream
+    # One "Hey Nova" scores over several moments in a row: logged once, as it ends, by its highest.
+    FakeModel.scores = [0.1, 0.6, 0.7, 0.65, 0.2, 0.55, 0.1, 0.3]
+    detector = raised_bar(make_config, microphone)
+    detector.voice_check = check = FakeCheck([0.31, 0.12])
+    caplog.clear()
+
+    feed(8)
+    with caplog.at_level(logging.INFO, logger=wake_word_module.__name__):
+        assert detector.listen_once(until=lambda: len(detector.model.chunks) == 8) is None
+    assert wake_word_log(caplog) == [DROPPED.format(score="0.70") + " (voice: 0.31)",
+                                     DROPPED.format(score="0.55") + " (voice: 0.12)"]
+    # The voice is scored once for each, at its first moment, as the check would have judged it.
+    assert len(check.asked) == 2 and check.asked[0][0, 0, 0] == 2.0 and check.asked[1][0, 0, 0] == 6.0
+    assert detector.heard_at is None
+
+
+def test_a_wake_which_climbs_past_the_usual_bar_on_its_way_to_the_raised_one_isnt_one_dropped(make_config, models,
+                                                                                             stream, caplog):
+    # Every "Hey Nova" which wakes it passes through the lower scores first.
+    microphone, feed = stream
+    FakeModel.scores = [0.1, 0.6, 0.7, 0.9]
+    detector = raised_bar(make_config, microphone)
+    caplog.clear()
+    feed(4)
+    with caplog.at_level(logging.INFO, logger=wake_word_module.__name__):
+        assert detector.listen_once() == 0.9
+    assert wake_word_log(caplog) == ["Listening for 'Hey Nova'...", "Wake word detected! (confidence: 0.90)"]
+
+
+def test_one_the_voice_check_refuses_at_the_raised_bar_is_only_the_checks_line(make_config, models, stream, caplog):
+    microphone, feed = stream
+    FakeModel.scores = [0.6, 0.8, 0.6, 0.1]
+    detector = raised_bar(make_config, microphone)
+    detector.voice_check = FakeCheck([0.04, 0.05])
+    caplog.clear()
+    feed(4)
+    with caplog.at_level(logging.INFO, logger=wake_word_module.__name__):
+        assert detector.listen_once(until=lambda: len(detector.model.chunks) == 4) is None
+    # Neither its climb to the raised bar nor its tail after it is one dropped: it's one "Hey Nova".
+    assert wake_word_log(caplog) == ["Heard 'Hey Nova' (0.80) but not in your voice (0.05), so not waking"]
+
+
+def test_with_no_voice_check_a_dropped_wake_is_logged_without_a_voice_score(make_config, models, stream, caplog):
+    microphone, feed = stream
+    FakeModel.scores = [0.6, 0.1]
+    detector = raised_bar(make_config, microphone)
+    caplog.clear()
+    feed(2)
+    with caplog.at_level(logging.INFO, logger=wake_word_module.__name__):
+        assert detector.listen_once(until=lambda: len(detector.model.chunks) == 2) is None
+    assert wake_word_log(caplog) == [DROPPED.format(score="0.60")]
+
+
+@pytest.mark.parametrize("usual", [None, 0.75], ids=["an older brain says none", "nothing playing"])
+def test_nothing_is_logged_as_dropped_with_no_bar_raised_or_none_known(make_config, models, stream, caplog, usual):
+    microphone, feed = stream
+    FakeModel.scores = [0.6, 0.7, 0.1]
+    detector = raised_bar(make_config, microphone, usual=usual)
+    assert WakeWordDetector(config=make_config(assistant={"wake_word": "Hey Nova"})).usual_sensitivity is None
+    caplog.clear()
+    feed(3)
+    with caplog.at_level(logging.INFO, logger=wake_word_module.__name__):
+        assert detector.listen_once(until=lambda: len(detector.model.chunks) == 3) is None
+    assert wake_word_log(caplog) == []
+
+
+def test_muted_nothing_is_logged_as_dropped_and_the_voice_isnt_scored(make_config, models, stream, caplog):
+    microphone, feed = stream
+    FakeModel.scores = [0.6, 0.7, 0.1]
+    detector = raised_bar(make_config, microphone)
+    detector.voice_check = check = FakeCheck([0.3])
+    detector.set_muted(True)
+    caplog.clear()
+    feed(3)
+    with caplog.at_level(logging.INFO, logger=wake_word_module.__name__):
+        assert detector.listen_once(until=lambda: len(detector.model.chunks) == 3) is None
+    assert wake_word_log(caplog) == [] and check.asked == []

@@ -78,7 +78,9 @@ and what the brain sends a satellite:
     silence  {"kind": ...}
     allow  {"kind": ...}
     state  {"volumes": {"general": ..., "alarm": ..., "music": ...}, "muted": ..., "longest_request"?: seconds,
-            "wake_confidence"?: 0-1, "voice_check"?: 0-0.99,
+            "wake_confidence"?: 0-1, "usual_wake_confidence"?: 0-1  (what wake_confidence is
+            while nothing plays in its room, for its log's line of a wake only a higher one
+            dropped), "voice_check"?: 0-0.99,
             "screen_orb"?: {"on": ..., "place": ..., "size": ...}  (a push-to-talk satellite only: whether
             and where on its screen to show Nova's orb, and how big),
             "app"?: {"shortcut": ..., "page": ..., "mic_mute_minutes": ..., "home_network": ...,

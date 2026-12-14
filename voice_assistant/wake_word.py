@@ -10,7 +10,7 @@ it wakes Nova (see voice_check.py).
 import os
 import re
 import logging
-from typing import Callable, Optional
+from typing import Callable, Dict, Optional
 try:
     from openwakeword.model import Model
     IMPORT_ERROR: Optional[ImportError] = None
@@ -98,6 +98,10 @@ class WakeWordDetector:
 
         self.sensitivity = sensitivity if sensitivity is not None else thresholds_config.get("wake_word_confidence",
                                                                                              0.5)
+        # The usual sensitivity, which the brain sends beside the one in force: that one is
+        # higher while something plays in the room, and a wake it alone dropped is logged -
+        # see listen_once. None until the brain says, and from a brain which doesn't.
+        self.usual_sensitivity: Optional[float] = None
         self.wake_word_phrase = assistant_config.get("wake_word", DEFAULT_WAKE_WORD)
         self.wake_word_key = _wake_word_filename(self.wake_word_phrase)
         model_path = os.path.join(paths.MODELS_DIR, f"{self.wake_word_key}.onnx")
@@ -204,6 +208,47 @@ class WakeWordDetector:
             logger.warning(f"Couldn't tell whether Nova's making a sound, so the wake word counts: {e!r}")
             return True
 
+    def _note_under(self, under: Optional[Dict], score: float) -> Optional[Dict]:
+        """
+        Follows a wake word which would have woken Nova at its usual sensitivity but not at
+        the one in force, raised while something plays in the room, and logs it once it has
+        passed - with both, and the voice check's score, as a wake the check refuses is. It
+        left no trace at all, so what the raised sensitivity cost couldn't be counted.
+
+        One "Hey Nova" scores over several moments, climbing and then falling away: logged
+        at the first, every wake would be logged as dropped on its way up, and its tail
+        again on its way down. So a run is every moment in a row at the usual sensitivity
+        or more, logged as it ends, by its highest score, and only if none of it reached
+        the sensitivity in force - one which did is a wake, or the voice check's to refuse
+        and log. Nothing is played, sent or kept, and the voice is scored once, at the run's
+        first moment, which is the one the check would have judged at the usual sensitivity.
+
+        Args:
+            under: The run under way, as this returned it for the moment before - None for none.
+            score: This moment's score.
+
+        Returns:
+            The run under way now, or None.
+        """
+        usual = self.usual_sensitivity
+        if usual is None or self._muted:
+            return None
+        if score >= usual:
+            reached = score >= self.sensitivity
+            if under is None:
+                # Not scored for one which starts as a wake: that is the wake's own to do.
+                under = {"score": score, "needed": self.sensitivity, "usual": usual, "reached": reached,
+                         "voice": None if reached else self._voice_score(self.voice_check_threshold)}
+            under["score"] = max(under["score"], score)
+            under["reached"] = under["reached"] or reached
+            return under
+        if under is not None and not under["reached"]:
+            voice = "" if under["voice"] is None else f" (voice: {under['voice']:.2f})"
+            logger.info(f"Heard '{self.wake_word_phrase}' ({under['score']:.2f}) but something's playing in the room, "
+                        f"where it needs {under['needed']:g} rather than the usual {under['usual']:g}, so not "
+                        f"waking{voice}")
+        return None
+
     @property
     def muted(self) -> bool:
         """Whether the microphone's muted, so the wake word goes unheard."""
@@ -266,6 +311,9 @@ class WakeWordDetector:
         # or more. One "Hey Nova" scores over several 80ms moments, so a stopped one is
         # logged once rather than 2 to 5 times, which made counting them fiddly.
         stopped = False
+        # A run of moments scoring the usual sensitivity or more, which is logged if none of
+        # it reaches the one in force, raised while something plays in the room - see _note_under.
+        under: Optional[Dict] = None
         while True:
             if until is not None and until():
                 return None
@@ -276,6 +324,7 @@ class WakeWordDetector:
             score = prediction.get(self.wake_word_key, 0)
             if score < self.sensitivity:
                 stopped = False
+            under = self._note_under(under, score)
 
             # Returns the confidence score and logs it if the wake word is detected.
             # Muted, the wake word is ignored here, rather than the audio going
