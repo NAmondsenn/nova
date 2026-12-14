@@ -635,6 +635,42 @@ def test_a_link_hurried_inside_its_wait_after_a_sleep_tries_at_once(brain, make,
     assert wait_for(lambda: events == [True, False, True], seconds=3)
 
 
+def test_a_link_hurried_goes_on_trying_at_the_first_wait_while_somebody_is_there(brain, make, asleep, monkeypatch):
+    # A press hurried only the link's first try. Each one which failed after it was waited
+    # twice as long for, so the tries soon ran past the ten seconds the press waits.
+    link, events, messages = make(brain.address)
+    waits = []
+
+    class Recording(threading.Event):
+        def wait(self, timeout=None):
+            waits.append(timeout)
+            return super().wait(timeout)
+
+    link._stopping = Recording()
+    link.start()
+    assert wait_for(lambda: events == [True])
+
+    def no_network(address, timeout=None):
+        raise socket.timeout("timed out")
+
+    monkeypatch.setattr(satellite_link.socket, "create_connection", no_network)
+    asleep(600)
+    # Left to itself, it backs off to its longest wait.
+    assert wait_for(lambda: waits[-2:] == [0.08, 0.08])
+
+    link.hurry()
+    told = len(waits)
+    assert wait_for(lambda: len(waits) >= told + 7)
+    # But for a wait already begun, or chosen, as it was hurried.
+    assert waits[told + 2:told + 7] == pytest.approx([0.02] * 5)
+
+    # Ten seconds on, awake, nobody is waiting on it any more, and it backs off as it did.
+    asleep.awake(satellite_link.HURRIED_FOR + 1)
+    later = len(waits)
+    assert wait_for(lambda: len(waits) >= later + 6)
+    assert waits[later + 3:later + 6] == pytest.approx([0.08] * 3)
+
+
 def test_stopping_inside_the_wait_after_a_sleep_stops_at_once(brain, make, asleep, monkeypatch):
     monkeypatch.setattr(satellite_link, "WAKE_SETTLE", 30)
     link, events, messages = make(brain.address)

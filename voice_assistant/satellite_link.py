@@ -56,6 +56,12 @@ WAKE_LOOK = 2.0
 # pressed. What the user does never waits on it - see SatelliteLink.hurry.
 WAKE_SETTLE = 3.0
 
+# For how long after the link is hurried somebody is taken to be there, in seconds: as long as
+# a press waits for the brain. Until then a try which fails is followed by another after
+# RETRY_FIRST, where the wait would double - or the tries would soon be further apart than
+# the press waits, and a network back a few seconds after a lid opens would go untried.
+HURRIED_FOR = 10.0
+
 # For how long after a sleep a try to connect which fails is only the network coming back, in
 # seconds, and is logged as that. One which still fails after that is a fault like any other.
 WAKING_FOR = 30.0
@@ -523,8 +529,9 @@ class SatelliteLink:
     def hurry(self):
         """
         Has the link try the brain now, where it would let the first seconds after a sleep
-        go by - see WAKE_SETTLE. For what the user does, from any thread: that wait is for
-        the wakes nobody is at, and a press is somebody there.
+        go by - see WAKE_SETTLE - and go on trying it every RETRY_FIRST for the next
+        HURRIED_FOR seconds, where it would back off. For what the user does, from any
+        thread: that wait is for the wakes nobody is at, and a press is somebody there.
         """
         self._hurried_at = monotonic()
         self._nudge.set()
@@ -636,6 +643,9 @@ class SatelliteLink:
                 if self._wait(delay, began):
                     self._settle()
                     delay = RETRY_FIRST
+                elif self._somebody_there():
+                    # No backing off while a press is waiting on the next try.
+                    delay = RETRY_FIRST
                 else:
                     delay = min(delay * 2, RETRY_LONGEST)
                 continue
@@ -677,6 +687,11 @@ class SatelliteLink:
                 delay = RETRY_FIRST
             elif not held:
                 delay = min(delay * 2, RETRY_LONGEST)
+
+    def _somebody_there(self) -> bool:
+        """Whether the link was hurried within the last HURRIED_FOR seconds - see hurry."""
+        hurried_at = self._hurried_at
+        return hurried_at is not None and monotonic() - hurried_at < HURRIED_FOR
 
     def _wait(self, seconds: float, since: float) -> bool:
         """

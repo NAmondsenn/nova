@@ -2353,6 +2353,35 @@ def test_a_press_just_after_the_computer_woke_waits_for_the_brain(brain, make, a
     brain.say("stop_listening")
 
 
+def test_a_press_whose_first_tries_fail_is_answered_by_a_brain_back_inside_its_wait(brain, make, asleep, monkeypatch):
+    # The network is seldom back the moment a lid opens. The press hurried the first try
+    # only, and each one which failed after it was waited twice as long for: a brain back
+    # in the sixth second wasn't tried until the fourteenth, and the press, which waits
+    # ten, was told it couldn't be reached.
+    monkeypatch.setattr(satellite_link, "RETRY_FIRST", 0.1)
+    monkeypatch.setattr(satellite_link, "RETRY_LONGEST", 30)
+    monkeypatch.setattr(satellite, "PRESS_HOLDS", 5)
+    made = pressable(brain, make)
+    tries = []
+
+    def back_at_the_ninth_try(address, timeout=None):
+        # Counted in tries, not seconds: at a tenth of a second apart the ninth comes within
+        # one, and doubling each time it would come after twenty-five.
+        tries.append(address)
+        if len(tries) < 9:
+            raise ConnectionRefusedError("The network isn't back")
+        return brain.connect(address, timeout)
+
+    monkeypatch.setattr(satellite_link.socket, "create_connection", back_at_the_ninth_try)
+    asleep(600)
+    brain.sockets[-1].shutdown(socket.SHUT_RDWR)
+    made._pressed()
+    assert wait_for(lambda: brain.messages("wake") or PHRASE in made.speaker.files(), seconds=8)
+    assert PHRASE not in made.speaker.files()
+    assert brain.messages("wake")[0]["pressed"] is True
+    brain.say("stop_listening")
+
+
 def test_a_press_inside_the_links_wait_after_a_sleep_has_the_brain_tried_at_once(brain, make, asleep, monkeypatch):
     # The link lets the first seconds after a sleep go by before it tries the brain, for the
     # wakes a computer makes by itself. A press is somebody there.
