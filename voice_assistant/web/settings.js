@@ -406,6 +406,13 @@ function emptyRow(text, mood) {
   return row;
 }
 
+// The question asked before something is removed which no Undo puts back - a satellite, a clock, a passkey,
+// a routine - each the same way: what goes, that it's for good, and what is lost with it. What has an Undo
+// - a timer, an alarm, a fact, a followed team - goes at once and isn't asked about.
+function removalQuestion(what, lost) {
+  return `Remove ${what}? This can't be undone. ${lost}`;
+}
+
 function removeButton(label, onClick) {
   const button = element("button", undefined, "icon-button danger");
   button.type = "button";
@@ -1729,7 +1736,7 @@ async function removeSatellite(shown) {
   if (!satellite) return;
   const others = satellites.filter((other) => other.name !== name);
   const next = satellite.default ? others[0] : satellites.find((other) => other.default);
-  let question = `Remove ${spokenOf(satellite)}? It's let go now, and can't connect again until it's added again.`;
+  let question = removalQuestion(spokenOf(satellite), "It's let go now, and can't connect again until it's added again.");
   question += next
     ? ` Its timers and alarms move to ${spokenOf(next)}, and routines that ran on it run there instead.`
     : " Its timers and alarms go to the next satellite added.";
@@ -1897,7 +1904,7 @@ async function newDisplayKey(display) {
 }
 
 async function removeDisplay(display) {
-  if (!confirm(`Remove the ${display.name} clock? It stops working now, and can't until it's added again.`)) return;
+  if (!confirm(removalQuestion(`the ${display.name} clock`, "It stops working now, and can't until it's added again."))) return;
   await change("/api/displays/remove", { id: display.id });
 }
 
@@ -2605,7 +2612,7 @@ function passkeyRow(passkey) {
   const actions = element("span", undefined, "actions");
   const remove = element("button", "Remove", "button quiet danger");
   remove.type = "button";
-  remove.setAttribute("aria-label", `Remove the passkey ${passkey.name}`);
+  remove.setAttribute("aria-label", `Remove the ${passkey.name} passkey`);
   remove.addEventListener("click", () => removePasskey(passkey, remove));
   actions.append(remove);
   row.append(icon("i-key"), what, actions);
@@ -2748,7 +2755,7 @@ async function addPasskey(event) {
 // Removes a passkey - asked first, as the phone it's on can't approve with it again. While
 // another way to approve is left, that way has to approve it.
 async function removePasskey(passkey, button) {
-  if (!confirm(`Remove the passkey ${passkey.name}? It can't approve anything once it's gone.`)) return;
+  if (!confirm(removalQuestion(`the ${passkey.name} passkey`, "It can't approve anything once it's gone."))) return;
   button.disabled = true;
   try {
     await whileAsking(button, checkWords(passkey.id),
@@ -3628,6 +3635,15 @@ function closeEditor() {
   editing = null;
   document.getElementById("routine-editor").hidden = true;
   document.getElementById("new-routine").hidden = false;
+}
+
+// Removes the routine in the editor, once the user's sure - asked first, as there's no Undo for one.
+async function removeRoutine() {
+  if (!editing || !confirm(removalQuestion(`the ${editing.name} routine`, "Its words, its time and its steps go with it."))) {
+    return;
+  }
+  const result = await change("/api/routines/remove", { id: editing.id });
+  if (result.success) closeEditor();
 }
 
 // Home Assistant's scripts, to start, and scenes, to set.
@@ -4881,11 +4897,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const result = await change("/api/routines", { routine });
     if (result.success) closeEditor();
   });
-  document.getElementById("delete-routine").addEventListener("click", async () => {
-    if (!editing || !confirm(`Delete ${editing.name}?`)) return;
-    const result = await change("/api/routines/remove", { id: editing.id });
-    if (result.success) closeEditor();
-  });
+  document.getElementById("delete-routine").addEventListener("click", removeRoutine);
 
   document.getElementById("login").addEventListener("submit", logIn);
   document.getElementById("log-out").addEventListener("click", logOut);

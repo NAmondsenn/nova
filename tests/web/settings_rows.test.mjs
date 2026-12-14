@@ -1080,7 +1080,7 @@ test("a satellite's buttons and the questions asked before a change say it as it
   };
   await shown.click(button("bedroom-pi", "Remove"));
   assert.equal(asked.length, 1);
-  assert.equal(asked[0].startsWith("Remove the Pi? "), true);
+  assert.equal(asked[0].startsWith("Remove the Pi? This can't be undone. "), true);
   assert.equal(asked[0].includes(" Its timers and alarms move to the PC, and routines that ran on it run there instead."), true);
   assert.equal(asked[0].endsWith(" The PC becomes the default."), true);
 });
@@ -1709,6 +1709,33 @@ test("the page says its public address and spells Nginx Proxy Manager out once, 
   // No word a person reads in the script has it either: only its notes do.
   const read = SCRIPT.split("\n").filter((line) => !line.trim().startsWith("//")).join("\n");
   assert.equal(/NPM|Nginx/.test(read), false);
+});
+
+test("each removal with no Undo asks the same way: what goes, that it can't be undone, and what is lost", async () => {
+  // A routine asked only "Delete Good morning?", and was the one thing on the page deleted, not removed.
+  const routine = { id: "r1", name: "Good morning", phrases: ["good morning"], at: "", repeat: "daily", steps: ["what's on today"],
+                    satellite: null };
+  const shown = page({ state: { ...STATE, satellites: [NAMED[1]], satellite: "pc", routines: [routine] } });
+  await shown.context.load();
+  const asked = [];
+  shown.context.confirm = (question) => {
+    asked.push(question);
+    return false;
+  };
+  await shown.context.removeSatellite(NAMED[1]);
+  await shown.context.removeDisplay({ id: "d1", name: "Desk" });
+  await shown.context.removePasskey({ id: "p1", name: "Phone" }, shown.node("made-up-button"));
+  shown.context.openEditor(routine);
+  await shown.context.removeRoutine();
+  assert.equal(asked.map((question) => question.split(". ")[0]).join("|"),
+    "Remove the PC? This can't be undone|Remove the Desk clock? This can't be undone|"
+    + "Remove the Phone passkey? This can't be undone|Remove the Good morning routine? This can't be undone");
+  assert.equal(asked[1], "Remove the Desk clock? This can't be undone. It stops working now, and can't until it's added again.");
+  assert.equal(asked[2], "Remove the Phone passkey? This can't be undone. It can't approve anything once it's gone.");
+  assert.equal(asked[3], "Remove the Good morning routine? This can't be undone. Its words, its time and its steps go with it.");
+  // The routine's button says Remove, as every other one on the page does.
+  assert.equal(HTML.includes(`id="delete-routine">Remove</button>`), true);
+  assert.equal(/>Delete</.test(HTML), false);
 });
 
 // A followed team as /api/football gives one, with every announcement on.
