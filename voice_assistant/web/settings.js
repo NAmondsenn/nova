@@ -2150,6 +2150,8 @@ const OUTCOMES = {
   timeout: ["No answer", "off"],
   no_way: ["No way to approve", "off"],
   stopped: ["Nova restarted", "off"],
+  // The phone was the only way asked and its notification never went, so it wasn't done.
+  unreached: ["Couldn't reach your phone", "off"],
 };
 
 // Who answered, as the recent list says it: a passkey by its name, a satellite as it's said,

@@ -630,6 +630,15 @@ test("a change which waits for his OK is given as long as Nova waits, the contro
   assert.equal(known.box.disabled, false);
 });
 
+test("an approval whose phone couldn't be told is listed as that, in words", async () => {
+  const recent = [{ at: 1700000600, description: "Remove 'Dentist'", by: null, outcome: "unreached" }];
+  const shown = page({ approvals: { ...APPROVALS, recent } });
+  await arrived(shown);
+  await shown.context.loadApprovals();
+  const texts = descendants(shown.node("recent-approvals")).map((one) => one.text).filter(Boolean);
+  assert.equal(texts.includes("Couldn't reach your phone"), true);
+});
+
 test("a satellite which can approve is named as it's said, with its machine name under it", async () => {
   const shown = page();
   await arrived(shown);

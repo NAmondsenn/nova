@@ -383,6 +383,34 @@ def test_a_stop_ends_the_tries():
     assert _sent_soon(ntfy, (5, 5)) is False and len(session.posted) == 1
 
 
+def test_whoever_counts_on_a_message_is_told_once_every_try_has_failed():
+    # An approval waits on the phone: one whose notification never went must stop waiting for
+    # an answer that can't come, rather than leave him staring at a phone for two minutes.
+    for drops, told in ((10, ["ntfy-send"]), (1, [])):
+        ntfy, _ = _ntfy(session=DroppingSession(drops=drops))
+        failed = threading.Event()
+        calls = []
+
+        def gave_up():
+            # On the sending thread, never the caller's, which may hold a lock of its own.
+            calls.append(threading.current_thread().name)
+            failed.set()
+
+        ntfy.send_soon("phone", "Remove 'Dentist'", title="Approve?", waits=(0.01, 0.01), failed=gave_up)
+        if told:
+            assert failed.wait(5)
+        else:
+            time.sleep(0.2)
+        assert calls == told
+    # A stop is the brain going, not the phone failing: nobody is told.
+    ntfy, _ = _ntfy(session=DroppingSession(drops=10))
+    ntfy.stop()
+    told = []
+    ntfy.send_soon("phone", "Remove 'Dentist'", waits=(5, 5), failed=lambda: told.append(True))
+    time.sleep(0.2)
+    assert told == []
+
+
 def test_sending_says_when_it_didnt_work():
     ntfy, _ = _ntfy(session=FakeSession(posted_status=403))
     assert not ntfy.send("clipboard", "Hello")

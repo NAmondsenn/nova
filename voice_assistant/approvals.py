@@ -52,6 +52,9 @@ CANT_ASK = ("Nova can't reach your phone or the PC to ask: set the phone's ntfy 
             "wake the PC first.")
 REFUSED_SAID = "Okay, I won't."
 TIMED_OUT_SAID = "No answer, so I haven't."
+# Said when the phone was the only way asked and its notification never went: nothing could
+# answer, so the request ends at once, not done, rather than waiting out the minutes.
+UNREACHED_SAID = "I couldn't reach your phone to ask, so I haven't."
 FAILED_SAID = "That didn't work."
 ALREADY = "Already answered."
 RUN_OUT = "This has run out."
@@ -67,7 +70,8 @@ REFUSED = "Refused."
 ENDED_NOTES = {"approved": 'The user approved "{}" and it has been done.',
                "failed": 'The user approved "{}", but it didn\'t work, so it was not done.',
                "refused": 'The user refused "{}", so it was not done.',
-               "timeout": '"{}" wasn\'t answered in time, so it was not done.'}
+               "timeout": '"{}" wasn\'t answered in time, so it was not done.',
+               "unreached": 'Nova couldn\'t reach the phone to ask about "{}", so it was not done.'}
 
 # The phone, as it is named in "Check your phone or the PC."
 PHONE = "your phone"
@@ -99,7 +103,7 @@ TRUST_MINUTES = 5
 WAIT_MINUTES = 2
 
 # Outcomes.
-OUTCOMES = ("approved", "refused", "timeout", "no_way", "stopped")
+OUTCOMES = ("approved", "refused", "timeout", "no_way", "stopped", "unreached")
 
 
 def pending_said(asked: Sequence[str]) -> str:
@@ -336,13 +340,25 @@ class Approvals:
             # notification goes straight to his fingerprint.
             try:
                 self._ntfy.send_soon(self._ntfy.phone, description, title="Approve?", priority=4,
-                                     click=f"{newest.origin}/approve/{request.id}?go=1", waits=PHONE_WAITS)
+                                     click=f"{newest.origin}/approve/{request.id}?go=1", waits=PHONE_WAITS,
+                                     failed=lambda: self._phone_unreached(request))
             except Exception as e:
                 logger.error(f"Could not tell the phone of an approval ({type(e).__name__})")
         for approver in approvers:
             threading.Thread(target=self._prompt, args=(approver, request), name="approval-prompt",
                              daemon=True).start()
         return request
+
+    def _phone_unreached(self, request: Request):
+        """
+        Settles a request "unreached" once telling the phone of it has given up, when the phone
+        was the only way asked: nothing can answer it then, so it ends at once, and only ever as
+        not done. With a computer asked too it's left open for the computer to answer.
+        """
+        if request.approvers:
+            logger.warning(f"Approval {_short(request.id)}: the phone couldn't be told, so only a computer can answer")
+            return
+        self._settle(request, "unreached", None)
 
     def _prompt(self, approver, request: Request):
         """Asks one PC, after any prompt already showing there, unless it has been settled meanwhile."""
@@ -443,6 +459,8 @@ class Approvals:
             message = REFUSED_SAID
         elif outcome == "timeout":
             message = TIMED_OUT_SAID
+        elif outcome == "unreached":
+            message = UNREACHED_SAID
         else:
             return
         if ended is not None:

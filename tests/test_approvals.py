@@ -39,10 +39,14 @@ class FakeNtfy:
     def __init__(self, phone=PHONE_TOPIC):
         self.phone = phone
         self.sent = []
+        # Set, every try at sending gives up - the server down, or a wrong token.
+        self.fails = False
 
-    def send_soon(self, topic, message, title="", priority=0, click="", waits=()):
+    def send_soon(self, topic, message, title="", priority=0, click="", waits=(), **told):
         self.sent.append((topic, message, title, priority, click))
         self.waits = waits
+        if self.fails and told.get("failed"):
+            threading.Thread(target=told["failed"], daemon=True).start()
 
 
 class FakeApprover:
@@ -326,6 +330,39 @@ def test_no_answer_in_time_says_so(tmp_path, made):
     assert request.outcome == "timeout"
     assert world.approve(request) == {"success": False, "message": RUN_OUT}
     assert do.runs == 0
+
+
+def test_a_phone_that_couldnt_be_told_ends_the_request_at_once_as_not_done(tmp_path, made):
+    # It was asked only of the phone, which never got it: nothing can answer it, so waiting two
+    # minutes and then blaming him with "No answer" was wrong.
+    world = World(tmp_path, made)
+    world.ntfy.fails = True
+    do, notes = Doing(), []
+    world.service.gate("Remove 'Dentist'", do, "kitchen", ended=notes.append)
+    _until(lambda: world.said)
+    assert world.said == [("kitchen", "I couldn't reach your phone to ask, so I haven't.")]
+    assert notes == ['Nova couldn\'t reach the phone to ask about "Remove \'Dentist\'", so it was not done.']
+    request = world.service.lookup(world.last_id())
+    assert request.outcome == "unreached" and do.runs == 0 and world.service.trusted() is False
+    assert world.service.recent()[0]["outcome"] == "unreached"
+    # An answer from the phone after all is too late, and runs nothing.
+    assert world.approve(request) == {"success": False, "message": RUN_OUT}
+    assert do.runs == 0
+
+
+def test_a_phone_that_couldnt_be_told_leaves_the_request_open_for_a_computer_also_asked(tmp_path, made):
+    pc = FakeApprover("pc", answer=True, delay_event=threading.Event())
+    world = World(tmp_path, made, approvers=[pc])
+    world.ntfy.fails = True
+    do = Doing()
+    world.service.gate("Remove 'Dentist'", do, "kitchen")
+    request = world.service.lookup(world.last_id())
+    _until(lambda: pc.asks)
+    time.sleep(0.05)
+    assert request.outcome is None and world.said == []
+    pc.event.set()
+    _until(lambda: world.said)
+    assert world.said == [("kitchen", "Done it.")] and request.by == "pc"
 
 
 def test_an_answer_after_the_wait_but_before_the_waiter_looks_is_run_out(tmp_path, made):

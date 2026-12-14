@@ -234,7 +234,7 @@ class Ntfy:
         return True
 
     def send_soon(self, topic: str, message: str, title: str = "", priority: int = 0, click: str = "",
-                  waits: Sequence[float] = ()):
+                  waits: Sequence[float] = (), failed: Optional[Callable[[], None]] = None):
         """
         Sends a message on a thread of its own, for something which mustn't wait on the server.
 
@@ -245,13 +245,17 @@ class Ntfy:
                 approval, as a connection the server has dropped fails the first try
                 (seen 21 November: "Connection reset by peer"). Each failure is logged
                 once, by send; a stop ends the waiting.
+            failed: Called on that thread once every try has failed, so whoever counts on the
+                message - an approval waiting on the phone - stops waiting for an answer it
+                can't bring. Not after a stop, which is the brain going, not the phone failing.
         """
-        threading.Thread(target=self._send_trying, args=(topic, message, title, priority, click, tuple(waits)),
+        threading.Thread(target=self._send_trying,
+                         args=(topic, message, title, priority, click, tuple(waits), failed),
                          name="ntfy-send", daemon=True).start()
 
     def _send_trying(self, topic: str, message: str, title: str, priority: int, click: str,
-                     waits: Sequence[float]) -> bool:
-        """send, tried again after each wait in `waits` while it fails. Returns whether it was sent."""
+                     waits: Sequence[float], failed: Optional[Callable[[], None]] = None) -> bool:
+        """send, tried again after each wait in `waits` while it fails, telling `failed` if none worked. Returns whether it was sent."""
         for wait in (None,) + tuple(waits):
             if wait is not None:
                 if self._stopping.wait(wait):
@@ -261,6 +265,12 @@ class Ntfy:
                 return True
         if waits:
             logger.warning(f"Gave up sending to {topic} after {len(waits) + 1} tries")
+        if failed is not None:
+            try:
+                failed()
+            except Exception as e:
+                logger.error(f"Couldn't tell what was waiting on a message to {topic} that it wasn't sent "
+                             f"({type(e).__name__})")
         return False
 
     # Listening
