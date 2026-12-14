@@ -1008,6 +1008,17 @@ test("a satellite's row says what machine it is, if it says, and whether it save
                "false true true false false");
 });
 
+test("a satellite whose room isn't known says what Nova needs to know it", async () => {
+  // A room needs Home Assistant, MQTT and an administrator's token, and its device in an area there.
+  const satellites = [{ ...MACHINES_SEEN[0], area: "Bedroom" }, { ...MACHINES_SEEN[1], area: null }];
+  const shown = page({ state: { ...STATE, satellites, satellite: null } });
+  await shown.context.load();
+  const line = "Room not known: Nova gets it from Home Assistant, which needs MQTT, an administrator's token "
+    + "and its device in an area there.";
+  assert.equal(`${detailsOf(satelliteRow(shown, "home-assistant")).includes(line)} `
+               + `${detailsOf(satelliteRow(shown, "pc")).includes(line)}`, "false true");
+});
+
 test("a satellite's row has a box for what else it's called, which holds them as written and sends the text on change", async () => {
   const shown = page({ state: { ...STATE, satellites: MACHINES_SEEN, satellite: null } });
   await shown.context.load();

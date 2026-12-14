@@ -66,7 +66,7 @@ LOGIN = "you@example.com"
 
 # What the page says of a satellite nothing is known of: not what machine it is, what else it's called, whether it
 # saves notes or opens things, or which PC it is.
-UNKNOWN = {"machine": None, "called": [], "saves_notes": False, "opens": False, "opens_on": True, "ready_sound": True, "apps_found": 0,
+UNKNOWN = {"machine": None, "area": None, "called": [], "saves_notes": False, "opens": False, "opens_on": True, "ready_sound": True, "apps_found": 0,
            "music_in": "nova", "music_in_offered": False, "music_in_missing": False, "app_names": {}, "pc_device": None, "shortcut": "ctrl+alt+n", "shortcut_taken": False}
 
 
@@ -273,6 +273,9 @@ class FakeRooms:
 
     def saves_notes(self, name):
         return False
+
+    def area(self, name):
+        return None
 
     def called(self, name):
         return []
@@ -3021,6 +3024,14 @@ def test_satellites_say_machine_called_and_notes(files, tmp_path):
         "bedroom": ("pi", [], False), "pc": ("pc", ["Desk", "computer"], True), "lab": ("linux", [], False),
         # One the brain has never seen says nothing of itself.
         "garage": (None, [], False)}
+
+
+def test_satellites_say_the_room_home_assistant_has_them_in_or_none(files, tmp_path):
+    # Without it a satellite is a room of its own, and the page says why it might not know one.
+    rooms = _rooms(tmp_path, ("bedroom", "pi", False), ("pc", "pc", True))
+    rooms.set_area("bedroom", "Bedroom")
+    page = _page(sessions={"bedroom": FakeSession(), "pc": FakeSession()}, rooms=rooms)
+    assert {each["name"]: each["area"] for each in page.state()["satellites"]} == {"bedroom": "Bedroom", "pc": None}
 
 
 def test_satellites_say_what_the_brain_calls_them(files, tmp_path):

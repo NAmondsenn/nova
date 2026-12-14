@@ -1193,6 +1193,11 @@ function showSatellites(state) {
         : "Not connected", "detail"));
     if (satellite.spotify_speaker) what.append(element("span", `Spotify plays on ${satellite.spotify_speaker}`, "detail"));
     if (satellite.saves_notes) what.append(element("span", "Saves notes to its Downloads", "detail"));
+    // Without a room it's a room of its own: what a timer, the lights or a film near it go by.
+    if (satellite.area === null) {
+      what.append(element("span", "Room not known: Nova gets it from Home Assistant, which needs MQTT, an "
+        + "administrator's token and its device in an area there.", "detail"));
+    }
     if (satellite.opens) what.append(element("span", `Found ${satellite.apps_found} apps and games.`, "detail"));
     const actions = element("span", undefined, "actions");
     // What else it's called, as one line of names apart by commas, which the brain trims and checks. The

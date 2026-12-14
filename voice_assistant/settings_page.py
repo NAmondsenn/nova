@@ -967,6 +967,8 @@ class SettingsPage:
                           # Never true without journeys, which is what keeps it.
                           "travels": journeys is not None and journeys.travels(name),
                           "machine": rooms.machine(name), "called": rooms.called(name),
+                          # The room Home Assistant has it in, or None - when the page says what it needs.
+                          "area": rooms.area(name),
                           "saves_notes": rooms.saves_notes(name),
                           # A PC or a Mac keeps its switch and names after the brain restarts, before it's heard from.
                           "opens": name in opening or rooms.machine(name) in COMPUTER_MACHINES,
