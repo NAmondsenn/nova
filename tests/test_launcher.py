@@ -405,20 +405,12 @@ def test_a_satellite_whose_icon_couldnt_be_shown_is_told_at_once_in_its_own_word
     assert run.launcher.NOT_STARTED_CODE == satellite.NOT_STARTED_EXIT_STATUS == 78
 
 
-def test_the_launcher_takes_off_exactly_what_the_satellites_log_puts_before_a_line(tmp_path, monkeypatch):
+def test_the_launcher_takes_off_exactly_what_the_satellites_log_puts_before_a_line(tmp_path, real_logging):
     # The launcher imports nothing of Nova's, so its copy of the log's format is held to the log's own.
-    from voice_assistant.logging_setup import setup_logging
-
-    monkeypatch.setattr(threading, "excepthook", threading.excepthook)
-    handlers = setup_logging(str(tmp_path / "satellite.log"))
-    try:
-        record = logging.LogRecord("__main__", logging.ERROR, "satellite.py", 1, "A satellite needs its password",
-                                   None, None)
-        written = handlers[0].formatter.format(record)
-    finally:
-        for handler in handlers:
-            logging.getLogger().removeHandler(handler)
-            handler.close()
+    handlers = real_logging(str(tmp_path / "satellite.log"))
+    record = logging.LogRecord("__main__", logging.ERROR, "satellite.py", 1, "A satellite needs its password",
+                               None, None)
+    written = handlers[0].formatter.format(record)
     launcher = load_launcher()
     assert written != "A satellite needs its password"
     assert launcher.LOG_PREFIX.sub("", written) == "A satellite needs its password"

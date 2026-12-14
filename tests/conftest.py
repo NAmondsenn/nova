@@ -12,10 +12,12 @@ plan-writing tests - are listed in requirements-dev.txt.
 
 import atexit
 import json
+import logging
 import os
 import shutil
 import sys
 import tempfile
+import threading
 import types
 
 import pytest
@@ -218,3 +220,33 @@ class FakeConfig:
 def make_config():
     """Builds a FakeConfig from keyword sections, e.g. make_config(timers={...})."""
     return lambda **sections: FakeConfig(sections)
+
+
+@pytest.fixture
+def real_logging(monkeypatch):
+    """
+    Nova's own setup_logging, for a test to call with the path of a log file, and everything it
+    changes put back afterwards: the handlers it adds to the root logger, the root logger's level,
+    the hook for an error which ends a thread, and whether transcripts are logged. The level was
+    once left at INFO, so every later test's caplog met INFO lines it never meant to read, which
+    the root logger's usual WARNING keeps out.
+    """
+    from voice_assistant import logging_setup
+
+    root = logging.getLogger()
+    level = root.level
+    transcripts = logging_setup.transcripts_logged()
+    monkeypatch.setattr(threading, "excepthook", threading.excepthook)
+    added = []
+
+    def set_up(log_file):
+        handlers = logging_setup.setup_logging(log_file)
+        added.extend(handlers)
+        return handlers
+
+    yield set_up
+    for handler in added:
+        root.removeHandler(handler)
+        handler.close()
+    root.setLevel(level)
+    logging_setup.log_transcripts(transcripts)

@@ -7,7 +7,6 @@ and Spotify, with stand-ins only for what they reach over the network.
 
 import json
 import logging
-import threading
 
 import pytest
 import requests
@@ -141,18 +140,11 @@ class FakeMusic:
 
 
 @pytest.fixture
-def log_file(tmp_path, monkeypatch):
+def log_file(tmp_path, real_logging):
     """Logs into a file of the test's own, with transcripts off, as config.yaml can have it."""
-    monkeypatch.setattr(threading, "excepthook", threading.excepthook)
-    level = logging.getLogger().level
-    handlers = logging_setup.setup_logging(str(tmp_path / "logs" / "backend.log"))
+    handlers = real_logging(str(tmp_path / "logs" / "backend.log"))
     logging_setup.log_transcripts(False)
-    yield tmp_path / "logs" / "backend.log", handlers
-    for handler in handlers:
-        logging.getLogger().removeHandler(handler)
-        handler.close()
-    logging_setup.log_transcripts(True)
-    logging.getLogger().setLevel(level)
+    return tmp_path / "logs" / "backend.log", handlers
 
 
 def test_none_of_what_the_user_says_reaches_the_log_with_transcripts_off(log_file, tmp_path, monkeypatch,

@@ -15,16 +15,10 @@ from voice_assistant.logging_setup import TRANSCRIPT
 
 
 @pytest.fixture
-def logs(tmp_path):
+def logs(tmp_path, real_logging):
     """Sets logging up into a temporary folder, and takes it down again afterwards."""
-    excepthook = threading.excepthook
-    handlers = logging_setup.setup_logging(str(tmp_path / "logs" / "assistant.log"))
-    yield handlers, tmp_path / "logs" / "assistant.log"
-    for handler in handlers:
-        logging.getLogger().removeHandler(handler)
-        handler.close()
-    logging_setup.log_transcripts(True)
-    threading.excepthook = excepthook
+    handlers = real_logging(str(tmp_path / "logs" / "assistant.log"))
+    return handlers, tmp_path / "logs" / "assistant.log"
 
 
 def test_the_log_file_is_trimmed_as_it_grows(logs):
