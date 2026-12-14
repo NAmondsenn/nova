@@ -1200,13 +1200,16 @@ class Satellite:
         Holds a press made just after the computer woke until the brain is reached again, for
         up to PRESS_HOLDS seconds - opening the lid to ask something is the usual case, and the
         press got "can't reach" with the brain fine. Not one which only dismisses what rings,
-        which needs no brain.
+        which needs no brain. Either way the link is hurried: left to itself it lets a moment
+        go by after a sleep before it tries the brain.
         """
         link = self.link
         # Asked first, as asking is also what drops a connection the computer slept with,
         # if the link's own thread hasn't met the sleep yet.
         if not link.slept_since(time.monotonic() - WOKE_FOR) or link.connected:
             return
+        # The link lets a moment go by after a sleep before it tries, for wakes nobody is at.
+        link.hurry()
         with self._lock:
             if self.ringer.ringing:
                 return
@@ -3240,6 +3243,10 @@ class Satellite:
         link = self.link
         if link is None or not link.send("media", action=action):
             logger.info("The brain can't be reached, so the media button does nothing")
+            if link is not None:
+                # Somebody is at the computer, so the brain is tried now, for the next one -
+                # where just after a sleep the link would let a moment go by first.
+                link.hurry()
 
     def _forget_the_brain(self):
         """

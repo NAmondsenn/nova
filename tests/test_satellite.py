@@ -341,6 +341,8 @@ def quick(monkeypatch):
     monkeypatch.setattr(satellite_link, "SOCKET_TIMEOUT", 0.05)
     monkeypatch.setattr(satellite_link, "RETRY_FIRST", 0.02)
     monkeypatch.setattr(satellite_link, "RETRY_LONGEST", 0.05)
+    # Next to nothing, so a test of a sleep isn't kept waiting: the tests of the wait set their own.
+    monkeypatch.setattr(satellite_link, "WAKE_SETTLE", 0.01)
     monkeypatch.setattr(satellite, "FALLBACK_CHECK", 0.02)
     monkeypatch.setattr(satellite, "PROGRESS_EVERY", 0.02)
 
@@ -2123,6 +2125,35 @@ def test_a_press_just_after_the_computer_woke_waits_for_the_brain(brain, make, a
     assert wait_for(lambda: len(brain.recordings()) >= 1)
     assert PHRASE not in made.speaker.files()
     brain.say("stop_listening")
+
+
+def test_a_press_inside_the_links_wait_after_a_sleep_has_the_brain_tried_at_once(brain, make, asleep, monkeypatch):
+    # The link lets the first seconds after a sleep go by before it tries the brain, for the
+    # wakes a computer makes by itself. A press is somebody there.
+    monkeypatch.setattr(satellite_link, "WAKE_SETTLE", 30)
+    made = pressable(brain, make)
+    asleep(600)
+    assert wait_for(lambda: not connected(made))
+    time.sleep(0.3)
+    assert len(brain.hellos) == 1
+    made._pressed()
+    assert wait_for(lambda: brain.messages("wake"), seconds=3)
+    assert len(brain.hellos) == 2
+    assert PHRASE not in made.speaker.files()
+    brain.say("stop_listening")
+
+
+def test_a_media_button_inside_the_links_wait_after_a_sleep_has_the_brain_tried_at_once(brain, make, windows, asleep,
+                                                                                         monkeypatch):
+    # It does nothing itself, with no brain to pass it to, but the next one finds the brain.
+    monkeypatch.setattr(satellite_link, "WAKE_SETTLE", 30)
+    made = pressable(brain, make)
+    asleep(600)
+    assert wait_for(lambda: not connected(made))
+    time.sleep(0.3)
+    assert len(brain.hellos) == 1
+    made.media.on_button("pause")
+    assert wait_for(lambda: len(brain.hellos) == 2 and connected(made), seconds=3)
 
 
 def test_a_press_just_after_the_computer_woke_waits_only_so_long(brain, make, asleep, monkeypatch):

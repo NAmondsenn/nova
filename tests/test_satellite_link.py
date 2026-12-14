@@ -118,6 +118,8 @@ def quick(monkeypatch):
     monkeypatch.setattr(satellite_link, "SOCKET_TIMEOUT", 0.05)
     monkeypatch.setattr(satellite_link, "RETRY_FIRST", 0.02)
     monkeypatch.setattr(satellite_link, "RETRY_LONGEST", 0.08)
+    # Next to nothing, so a test of a sleep isn't kept waiting: the tests of the wait set their own.
+    monkeypatch.setattr(satellite_link, "WAKE_SETTLE", 0.01)
 
 
 @pytest.fixture
@@ -554,6 +556,64 @@ def test_a_computer_which_slept_drops_its_dead_connection_and_connects_again_at_
     assert link.slept_since(before)
     # Not since it was noticed, though.
     assert not link.slept_since(satellite_link.monotonic())
+
+
+def test_a_wake_shorter_than_the_wait_after_a_sleep_makes_no_try(brain, make, asleep, monkeypatch):
+    # A sleeping laptop wakes by itself many times a day, for a second or two with nobody at
+    # it, and the link tried the brain in every one: a connection made to be given up on.
+    monkeypatch.setattr(satellite_link, "WAKE_SETTLE", 0.6)
+    link, events, messages = make(brain.address)
+    link.start()
+    assert wait_for(lambda: events == [True])
+    asleep(600)
+    assert wait_for(lambda: events == [True, False])
+    time.sleep(0.3)
+    assert len(brain.hellos) == 1
+    # Asleep again before the wait is over: awake once more, the wait starts afresh, though
+    # the two wakes together are longer than it.
+    asleep(600)
+    time.sleep(0.45)
+    assert len(brain.hellos) == 1
+    # Awake for as long as the wait, it connects.
+    assert wait_for(lambda: events == [True, False, True], seconds=3)
+    assert len(brain.hellos) == 2
+
+
+@pytest.mark.parametrize("noticed_by", ["the link's own thread", "whoever hurries it"])
+def test_a_link_hurried_inside_its_wait_after_a_sleep_tries_at_once(brain, make, asleep, monkeypatch, noticed_by):
+    # The wait is for wakes nobody is at. What the user does never waits on it.
+    monkeypatch.setattr(satellite_link, "WAKE_SETTLE", 30)
+    if noticed_by == "whoever hurries it":
+        # A read long enough that the link's own thread hasn't met the sleep by then.
+        monkeypatch.setattr(satellite_link, "SOCKET_TIMEOUT", 5)
+    link, events, messages = make(brain.address)
+    link.start()
+    assert wait_for(lambda: events == [True])
+    time.sleep(0.2)
+    before = satellite_link.monotonic()
+    asleep(600)
+    if noticed_by == "the link's own thread":
+        assert wait_for(lambda: events == [True, False])
+    else:
+        assert link.slept_since(before)
+    time.sleep(0.3)
+    assert len(brain.hellos) == 1
+    link.hurry()
+    assert wait_for(lambda: events == [True, False, True], seconds=3)
+
+
+def test_stopping_inside_the_wait_after_a_sleep_stops_at_once(brain, make, asleep, monkeypatch):
+    monkeypatch.setattr(satellite_link, "WAKE_SETTLE", 30)
+    link, events, messages = make(brain.address)
+    link.start()
+    assert wait_for(lambda: events == [True])
+    asleep(600)
+    assert wait_for(lambda: events == [True, False])
+    time.sleep(0.2)
+    stopping = threading.Thread(target=link.stop, daemon=True)
+    stopping.start()
+    stopping.join(timeout=5)
+    assert not stopping.is_alive()
 
 
 def test_a_computer_which_wakes_while_waiting_to_try_again_tries_at_once(make, asleep, monkeypatch):

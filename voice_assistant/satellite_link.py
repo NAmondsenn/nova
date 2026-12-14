@@ -47,6 +47,15 @@ SLEPT_AT_LEAST = 10.0
 # How often a wait to try again looks at whether the computer slept through some of it.
 WAKE_LOOK = 2.0
 
+# How long the computer has to have been awake after a sleep before the link tries the brain
+# by itself, in seconds. A sleeping laptop wakes on its own many times a day with nobody at it,
+# and half of those wakes on the Mac this was counted on were over within two seconds: tried
+# in each, the brain was given a connection to make and then give up on. Three clears that
+# half with a second to spare. Longer would clear more of them - nine in ten were over within
+# eight - but it is also how long the icon stays grey once a lid is opened and nothing is
+# pressed. What the user does never waits on it - see SatelliteLink.hurry.
+WAKE_SETTLE = 3.0
+
 # For how long after a sleep a try to connect which fails is only the network coming back, in
 # seconds, and is logged as that. One which still fails after that is a fault like any other.
 WAKING_FOR = 30.0
@@ -430,6 +439,10 @@ class SatelliteLink:
         # time.monotonic that was last noticed - see slept_since.
         self._sleep = SleepWatch()
         self._woke_at: Optional[float] = None
+        # When the link was last hurried, by time.monotonic - see hurry - and what ends its wait
+        # after a sleep early, for that or for a stop.
+        self._hurried_at: Optional[float] = None
+        self._nudge = threading.Event()
         # Held while a look for a sleep is made and acted on, so a second thread which looks
         # finds the first's sleep noted and the connection closed, never one without the other.
         self._looking = threading.Lock()
@@ -478,7 +491,8 @@ class SatelliteLink:
         Looks at whether the computer slept through the link's last wait, from any thread. A
         sleep is noted for slept_since, and the connection is closed: the brain gave up on it
         while the computer slept, though nothing here has said so yet, and until something
-        did it was shown as ready and sent into.
+        did it was shown as ready and sent into. The link's own thread then makes it again,
+        once the computer has been awake for WAKE_SETTLE seconds, or at once if hurried.
 
         Returns:
             True if this look found one.
@@ -496,6 +510,15 @@ class SatelliteLink:
                         f"brain is made again")
             return True
 
+    def hurry(self):
+        """
+        Has the link try the brain now, where it would let the first seconds after a sleep
+        go by - see WAKE_SETTLE. For what the user does, from any thread: that wait is for
+        the wakes nobody is at, and a press is somebody there.
+        """
+        self._hurried_at = monotonic()
+        self._nudge.set()
+
     def start(self):
         """Starts connecting, and keeps at it until stop."""
         self._thread = threading.Thread(target=self._run, name="satellite-link", daemon=True)
@@ -504,6 +527,7 @@ class SatelliteLink:
     def stop(self):
         """Disconnects, and stops trying."""
         self._stopping.set()
+        self._nudge.set()
         self._close()
         if self._thread is not None and self._thread is not threading.current_thread():
             self._thread.join()
@@ -598,8 +622,12 @@ class SatelliteLink:
                     last_failure, logged_at = failure, level
                 self._set_failure(_kind_of(e))
                 # A computer which slept may have woken somewhere the brain answers, so its
-                # tries start again from the first.
-                delay = RETRY_FIRST if self._wait(delay, began) else min(delay * 2, RETRY_LONGEST)
+                # tries start again from the first - once it has been awake a moment.
+                if self._wait(delay, began):
+                    self._settle()
+                    delay = RETRY_FIRST
+                else:
+                    delay = min(delay * 2, RETRY_LONGEST)
                 continue
             last_failure = None
             self._failure = None
@@ -632,8 +660,10 @@ class SatelliteLink:
             held = monotonic() - connected_at >= HELD_AFTER
             if held:
                 delay = RETRY_FIRST
-            # Not at all after a sleep: the connection went with it, and is made again at once.
+            # Not after a sleep: the connection went with it, and is made again as soon as
+            # the computer has been awake a moment.
             if self._wait(delay, began):
+                self._settle()
                 delay = RETRY_FIRST
             elif not held:
                 delay = min(delay * 2, RETRY_LONGEST)
@@ -662,6 +692,26 @@ class SatelliteLink:
             self._stopping.wait(step)
             left -= step
         return False
+
+    def _settle(self):
+        """
+        Lets the computer be awake for WAKE_SETTLE seconds after a sleep before the brain is
+        tried - unless the link is stopped, or has been hurried since the sleep was noticed. A
+        sleep noticed during the wait starts it again, so a wake shorter than the wait makes
+        no try at all, however many of them there are.
+        """
+        left = WAKE_SETTLE
+        while left > 0:
+            # Cleared before the two are looked at, so one which comes after is not lost.
+            self._nudge.clear()
+            woke_at, hurried_at = self._woke_at, self._hurried_at
+            if self._stopping.is_set() or (hurried_at is not None and woke_at is not None and hurried_at >= woke_at):
+                return
+            step = min(left, WAKE_LOOK)
+            self._sleep.waiting(step)
+            self._nudge.wait(step)
+            self._look_for_sleep()
+            left = WAKE_SETTLE if self._woke_at != woke_at else left - step
 
     def _connect(self):
         """Connects and proves the password, leaving the socket and stream ready, and connected True."""
