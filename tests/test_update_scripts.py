@@ -69,13 +69,18 @@ def bundle_of(repo, tmp_path, name="nova.bundle"):
     return path
 
 
-def run_script(tmp_path, pi, version, bundle, mode="confirm", seed_confirmed=None, renamed=True):
-    """renamed: whether the Pi's unit is nova-satellite yet; if not, systemd knows no unit of that name."""
+def run_script(tmp_path, pi, version, bundle, mode="confirm", seed_confirmed=None, renamed=True, starts=True):
+    """
+    renamed: whether the Pi's unit is nova-satellite yet; if not, systemd knows no unit of that name.
+    starts: whether the satellite starts; if not, systemd's restart of it fails as a unit's does.
+    """
     bin_directory = tmp_path / "bin"
     bin_directory.mkdir(exist_ok=True)
     systemctl = bin_directory / "systemctl"
     missing = "" if renamed else (
         'if [[ "$*" == *nova-satellite* ]]; then echo "Unit nova-satellite.service not found." >&2; exit 5; fi\n')
+    if not starts:
+        missing += 'if [[ "$*" == *restart* ]]; then echo "Job failed. See journalctl." >&2; exit 1; fi\n'
     systemctl.write_text(f'#!/bin/bash\necho "$*" >> "{tmp_path / "systemctl.log"}"\n' + missing)
     systemctl.chmod(0o755)
     folder = tmp_path / "updates"
@@ -104,6 +109,17 @@ def test_a_pi_whose_unit_has_its_old_name_still_is_restarted_by_that(tmp_path):
     process, folder, result = run_script(tmp_path, pi, two, bundle, mode="silent", renamed=False)
     assert git(pi, "rev-parse", "HEAD") == one
     assert calls(tmp_path)[-2:] == ["--user restart nova-satellite", "--user restart voice-assistant"]
+
+
+def test_a_satellite_which_wont_start_is_started_once_not_again_by_its_old_name(tmp_path):
+    # Only a unit systemd doesn't know is tried by the old name: one which fails to start is the same
+    # unit under its other name, and would only fail again.
+    brain, pi, one, two = setup_world(tmp_path)
+    process, folder, result = run_script(tmp_path, pi, two, bundle_of(brain, tmp_path), mode="silent",
+                                         starts=False)
+    assert git(pi, "rev-parse", "HEAD") == one
+    restarts = [call for call in calls(tmp_path) if "restart" in call]
+    assert restarts == ["--user restart nova-satellite"]
 
 
 def test_a_brain_gone_back_to_before_the_units_rename_isnt_followed_back(tmp_path):

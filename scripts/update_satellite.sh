@@ -54,9 +54,11 @@ for name in ("failed.json", "result.json"):
 ' "$version" "$folder" "$@"
 }
 
-# Starts the satellite again, by its old name if systemd has no unit of the new one.
+# Starts the satellite again, by its old name if systemd has no unit of the new one: only then
+# (systemctl's 5), as a unit which fails to start would only fail again under its other name.
 restart_satellite() {
-    systemctl --user restart "$SERVICE_NAME" 2> /dev/null || systemctl --user restart "$OLD_SERVICE_NAME"
+    systemctl --user restart "$SERVICE_NAME" 2> /dev/null
+    [ $? -ne 5 ] || systemctl --user restart "$OLD_SERVICE_NAME"
 }
 
 # Ends a run that changed nothing: says why, and restarts the satellite, which waited
