@@ -1743,7 +1743,7 @@ def test_turn_on_my_mac_cant_be_done(text):
     for spoken_at in ("pi", "pc"):
         result = _at(text, spoken_at)
         assert (result["response"], result["actions"]) == (
-            "I can't turn the Mac on: it can't be woken over Wi-Fi.", [])
+            "I can't turn the Mac on.", [])
 
 
 @pytest.mark.parametrize("text", ["Lock my Mac.", "Put the MacBook to sleep.", "Shut down my Mac.",

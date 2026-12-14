@@ -92,8 +92,9 @@ MAC = r"(?:my |the |this )?(?:mac|macbook)"
 # A stray "to" in front of a power request, as when "Nova, restart the Mac" is heard as "To restart
 # the Mac": without it the request went to Claude, which has no power over the Mac.
 POWER_LEAD = r"(?:to )?"
-# Said of turning the Mac on, which nothing can do: it has no Wake-on-LAN over Wi-Fi.
-MAC_CANT_WAKE = "I can't turn the Mac on: it can't be woken over Wi-Fi."
+# Said of turning the Mac on, which nothing can do: it has no Wake-on-LAN over Wi-Fi. The reason isn't said,
+# as it would be untrue of a Mac on a cable.
+MAC_CANT_WAKE = "I can't turn the Mac on."
 
 # Moving the music to another satellite - "play it on my Pi", "move this to the PC", "switch to the
 # Mac". The thing moved is optional, and "on" is only a way to say where after "play": "switch on my

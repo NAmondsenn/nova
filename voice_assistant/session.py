@@ -1852,18 +1852,19 @@ class Session:
         said = why.removesuffix(".")
         # A list's thing is a line, which a note's lines would otherwise run on from.
         item = " ".join(line.strip() for line in text.splitlines() if line.strip())
+        # Until the note has gone on, the list's own name isn't known: it's "your notes list", whatever it's called.
         if len(item) > LIST_ITEM_MOST:
             return {"success": False,
-                    "message": f"{said}, and that note's too long for your notepad list, so it wasn't saved."}
+                    "message": f"{said}, and that note's too long for your notes list, so it wasn't saved."}
         lists = self.brain.lists
         added = lists.add([item], "notes") if lists is not None else {}
         if added.get("unsure"):
             # Home Assistant may well have added it, so "couldn't" would be wrong.
             return {"success": False,
-                    "message": f"{said}, and Home Assistant was slow, so I'm not sure it went on your notepad "
+                    "message": f"{said}, and Home Assistant was slow, so I'm not sure it went on your notes "
                                f"list. Have a look."}
         if not added.get("success"):
-            return {"success": False, "message": f"{said}, and I couldn't put it on your notepad list either."}
+            return {"success": False, "message": f"{said}, and I couldn't put it on your notes list either."}
         # Lists says "Added <item> to your notepad list.", which names the list as it's called in Home Assistant.
         _, found, name = added["message"].removesuffix(".").rpartition(" to your ")
         where = f"your {name}" if found else "your notes list"

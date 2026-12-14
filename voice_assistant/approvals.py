@@ -46,10 +46,11 @@ NO_PHONE_TOPIC = ("That needs your OK, but I can't send it to your phone. Set th
 # Said instead when there's no passkey but a computer he lets approve isn't connected now.
 NOT_CONNECTED = ("That needs your OK, but the computer you approve on isn't connected. "
                  "Wake it, or add a passkey on the settings page, under Approvals.")
-# Said of a change to how approval works when a way to approve is set up but none can be
-# asked now - the phone's topic blank and the PC asleep, say: refused, never let through.
-CANT_ASK = ("Nova can't reach your phone or the PC to ask: set the phone's ntfy topic or "
-            "wake the PC first.")
+# The settings page's answer to a change to how approval works when a way to approve is set up
+# but none can be asked now - the phone's topic blank and the computer asleep, say: refused, never
+# let through. Shown on the page, so its place there is "under", with no "on the settings page".
+CANT_ASK = ("Nova can't reach your phone or a computer you approve on to ask. Set the phone's ntfy "
+            "topic under Notifications, or wake the computer first.")
 REFUSED_SAID = "Okay, I won't."
 TIMED_OUT_SAID = "No answer, so I haven't."
 # Said when the phone was the only way asked and its notification never went: nothing could

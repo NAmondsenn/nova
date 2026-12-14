@@ -1447,7 +1447,7 @@ def test_a_note_put_on_the_list_is_added_up_to_255_characters(brain, connect, ma
     assert lists.added[-1] == (["x" * 255], "notes")
     result = _note(pi, text="x" * 256)
     assert (result.ok, result.say) == (
-        False, "Your PC's off, and that note's too long for your notepad list, so it wasn't saved.")
+        False, "Your PC's off, and that note's too long for your notes list, so it wasn't saved.")
     assert len(lists.added) == 2
 
 
@@ -1456,13 +1456,13 @@ def test_a_note_which_the_list_wont_take_says_so(brain, connect, make_session):
                   {"success": False, "message": "I haven't got a list called that."}):
         pi, lists, _ = _pc_asleep(brain, connect, make_session, lists=FakeLists(reply))
         result = _note(pi, where="my PC")
-        assert (result.ok, result.say) == (False, "Your PC's off, and I couldn't put it on your notepad list either.")
+        assert (result.ok, result.say) == (False, "Your PC's off, and I couldn't put it on your notes list either.")
         assert len(lists.added) == 1
     # With no Home Assistant there are no lists at all.
     pi, lists, _ = _pc_asleep(brain, connect, make_session)
     brain.lists = None
     result = _note(pi, where="my PC")
-    assert (result.ok, result.say) == (False, "Your PC's off, and I couldn't put it on your notepad list either.")
+    assert (result.ok, result.say) == (False, "Your PC's off, and I couldn't put it on your notes list either.")
 
 
 def test_a_note_which_the_list_was_slow_to_take_says_nova_is_unsure(brain, connect, make_session):
@@ -1471,7 +1471,7 @@ def test_a_note_which_the_list_was_slow_to_take_says_nova_is_unsure(brain, conne
     pi, lists, _ = _pc_asleep(brain, connect, make_session, lists=FakeLists(reply))
     result = _note(pi, where="my PC")
     assert (result.ok, result.say) == (
-        False, "Your PC's off, and Home Assistant was slow, so I'm not sure it went on your notepad list. Have a look.")
+        False, "Your PC's off, and Home Assistant was slow, so I'm not sure it went on your notes list. Have a look.")
     assert len(lists.added) == 1
 
 

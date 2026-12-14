@@ -6020,7 +6020,8 @@ def test_plans_files_served(plans_served):
 # Approvals: passkeys, the phone's approval page and the gated settings - at the Tailscale address only
 
 NEEDS_OK = "That needs your OK first, so nothing was changed."
-CANT_ASK = "Nova can't reach your phone or the PC to ask: set the phone's ntfy topic or wake the PC first."
+CANT_ASK = ("Nova can't reach your phone or a computer you approve on to ask. Set the phone's ntfy topic under "
+            "Notifications, or wake the computer first.")
 ONLY_TAILNET = "Approvals are only at the page's Tailscale address."
 SATELLITES_ONLY_TAILNET = "Satellites are added, removed and given passwords only at the page's Tailscale address."
 SERVER_ADDRESSES_ONLY_TAILNET = "Server addresses are changed at the page's Tailscale address."
