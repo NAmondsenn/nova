@@ -431,6 +431,7 @@ IN_AND_OUT = {
     ("usage", "search_price"): ([0, 10, 1000], [-1, 1001, True]),
     ("wrapped", "yearly_month"): ([1, 11, 12], [0, 13, 11.5, True]),
     ("wrapped", "link"): (["https://nova.example.com", ""], ["nova.example.com", "ftp://nova.example.com"]),
+    ("settings_page", "address"): (["https://nova.example.com", ""], ["nova.example.com", "ftp://nova.example.com"]),
     # 0 is no new try for a clean song, and 3 or more lyric swears are what there is to hear.
     ("clean_check", "swap_tries"): ([0, 2, 5], [-1, 6, 2.5, True]),
     ("clean_check", "lyric_minimum"): ([1, 3, 20], [0, 21, 3.5, True]),

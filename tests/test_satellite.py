@@ -4282,10 +4282,12 @@ def test_the_tray_is_told_why_the_brain_cant_be_reached(brain, make, monkeypatch
     tray = made.tray
     assert wait_for(lambda: made._app_state().reason == "no_answer" and tray.changes)
     assert made._app_state().connected is False
-    # Reached, nothing is wrong; lost, it's not connected and no more is known until a try fails.
+    # Reached, nothing is wrong (once the page's address is known); lost, it's not connected and no
+    # more is known until a try fails.
     brain.up = True
     assert wait_for(lambda: connected(made))
-    assert made._app_state().reason is None
+    brain.say("state", volumes={}, muted=False, app={"page": "https://nova.example"})
+    assert wait_for(lambda: made._app_state().reason is None)
     told = len(tray.changes)
     brain.drop()
     assert wait_for(lambda: made._app_state().reason == "no_answer" and len(tray.changes) > told)
@@ -4832,14 +4834,26 @@ def test_settings_opens_the_page_at_satellites(brain, make, pc, monkeypatch):
     assert opened[1:] == ["https://nova.example/#satellites"]
 
 
-def test_settings_with_no_address_does_nothing(brain, make, monkeypatch, caplog):
+def test_settings_with_no_address_does_nothing_and_says_so_where_he_would_look(brain, make, monkeypatch, caplog):
     made = tray_pressable(brain, make)
     opened = []
     monkeypatch.setattr(made, "_open_in_browser", opened.append)
-    with caplog.at_level(logging.DEBUG):
+    with caplog.at_level(logging.INFO):
         made.tray.on_choice("settings")
     assert opened == []
-    assert "no address" in caplog.text
+    # Not at DEBUG, which the log leaves out: the launcher's log says it asked, whatever happened.
+    said = [record for record in caplog.records if "no address" in record.getMessage()]
+    assert [record.levelno for record in said] == [logging.WARNING]
+
+
+def test_the_menu_says_why_settings_is_greyed_when_the_brain_has_no_address(brain, make, pc):
+    made = tray_pressable(brain, make)
+    brain.say("state", volumes={}, muted=False, app={"page": "https://nova.example"})
+    assert wait_for(lambda: made._page is not None)
+    assert made._app_state().reason is None
+    brain.say("state", volumes={}, muted=False, app={"page": ""})
+    assert wait_for(lambda: made._page is None)
+    assert made._app_state().reason == "no_page"
 
 
 def test_the_page_is_only_offered_where_it_can_be_opened(brain, make):
@@ -4863,7 +4877,7 @@ def test_the_start_menu_ask_does_nothing_where_a_page_cant_be_opened(brain, make
     assert made._app_state().page is False
     assert wait_for(lambda: made.press_listener is not None and made.press_listener.port)
     port = made.press_listener.port
-    with caplog.at_level(logging.DEBUG):
+    with caplog.at_level(logging.INFO):
         with socket.socket() as sock:
             sock.settimeout(5)
             sock.connect(("127.0.0.1", port))
@@ -4871,8 +4885,9 @@ def test_the_start_menu_ask_does_nothing_where_a_page_cant_be_opened(brain, make
                          f"Content-Length: 0\r\n\r\n".encode())
             assert sock.recv(100).startswith(b"HTTP/1.0 204")
         made.tray.on_choice("settings")
+        assert wait_for(lambda: len([each for each in caplog.records if "can't open pages" in each.getMessage()]) == 2)
     assert pc.started == []
-    assert "can't open pages" in caplog.text
+    assert {each.levelno for each in caplog.records if "can't open pages" in each.getMessage()} == {logging.WARNING}
 
 
 def test_the_page_is_opened_in_the_browser_and_brought_to_the_front(brain, make, pc):
@@ -6024,9 +6039,10 @@ def test_a_mac_away_from_home_shows_it_and_points_at_tailscale_when_the_brain_do
     monkeypatch.setattr(satellite, "machine_kind", lambda: "mac")
     monkeypatch.setattr(satellite, "WHEREABOUTS_EVERY", 0.05)
     made = tray_pressable(brain, make)
-    brain.say("state", volumes={}, muted=False, app={"home_network": "192.0.2.0/24"})
+    # With the page's address, as without it the menu says that instead.
+    brain.say("state", volumes={}, muted=False, app={"home_network": "192.0.2.0/24", "page": "https://nova.example"})
     assert wait_for(lambda: told_home(brain) == [True])
-    assert made._app_state().reason is None
+    assert wait_for(lambda: made._app_state().reason is None)
     told = len(made.tray.changes)
     where.source = "198.51.100.7"
     assert wait_for(lambda: told_home(brain) == [True, False])

@@ -158,6 +158,12 @@ settings_page:
   proxy_port: 0
   # The addresses answered on that port - NPM's alone. Nothing is until it's set.
   proxy_from: []
+  # The page's address, e.g. "https://nova.your-tailnet.ts.net" or NPM's: what Settings in a
+  # computer's menu opens, and where Wrapped's notification and the clean-songs note link to.
+  # Left empty, Nova uses the origin of the newest passkey, or else the address the page was
+  # last opened at over Tailscale - see voice_assistant/page_address.py. Changed only at the
+  # page's Tailscale address.
+  address: ""
 
 display:
   # The port the clock displays connect on, e.g. 8767, on every address, as a clock is on
@@ -519,9 +525,9 @@ wrapped:
   monthly: true
   # The month the yearly one is made, on the 1st: 12 is December, from the last 12 months.
   yearly_month: 12
-  # The settings page's address through NPM, e.g. "https://nova.example.com", for the link in the
-  # notification, which opens the Wrapped. Empty sends no link. Left empty here because this
-  # file is public: set it on the settings page.
+  # Where the settings page's address was kept before it had a setting of its own: still read
+  # while settings_page.address is empty, so an install which set it keeps its address. The page
+  # no longer shows it; saving the page's address there moves it.
   link: ""
 
 clean_check:

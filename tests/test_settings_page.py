@@ -52,6 +52,7 @@ from voice_assistant.journeys import JOURNEY_DEFAULTS, Journeys
 from voice_assistant.lists import Lists
 from voice_assistant.navidrome import CLIP_BITRATE, NavidromeError
 from voice_assistant.ntfy import Ntfy
+from voice_assistant.page_address import SeenAt
 from voice_assistant.page_password import Logins, PagePassword
 from voice_assistant.passkeys import Passkey, PasskeyStore
 from voice_assistant.pc import PCPower
@@ -326,6 +327,8 @@ class FakeBrain:
         self.displays, self.display_server = NoDisplays(), None
         self.rooms = FakeRooms()
         self.computers = Computers()
+        # Where the page was last opened at over Tailscale, for a test which gives one - see page_address.py.
+        self.page_seen = None
         self._night = Ntfy("")
         self.plans = FakePlans()
         self.ran = []
@@ -2423,7 +2426,6 @@ def test_the_wrapped_settings_are_on_the_page_and_used_straight_away(files):
         "wrapped.enabled": "Make a Wrapped of your listening",
         "wrapped.monthly": "A smaller one each month",
         "wrapped.yearly_month": "Month the yearly one is ready, on the 1st (12 for December)",
-        "wrapped.link": "This page's address, for the link in Wrapped's notification",
     }
     for key, label in labels.items():
         assert shown[key]["label"] == label and shown[key]["used"] == NOW, key
@@ -2431,20 +2433,99 @@ def test_the_wrapped_settings_are_on_the_page_and_used_straight_away(files):
     assert (shown["wrapped.monthly"]["kind"], shown["wrapped.monthly"]["value"]) == ("yes/no", True)
     assert (shown["wrapped.yearly_month"]["value"], shown["wrapped.yearly_month"]["min"],
             shown["wrapped.yearly_month"]["max"], shown["wrapped.yearly_month"]["whole"]) == (12, 1, 12, True)
-    # The repo is public, so the address is his to give, not config.yaml's.
-    assert shown["wrapped.link"]["value"] == ""
 
-    result = page.save_settings({"wrapped.enabled": False, "wrapped.monthly": False, "wrapped.yearly_month": 11,
-                                 "wrapped.link": "https://nova.example.com"}, LOGIN)
+    result = page.save_settings({"wrapped.enabled": False, "wrapped.monthly": False, "wrapped.yearly_month": 11},
+                                LOGIN)
     assert result == {"success": True, "message": "Saved. It's used straight away.", "restart_needed": False}
-    assert running.section("wrapped") == {"enabled": False, "monthly": False, "yearly_month": 11,
-                                          "link": "https://nova.example.com"}
-    # No month 13, and no link which isn't an address.
+    assert running.section("wrapped") == {"enabled": False, "monthly": False, "yearly_month": 11, "link": ""}
+    # No month 13.
     assert not page.save_settings({"wrapped.yearly_month": 13}, LOGIN)["success"]
     assert not page.save_settings({"wrapped.yearly_month": 0}, LOGIN)["success"]
-    assert not page.save_settings({"wrapped.link": "nova.example.com"}, LOGIN)["success"]
     assert running.section("wrapped")["yearly_month"] == 11
-    assert page.save_settings({"wrapped.link": ""}, LOGIN)["success"]
+
+
+PAGE_ADDRESS = "This page's address (for links in notifications and the computer apps' menu)"
+
+
+def test_the_pages_address_is_a_setting_of_its_own_and_not_wrappeds(files):
+    # The computers' menus and both notifications open it, so a stranger with no interest in
+    # Wrapped would never have set it where it was.
+    page, running = _running(files)
+    shown = {setting["key"]: setting for setting in page.state()["settings"]}
+    assert "wrapped.link" not in shown
+    row = shown["settings_page.address"]
+    # The repo is public, so the address is his to give, not config.yaml's.
+    assert (row["label"], row["used"], row["value"], row["form"]) == (PAGE_ADDRESS, NOW, "", "address")
+    assert page.save_settings({"settings_page.address": "https://nova.example.com"}, LOGIN)["success"]
+    assert running.section("settings_page")["address"] == "https://nova.example.com"
+    assert yaml.safe_load((files / "config.yaml").read_text())["settings_page"] == {
+        "address": "https://nova.example.com"}
+    assert not page.save_settings({"settings_page.address": "nova.example.com"}, LOGIN)["success"]
+
+
+def test_an_address_set_where_it_was_kept_before_shows_in_its_row_and_moves_when_its_saved(files):
+    page, running = _running(files, "wrapped:\n  link: https://old.example.com\n")
+    shown = {setting["key"]: setting for setting in page.state()["settings"]}
+    assert shown["settings_page.address"]["value"] == "https://old.example.com"
+    # Saved, it's in its own place alone, so the old one can't come back from under it.
+    assert page.save_settings({"settings_page.address": "https://nova.example.com"}, LOGIN)["success"]
+    saved = yaml.safe_load((files / "config.yaml").read_text())
+    assert saved["settings_page"] == {"address": "https://nova.example.com"} and "wrapped" not in saved
+    assert running.section("wrapped")["link"] == ""
+
+
+def test_an_address_set_where_it_was_kept_before_can_be_emptied(files):
+    page, running = _running(files, "wrapped:\n  link: https://old.example.com\n  monthly: false\n")
+    assert page.save_settings({"settings_page.address": ""}, LOGIN)["success"]
+    saved = yaml.safe_load((files / "config.yaml").read_text())
+    assert "settings_page" not in saved and saved["wrapped"] == {"monthly": False}
+    assert running.section("wrapped")["link"] == "" and running.section("settings_page")["address"] == ""
+    shown = {setting["key"]: setting for setting in page.state()["settings"]}
+    assert shown["settings_page.address"]["value"] == ""
+
+
+def _opened(page, path="/", login=LOGIN, host="nova.tail1234.ts.net", proto="https"):
+    """Opens the page as a browser on the tailnet would, through Tailscale's https."""
+    headers = {"Host": host} if proto is None else {"Host": host, "X_Forwarded_Proto": proto}
+    return _ask(page, path, login=login, **headers)[0]
+
+
+def test_where_the_page_is_opened_on_the_tailnet_is_learnt_for_the_computers(files, tmp_path, monkeypatch):
+    monkeypatch.setattr(page_module, "STOP_CHECK", 0.02)
+    seen = SeenAt(str(tmp_path / "page_address.json"))
+    page = _page(page_seen=seen)
+    page.start()
+    try:
+        # Not for a login which isn't let in, for anything but the page itself, for a name not on a
+        # tailnet, or for a request which didn't come over https.
+        assert _opened(page, login="someone@github") == 403
+        assert _opened(page, login=None) == 403
+        assert _opened(page, "/settings.js") == 200
+        assert _opened(page, host="evil.example") == 200
+        assert _opened(page, host="nova.tail1234.ts.net:8443") == 200
+        assert _opened(page, proto=None) == 200
+        assert _opened(page, proto="http") == 200
+        assert seen.address() == ""
+        assert _opened(page) == 200
+        assert seen.address() == "https://nova.tail1234.ts.net"
+    finally:
+        page.stop()
+
+
+def test_nothing_is_learnt_from_the_page_opened_through_npm(files, tmp_path, monkeypatch):
+    # Through NPM anyone may send any Host, and the password is the only proof.
+    monkeypatch.setattr(page_module, "STOP_CHECK", 0.02)
+    page = _npm_page(files, password=PASSWORD)
+    page.brain.page_seen = SeenAt(str(tmp_path / "page_address.json"))
+    token = page.logins.make()
+    page.start()
+    try:
+        status, _, _ = _through_npm(page, "/", cookie=token, Host="nova.tail1234.ts.net", X_Forwarded_Proto="https",
+                                    Tailscale_User_Login=LOGIN)
+        assert status == 200
+    finally:
+        page.stop()
+    assert page.brain.page_seen.address() == ""
 
 
 def test_the_new_music_settings_are_on_the_page_and_used_straight_away(files):
@@ -4748,7 +4829,9 @@ def _log_in(page, password=PASSWORD, **headers):
                                     {"navidrome.url": "http://elsewhere.test:4533"},
                                     {"soulsync.url": "http://elsewhere.test:8008"}, {"mqtt.host": "elsewhere.test"},
                                     {"mqtt.port": 8883}, {"ntfy.quiet_from": "22:00", "Home_Assistant.URL ": "x"},
-                                    {"plans.repository": "https://elsewhere.test/vault.git"}])
+                                    {"plans.repository": "https://elsewhere.test/vault.git"},
+                                    # What every computer's menu opens.
+                                    {"settings_page.address": "https://elsewhere.test"}])
 def test_server_addresses_are_changed_only_at_the_tailscale_address(npm, files, change):
     # Through NPM the only proof is the page's password: a server's address there could
     # otherwise send its key anywhere, and the vault's address the plans vault's copy.

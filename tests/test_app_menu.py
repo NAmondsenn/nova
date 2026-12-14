@@ -127,6 +127,19 @@ def test_a_brain_which_doesnt_answer_a_mac_away_from_home_points_at_tailscale():
     assert hover(wrong) == "Nova: can't reach the brain from here. Is Tailscale on?"
 
 
+def test_no_address_for_the_page_says_why_settings_is_greyed():
+    # Greyed with no word why, Settings looked broken, and a second open of the app did nothing.
+    nowhere = ready._replace(page=False, reason="no_page")
+    assert hover(nowhere) == "Nova: no address for the settings page yet. Open it once at the brain's Tailscale address"
+    assert items(nowhere)[0] == Item("reason", "No address for the settings page yet. Open it once at the brain's "
+                                               "Tailscale address", enabled=False)
+    assert by_id(nowhere)["settings"].enabled is False
+    # It stops one line of the menu, not Nova, so the link's reasons come first, and being away
+    # from home, which is no fault, after.
+    order = list(REASONS)
+    assert order.index("not_connected") < order.index("no_page") < order.index("away")
+
+
 def test_every_reason_fits_the_hover_windows_shows():
     # Windows cuts a hover at 127 characters, which would end a sentence part way.
     for kind in REASONS:

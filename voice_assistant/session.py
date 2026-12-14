@@ -761,15 +761,16 @@ class Session:
             What the satellite's app needs - {"shortcut", "page", "mic_mute_minutes",
             "home_network", "feishin"} - as the settings are now so a save reaches it with no restart, or
             None for a satellite which listens for a wake word, which has no app. The shortcut
-            is as shortcut.written gives it, "" for none, and the page is "" while no address is
-            set. The home network is computer.home_network, or while that's blank the brain's
-            own networks: only the Mac reads it, to say when it's away. Feishin is always there, true
+            is as shortcut.written gives it, "" for none, and the page is the brain's address for
+            the settings page, set or worked out (see page_address.py), "" while none is known. The
+            home network is computer.home_network, or while that's blank the brain's own networks:
+            only the Mac reads it, to say when it's away. Feishin is always there, true
             or false: the app leaves what it has when a state says nothing of it, so a false left out
             could never stop a remote which is running.
         """
         if not self.satellite.push_to_talk:
             return None
-        page = self.brain.config.section("wrapped").get("link")
+        page = self.brain.page_address()
         minutes = self.brain.config.section("computer").get("mic_mute_minutes")
         # config.yaml takes a whole number from 1 up, but one written by hand or left empty is the default.
         if isinstance(minutes, bool) or not isinstance(minutes, int) or minutes < 1:

@@ -1823,7 +1823,8 @@ class Satellite:
             # So the menu says "Start at login", and shows the shortcut as macOS does.
             mac=mac,
             # Everything which is wrong, for the one which wins to be shown - see app_menu.REASONS.
-            reason=first_reason([no_brain, "away" if self._away else None]),
+            reason=first_reason([no_brain, "no_page" if self._page is None else None,
+                                 "away" if self._away else None]),
         )
 
     def _mic_for_the_tray(self, opening: bool) -> Optional[bool]:
@@ -2017,11 +2018,13 @@ class Satellite:
         is still answered.
         """
         page = self._page
+        # Said where he'd look, as the launcher's log says it asked whatever happened here.
         if page is None:
-            logger.debug("Asked to open the settings page, but the brain gave no address for it")
+            logger.warning("Asked to open the settings page, but the brain has no address for it yet - open the "
+                           "page once at the brain's Tailscale address, or set it under Everything else there")
             return
         if not self.opens:
-            logger.debug("Asked to open the settings page, but Nova can't open pages here")
+            logger.warning("Asked to open the settings page, but Nova can't open pages here")
             return
         # Any fragment the address has is replaced, so there's one, and no slash is added.
         self._open_in_browser(page.partition("#")[0] + "#satellites")

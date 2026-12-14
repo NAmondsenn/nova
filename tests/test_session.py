@@ -26,7 +26,8 @@ np = pytest.importorskip("numpy")
 pytest.importorskip("soxr")
 
 from voice_assistant import clock as clock_module
-from voice_assistant import ha_device, music, network, notes, paths, protocol, satellite_link, spotify_controller
+from voice_assistant import (ha_device, music, network, notes, page_address, paths, protocol, satellite_link,
+                             spotify_controller)
 from voice_assistant import session as session_module
 from voice_assistant.actions import Action
 from voice_assistant.brain import Brain
@@ -303,6 +304,8 @@ def brain(tmp_path, monkeypatch, make_config):
                            approvals=None,
                            playlist_changes=None, journeys=None, last_change=LastChange(), find_my_rang=RangLately(),
                            open_conversation=None, plans=None, own_networks="192.0.2.0/24",
+                           # From the settings alone, as no passkey or page opened is kept here.
+                           page_address=lambda: page_address.address(config),
                            tts=FakePiper(), stt=FakeSpeechToText(), sounds_folder=Path(paths.SOUNDS_DIR))
 
 
@@ -1679,6 +1682,18 @@ def test_a_push_to_talk_satellite_is_sent_its_app(brain, connect, make_session):
     assert wait_for(lambda: len(pc_link.messages("state")) == 3)
     assert pc_link.messages("state")[-1]["app"] == {"shortcut": "", "page": "", "mic_mute_minutes": 45,
                                                     "home_network": "192.0.2.0/24", "feishin": False}
+
+
+def test_a_computer_is_sent_the_address_the_brain_worked_out_for_the_page(brain, connect, make_session):
+    # Not only the one set under Wrapped, which a stranger with no Wrapped never sets: with
+    # nothing set, its Settings and a second open of the app did nothing.
+    pc, pc_link = connect("pc", "pc.local")
+    pc.push_to_talk = True
+    session = make_session(pc)
+    brain.page_address = lambda: "https://nova.tail1234.ts.net"
+    session.send_state()
+    assert wait_for(lambda: pc_link.messages("state"))
+    assert pc_link.messages("state")[-1]["app"]["page"] == "https://nova.tail1234.ts.net"
 
 
 @pytest.mark.parametrize("machine, player, setting, sent", [

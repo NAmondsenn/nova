@@ -3924,13 +3924,41 @@ def test_saving_the_page_address_or_the_mute_minutes_sends_the_state_again(brain
     connected(brain)
     connected(brain, "kitchen")
     assert wait_for(lambda: bedroom.messages("state") and kitchen.messages("state"))
-    assert {("wrapped", "link"), ("computer", "mic_mute_minutes")} <= set(brain_module.SENT_IN_STATE)
+    assert {("settings_page", "address"), ("wrapped", "link"),
+            ("computer", "mic_mute_minutes")} <= set(brain_module.SENT_IN_STATE)
 
     # The app has both in its state, so each reaches it with no restart.
-    assert brain.apply_settings({("wrapped", "link"): "https://nova.example"}) == []
+    assert brain.apply_settings({("settings_page", "address"): "https://nova.example"}) == []
     assert wait_for(lambda: len(bedroom.messages("state")) == len(kitchen.messages("state")) == 2)
     assert brain.apply_settings({("computer", "mic_mute_minutes"): 30}) == []
     assert wait_for(lambda: len(bedroom.messages("state")) == len(kitchen.messages("state")) == 3)
+
+
+def test_with_no_address_set_the_page_is_reached_at_the_newest_passkeys_origin(make_brain):
+    # A stranger who never set one still has an address for the computers' menus and both notifications.
+    brain = make_brain(settings_page={"address": ""}, wrapped={"enabled": True, "link": ""})
+    assert brain.page_address() == ""
+    brain.passkeys.add(Passkey(id="made-up-credential", name="Phone", public_key="key", algorithm=-7, counter=0,
+                               origin="https://nova.tail1234.ts.net", added=1.0))
+    assert brain.page_address() == "https://nova.tail1234.ts.net"
+    assert brain.clean_schedule._page_url() == brain.wrapped_watcher._page_url() == "https://nova.tail1234.ts.net"
+    # One set comes first, and where it was kept before is still read.
+    brain.apply_settings({("wrapped", "link"): "https://old.example"})
+    assert brain.page_address() == "https://old.example"
+    brain.apply_settings({("settings_page", "address"): "https://nova.example"})
+    assert brain.page_address() == brain.clean_schedule._page_url() == "https://nova.example"
+
+
+def test_the_page_opened_at_a_new_address_sends_every_computer_its_state_again(brain, connect, tmp_path):
+    serving(brain)
+    bedroom = connect(brain)
+    connected(brain)
+    assert wait_for(lambda: bedroom.messages("state"))
+    brain.page_seen.note("nova.tail1234.ts.net", "https")
+    assert wait_for(lambda: len(bedroom.messages("state")) == 2)
+    assert brain.page_address() == "https://nova.tail1234.ts.net"
+    # Kept in the data folder, which the version before never reads, and never in his settings file.
+    assert json.loads((tmp_path / "page_address.json").read_text()) == {"address": "https://nova.tail1234.ts.net"}
 
 
 def test_other_settings_saved_send_the_satellites_nothing(brain, connect):

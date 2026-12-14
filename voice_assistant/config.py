@@ -178,9 +178,12 @@ LIMITS: Dict[Tuple[str, str], Limit] = {
     ("usage", "bigger_input_price"): Limit("number", 0, 1000),
     ("usage", "bigger_output_price"): Limit("number", 0, 1000),
     ("usage", "search_price"): Limit("number", 0, 1000),
-    # The month the yearly Wrapped is made on the 1st of. Empty is no link in its notification.
+    # The month the yearly Wrapped is made on the 1st of.
     ("wrapped", "yearly_month"): Limit("number", 1, 12, True),
+    # The settings page's address, which every computer's menu opens, and where it was kept before
+    # it had a setting of its own - see page_address.py. Empty is none.
     ("wrapped", "link"): Limit("address"),
+    ("settings_page", "address"): Limit("address"),
     # Decision 0022. 0 tries is a clean song left as it is, and more than 5 would be asking SoulSync again
     # and again for a version which is not coming. A song with fewer than 1 swear has nothing to hear, and
     # past 20 hardly any song would be judged. A share is a part of the song's swears, so from 0 to 1.

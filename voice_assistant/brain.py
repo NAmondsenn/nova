@@ -30,7 +30,8 @@ from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 import anthropic
 import numpy as np
 
-from voice_assistant import code_version, logging_setup, paths, plan_writing, protocol, satellite_names, storage, watchdog
+from voice_assistant import (code_version, logging_setup, page_address, paths, plan_writing, protocol, satellite_names,
+                             storage, watchdog)
 from voice_assistant.approvals import Approvals
 from voice_assistant.batteries import HOME_FAILURES, BatteryChoices, BatteryWatcher
 from voice_assistant.brain_update import BrainUpdate
@@ -181,7 +182,8 @@ MOVING_NEEDS_NAVIDROME = "Moving music only works with Navidrome."
 SENT_IN_STATE = (("thresholds", "recording_timeout"), ("thresholds", "wake_word_confidence"),
                  ("thresholds", "media_wake_word_confidence"), ("thresholds", "voice_check"),
                  ("computer", "screen_orb"), ("computer", "screen_orb_place"), ("computer", "screen_orb_size"),
-                 ("computer", "mic_mute_minutes"), ("computer", "home_network"), ("wrapped", "link"))
+                 ("computer", "mic_mute_minutes"), ("computer", "home_network"), ("settings_page", "address"),
+                 ("wrapped", "link"))
 
 
 def _speech_to_text(config, tts: TextToSpeech):
@@ -497,10 +499,14 @@ class Brain:
         # is made either way. SoulSync, for the covers it fetches as it makes each, and Navidrome's library are
         # made at each look from the settings as they are then, as the downloads have it. Started by run().
         self.wrapped_store = WrappedStore(os.path.join(paths.DATA_DIR, "wrapped"))
+        # Where the settings page was last opened at over Tailscale - one way the page's address is
+        # worked out, see page_address - kept in the data folder, and sent to every computer when it changes.
+        self.page_seen = page_address.SeenAt(os.path.join(paths.DATA_DIR, "page_address.json"),
+                                             changed=self._send_states)
         self.wrapped_watcher = WrappedWatcher(
             self.listening, self.wrapped_store, self.ntfy, lambda: self.config.section("wrapped"),
             soulsync=lambda: SoulSync.from_config(self.config, os.getenv("SOULSYNC_API_KEY")),
-            library=lambda: self.downloads.library())
+            library=lambda: self.downloads.library(), page_url=self.page_address)
         # His top artists of the last 12 months, followed on SoulSync's watchlist once a month so that their new
         # releases download (see following.py), with SoulSync made at each look from the settings as they are
         # then, as the downloads have it. Made with or without SoulSync, as it then does nothing. Started by run().
@@ -595,8 +601,7 @@ class Brain:
         # clean_schedule.py - with the settings as they are at each look, and the page's address
         # Wrapped's notification links to. Started by run().
         self.clean_schedule = CleanSchedule(self.clean_check, self.clean_store, self.ntfy,
-                                            lambda: self.config.section("clean_check"),
-                                            lambda: self.config.section("wrapped").get("link") or "")
+                                            lambda: self.config.section("clean_check"), self.page_address)
         # His OK for big actions - removing calendar events, a big download, raising an
         # approval setting - asked of his phone, through a passkey, and of each connected
         # PC which may, through Windows Hello - see approvals.py. Made before the downloads,
@@ -811,6 +816,14 @@ class Brain:
             for satellite in satellites:
                 if satellite.connected:
                     satellite.send_phrase(*phrase)
+
+    def page_address(self) -> str:
+        """
+        The address the settings page is reached at, for each computer's menu and the links in
+        Wrapped's notification and the clean-songs note: the one set, or else worked out - see
+        page_address.py. "" if none is known.
+        """
+        return page_address.address(self.config, self.passkeys, self.page_seen)
 
     # The satellites
 

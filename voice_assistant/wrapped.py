@@ -843,7 +843,8 @@ class WrappedWatcher:
     def __init__(self, listening, store: WrappedStore, ntfy, settings: Callable[[], Dict],
                  clock: Callable[[], float] = time.time,
                  soulsync: Optional[Callable[[], Optional[SoulSync]]] = None,
-                 library: Optional[Callable[[], Optional[NavidromeLibrary]]] = None):
+                 library: Optional[Callable[[], Optional[NavidromeLibrary]]] = None,
+                 page_url: Optional[Callable[[], str]] = None):
         """
         Args:
             listening: Gives the snapshot to make from: its require() raises ListeningUnavailable
@@ -854,13 +855,16 @@ class WrappedWatcher:
                 and nobody told.
             settings: Gives the wrapped section of the settings as they are now, read at each look
                 so that a change on the settings page is used straight away: enabled, monthly,
-                yearly_month and link.
+                yearly_month, and link where page_url isn't given.
             clock: Gives the current epoch time, only replaced by the tests.
             soulsync: Gives SoulSync as it is set up now, or None if it isn't, asked once at each look which
                 makes a Wrapped: the covers of its songs and albums, which the snapshot hasn't got, are fetched
                 through it. None, or one which gives None, makes it without them.
             library: Gives Navidrome's library as it is set up now, or None if it isn't, for finding the songs
                 and covers of a Wrapped which was made without them.
+            page_url: Gives the settings page's address as it is now, for the notification's link, or ""
+                when it isn't known - the brain's, which is worked out where none is set (see
+                page_address.py). None takes the settings' link.
         """
         self._listening = listening
         self._store = store
@@ -869,6 +873,7 @@ class WrappedWatcher:
         self._clock = clock
         self._soulsync = soulsync
         self._library = library
+        self._page_url = page_url
         self._stopping = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
@@ -1002,7 +1007,7 @@ class WrappedWatcher:
         if self._ntfy.quiet():
             logger.info(f"The Wrapped {key} is ready, and will be told of once it isn't night")
             return
-        link = settings.get("link")
+        link = self._page_url() if self._page_url is not None else settings.get("link")
         link = link.strip().rstrip("/") if isinstance(link, str) else ""
         click = f"{link}/wrapped?key={key}" if link else ""
         if self._ntfy.send(phone, self._message(key), title="Wrapped", click=click):

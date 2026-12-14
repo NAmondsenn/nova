@@ -236,6 +236,9 @@ EDITABLE = [
     ("mqtt", "port", "Its port", "restart"),
     ("mqtt", "username", "Nova's MQTT user", "restart"),
     ("display", "port", "Port the clock displays connect on", "restart"),
+    # Read as each computer is sent its state, and as each notification is sent - see page_address.py.
+    ("settings_page", "address", "This page's address (for links in notifications and the computer apps' menu)",
+     "now"),
     ("usage", "daily_limit", "Daily spending alert, in pounds (0 for none)", "now"),
     ("usage", "pounds_per_dollar", "Pounds per dollar, for what Claude costs", "now"),
     ("usage", "input_price", "Claude's price per million input tokens, in dollars", "now"),
@@ -246,7 +249,6 @@ EDITABLE = [
     ("wrapped", "enabled", "Make a Wrapped of your listening", "now"),
     ("wrapped", "monthly", "A smaller one each month", "now"),
     ("wrapped", "yearly_month", "Month the yearly one is ready, on the 1st (12 for December)", "now"),
-    ("wrapped", "link", "This page's address, for the link in Wrapped's notification", "now"),
     ("new_music", "follow_top_artists",
      "How many of your top artists to follow for new releases, once a month (0 for none; a change is used at the "
      "next following)", "now"),
@@ -396,6 +398,11 @@ SERVER_ADDRESSES = {
 # The plans vault's git address: no key goes there, but the vault's copy does, history and all,
 # so through NPM it's refused with the server addresses.
 VAULT_ADDRESS = ("plans", "repository")
+# The page's own address, which every computer's menu opens: refused through NPM with them too. Where
+# it was kept before (OLD_PAGE_ADDRESS) is still read while it's empty - see page_address.py - and
+# goes from the settings file once it's saved, so it can never come back from under it.
+PAGE_ADDRESS = ("settings_page", "address")
+OLD_PAGE_ADDRESS = ("wrapped", "link")
 SERVER_ADDRESSES_ONLY_TAILNET = "Server addresses are changed at the page's Tailscale address."
 # The phone's page, at the address its notification opens.
 APPROVE_PAGE = re.compile(r"/approve/[0-9a-f]{32}")
@@ -614,12 +621,12 @@ def _names_approvals(body: Any) -> bool:
 def _names_server_address(body: Any) -> bool:
     """
     Whether a save of settings sent by the page names any server's address - see SERVER_ADDRESSES -
-    or the plans vault's.
+    the plans vault's, or the page's own.
     """
     changes = body.get("changes") if isinstance(body, dict) else None
     if not isinstance(changes, (dict, list)):
         return False
-    addresses = {f"{section}.{name}" for section, name in (*SERVER_ADDRESSES, VAULT_ADDRESS)}
+    addresses = {f"{section}.{name}" for section, name in (*SERVER_ADDRESSES, VAULT_ADDRESS, PAGE_ADDRESS)}
     return any(str(key).strip().lower() in addresses for key in changes)
 
 
@@ -1011,6 +1018,9 @@ class SettingsPage:
         for section, name, label, used in EDITABLE:
             default = self.defaults[section][name]
             value = saved.section(section).get(name) if saved else default
+            if (section, name) == PAGE_ADDRESS and saved and not value:
+                # Shown where it's used from, until it's saved in its own place.
+                value = saved.section(OLD_PAGE_ADDRESS[0]).get(OLD_PAGE_ADDRESS[1]) or value
             setting = {"key": f"{section}.{name}", "label": label, "kind": _kind(default), "value": value,
                        "used": NOW if used == "now" else LATER}
             # One of a few words, which the page offers as a list to pick from.
@@ -1731,6 +1741,10 @@ class SettingsPage:
                     settings[section].pop(name, None)
                 else:
                     settings[section][name] = value
+            # The page's address saved in its own place, the old one goes - see PAGE_ADDRESS.
+            moving = PAGE_ADDRESS in [editable[key][:2] for key in chosen]
+            if moving and isinstance(settings.get(OLD_PAGE_ADDRESS[0]), dict):
+                settings[OLD_PAGE_ADDRESS[0]].pop(OLD_PAGE_ADDRESS[1], None)
             settings = {section: values for section, values in settings.items() if values}
             try:
                 check(settings, self.defaults, path)
@@ -1767,6 +1781,9 @@ class SettingsPage:
                     now[(section, name)] = value
                 else:
                     waiting.append(label)
+            # And from the running settings, which would otherwise read it while the new one is empty.
+            if moving and self.running is not None and self.running.section(OLD_PAGE_ADDRESS[0]).get(OLD_PAGE_ADDRESS[1]):
+                now[OLD_PAGE_ADDRESS] = ""
             unused = self._apply(now) if now else []
             # What the brain couldn't use waits too, so "straight away" is only ever said of what was.
             waiting += [label for section, name, label, _ in EDITABLE if (section, name) in unused]
@@ -2638,6 +2655,24 @@ class SettingsPage:
         logger.info(f"Settings page: {who} gave the {name} satellite a new password")
         return {"success": True, "message": f"{name} has a new password. It's shown only this once.",
                 "password": password}
+
+    def opened_at(self, host: Optional[str], proto: Optional[str]):
+        """
+        Notes where the page was opened at over Tailscale, by a login let in - one way its address is
+        worked out for the computers' menus, see page_address.SeenAt. Never raises, so the page is
+        always answered.
+
+        Args:
+            host: The request's Host header.
+            proto: Its X-Forwarded-Proto header.
+        """
+        seen = self.brain.page_seen if self.brain is not None else None
+        if seen is None:
+            return
+        try:
+            seen.note(host, proto)
+        except Exception:
+            logger.exception("Couldn't note where the settings page was opened")
 
     def remove_satellite(self, name, who: str) -> Dict:
         """
@@ -3755,6 +3790,10 @@ class _Handler(BaseHTTPRequestHandler):
         # Which satellite the page is looking at, if it has a choice of them.
         satellite = (parse_qs(url.query).get("satellite") or [None])[0]
         if path in FILES:
+            if path == "/" and self.server.route != "npm":
+                # The page itself, by a login let in at the Tailscale address: where it is, for the
+                # computers' menus. Never through NPM, where anyone can send any Host.
+                page.opened_at(self.headers.get("Host"), self.headers.get("X-Forwarded-Proto"))
             self._send_file(*FILES[path])
         elif path == "/api/login-state":
             self._send_json({"route": self.server.route, "password_set": page.password.is_set(),

@@ -44,7 +44,7 @@
     { id: "notifications", name: "Notifications", group: "nova", icon: "i-bell", starts: ["ntfy."] },
     { id: "memory", name: "Memory", group: "nova", icon: "i-memory", starts: [] },
     { id: "keys", name: "Keys", group: "nova", icon: "i-key", starts: [] },
-    { id: "else", name: "Everything else", group: "nova", icon: "i-settings", starts: ["home_assistant.", "mqtt.", "logging."] },
+    { id: "else", name: "Everything else", group: "nova", icon: "i-settings", starts: ["home_assistant.", "mqtt.", "logging.", "settings_page."] },
   ];
 
   // The heading a key goes under inside a section which holds more than one of the old

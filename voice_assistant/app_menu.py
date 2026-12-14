@@ -25,6 +25,9 @@ REASONS: Dict[str, str] = {
     "no_answer": "the brain isn't answering",
     # Not connected, with no try having failed yet: starting, or only just lost.
     "not_connected": "not connected",
+    # The brain knows no address for the settings page, so Settings is greyed - which stops one line
+    # of the menu, not Nova. Opening the page at the brain's Tailscale address teaches it one.
+    "no_page": "no address for the settings page yet. Open it once at the brain's Tailscale address",
     # Nothing wrong, so last: where the brain takes this computer to be, which decides where
     # what is set at it rings.
     "away": "away from home",

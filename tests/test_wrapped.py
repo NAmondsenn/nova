@@ -964,6 +964,15 @@ def test_with_no_ntfy_it_is_made(tmp_path):
     assert made.store.keys() == ["2026", "2026-11"]
 
 
+def test_the_notification_links_to_the_address_the_brain_gives_the_page(tmp_path):
+    # Not only one set under Wrapped, which a stranger with no interest in Wrapped never sets.
+    made = Setup(tmp_path, link="")
+    made.watcher = WrappedWatcher(made.listening, made.store, made.ntfy, lambda: made.settings,
+                                  clock=lambda: made.at.timestamp(), page_url=lambda: "https://nova.tail1234.ts.net/")
+    made.watcher.look()
+    assert made.messages()[0][1] == "https://nova.tail1234.ts.net/wrapped?key=2026-11"
+
+
 def test_no_link_no_click(setup):
     setup.settings["link"] = ""
     setup.watcher.look()
