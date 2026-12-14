@@ -5,7 +5,8 @@ What a satellite remembers about its updates, in one folder: the update it has b
 is waiting to see running (pending.json), the file the installer's helper waits for
 before it keeps the new code (confirmed), the result still to tell the brain
 (result.json), and the latest failure (failed.json), so the same broken commit isn't
-fetched and tried again and again.
+fetched and tried again and again - though one which only didn't reconnect is tried once
+more (tried_again.json).
 
 Every write is atomic (storage.save_json), and reading a missing or broken file gives
 nothing rather than an error - a satellite which can't read its notes carries on as if
@@ -25,6 +26,10 @@ logger = logging.getLogger(__name__)
 _NEEDS_YOU_MOST = 3
 # Longest a why or a command is kept, so a damaged notes file can't make a huge result.
 _TEXT_MOST = 200
+# How every installer's script begins the error for new code which didn't reconnect in its
+# three minutes (scripts/update_satellite.sh, scripts/windows/update_pc.ps1 and
+# scripts/mac/update_mac.sh say it in the same words): the one failure tried once more.
+NOT_RECONNECTED = "The new code didn't reconnect to the brain within 3 minutes"
 
 
 def clean_result(stored: Dict) -> Optional[Dict]:
@@ -109,8 +114,35 @@ class UpdateState:
         # A failure, whatever the file says of ok.
         return clean_result({**failed, "ok": False})
 
+    def may_try_again(self, version: str) -> bool:
+        """
+        Whether a version which failed here is installed once more without the brain asking:
+        only one taken back because its new code didn't reconnect, which a computer asleep
+        through part of the wait, or the brain away for those minutes, can cause with nothing
+        wrong in the version, and only once. Any other failure is answered from failed.json
+        as before. begin() notes the try, in tried_again.json, which the installer's next
+        failure doesn't touch, so a second take-back of the same version is the last.
+
+        Args:
+            version: The commit offered.
+
+        Returns:
+            True if failed.json says this version didn't reconnect and it hasn't been begun
+            again since; False otherwise.
+        """
+        error = self.failed_before(version)
+        if error is None or not error.startswith(NOT_RECONNECTED):
+            return False
+        tried = self._read("tried_again.json")
+        return not (tried and tried.get("version") == version)
+
     def begin(self, version: str, previous: Optional[str]) -> None:
-        """Notes an update begun: the version going in and the one it replaces."""
+        """
+        Notes an update begun: the version going in and the one it replaces. One which didn't
+        reconnect before is noted as tried again, so may_try_again gives it no more tries.
+        """
+        if self.may_try_again(version):
+            storage.save_json(self._path("tried_again.json"), {"version": version})
         storage.save_json(self._path("pending.json"),
                           {"version": version, "previous": previous, "at": time.time()})
 

@@ -102,3 +102,49 @@ def test_a_result_is_cleaned_to_its_own_fields():
         {"version": "a" * 40, "ok": True, "error": "e" * 300, "needs_you": [{"why": "w", "command": "c"}]}
     for junk in ({"ok": True}, {"version": "not a commit", "ok": True}, {"version": "a" * 40, "ok": "yes"}):
         assert clean_result(junk) is None
+
+
+NOT_RECONNECTED = "The new code didn't reconnect to the brain within 3 minutes, so it was taken back."
+
+
+def test_a_version_taken_back_as_it_didnt_reconnect_is_tried_once_more_and_only_once(tmp_path):
+    state = UpdateState(str(tmp_path))
+    state.note_result({"version": "a" * 40, "ok": False, "error": NOT_RECONNECTED})
+    assert state.may_try_again("a" * 40) is True
+    # Asking uses nothing up: an install which never began leaves its try.
+    assert state.may_try_again("a" * 40) is True
+    state.begin("a" * 40, "p" * 40)
+    # The one more try didn't reconnect either, and its take-back wrote failed.json again.
+    state.note_result({"version": "a" * 40, "ok": False, "error": NOT_RECONNECTED})
+    assert UpdateState(str(tmp_path)).may_try_again("a" * 40) is False
+    # Another version which didn't reconnect has its own one more try.
+    state.note_result({"version": "b" * 40, "ok": False, "error": NOT_RECONNECTED})
+    assert state.may_try_again("b" * 40) is True
+
+
+def test_only_a_version_which_didnt_reconnect_is_tried_once_more(tmp_path):
+    state = UpdateState(str(tmp_path))
+    assert state.may_try_again("a" * 40) is False
+    for error in ("The install failed: pip couldn't install numpy", "The update was stopped part way, so it was "
+                  "taken back.", "The new code couldn't be taken back."):
+        state.note_result({"version": "a" * 40, "ok": False, "error": error})
+        assert state.may_try_again("a" * 40) is False
+    # Nor a failure of another version.
+    state.note_result({"version": "b" * 40, "ok": False, "error": NOT_RECONNECTED})
+    assert state.may_try_again("a" * 40) is False
+    # A Pi which had nothing to go back to says it without the take-back, and is tried once more too.
+    state.note_result({"version": "a" * 40, "ok": False,
+                       "error": "The new code didn't reconnect to the brain within 3 minutes."})
+    assert state.may_try_again("a" * 40) is True
+
+
+def test_the_words_looked_for_are_the_ones_every_installer_writes():
+    from voice_assistant.update_state import NOT_RECONNECTED as looked_for
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for script in ("scripts/update_satellite.sh", "scripts/windows/update_pc.ps1", "scripts/mac/update_mac.sh"):
+        with open(os.path.join(root, script), encoding="utf-8") as file:
+            text = file.read()
+        said = [line for line in text.splitlines() if "reconnect to the brain" in line and "didn't" in line]
+        assert said, script
+        assert all(looked_for in line for line in said), script
+    assert NOT_RECONNECTED.startswith(looked_for)

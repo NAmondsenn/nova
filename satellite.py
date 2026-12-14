@@ -3080,7 +3080,8 @@ class Satellite:
         The last of the update: its proof is checked, and if it came from the brain it is
         installed once the satellite is free, on a thread of its own - unless it is a
         version which failed here before and the brain hasn't asked to try it again, when
-        the brain is sent how it went then instead.
+        the brain is sent how it went then instead. One taken back only because its new code
+        didn't reconnect is installed once more first (UpdateState.may_try_again).
         """
         receiver, version = self._receiver, self._receiving
         if receiver is None:
@@ -3098,7 +3099,10 @@ class Satellite:
         self._receiver = self._receiving = None
         if not verified.retry:
             failed = self.update_state.failed_result(verified.version)
-            if failed is not None:
+            if failed is not None and self.update_state.may_try_again(verified.version):
+                logger.info(f"Update {code_version.short(verified.version)} was taken back here as it didn't "
+                            f"reconnect, so it is installed once more")
+            elif failed is not None:
                 logger.info(f"Update {code_version.short(verified.version)} failed here before, so it "
                             f"wasn't installed again")
                 self.link.send("update_result", **failed)

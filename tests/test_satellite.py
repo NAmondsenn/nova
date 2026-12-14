@@ -7103,6 +7103,38 @@ def test_a_version_that_failed_before_is_answered_not_installed(brain, make, upd
     assert updates == []
 
 
+NOT_RECONNECTED = "The new code didn't reconnect to the brain within 3 minutes, so it was taken back."
+
+
+def test_a_version_taken_back_as_it_didnt_reconnect_is_installed_once_more(brain, make, updates, tmp_path):
+    # As the installer's script writes it after a take-back: a machine asleep for part of the wait,
+    # or a brain away for those minutes, is no fault of the version's.
+    (tmp_path / "update").mkdir()
+    (tmp_path / "update" / "failed.json").write_text(json.dumps({"version": NEW, "ok": False,
+                                                                 "error": NOT_RECONNECTED}))
+    updatable(brain, make)
+    send_update(brain, NEW, archive_of(100))
+    assert wait_for(lambda: updates)
+    assert updates[0]["version"] == NEW and results(brain) == []
+    # Once: should this take-back come too, the next offer is answered.
+    assert UpdateState(str(tmp_path / "update")).may_try_again(NEW) is False
+
+
+def test_a_version_which_didnt_reconnect_after_its_one_more_try_is_answered_not_installed(brain, make, updates,
+                                                                                         tmp_path):
+    (tmp_path / "update").mkdir()
+    failed = {"version": NEW, "ok": False, "error": NOT_RECONNECTED}
+    (tmp_path / "update" / "failed.json").write_text(json.dumps(failed))
+    # The one more try was made, and its take-back wrote failed.json again.
+    (tmp_path / "update" / "tried_again.json").write_text(json.dumps({"version": NEW}))
+    updatable(brain, make)
+    send_update(brain, NEW, archive_of(100))
+    assert wait_for(lambda: results(brain))
+    assert results(brain) == [failed]
+    time.sleep(0.1)
+    assert updates == []
+
+
 def test_a_retry_offer_installs_a_version_that_failed_before(brain, make, updates, tmp_path):
     failed_before(tmp_path)
     updatable(brain, make)
