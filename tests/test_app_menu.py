@@ -1,6 +1,6 @@
 """Tests for the app's menu: what the tray icon offers, and how it looks, from the app's state."""
 
-from voice_assistant.app_menu import AppState, SEPARATOR, hover, icon, items
+from voice_assistant.app_menu import REASONS, SEPARATOR, AppState, Item, first_reason, hover, icon, items
 
 ready = AppState(True, False, None, "Ctrl+Alt+N", True, True)
 
@@ -63,6 +63,57 @@ def test_the_icon_and_hover():
     assert (icon(muted), hover(muted)) == ("muted", "Nova: microphone muted")
     for state in (ready._replace(connected=False), muted._replace(connected=False)):
         assert (icon(state), hover(state)) == ("offline", "Nova: not connected")
+
+
+def test_what_is_wrong_is_the_hover_and_a_greyed_first_line_of_the_menu():
+    # "Not connected" was all either said, whatever the reason: a wrong password looked the
+    # same as Tailscale being off.
+    wrong = ready._replace(connected=False, reason="no_name")
+    assert hover(wrong) == "Nova: can't find the brain. Is Tailscale on?"
+    menu = items(wrong)
+    assert menu[0] == Item("reason", "Can't find the brain. Is Tailscale on?", enabled=False)
+    assert menu[1] == SEPARATOR
+    # Under it, the menu as it always is.
+    assert menu[2:] == items(wrong._replace(reason=None))
+    # The icon is not the reason's to choose.
+    assert icon(wrong) == "offline"
+
+
+def test_with_nothing_wrong_the_hover_and_the_menu_are_as_they_were():
+    assert ready.reason is None
+    assert [item.id for item in items(ready)][0] == "listen"
+    assert hover(ready._replace(connected=False)) == "Nova: not connected"
+
+
+def test_each_reason_the_link_gives_has_its_sentence():
+    wrong = ready._replace(connected=False)
+    assert [hover(wrong._replace(reason=kind)) for kind in ("password", "unknown", "no_answer", "not_connected")] == [
+        "Nova: wrong password. Press New password for this computer on the settings page",
+        "Nova: the brain doesn't know this computer. Add it on the settings page",
+        "Nova: the brain isn't answering",
+        "Nova: not connected"]
+    # A Mac is called one.
+    mac = wrong._replace(mac=True)
+    assert hover(mac._replace(reason="password")) == ("Nova: wrong password. Press New password for this Mac on "
+                                                      "the settings page")
+    assert items(mac._replace(reason="unknown"))[0].label == "The brain doesn't know this Mac. Add it on the settings page"
+
+
+def test_only_the_first_reason_in_the_order_is_shown():
+    # One sentence, however much is wrong: what never mends itself before what may.
+    order = list(REASONS)
+    assert order.index("password") < order.index("unknown") < order.index("no_name") < order.index("no_answer")
+    assert order.index("no_answer") < order.index("not_connected")
+    assert first_reason(["not_connected", None, "password"]) == "password"
+    assert first_reason(["no_answer", "no_name"]) == "no_name"
+    assert first_reason([None]) is None and first_reason([]) is None
+
+
+def test_every_reason_fits_the_hover_windows_shows():
+    # Windows cuts a hover at 127 characters, which would end a sentence part way.
+    for kind in REASONS:
+        for mac in (False, True):
+            assert len(hover(ready._replace(reason=kind, mac=mac))) <= 127
 
 
 def test_the_mac_menu_says_start_at_login():

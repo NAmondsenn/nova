@@ -579,6 +579,52 @@ def test_an_unknown_satellite_is_refused():
     assert sent == ["refused"]
 
 
+def test_the_satellite_can_tell_a_wrong_password_from_a_name_the_brain_doesnt_know():
+    # Both were one refusal to it, worded as the brain's fault, so nothing it showed or
+    # logged could say which of its own two settings to put right.
+    outcome, sent = _handshake("some-other-password-entirely", {"bedroom": PASSWORD})
+    assert isinstance(outcome["satellite"], protocol.WrongPassword)
+    assert str(outcome["satellite"]) == "This satellite's password isn't the one the brain has for it"
+
+    outcome, sent = _handshake(PASSWORD, {"bedroom": PASSWORD}, name="kitchen")
+    assert isinstance(outcome["satellite"], protocol.UnknownSatellite)
+    assert str(outcome["satellite"]) == "The brain doesn't know a satellite called kitchen"
+    # Each is still a refusal, to whoever only asks that.
+    assert issubclass(protocol.WrongPassword, protocol.Refused)
+    assert issubclass(protocol.UnknownSatellite, protocol.Refused)
+
+
+def test_a_brain_which_refuses_the_satellites_proof_is_a_wrong_password_too():
+    near, far = socket.socketpair()
+    near.settimeout(5)
+    far.settimeout(5)
+    brain_stream, satellite_stream = far.makefile("rwb"), near.makefile("rwb")
+    outcome = []
+
+    def satellite():
+        # Kept, as nothing raised in a thread is seen by the test.
+        try:
+            outcome.append(protocol.greet(satellite_stream, "bedroom", "h", PASSWORD, 48000, False))
+        except Exception as e:
+            outcome.append(e)
+
+    thread = threading.Thread(target=satellite)
+    try:
+        thread.start()
+        hello, _ = protocol.receive(brain_stream)
+        # A brain which knows the password, so the satellite goes on to prove it - and is refused.
+        protocol.send(brain_stream, "challenge", nonce="1" * 32,
+                      proof=protocol.proof(PASSWORD, "brain", hello["nonce"], "1" * 32))
+        assert protocol.receive(brain_stream)[0]["type"] == "proof"
+        protocol.send(brain_stream, "refused")
+        thread.join(5)
+        assert not thread.is_alive()
+        assert len(outcome) == 1 and isinstance(outcome[0], protocol.WrongPassword)
+    finally:
+        for closing in (brain_stream, satellite_stream, near, far):
+            closing.close()
+
+
 def test_a_proof_depends_on_who_gives_it():
     assert protocol.proof(PASSWORD, "brain", "a", "b") != protocol.proof(PASSWORD, "satellite", "a", "b")
     assert protocol.proof(PASSWORD, "brain", "a", "b") != protocol.proof(PASSWORD, "brain", "b", "a")

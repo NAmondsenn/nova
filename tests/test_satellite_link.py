@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from voice_assistant import protocol, satellite_link
+from voice_assistant import paths, protocol, satellite_link
 from voice_assistant.config import ConfigError
 from voice_assistant.satellite_link import SatelliteLink, Stream
 
@@ -368,6 +368,99 @@ def test_an_unreachable_brain_is_logged_once(make, caplog):
         time.sleep(0.4)
     link.stop()
     assert len([r for r in caplog.records if "Can't connect" in r.message]) == 1
+
+
+def cant_connect(caplog):
+    """The link's lines saying it can't connect, as logged."""
+    return [record.getMessage() for record in caplog.records if record.getMessage().startswith("Can't connect")]
+
+
+def test_a_wrong_password_is_kept_as_why_and_the_log_says_what_to_do(brain, make, caplog):
+    # It was "The brain couldn't prove it knows the password": the brain's fault, by the
+    # sound of it, when it is nearly always this satellite's own password.
+    told = []
+    link, events, messages = make(brain.address, password="some-other-password-entirely",
+                                  on_failure=lambda: told.append(link.failure))
+    assert link.failure is None
+    with caplog.at_level(logging.WARNING):
+        link.start()
+        assert wait_for(lambda: brain.accepted >= 3)
+    assert link.failure == "password"
+    # Told once, as it became so, not at every try.
+    assert told == ["password"]
+    assert cant_connect(caplog) == [
+        "Can't connect to the brain at 127.0.0.1 (This satellite's password isn't the one the brain has for it), "
+        "and will keep trying. Press New password beside this satellite on the settings page, then run "
+        "'bash setup.sh --new-password' here"]
+
+
+def test_a_computers_log_names_the_file_its_password_goes_in(brain, make, caplog):
+    # setup.sh is the Pi's: a PC or a Mac has no such script to run.
+    link, events, messages = make(brain.address, password="some-other-password-entirely", machine="mac")
+    with caplog.at_level(logging.WARNING):
+        link.start()
+        assert wait_for(lambda: link.failure == "password")
+    assert cant_connect(caplog)[0].endswith(
+        f"then put it after NOVA_BACKEND_TOKEN= in {paths.SECRETS_FILE} and restart Nova")
+
+
+def test_a_name_the_brain_doesnt_know_is_kept_as_why_and_the_log_says_what_to_do(make, caplog):
+    brain = FakeBrain(refuse=True)
+    try:
+        link, events, messages = make(brain.address)
+        with caplog.at_level(logging.WARNING):
+            link.start()
+            assert wait_for(lambda: link.failure == "unknown")
+        assert cant_connect(caplog) == [
+            "Can't connect to the brain at 127.0.0.1 (The brain doesn't know a satellite called bedroom), "
+            f"and will keep trying. Add it on the settings page, under Satellites, or set backend.satellite in "
+            f"{paths.CONFIG_FILE} to the name it was added as"]
+        # Put right, it connects, and nothing is wrong any more.
+        brain.refuse = False
+        assert wait_for(lambda: link.connected)
+        assert link.failure is None
+    finally:
+        brain.close()
+
+
+def test_a_brain_whose_name_isnt_found_is_told_from_one_which_doesnt_answer(make, monkeypatch, caplog):
+    # Tailscale switched off is the first, on a computer away from home: the brain's name is one of its.
+    def no_such_name(address, timeout=None):
+        raise socket.gaierror(-2, "Name or service not known")
+
+    monkeypatch.setattr(satellite_link.socket, "create_connection", no_such_name)
+    told = []
+    link, events, messages = make("nova:10400", on_failure=lambda: told.append(link.failure))
+    with caplog.at_level(logging.WARNING):
+        link.start()
+        assert wait_for(lambda: link.failure == "no_name")
+        assert cant_connect(caplog) == [
+            "Can't connect to the brain at nova (no computer of that name was found), and will keep trying. "
+            f"Check Tailscale is on here, and backend.address in {paths.CONFIG_FILE}"]
+
+        def nobody_home(address, timeout=None):
+            raise ConnectionRefusedError(111, "Connection refused")
+
+        monkeypatch.setattr(satellite_link.socket, "create_connection", nobody_home)
+        assert wait_for(lambda: link.failure == "no_answer")
+    assert told == ["no_name", "no_answer"]
+    assert cant_connect(caplog)[1] == ("Can't connect to the brain at nova ([Errno 111] Connection refused), "
+                                       "and will keep trying")
+
+
+def test_a_brain_which_goes_is_why_once_a_try_to_reach_it_again_fails(brain, make, monkeypatch):
+    link, events, messages = make(brain.address)
+    link.start()
+    assert wait_for(lambda: link.connected)
+    assert link.failure is None
+
+    def nobody_home(address, timeout=None):
+        raise ConnectionRefusedError(111, "Connection refused")
+
+    monkeypatch.setattr(satellite_link.socket, "create_connection", nobody_home)
+    brain.drop_everyone()
+    assert wait_for(lambda: link.failure == "no_answer")
+    assert not link.connected
 
 
 def test_nothing_heard_for_15_seconds_counts_as_dropped(make, monkeypatch):

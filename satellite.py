@@ -31,7 +31,7 @@ import numpy as np
 
 from voice_assistant import (code_version, mac_apps, mac_main, mac_power, mac_windows, paths, pc_apps, pc_windows,
                              protocol, shortcut, storage, watchdog, whereabouts)
-from voice_assistant.app_menu import AppState
+from voice_assistant.app_menu import AppState, first_reason
 from voice_assistant.computers import MIC_MUTE_MINUTES, NOT_A_WEB_ADDRESS, safe_url, url_host
 from voice_assistant.config import Config, ConfigError
 from voice_assistant.echo import make_echo_canceller
@@ -797,7 +797,9 @@ class Satellite:
                                       system_volume=self.system_volume is not None,
                                       approves=self.hello is not None, conversations=True,
                                       version=self.version, update_format=self.update_format,
-                                      feishin=self._feishin_login is not None)
+                                      feishin=self._feishin_login is not None,
+                                      # Why it can't connect is the tray's to show.
+                                      on_failure=self._tray_changed)
             # Before the link, so a press can't have opened the microphone for a turn first.
             if self.system_volume is not None:
                 self._mute_mic_left_open()
@@ -1727,13 +1729,17 @@ class Satellite:
             can't be told, or there's no computer's volume to ask - whether music plays, the
             shortcut as shown (None for none, or while another program has it), whether
             there's a page which can be opened, whether Nova starts at logon, and whether
-            there are media controls - and whether it's the Mac's menu, which words and shows
-            its shortcut as macOS does.
+            there are media controls - whether it's the Mac's menu, which words and shows
+            its shortcut as macOS does - and the one thing wrong, if anything is.
         """
         shortcut_now = self._shortcut
         mac = _on_mac()
+        link = self.link
+        connected = link is not None and link.connected
+        # Why not, as far as the link knows - which is nothing until a try has failed.
+        no_brain = None if connected else (link.failure if link is not None else None) or "not_connected"
         return AppState(
-            connected=self.link is not None and self.link.connected,
+            connected=connected,
             mic_muted=self._mic_for_the_tray(opening),
             playing=self._music_playing,
             shortcut=None if shortcut_now is None or self._shortcut_taken else shortcut.shown(shortcut_now, mac=mac),
@@ -1744,6 +1750,8 @@ class Satellite:
             music=self.media is not None and self._feishin is None,
             # So the menu says "Start at login", and shows the shortcut as macOS does.
             mac=mac,
+            # Everything which is wrong, for the one which wins to be shown - see app_menu.REASONS.
+            reason=first_reason([no_brain]),
         )
 
     def _mic_for_the_tray(self, opening: bool) -> Optional[bool]:

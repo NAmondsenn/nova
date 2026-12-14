@@ -6,7 +6,24 @@ the text when the pointer rests on it. Nothing here draws anything or reaches th
 the PC and the Mac each give it their state and put the answer on their own tray.
 """
 
-from typing import List, NamedTuple, Optional
+from typing import Dict, Iterable, List, NamedTuple, Optional
+
+# The one place for what is wrong: each thing which can be, by its kind, as the hover says it
+# after "Nova: " and the menu's first line says it with a capital. Their order here is the order
+# which wins when more than one holds - what stops Nova answering first, and of those what never
+# mends itself before what may - so a new one is given its place here and nothing else changes.
+# {computer} is "Mac" on a Mac and "computer" anywhere else.
+REASONS: Dict[str, str] = {
+    # The brain turned this satellite's password away, or has no satellite of its name.
+    "password": "wrong password. Press New password for this {computer} on the settings page",
+    "unknown": "the brain doesn't know this {computer}. Add it on the settings page",
+    # The brain's name wasn't found, which is Tailscale's to find.
+    "no_name": "can't find the brain. Is Tailscale on?",
+    # It didn't answer, refused the connection, or hung up part way.
+    "no_answer": "the brain isn't answering",
+    # Not connected, with no try having failed yet: starting, or only just lost.
+    "not_connected": "not connected",
+}
 
 
 class AppState(NamedTuple):
@@ -24,6 +41,8 @@ class AppState(NamedTuple):
             Play / Pause or Next from it.
         mac: Whether this is the Mac's app, which says "Start at login" where Windows says
             "Start with Windows".
+        reason: The one thing wrong, as one of REASONS' kinds - first_reason picks it - or None
+            when nothing is.
     """
 
     connected: bool
@@ -34,6 +53,7 @@ class AppState(NamedTuple):
     at_logon: bool
     music: bool = True
     mac: bool = False
+    reason: Optional[str] = None
 
 
 class Item(NamedTuple):
@@ -58,6 +78,28 @@ class Item(NamedTuple):
 SEPARATOR = Item("", "")
 
 
+def first_reason(holding: Iterable[Optional[str]]) -> Optional[str]:
+    """
+    Picks the one thing to say is wrong out of everything which is.
+
+    Args:
+        holding: The kind of each thing which is wrong, in any order, with None for each
+            which isn't - so a caller lists what it looked at and never ranks.
+
+    Returns:
+        Whichever comes first in REASONS, or None when nothing is wrong.
+    """
+    wrong = set(holding)
+    return next((kind for kind in REASONS if kind in wrong), None)
+
+
+def _wrong(state: AppState) -> Optional[str]:
+    """What is wrong as its sentence, without a capital, or None when nothing is."""
+    if state.reason is None:
+        return None
+    return REASONS[state.reason].format(computer="Mac" if state.mac else "computer")
+
+
 def items(state: AppState) -> List[Item]:
     """
     Works out the menu.
@@ -69,14 +111,17 @@ def items(state: AppState) -> List[Item]:
         The lines in order: listen, play_pause, next, mute, a separator, settings, at_logon,
         restart and quit. The music is greyed while not connected or without media controls,
         mute while the microphone can't be reached, and settings while there's no address for
-        the page.
+        the page. When something is wrong, its sentence comes first, greyed, as "reason", with
+        a separator under it.
     """
     if state.playing is None:
         play_pause = "Play / Pause"
     else:
         play_pause = "Pause" if state.playing else "Play"
     music = state.connected and state.music
-    return [
+    wrong = _wrong(state)
+    first = [] if wrong is None else [Item("reason", wrong[0].upper() + wrong[1:], enabled=False), SEPARATOR]
+    return first + [
         Item("listen", "Listen", keys=state.shortcut or ""),
         Item("play_pause", play_pause, enabled=music),
         Item("next", "Next", enabled=music),
@@ -112,6 +157,11 @@ def hover(state: AppState) -> str:
         state: What the app knows.
 
     Returns:
-        "Nova: not connected", "Nova: microphone muted" or "Nova", by the same rule as icon().
+        "Nova: " and what is wrong, when something is - whatever the icon, so one sentence is
+        all there ever is. Otherwise "Nova: not connected", "Nova: microphone muted" or
+        "Nova", by the same rule as icon().
     """
+    wrong = _wrong(state)
+    if wrong is not None:
+        return f"Nova: {wrong}"
     return {"offline": "Nova: not connected", "muted": "Nova: microphone muted", "ready": "Nova"}[icon(state)]

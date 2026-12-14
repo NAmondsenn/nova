@@ -156,6 +156,16 @@ def test_the_menu_is_built_from_the_items(made, monkeypatch):
     assert waits == [None]
 
 
+def test_what_is_wrong_heads_the_mac_menu_as_a_line_which_cant_be_chosen(made):
+    item, appkit, hotkey = made
+    item.menu(items(READY._replace(connected=False, reason="no_name")))
+    assert appkit.lines[:3] == [
+        ("Can't find the brain. Is Tailscale on?", None, False, False),
+        None,
+        ("Listen", None, False, True),
+    ]
+
+
 def test_listen_carries_the_registered_shortcut(made):
     item, appkit, hotkey = made
     assert key_equivalent(("ctrl", "alt"), "n") == ("n", CTRL | OPTION)

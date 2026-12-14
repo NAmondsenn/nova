@@ -301,6 +301,17 @@ class Refused(Exception):
     """The other side couldn't prove the password, or the brain doesn't know the satellite."""
 
 
+class WrongPassword(Refused):
+    """
+    The satellite's password isn't the one the brain has for it, as the satellite finds out:
+    the brain's proof doesn't match, or the brain refused the satellite's own.
+    """
+
+
+class UnknownSatellite(Refused):
+    """The brain has no satellite of the name the satellite gave, as the satellite finds out."""
+
+
 def proof(password: str, role: str, first: str, second: str) -> str:
     """
     Proves the password without sending it.
@@ -347,11 +358,14 @@ def update_proof(password: str, satellite_nonce: str, brain_nonce: str, version:
     return message.hexdigest()
 
 
-def _expect(stream: BinaryIO, kind: str, *fields: str) -> Dict:
-    """Receives the next message, which has to be this kind with these fields as strings."""
+def _expect(stream: BinaryIO, kind: str, *fields: str, refused: Refused) -> Dict:
+    """
+    Receives the next message, which has to be this kind with these fields as strings.
+    The brain refusing instead raises refused: what its refusal means at this point.
+    """
     message, _ = receive(stream)
     if message["type"] == "refused":
-        raise Refused("The brain refused the satellite")
+        raise refused
     if message["type"] != kind or not all(isinstance(message.get(f), str) for f in fields):
         raise ProtocolError(f"Expected {kind}, not {message['type']}")
     return message
@@ -403,8 +417,11 @@ def greet(stream: BinaryIO, name: str, hostname: str, password: str, sample_rate
         update's proof is bound to.
 
     Raises:
-        Refused: The brain refused it, or couldn't prove it knows the password - in
-            which case nothing of the satellite's has been given away.
+        UnknownSatellite: The brain refused the hello, as it does a name it doesn't know.
+        WrongPassword: The brain's proof of the password isn't what this satellite's
+            password makes it - in which case nothing of the satellite's has been given
+            away - or the brain refused the satellite's own proof. Either way the two
+            passwords differ, and it is nearly always the satellite's which is wrong or old.
         ProtocolError, ConnectionError: As receive does.
     """
     nonce = secrets.token_hex(16)
@@ -442,12 +459,15 @@ def greet(stream: BinaryIO, name: str, hostname: str, password: str, sample_rate
         extra["update_format"] = update_format
     send(stream, "hello", name=name, hostname=hostname, sample_rate=sample_rate,
          unclean=unclean, nonce=nonce, **extra)
-    challenge = _expect(stream, "challenge", "nonce", "proof")
+    wrong_password = WrongPassword("This satellite's password isn't the one the brain has for it")
+    # The brain refuses a hello only for its name: it hasn't seen anything of the password yet.
+    challenge = _expect(stream, "challenge", "nonce", "proof",
+                        refused=UnknownSatellite(f"The brain doesn't know a satellite called {name}"))
     expected = proof(password, "brain", nonce, challenge["nonce"])
     if not hmac.compare_digest(expected, challenge["proof"]):
-        raise Refused("The brain couldn't prove it knows the password")
+        raise wrong_password
     send(stream, "proof", proof=proof(password, "satellite", challenge["nonce"], nonce))
-    _expect(stream, "ready")
+    _expect(stream, "ready", refused=wrong_password)
     return nonce, challenge["nonce"]
 
 

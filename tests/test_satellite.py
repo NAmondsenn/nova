@@ -4093,6 +4093,28 @@ def test_the_tray_is_told_when_the_brain_is_reached_and_lost(brain, make):
     assert made._app_state().connected is False
 
 
+def test_the_tray_is_told_why_the_brain_cant_be_reached(brain, make, monkeypatch):
+    # It was told only of a connection made or lost, so one which was never made told it nothing.
+    brain.up = False
+    made = make(satellite={"trigger": "push_to_talk"}, tray=FakeTray)
+    tray = made.tray
+    assert wait_for(lambda: made._app_state().reason == "no_answer" and tray.changes)
+    assert made._app_state().connected is False
+    # Reached, nothing is wrong; lost, it's not connected and no more is known until a try fails.
+    brain.up = True
+    assert wait_for(lambda: connected(made))
+    assert made._app_state().reason is None
+    told = len(tray.changes)
+    brain.drop()
+    assert wait_for(lambda: made._app_state().reason == "no_answer" and len(tray.changes) > told)
+
+
+def test_the_tray_is_told_of_a_password_the_brain_turned_away(brain, make, monkeypatch):
+    monkeypatch.setenv("NOVA_BACKEND_TOKEN", "not-the-password-the-brain-has")
+    made = make(satellite={"trigger": "push_to_talk"}, tray=FakeTray)
+    assert wait_for(lambda: made._app_state().reason == "password" and made.tray.changes)
+
+
 def test_now_playing_sets_playing_even_without_media_controls(brain, make):
     made = tray_pressable(brain, make)
     assert made.media is None

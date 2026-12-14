@@ -13,8 +13,10 @@ import threading
 from time import monotonic
 from typing import Callable, Dict, Optional, Tuple
 
+from voice_assistant import paths
 from voice_assistant.config import ConfigError
-from voice_assistant.protocol import ProtocolError, Refused, greet, receive, send
+from voice_assistant.protocol import (ProtocolError, Refused, UnknownSatellite, WrongPassword, greet, receive,
+                                      send)
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +31,59 @@ RETRY_LONGEST = 30.0
 # How often to ping, and how long hearing nothing at all means the connection has gone.
 PING_EVERY = 5.0
 SILENT_FOR = 15.0
+
+
+def _kind_of(error: Exception) -> str:
+    """
+    Sorts a failed try to connect by what would mend it.
+
+    Args:
+        error: What the try raised.
+
+    Returns:
+        "password" for a password the brain turned away, "unknown" for a name it doesn't
+        know, "no_name" when the brain's own name wasn't found, and "no_answer" for the
+        rest: no answer in time, a connection refused, or one which ended part way.
+    """
+    if isinstance(error, WrongPassword):
+        return "password"
+    if isinstance(error, UnknownSatellite):
+        return "unknown"
+    if isinstance(error, socket.gaierror):
+        return "no_name"
+    return "no_answer"
+
+
+def _cant_connect(host: str, error: Exception, machine: Optional[str]) -> str:
+    """
+    The log's line for a failed try to connect: why, and what to do where there is
+    something to do.
+
+    Args:
+        host: The brain's name or address.
+        error: What the try raised.
+        machine: The kind of computer this is, one of machine.MACHINES, or None.
+
+    Returns:
+        The line.
+    """
+    kind = _kind_of(error)
+    # A name which isn't found comes with a number and words which differ on every system.
+    why = "no computer of that name was found" if kind == "no_name" else error
+    line = f"Can't connect to the brain at {host} ({why}), and will keep trying"
+    if kind == "password":
+        # setup.sh is the Pi's; a PC or a Mac has only the file.
+        if machine in ("pc", "mac"):
+            give = f"put it after NOVA_BACKEND_TOKEN= in {paths.SECRETS_FILE} and restart Nova"
+        else:
+            give = "run 'bash setup.sh --new-password' here"
+        return f"{line}. Press New password beside this satellite on the settings page, then {give}"
+    if kind == "unknown":
+        return (f"{line}. Add it on the settings page, under Satellites, or set backend.satellite in "
+                f"{paths.CONFIG_FILE} to the name it was added as")
+    if kind == "no_name":
+        return f"{line}. Check Tailscale is on here, and backend.address in {paths.CONFIG_FILE}"
+    return line
 
 
 def _host_and_port(address: str) -> Tuple[str, int]:
@@ -183,7 +238,8 @@ class SatelliteLink:
                  push_to_talk: bool = False, machine: Optional[str] = None, saves_notes: bool = False,
                  media_controls: bool = False, opens: bool = False, system_volume: bool = False,
                  approves: bool = False, conversations: bool = False, version: Optional[str] = None,
-                 update_format: Optional[str] = None, feishin: bool = False):
+                 update_format: Optional[str] = None, feishin: bool = False,
+                 on_failure: Optional[Callable[[], None]] = None):
         """
         Args:
             address: The brain's "name:port" on the tailnet, or "[address]:port" for an
@@ -213,6 +269,8 @@ class SatelliteLink:
                 left out if None.
             update_format: How it can be updated, "zip" or "bundle", or None for not.
             feishin: Whether it can drive Feishin on its computer, said in every hello.
+            on_failure: Called, on the link's own thread, each time failure becomes another
+                kind - not when it clears, which on_connected(True) says.
 
         Raises:
             ConfigError: The address can't be one.
@@ -241,6 +299,9 @@ class SatelliteLink:
         self._fresh = True
         self._on_message = on_message
         self._on_connected = on_connected
+        self._on_failure = on_failure
+        # Why the last try to connect failed - see failure.
+        self._failure: Optional[str] = None
         self._connected = False
         # What on_connected was last told, as _connected can change under it.
         self._announced = False
@@ -259,6 +320,16 @@ class SatelliteLink:
     def connected(self) -> bool:
         """Whether the brain has accepted the satellite and not been lost since."""
         return self._connected
+
+    @property
+    def failure(self) -> Optional[str]:
+        """
+        Why the last try to connect failed, for whoever shows it: "password" (the brain turned
+        this satellite's password away), "unknown" (it knows no satellite of this name),
+        "no_name" (the brain's name wasn't found) or "no_answer" (anything else) - or None
+        while connected, and after a connection is lost until a try has failed.
+        """
+        return self._failure
 
     @property
     def nonces(self) -> Optional[Tuple[str, str]]:
@@ -345,13 +416,14 @@ class SatelliteLink:
                 # Say why once, however long the brain stays away.
                 failure = f"{type(e).__name__}: {e}"
                 if failure != last_failure:
-                    logger.warning(f"Can't connect to the brain at {self.address[0]} ({e}), "
-                                   f"and will keep trying")
+                    logger.warning(_cant_connect(self.address[0], e, self.machine))
                     last_failure = failure
+                self._set_failure(_kind_of(e))
                 self._stopping.wait(delay)
                 delay = min(delay * 2, RETRY_LONGEST)
                 continue
             last_failure = None
+            self._failure = None
             delay = RETRY_FIRST
             logger.info(f"Connected to the brain at {self.address[0]}")
             # connected has been True since _connect, a moment before on_connected(True)
@@ -407,6 +479,16 @@ class SatelliteLink:
                 self._on_connected(connected)
             except Exception:
                 logger.exception("on_connected failed")
+
+    def _set_failure(self, kind: str):
+        """Keeps why a try to connect failed, and says so if it's another reason than the last."""
+        if kind != self._failure:
+            self._failure = kind
+            if self._on_failure is not None:
+                try:
+                    self._on_failure()
+                except Exception:
+                    logger.exception("on_failure failed")
 
     def _heard(self):
         self._last_heard = monotonic()

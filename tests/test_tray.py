@@ -171,6 +171,25 @@ def test_the_icon_and_hover_follow_the_state(trays):
     assert len(backend.calls("show")) == 2
 
 
+def test_what_is_wrong_is_the_hover_and_heads_the_menu_greyed(trays):
+    wrong = READY._replace(connected=False, reason="password")
+    tray, backend, satellite = trays(state=wrong)
+    assert _until(lambda: backend.calls("show"))
+    assert backend.calls("show") == [("show", os.path.join(ICONS, "nova-offline.ico"),
+                                      "Nova: wrong password. Press New password for this computer on the "
+                                      "settings page")]
+    backend.feed("click")
+    assert _until(lambda: backend.calls("menu"))
+    first, under = backend.calls("menu")[0][1][:2]
+    assert first == Item("reason", "Wrong password. Press New password for this computer on the settings page",
+                         enabled=False)
+    assert under == Item("", "")
+    # Put right, the icon, the hover and the menu are as they were.
+    satellite.state = READY
+    tray.changed()
+    assert _until(lambda: backend.calls("show")[-1] == ("show", os.path.join(ICONS, "nova.ico"), "Nova"))
+
+
 def test_a_click_reads_the_state_afresh_and_draws_the_menu(trays):
     tray, backend, satellite = trays()
     assert _until(lambda: backend.calls("show"))
