@@ -750,6 +750,70 @@ def test_a_microphone_which_doesnt_hear_its_speaker_is_only_one_which_says_so(ta
     assert satellite.echo_unheard is False
 
 
+def _answered(fake):
+    """Waits until the satellite's messages so far have been read."""
+    before = len(fake.messages("pong"))
+    fake.say("ping")
+    assert wait_for(lambda: len(fake.messages("pong")) > before)
+
+
+def test_what_a_satellite_last_found_of_its_speaker_is_kept_once_its_conversation_ends(talker):
+    # A computer measures only in a conversation, and what plays there afterwards is still in
+    # its user's ears - see Session.playing_here.
+    satellite, fake, serving = talker
+    changes = []
+    satellite.on_speaker_unheard = lambda: changes.append(satellite.speaker_unheard)
+    # Nothing found yet, and "not ready" outside a conversation says nothing either way.
+    assert satellite.speaker_unheard is None
+    fake.say("echo_ready", ready=False)
+    _answered(fake)
+    assert satellite.speaker_unheard is None
+
+    satellite.conversing = True
+    fake.say("echo_ready", ready=True, unheard=True)
+    assert wait_for(lambda: satellite.speaker_unheard is True)
+    # The conversation over, its canceller is let go: what it found stands.
+    satellite.conversing = False
+    fake.say("echo_ready", ready=False)
+    _answered(fake)
+    assert satellite.speaker_unheard is True
+
+    # In the next, the speaker is heard after all.
+    satellite.conversing = True
+    fake.say("echo_ready", ready=True)
+    assert wait_for(lambda: satellite.speaker_unheard is False)
+    satellite.conversing = False
+    fake.say("echo_ready", ready=False)
+    _answered(fake)
+    assert satellite.speaker_unheard is False
+    # The brain is told only as it changes.
+    assert changes == [True, False]
+
+
+def test_headphones_taken_back_part_way_through_a_conversation_are_no_longer_known(talker):
+    # Remembered from the last conversation, and then the first sound played is heard: until
+    # the canceller has lined up on it, it is neither.
+    satellite, fake, serving = talker
+    changes = []
+    satellite.on_speaker_unheard = lambda: changes.append(satellite.speaker_unheard)
+    satellite.conversing = True
+    fake.say("echo_ready", ready=True, unheard=True)
+    assert wait_for(lambda: satellite.speaker_unheard is True)
+    fake.say("echo_ready", ready=False)
+    assert wait_for(lambda: satellite.speaker_unheard is None)
+    assert changes == [True, None]
+
+
+def test_a_change_in_what_was_found_which_cant_be_passed_on_doesnt_stop_the_satellite_being_read(talker, caplog):
+    satellite, fake, serving = talker
+    satellite.on_speaker_unheard = lambda: 1 / 0
+    satellite.conversing = True
+    fake.say("echo_ready", ready=True, unheard=True)
+    assert wait_for(lambda: satellite.speaker_unheard is True)
+    _answered(fake)
+    assert satellite.connected
+
+
 def test_what_a_satellite_says_of_its_echo_canceller_is_logged_as_it_changes(talker, caplog):
     # On 28 November nothing said what the brain had been told, as a computer's headphones came and went.
     satellite, fake, serving = talker

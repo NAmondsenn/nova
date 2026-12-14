@@ -13,7 +13,7 @@ import requests
 
 from voice_assistant.choices import ChoiceStore
 from voice_assistant.ha_registry import Entry, Snapshot
-from voice_assistant.pc import PC, PCPower, find_pcs
+from voice_assistant.pc import PC, PCPower, find_pcs, own_devices
 
 # HASS.Agent's buttons on the desk PC, by original name - the entity ids are the user's own.
 DESK_BUTTONS = {"Shutdown": "button.desk_off", "Restart": "button.desk_again", "Sleep": "button.desk_nap",
@@ -290,6 +290,45 @@ def test_the_hass_agent_integrations_own_device_isnt_a_second_pc(tmp_path):
     power, home = _power(tmp_path, snapshot, on=False)
     assert power.act("on") == {"success": True, "message": "Turning your PC on.", "chime": True}
     assert home.pressed == ["button.wake_desk_pc"]
+
+
+def _with_players(*pcs):
+    """A snapshot of PCs, each with the HASS.Agent integration's second device, which holds its media player."""
+    players = [([_entry(f"media_player.{device}", platform="hass_agent", device=f"{device}_player")],
+                {f"{device}_player": {"name": name, **AGENT}}) for device, name in pcs]
+    made = [_pc(device, name, {"Shutdown": f"button.{device}_off"}, f"sensor.{device}_cpu") for device, name in pcs]
+    return _snapshot(*made, *players)
+
+
+def test_a_satellites_pc_is_both_of_its_devices_in_home_assistant():
+    # For telling that computer's own media player from another's: it is on the second device.
+    snapshot = _with_players(("desk", "Desk PC"))
+    assert own_devices(snapshot, None, alone=True) == {"desk", "desk_player"}
+    # Chosen on the settings page, it's that one whatever else there is.
+    assert own_devices(snapshot, "desk", alone=False) == {"desk", "desk_player"}
+    two = _with_players(("desk", "Desk PC"), ("study", "Study PC"))
+    assert own_devices(two, "study", alone=True) == {"study", "study_player"}
+
+
+def test_a_satellites_pc_which_cant_be_told_is_none_of_them():
+    two = _with_players(("desk", "Desk PC"), ("study", "Study PC"))
+    # Several, and none chosen - or the one chosen has gone.
+    assert own_devices(two, None, alone=True) == set()
+    assert own_devices(two, "attic", alone=True) == set()
+    # One, which another PC's satellite could just as well be.
+    assert own_devices(_with_players(("desk", "Desk PC")), None, alone=False) == set()
+    # None at all.
+    assert own_devices(_snapshot(), None, alone=True) == set()
+
+
+def test_a_media_players_device_under_another_name_isnt_taken_for_the_pcs():
+    # Only the same name says the integration's device is the same machine.
+    player = _entry("media_player.laptop", platform="hass_agent", device="laptop_player")
+    snapshot = _snapshot(_pc(), ([player], {"laptop_player": {"name": "Laptop", **AGENT}}))
+    assert own_devices(snapshot, None, alone=True) == {"desk"}
+    # In any case and punctuation, as a name typed twice may differ.
+    renamed = _snapshot(_pc(), ([player], {"laptop_player": {"name": "desk-pc", **AGENT}}))
+    assert own_devices(renamed, None, alone=True) == {"desk", "laptop_player"}
 
 
 REFUSED_TOKEN = requests.HTTPError("401", response=type("Response", (), {"status_code": 401})())

@@ -23,7 +23,7 @@ import re
 import threading
 import time
 from datetime import datetime
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 import numpy as np
 
@@ -47,6 +47,7 @@ from voice_assistant.logging_setup import TRANSCRIPT, transcripts_logged
 from voice_assistant.music import MusicHold, in_feishin, make_player, why_no_music
 from voice_assistant.network import online
 from voice_assistant.notes import MOST_TEXT, TOO_LONG
+from voice_assistant.pc import own_devices
 from voice_assistant.recording import FRAME, RATE, AudioFeed, record_until_silence
 from voice_assistant.remote import RemoteSatellite
 from voice_assistant.settings_page import change_volume, volume_levels
@@ -842,8 +843,10 @@ class Session:
         Returns:
             The players' names, in order, e.g. ["Bedroom TV"]. Nova's own music - on any
             satellite's device, Spotify on any satellite's speaker, or a song a satellite's
-            player has shown by a computer's own media player - isn't counted. Empty with no
-            watcher, no Home Assistant, or while this satellite's room isn't known.
+            player has shown by a computer's own media player - isn't counted. Nor is a
+            computer's own media player while its sound is in its user's ears - see
+            _in_ears. Empty with no watcher, no Home Assistant, or while this satellite's
+            room isn't known.
         """
         if self.brain.media is None or self.home is None:
             return []
@@ -853,7 +856,42 @@ class Session:
         # One which doesn't say plays on the brain's own - see SpotifyController.
         speakers = [session.satellite.speaker_name or brains_speaker(self.config) for session in sessions]
         songs = [session._own_song() for session in sessions]
-        return self.brain.media.playing_in(self.home.area, devices, speakers, songs)
+        return self.brain.media.playing_in(self.home.area, devices, speakers, songs, self._in_ears(sessions))
+
+    def _in_ears(self, sessions: Iterable["Session"]) -> Set[str]:
+        """
+        The connected computers whose sound is in headphones, for playing_here. Home Assistant
+        shows a computer's media player playing whether the sound is in the room or in its
+        user's ears, and a film in headphones had the Pi beside it need a surer wake word for
+        hours a day. A computer's satellite learns which it is, in a conversation: whether its
+        microphone hears its speaker (see RemoteSatellite.speaker_unheard).
+
+        Args:
+            sessions: Every connected session.
+
+        Returns:
+            The Home Assistant devices of each PC whose satellite is connected and last found
+            that its microphone doesn't hear its speaker (see pc.own_devices). When in doubt a
+            computer counts as playing aloud, so the wake word is surer: none for one which
+            hasn't found out either way on this connection, which hears its speaker, or whose
+            PC in Home Assistant can't be told, and none while the registry hasn't been read.
+        """
+        pcs = [session.satellite for session in sessions if session.satellite.machine == "pc"]
+        wearing = [satellite.name for satellite in pcs if satellite.speaker_unheard is True]
+        if not wearing:
+            return set()
+        try:
+            snapshot = self.home.snapshot()
+            if snapshot is None:
+                return set()
+            found: Set[str] = set()
+            for name in wearing:
+                found |= own_devices(snapshot, self.brain.rooms.pc_device(name), alone=len(pcs) == 1)
+            return found
+        except Exception:
+            # Only this is lost: the state, and the satellite's wake word with it, still go.
+            logger.exception("Couldn't tell which computers have headphones on, so each counts as playing aloud")
+            return set()
 
     def _own_song(self) -> Optional[str]:
         """

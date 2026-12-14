@@ -9,7 +9,9 @@ playing, so a TV added later counts by itself, with no list kept anywhere. Nova'
 music doesn't count - a player on any satellite's own device, Spotify playing on one
 of the satellites' own speakers, or a player showing a song Nova has at a satellite: a
 computer shows Nova's music, and Feishin's, in its own media player, which is on a device
-of its own rather than Nova's.
+of its own rather than Nova's. Nor does a computer's own player while its satellite has
+found that its microphone doesn't hear its speaker: what plays there is in headphones,
+which Home Assistant can't tell from its speakers.
 """
 
 import logging
@@ -76,7 +78,8 @@ class MediaWatcher:
         return list(self._players)
 
     def playing_in(self, area: Optional[str], devices: Iterable[Optional[str]],
-                   speakers: Iterable[Optional[str]], songs: Iterable[Optional[str]] = ()) -> List[str]:
+                   speakers: Iterable[Optional[str]], songs: Iterable[Optional[str]] = (),
+                   in_ears: Iterable[Optional[str]] = ()) -> List[str]:
         """
         What counts as playing for one satellite.
 
@@ -86,25 +89,30 @@ class MediaWatcher:
             speakers: Every connected satellite's Spotify speaker, e.g. "Voice-Assistant".
             songs: The title of the song each connected satellite's own player has, playing
                 or paused - None for one with none.
+            in_ears: The Home Assistant devices of each connected computer whose satellite
+                last found that its microphone doesn't hear its speaker - see
+                Session.playing_here. What such a computer plays is in nobody's room.
 
         Returns:
             The names of the players in that room, on none of the satellites' devices, not
-            Spotify playing on a satellite's own speaker, and not showing a song Nova has -
-            one of those songs, or what Spotify's player on a satellite's speaker shows - in
-            order, e.g. ["Bedroom TV"]. Empty if the room isn't known.
+            Spotify playing on a satellite's own speaker, not showing a song Nova has -
+            one of those songs, or what Spotify's player on a satellite's speaker shows - and
+            not on a computer whose sound is in its user's ears, in order, e.g. ["Bedroom TV"].
+            Empty if the room isn't known.
         """
         if not area:
             return []
         own_devices = {device for device in devices if device}
         own_speakers = {speaker.strip().lower() for speaker in speakers if speaker}
         own_songs = {_title(song) for song in songs}
+        unheard = {device for device in in_ears if device}
         here = []
         for player in self._players:
             source = player["source"]
             if player["device"] in own_devices or (isinstance(source, str) and source.strip().lower() in own_speakers):
                 # Nova's own, wherever it is - and its song is Nova's, wherever else it's shown.
                 own_songs.add(_title(player.get("title")))
-            elif player["area"] == area:
+            elif player["area"] == area and player["device"] not in unheard:
                 here.append(player)
         own_songs.discard("")
         return sorted(player["name"] for player in here if _title(player.get("title")) not in own_songs)

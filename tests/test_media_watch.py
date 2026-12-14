@@ -43,11 +43,11 @@ class Rig:
         self.changes += 1
 
 
-def _counted(*players, area="Bedroom", devices=("devnova",), speakers=(), songs=()):
+def _counted(*players, area="Bedroom", devices=("devnova",), speakers=(), songs=(), in_ears=()):
     """What counts for a satellite in the area given, after one check."""
     rig = Rig(*players)
     rig.watcher.check()
-    return rig.watcher.playing_in(area, devices, speakers, songs)
+    return rig.watcher.playing_in(area, devices, speakers, songs, in_ears)
 
 
 # What counts
@@ -85,6 +85,17 @@ def test_a_player_on_any_connected_satellites_device_doesnt_count():
     players = (_player("media_player.bedroom_pi", "Bedroom Pi", device="devbedroom"),
                _player("media_player.kitchen_pi", "Kitchen Pi", device="devkitchen"), _player())
     assert _counted(*players, devices=["devbedroom", "devkitchen"]) == ["Bedroom TV"]
+
+
+def test_a_player_on_a_computer_whose_sound_is_in_its_users_ears_doesnt_count():
+    # Home Assistant can't tell a computer's speakers from its headphones, so a film in
+    # headphones made the Pi beside it need a surer wake word for nothing.
+    players = (_player("media_player.pc", "PC", device="devagent"), _player())
+    assert _counted(*players) == ["Bedroom TV", "PC"]
+    assert _counted(*players, in_ears=["devagent"]) == ["Bedroom TV"]
+    # Only that computer's: another's, and a player with no device, still count.
+    assert _counted(*players, in_ears=["devother", None]) == ["Bedroom TV", "PC"]
+    assert _counted(_player("media_player.cast", "Cast", device=None), in_ears=[None]) == ["Cast"]
 
 
 def test_a_player_with_no_device_counts_when_a_satellites_device_isnt_known():

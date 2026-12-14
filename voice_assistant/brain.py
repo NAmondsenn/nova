@@ -1496,6 +1496,8 @@ class Brain:
         # Before it's read, so no list it sends is missed.
         satellite.on_apps = self.computers.set_apps
         satellite.on_windows = self.computers.set_windows
+        # Headphones found on or off at a computer change what counts as playing in its room.
+        satellite.on_speaker_unheard = self._satellites_changed
         satellite.on_update_result = self._update_result
         satellite.on_update_installing = self._update_installing
         # Read from the start, so the satellite's pings are answered while its session is made.

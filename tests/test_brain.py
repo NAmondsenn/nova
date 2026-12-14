@@ -3519,6 +3519,24 @@ def test_a_satellite_joining_or_leaving_sends_the_others_their_state(brain, conn
     assert wait_for(lambda: len(bedroom.messages("state")) == 3)
 
 
+def test_a_computer_finding_headphones_on_or_off_sends_every_satellite_its_state(brain, connect):
+    # Whether its own media player counts as playing in its room changes with it - see Session.playing_here.
+    brain.media = MediaWatcher(SimpleNamespace(playing_media=lambda: []), on_change=brain._send_states)
+    serving(brain)
+    bedroom = connect(brain)
+    connected(brain)
+    pc = connect(brain, "kitchen", KITCHEN, push_to_talk=True, machine="pc")
+    connected(brain, "kitchen")
+    assert wait_for(lambda: len(bedroom.messages("state")) == 2)
+    pc.say("echo_ready", ready=True, unheard=True)
+    assert wait_for(lambda: len(bedroom.messages("state")) == 3)
+    # Said again as it was, nothing is sent: only a change is.
+    pc.say("echo_ready", ready=True, unheard=True)
+    pc.say("echo_ready", ready=True)
+    assert wait_for(lambda: len(bedroom.messages("state")) == 4)
+    assert len(pc.messages("state")) == 3
+
+
 def test_a_removed_satellite_sends_the_others_their_state(brain, connect, passwords):
     brain.media = MediaWatcher(SimpleNamespace(playing_media=lambda: []), on_change=brain._send_states)
     serving(brain)
@@ -3884,7 +3902,7 @@ def test_a_wake_word_confidence_saved_is_sent_to_each_satellite(brain, connect, 
     assert wait_for(lambda: bedroom.messages("state") and kitchen.messages("state"))
     # A film in the kitchen only.
     brain.media = SimpleNamespace(
-        playing_in=lambda area, devices, speakers, songs=(): ["Kitchen TV"] if area == "Kitchen" else [])
+        playing_in=lambda area, devices, speakers, songs=(), in_ears=(): ["Kitchen TV"] if area == "Kitchen" else [])
 
     assert brain.apply_settings({("thresholds", name): 0.6}) == []
     assert wait_for(lambda: len(bedroom.messages("state")) == len(kitchen.messages("state")) == 2)

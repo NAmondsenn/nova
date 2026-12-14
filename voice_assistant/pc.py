@@ -29,7 +29,7 @@ word on which buttons may be pressed.
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Set
 
 import requests
 
@@ -102,12 +102,7 @@ def find_pcs(states: List[Dict], snapshot: Snapshot, wake: Dict[str, str]) -> Li
     """
     state_of = {state.get("entity_id"): str(state.get("state")) for state in states}
     buttons = snapshot.hass_agent_buttons()
-    # Each device's own entities. One with none isn't a PC of its own: the HASS.Agent
-    # integration makes a second device for the same machine, under the same name, which
-    # holds only its media player - nothing to press, and nothing to say whether it's on.
-    own = {device: [entity for entity in snapshot.on_device(device)
-                    if snapshot.platform(entity) == HASS_AGENT_PLATFORM]
-           for device in dict.fromkeys(device for device, _ in snapshot.hass_agent_commands.values())}
+    own = _own_entities(snapshot)
     devices = [device for device, entities in own.items() if entities]
     wake_buttons = snapshot.wake_buttons()
     pcs = []
@@ -126,6 +121,50 @@ def find_pcs(states: List[Dict], snapshot: Snapshot, wake: Dict[str, str]) -> Li
             buttons={kind: entity for entity, (owner, kind) in buttons.items() if owner == device and kind in PC_KINDS},
             wake=woken_by))
     return pcs
+
+
+def _own_entities(snapshot: Snapshot) -> Dict[str, List[str]]:
+    """
+    Each HASS.Agent device's own entities, by device id, in the order the registry has them.
+    One with none isn't a PC of its own: the HASS.Agent integration makes a second device
+    for the same machine, under the same name, which holds only its media player - nothing
+    to press, and nothing to say whether it's on.
+    """
+    return {device: [entity for entity in snapshot.on_device(device)
+                     if snapshot.platform(entity) == HASS_AGENT_PLATFORM]
+            for device in dict.fromkeys(device for device, _ in snapshot.hass_agent_commands.values())}
+
+
+def own_devices(snapshot: Snapshot, chosen: Optional[str], alone: bool) -> Set[str]:
+    """
+    The Home Assistant devices which are the PC one satellite runs on, for telling that
+    computer's own media player from any other: HASS.Agent's own device, and the second its
+    integration makes for the same machine, which holds the media player.
+
+    Args:
+        snapshot: The registry.
+        chosen: The PC chosen for the satellite on the settings page, by device id - None
+            for none.
+        alone: Whether it's the only PC's satellite connected, so that with one PC in Home
+            Assistant and none chosen, that one is taken to be it - as PCPower takes it.
+
+    Returns:
+        Their device ids: the PC's own, and any other HASS.Agent device with none of its own
+        entities and the same name, in any case and punctuation. None at all if which PC it
+        is can't be told - several and none of them chosen, the one chosen gone, or one
+        which another connected PC's satellite could as well be.
+    """
+    own = _own_entities(snapshot)
+    pcs = [device for device, entities in own.items() if entities]
+    if chosen in pcs:
+        found = chosen
+    elif chosen is None and alone and len(pcs) == 1:
+        found = pcs[0]
+    else:
+        return set()
+    name = _words(snapshot.device_name(found) or "")
+    return {found} | {device for device, entities in own.items()
+                      if not entities and name and _words(snapshot.device_name(device) or "") == name}
 
 
 def _words(name: str) -> set:

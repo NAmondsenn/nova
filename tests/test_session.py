@@ -39,6 +39,7 @@ from voice_assistant.conversation import Reply
 from voice_assistant.devices import RangLately
 from voice_assistant.feishin import FeishinPlayer
 from voice_assistant.lists import Lists
+from voice_assistant.ha_registry import Entry, Snapshot
 from voice_assistant.media_watch import MediaWatcher
 from voice_assistant.navidrome import NavidromePlayer
 from voice_assistant.open_conversation import OpenConversation
@@ -4540,6 +4541,94 @@ def test_a_film_on_the_computer_playing_novas_music_still_makes_the_pi_beside_it
     assert _wake_confidence_sent(bedroom, pi) == 0.75
     # One which says nothing of what it plays, too.
     brain.media = _playing(("media_player.pc", "PC", "Bedroom", "devagent", None, None))
+    assert _wake_confidence_sent(bedroom, pi) == 0.75
+
+
+# Home Assistant's registry with one HASS.Agent PC: its own device, and the integration's second one
+# for the same machine, which holds its media player - see pc.own_devices.
+def _agent_pc(device, name):
+    maker = {"name": name, "maker": "HASS.Agent Team", "model": "HASS.Agent"}
+    entries = [Entry(f"sensor.{device}_cpu", "mqtt", device, None, f"{device}_cpu", "CPU Load", (), False),
+               Entry(f"media_player.{device}", "hass_agent", f"{device}player", None, f"{device}_player", None, (), False)]
+    return entries, {device: maker, f"{device}player": dict(maker)}
+
+
+def _registry(*pcs):
+    entries, devices = [], {}
+    for pc_entries, pc_devices in pcs:
+        entries += pc_entries
+        devices.update(pc_devices)
+    return Snapshot(entries={entry.entity_id: entry for entry in entries}, devices=devices, areas={}, read_at=0.0)
+
+
+def _pi_beside_a_pc_playing_a_film(brain, connect, make_session, registry=None):
+    """
+    A Pi and a PC's satellite in one room, with the PC's own media player in Home Assistant playing a
+    film: the Pi's session, its link, and the PC's satellite, which hasn't yet found whether its
+    microphone hears its speaker.
+    """
+    computer = connect("pc", "pc.local", push_to_talk=True, machine="pc", conversations=True)[0]
+    bedroom, pi, pc = _pi_beside_a_pc(brain, connect, make_session, pc=make_session(computer))
+    registry = registry or _registry(_agent_pc("devagent", "Desk PC"))
+    for session, device in ((bedroom, "devbedroom"), (pc, "devnovapc")):
+        session.home = SimpleNamespace(area="Bedroom", device_id=device, snapshot=lambda: registry)
+    brain.media = _playing(("media_player.devagent", "Desk PC", "Bedroom", "devagentplayer", None, "The Film"))
+    return bedroom, pi, computer
+
+
+def test_a_film_in_a_computers_headphones_leaves_the_pi_beside_it_the_usual_wake_word(brain, connect, make_session):
+    # Home Assistant shows the PC's player playing whether the sound is in the room or in his ears, and the
+    # Pi beside it needed 0.75 for about four hours a day: about four in ten ordinary "Hey Nova"s dropped.
+    bedroom, pi, computer = _pi_beside_a_pc_playing_a_film(brain, connect, make_session)
+    # Not yet learnt either way: when in doubt, the surer wake word.
+    assert _wake_confidence_sent(bedroom, pi) == 0.75
+    computer.speaker_unheard = True
+    assert bedroom.playing_here() == []
+    assert _wake_confidence_sent(bedroom, pi) == 0.5
+    # Anything else in the room still counts, beside it.
+    brain.media = _playing(("media_player.devagent", "Desk PC", "Bedroom", "devagentplayer", None, "The Film"),
+                           ("media_player.bedroom_tv", "Bedroom TV", "Bedroom", "devtv", None))
+    assert bedroom.playing_here() == ["Bedroom TV"]
+    assert _wake_confidence_sent(bedroom, pi) == 0.75
+
+
+@pytest.mark.parametrize("found", [False, None], ids=["plays aloud", "not learnt yet"])
+def test_a_film_on_a_computer_which_hasnt_found_headphones_makes_the_pi_beside_it_surer(brain, connect, make_session,
+                                                                                         found):
+    bedroom, pi, computer = _pi_beside_a_pc_playing_a_film(brain, connect, make_session)
+    computer.speaker_unheard = found
+    assert bedroom.playing_here() == ["Desk PC"]
+    assert _wake_confidence_sent(bedroom, pi) == 0.75
+
+
+def test_a_film_on_a_computer_whose_satellite_isnt_connected_makes_the_pi_beside_it_surer(brain, connect, make_session):
+    bedroom, pi, computer = _pi_beside_a_pc_playing_a_film(brain, connect, make_session)
+    computer.speaker_unheard = True
+    assert _wake_confidence_sent(bedroom, pi) == 0.5
+    # Nova closed on the PC, or the PC's link lost: what it last found there is no longer known.
+    brain.connected_sessions = lambda: [bedroom]
+    assert bedroom.playing_here() == ["Desk PC"]
+    assert _wake_confidence_sent(bedroom, pi) == 0.75
+
+
+def test_headphones_at_one_computer_say_nothing_of_another_computers_player(brain, connect, make_session):
+    # Two PCs in Home Assistant and none chosen for the satellite: which is its own can't be told.
+    two = _registry(_agent_pc("devagent", "Desk PC"), _agent_pc("devother", "Study PC"))
+    bedroom, pi, computer = _pi_beside_a_pc_playing_a_film(brain, connect, make_session, registry=two)
+    computer.speaker_unheard = True
+    assert _wake_confidence_sent(bedroom, pi) == 0.75
+    # Chosen on the settings page, its own player is left out and the other PC's still counts.
+    brain.rooms.set_pc_device("pc", "devagent")
+    assert _wake_confidence_sent(bedroom, pi) == 0.5
+    brain.media = _playing(("media_player.devother", "Study PC", "Bedroom", "devotherplayer", None, "A Video"))
+    assert _wake_confidence_sent(bedroom, pi) == 0.75
+
+
+def test_headphones_found_count_for_nothing_until_home_assistants_registry_is_read(brain, connect, make_session):
+    bedroom, pi, computer = _pi_beside_a_pc_playing_a_film(brain, connect, make_session)
+    computer.speaker_unheard = True
+    for session in brain.connected_sessions():
+        session.home.snapshot = lambda: None
     assert _wake_confidence_sent(bedroom, pi) == 0.75
 
 

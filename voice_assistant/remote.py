@@ -641,6 +641,14 @@ class RemoteSatellite:
         # Whether that is because its microphone doesn't hear its speaker at all, as with
         # headphones on - False from a satellite which doesn't say.
         self.echo_unheard: bool = False
+        # What it last found, on this connection, of whether its microphone hears its speaker:
+        # True for not at all, as with headphones on, False for hears it, and None until it
+        # has found either - or once it has taken back what it found. Unlike echo_unheard it
+        # is kept when its canceller is let go: a computer measures only in a conversation,
+        # and what plays there afterwards is still in its user's ears. See
+        # Session.playing_here. Set by the brain: called, with nothing, each time it changes.
+        self.speaker_unheard: Optional[bool] = None
+        self.on_speaker_unheard: Optional[Callable[[], None]] = None
         # Whether it has been told a conversation is on there, as set_conversation last said - so a
         # wake's feed is as uncapped as the recording the satellite then sends for it.
         self.conversing: bool = False
@@ -1446,8 +1454,37 @@ class RemoteSatellite:
                     logger.info(f"The {self.name} satellite {taking} taking Nova's own sound out of what it hears")
             self.echo_ready = ready
             self.echo_unheard = unheard
+            self._note_speaker(ready, unheard)
         else:
             logger.warning(f"The {self.name} satellite sent echo_ready without true or false: {ascii(ready)[:40]}")
+
+    def _note_speaker(self, ready: bool, unheard: bool):
+        """
+        Keeps what the satellite last found of whether its microphone hears its speaker - see
+        speaker_unheard - and tells the brain when that changes.
+
+        Args:
+            ready: Whether its echo canceller is ready, as it has just said.
+            unheard: Whether that is because its microphone doesn't hear its speaker.
+        """
+        found = self.speaker_unheard
+        if ready:
+            found = unheard
+        elif self.conversing:
+            # Part way through a conversation its canceller is at work, so this is what it
+            # found taken back: headphones remembered from the last one, and then the speaker
+            # heard, which it hasn't yet lined up on. Outside one "not ready" only says its
+            # canceller has been let go, which is nothing about its speaker.
+            found = None
+        if found == self.speaker_unheard:
+            return
+        self.speaker_unheard = found
+        if self.on_speaker_unheard is not None:
+            try:
+                self.on_speaker_unheard()
+            except Exception:
+                # Never the end of reading the satellite: only this change went unpassed.
+                logger.exception(f"Couldn't pass on what the {self.name} satellite found of its speaker")
 
     def _cut_in(self, message: Dict, payload: bytes):
         """The user pressed over a reply while the recording being sent was open: sets the feed's cut_in."""
