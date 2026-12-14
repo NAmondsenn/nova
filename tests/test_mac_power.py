@@ -1,5 +1,6 @@
 """Tests for the Mac's power words, done by the Mac itself - nothing here runs pmset or osascript."""
 
+import logging
 import subprocess
 
 import pytest
@@ -76,10 +77,26 @@ def test_may_control_asks_system_events_something_harmless():
     assert run.commands == [(["osascript", "-e", 'tell application "System Events" to count processes'],
                              {"check": True, "timeout": 3, "capture_output": True})]
     assert mac_power.CHECK_WAIT < 5
-    # Refused Automation, osascript missing, or macOS's own prompt still up: not allowed.
-    for fails in (subprocess.CalledProcessError(1, ["osascript"]), FileNotFoundError("osascript"),
-                  subprocess.TimeoutExpired(["osascript"], 3)):
+    # Refused Automation, or osascript missing: not allowed.
+    for fails in (subprocess.CalledProcessError(1, ["osascript"]), FileNotFoundError("osascript")):
         assert mac_power.may_control(run=FakeRun(fails=fails)) is False
+
+
+def test_a_look_which_runs_out_of_time_is_no_answer_and_not_a_refusal(caplog):
+    # A slow start of System Events, or macOS's own prompt still up, was told as a permission
+    # he hadn't given - which he may well have.
+    with caplog.at_level(logging.INFO):
+        assert mac_power.may_control(run=FakeRun(fails=subprocess.TimeoutExpired(["osascript"], 3))) is None
+    assert "System Events didn't answer within 3 seconds whether Nova may tell it what to do" in caplog.text
+    assert "may not" not in caplog.text
+
+    # A refusal is logged with macOS's own number for it, where osascript gave one, and nothing else of what it said.
+    caplog.clear()
+    refused = subprocess.CalledProcessError(1, ["osascript"], stderr=b"32:37: execution error: Not authorised to "
+                                            b"send Apple events to System Events. (-1743)\n")
+    assert mac_power.may_control(run=FakeRun(fails=refused)) is False
+    assert "Nova may not tell System Events what to do (CalledProcessError, -1743)" in caplog.text
+    assert "Apple events" not in caplog.text
 
 
 def test_the_microphone_pane_is_opened_by_its_address():

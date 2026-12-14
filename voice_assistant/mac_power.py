@@ -19,6 +19,7 @@ has refused it (open_pane), as the menu's line saying so does.
 
 import ctypes
 import logging
+import re
 import subprocess
 from typing import Any, Callable, Optional
 
@@ -31,8 +32,14 @@ COMMAND_WAIT = 10
 # The most seconds the look at whether System Events may be told is waited for - short, as it's
 # made before the brain answers, and under the brain's own wait for that answer (COMPUTER_WAIT,
 # 5), so the reason is what he hears. While macOS's own prompt for the permission is up, the
-# look runs out and he is told where to allow it; once he has, the next shut down works.
+# look runs out, and so it does when System Events is only slow to start: he is told the Mac
+# didn't answer, and to allow it if macOS is asking, which is not a permission refused.
 CHECK_WAIT = 3
+
+# macOS's own number for an Apple event it didn't allow (-1743) or would have to ask about
+# (-1744), as osascript ends what it says of a refusal - kept for the log, so refusals can be
+# counted apart from anything else which made osascript fail.
+REFUSAL_NUMBER = re.compile(rb"\((-174[34])\)")
 
 # A harmless question which System Events itself has to answer, so it fails just as a shut down
 # would without Automation. Not "get name": AppleScript answers an app's name, version, id and
@@ -80,7 +87,7 @@ def _lock_screen() -> None:
         raise OSError(f"SACLockScreenImmediate failed ({failed})")
 
 
-def may_control(run: Callable[..., Any] = subprocess.run) -> bool:
+def may_control(run: Callable[..., Any] = subprocess.run) -> Optional[bool]:
     """
     Whether Nova may tell System Events what to do - so a shut down or restart it refuses is
     said, before the chime, rather than silently not done.
@@ -89,12 +96,23 @@ def may_control(run: Callable[..., Any] = subprocess.run) -> bool:
         run: Runs a command, as subprocess.run does - replaced by the tests.
 
     Returns:
-        True if System Events answered a harmless question within CHECK_WAIT seconds.
+        True if System Events answered a harmless question within CHECK_WAIT seconds; False if
+        osascript came back having failed, which is macOS refusing Nova the Automation of it
+        (or osascript not being there); and None if there was no answer in that time - macOS's
+        own prompt for the permission being up, or System Events slow to start - which says
+        nothing of whether Nova may.
     """
     try:
         run(["osascript", "-e", CHECK_SCRIPT], check=True, timeout=CHECK_WAIT, capture_output=True)
+    except subprocess.TimeoutExpired:
+        logger.info(f"System Events didn't answer within {CHECK_WAIT} seconds whether Nova may tell it what to do")
+        return None
     except (OSError, subprocess.SubprocessError) as e:
-        logger.warning(f"Nova may not tell System Events what to do ({type(e).__name__})")
+        # Only macOS's number for the refusal: the rest of what osascript says is localised, and its own.
+        said = getattr(e, "stderr", None)
+        number = REFUSAL_NUMBER.search(said) if isinstance(said, bytes) else None
+        logger.warning(f"Nova may not tell System Events what to do ({type(e).__name__}"
+                       f"{', ' + number.group(1).decode() if number else ''})")
         return False
     return True
 

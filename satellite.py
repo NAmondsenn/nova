@@ -296,12 +296,21 @@ FEISHIN_FIELDS = ("ids", "index", "position", "paused", "percent", "on", "mode")
 NOT_HERE = "That's not on this computer any more."
 COULDNT_OPEN = "That couldn't be opened."
 NOTHING_TO_CLOSE = "There's nothing to close."
+# What Nova says when macOS hasn't allowed it something, each in one shape: what it isn't
+# allowed to do yet, then the whole path to where it is allowed (the microphone's is the
+# brain's own to say - session.SATELLITE_SAYS - as nothing was asked of this computer then).
 # "Close this" on a Mac, which presses the window's close button only once Nova is allowed
 # the Accessibility API - see mac_windows.
-NEEDS_ACCESS = "Nova needs Accessibility, in System Settings, to close a window."
-# Shutting down or restarting a Mac which hasn't let Nova tell System Events what to do - see mac_power.
-NEEDS_AUTOMATION = ("I need permission to control System Events for that. It's in System Settings, "
-                    "Privacy and Security, Automation.")
+NEEDS_ACCESS = ("I'm not allowed to close windows yet. Allow Nova in System Settings, Privacy and Security, "
+                "Accessibility.")
+# Shutting down or restarting a Mac which hasn't let Nova tell System Events what to do - see
+# mac_power - with what it was asked to do, by its power word.
+NEEDS_AUTOMATION = "I'm not allowed to {doing} yet. Allow Nova in System Settings, Privacy and Security, Automation."
+POWER_DOING = {"off": "shut the Mac down", "restart": "restart the Mac"}
+# And when the look at whether it may got no answer in time: macOS's own prompt for that
+# permission is up, which he can answer there and then, or System Events is only slow.
+MAC_DIDNT_ANSWER = ("The Mac didn't answer. If it is asking whether Nova may control System Events, allow it, then "
+                    "say that again.")
 NOTHING_TO_HIDE = "There's nothing to hide."
 NO_VOLUME = "This computer's volume can't be changed."
 NO_MICROPHONE = "This computer's microphone can't be changed."
@@ -2850,15 +2859,19 @@ class Satellite:
         the brain can play the chime before a shut down. Anywhere but a Mac it's refused, as the
         PC's power is HASS.Agent's. With check, it's only asked whether it may - which for shut
         down and restart is whether System Events will take it, so a refusal is said rather than
-        chimed. The brain checks first, so the real one isn't checked again: that would only hold
-        it up after the chime.
+        chimed, and so is the Mac not answering in time, which is not told as a refusal. The
+        brain checks first, so the real one isn't checked again: that would only hold it up
+        after the chime.
         """
         kind = message.get("kind")
         if not _on_mac() or kind not in protocol.POWER_KINDS:
             return {"error": CANT_DO}, None
         if message.get("check") is True:
-            if kind in mac_power.NEEDS_AUTOMATION and not mac_power.may_control():
-                return {"error": NEEDS_AUTOMATION}, None
+            may = mac_power.may_control() if kind in mac_power.NEEDS_AUTOMATION else True
+            if may is None:
+                return {"error": MAC_DIDNT_ANSWER}, None
+            if not may:
+                return {"error": NEEDS_AUTOMATION.format(doing=POWER_DOING[kind])}, None
             return {"said": "Done."}, None
         logger.info(f"Doing the Mac's power word {kind}")
 

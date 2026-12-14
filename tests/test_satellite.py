@@ -6840,7 +6840,9 @@ def test_close_this_without_accessibility_says_so(brain, make, mac):
     pressable(brain, make)
     mac.windows.allowed = False
     assert ask_computer(brain, "computer-1", action="close_front")["error"] == satellite.NEEDS_ACCESS
-    assert satellite.NEEDS_ACCESS == "Nova needs Accessibility, in System Settings, to close a window."
+    # In the shape of every sentence about something macOS must allow, with the whole path.
+    assert satellite.NEEDS_ACCESS == ("I'm not allowed to close windows yet. Allow Nova in System Settings, "
+                                      "Privacy and Security, Accessibility.")
 
 
 class FakePermission:
@@ -7171,12 +7173,22 @@ def test_a_refused_shut_down_is_said_and_not_done(brain, make, mac, monkeypatch)
     monkeypatch.setattr(satellite.mac_power, "may_control", may_control)
     made = pressable(brain, make)
     # Without Automation of System Events: the check says why, before any chime, and nothing is done.
+    said = {"off": "I'm not allowed to shut the Mac down yet. Allow Nova in System Settings, Privacy and Security, "
+                   "Automation.",
+            "restart": "I'm not allowed to restart the Mac yet. Allow Nova in System Settings, Privacy and Security, "
+                       "Automation."}
+    for kind in ("off", "restart"):
+        assert made._on_computer("power", {"kind": kind, "check": True}) == ({"error": said[kind]}, None)
+    assert len(looked) == 2
+    # A look which got no answer in time is not told as a permission he hasn't given: macOS may
+    # be asking him there and then, or only be slow.
+    allowed[0] = None
     for kind in ("off", "restart"):
         assert made._on_computer("power", {"kind": kind, "check": True}) == (
-            {"error": satellite.NEEDS_AUTOMATION}, None)
-    assert satellite.NEEDS_AUTOMATION == ("I need permission to control System Events for that. It's in "
-                                          "System Settings, Privacy and Security, Automation.")
-    assert len(looked) == 2
+            {"error": "The Mac didn't answer. If it is asking whether Nova may control System Events, allow it, "
+                      "then say that again."}, None)
+    assert acted == []
+    del looked[2:]
     # The rest don't go through System Events, so aren't asked about it.
     assert made._on_computer("power", {"kind": "sleep", "check": True}) == ({"said": "Done."}, None)
     answer, then = made._on_computer("power", {"kind": "sleep"})
