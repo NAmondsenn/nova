@@ -647,7 +647,8 @@ test("with no topic for the phone, the section says so and never counts the phon
   assert.equal(shown.context.checkWords(), "Check the PC.");
   const texts = descendants(shown.node("passkeys")).map((one) => one.text).filter(Boolean);
   assert.equal(texts.includes("Phone"), true);
-  assert.equal(texts.includes("Your phone can't be asked yet: set Topic for sending things to your phone, "
+  // The setting's label quoted, as the page quotes a row's label elsewhere: bare, it read as a slip.
+  assert.equal(texts.includes("Your phone can't be asked yet: set “Topic for sending things to your phone” "
                               + "under Notifications."), true);
   // With the topic set, the phone is asked and nothing more is said.
   const set = page({ approvals: { ...APPROVALS, phone_topic: true } });
@@ -663,7 +664,7 @@ test("a new user with no passkey and no topic for the phone is told both", async
   await arrived(shown);
   await shown.context.loadApprovals();
   const texts = descendants(shown.node("passkeys")).map((one) => one.text).filter(Boolean);
-  assert.equal(texts.includes("No passkey yet. Set Topic for sending things to your phone, under Notifications, "
+  assert.equal(texts.includes("No passkey yet. Set “Topic for sending things to your phone” under Notifications, "
                               + "then add one on your phone, and it can approve big actions."), true);
   // And a passkey with no topic is no way to approve at all, which the list warns of.
   const kept = page({ approvals: { ...none, passkeys: APPROVALS.passkeys } });

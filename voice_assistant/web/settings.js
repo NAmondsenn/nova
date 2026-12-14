@@ -2106,7 +2106,8 @@ function addedOn(seconds) {
 }
 
 // What a passkey needs besides itself: the phone's topic, the one place its notification goes.
-const NO_PHONE_TOPIC = "set Topic for sending things to your phone, under Notifications";
+// Its row's label is quoted, as the page quotes one elsewhere, so it isn't read as a slip.
+const NO_PHONE_TOPIC = "set “Topic for sending things to your phone” under Notifications";
 
 // Draws the section from what /api/approvals said. Each list is drawn again only as it changes,
 // and not while one of its controls is held down.
