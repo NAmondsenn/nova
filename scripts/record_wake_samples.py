@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Record Wake Samples
-Records what Nova's voice check needs to learn from: you saying "Hey Nova", and the
+Records what Nova's voice check needs to learn from: you saying the wake word, and the
 sounds which must not wake it - a film playing, or you talking. They're recorded
 through Nova's own microphone and echo cancelling, so each one is just what the wake
 word model hears.
@@ -15,13 +15,14 @@ Stop Nova first, so it isn't listening as well, and start it again afterwards:
 There are three kinds, one for each run, and none of them ask you to type:
 
     hey-nova --count N --label close   Nova blips, then listens for 3 seconds, N
-                                       times, about 5 seconds apart. Say "Hey Nova"
-                                       after each blip. Each take's best wake word
-                                       score is shown, and one under 0.5 is taken
-                                       again, at most twice more, keeping the best.
-                                       0.5 is what training keeps - a take under it
-                                       wouldn't have woken Nova either - so the run
-                                       ends by saying how many reached it.
+                                       times, about 5 seconds apart. Say the wake
+                                       word after each blip. Each take's best wake
+                                       word score is shown, and one under 0.5 is
+                                       taken again, at most twice more, keeping the
+                                       best. 0.5 is what training keeps - a take
+                                       under it wouldn't have woken Nova either -
+                                       so the run ends by saying how many reached
+                                       it.
     film --seconds N                   Records N seconds of a film playing, with
                                        nobody talking, in 10 second files.
     talk --seconds N                   The same, for you talking normally without
@@ -287,7 +288,7 @@ def main():
     parser = argparse.ArgumentParser(description="Records what Nova's voice check needs to learn "
                                                  "from - see the top of this file.")
     kinds = parser.add_subparsers(dest="kind", required=True)
-    hey_nova = kinds.add_parser("hey-nova", help="you saying Hey Nova, after a blip")
+    hey_nova = kinds.add_parser("hey-nova", help="you saying the wake word, after a blip")
     hey_nova.add_argument("--count", type=_count, required=True,
                           help="how many takes")
     hey_nova.add_argument("--label", type=_label, required=True, help="how it's said, like close")
@@ -321,7 +322,9 @@ def main():
     try:
         if arguments.kind == "hey-nova":
             detector = WakeWordDetector(config=config, microphone=microphone)
-            show(f"Scoring with the '{detector.wake_word_key}' model. Say \"Hey Nova\" after each blip.")
+            # The words the model it loaded answers to: a stock word, where this install has no model of its own.
+            show(f"Scoring with the '{detector.wake_word_key}' model. Say \"{detector.wake_word_phrase}\" after "
+                 f"each blip.")
 
             record_hey_nova(arguments.count, arguments.label, wake_folder, lambda: play_blip(speaker),
                             lambda: listen_for_take(microphone, detector.model, detector.wake_word_key,
@@ -329,7 +332,7 @@ def main():
                             show=show)
         else:
             how = ("keep it quiet of anything but the film" if arguments.kind == "film"
-                   else "talk as you normally would, without saying Hey Nova")
+                   else "talk as you normally would, without saying the wake word")
             show(f"Recording {arguments.seconds:g} seconds as {arguments.label} - {how}.")
             reader = microphone.listen()
             record_stretch(arguments.seconds, arguments.label, wake_folder,

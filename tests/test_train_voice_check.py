@@ -204,7 +204,8 @@ def test_positives_are_only_the_moments_scoring_0_5_and_negatives_every_moment()
 
 def test_with_no_moment_of_hey_nova_at_0_5_it_says_so():
     quiet = [[(0.3, np.zeros((FRAMES, FEATURES), dtype=np.float32))]]
-    with pytest.raises(ValueError, match="0.5"):
+    # Of the wake word, whichever this install answers to: never a fixed "Hey Nova".
+    with pytest.raises(ValueError, match="no moment of a wake word recording or a pos clip scored 0.5 or more"):
         train.training_set(quiet, quiet)
 
 
@@ -230,6 +231,9 @@ def test_it_trains_from_the_labels_says_how_held_back_clips_did_and_writes_the_c
         assert f"  at {setting}, kept 6 of 6 requests (100%) and stopped 9 of 9 false wakes (100%)" in shown
     assert not any("never scored" in line for line in shown)
     assert any("1 marked drop and 1 not listed" in line for line in shown)
+    # The recordings are of the wake word, whichever this install answers to.
+    assert "Scoring 3 recordings of the wake word, 3 of other sounds and 20 clips..." in shown
+    assert not any("Hey Nova" in line for line in shown)
 
     # The check written loads, and tells the user's voice from the rest.
     assert stat.S_IMODE(os.stat(check_path).st_mode) == 0o600

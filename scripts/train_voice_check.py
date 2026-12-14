@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Train Voice Check
-Trains Nova's voice check - a check that it's you saying "Hey Nova", to tell you from a
+Trains Nova's voice check - a check that it's you saying the wake word, to tell you from a
 film - on what scripts/record_wake_samples.py recorded and on the wake clips the
 satellite kept, and saves it where the satellite loads it from. Run it on the Pi:
 
@@ -228,7 +228,7 @@ def training_set(positives: List[Steps], negatives: List[Steps]) -> Tuple[np.nda
     yes = [features for found in positives for score, features in found if score >= MIN_SCORE]
     no = [features for found in negatives for _, features in found]
     if not yes:
-        raise ValueError(f"no moment of a \"Hey Nova\" recording or a pos clip scored {MIN_SCORE} or "
+        raise ValueError(f"no moment of a wake word recording or a pos clip scored {MIN_SCORE} or "
                          f"more, so there's nothing of your voice to learn from")
     if not no:
         raise ValueError("there are no other sounds to learn from")
@@ -461,7 +461,7 @@ def train(wake_folder: str, labels_path: str, check_path: str, model: str, extra
     dropped = sum(labels.get(name) == "drop" for name in clips)
     unlisted = sum(name not in labels for name in clips)
 
-    show(f"Scoring {len(hey_nova)} recordings of \"Hey Nova\", {len(not_hey_nova)} of other sounds and "
+    show(f"Scoring {len(hey_nova)} recordings of the wake word, {len(not_hey_nova)} of other sounds and "
          f"{len(pos) + len(neg)} clips...")
     recordings = ([extract(os.path.join(wake_folder, HEY_NOVA_FOLDER, name)) for name in hey_nova],
                   [extract(os.path.join(wake_folder, NOT_HEY_NOVA_FOLDER, name)) for name in not_hey_nova])
@@ -477,7 +477,7 @@ def train(wake_folder: str, labels_path: str, check_path: str, model: str, extra
     previous = keep_previous(check_path)
     voice_check.save(data, check_path)
     last_passed = keep_last_passed(check_path, data if passed else None)
-    show(f"Trained on {len(hey_nova)} recordings of \"Hey Nova\", {len(not_hey_nova)} of other sounds, "
+    show(f"Trained on {len(hey_nova)} recordings of the wake word, {len(not_hey_nova)} of other sounds, "
          f"{len(pos)} clips marked pos and {len(neg)} marked neg - {dropped} marked drop and {unlisted} not "
          f"listed were left out.")
     show(f"Saved the check as {check_path}{f', and kept the last one as {previous}' if previous else ''}. "

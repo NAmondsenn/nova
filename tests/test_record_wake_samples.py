@@ -367,7 +367,7 @@ class Closable:
         self.closed += 1
 
 
-def _fake_voice_assistant(monkeypatch, tmp_path, samples, scores=()):
+def _fake_voice_assistant(monkeypatch, tmp_path, samples, scores=(), wake_word=("hey_nova", "Hey Nova")):
     """Stands in for the five modules main() imports late, and gives back what it opens."""
     opened = types.SimpleNamespace(played=[], microphone=None, speaker=None, model=None)
 
@@ -406,10 +406,11 @@ def _fake_voice_assistant(monkeypatch, tmp_path, samples, scores=()):
             pass
 
         def predict(self, chunk):
-            return {"hey_nova": self.scores.pop(0) if self.scores else 0.0}
+            return {wake_word[0]: self.scores.pop(0) if self.scores else 0.0}
 
     class Detector:
-        wake_word_key = "hey_nova"
+        # The model it scores with, and the words that model answers to.
+        wake_word_key, wake_word_phrase = wake_word
 
         def __init__(self, config, microphone):
             self.model = opened.model = Model()
@@ -451,7 +452,7 @@ def test_a_talk_run_says_what_to_do(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["record_wake_samples.py", "talk", "--seconds", "3", "--label", "kitchen"])
     wake.main()
     assert capsys.readouterr().out.splitlines()[0] == (
-        "Recording 3 seconds as kitchen - talk as you normally would, without saying Hey Nova.")
+        "Recording 3 seconds as kitchen - talk as you normally would, without saying the wake word.")
     assert os.listdir(tmp_path / "voice-samples" / "wake" / "not_hey_nova") == ["kitchen-001.wav"]
 
 
@@ -469,6 +470,20 @@ def test_a_hey_nova_run_blips_scores_and_closes_everything(tmp_path, monkeypatch
     assert opened.played == ["listening.wav"]
     assert opened.microphone.closed == 1 and opened.speaker.closed == 1
     out = capsys.readouterr().out.splitlines()
-    assert out[0].startswith("Scoring with the 'hey_nova' model")
+    assert out[0] == "Scoring with the 'hey_nova' model. Say \"Hey Nova\" after each blip."
     assert out[1] == "1 of 1: 0.90"
     assert out[-1].startswith("Done - 1 of 1 are good enough to train on.")
+
+
+def test_a_hey_nova_run_says_the_wake_word_this_install_answers_to(tmp_path, monkeypatch, capsys):
+    # With no model of its own a satellite listens for a stock word, and that is the word to record.
+    samples = np.full(CHUNK_SAMPLES, 16384, dtype=np.int16)
+    _fake_voice_assistant(monkeypatch, tmp_path, samples, scores=[0.9] + [0.0] * 200,
+                          wake_word=("hey_jarvis", "Hey Jarvis"))
+    monkeypatch.setattr(sys, "argv", ["record_wake_samples.py", "hey-nova", "--count", "1", "--label", "close"])
+
+    wake.main()
+
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == "Scoring with the 'hey_jarvis' model. Say \"Hey Jarvis\" after each blip."
+    assert out[1] == "1 of 1: 0.90"
