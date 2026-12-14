@@ -483,9 +483,15 @@ class Satellite:
         backend_config = config.section("backend")
         self.address = backend_config.get("address", "")
         self.password = os.getenv("NOVA_BACKEND_TOKEN", "")
-        if not self.address or not self.password:
-            raise ConfigError("A satellite needs its brain's address, as backend.address in config.yaml, "
-                              "and its password, as NOVA_BACKEND_TOKEN in ~/.config/nova/.env")
+        # Only what is missing, each with the file this install keeps it in - a PC's and a
+        # Mac's aren't the Pi's.
+        missing = []
+        if not self.address:
+            missing.append(f"its brain's address, as backend.address in {paths.CONFIG_FILE}")
+        if not self.password:
+            missing.append(f"its password, as NOVA_BACKEND_TOKEN in {paths.SECRETS_FILE}")
+        if missing:
+            raise ConfigError("A satellite needs " + ", and ".join(missing))
         self.hostname = socket.gethostname()
         self.name = backend_config.get("satellite") or self.hostname
         self.sample_rate = audio_config.get("sample_rate", 48000)
