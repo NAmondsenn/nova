@@ -2151,6 +2151,76 @@ def test_a_press_just_after_the_computer_woke_still_dismisses_at_once(brain, mak
     assert PHRASE not in made.speaker.files()
 
 
+def test_a_turn_the_computer_slept_through_ends_without_a_word(brain, make, asleep, tmp_path, caplog):
+    # The lid shut while Nova was answering: opened hours later, perhaps somewhere else, the
+    # computer said "I can't reach the server" aloud to a room which had asked nothing.
+    made = pressable(brain, make)
+    forgotten = noting_when_the_brain_is_forgotten(made)
+    made._pressed()
+    assert wait_for(lambda: len(brain.recordings()) >= 2)
+    brain.say("stop_listening")
+    assert wait_for(lambda: made._recording is None)
+    with caplog.at_level(logging.INFO, logger="satellite"):
+        asleep(600)
+        brain.drop()
+        assert forgotten.wait(5)
+        time.sleep(0.2)
+    assert PHRASE not in made.speaker.files()
+    # What rings by itself may ring again, as after the phrase.
+    assert "announcement" not in made.speaker.silenced
+    assert latency_lines(tmp_path)[-1]["outcome"] == "slept"
+    assert "Saying the brain can't be reached" not in caplog.text
+
+
+def test_a_recording_the_computer_slept_through_ends_without_a_word(brain, make, asleep, tmp_path):
+    made = pressable(brain, make)
+    made._pressed()
+    assert wait_for(lambda: len(brain.recordings()) >= 2)
+    asleep(600)
+    brain.drop()
+    assert wait_for(lambda: made._recording is None)
+    assert wait_for(lambda: saved_whole(tmp_path / "latency.jsonl"))
+    time.sleep(0.2)
+    assert PHRASE not in made.speaker.files()
+    assert latency_lines(tmp_path)[-1]["outcome"] == "slept"
+
+
+def test_an_answer_the_computer_slept_through_ends_without_a_word(brain, make, asleep):
+    made = make()
+    forgotten = noting_when_the_brain_is_forgotten(made)
+    assert wait_for(lambda: connected(made) and made.wake.listening)
+    made.wake.say()
+    assert wait_for(lambda: len(brain.recordings()) >= 2)
+    brain.say("stop_listening")
+    assert wait_for(lambda: made.wake.listening)
+    # A question, and the answer to it on its way.
+    sent = len(brain.recordings())
+    brain.say("listen")
+    assert wait_for(lambda: len(brain.recordings()) >= sent + 2)
+    asleep(600)
+    brain.drop()
+
+    assert forgotten.wait(5)
+    assert wait_for(lambda: made.wake.listening)
+    time.sleep(0.2)
+    assert PHRASE not in made.speaker.files()
+
+
+def test_the_log_says_each_time_the_phrase_is_played(brain, make, caplog):
+    # So how often a satellite says it can't reach the brain can be counted.
+    made = make()
+    assert wait_for(lambda: connected(made) and made.wake.listening)
+    with caplog.at_level(logging.INFO, logger="satellite"):
+        made.wake.say()
+        assert wait_for(lambda: len(brain.recordings()) >= 2)
+        brain.say("stop_listening")
+        assert wait_for(lambda: made.wake.listening)
+        brain.drop()
+        assert wait_for(lambda: PHRASE in made.speaker.files())
+    said = [record for record in caplog.records if record.getMessage() == "Saying the brain can't be reached"]
+    assert len(said) == 1 and said[0].levelno == logging.INFO
+
+
 def test_losing_the_brain_during_a_pressed_recording_says_the_phrase(brain, make):
     made = pressable(brain, make)
     made._pressed()

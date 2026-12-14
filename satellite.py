@@ -654,6 +654,9 @@ class Satellite:
         # the recording's end until its allow, at the end of the turn. Losing the brain
         # then says the phrase, as losing it part way through a recording does.
         self._turn_open = False
+        # When the recording of the turn under way began, by time.monotonic: a turn the
+        # computer has slept since is lost without the phrase - see _tell_of_the_lost_turn.
+        self._turn_from = 0.0
         # The last wake's timing, until its reply starts to play or its turn ends.
         self._timeline: Optional[Timeline] = None
         # The report of what happened while the brain was away, and what was still
@@ -1120,6 +1123,8 @@ class Satellite:
         recording = None
         if pressed:
             self._wait_out_a_wake()
+        # After that wait: the sleep it waited out isn't one this turn was lost to.
+        began = time.monotonic()
         with self._waking:
             # Without waiting for the lock, which is held while the brain is sent to - up
             # to 2 seconds on a full socket, with the reply, what rings and the music
@@ -1134,6 +1139,7 @@ class Satellite:
                     each.playback.paused = True
             with self._lock:
                 self._start_timeline()
+                self._turn_from = began
                 dismissing = self.ringer.ringing
                 if dismissing:
                     # While the brain is away, the wake word dismisses what rings, and that's all.
@@ -1171,6 +1177,8 @@ class Satellite:
             self.speaker.play_file(os.path.join(self.sounds_folder, PRESS_SOUND),
                                    volume=self.state.volume("general"))
         ended = "dropped" if recording is None else self._send_recording(start, heard_at - start, recording)
+        # Only a recording which was under way: a press with no brain to begin with is told so.
+        slept = ended == "dropped" and recording is not None and self.link.slept_since(began)
         with self._lock:
             # The brain asked to hear an answer while this was being sent, having
             # finished a question just as the wake word was said - and this recording,
@@ -1178,11 +1186,11 @@ class Satellite:
             # ten seconds of nobody talking, with the wake word going unheard.
             self._listen_from = None
             if ended == "dropped":
-                self._save_timeline(outcome="no_brain")
+                self._save_timeline(outcome="slept" if slept else "no_brain")
         if ended == "dropped":
             # No turn follows, nor perhaps a disconnect, if the brain went just as this began.
             self._mute_mic_again()
-            self._say_cant_reach()
+            self._tell_of_the_lost_turn(slept)
 
     def _wait_out_a_wake(self):
         """
@@ -1207,14 +1215,16 @@ class Satellite:
 
     def _send_follow_up(self):
         """Sends the brain the user's answer to its question, from the moment it asked to hear it."""
+        began = time.monotonic()
         with self._lock:
             start, self._listen_from = self._listen_from, None
             if start is None:
                 return
             recording = self._recording = _Recording(self._listen_recording, open=self._listen_open)
             self._turn_open = False
+            self._turn_from = began
         if self._send_recording(start, 0, recording) == "dropped":
-            self._say_cant_reach()
+            self._tell_of_the_lost_turn(self.link.slept_since(began))
 
     def _send_recording(self, start: int, pre_roll: int, stopped: _Recording) -> str:
         """
@@ -1289,7 +1299,26 @@ class Satellite:
         Says the brain can't be reached, in the brain's own recorded voice, and lets
         what rings by itself ring again - which the brain would have, had it answered.
         """
+        # So how often it is said can be counted from the log.
+        logger.info("Saying the brain can't be reached")
         self.phrase.play(self.speaker, self.state.volume("general"))
+        self.speaker.allow("announcement")
+
+    def _tell_of_the_lost_turn(self, slept: bool):
+        """
+        Ends a turn the brain was lost in: by saying it can't be reached - see _say_cant_reach
+        - unless the computer slept through the turn. A lid shut while Nova was answering is
+        opened hours later, perhaps somewhere else, and the phrase would be said aloud to a
+        room which asked nothing: that turn ends without a word.
+
+        Args:
+            slept: Whether the computer has slept since the turn began.
+        """
+        if not slept:
+            self._say_cant_reach()
+            return
+        logger.info("The computer slept part way through a turn, so nothing is said of losing the brain")
+        # As after the phrase.
         self.speaker.allow("announcement")
 
     def _start_timeline(self):
@@ -3204,7 +3233,7 @@ class Satellite:
         """
         Stops what the brain was playing, which nothing will now come to finish or
         stop - and says the brain can't be reached, if it went with the user waiting
-        for its answer.
+        for its answer and the computer awake.
         """
         # Nothing is left to say the other satellite has stopped speaking.
         self._quiet_until = 0.0
@@ -3220,8 +3249,10 @@ class Satellite:
             # the next brain.
             self._handing_over = None
             waiting, self._turn_open = self._turn_open and not self._stopping, False
+            # Whether the turn went with a sleep, which nobody is waiting on the answer to.
+            slept = waiting and self.link.slept_since(self._turn_from)
             if waiting:
-                self._save_timeline(outcome="no_brain")
+                self._save_timeline(outcome="slept" if slept else "no_brain")
         for each in playing:
             each.playback.stop()
             each.let_go()
@@ -3233,7 +3264,7 @@ class Satellite:
         if waiting:
             # After the brain's own sounds have stopped, so it isn't stopped with them.
             # It lets the alarms ring again too.
-            self._say_cant_reach()
+            self._tell_of_the_lost_turn(slept)
             return
         # The brain may have silenced the alarms while it talked to the user, and can't
         # let them ring again now - when the satellite's own copy may need to.
