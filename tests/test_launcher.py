@@ -410,7 +410,7 @@ def test_the_launcher_takes_off_exactly_what_the_satellites_log_puts_before_a_li
     from voice_assistant.logging_setup import setup_logging
 
     monkeypatch.setattr(threading, "excepthook", threading.excepthook)
-    handlers = setup_logging(str(tmp_path / "smart_assistant.log"))
+    handlers = setup_logging(str(tmp_path / "satellite.log"))
     try:
         record = logging.LogRecord("__main__", logging.ERROR, "satellite.py", 1, "A satellite needs its password",
                                    None, None)

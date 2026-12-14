@@ -38,7 +38,7 @@ from voice_assistant.echo import make_echo_canceller
 from voice_assistant.fallback import AlarmCopy, FallbackRinger, Phrase, StateCopy
 from voice_assistant.feishin_remote import PORT as FEISHIN_PORT
 from voice_assistant.feishin_remote import FeishinRemote
-from voice_assistant.logging_setup import setup_logging
+from voice_assistant.logging_setup import OLD_LOGS_KEPT, setup_logging
 from voice_assistant.mac_auth import TouchID
 from voice_assistant.mac_media import MacMedia
 from voice_assistant.machine import downloads_folder, machine_kind
@@ -3997,11 +3997,49 @@ def _run_on_mac() -> int:
                         on_terminate=lambda made: made.quitting())
 
 
+# The satellite's log, in the logs folder: the file the README and the soak monitor point to.
+# It was OLD_LOG_NAME, from a name the project had before Nova.
+LOG_NAME = "satellite.log"
+OLD_LOG_NAME = "smart_assistant.log"
+
+
+def _move_old_log(folder: str) -> bool:
+    """
+    Moves an install's log, and the trimmed copies kept beside it, from OLD_LOG_NAME to
+    LOG_NAME the first time the satellite starts under the new name - so its history stays
+    in the one file a user is sent to, and no file of the old name is left lying beside it.
+    Once there is a log of the new name nothing is moved: code from before, after an update
+    taken back, writes the old name again for a while, and that is left as it is rather than
+    put in the middle of the new one.
+
+    Args:
+        folder: The logs folder.
+
+    Returns:
+        Whether anything was moved.
+    """
+    if os.path.exists(os.path.join(folder, LOG_NAME)):
+        return False
+    moved = False
+    for suffix in [""] + [f".{number}" for number in range(1, OLD_LOGS_KEPT + 1)]:
+        old, new = os.path.join(folder, OLD_LOG_NAME + suffix), os.path.join(folder, LOG_NAME + suffix)
+        if os.path.exists(old) and not os.path.exists(new):
+            try:
+                os.rename(old, new)
+                moved = True
+            except OSError:
+                # Left where it is, and the log starts afresh: nothing is lost.
+                pass
+    return moved
+
+
 def main():
     """Runs the satellite until it is stopped, or says why it can't start."""
     paths.make_folders()
-    # The log the README and the soak monitor point to.
-    setup_logging(os.path.join(paths.LOGS_DIR, "smart_assistant.log"))
+    moved = _move_old_log(paths.LOGS_DIR)
+    setup_logging(os.path.join(paths.LOGS_DIR, LOG_NAME))
+    if moved:
+        logger.info(f"Moved the log from {OLD_LOG_NAME}, its name before 1.0.0, to {LOG_NAME}")
     # The satellite's password, the one secret it keeps - see paths.py.
     paths.load_secrets()
     if sys.platform == "darwin":

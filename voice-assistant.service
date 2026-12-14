@@ -57,7 +57,7 @@ KillSignal=SIGTERM
 TimeoutStopSec=20
 
 # Logs to the user's journal.
-# The satellite also keeps its own log, smart_assistant.log, in ~/.local/share/nova/logs.
+# The satellite also keeps its own log, satellite.log, in ~/.local/share/nova/logs.
 StandardOutput=journal
 StandardError=journal
 

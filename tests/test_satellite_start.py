@@ -58,13 +58,16 @@ def test_a_satellite_with_no_address_names_the_settings_file_and_only_what_is_mi
 
 # Starting, as run as a program
 
-def _start(monkeypatch, make_satellite, config=None):
-    """Runs satellite.main with the satellite made by make_satellite, and gives what it exits with."""
+def _start(monkeypatch, make_satellite, config=None, logs=None):
+    """
+    Runs satellite.main with the satellite made by make_satellite, and gives what it exits with.
+    Given a list as logs, the path of each log it opens is put in it.
+    """
     monkeypatch.setattr(satellite, "Satellite", make_satellite)
     monkeypatch.setattr(satellite, "Config", config or (lambda: "settings"))
     monkeypatch.setattr(satellite.paths, "make_folders", lambda: None)
     monkeypatch.setattr(satellite.paths, "load_secrets", lambda: None)
-    monkeypatch.setattr(satellite, "setup_logging", lambda path: None)
+    monkeypatch.setattr(satellite, "setup_logging", (logs if logs is not None else []).append)
     monkeypatch.setattr(satellite.signal, "signal", lambda kind, handler: None)
     with pytest.raises(SystemExit) as stopped:
         satellite.main()
@@ -140,6 +143,40 @@ def test_a_satellite_which_stops_itself_keeps_the_code_it_stopped_with(monkeypat
     with caplog.at_level("ERROR", logger=satellite.logger.name):
         assert _start(monkeypatch, Stopped) == 11
     assert caplog.records == []
+
+
+def test_the_satellites_log_is_satellite_log_and_an_installs_old_log_is_moved_to_it_at_its_first_start(
+        monkeypatch, tmp_path, caplog):
+    # It was smart_assistant.log, on the Pi, the PC and the Mac: a name from two names ago.
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    for suffix, text in (("", "newest"), (".1", "older"), (".3", "oldest")):
+        (logs / f"smart_assistant.log{suffix}").write_text(text)
+    monkeypatch.setattr(satellite.paths, "LOGS_DIR", str(logs))
+    opened = []
+
+    with caplog.at_level("INFO", logger=satellite.logger.name):
+        assert _start(monkeypatch, _no_password, logs=opened) == 78
+
+    assert opened == [str(logs / "satellite.log")]
+    assert sorted(os.listdir(logs)) == ["satellite.log", "satellite.log.1", "satellite.log.3"]
+    assert [(logs / name).read_text() for name in ("satellite.log", "satellite.log.1", "satellite.log.3")] == [
+        "newest", "older", "oldest"]
+    assert "Moved the log from smart_assistant.log, its name before 1.0.0, to satellite.log" in caplog.text
+
+
+def test_once_there_is_a_log_of_the_new_name_an_old_one_is_left_as_it_is(monkeypatch, tmp_path):
+    # Written by code from before, after an update was taken back: nothing is overwritten or mixed in.
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "satellite.log").write_text("new")
+    (logs / "smart_assistant.log").write_text("old")
+    monkeypatch.setattr(satellite.paths, "LOGS_DIR", str(logs))
+
+    assert _start(monkeypatch, _no_password) == 78
+
+    assert (logs / "satellite.log").read_text() == "new"
+    assert (logs / "smart_assistant.log").read_text() == "old"
 
 
 # On a computer, the grey icon
