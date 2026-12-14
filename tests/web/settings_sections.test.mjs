@@ -575,7 +575,8 @@ test("the approvals section is hidden through npm", async () => {
   await shown.context.loadApprovals();
   assert.equal(shown.node("approvals-body").hidden, true);
   assert.equal(shown.node("approvals-npm").hidden, false);
-  assert.equal(HTML.includes(`<p class="panel note" id="approvals-npm" hidden>Only at the page's Tailscale address.</p>`), true);
+  // As Nova says it of anything of Approvals' asked for there: settings_page.py's ONLY_TAILNET.
+  assert.equal(HTML.includes(`<p class="panel note" id="approvals-npm" hidden>Approvals are only at the page's Tailscale address.</p>`), true);
   assert.equal(shown.node("line-approvals").textContent, "Only at the page's Tailscale address");
   // Nor is Nova asked, which would refuse it.
   assert.equal(shown.asked.includes("/api/approvals"), false);

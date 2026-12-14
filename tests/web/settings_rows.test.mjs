@@ -1659,7 +1659,7 @@ test("a PC choice is shown only when Home Assistant lists more than one PC", asy
   const shown = page({ state: { ...STATE, satellites: two, satellite: null },
                        choices: choices([{ device: "desk", name: "Desk" }, { device: "laptop", name: "Laptop" }]) });
   const choose = (row) => {
-    const label = row.querySelectorAll("label").find((one) => one.textContent.startsWith("HASS.Agent PC"));
+    const label = row.querySelectorAll("label").find((one) => one.textContent.startsWith("Which PC in Home Assistant"));
     return label ? label.querySelector("select") : undefined;
   };
   await shown.context.load();
@@ -1681,6 +1681,34 @@ test("a PC choice is shown only when Home Assistant lists more than one PC", asy
     await one.context.loadHomeChoices();
     assert.equal(choose(satelliteRow(one, "pc")), undefined);
   }
+});
+
+test("Status's tile for speech to text says how it is, as the others do, with the model's name as its small line", async () => {
+  // Its value was "Nemotron", a model's name, where the tiles beside it say "Listening" and "1.8s".
+  const tiles = async (speechToText) => {
+    const shown = page({ state: { ...STATE, status: { ...STATE.status, speech_to_text: speechToText } } });
+    await shown.context.load();
+    return shown.node("status").children[2];
+  };
+  const parts = (tile) => ["label", "value", "detail"].map((name) => tile.querySelector(`.${name}`).textContent).join("|");
+  assert.equal(parts(await tiles("ready")), "Speech to text|Ready|Nemotron, on the brain");
+  assert.equal(parts(await tiles("missing")), "Speech to text|Missing|Nemotron, on the brain");
+});
+
+test("the page says its public address and spells Nginx Proxy Manager out once, never NPM", () => {
+  // "Page password (for NPM)" and "its NPM address" said nothing to someone who has not set that up.
+  const words = HTML.replace(/<!--[\s\S]*?-->/g, "");
+  assert.equal(/NPM/.test(words), false);
+  assert.equal(words.split("Nginx Proxy Manager").length - 1, 1);
+  assert.equal(words.includes("The page password is only for the page's public address (through Nginx Proxy Manager): it lets "
+    + "you in there, and a new one logs out every other device using it."), true);
+  assert.equal(words.includes(">Approvals are only at the page's Tailscale address.</p>"), true);
+  const shown = page();
+  shown.context.showPagePassword({ route: "tailnet", set: false });
+  assert.equal(shown.node("page-password").querySelector("label").textContent, "Page password (for the public address)");
+  // No word a person reads in the script has it either: only its notes do.
+  const read = SCRIPT.split("\n").filter((line) => !line.trim().startsWith("//")).join("\n");
+  assert.equal(/NPM|Nginx/.test(read), false);
 });
 
 test("a Mac which opens things is never asked which PC in Home Assistant it is", async () => {

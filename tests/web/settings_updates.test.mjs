@@ -167,11 +167,13 @@ test("each state of a satellite is said in words", () => {
   assert.doesNotMatch(said(row({ state: "failed", reason: "It wouldn't start" })), /Failed:/);
   // The reason on a line beneath the state, not run on after it.
   assert.deepEqual(details(row({ state: "failed", reason: "It wouldn't start" })).slice(-2), ["Failed", "It wouldn't start"]);
-  assert.match(said(row({ state: "old" })), /Old: update by hand once/);
-  // The Mac, until it has an installer: nothing to do and nothing out of date.
+  // In words which say what to do, and what it means: they were "Old: update by hand once" and "Updated by
+  // its own deploy".
+  assert.equal(details(row({ state: "old" })).at(-1), "Too old to update itself: set it up again once");
+  // A Mac whose app takes no update: nothing out of date, and Update Nova passes it by.
   const mac = row({ state: "own_deploy" });
-  assert.match(said(mac), /Updated by its own deploy/);
-  assert.doesNotMatch(said(mac), /Old|Unknown/);
+  assert.equal(details(mac).at(-1), "Updated by hand, not by Update Nova");
+  assert.doesNotMatch(said(mac), /old|Unknown|deploy/);
   assert.deepEqual(commands(mac), []);
   const needs = row({ state: "needs_you", reason: "A package is missing", command: "pip install thing" });
   assert.match(said(needs), /Needs you/);
@@ -492,12 +494,16 @@ test("a brain waiting for Nova to be free says for what, beneath Updating, and c
   assert.doesNotMatch(brainRow().textContent, /Waiting for Nova/);
 });
 
-test("a row names Nova's release before the commit when it is known, and shows the commit alone when not", () => {
+test("a row leads with Nova's release, or that it isn't known, and never shows a commit's id alone", () => {
   const shown = page();
   shown.context.showUpdates(updates({ versions: { brain: { ...BRAIN, release: "0.9.0" }, satellites: [
-    { ...PI, release: "0.8.1" }, { ...PC, release: null }] } }));
+    { ...PI, release: "0.8.1" }, { ...PC, release: null }, { ...PC, name: "mac", release: null, date: null },
+    { ...PC, name: "old", version: null, short: "unknown", release: null, date: null }] } }));
   const lines = rows(shown).map((row) => details(row)[0]);
   assert.equal(lines[0], "Nova 0.9.0 \u00b7 bbbbbbb, 26 Nov");
   assert.equal(lines[1], "Nova 0.8.1 \u00b7 aaaaaaa, 20 Nov");
-  assert.equal(lines[2], "ccccccc, 25 Nov");
+  // It was "ccccccc, 25 Nov", which says nothing to someone who doesn't know what a commit is.
+  assert.equal(lines[2], "Version not known \u00b7 ccccccc, 25 Nov");
+  assert.equal(lines[3], "Version not known \u00b7 ccccccc");
+  assert.equal(lines[4], "Version not known");
 });

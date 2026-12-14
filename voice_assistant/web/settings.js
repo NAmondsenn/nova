@@ -747,9 +747,10 @@ const UPDATE_STATES = {
   updating: ["Updating", "warning"],
   failed: ["Failed", "bad"],
   needs_you: ["Needs you", "bad"],
-  old: ["Old: update by hand once", "off"],
-  // The Mac, which its own deploy updates until it has an installer, so Update Nova passes it by.
-  own_deploy: ["Updated by its own deploy", "off"],
+  // One whose code is from before satellites could update themselves, until it is set up again.
+  old: ["Too old to update itself: set it up again once", "off"],
+  // A Mac whose app takes no update - from before it could, or run from a checkout - so Update Nova passes it by.
+  own_deploy: ["Updated by hand, not by Update Nova", "off"],
   // The brain's last update, which never began as Nova was busy.
   busy: ["Didn't start", "warning"],
 };
@@ -823,8 +824,8 @@ function commandLine(command) {
   return line;
 }
 
-// One machine's row: its name, its commit and date, and its state in words - with, for one which
-// needs him, why and each command to run. Everything a satellite sent goes in as text.
+// One machine's row: its name, Nova's release with its commit and date, and its state in words - with,
+// for one which needs him, why and each command to run. Everything a satellite sent goes in as text.
 function updateRow(machine) {
   const [word, mood] = UPDATE_STATES[machine.state] || ["Unknown", "off"];
   const row = element("li");
@@ -832,8 +833,11 @@ function updateRow(machine) {
   what.append(machine.name);
   // Never "Away", which is where a computer is and not whether the brain has it.
   if (machine.offline) what.append(element("span", "Not connected", "badge"));
-  const commit = machine.version ? [machine.short, commitDate(machine.date)].filter(Boolean).join(", ") : "Version not known";
-  const version = machine.version && machine.release ? `Nova ${machine.release} \u00b7 ${commit}` : commit;
+  // Never a commit's id alone, which says nothing to someone who doesn't know what one is: Nova's release
+  // leads, or that it isn't known, as it isn't for a commit the brain's own copy of the code doesn't have.
+  const commit = [machine.short, commitDate(machine.date)].filter(Boolean).join(", ");
+  const release = machine.release ? `Nova ${machine.release}` : "Version not known";
+  const version = machine.version ? `${release} \u00b7 ${commit}` : "Version not known";
   what.append(element("span", version, "detail version"));
   const state = element("span", undefined, "detail state");
   state.append(dot(mood));
@@ -1243,10 +1247,11 @@ function tile(about) {
 
 // Where what's said is turned into text.
 function hearing(speechToText) {
-  // Nemotron, on the brain, which hears every satellite.
-  const about = { icon: "i-server", label: "Speech to text", value: "Nemotron" };
-  if (speechToText === "ready") return { ...about, detail: "On the brain - ready", mood: "good" };
-  return { ...about, detail: "On the brain - missing", mood: "bad", words: "Speech to text is missing" };
+  // How it is, as the other tiles say - with the model's name, Nemotron, on the brain, which hears every
+  // satellite, as its small line.
+  const about = { icon: "i-server", label: "Speech to text", detail: "Nemotron, on the brain" };
+  if (speechToText === "ready") return { ...about, value: "Ready", mood: "good" };
+  return { ...about, value: "Missing", mood: "bad", words: "Speech to text is missing" };
 }
 
 function notifications(ntfy) {
@@ -1551,7 +1556,7 @@ function showSatellites(state) {
             return load();
           }));
         wrap.append(select, icon("i-chevron"));
-        pc.append(element("span", "HASS.Agent PC"), wrap);
+        pc.append(element("span", "Which PC in Home Assistant"), wrap);
         actions.append(pc);
       }
     }
@@ -3751,8 +3756,8 @@ function keyTile(key) {
   return form;
 }
 
-// The page's own password, for its NPM address - drawn from /api/login-state, which
-// says only whether it's set.
+// The page's own password, for its public address, through Nginx Proxy Manager (NPM) - drawn from
+// /api/login-state, which says only whether it's set.
 function showPagePassword(state) {
   const shown = document.getElementById("page-password");
   // Not while it's being put in.
@@ -3764,7 +3769,7 @@ function showPagePassword(state) {
 // left open on a device can't lock you out - and a password manager may offer to keep it.
 function pagePasswordTile(state) {
   const form = element("form", undefined, "tile key");
-  const label = element("label", "Page password (for NPM)");
+  const label = element("label", "Page password (for the public address)");
   label.htmlFor = "page-password-new";
   const shownState = element("span", undefined, "state");
   shownState.append(dot(state.set ? "good" : "off"), state.set ? "Set" : "Not set");
