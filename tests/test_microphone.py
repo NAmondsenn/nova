@@ -582,3 +582,55 @@ def test_asking_a_mac_for_the_microphone_passes_on_his_answer():
     av.AVCaptureDevice.handler(1)
     av.AVCaptureDevice.handler(0)
     assert answers == [True, False]
+
+
+def test_a_read_can_be_given_up_while_the_microphone_gives_nothing(streams):
+    # With no microphone a read waited for ever, and so did whatever was reading.
+    microphone = Microphone(sample_rate=RATE, stall_timeout=60)
+    streams[0].feed(range(480))
+    reader = microphone.listen(start=0)
+    asked = []
+
+    def until():
+        asked.append(microphone.silent_for)
+        return len(asked) == 2
+
+    began = time.monotonic()
+    assert reader.read(960, until=until) is None
+    # Asked each quarter of a second it waits, and given up as soon as it says so.
+    assert len(asked) == 2 and 0.4 < time.monotonic() - began < 2
+    # Its place is as it was: what comes later is read from there.
+    assert reader.position == 0
+    streams[0].feed(range(480, 960))
+    assert list(reader.read(960, until=lambda: True)) == list(range(960))
+    microphone.close()
+
+
+def test_audio_already_heard_is_read_without_asking_whether_to_give_up(streams):
+    microphone = Microphone(sample_rate=RATE)
+    streams[0].feed(range(480))
+    reader = microphone.listen(start=0)
+    assert list(reader.read(480, until=lambda: pytest.fail("asked with the audio there"))) == list(range(480))
+    microphone.close()
+
+
+def test_the_microphone_says_how_long_it_has_given_nothing(streams, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(microphone_module.time, "monotonic", lambda: now[0])
+    microphone = Microphone(sample_rate=RATE, always_open=False)
+    # Opened for a recording: counted from then, not from when it was made.
+    now[0] = 500.0
+    microphone.hold()
+    now[0] = 503.0
+    assert microphone.silent_for == 3.0
+    streams[0].feed(range(480))
+    now[0] = 503.5
+    assert microphone.silent_for == 0.5
+    # One which couldn't be opened at all counts from when it was to be.
+    microphone.release()
+    FakeInputStream.failures = 1
+    now[0] = 600.0
+    microphone.hold()
+    now[0] = 604.0
+    assert microphone.silent_for == 4.0
+    microphone.release()

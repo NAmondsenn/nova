@@ -1224,6 +1224,9 @@ def test_a_satellite_says_what_is_wrong_with_its_microphone_and_when_nothing_is(
         assert len([record for record in caplog.records if "microphone problem" in record.getMessage()]) == 3
         fake.say("microphone", problem=None)
         assert wait_for(lambda: satellite.mic_problem is None)
+        # And a recording given up because the microphone gave nothing.
+        fake.say("microphone", problem="mic_silent")
+        assert wait_for(lambda: satellite.mic_problem == "mic_silent")
     assert satellite.connected
 
 

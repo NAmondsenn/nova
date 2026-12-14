@@ -189,6 +189,19 @@ def test_a_mac_refused_the_microphone_says_so_on_a_line_which_opens_where_to_all
     assert first_reason(["away", "no_page", "mic_refused"]) == "mic_refused"
 
 
+def test_a_microphone_which_gave_nothing_says_so_with_what_to_check():
+    # A press with no microphone to hear it played its sound and then nothing, with no word why.
+    silent = ready._replace(reason="mic_silent")
+    assert hover(silent) == "Nova: no sound from the microphone. Check it's connected and switched on"
+    # Greyed: there is nowhere on the computer which one line could open to put it right.
+    assert items(silent)[:2] == [Item("reason", "No sound from the microphone. Check it's connected and switched on",
+                                      enabled=False), SEPARATOR]
+    # After a refusal, which nothing mends until he allows it, and before what stops a menu line.
+    order = list(REASONS)
+    assert order.index("mic_refused") < order.index("mic_silent") < order.index("no_page")
+    assert first_reason(["mic_silent", "not_connected"]) == "not_connected"
+
+
 def test_every_reason_fits_the_hover_windows_shows():
     # Windows cuts a hover at 127 characters, which would end a sentence part way.
     for kind in REASONS:

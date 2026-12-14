@@ -105,10 +105,12 @@ NOTE_CUT_SHORT = "(Cut off here: that was as long as Nova can listen for.)"
 # What a satellite can ask Nova to say for it, by the kind it sends (protocol's say) - a satellite
 # has no voice of its own, and the words are never the satellite's to choose. mic_refused: a press
 # of a Mac which macOS isn't letting use the microphone, in the shape of every sentence about
-# something macOS must allow, with the whole path to where it is allowed.
+# something macOS must allow, with the whole path to where it is allowed. mic_silent: a recording
+# given up because the microphone gave nothing at all.
 SATELLITE_SAYS = {
     "mic_refused": ("I'm not allowed to use the microphone yet. Allow Nova in System Settings, Privacy and "
                     "Security, Microphone."),
+    "mic_silent": "I'm getting no sound from the microphone. Check it's connected and switched on.",
 }
 # What Home Assistant's switch has the session take as typed, so a conversation is started by
 # the one piece of code which starts one for the phrase - with its refusals, its words and its
@@ -3740,7 +3742,8 @@ class Session:
     def _say_for_satellite(self, what: str):
         """
         Says the sentence kept for something the satellite asked Nova to say - that macOS
-        isn't letting it use the microphone, at a press which so can't be heard - as Say from
+        isn't letting it use the microphone, at a press which so can't be heard, or that its
+        microphone gave nothing - as Say from
         Home Assistant is said: with no sound first, at the voice's own volume, once anything
         being said or asked is over, and on a thread of its own, as this is the satellite's
         reading thread. One still waiting to be said isn't said twice.

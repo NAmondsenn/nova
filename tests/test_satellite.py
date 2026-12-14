@@ -131,11 +131,14 @@ class FakeReader:
         self.microphone = microphone
         self.position = position
 
-    def read(self, count):
+    def read(self, count, until=None):
         # The PC's microphone is only open while it's held - see Microphone.hold.
         if not self.microphone.always_open and not self.microphone.holds:
             self.microphone.unheld_reads += 1
         while self.microphone.position < self.position + count:
+            # As the real one: given up when told to, with its place left where it was.
+            if until is not None and until():
+                return None
             time.sleep(0.001)
         heard = samples(self.position, self.position + count)
         self.position += count
@@ -143,7 +146,10 @@ class FakeReader:
 
 
 class FakeMicrophone:
-    """Has been listening for a second when it starts, and hears SPEED times faster than real time."""
+    """
+    Has been listening for a second when it starts, and hears SPEED times faster than real time
+    - until a test has it die, as one unplugged does, from when it gives nothing at all.
+    """
 
     def __init__(self, sample_rate=48000, echo=None, always_open=True):
         self.started = time.monotonic()
@@ -151,6 +157,8 @@ class FakeMicrophone:
         self.always_open = always_open
         self.holds = 0
         self.unheld_reads = 0
+        # When it died, by time.monotonic - None while it works.
+        self.died = None
 
     def hold(self):
         self.holds += 1
@@ -159,9 +167,23 @@ class FakeMicrophone:
         assert self.holds > 0
         self.holds -= 1
 
+    def die(self):
+        """Gives nothing from now on: unplugged, or never there."""
+        self.died = time.monotonic()
+
+    def revive(self):
+        """Gives audio again, from where it left off."""
+        self.started += time.monotonic() - self.died
+        self.died = None
+
+    @property
+    def silent_for(self):
+        return 0.0 if self.died is None else time.monotonic() - self.died
+
     @property
     def position(self):
-        return RATE + int((time.monotonic() - self.started) * RATE * SPEED)
+        now = time.monotonic() if self.died is None else self.died
+        return RATE + int((now - self.started) * RATE * SPEED)
 
     def listen(self, start=None):
         return FakeReader(self, self.position if start is None else start)
@@ -2144,6 +2166,138 @@ def test_a_press_while_muted_still_listens(brain, make):
     assert wait_for(lambda: len(brain.recordings()) >= 1)
     assert brain.messages("wake")[0]["pressed"] is True
     brain.say("stop_listening")
+
+
+# A microphone which gives nothing: unplugged, switched off, or the wrong one chosen.
+
+SILENT_SAID = [{"type": "say", "what": "mic_silent"}]
+
+
+@pytest.fixture
+def soon_given_up(monkeypatch):
+    """Has a recording whose microphone gives nothing given up after a fifth of a second, not three."""
+    monkeypatch.setattr(satellite, "NO_AUDIO_SECONDS", 0.2)
+
+
+def test_a_recording_whose_microphone_gives_nothing_is_given_up_and_nova_says_so(brain, make, soon_given_up, caplog):
+    # It never ended: the listening sound, and then nothing, with the satellite stuck in the read.
+    made = tray_pressable(brain, make)
+    made.microphone.die()
+    with caplog.at_level(logging.WARNING):
+        made._pressed()
+        assert wait_for(lambda: brain.messages("say") == SILENT_SAID)
+    assert wait_for(lambda: made._recording is None and made.microphone.holds == 0)
+    # The brain is told the recording is over, in the word it already has for one given up.
+    assert brain.messages("audio_end") == [{"type": "audio_end", "reason": "cancelled"}]
+    assert brain.recordings() == []
+    assert brain.messages("microphone") == [{"type": "microphone", "problem": "mic_silent"}]
+    assert made._app_state().reason == "mic_silent" and made.tray.changes
+    assert caplog.text.count("The microphone gave nothing for 0 seconds, so the recording was given up") == 1
+    assert made._busy() is None
+
+    # Plugged back in: the next press is heard, and nothing is wrong any more.
+    made.microphone.revive()
+    made._pressed()
+    assert wait_for(lambda: brain.recordings())
+    assert wait_for(lambda: brain.messages("microphone")[-1] == {"type": "microphone", "problem": None})
+    assert made._app_state().reason != "mic_silent"
+    assert brain.messages("say") == SILENT_SAID
+    brain.say("stop_listening")
+
+
+def test_a_recording_the_brain_stopped_for_want_of_audio_is_still_said_to_have_had_none(brain, make, soon_given_up):
+    # The brain gives up on a recording with no audio after two seconds, a second before the
+    # satellite does: ended there as an ordinary stop, nothing would have been said.
+    made = pressable(brain, make)
+    made.microphone.die()
+    made._pressed()
+    assert wait_for(lambda: brain.messages("wake"))
+    brain.say("stop_listening")
+    brain.say("allow", kind="reply")
+    assert wait_for(lambda: brain.messages("say") == SILENT_SAID)
+    assert wait_for(lambda: made._recording is None)
+    # The brain has ended it already, and may be listening to something new by now.
+    assert brain.messages("audio_end") == []
+
+
+def test_a_wake_word_satellites_microphone_dying_part_way_ends_the_recording(brain, make, soon_given_up):
+    made = make()
+    assert wait_for(lambda: connected(made) and made.wake.listening)
+    made.wake.say()
+    assert wait_for(lambda: len(brain.recordings()) >= 2)
+    made.microphone.die()
+    assert wait_for(lambda: brain.messages("say") == SILENT_SAID)
+    assert brain.messages("audio_end") == [{"type": "audio_end", "reason": "cancelled"}]
+    assert wait_for(lambda: made._recording is None)
+    made.microphone.revive()
+
+
+def test_an_answer_the_brain_asks_to_hear_is_told_once_while_the_microphone_goes_on_giving_nothing(brain, make,
+                                                                                                    soon_given_up):
+    # A conversation listens again as soon as a turn ends: every few seconds, for as long as it lasts.
+    made = pressable(brain, make)
+    made.microphone.die()
+    for number in (1, 2, 3):
+        brain.say("listen", recording=f"listen-{number}")
+        assert wait_for(lambda: len(brain.messages("audio_end")) == number)
+        assert wait_for(lambda: made._recording is None)
+    assert brain.messages("say") == SILENT_SAID
+    assert brain.messages("microphone") == [{"type": "microphone", "problem": "mic_silent"}]
+    # A press is his own, and is told each time.
+    made._pressed()
+    assert wait_for(lambda: brain.messages("say") == SILENT_SAID * 2)
+
+
+@pytest.mark.parametrize("ends, code", [(lambda made, brain: made._menu_chosen("quit"), satellite.QUIT_CODE),
+                                        (lambda made, brain: made._menu_chosen("restart"), satellite.RESTART_CODE),
+                                        (lambda made, brain: brain.say("restart"), 1)])
+def test_quit_restart_and_the_brains_restart_end_a_satellite_whose_microphone_gives_nothing(brain, make, ends, code):
+    # Each took the icon away and left the satellite running, holding its port, for good.
+    made = tray_pressable(brain, make)
+    made.microphone.die()
+    made._pressed()
+    assert wait_for(lambda: brain.messages("wake") and made._recording is not None)
+    ends(made, brain)
+    assert wait_for(lambda: made.exited)
+    assert made.exited == [code]
+    # Given up on as the satellite stops, and not said to be a dead microphone: nobody waited to see.
+    assert brain.messages("say") == [] and made.microphone.holds == 0
+
+
+def test_a_second_press_ends_a_recording_whose_microphone_gives_nothing(brain, make):
+    # It only set the recording's end, which the stuck read never looked at.
+    made = pressable(brain, make)
+    made.microphone.die()
+    made._pressed()
+    assert wait_for(lambda: brain.messages("wake") and made._recording is not None)
+    made._pressed()
+    assert wait_for(lambda: brain.messages("audio_end") == [{"type": "audio_end", "reason": "pressed"}])
+    assert wait_for(lambda: made._recording is None)
+    assert brain.messages("say") == []
+
+
+def test_a_recording_given_up_for_no_audio_takes_the_orb_off_listening(brain, make, pc, orbs, soon_given_up):
+    made = pressable(brain, make)
+    made.microphone.die()
+    made._pressed()
+    assert wait_for(lambda: brain.messages("say") == SILENT_SAID)
+    assert wait_for(lambda: made.orb.shown == ["listening", "hidden"])
+
+
+def test_a_recording_the_computer_slept_through_isnt_told_as_a_microphone_giving_nothing(brain, make, asleep,
+                                                                                         soon_given_up, tmp_path):
+    # A lid shut part way through a recording: opened hours later, Nova would have said the
+    # microphone gave no sound, aloud, to a room which asked nothing.
+    made = pressable(brain, make)
+    made._pressed()
+    assert wait_for(lambda: len(brain.recordings()) >= 2)
+    made.microphone.die()
+    asleep(600)
+    assert wait_for(lambda: made._recording is None)
+    assert wait_for(lambda: saved_whole(tmp_path / "latency.jsonl"))
+    assert latency_lines(tmp_path)[-1]["outcome"] == "slept"
+    assert brain.messages("say") == [] and made._mic_problem() is None
+    assert PHRASE not in made.speaker.files()
 
 
 def test_a_press_with_no_brain_gets_the_phrase(brain, make):
@@ -4578,8 +4732,8 @@ def test_a_turn_with_nothing_to_say_does_not_leave_the_orb_thinking(brain, make,
         reader = listen(start)
         read = reader.read
 
-        def read_holding(count):
-            audio = read(count)
+        def read_holding(count, until=None):
+            audio = read(count, until)
             if holding.is_set():
                 blocked.set()
                 let_go.wait(5)

@@ -3325,6 +3325,18 @@ def test_what_a_satellite_asks_nova_to_say_is_said_in_novas_voice_with_no_sound_
     thread.join(5)
 
 
+def test_a_microphone_which_gave_nothing_is_said_with_what_to_check(brain, connect, make_session):
+    # A press with no microphone to hear it: the listening sound, and then nothing.
+    satellite, pi = connect("pc", "pc.local")
+    session = make_session(satellite)
+    thread = running(session)
+    pi.say("say", what="mic_silent")
+    assert wait_for(lambda: pi.messages("stream_end") and not session._saying)
+    assert brain.tts.said == ["I'm getting no sound from the microphone. Check it's connected and switched on."]
+    pi.go()
+    thread.join(5)
+
+
 def test_a_sentence_still_waiting_to_be_said_isnt_said_twice(brain, connect, make_session):
     # The shortcut held down presses many times a second, and each press asks.
     satellite, pi = connect("mac", "mac.local")

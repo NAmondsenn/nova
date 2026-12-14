@@ -34,6 +34,9 @@ REASONS: Dict[str, str] = {
     # macOS won't let Nova have the microphone, so a press could only record silence. Below the
     # link's, as with no brain a press says that anyway. Its line of the menu opens the pane.
     "mic_refused": "not allowed to use the microphone. Allow Nova in System Settings, Privacy and Security, Microphone",
+    # The last recording was given up because the microphone gave nothing at all: unplugged, or
+    # the wrong one chosen on the computer. Until a recording next gets audio.
+    "mic_silent": "no sound from the microphone. Check it's connected and switched on",
     # The brain knows no address for the settings page, so Settings is greyed - which stops one line
     # of the menu, not Nova. Opening the page at the brain's Tailscale address teaches it one.
     "no_page": "no address for the settings page yet. Open it once at the brain's Tailscale address",

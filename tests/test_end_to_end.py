@@ -53,6 +53,9 @@ def wait_for(condition, seconds=10):
 class Microphone:
     """Hears silence but for the user talking, when the test says - SPEED times faster than real time."""
 
+    # It never goes quiet: see Microphone.silent_for.
+    silent_for = 0.0
+
     def __init__(self, sample_rate=48000, echo=None, always_open=True):
         self.started = time.monotonic()
         self.lock = threading.Lock()
@@ -96,7 +99,7 @@ class Reader:
         self.microphone = microphone
         self.position = position
 
-    def read(self, count):
+    def read(self, count, until=None):
         while self.microphone.position < self.position + count:
             time.sleep(0.001)
         heard = self.microphone.heard(self.position, self.position + count)

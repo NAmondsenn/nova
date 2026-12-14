@@ -168,6 +168,10 @@ MIC_LIVE = "A microphone which became the computer's default during Nova's mute 
 MIC_REFUSED = ("macOS isn't letting Nova use the microphone, so a press can't be heard: allow Nova in "
                "System Settings, Privacy and Security, Microphone")
 
+# What's logged when a recording is given up because its microphone gave nothing at all.
+MIC_SILENT = ("The microphone gave nothing for {seconds:.0f} seconds, so the recording was given up: check one is "
+              "connected and switched on")
+
 # Played, and heard to the end, before Windows is muted by voice, which would silence it; the longest
 # the wait for it goes on, in seconds (his ruling, 20 Nov: muting the sound sounds as the mic does).
 MUTE_SOUND = "mic_off.wav"
@@ -185,6 +189,12 @@ LIMIT_SECONDS = 10
 # The most of one recording which is sent, in seconds, whatever the brain says - so a
 # setting of 90 on the brain can't keep the microphone open for a minute and a half.
 MOST_SECONDS = 30
+
+# How many seconds of nothing at all from the microphone end a recording, as its microphone
+# isn't there or has died: a headset unplugged, the wrong default device. One second more than
+# the 2 the microphone itself waits before it opens its stream afresh (Microphone's
+# stall_timeout), so that one fresh stream has had its chance.
+NO_AUDIO_SECONDS = 3.0
 
 # How often the alarm copy is checked for what's due while the brain is away, and how
 # often the brain is told how far the music has got, in seconds.
@@ -709,6 +719,9 @@ class Satellite:
         self._allowed_lock = threading.Lock()
         self._mic_permission: Optional[str] = mac_permission() if _on_mac() else None
         self._mic_problem_told: Optional[str] = None
+        # Whether the last recording was given up because its microphone gave nothing at all
+        # (see NO_AUDIO_SECONDS) - shown and told as a refusal is, until one gets audio again.
+        self._mic_silent = False
         if self._mic_permission == "refused":
             logger.warning(MIC_REFUSED)
         elif _on_mac() and self._mic_permission is None:
@@ -1388,8 +1401,10 @@ class Satellite:
             stopped: Set once the brain says the user has stopped.
 
         Returns:
-            Why it ended: "stopped" by the brain, "pressed" by the key, at the "limit", or
-            "dropped" with the connection. An open or uncapped recording has no limit.
+            Why it ended: "stopped" by the brain, "pressed" by the key, at the "limit",
+            "dropped" with the connection, or "silent" - the microphone gave nothing at all
+            for NO_AUDIO_SECONDS, which is said and shown (see _mic_gave_nothing). An open or
+            uncapped recording has no limit.
         """
         # Opened for the recording, push-to-talk, and closed again once it's over.
         self.microphone.hold()
@@ -1403,12 +1418,38 @@ class Satellite:
                 # then is the last recording's.
                 start = max(start, self.microphone.position)
             reader = self.microphone.listen(start=start)
+
+            def given_up() -> bool:
+                # Looked at while a read waits on a microphone which is giving nothing, where
+                # the loop below never came round to look: Quit, Restart Nova and the brain's
+                # restart, a second press, and the microphone having given nothing for too
+                # long. Not the brain's own stop, which with audio arriving is seen within a
+                # piece of it - and with none would only end this as if nothing were wrong.
+                return (self._exit_code is not None or (stopped.is_set() and stopped.pressed)
+                        or self.microphone.silent_for >= NO_AUDIO_SECONDS)
+
             for size in sizes:
                 # An open or uncapped recording has no limit, which the brain may lift part way
                 # through - see _listen - so it's looked at each time.
                 uncapped = stopped.open or stopped.uncapped
-                audio = reader.read(size if uncapped else min(size, limit - sent))
+                audio = reader.read(size if uncapped else min(size, limit - sent), until=given_up)
                 self._exit_if_asked()
+                if audio is None and not (stopped.is_set() and stopped.pressed):
+                    if self.link.slept_since(self._turn_from):
+                        # It gave nothing because the computer was asleep: a lid shut part way
+                        # through, which is no fault and is said to nobody when it is opened.
+                        logger.info("The computer slept part way through a recording, so it is given up")
+                        return "dropped"
+                    # The microphone gave nothing. A brain which hasn't stopped the recording
+                    # itself - its own wait for audio is shorter - is told it is over.
+                    if not stopped.is_set():
+                        self.link.send("audio_end", reason="cancelled")
+                    # One numbered here ("wake-3") is one he began, with a press or the wake
+                    # word: the brain's own listens have its numbers, or none.
+                    self._mic_gave_nothing(his=any(id.startswith("wake-") for id in stopped.ids))
+                    return "silent"
+                if audio is not None and self._mic_silent:
+                    self._mic_gives_sound_again()
                 if stopped.is_set():
                     if not stopped.pressed:
                         return "stopped"
@@ -1447,6 +1488,35 @@ class Satellite:
             with self._lock:
                 if self._recording is stopped:
                     self._recording = None
+
+    def _mic_gave_nothing(self, his: bool):
+        """
+        A recording was given up because its microphone gave nothing at all: a warning in the
+        log, the icon and its menu say so, the brain is told for its settings page, and Nova
+        is asked to say it in its own voice (the brain's say) - which with the brain away
+        nothing can, so then the icon and the log are all there is.
+
+        Args:
+            his: Whether he began the recording, with a press or the wake word, each of
+                which is told. One the brain asked to hear is only told if the microphone
+                wasn't already known to give nothing: a conversation listens again as soon
+                as a turn ends, and would say it every few seconds for as long as it went on.
+        """
+        again, self._mic_silent = self._mic_silent, True
+        if again and not his:
+            return
+        logger.warning(MIC_SILENT.format(seconds=NO_AUDIO_SECONDS))
+        self._tray_changed()
+        self._tell_brain_of_microphone()
+        if not self.link.send("say", what="mic_silent"):
+            logger.info("The brain can't be reached to say the microphone gave nothing")
+
+    def _mic_gives_sound_again(self):
+        """A recording has audio, after one which was given up for having none: nothing is wrong any more."""
+        logger.info("The microphone is giving sound again")
+        self._mic_silent = False
+        self._tray_changed()
+        self._tell_brain_of_microphone()
 
     def _say_cant_reach(self):
         """
@@ -1984,7 +2054,9 @@ class Satellite:
         What is wrong with the microphone, as the icon, its menu and the settings page say it -
         one of protocol.MIC_PROBLEMS, which are app_menu.REASONS' kinds too - or None.
         """
-        return "mic_refused" if self._mic_permission == "refused" else None
+        if self._mic_permission == "refused":
+            return "mic_refused"
+        return "mic_silent" if self._mic_silent else None
 
     def _look_at_mic_permission(self) -> Optional[str]:
         """

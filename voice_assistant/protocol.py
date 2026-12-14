@@ -15,7 +15,8 @@ After the handshake, what a satellite sends the brain:
         no pre_roll to send - left out otherwise)
     audio  (payload: 16-bit samples at 16kHz)
     audio_end  {"reason": "limit"|"cancelled"|"pressed"}  (pressed: a push-to-talk
-        satellite's recording ended on another press)
+        satellite's recording ended on another press; cancelled: given up, as the satellite
+        stops or its microphone gives nothing)
     played  {"id": ..., "stopped": ..., "position": ...}
     progress  {"id": ..., "position": ...}
     away  {"rang": [ids], "dismissed": [ids], "ringing": [ids]}
@@ -61,13 +62,15 @@ After the handshake, what a satellite sends the brain:
         the home network the brain sent it, as it connects and each time that changes; one which never
         says is at home - see whereabouts.py)
     microphone  {"problem": one of MIC_PROBLEMS, or null}  (what is wrong with its microphone, for
-        the settings page - mic_refused: macOS isn't letting Nova use it - or null for nothing any
+        the settings page - mic_refused: macOS isn't letting Nova use it; mic_silent: its last
+        recording was given up as the microphone gave nothing at all - or null for nothing any
         more; said each time it changes, and as it connects only if something is wrong, so one
         which never says has nothing wrong)
     say  {"what": ...}  (asks Nova to say, in its own voice, the one sentence the brain keeps for
         that kind - session.SATELLITE_SAYS - as a satellite has no voice of its own: mic_refused
-        at a press of a Mac which macOS isn't letting use the microphone. Never the words
-        themselves; a brain which doesn't know the kind says nothing)
+        at a press of a Mac which macOS isn't letting use the microphone, mic_silent as a
+        recording is given up for want of any audio. Never the words themselves; a brain
+        which doesn't know the kind says nothing)
 
 and what the brain sends a satellite:
 
@@ -224,7 +227,7 @@ FEISHIN_REPEATS = ("off", "track", "all")
 
 # What can be wrong with a satellite's microphone, as microphone's problem - each also the kind
 # of its sentence in app_menu.REASONS, which the satellite's own icon says.
-MIC_PROBLEMS = ("mic_refused",)
+MIC_PROBLEMS = ("mic_refused", "mic_silent")
 
 # The power words a Mac does itself, as computer's kind with the action "power".
 POWER_KINDS = ("sleep", "lock", "screen_off", "off", "restart")

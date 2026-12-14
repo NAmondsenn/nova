@@ -1178,6 +1178,7 @@ const MACHINES = { pi: "Raspberry Pi", pc: "PC", mac: "Mac" };
 // What a satellite says is wrong with its microphone, by the kind it sends, in words with what to do.
 const MIC_PROBLEMS = {
   mic_refused: "Not allowed to use the microphone: on that Mac, allow Nova in System Settings, Privacy and Security, Microphone",
+  mic_silent: "No sound from its microphone: check it's connected and switched on",
 };
 
 // Each satellite, which is the default, what machine it is and whether it saves notes,

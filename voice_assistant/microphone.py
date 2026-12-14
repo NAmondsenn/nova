@@ -346,6 +346,16 @@ class Microphone:
         with self._condition:
             return self._total
 
+    @property
+    def silent_for(self) -> float:
+        """
+        How many seconds it is since any audio arrived - or since a stream which is only open
+        while held was last opened, if none has since. Seconds of it, from a microphone
+        something is reading, is one which isn't there or has died.
+        """
+        with self._condition:
+            return time.monotonic() - self._newest_at
+
     def time_at(self, position: int) -> float:
         """
         When a position was heard, as a time.monotonic() value - for timing marks.
@@ -369,14 +379,21 @@ class Microphone:
         """
         return MicrophoneReader(self, self.position if start is None else start)
 
-    def _read(self, start: int, count: int) -> Tuple[int, np.ndarray]:
+    def _read(self, start: int, count: int,
+              until: Optional[Callable[[], bool]] = None) -> Optional[Tuple[int, np.ndarray]]:
         """
         Waits until `count` samples from `start` have been heard, then returns them,
         reopening the stream along the way if it seems to have died.
 
+        Args:
+            until: Called each time the wait for them has gone a quarter of a second with
+                not enough heard - the wait is given up once it returns True. None waits
+                for as long as it takes, which with no microphone is for ever.
+
         Returns:
             Tuple of (where the samples actually start, the samples). That's later
-            than asked for if the start had already dropped out of the buffer.
+            than asked for if the start had already dropped out of the buffer. None if
+            `until` gave the wait up.
         """
         while True:
             # Waiting on the microphone, even one being reopened, is the main loop
@@ -398,6 +415,10 @@ class Microphone:
 
                 stalled = time.monotonic() - self._last_activity >= self._retry_delay
 
+            # Outside the lock, as it may ask how long nothing has arrived - and before a
+            # reopen, which can take a while with the microphone it was opened on gone.
+            if until is not None and until():
+                return None
             if stalled:
                 self._recover()
 
@@ -446,16 +467,23 @@ class MicrophoneReader:
         self.microphone = microphone
         self.position = position
 
-    def read(self, count: int) -> np.ndarray:
+    def read(self, count: int, until: Optional[Callable[[], bool]] = None) -> Optional[np.ndarray]:
         """
         The next samples, waiting for them to be heard if need be.
 
         Args:
             count: How many samples to read.
+            until: Called every quarter of a second while they haven't all been heard yet:
+                the wait is given up once it returns True, as the wake word's listening
+                is. Without it a microphone which gives nothing is waited on for ever.
 
         Returns:
-            16-bit samples at 16kHz.
+            16-bit samples at 16kHz - or None if `until` gave the wait up, with the
+            reader's place left where it was.
         """
-        start, samples = self.microphone._read(self.position, count)
+        found = self.microphone._read(self.position, count, until)
+        if found is None:
+            return None
+        start, samples = found
         self.position = start + count
         return samples
