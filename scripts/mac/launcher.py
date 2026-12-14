@@ -23,11 +23,14 @@ It is started in three ways, each through Nova.app's executable:
 Anything else is ignored with a line in the log: a launcher which refuses to start is worse
 than one which ignores a typo.
 
-macOS sends SIGTERM at logout, and a deploy sends it too. The launcher passes it to the
-satellite, which cleans up as it does for Ctrl+C - the microphone's level put back on disk,
-its running mark taken away - waits up to 10 s for that, ends it if it hasn't, and exits
-with 0. So unlike the PC's, this launcher leaves the running mark alone at its start: a mark
-it finds was left by a satellite which really didn't stop cleanly.
+macOS sends SIGTERM at logout, and a deploy and an update send it too. The launcher passes
+it to the satellite, which cleans up as it does for Ctrl+C - its running mark taken away -
+waits up to 10 s for that, ends it if it hasn't, and exits with 0. So unlike the PC's, this
+launcher leaves the running mark alone at its start: a mark it finds was left by a satellite
+which really didn't stop cleanly. A mute of the microphone Nova started is left as it is by
+such a stop - the input volume at 0, with its hour and the level from before kept in the data
+folder for the next satellite to carry on - and is ended, the level put back, only when the
+user quits: the menu's Quit, or macOS itself asking the app to end, as a log out does.
 
 Only one launcher runs at a time, by a lock on data/launcher.lock: opening Nova.app while
 Nova runs would otherwise start a second satellite beside the first.

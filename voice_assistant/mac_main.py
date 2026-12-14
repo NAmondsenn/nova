@@ -131,6 +131,11 @@ class _AppKitLoop:
         self._terminating = False
         self._replied = False
 
+    @property
+    def terminating(self) -> bool:
+        """Whether macOS itself has asked the app to end (a log out, a shut down, a Quit from the system)."""
+        return self._terminating
+
     def start(self, tick: Callable[[], None], reopen: Callable[[], None]) -> None:
         """
         Runs AppKit's loop until stop() is called.
@@ -255,7 +260,8 @@ def _call_safely(call: Callable[[], None], failed: str) -> None:
 
 
 def run(make: Callable[[], Any], on_reopen: Callable[[Any], None] = lambda made: None,
-        loop: Optional[Any] = None, terminate_code: int = 0) -> int:
+        loop: Optional[Any] = None, terminate_code: int = 0,
+        on_terminate: Callable[[Any], None] = lambda made: None) -> int:
     """
     Makes and runs the satellite on a thread of its own while the main thread runs AppKit's
     loop, until the satellite has finished. Called on the main thread.
@@ -274,6 +280,9 @@ def run(make: Callable[[], Any], on_reopen: Callable[[Any], None] = lambda made:
         terminate_code: What the process exits with when macOS ends the app or a signal
             stops it (a log out, a restart, a Quit from Activity Monitor): the satellite's
             QUIT_CODE, so the launcher doesn't start it again.
+        on_terminate: Given the satellite just before it is stopped, when macOS itself asked
+            the app to end - never for a signal alone, which an update or a deploy sends too -
+            so the satellite can take that stop for the user's Quit.
 
     Returns:
         What the process exits with: the code the satellite exited with (0 for none), or 1
@@ -283,6 +292,12 @@ def run(make: Callable[[], Any], on_reopen: Callable[[Any], None] = lambda made:
     lock = threading.Lock()
     state = {"made": None, "stopping": False, "code": 1}
 
+    def stop_made(made):
+        # Only AppKit's loop knows macOS asked the app to end: a loop without the word never did.
+        if getattr(loop, "terminating", False):
+            on_terminate(made)
+        made.stop(terminate_code)
+
     def satellite():
         try:
             made = make()
@@ -290,7 +305,7 @@ def run(make: Callable[[], Any], on_reopen: Callable[[Any], None] = lambda made:
                 state["made"] = made
                 stopping = state["stopping"]
             if stopping:
-                made.stop(terminate_code)
+                stop_made(made)
             made.run()
             state["code"] = 0
         except SystemExit as e:
@@ -305,7 +320,7 @@ def run(make: Callable[[], Any], on_reopen: Callable[[Any], None] = lambda made:
             made = state["made"]
         logger.info(f"Signal {number}: stopping the satellite")
         if made is not None:
-            made.stop(terminate_code)
+            stop_made(made)
 
     def tick():
         if not thread.is_alive():

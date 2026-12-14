@@ -5021,6 +5021,109 @@ def test_quit_while_recording_cleans_up_and_exits_with_quit_code(brain, make, pc
     assert not os.path.exists(satellite.RUNNING_MARK)
 
 
+# Quit during a mute by Nova: nothing would turn the microphone back on once Nova has gone.
+
+def test_quit_ends_a_mute_of_the_microphone_by_nova_with_its_sound(brain, make, pc, caplog):
+    caplog.set_level("INFO")
+    made = tray_pressable(brain, make)
+    ask_computer(brain, "computer-1", action="mic", mute=True, minutes=60)
+    assert made.system_volume.mic_muted is True and os.path.exists(satellite.MIC_MUTE_FILE)
+    made.tray.on_choice("quit")
+    assert wait_for(lambda: made.exited)
+    assert made.exited == [satellite.QUIT_CODE]
+    assert made.system_volume.mic_muted is False and made.system_volume.mic_unmutes == 1
+    assert not os.path.exists(satellite.MIC_MUTE_FILE)
+    assert mic_on_sounds(made) == [os.path.join(made.sounds_folder, "mic_on.wav")]
+    assert "Quitting during Nova's mute of the computer's microphone, so it's back on" in caplog.text
+
+
+def stop_as(made, how):
+    """Stops a satellite in each way which isn't the user's Quit."""
+    if how == "the menu's restart":
+        made.tray.on_choice("restart")
+    elif how == "the brain's restart":
+        made.stop(1)
+    else:
+        # An update's or a deploy's stop on a Mac, which ends the launcher as Quit does.
+        made.stop(satellite.QUIT_CODE)
+
+
+@pytest.mark.parametrize("how", ["the menu's restart", "the brain's restart", "an update's stop"])
+def test_a_stop_which_isnt_quit_keeps_the_hour_of_a_mute_by_nova(brain, make, pc, how):
+    made = tray_pressable(brain, make)
+    ask_computer(brain, "computer-1", action="mic", mute=True, minutes=60)
+    until = made._mic_until
+    stop_as(made, how)
+    assert wait_for(lambda: made.exited)
+    assert made.system_volume.mic_muted is True and made.system_volume.mic_unmutes == 0
+    assert storage.load_json(satellite.MIC_MUTE_FILE) == {"until": until}
+    assert mic_on_sounds(made) == []
+
+
+def test_macos_ending_the_app_ends_a_mute_by_nova_as_quit_does(brain, make, pc):
+    # A log out or a shut down: mac_main says so, then stops the satellite with Quit's code.
+    made = tray_pressable(brain, make)
+    ask_computer(brain, "computer-1", action="mic", mute=True, minutes=60)
+    made.quitting()
+    made.stop(satellite.QUIT_CODE)
+    assert wait_for(lambda: made.exited)
+    assert made.system_volume.mic_muted is False and not os.path.exists(satellite.MIC_MUTE_FILE)
+    assert len(mic_on_sounds(made)) == 1
+
+
+def test_quit_leaves_a_microphone_muted_by_hand_as_it_is(brain, make, pc):
+    # Not Nova's mute, so not Nova's to end.
+    made = tray_pressable(brain, make)
+    made.system_volume.mic_muted = True
+    made.tray.on_choice("quit")
+    assert wait_for(lambda: made.exited)
+    assert made.system_volume.mic_muted is True and made.system_volume.mic_unmutes == 0
+    assert mic_on_sounds(made) == []
+
+
+def test_quit_during_a_press_in_a_mute_by_nova_leaves_the_microphone_on(brain, make, pc):
+    made = tray_pressable(brain, make)
+    ask_computer(brain, "computer-1", action="mic", mute=True, minutes=60)
+    made._pressed()
+    assert wait_for(lambda: made._mic_held_open and len(brain.recordings()) >= 2)
+    made.tray.on_choice("quit")
+    assert wait_for(lambda: made.exited)
+    # The mute is over, whether the turn's end had muted it again before the clean up or not.
+    assert made.system_volume.mic_muted is False
+    assert not os.path.exists(satellite.MIC_MUTE_FILE)
+    assert len(mic_on_sounds(made)) == 1
+
+
+def test_quit_keeps_the_hour_when_the_microphone_cant_be_turned_back_on(brain, make, pc, caplog):
+    # So the next Nova ends it, rather than nothing ever doing so.
+    made = tray_pressable(brain, make)
+    ask_computer(brain, "computer-1", action="mic", mute=True, minutes=60)
+    until = made._mic_until
+    made.system_volume.mic_fail = True
+    made.tray.on_choice("quit")
+    assert wait_for(lambda: made.exited)
+    assert storage.load_json(satellite.MIC_MUTE_FILE) == {"until": until}
+    assert "Couldn't turn the computer's microphone back on as Nova quit (OSError)" in caplog.text
+    assert mic_on_sounds(made) == []
+
+
+def test_quit_on_a_mac_puts_the_input_volume_back_and_leaves_no_file(brain, make, pc, monkeypatch, tmp_path):
+    # The Mac's mute is its input volume at 0, with the level from before in a file of its own.
+    from tests.test_mac_volume import FakeOsascript
+    from voice_assistant import mac_volume, pc_volume
+
+    osascript, level_file = FakeOsascript(input=60), tmp_path / "mic_level_before_mute.json"
+    monkeypatch.setattr(satellite, "SystemVolume", lambda: pc_volume.SystemVolume(
+        lambda: mac_volume.MacAudio(run=osascript, level_file=str(level_file))))
+    made = tray_pressable(brain, make)
+    ask_computer(brain, "computer-1", action="mic", mute=True, minutes=60)
+    assert osascript.settings["input volume"] == 0 and level_file.exists()
+    made.tray.on_choice("quit")
+    assert wait_for(lambda: made.exited)
+    assert osascript.settings["input volume"] == 60
+    assert not level_file.exists() and not os.path.exists(satellite.MIC_MUTE_FILE)
+
+
 class WaitingWindowsHello(FakeWindowsHello):
     """Holds each prompt open until closed, which ends it with no, as the real WindowsHello's close does."""
 
@@ -5960,8 +6063,8 @@ def test_not_here_says_computer():
 def test_on_a_mac_the_satellite_runs_beside_appkit(monkeypatch):
     calls = []
 
-    def run(make, on_reopen, terminate_code):
-        calls.append((make, on_reopen, terminate_code))
+    def run(make, on_reopen, terminate_code, on_terminate):
+        calls.append((make, on_reopen, terminate_code, on_terminate))
         return 10
 
     made = object()
@@ -5972,6 +6075,10 @@ def test_on_a_mac_the_satellite_runs_beside_appkit(monkeypatch):
     assert calls[0][0]() == (made, "config")
     # macOS ending the app is a Quit, so the launcher ends rather than starting it again.
     assert calls[0][2] == satellite.QUIT_CODE
+    # And where macOS itself asked, the satellite is told the stop is the user's Quit.
+    told = []
+    calls[0][3](types.SimpleNamespace(quitting=lambda: told.append("quitting")))
+    assert told == ["quitting"]
 
 
 def test_opening_the_app_again_opens_the_page_off_the_main_thread(monkeypatch):

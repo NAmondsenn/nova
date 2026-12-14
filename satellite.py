@@ -588,6 +588,9 @@ class Satellite:
         # the microphone open - read with the hour, and acted on before the link starts.
         self._mic_held_open = False
         self._mic_changed = threading.Event()
+        # Whether the stop under way is the user's Quit - the menu's, or macOS ending the app -
+        # which ends a mute by Nova as it goes: see quitting().
+        self._quit = False
         # Whether looking at Windows' microphone has failed, so it's only logged the once.
         self._mic_look_failed = False
         # Whether Windows' microphone was muted when last looked at - None if it couldn't be -
@@ -847,6 +850,16 @@ class Satellite:
         if self._exit_code is None or code == QUIT_CODE:
             self._exit_code = code
         self._nudged.set()
+
+    def quitting(self):
+        """
+        Says the stop which follows is the user's Quit: the menu's, or macOS ending the app (a
+        log out, a shut down), which mac_main tells apart from a signal alone. Only then is a
+        mute of the microphone by Nova ended as the satellite goes (see _end_mic_mute_as_quit),
+        as nothing would turn it back on. Never read from the exit code: an update's or a
+        deploy's stop on a Mac ends with QUIT_CODE too, and those keep the hour, as a restart does.
+        """
+        self._quit = True
 
     def shutdown(self, *args):
         """
@@ -2009,6 +2022,8 @@ class Satellite:
             if self.tray is not None:
                 self.tray.close()
         finally:
+            if code == QUIT_CODE:
+                self.quitting()
             self.stop(code)
 
     def _open_page(self):
@@ -2669,6 +2684,38 @@ class Satellite:
             return
         logger.info("Nova's mute of the computer's microphone ran out, so it's back on")
         self.speaker.play_file(os.path.join(self.sounds_folder, MIC_ON_SOUND), volume=self.state.volume("general"))
+
+    def _end_mic_mute_as_quit(self):
+        """
+        Ends a mute of the computer's microphone by Nova as the user quits, as its hour running
+        out does: once Nova has gone nothing would turn it back on, and every program would
+        find it muted. mic_on.wav is heard to its end - for at most MUTE_SOUND_WAIT seconds -
+        before the speaker is closed. A microphone muted by hand is not Nova's, and is left.
+        One which can't be turned back on keeps its hour in the file, for the next Nova to end.
+        """
+        with self._mic_lock:
+            if self._mic_until is None:
+                return
+            # A press's turn which has it open leaves it on: the turn's end mutes nothing again.
+            held, self._mic_held_open = self._mic_held_open, False
+            try:
+                back_on = self.system_volume.unmute_microphone_if_muted() or held
+            except Exception as e:
+                logger.warning(f"Couldn't turn the computer's microphone back on as Nova quit ({type(e).__name__})")
+                return
+            self._keep_mic_mute(None)
+            self._note_mic(False)
+        if not back_on:
+            logger.info("Quitting during Nova's mute of the computer's microphone, but it was already on")
+            return
+        logger.info("Quitting during Nova's mute of the computer's microphone, so it's back on")
+        try:
+            playback = self.speaker.play_file(os.path.join(self.sounds_folder, MIC_ON_SOUND),
+                                              volume=self.state.volume("general"))
+            if playback is not None:
+                playback.wait(MUTE_SOUND_WAIT)
+        except Exception as e:
+            logger.warning(f"Couldn't play the sound for the microphone coming back on ({type(e).__name__})")
 
     def _restart(self, message: Dict, payload: bytes):
         logger.info("Restarting, as the brain asked")
@@ -3384,6 +3431,8 @@ class Satellite:
         if self.hello is not None:
             self.hello.close()
         if self.system_volume is not None:
+            if self._quit:
+                self._end_mic_mute_as_quit()
             # Never left open by a press past the satellite's own end.
             self._mute_mic_again()
             self.system_volume.close()
@@ -3417,8 +3466,10 @@ def _run_on_mac() -> int:
         threading.Thread(target=made._open_page, daemon=True, name="reopen").start()
 
     # macOS ending the app (a log out, a restart, a Quit from Activity Monitor) is a Quit, so
-    # the launcher ends rather than starting the satellite again.
-    return mac_main.run(lambda: Satellite(Config()), on_reopen=reopen, terminate_code=QUIT_CODE)
+    # the launcher ends rather than starting the satellite again - and where macOS itself asked
+    # the app to end, the satellite is told it is one, which ends a mute of the microphone by Nova.
+    return mac_main.run(lambda: Satellite(Config()), on_reopen=reopen, terminate_code=QUIT_CODE,
+                        on_terminate=lambda made: made.quitting())
 
 
 if __name__ == "__main__":

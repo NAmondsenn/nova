@@ -227,6 +227,47 @@ def test_a_request_to_terminate_is_answered_once_the_satellite_stops():
     assert app.calls == [("reply", True)]
 
 
+def test_macos_asking_the_app_to_end_is_told_to_the_satellite_before_it_is_stopped():
+    # A log out or a shut down is the user's Quit; a signal alone (an update, a deploy) isn't.
+    satellite = FakeSatellite()
+    app = FakeApp()
+    order = []
+    real_stop = satellite.stop
+    satellite.stop = lambda code=0: (order.append(f"stop {code}"), real_stop(code))[1]
+
+    class TerminatingLoop(mac_main._AppKitLoop):
+        def start(self, tick, reopen):
+            self._app = app
+            assert satellite.running.wait(5)
+            self._should_terminate()
+            deadline = time.monotonic() + 5
+            while not app.calls and time.monotonic() < deadline:
+                tick()
+                time.sleep(0.01)
+
+    assert mac_main.run(lambda: satellite, loop=TerminatingLoop(terminate_code=10), terminate_code=10,
+                        on_terminate=lambda made: order.append(("quit", made is satellite))) == 10
+    assert order == [("quit", True), "stop 10"]
+
+
+def test_a_signal_alone_isnt_told_to_the_satellite_as_macos_ending_the_app():
+    satellite = FakeSatellite()
+    told = []
+
+    def first(reopen):
+        assert satellite.running.wait(5)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    for loop in (FakeLoop(first), mac_main._AppKitLoop(terminate_code=10)):
+        if isinstance(loop, mac_main._AppKitLoop):
+            # AppKit's own loop, with no request from macOS: started and stopped as the fake is.
+            fake = FakeLoop(first)
+            loop.start, loop.stop = fake.start, fake.stop
+        satellite.__init__()
+        assert mac_main.run(lambda: satellite, loop=loop, terminate_code=10, on_terminate=told.append) == 10
+        assert satellite.stop_codes == [10] and told == []
+
+
 def test_a_request_to_terminate_is_answered_only_once():
     # tick goes on calling stop until AppKit ends the process: macOS is told only once.
     loop = mac_main._AppKitLoop()
