@@ -503,6 +503,22 @@ class SatelliteRooms:
         with self._lock:
             return self._known.get(name, {}).get("device_id")
 
+    def sharing_device(self, name: str, identifier: str, among: Iterable[str]) -> List[str]:
+        """
+        Args:
+            name: A satellite's name.
+            identifier: Its device's id in Home Assistant.
+            among: The satellites to look through, e.g. every one still let in - not one removed,
+                whose entry is kept but whose device is no longer anyone's.
+
+        Returns:
+            The others among them whose device has that id as last made: the same machine, under
+            another satellite name - one renamed by adding the new name and removing the old, say.
+        """
+        with self._lock:
+            return [other for other in among
+                    if other != name and self._known.get(other, {}).get("device_id") == identifier]
+
     def area(self, name: str) -> Optional[str]:
         """Returns the room a satellite is in, or None if it isn't known."""
         with self._lock:

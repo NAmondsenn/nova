@@ -1679,7 +1679,7 @@ class Brain:
         emptied = False
         was_connected = False
         # Out of Home Assistant before its session is let go, as its own device may be the one connected.
-        self._withdraw_device(name, session)
+        self._withdraw_device(name, session, names)
         if session is not None:
             logger.info(f"The {name} satellite was removed, so it's let go")
             # Emptied before it's let go, so it never rings its old alarms from its
@@ -1715,12 +1715,19 @@ class Brain:
         self.clock.move_satellite(name, default)
         self.routines.forget_satellite(name, default)
 
-    def _withdraw_device(self, name: str, session: Optional[Session]):
+    def _withdraw_device(self, name: str, session: Optional[Session], names: List[str]):
         """
         Takes a removed satellite's device out of Home Assistant, whose broker would otherwise keep
         its announcement, and with it a device of unavailable entities, for good. Through its own
         device if it's connected, else any of Nova's which is - the brain's own, or another
-        satellite's. One which never had a device is left be. Never raises.
+        satellite's. One which never had a device is left be, and so is one another satellite name
+        still uses: a device's id comes from its machine, so a computer renamed by adding the new
+        name and removing the old has the old name's device, live. Never raises.
+
+        Args:
+            name: The satellite removed.
+            session: Its session, if it was connected.
+            names: The satellites still let in.
         """
         try:
             own = session.device if session is not None else None
@@ -1728,6 +1735,13 @@ class Brain:
             if identifier is None:
                 return
             others = [each.device for each in self.connected_sessions() if each.device is not None]
+            using = [each.satellite.name for each in self.connected_sessions()
+                     if each.device is not None and each.device.identifier == identifier]
+            using += [other for other in self.rooms.sharing_device(name, identifier, names) if other not in using]
+            if using:
+                logger.info(f"The removed {name} satellite's device is left in Home Assistant, as the "
+                            f"{' and '.join(using)} satellite uses it too, on the same machine")
+                return
             for device in [own, self.usage_device, self.music_device, *others]:
                 if device is not None and device.withdraw(None if device is own else identifier):
                     logger.info(f"The removed {name} satellite's device was taken out of Home Assistant")

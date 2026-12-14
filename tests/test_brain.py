@@ -1636,6 +1636,34 @@ def test_a_removed_satellites_device_is_taken_out_of_home_assistant(brain, passw
     assert any("study" in record.getMessage() and "delete" in record.getMessage() for record in caplog.records)
 
 
+def test_a_satellite_removed_after_its_computer_was_given_a_new_name_leaves_that_computers_device_in_home_assistant(
+        brain, connect, passwords, caplog):
+    # A device's id comes from the machine, not the satellite's name: renamed by adding the new name and
+    # removing the old, the old name's device is the new one's, live, and must not be deleted under it.
+    for name in ("pc", "desk"):
+        passwords.add(name, f"the-{name}s-password")
+    brain._shut_out_removed()
+    brain.rooms.set_device_id("pc", "nova_desktop_pc")
+    brain.rooms.set_device_id("desk", "nova_desktop_pc")
+    brain.music_device = Withdrawing("nova_music_nova")
+    with caplog.at_level(logging.INFO):
+        brain.remove_satellite("pc")
+    assert brain.music_device.withdrawn == []
+    assert any("pc" in record.getMessage() and "desk" in record.getMessage() for record in caplog.records)
+    # The same for one whose new name is connected, its device not yet noted.
+    serving(brain)
+    connect(brain, "kitchen", KITCHEN)
+    connected(brain, "kitchen").device = Withdrawing("nova_kitchen_pi")
+    brain.rooms.set_device_id("study", "nova_kitchen_pi")
+    passwords.add("study", "the-studys-password")
+    brain._shut_out_removed()
+    brain.remove_satellite("study")
+    assert brain.music_device.withdrawn == []
+    # Once no other name still let in has it, removing the last takes it out, whatever the old entries say.
+    brain.remove_satellite("desk")
+    assert brain.music_device.withdrawn == ["nova_desktop_pc"]
+
+
 def test_a_satellite_removed_while_connected_takes_its_own_device_back_as_its_let_go(brain, connect, passwords):
     serving(brain)
     connect(brain, "kitchen", KITCHEN)
