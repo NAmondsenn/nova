@@ -160,6 +160,35 @@ def test_without_openwakeword_the_detector_says_why_it_couldnt_be_imported(monke
     assert raised.value.__cause__ is missing
 
 
+def test_listening_can_be_stopped_while_the_microphone_gives_nothing(monkeypatch, make_config, models):
+    # A Pi whose microphone died while it was idle sat in the read of its next moment for good:
+    # asked to stop, or to restart from Home Assistant, it never came round to look.
+    streams = []
+    monkeypatch.setattr(microphone_module.sd, "InputStream",
+                        lambda **kwargs: streams.append(FakeInputStream(**kwargs)) or streams[-1])
+    # Never opened afresh in the test's time, as a microphone which has gone can't be.
+    microphone = Microphone(sample_rate=RATE, stall_timeout=60)
+    detector = WakeWordDetector(config=make_config(assistant={"wake_word": "Hey Nova"}), microphone=microphone)
+    FakeModel.scores = [0.1]
+    # One moment heard, and then nothing more.
+    streams[0].feed(CHUNK_SAMPLES)
+    asked, answers = threading.Event(), []
+    listening = threading.Thread(target=lambda: answers.append(detector.listen_once(until=asked.is_set)), daemon=True)
+    listening.start()
+    listening.join(0.6)
+    # Still listening: nothing has asked it to stop, and a quiet microphone alone doesn't.
+    assert listening.is_alive() and len(detector.model.chunks) == 1
+    asked.set()
+    listening.join(2)
+    assert not listening.is_alive() and answers == [None]
+    # Audio which comes back is listened to as ever: the moment from before to catch up on, then the new one.
+    FakeModel.scores = [0.1, 0.9]
+    detector.model.chunks.clear()
+    threading.Timer(0.05, streams[0].feed, args=(CHUNK_SAMPLES,)).start()
+    assert detector.listen_once(until=lambda: False) == 0.9
+    microphone.close()
+
+
 def test_the_wake_word_is_heard_through_the_shared_microphone(monkeypatch, make_config, models):
     streams = []
     monkeypatch.setattr(microphone_module.sd, "InputStream",
