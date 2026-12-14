@@ -13,13 +13,19 @@
 // launcher with --open. If Python can't be loaded it runs the venv's python3 instead, with
 // the same arguments, first writing one line to standard error saying why (for the
 // satellite, the launcher copies that into its log of what the satellite writes there):
-// macOS then names the process Python, but Nova still runs. Kept as close as it can be to
-// the draft Task 0 proved on the Mac.
+// macOS then names the process Python, but Nova still runs. If python3 can't be run either,
+// the Python Nova was installed with has gone: started by the launcher, it exits with 127,
+// which the launcher tells the user of; opened by hand or started at login, to be the
+// launcher, nobody reads standard error and there is no launcher yet to say anything, so it
+// adds a line to the launcher's log and tells the user in one alert of macOS's own. Kept as
+// close as it can be to the draft Task 0 proved on the Mac.
 import Foundation
 
 let app = NSHomeDirectory() + "/Library/Application Support/Nova/app"
 let venv = NSHomeDirectory() + "/Library/Application Support/Nova/app/venv"
 let python3 = venv + "/bin/python3"
+// The launcher's log, which this adds a line to when it can't start to be the launcher.
+let launcherLog = NSHomeDirectory() + "/Library/Application Support/Nova/data/logs/launcher.log"
 
 // The arguments to run Python with: as given, or the launcher's --open when Nova.app is opened.
 func pythonArguments(_ given: [String]) -> [String] {
@@ -27,6 +33,44 @@ func pythonArguments(_ given: [String]) -> [String] {
         return [given[0], app + "/scripts/mac/launcher.py", "--open"]
     }
     return given
+}
+
+// Whether the launcher started this: it gives a pipe for standard error, which it copies to
+// a log and tells the user from. Opened by hand, or started by launchd at login, there is none.
+func launcherIsReading() -> Bool {
+    var info = stat()
+    return fstat(FileHandle.standardError.fileDescriptor, &info) == 0 && (info.st_mode & S_IFMT) == S_IFIFO
+}
+
+// Adds a line to the launcher's own log, in the launcher's form: the time, the level, the words.
+func addToLaunchersLog(_ words: String) {
+    let stamp = DateFormatter()
+    stamp.locale = Locale(identifier: "en_US_POSIX")
+    stamp.dateFormat = "yyyy-MM-dd HH:mm:ss,SSS"
+    let line = stamp.string(from: Date()) + " ERROR " + words + "\n"
+    let logs = (launcherLog as NSString).deletingLastPathComponent
+    try? FileManager.default.createDirectory(atPath: logs, withIntermediateDirectories: true, attributes: nil)
+    if !FileManager.default.fileExists(atPath: launcherLog) {
+        FileManager.default.createFile(atPath: launcherLog, contents: nil, attributes: nil)
+    }
+    if let log = FileHandle(forWritingAtPath: launcherLog) {
+        log.seekToEndOfFile()
+        log.write(line.data(using: .utf8)!)
+        log.closeFile()
+    }
+}
+
+// Tells the user in an alert of macOS's own, which needs no permission as a notification
+// would, and waits for OK. Returns whether macOS showed it.
+func alertTheUser(_ words: String) -> Bool {
+    // A caution (kCFUserNotificationCautionAlertLevel), by its number as the launcher has it
+    // too; no time limit; and nothing named but the heading and the words, so OK alone.
+    let caution: CFOptionFlags = 2
+    var answer: CFOptionFlags = 0
+    let failed = CFUserNotificationDisplayAlert(0, caution, nil, nil, nil,
+                                                "Nova can't start" as CFString, words as CFString,
+                                                nil, nil, nil, &answer)
+    return failed == 0
 }
 
 func fallback(_ arguments: [String], _ why: String) -> Never {
@@ -37,8 +81,18 @@ func fallback(_ arguments: [String], _ why: String) -> Never {
     args[0] = python3
     let cargs = args.map { strdup($0) } + [nil]
     execv(python3, cargs)
+    // Only reached when python3 couldn't be run either.
+    let reason = String(cString: strerror(errno))
     perror("execv")
-    exit(127)
+    if launcherIsReading() {
+        exit(127)
+    }
+    addToLaunchersLog("Nova couldn't load Python (\(why)) or run \(python3) (\(reason)), so it can't start")
+    // Once the user has been told, it ends as a success: launchd starts it again after any
+    // other exit, every ten seconds, and each start would raise the alert again.
+    let words = "The Python it was installed with has gone. Install Nova again." + "\n\n" +
+        "The detail is in " + launcherLog
+    exit(alertTheUser(words) ? 0 : 127)
 }
 
 let arguments = pythonArguments(CommandLine.arguments)

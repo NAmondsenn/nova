@@ -8,8 +8,9 @@ command line) or else ad hoc, never ad hoc in an update, writes the three Launch
 and agents run under bash with stubs for macOS's tools); that deploy_mac.sh stops when the Mac can't be reached, sends
 only the brain's commit and starts Nova again only if it was running; that check_app.sh only
 looks; that Nova.app's Info.plist names Nova and asks for the microphone; that the Mac's
-packages are pinned; and that install.sh is written for the Mac's bash 3.2. The real proof
-is the first deploy on the Mac.
+packages are pinned; that install.sh is written for the Mac's bash 3.2; and that Nova.app's
+own launcher, when Python can't be run at all, says so in one alert and the launcher's log
+unless the launcher is there to. The real proof is the first deploy on the Mac.
 """
 
 import importlib.machinery
@@ -137,6 +138,43 @@ def test_the_swift_fallback_says_why_before_it_runs_python3():
     # Every way to the fallback says which step failed.
     calls = re.findall(r"fallback\(arguments(.*?)\)\s*}", swift)
     assert len(calls) == 4 and all(call.startswith(", ") for call in calls), calls
+
+
+def test_the_swift_launcher_tells_the_user_when_python_cant_be_run_at_all():
+    # With the Python it was installed from gone, opening Nova.app did nothing at all: the
+    # reason went to a standard error nobody reads, and launchd started it again every ten seconds.
+    swift = read(os.path.join(MAC, "nova_launcher.swift"))
+    body = swift[swift.index("func fallback("):]
+    body = body[:body.index("\n}\n")]
+    after = body[body.index('perror("execv")'):]
+    # Started by the launcher, which reads what it writes and tells the user itself, it only
+    # exits as before - or every restart would raise an alert.
+    assert after.index("if launcherIsReading()") < after.index("exit(127)") < after.index("addToLaunchersLog(")
+    assert after.index("addToLaunchersLog(") < after.index("alertTheUser(")
+    # Once told, it ends as a success, so launchd doesn't start it again to say it again.
+    assert "exit(alertTheUser(" in after and "? 0 : 127)" in after
+    assert '"The Python it was installed with has gone. Install Nova again."' in swift
+    # The launcher's pipe is how it knows the launcher started it.
+    reading = swift[swift.index("func launcherIsReading()"):]
+    reading = reading[:reading.index("\n}\n")]
+    assert "fstat(FileHandle.standardError.fileDescriptor, &info)" in reading and "S_IFIFO" in reading
+    # macOS's own alert, headed as the launcher's: never a notification, which would be shown as a script's.
+    alert = swift[swift.index("func alertTheUser("):]
+    alert = alert[:alert.index("\n}\n")]
+    assert "let caution: CFOptionFlags = 2" in alert and "CFUserNotificationDisplayAlert(0, caution, nil, nil, nil," in alert
+    assert '"Nova can\'t start" as CFString' in alert
+    assert "osascript" not in swift and "display notification" not in swift
+    # And the launcher's own log has the line, in the launcher's form.
+    added = swift[swift.index("func addToLaunchersLog("):]
+    added = added[:added.index("\n}\n")]
+    assert 'let launcherLog = NSHomeDirectory() + "/Library/Application Support/Nova/data/logs/launcher.log"' in swift
+    assert "FileHandle(forWritingAtPath: launcherLog)" in added and "log.seekToEndOfFile()" in added
+    assert '"yyyy-MM-dd HH:mm:ss,SSS"' in added and '" ERROR "' in added
+    # The same number for a caution as the launcher's own alert has.
+    assert "CAUTION = 2" in read(os.path.join(MAC, "launcher.py"))
+    # Nothing here can compile it, so at least every bracket it opens it closes.
+    plain = "\n".join(line for line in swift.splitlines() if not line.lstrip().startswith("//"))
+    assert plain.count("{") == plain.count("}") and plain.count("(") == plain.count(")")
 
 
 def test_no_grep_q_under_pipefail():

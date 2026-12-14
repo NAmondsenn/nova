@@ -25,6 +25,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -62,6 +63,25 @@ namespace NovaHost
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         internal static extern uint GetModuleFileNameW(IntPtr module, StringBuilder fileName, uint size);
+
+        // The handle this process was given for stderr, and what kind of thing it leads to:
+        // FILE_TYPE_UNKNOWN for a handle which leads nowhere.
+        internal const int STD_ERROR_HANDLE = -12;
+        internal const uint FILE_TYPE_UNKNOWN = 0x0000;
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        internal static extern IntPtr GetStdHandle(int stdHandle);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        internal static extern uint GetFileType(IntPtr file);
+
+        // A message box with OK alone and the warning sign, kept above other windows.
+        internal const uint MB_OK = 0x00000000;
+        internal const uint MB_ICONWARNING = 0x00000030;
+        internal const uint MB_TOPMOST = 0x00040000;
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        internal static extern int MessageBoxW(IntPtr window, string text, string caption, uint type);
     }
 
     public static class Program
@@ -260,20 +280,91 @@ namespace NovaHost
             return found;
         }
 
-        // There is no window or console to show a failure in, so it goes to stderr, which
-        // the launcher copies to its log when it starts this; started any other way, the
-        // exit code alone says what went wrong.
+        // There is no window or console to show a failure in. Started by the launcher, it
+        // goes to stderr, which the launcher copies to its log, and the launcher tells the
+        // user itself. Started any other way - by the logon task or the Start menu, to be
+        // the launcher - nobody reads stderr and there is no launcher yet to say anything:
+        // the line is added to the launcher's log, and the user is told in one message box.
+        // The box is kept above other windows, as there is no window for it to belong to,
+        // but it is not brought to the front, which could take a key meant for something else.
         private static int Fail(int code, string message)
         {
+            string line = "Nova.exe: " + message + " (exit code " + code + ")";
+            if (StderrLeadsSomewhere())
+            {
+                try
+                {
+                    Console.Error.WriteLine(line);
+                    Console.Error.Flush();
+                }
+                catch (IOException)
+                {
+                }
+                return code;
+            }
+            string log = AddToLaunchersLog(line);
+            string words = "Nova can't start: ";
+            if (code == NoHome || code == NoDll)
+            {
+                words += "the Python it was installed with has gone.";
+            }
+            else
+            {
+                words += message + ".";
+            }
+            words += "\n\n" + "Install Nova again.";
+            if (log != null)
+            {
+                words += " The detail is in " + log;
+            }
             try
             {
-                Console.Error.WriteLine("Nova.exe: " + message + " (exit code " + code + ")");
-                Console.Error.Flush();
+                NativeMethods.MessageBoxW(IntPtr.Zero, words,
+                    "Nova", NativeMethods.MB_OK | NativeMethods.MB_ICONWARNING | NativeMethods.MB_TOPMOST);
             }
-            catch (IOException)
+            catch (Exception)
             {
             }
             return code;
+        }
+
+        // Whether this process was given somewhere for stderr to go: the launcher gives a
+        // pipe, the logon task and the Start menu nothing. Asked of Windows as the C runtime
+        // asks it, as Console makes no difference between somewhere and nowhere.
+        private static bool StderrLeadsSomewhere()
+        {
+            IntPtr handle = NativeMethods.GetStdHandle(NativeMethods.STD_ERROR_HANDLE);
+            if (handle == IntPtr.Zero || handle == new IntPtr(-1))
+            {
+                return false;
+            }
+            return NativeMethods.GetFileType(handle) != NativeMethods.FILE_TYPE_UNKNOWN;
+        }
+
+        // Adds a line to the launcher's own log, %LOCALAPPDATA%\nova\data\logs\launcher.log,
+        // in the launcher's form: the time, the level, the words. Returns the log's path, or
+        // null if the line couldn't be added, which must not fail this any further.
+        private static string AddToLaunchersLog(string line)
+        {
+            try
+            {
+                string local = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+                if (string.IsNullOrEmpty(local))
+                {
+                    return null;
+                }
+                string logs = Path.Combine(local, "nova", "data", "logs");
+                Directory.CreateDirectory(logs);
+                string log = Path.Combine(logs, "launcher.log");
+                string time = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss,fff", CultureInfo.InvariantCulture);
+                // Without a byte order mark, as the launcher writes it.
+                File.AppendAllText(log, time + " ERROR " + line + Environment.NewLine, new UTF8Encoding(false));
+                return log;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
         }
     }
 }

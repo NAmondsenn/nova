@@ -7,8 +7,9 @@ user's logon choice; that deploy_pc.sh finds the old pythonw Nova and the new No
 what was running before it stops anything, and starts Nova again only then, in a command
 short enough for the computer's shell; that check_app.ps1 only looks; and that no task is
 registered above the ordinary level, an update registers none at all, and a task an earlier
-install left elevated is replaced by an install and shown by check_app.ps1. The real proof is
-the first deploy on the computer.
+install left elevated is replaced by an install and shown by check_app.ps1; and that a Nova.exe
+which can't run Python says so in one message box and the launcher's log when nobody reads its
+stderr. The real proof is the first deploy on the computer.
 """
 
 import base64
@@ -164,6 +165,66 @@ def test_install_is_plain_ascii():
 def test_the_other_windows_files_are_plain_ascii(name):
     with open(os.path.join(WINDOWS, name), "rb") as file:
         assert all(byte < 128 for byte in file.read())
+
+
+NOVA_EXE = os.path.join(WINDOWS, "nova_exe.cs")
+
+
+def csharp_method(code: str, name: str) -> str:
+    """The text of the method of this name in nova_exe.cs, from its signature to the next method's comment."""
+    start = re.search(r"private static \w+ " + name + r"\(", code).start()
+    end = code.find("\n\n        //", start)
+    return code[start:end if end != -1 else len(code)]
+
+
+def test_nova_exe_which_cant_run_python_shows_one_box_when_nobody_reads_its_stderr():
+    # With the Python it was installed from removed, Nova.exe is the launcher which can't start: no
+    # launcher's log, no stderr log, no icon and no window. Only the task's last result said so.
+    code = read(NOVA_EXE)
+    fail = csharp_method(code, "Fail")
+    # Started by the launcher, which reads stderr and tells the user itself, it only writes there
+    # as before, and has returned before any box - or every restart would raise one.
+    reads = fail.index("if (StderrLeadsSomewhere())")
+    assert reads < fail.index("Console.Error.WriteLine(line)") < fail.index("return code;") < fail.index("MessageBoxW(")
+    # One box, and the line added to the launcher's log first, so it is there whatever the box does.
+    assert fail.count("MessageBoxW(") == 1 and code.count("MessageBoxW(") == 2
+    assert fail.index("AddToLaunchersLog(line)") < fail.index("MessageBoxW(")
+    assert '"the Python it was installed with has gone."' in fail and '"Install Nova again."' in fail
+    assert "code == NoHome || code == NoDll" in fail
+    # Named Nova, and never brought to the front, which could take a key meant for something else.
+    assert '"Nova", NativeMethods.MB_OK | NativeMethods.MB_ICONWARNING | NativeMethods.MB_TOPMOST' in fail
+    assert "SETFOREGROUND" not in code
+    # Whether anybody reads stderr is asked of Windows, as the C runtime asks it.
+    asked = csharp_method(code, "StderrLeadsSomewhere")
+    assert "GetStdHandle(NativeMethods.STD_ERROR_HANDLE)" in asked and "GetFileType(handle)" in asked
+    assert "internal const int STD_ERROR_HANDLE = -12;" in code
+    for function in ("GetStdHandle", "GetFileType", "MessageBoxW"):
+        assert re.search(r"\[DllImport\(\"(kernel32|user32)\.dll\"[^\]]*\)\]\s+internal static extern \w+ "
+                         + function + r"\(", code), function
+
+
+def test_nova_exe_adds_its_failure_to_the_launchers_own_log():
+    code = read(NOVA_EXE)
+    added = csharp_method(code, "AddToLaunchersLog")
+    # The folder the launcher itself logs to, found as the launcher finds it.
+    assert 'Environment.GetEnvironmentVariable("LOCALAPPDATA")' in added
+    assert 'Path.Combine(local, "nova", "data", "logs")' in added and '"launcher.log"' in added
+    launcher = open(os.path.join(WINDOWS, "launcher.pyw"), encoding="utf-8").read()
+    assert 'os.path.join(local, "nova")' in launcher and 'os.path.join(base, "data")' in launcher
+    assert 'os.path.join(data, "logs")' in launcher and 'os.path.join(logs, "launcher.log")' in launcher
+    # In the launcher's own form - the time, the level, the words - and never failing Nova.exe further.
+    assert '"yyyy-MM-dd HH:mm:ss,fff"' in added and '" ERROR "' in added
+    assert '"%(asctime)s %(levelname)s %(message)s"' in launcher
+    assert "catch (Exception)" in added
+
+
+def test_nova_exe_keeps_to_the_c_sharp_windows_own_compiler_takes():
+    # C# 5, as the file's first comment says: nothing here can compile it, so what it mustn't use is looked for.
+    code = "\n".join(line for line in read(NOVA_EXE).splitlines() if not line.lstrip().startswith("//"))
+    for newer in ('$"', "nameof(", "?.", "=>", " is null", "out var ", "out int "):
+        assert newer not in code, newer
+    # Every brace it opens it closes, and every statement's bracket.
+    assert code.count("{") == code.count("}") and code.count("(") == code.count(")")
 
 
 def test_check_app_only_looks():
