@@ -2477,6 +2477,22 @@ def test_the_device_is_named_from_the_satellites_hostname(brain, connect, make_s
     assert make_session(satellite).device.identifier == "nova_home_assistant"
 
 
+def test_the_device_says_the_satellites_machine_and_its_release(brain, connect, make_session, monkeypatch):
+    monkeypatch.setattr(ha_device.socket, "gethostname", lambda: "nova")
+    commit = "0123456789abcdef0123456789abcdef01234567"
+    monkeypatch.setattr(session_module, "release", lambda project, version: "0.9.9" if version == commit else None)
+    brain.config.data["mqtt"] = {"host": "192.168.1.20", "port": 1883, "username": "nova", "name": "Nova"}
+    satellite, _ = connect("pc", "desktop-pc")
+    satellite.machine, satellite.version = "pc", commit
+    found = make_session(satellite).device.discovery()["dev"]
+    assert (found["name"], found["mdl"], found["sw"]) == ("Nova", "Windows PC", "0.9.9")
+    # A commit the brain hasn't got is named by its first seven characters.
+    satellite, _ = connect("mac", "a-mac")
+    satellite.machine, satellite.version = "mac", "fedcba9876543210fedcba9876543210fedcba98"
+    found = make_session(satellite).device.discovery()["dev"]
+    assert (found["mdl"], found["sw"]) == ("Mac", "fedcba9")
+
+
 def test_two_satellites_on_machines_of_one_name_are_two_devices_in_home_assistant(
         brain, connect, make_session, monkeypatch, caplog):
     # Two Pis left on Raspberry Pi OS's own "raspberrypi" were one device, with one MQTT client id,

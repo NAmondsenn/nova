@@ -28,6 +28,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import numpy as np
 
 from voice_assistant import paths, storage
+from voice_assistant.code_version import release, short
 from voice_assistant.actions import UNAVAILABLE, ActionExecutor
 from voice_assistant.clock_ringing import heard_in
 from voice_assistant.computers import MIC_MUTE_MINUTES, ComputerControl, ComputerHooks
@@ -3438,10 +3439,15 @@ class Session:
         rooms, name = self.brain.rooms, self.satellite.name
         controls = self._device_controls()
         own_ids = name if rooms.own_entity_ids(name) else None
+        # Its machine and its version as its model and software: the release its commit is, or the
+        # commit's first characters for one the brain hasn't got.
+        commit = self.satellite.version
+        version = (release(paths.PROJECT_DIRECTORY, commit) or short(commit)) if commit else None
 
         def make(named: bool) -> Optional[NovaDevice]:
             return NovaDevice.from_config(config, os.getenv("MQTT_PASSWORD"), controls, hostname=self.satellite.hostname,
-                                          satellite=own_ids, named=name if named else None)
+                                          satellite=own_ids, named=name if named else None,
+                                          machine=self.satellite.machine, version=version)
 
         device = make(rooms.own_device_id(name))
         if device is None or rooms.own_device_id(name):

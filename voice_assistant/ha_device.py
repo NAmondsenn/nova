@@ -78,6 +78,10 @@ OWN_IDS = {"status": "status", "volume": "volume", "alarm_volume": "alarm_volume
            "next_alarm": "next_alarm", "timers": "timers", "stop": "stop", "restart": "restart", "speak": "speak",
            "backend": "backend", "muted": "microphone_muted", "conversation": "conversation"}
 
+# What each kind of machine a satellite can say it is - machine.MACHINES - is called as a device's
+# model in Home Assistant.
+MODELS = {"pi": "Raspberry Pi", "pc": "Windows PC", "mac": "Mac", "linux": "Linux computer"}
+
 # Nova's volumes, each with its control's id, its name in Home Assistant and its icon.
 VOLUMES = (("general", "volume", "Volume", "mdi:volume-high"),
            ("alarm", "alarm_volume", "Alarm volume", "mdi:alarm"),
@@ -212,7 +216,8 @@ class NovaDevice:
 
     def __init__(self, host: str, port: int, username: str, password: str, controls: DeviceControls,
                  name: str = "Nova", node_id: Optional[str] = None, client_factory=None,
-                 hostname: Optional[str] = None, satellite: Optional[str] = None, named: Optional[str] = None):
+                 hostname: Optional[str] = None, satellite: Optional[str] = None, named: Optional[str] = None,
+                 machine: Optional[str] = None, version: Optional[str] = None):
         """
         Args:
             host: Home Assistant's broker - its own address on the home network, e.g.
@@ -236,6 +241,9 @@ class NovaDevice:
                 they first connected ("text.nova_ask", "text.nova_ask_2") and keeps.
             named: What the id is made from in place of the machine's name - a satellite's own
                 name, for one on a machine with the same hostname as another satellite's.
+            machine: What kind of machine it is, one of machine.MACHINES, shown as its model -
+                or None for one which doesn't say, which shows none.
+            version: Nova's version on it, "0.9.9", shown as its software - or None for none.
         """
         self.host, self.port = host, port
         self.username, self.password = username, password
@@ -243,6 +251,7 @@ class NovaDevice:
         self.name = name
         self.node_id = node_id or _slug(f"{name}_{named or (hostname or socket.gethostname()).split('.')[0]}")
         self._satellite = satellite
+        self.machine, self.version = machine, version
         # What every entity id asked for starts with, after its domain.
         self._entity_slug = _slug(f"{name}_{satellite}") if satellite else _slug(name)
         self._client_factory = client_factory
@@ -325,7 +334,8 @@ class NovaDevice:
     @classmethod
     def from_config(cls, config, password: Optional[str], controls: DeviceControls,
                     hostname: Optional[str] = None, satellite: Optional[str] = None,
-                    named: Optional[str] = None) -> Optional["NovaDevice"]:
+                    named: Optional[str] = None, machine: Optional[str] = None,
+                    version: Optional[str] = None) -> Optional["NovaDevice"]:
         """
         The device mqtt.host in config.yaml sets up, or None if it doesn't name a broker.
 
@@ -337,6 +347,7 @@ class NovaDevice:
                 this machine's - so the Pi keeps the device it had, and with it its room.
             satellite: The satellite its entity ids are named after, or None - see __init__.
             named: What its id is made from in place of the machine's name, or None - see __init__.
+            machine, version: What it runs on and Nova's version there, or None - see __init__.
         """
         settings = config.section("mqtt")
         host = (settings.get("host") or "").strip()
@@ -347,7 +358,7 @@ class NovaDevice:
                            "so Home Assistant's broker will most likely turn Nova away")
         return cls(host, int(settings.get("port") or 1883), (settings.get("username") or "").strip(),
                    password or "", controls, name=(settings.get("name") or "").strip() or "Nova",
-                   hostname=hostname, satellite=satellite, named=named)
+                   hostname=hostname, satellite=satellite, named=named, machine=machine, version=version)
 
     @property
     def identifier(self) -> str:
@@ -432,7 +443,13 @@ class NovaDevice:
                 continue
             settings["unique_id"] = f"{self.node_id}_{control}"
             settings["qos"] = QOS
-        return {"dev": {"ids": [self.node_id], "name": self.name, "mf": "Nova", "mdl": "Raspberry Pi"},
+        # The name is left as it always was: Home Assistant shows it, and a new one would show there.
+        device = {"ids": [self.node_id], "name": self.name, "mf": "Nova"}
+        if self.machine in MODELS:
+            device["mdl"] = MODELS[self.machine]
+        if self.version:
+            device["sw"] = self.version
+        return {"dev": device,
                 "o": {"name": "Nova"},
                 "availability_topic": self._availability,
                 "cmps": controls}

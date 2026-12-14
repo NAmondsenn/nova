@@ -195,7 +195,7 @@ def test_nova_announces_itself_with_its_eleven_controls(started):
     assert retained
     # Home Assistant's device for Nova is found by exactly these identifiers.
     assert config["dev"]["ids"] == ["nova_test"]
-    assert (config["dev"]["name"], config["dev"]["mf"], config["dev"]["mdl"]) == ("Nova", "Nova", "Raspberry Pi")
+    assert (config["dev"]["name"], config["dev"]["mf"]) == ("Nova", "Nova")
     assert config["o"]["name"] == "Nova" and config["availability_topic"] == f"{BASE}/availability"
     controls = config["cmps"].values()
     assert {control["name"] for control in controls} == {
@@ -538,6 +538,21 @@ def test_an_announcement_is_taken_back_so_home_assistant_removes_the_device(star
     client.delivers("homeassistant/status", "online")
     device._announce()
     assert client.sent(DISCOVERY)[-1] == (DISCOVERY, "", 1, True)
+
+
+@pytest.mark.parametrize("machine, model", [("pi", "Raspberry Pi"), ("pc", "Windows PC"), ("mac", "Mac"),
+                                            ("linux", "Linux computer")])
+def test_a_satellites_device_says_what_machine_it_is_and_its_version(nova, machine, model):
+    # Every satellite's device said "Raspberry Pi", the PC's and the Mac's included.
+    device = NovaDevice("broker.local", 1883, "nova", "secret", nova.controls(), node_id="nova_test",
+                        machine=machine, version="0.9.9")
+    found = device.discovery()["dev"]
+    assert (found["mdl"], found["sw"]) == (model, "0.9.9")
+    # The name is left as it was: Home Assistant shows it, and keeps one changed there.
+    assert (found["name"], found["mf"], found["ids"]) == ("Nova", "Nova", ["nova_test"])
+    # One which doesn't say is no machine in particular, and with no version none is sent.
+    found = NovaDevice("broker.local", 1883, "nova", "secret", nova.controls(), node_id="nova_test").discovery()["dev"]
+    assert "mdl" not in found and "sw" not in found
 
 
 def test_stopping_says_its_offline(started):
