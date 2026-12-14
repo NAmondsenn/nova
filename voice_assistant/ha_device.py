@@ -65,6 +65,17 @@ ASK_FLIPPED = "--"
 ZERO_WIDTH = "\u200b"
 BOX_TEMPLATE = "{{ '" + ZERO_WIDTH + "' if value == '--' else '' }}"
 
+# What the Add timer and Add alarm boxes show when what was typed couldn't be set, by the reason
+# their control gave: fixed sentences, never what was typed, so nothing typed reaches a state
+# topic. Each fits the box's 40 characters with the zero-width space which tells the same one
+# shown twice in a row apart, so Home Assistant draws it again over what was typed.
+BOX_SAID = {"add_timer": {"unread": "Try a length of time, like 10 or 1h 20m",
+                          "refused": "A timer ends then already"},
+            "add_alarm": {"unread": "Try a time, like 7:00, 7.30 or 7am",
+                          "refused": "There's an alarm then already"}}
+# Those two boxes' template: empty for the placeholders, as the others are, and a sentence as it is.
+CLOCK_BOX_TEMPLATE = "{{ '' if value == '-' else '" + ZERO_WIDTH + "' if value == '--' else value }}"
+
 # How many playlists get a tile of their own - a play button and a cover - on the Nova view.
 PLAYLIST_TILES = 12
 
@@ -159,10 +170,12 @@ class DeviceControls:
     # Says out loud what was typed into Say on Nova, word for word and with no sound
     # first - the person typing knows it's coming. Only shown when set.
     say: Optional[Callable[[str], None]] = None
-    # Sets a timer, silently, from what was typed into Add timer - "10", "1:20", "1h 20m".
-    add_timer: Optional[Callable[[str], None]] = None
-    # Sets a one-off alarm, silently, from what was typed into Add alarm - "07:00".
-    add_alarm: Optional[Callable[[str], None]] = None
+    # Sets a timer, silently, from what was typed into Add timer - "10", "1:20", "1h 20m" - and
+    # gives None, or why it wasn't set: "unread" or "refused", which the box says (BOX_SAID).
+    add_timer: Optional[Callable[[str], Optional[str]]] = None
+    # Sets a one-off alarm, silently, from what was typed into Add alarm - "07:00", "7am" - and
+    # gives None or why not, as add_timer does.
+    add_alarm: Optional[Callable[[str], Optional[str]]] = None
     # The covers of the playlists named, by name: each picture with its content type, or None
     # for one which has none. One left out couldn't be read. Network calls, so only made on
     # the music thread.
@@ -284,6 +297,8 @@ class NovaDevice:
         self._add_timer, self._add_alarm = f"{base}/add_timer", f"{base}/add_alarm"
         # Which text boxes show their flipped placeholder now - see ASK_FLIPPED.
         self._flipped: Dict[str, bool] = {"ask": False, "say": False, "add_timer": False, "add_alarm": False}
+        # Why what was last typed into Add timer or Add alarm wasn't set, as the box says it - or None.
+        self._box_said: Dict[str, Optional[str]] = {"add_timer": None, "add_alarm": None}
         # Each playlist tile's play button and cover, by its number from 1.
         self._tile_play = {n: f"{base}/playlist/{n}/play" for n in range(1, PLAYLIST_TILES + 1)}
         self._tile_cover = {n: f"{base}/playlist/{n}/cover" for n in range(1, PLAYLIST_TILES + 1)}
@@ -430,7 +445,7 @@ class NovaDevice:
                                     ("add_alarm", "Add alarm", "mdi:alarm-plus")):
                 topic = getattr(self, f"_{key}")
                 controls[key] = {"p": "text", "name": name, "command_topic": f"{topic}/set", "state_topic": topic,
-                                 "value_template": BOX_TEMPLATE, "max": 40, "icon": icon,
+                                 "value_template": CLOCK_BOX_TEMPLATE, "max": 40, "icon": icon,
                                  "default_entity_id": f"text.{self._entity_slug}_{key}"}
         if self._satellite:
             # The controls which asked for no id each ask for one too, named after the satellite.
@@ -472,7 +487,10 @@ class NovaDevice:
         return self.controls is not None and self.controls.add_timer is not None and self.controls.add_alarm is not None
 
     def _box_state(self, key: str) -> str:
-        """What a text box's state topic says now: its placeholder, flipped or not."""
+        """What a text box's state topic says now: its placeholder, or why what was typed wasn't set - flipped or not."""
+        said = self._box_said.get(key)
+        if said:
+            return said + ZERO_WIDTH if self._flipped[key] else said
         return ASK_FLIPPED if self._flipped[key] else ASK_PLACEHOLDER
 
     def _sent_from_box(self, key: str):
@@ -1029,8 +1047,7 @@ class NovaDevice:
             if payload:
                 key = "add_timer" if topic.startswith(self._add_timer) else "add_alarm"
                 logger.info(f"{'Timer' if key == 'add_timer' else 'Alarm'} '{payload}', from Home Assistant")
-                self._queue("Add timer" if key == "add_timer" else "Add alarm", getattr(self.controls, key), payload)
-                self._sent_from_box(key)
+                self._queue("Add timer" if key == "add_timer" else "Add alarm", self._add_from_box, key, payload)
         elif self._has_music() and topic in self._tile_play.values():
             # The press carries the playlist's name; only one which is still offered is played.
             if payload in self._playlists and self.controls.play_playlist is not None:
@@ -1087,6 +1104,19 @@ class NovaDevice:
                 action(*args)
             except Exception as e:
                 logger.error(f"Home Assistant's {what} failed: {e}")
+
+    def _add_from_box(self, key: str, text: str):
+        """
+        Sets what was typed into Add timer or Add alarm, then has the box show empty again - or, if
+        it wasn't set, why, as one of BOX_SAID's sentences. One whose control failed outright says
+        it couldn't be set, and the failure is logged by _carry_out.
+        """
+        why: Optional[str] = "refused"
+        try:
+            why = getattr(self.controls, key)(text)
+        finally:
+            self._box_said[key] = BOX_SAID[key].get(why, BOX_SAID[key]["refused"]) if why else None
+            self._sent_from_box(key)
 
     def _set_volume(self, category: str, percent: int):
         # Sent straight back, so Home Assistant's slider doesn't wait to catch up.

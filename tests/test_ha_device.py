@@ -1149,6 +1149,50 @@ def clocked(nova):
         device.stop()
 
 
+def test_a_box_whose_entry_couldnt_be_set_says_why_in_its_own_state_and_never_what_was_typed(nova):
+    # The box emptied as after a success and nothing was set: the reason was only in the log.
+    why = {"half an hour-ish": "unread", "10": "refused", "6pm": "unread", "08:00": "refused"}
+    made = []
+    controls = dataclasses.replace(nova.controls(), add_timer=lambda text: why.get(text),
+                                   add_alarm=lambda text: why.get(text))
+    device = NovaDevice("broker.local", 1883, "nova", "secret", controls, node_id="nova_test",
+                        client_factory=lambda client_id: made.append(FakeClient(client_id)) or made[-1])
+    device.start()
+    try:
+        client = made[0]
+        client.connects()
+
+        def shown(key):
+            """What the box shows, with the zero-width space which tells one shown twice apart taken off."""
+            return client.latest()[f"{BASE}/{key}"].replace(ha_device.ZERO_WIDTH, "")
+
+        client.delivers(f"{BASE}/add_timer/set", "half an hour-ish")
+        assert _eventually(lambda: shown("add_timer") == "Try a length of time, like 10 or 1h 20m")
+        # The same again is told apart, so Home Assistant draws the box again over what was typed.
+        first = client.latest()[f"{BASE}/add_timer"]
+        client.delivers(f"{BASE}/add_timer/set", "half an hour-ish")
+        assert _eventually(lambda: client.latest()[f"{BASE}/add_timer"] != first)
+        assert shown("add_timer") == "Try a length of time, like 10 or 1h 20m"
+        client.delivers(f"{BASE}/add_timer/set", "10")
+        assert _eventually(lambda: shown("add_timer") == "A timer ends then already")
+        client.delivers(f"{BASE}/add_alarm/set", "6pm")
+        assert _eventually(lambda: shown("add_alarm") == "Try a time, like 7:00, 7.30 or 7am")
+        client.delivers(f"{BASE}/add_alarm/set", "08:00")
+        assert _eventually(lambda: shown("add_alarm") == "There's an alarm then already")
+        # One set empties the box again.
+        client.delivers(f"{BASE}/add_alarm/set", "07:00")
+        assert _eventually(lambda: shown("add_alarm") in ("-", "--"))
+        typed = ("half an hour", "6pm", "08:00", "07:00")
+        assert not any(word in str(payload) for word in typed for topic, payload, _, _ in client.published
+                       if topic != f"{BASE}/add_timer/set")
+    finally:
+        device.stop()
+    # Each sentence is shown by the boxes' template, and fits the box with its flip.
+    assert ha_device.CLOCK_BOX_TEMPLATE == "{{ '' if value == '-' else '\u200b' if value == '--' else value }}"
+    assert _components(device)["add_alarm"]["value_template"] == ha_device.CLOCK_BOX_TEMPLATE
+    assert all(len(said) + 1 <= 40 for box in ha_device.BOX_SAID.values() for said in box.values())
+
+
 def test_add_timer_and_alarm_are_announced_only_when_they_can_be(started, clocked):
     plain, _ = started
     assert not {"add_timer", "add_alarm"} & set(_components(plain))
@@ -1158,7 +1202,7 @@ def test_add_timer_and_alarm_are_announced_only_when_they_can_be(started, clocke
     assert controls["add_alarm"]["default_entity_id"] == "text.nova_add_alarm"
     assert controls["add_timer"]["command_topic"] == f"{BASE}/add_timer/set"
     assert controls["add_alarm"]["state_topic"] == f"{BASE}/add_alarm"
-    assert controls["add_timer"]["value_template"] == ha_device.BOX_TEMPLATE
+    assert controls["add_timer"]["value_template"] == ha_device.CLOCK_BOX_TEMPLATE
 
 
 def test_timers_and_alarms_typed_reach_nova_and_clear_the_box(clocked, nova):

@@ -3767,6 +3767,31 @@ def test_a_length_of_time_typed_for_a_timer(typed, seconds):
     assert session_module.timer_seconds(typed) == seconds
 
 
+@pytest.mark.parametrize("typed, time", [
+    ("07:00", (7, 0)), ("7:00", (7, 0)), ("07:00:00", (7, 0)), ("19:45", (19, 45)), ("7.30", (7, 30)),
+    ("7am", (7, 0)), ("7 am", (7, 0)), ("7AM", (7, 0)), ("7.30pm", (19, 30)), ("7:30 p.m.", (19, 30)),
+    ("12am", (0, 0)), ("12pm", (12, 0)), ("12.15am", (0, 15)), (" 6pm ", (18, 0)),
+    ("7", None), ("7:5", None), ("25:00", None), ("7.60", None), ("13pm", None), ("0am", None), ("19:00pm", None),
+    ("seven", None), ("", None)])
+def test_a_time_typed_for_an_alarm(typed, time):
+    assert session_module.alarm_time(typed) == time
+
+
+def test_a_timer_or_alarm_from_home_assistant_which_isnt_set_says_why_to_its_box(make_session, brain):
+    set_up = []
+    brain.clock = SimpleNamespace(
+        set_timer=lambda duration_seconds=None, satellite=None: set_up.append(("timer", duration_seconds))
+        or {"success": duration_seconds != 600, "message": "You already have a timer for that."},
+        set_alarm=lambda hour, minute, repeat=None, satellite=None: set_up.append(("alarm", hour, minute))
+        or {"success": hour != 8, "message": "You already have a 8 AM alarm."},
+        overview=lambda satellite=None: {})
+    controls = make_session()._device_controls()
+    assert [controls.add_timer(typed) for typed in ("1h 20", "whenever", "10")] == [None, "unread", "refused"]
+    assert [controls.add_alarm(typed) for typed in ("7am", "7.30", "half seven", "08:00")] == [
+        None, None, "unread", "refused"]
+    assert set_up == [("timer", 4800), ("timer", 600), ("alarm", 7, 0), ("alarm", 7, 30), ("alarm", 8, 0)]
+
+
 def test_timers_and_alarms_from_home_assistant_are_set_silently(make_session, brain, caplog):
     set_up = []
     brain.clock = SimpleNamespace(

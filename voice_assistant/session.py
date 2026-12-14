@@ -211,6 +211,28 @@ def timer_seconds(text: str) -> Optional[int]:
     return seconds if 0 < seconds <= LONGEST_TIMER else None
 
 
+def alarm_time(text: str) -> Optional[Tuple[int, int]]:
+    """
+    A time typed into the Nova view's Add alarm box, as (hour, minute) - or None if it isn't one.
+
+    "07:00" or "7:00" as the view's time picker sends it, with seconds or not, and "7.30"; or with
+    am or pm, "7am", "7.30pm", "12am" for midnight. A bare hour is only a time with am or pm.
+    """
+    found = re.fullmatch(r"(\d{1,2})(?:[:.](\d\d)(?::\d\d)?)?\s*(?:([ap])\.?m\.?)?", (text or "").strip().lower())
+    if not found or (found[2] is None and found[3] is None):
+        return None
+    hour, minute = int(found[1]), int(found[2] or 0)
+    if minute > 59:
+        return None
+    if found[3]:
+        if not 1 <= hour <= 12:
+            return None
+        hour = hour % 12 + (12 if found[3] == "p" else 0)
+    elif hour > 23:
+        return None
+    return hour, minute
+
+
 def _kept_for(what: str, satellite: str) -> str:
     """
     Where one of a satellite's own settings is kept in the data folder, e.g.
@@ -3658,39 +3680,50 @@ class Session:
         threading.Thread(target=self.announce, args=(message,), kwargs={"sound": None},
                          daemon=True, name="ha-say").start()
 
-    def _add_timer_from_home_assistant(self, text: str):
+    def _add_timer_from_home_assistant(self, text: str) -> Optional[str]:
         """
         Sets a timer on this satellite from the Nova view's Add timer box, silently - the
-        page shows it, so nothing is said. Something which isn't a length of time is logged
-        and left. It rings on this satellite, whose view it was set from, never handed on as
-        a spoken one can be (see Brain.ring_on): the box belongs to this satellite's device.
+        page shows it, so nothing is said. It rings on this satellite, whose view it was set
+        from, never handed on as a spoken one can be (see Brain.ring_on): the box belongs to
+        this satellite's device.
 
         Args:
             text: What was typed or tapped: "10" (minutes), "1:20", "1h 20m", "90 min".
+
+        Returns:
+            None once it's set, else why not, which the box says: "unread" for something which
+            isn't a length of time, "refused" for one the clock wouldn't set. Each is logged too.
         """
         seconds = timer_seconds(text)
         if seconds is None:
             logger.warning("Home Assistant's Add timer wasn't a length of time")
-            return
+            return "unread"
         result = self.brain.clock.set_timer(duration_seconds=seconds, satellite=self.satellite.name)
         if not (result or {}).get("success"):
             logger.warning(f"Add timer from Home Assistant: {(result or {}).get('message')}")
+            return "refused"
+        return None
 
-    def _add_alarm_from_home_assistant(self, text: str):
+    def _add_alarm_from_home_assistant(self, text: str) -> Optional[str]:
         """
         Sets a one-off alarm on this satellite from the Nova view's Add alarm box, silently.
         Repeating alarms are still set by voice or on the settings page.
 
         Args:
-            text: The time, "07:00" or "7:00", as the view's time picker sends it.
+            text: The time, "07:00" as the view's time picker sends it, or typed: "7.30", "7am".
+
+        Returns:
+            None once it's set, else why not, as for _add_timer_from_home_assistant.
         """
-        found = re.fullmatch(r"\s*(\d{1,2}):(\d\d)(?::\d\d)?\s*", text or "")
-        if not found or int(found[1]) > 23 or int(found[2]) > 59:
+        found = alarm_time(text)
+        if found is None:
             logger.warning("Home Assistant's Add alarm wasn't a time")
-            return
-        result = self.brain.clock.set_alarm(int(found[1]), int(found[2]), None, satellite=self.satellite.name)
+            return "unread"
+        result = self.brain.clock.set_alarm(found[0], found[1], None, satellite=self.satellite.name)
         if not (result or {}).get("success"):
             logger.warning(f"Add alarm from Home Assistant: {(result or {}).get('message')}")
+            return "refused"
+        return None
 
     def _room(self) -> Optional[Tuple[Optional[str], Optional[str]]]:
         """
