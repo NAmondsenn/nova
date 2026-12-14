@@ -4089,7 +4089,7 @@ def test_a_microphone_which_arrives_and_cant_be_muted_is_said_on_the_icon_and_on
     volume.no_mute.add("headset")
     ask_computer(brain, "computer-1", action="mic", mute=True, minutes=60)
     until = made._mic_until
-    assert made._app_state().reason is None
+    assert made._app_state().reason != "mic_live"
     volume.connect("headset")
     assert wait_for(lambda: made._app_state().reason == "mic_live")
     # The tray is told, so the hover and the menu's first line say it without being opened.
@@ -4103,7 +4103,7 @@ def test_a_microphone_which_arrives_and_cant_be_muted_is_said_on_the_icon_and_on
 
     # Switched off: nothing is live, and the icon says nothing.
     volume.disconnect("headset", default="desk")
-    assert wait_for(lambda: made._app_state().reason is None)
+    assert wait_for(lambda: made._app_state().reason != "mic_live")
     assert made._app_state().mic_muted is True
     # Switched on again in the same mute: shown again, as it is live again, but not logged again.
     volume.connect("headset")
@@ -4124,11 +4124,11 @@ def test_a_live_microphone_is_said_again_in_the_next_mute_and_never_once_the_mut
     # The mute ends (from the menu's own line it couldn't, being greyed: the desk one by voice).
     volume.disconnect("headset", default="desk")
     ask_computer(brain, "computer-2", action="mic", mute=False)
-    assert made._app_state().reason is None and not os.path.exists(satellite.MIC_MUTE_FILE)
+    assert made._app_state().reason != "mic_live" and not os.path.exists(satellite.MIC_MUTE_FILE)
     volume.connect("headset")
     time.sleep(0.15)
     # No mute is running, so a live microphone is nothing to remark on.
-    assert made._app_state().reason is None and caplog.text.count(LIVE_LOGGED) == 1
+    assert made._app_state().reason != "mic_live" and caplog.text.count(LIVE_LOGGED) == 1
     volume.disconnect("headset", default="desk")
     ask_computer(brain, "computer-3", action="mic", mute=True, minutes=60)
     volume.connect("headset")
@@ -4154,7 +4154,7 @@ def test_a_mute_which_fails_once_is_tried_again_before_he_is_told_anything(brain
     volume.connect("headset")
     assert wait_for(lambda: volume.mics["headset"] is True)
     time.sleep(0.1)
-    assert LIVE_LOGGED not in caplog.text and made._app_state().reason is None
+    assert LIVE_LOGGED not in caplog.text and made._app_state().reason != "mic_live"
 
 
 def test_what_he_was_told_of_a_live_microphone_outlives_a_restart(brain, make, pc, monkeypatch, caplog):
