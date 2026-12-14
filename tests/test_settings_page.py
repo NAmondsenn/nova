@@ -3481,11 +3481,12 @@ def test_the_search_site_is_on_the_page_as_a_choice_used_straight_away(files):
     assert page.save_settings({"computer.search_site": "yahoo"}, LOGIN)["success"] is False
 
 
-def test_the_pcs_microphone_minutes_are_on_the_page_used_straight_away(files):
+def test_a_computers_microphone_minutes_are_on_the_page_used_straight_away(files):
     page, _ = _running(files)
     shown = {setting["key"]: setting for setting in page.state()["settings"]}
     minutes = shown["computer.mic_mute_minutes"]
-    assert minutes["label"] == "Minutes the PC's microphone stays muted" and minutes["value"] == 60
+    # Said of any computer, as the Mac's mute lasts as long as the PC's, by the same setting.
+    assert minutes["label"] == "Minutes a computer's microphone stays muted" and minutes["value"] == 60
     assert page.save_settings({"computer.mic_mute_minutes": 30}, LOGIN)["message"] == "Saved. It's used straight away."
     for refused in (0, -1, 2.5, 5000):
         assert page.save_settings({"computer.mic_mute_minutes": refused}, LOGIN)["success"] is False

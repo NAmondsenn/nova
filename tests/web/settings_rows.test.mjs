@@ -1359,6 +1359,17 @@ test("the line about a shortcut in use is drawn only when it is", async () => {
   assert.equal(`${inUse("pc")} ${inUse("mac")} ${inUse("home-assistant")}`, "false true false");
 });
 
+test("a shortcut Windows keeps for itself is not sent looking for another program", async () => {
+  // Win+L and most Win+letter keys are Windows' own: "another program" had a stranger looking for one
+  // that isn't there. The Mac's line is as it was.
+  const taken = SHORTCUTS.map((one) => (one.name === "pc" ? { ...one, shortcut_taken: true } : one));
+  const shown = page({ state: { ...STATE, satellites: taken, satellite: null } });
+  await shown.context.load();
+  const details = (name) => detailsOf(satelliteRow(shown, name));
+  assert.equal(details("pc").includes("In use by Windows or another program on that computer."), true);
+  assert.equal(`${details("pc").includes(IN_USE)} ${details("mac").includes(IN_USE)}`, "false true");
+});
+
 test("a shortcut is sent as it is changed, and the rows drawn again", async () => {
   const shown = page({ state: { ...STATE, satellites: SHORTCUTS, satellite: null } });
   await shown.context.load();

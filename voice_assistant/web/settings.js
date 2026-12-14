@@ -1279,8 +1279,10 @@ function showSatellites(state) {
       });
       shortcut.append(element("span", "Shortcut to listen"), shortcutBox);
       actions.append(shortcut);
-      // Said by the computer, which is the one to find out, so only while it's connected.
-      if (satellite.shortcut_taken) actions.append(element("span", "In use by another program on that computer.", "detail"));
+      // Said by the computer, which is the one to find out, so only while it's connected. Windows keeps
+      // some for itself (Win+L, Win+D), which a stranger would otherwise look for another program holding.
+      const holder = satellite.machine === "mac" ? "another program" : "Windows or another program";
+      if (satellite.shortcut_taken) actions.append(element("span", `In use by ${holder} on that computer.`, "detail"));
     }
     // Only for one which has said it opens things. The same as the names above: sent as the text is
     // left, which the brain checks against the apps it found, and the rows drawn again whatever
