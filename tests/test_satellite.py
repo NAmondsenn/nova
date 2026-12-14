@@ -4343,6 +4343,9 @@ def test_a_microphone_which_arrives_and_cant_be_muted_is_said_on_the_icon_and_on
     # The tray is told, so the hover and the menu's first line say it without being opened.
     told = len(made.tray.changes)
     assert wait_for(lambda: len(made.tray.changes) >= told) and made._app_state().mic_muted is None
+    # The look shows it on the icon under its lock, then writes the mute's file, and logs it only once it has let
+    # go: the line, the last of the three, is waited for, then looked for again a moment on, as it is said once.
+    assert wait_for(lambda: caplog.text.count(LIVE_LOGGED) == 1)
     time.sleep(0.15)
     assert caplog.text.count(LIVE_LOGGED) == 1
     # The hour goes on for the microphone Nova did mute, and what he was told of is kept with it.
