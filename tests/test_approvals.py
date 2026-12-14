@@ -118,6 +118,8 @@ class World:
         self.settings = settings or {"trust_minutes": 5, "wait_minutes": 2, "album_count": 3}
         self.store = PasskeyStore(str(tmp_path / "passkeys.json"))
         self.said = []
+        # What each outcome said was about, as the phone is sent it.
+        self.about = []
         self.guards = guards
         self.auth = None
         if passkey:
@@ -134,7 +136,8 @@ class World:
     def new_service(self):
         service = Approvals(lambda: self.settings, self.store, ntfy=self.ntfy, approvers=lambda: self.approvers,
                             guards=lambda: self.guards(), spoken=lambda name: "the PC",
-                            say=lambda satellite, message: self.said.append((satellite, message)),
+                            say=lambda satellite, message, about=None: (self.about.append(about),
+                                                                         self.said.append((satellite, message))),
                             log_path=str(self.tmp_path / "approvals.json"), now=self.clock.now, wall=self.clock.wall)
         self.made.append(service)
         return service
@@ -314,6 +317,15 @@ def test_refusal_says_okay_i_wont_and_opens_no_window(tmp_path, made):
     assert do.runs == 0
     assert world.service.refuse_by_phone(world.last_id()) == {"success": False, "message": ALREADY}
     assert world.service.refuse_by_phone("nope") == {"success": False, "message": "There's no such request."}
+
+
+def test_an_outcome_is_said_with_what_it_was_about_for_the_phone(tmp_path, made):
+    # Sent to the phone when the satellite can't say it, "Okay, I won't." alone said nothing of what.
+    world = World(tmp_path, made)
+    world.service.gate("Remove 'Dentist'", Doing(), "kitchen")
+    world.service.refuse_by_phone(world.last_id())
+    _until(lambda: world.said)
+    assert world.about == ["Remove 'Dentist'"]
 
 
 def test_no_answer_in_time_says_so(tmp_path, made):

@@ -2247,7 +2247,7 @@ class Brain:
         if not phone:
             logger.warning("A plan's message had nowhere to go, with no phone topic for ntfy")
             return
-        self.ntfy.send_soon(phone, message, title="Nova plans", waits=(60, 300))
+        self.ntfy.send_soon(phone, message, title="Plans", waits=(60, 300))
 
     def _alert(self, alert) -> bool:
         """
@@ -2397,7 +2397,7 @@ class Brain:
             logger.warning(f"An update's message had nowhere to go, with no phone topic for ntfy: {message}")
             return
         try:
-            self.ntfy.send_soon(phone, message, title="Nova update")
+            self.ntfy.send_soon(phone, message, title="Update")
         except Exception:
             logger.exception(f"An update's message couldn't be sent to the phone: {message}")
 
@@ -2491,7 +2491,7 @@ class Brain:
         """
         return bool(self.rooms.approving(self.passwords.names()))
 
-    def _say_approval_outcome(self, satellite: Optional[str], message: str) -> None:
+    def _say_approval_outcome(self, satellite: Optional[str], message: str, about: Optional[str] = None) -> None:
         """
         Says how a big action waiting for approval went - done, refused or not answered -
         on the satellite which asked for it, as _say_download has a download said, at any
@@ -2503,6 +2503,8 @@ class Brain:
         Args:
             satellite: The satellite which asked, or None for the default one.
             message: What to say, e.g. "Okay, I won't."
+            about: What was asked for, as he was shown it - put before the message on the phone,
+                where "Okay, I won't." alone says nothing of what.
         """
         where = f"the {satellite} satellite" if satellite else "the default satellite"
         try:
@@ -2522,7 +2524,7 @@ class Brain:
             logger.warning("An approval's outcome had nowhere to go, with no phone topic for ntfy")
             return
         try:
-            self.ntfy.send_soon(phone, message, title="Nova")
+            self.ntfy.send_soon(phone, f'"{about}": {message}' if about else message, title="Approval")
         except Exception:
             logger.exception("An approval's outcome couldn't be sent to the phone")
 
@@ -2573,7 +2575,7 @@ class Brain:
             logger.info(f"Spending passed the limit (£{today:.2f}, over £{limit:.2f}), with no phone topic to tell")
             return
         self.ntfy.send_soon(phone, f"{self.name} has spent £{today:.2f} on Claude today, over your £{limit:.2f} limit.",
-                            title=f"{self.name} spending")
+                            title="Spending")
 
     def _unanswered(self, timer, kind, satellite=None):
         """
@@ -2729,7 +2731,7 @@ class Brain:
         logger.warning(f"The {satellite} satellite didn't stop properly, so telling the user's phone")
         self.ntfy.send_soon(topic,
                             f"{self.name}'s {satellite} satellite stopped unexpectedly, and has started again.",
-                            title=f"{self.name}'s {satellite} satellite restarted")
+                            title="Restarted")
 
     def _note_start(self):
         """
@@ -2746,7 +2748,7 @@ class Brain:
         if last is not None and topic and time.time() - told_at >= RESTART_NOTICE_GAP:
             logger.warning("The last run didn't stop properly, so telling the user's phone")
             self.ntfy.send_soon(topic, f"{self.name} stopped unexpectedly, and has started again.",
-                                title=f"{self.name} restarted")
+                                title="Restarted")
             told_at = time.time()
         try:
             storage.save_json(RUNNING_MARK, {"started_at": time.time(), "told_at": told_at})

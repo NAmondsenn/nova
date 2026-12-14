@@ -2648,7 +2648,7 @@ def test_an_unclean_satellite_is_told_to_the_phone(brain, connect):
     # Started again without having stopped properly - a crash, the watchdog, or the power.
     connect(brain, unclean=True)
     assert wait_for(lambda: brain.ntfy.sent)
-    assert brain.ntfy.sent == [("homelab", "Nova's bedroom satellite restarted",
+    assert brain.ntfy.sent == [("homelab", "Restarted",
                                 "Nova's bedroom satellite stopped unexpectedly, and has started again.")]
 
     # And not again straight away, if it keeps happening.
@@ -3117,7 +3117,7 @@ def test_a_start_after_a_run_which_didnt_stop_properly_is_told_to_the_phone(brai
 
     # Started again without having stopped properly - a crash, or the watchdog.
     brain._note_start()
-    assert brain.ntfy.sent == [("homelab", "Nova restarted", "Nova stopped unexpectedly, and has started again.")]
+    assert brain.ntfy.sent == [("homelab", "Restarted", "Nova stopped unexpectedly, and has started again.")]
 
     # And not again straight away, if it keeps happening.
     brain._note_start()
@@ -4644,7 +4644,7 @@ def test_plans_words_go_to_the_phone_topic_or_the_log_with_no_ntfy(make_brain, c
     brain.ntfy = FakeNtfy()
     brain._tell_plans("It's saved.")
     assert wait_for(lambda: brain.ntfy.sent)
-    assert brain.ntfy.sent == [("phone", "Nova plans", "It's saved.")]
+    assert brain.ntfy.sent == [("phone", "Plans", "It's saved.")]
     brain.ntfy = None
     brain._tell_plans("Plan 'Shed roof' is in the vault now.")
     assert "nowhere to go" in caplog.text
@@ -4710,7 +4710,7 @@ def test_passing_the_daily_limit_tells_the_phone_once(make_brain):
     spend(brain, 0.20)
     assert brain.ntfy.sent == []
     spend(brain, 0.10)
-    assert brain.ntfy.sent == [("phone", "Nova spending", "Nova has spent £0.30 on Claude today, over your £0.25 limit.")]
+    assert brain.ntfy.sent == [("phone", "Spending", "Nova has spent £0.30 on Claude today, over your £0.25 limit.")]
     spend(brain, 0.10)
     assert len(brain.ntfy.sent) == 1
 
@@ -4723,7 +4723,7 @@ def test_a_limit_changed_on_the_page_is_the_one_the_alert_uses(make_brain):
     assert brain.ntfy.sent == []
     brain.apply_settings({("usage", "daily_limit"): 0.4})
     spend(brain, 0.20)
-    assert brain.ntfy.sent == [("phone", "Nova spending", "Nova has spent £0.50 on Claude today, over your £0.40 limit.")]
+    assert brain.ntfy.sent == [("phone", "Spending", "Nova has spent £0.50 on Claude today, over your £0.40 limit.")]
 
 
 def test_with_no_limit_nothing_is_sent(make_brain):
@@ -5071,27 +5071,29 @@ def test_an_approval_outcome_is_said_where_it_was_asked_else_sent_to_the_phone(b
     connect(brain, "kitchen", KITCHEN)
     bedroom, kitchen = connected(brain), connected(brain, "kitchen")
 
-    brain._say_approval_outcome("kitchen", "Okay, I won't.")
+    brain._say_approval_outcome("kitchen", "Okay, I won't.", "Remove 'Dentist'")
     assert kitchen.announced == ["Okay, I won't."] and bedroom.announced == [] and brain.ntfy.sent == []
 
     # With no satellite, the default one says it.
-    brain._say_approval_outcome(None, "No answer, so I haven't.")
+    brain._say_approval_outcome(None, "No answer, so I haven't.", "Remove 'Dentist'")
     assert bedroom.announced == ["No answer, so I haven't."]
 
-    # Not said to the end, it goes to the phone.
+    # Not said to the end, it goes to the phone, titled by what it is and saying what it was about:
+    # "Okay, I won't." under "Nova" on a lock screen said nothing.
     kitchen.said = False
-    brain._say_approval_outcome("kitchen", "Removed 'Dentist'.")
-    assert brain.ntfy.sent == [("phone", "Nova", "Removed 'Dentist'.")]
+    brain._say_approval_outcome("kitchen", "Removed 'Dentist'.", "Remove 'Dentist'")
+    assert brain.ntfy.sent == [("phone", "Approval", "\"Remove 'Dentist'\": Removed 'Dentist'.")]
 
     # Failing to be said, the same.
     def fail(message, *args, **kwargs):
         raise OSError("the satellite went mid-sentence")
 
     kitchen.announce = fail
-    brain._say_approval_outcome("kitchen", "Okay, I won't.")
+    brain._say_approval_outcome("kitchen", "Okay, I won't.", "Download Blue")
     # Asked from a satellite which isn't connected, the default doesn't say it in its place.
-    brain._say_approval_outcome("study", "No answer, so I haven't.")
-    assert brain.ntfy.sent[1:] == [("phone", "Nova", "Okay, I won't."), ("phone", "Nova", "No answer, so I haven't.")]
+    brain._say_approval_outcome("study", "No answer, so I haven't.", "Download Blue")
+    assert brain.ntfy.sent[1:] == [("phone", "Approval", "\"Download Blue\": Okay, I won't."),
+                                   ("phone", "Approval", "\"Download Blue\": No answer, so I haven't.")]
     assert bedroom.announced == ["No answer, so I haven't."]
 
     # With no phone topic either, it's only logged - never raising, and never naming what was done.
@@ -5271,6 +5273,9 @@ def test_an_updates_outcome_is_said_where_he_asked_and_nowhere_for_the_page(brai
     assert brain.sessions["kitchen"].announced == [] and brain.ntfy.sent == []
     brain._say_update("kitchen", "Already up to date.")
     assert brain.sessions["kitchen"].announced == ["Already up to date."]
+    # One asked for at a satellite which has gone goes to the phone, titled by its subject alone.
+    brain._say_update("study", "I'm updated.")
+    assert brain.ntfy.sent == [("phone", "Update", "I'm updated.")]
 
 
 def test_a_restart_for_an_update_waits_for_a_wake_in_its_moment(brain, monkeypatch):

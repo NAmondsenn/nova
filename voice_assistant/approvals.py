@@ -160,7 +160,7 @@ class Approvals:
                  approvers: Callable[[], List] = lambda: [],
                  guards: Callable[[], bool] = lambda: False,
                  spoken: Callable[[str], str] = lambda name: name,
-                 say: Callable[[Optional[str], str], None] = lambda satellite, message: None,
+                 say: Callable[[Optional[str], str, str], None] = lambda satellite, message, about: None,
                  log_path: Optional[str] = None, now=time.monotonic, wall=time.time):
         """
         Args:
@@ -173,7 +173,8 @@ class Approvals:
             guards: Whether any satellite he has let approve is kept, connected or not -
                 see guarded.
             spoken: How a satellite is named when it's said, e.g. "the PC".
-            say: Says something to a satellite (None for wherever suits).
+            say: Says an outcome to a satellite (None for wherever suits), given what the request was
+                about too, for the phone it goes to when the satellite can't say it.
             log_path: Where the recent approvals are kept; None keeps them in memory only.
             now: Monotonic time, for waits and the trust window.
             wall: Epoch time, for the recent list and the page.
@@ -473,7 +474,7 @@ class Approvals:
             except Exception as e:
                 logger.error(f"Could not note how an approval ended ({type(e).__name__})")
         try:
-            self._say(satellite, message)
+            self._say(satellite, message, request.description)
         except Exception as e:
             logger.error(f"Could not say an approval's outcome ({type(e).__name__})")
 
