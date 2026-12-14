@@ -6,7 +6,9 @@ keeps what the satellite writes to stderr, to about 2 MB, lets only one launcher
 settings install.ps1 writes for the PC are ones Nova accepts. Also that it ends when Nova
 is quit, starts it again at once when restarted, stays out of the way at logon when "Start with
 Windows" is off, asks the running Nova to open its page when the Start menu's shortcut is used a
-second time, and runs the satellite through Nova.exe when that exists.
+second time, and runs the satellite through Nova.exe when that exists. And that a satellite
+which can't start with no icon to say so is told to the user in one message box, without
+the launcher waiting on it.
 """
 
 import importlib.machinery
@@ -77,7 +79,10 @@ def launched(tmp_path, monkeypatch):
     The satellite's exit codes and how long each run lasts can be set before running:
     `run.codes` (default: 1 each time) and `run.lasts` (default: no time at all), and
     `run.stop_after` is the number of starts after which the launcher is stopped. Time is the
-    test's own, so `run.waits` has each wait the launcher asked for.
+    test's own, so `run.waits` has each wait the launcher asked for. `run.says` is what each
+    run writes to stderr, as bytes (default: "start N"), `run.refused` an error which every
+    start raises in place of running, and `run.told` has what each message box said, in
+    place of the box.
     """
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     data = tmp_path / "nova" / "data"
@@ -89,7 +94,9 @@ def launched(tmp_path, monkeypatch):
     class Satellite:
         def __init__(self, command, cwd, env, stdin, stdout, stderr, creationflags):
             starts.append({"marked": (data / "running").exists(), "stderr": stderr, "command": command})
-            self.stderr = io.BytesIO(f"start {len(starts)}\n".encode())
+            if run.refused is not None:
+                raise run.refused
+            self.stderr = io.BytesIO(run.says.pop(0) if run.says else f"start {len(starts)}\n".encode())
 
         def __enter__(self):
             return self
@@ -114,9 +121,16 @@ def launched(tmp_path, monkeypatch):
     # The launcher's own clock, so the test's runs last as long as it says and the real one is left alone.
     monkeypatch.setattr(launcher, "time", types.SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep))
 
+    told = []
+    monkeypatch.setattr(launcher, "box", told.append)
+
     def run(argv=()):
         with pytest.raises(Stop):
             launcher.main(list(argv))
+        # The box has a thread of its own, which is given time to say what it has to.
+        for thread in threading.enumerate():
+            if thread.name == "told":
+                thread.join(5)
         return starts
 
     # For a test to fake Windows' kernel32 by, and to see how many starts there were.
@@ -125,6 +139,9 @@ def launched(tmp_path, monkeypatch):
     run.waits = waits
     run.codes = []
     run.lasts = []
+    run.says = []
+    run.refused = None
+    run.told = told
     run.stop_after = 2
     yield run, data
     for name in ("launcher", "satellite-stderr"):
@@ -339,6 +356,167 @@ def test_any_other_exit_is_as_before(launched, code, lasted, wait):
     # The second wait is where today's climb shows: doubled after a quick failure, not after a long run.
     assert run.waits == [wait, 4 if lasted < 60 else 2]
     assert f"The satellite exited (code {code}) after" in (data / "logs" / "launcher.log").read_text()
+
+
+# Telling the user, where no icon can
+
+MISSING_PACKAGE = (b"Traceback (most recent call last):\n"
+                   b'  File "C:\\Users\\someone\\AppData\\Local\\nova\\app\\satellite.py", line 31, in <module>\n'
+                   b"    import numpy as np\n"
+                   b"ModuleNotFoundError: No module named 'numpy'\n"
+                   b"\n")
+
+
+def test_three_fast_failures_in_a_row_are_told_to_the_user_once_in_a_box(launched):
+    # A broken install showed nothing at all, for ever: the reason was a traceback in a log
+    # nobody knew to open, and the launcher's own log said only "exited (code 1)".
+    run, data = launched
+    run.says = [MISSING_PACKAGE] * 6
+    run.stop_after = 6
+    run()
+    log = data / "logs" / "satellite-stderr.log"
+    # The error itself, which is the last line of a traceback, where the rest is, and that
+    # nothing need be done to have it tried again. Once, however long it goes on.
+    assert run.told == ["Nova can't start.\n\nModuleNotFoundError: No module named 'numpy'\n\n"
+                        f"Its log is {log}\n\nNova tries again by itself, within five minutes."]
+    assert "Telling the user Nova can't start, in a box" in (data / "logs" / "launcher.log").read_text()
+
+
+def test_two_fast_failures_are_not_yet_worth_a_box(launched):
+    # A satellite which fails once or twice and then runs is no news.
+    run, data = launched
+    run.says = [MISSING_PACKAGE] * 2
+    run()
+    assert len(run.starts) == 2 and run.told == []
+
+
+def test_a_satellite_whose_icon_couldnt_be_shown_is_told_at_once_in_its_own_words(launched):
+    run, data = launched
+    said = ("A satellite needs its password, as NOVA_BACKEND_TOKEN in C:\\Users\\someone\\AppData\\Local\\nova\\"
+            "config\\.env. Nova hasn't started: put that right in the file. Its icon couldn't be shown either, "
+            "so it has stopped.")
+    # As the satellite's log writes it, and so its copy on stderr.
+    run.says = [f"2026-12-14 08:15:02,417 - __main__ - ERROR - {said}\r\n".encode()]
+    run.codes = [78]
+    run.stop_after = 1
+    run()
+    assert run.told == [f"Nova can't start.\n\n{said}\n\nIts log is {data / 'logs' / 'satellite-stderr.log'}\n\n"
+                        "Nova tries again by itself, within five minutes."]
+    assert run.launcher.NOT_STARTED_CODE == satellite.NOT_STARTED_EXIT_STATUS == 78
+
+
+def test_the_launcher_takes_off_exactly_what_the_satellites_log_puts_before_a_line(tmp_path, monkeypatch):
+    # The launcher imports nothing of Nova's, so its copy of the log's format is held to the log's own.
+    from voice_assistant.logging_setup import setup_logging
+
+    monkeypatch.setattr(threading, "excepthook", threading.excepthook)
+    handlers = setup_logging(str(tmp_path / "smart_assistant.log"))
+    try:
+        record = logging.LogRecord("__main__", logging.ERROR, "satellite.py", 1, "A satellite needs its password",
+                                   None, None)
+        written = handlers[0].formatter.format(record)
+    finally:
+        for handler in handlers:
+            logging.getLogger().removeHandler(handler)
+            handler.close()
+    launcher = load_launcher()
+    assert written != "A satellite needs its password"
+    assert launcher.LOG_PREFIX.sub("", written) == "A satellite needs its password"
+    # A line which is no log line is left whole.
+    assert launcher.LOG_PREFIX.sub("", "OSError: [WinError 10048] - in use") == "OSError: [WinError 10048] - in use"
+
+
+@pytest.mark.parametrize("codes, lasts", [
+    # A restart chosen in the menu is no failure, and a run which lasted ends the row.
+    ([1, 1, 11, 1, 1], [5] * 5),
+    ([1, 1, 1, 1, 1], [5, 5, 100, 5, 5]),
+])
+def test_only_failures_in_a_row_count(launched, codes, lasts):
+    run, data = launched
+    run.codes, run.lasts = codes, lasts
+    run.stop_after = 5
+    run()
+    assert run.told == []
+
+
+def test_a_satellite_which_couldnt_even_be_started_is_told_with_the_launchers_own_log(launched):
+    # Windows refusing to run Nova.exe, say: nothing is written to stderr, and the launcher's log has why.
+    run, data = launched
+    run.refused = OSError("[WinError 4551] An Application Control policy has blocked this file")
+    run.stop_after = 3
+    run()
+    assert run.told == ["Nova can't start.\n\nCouldn't start the satellite: [WinError 4551] An Application Control "
+                        f"policy has blocked this file\n\nIts log is {data / 'logs' / 'launcher.log'}\n\n"
+                        "Nova tries again by itself, within five minutes."]
+
+
+def test_a_satellite_which_said_nothing_is_told_by_its_exit_code(launched):
+    run, data = launched
+    run.says = [b"", b"\n", b"  \r\n"]
+    run.codes = [3, 3, 3]
+    run.stop_after = 3
+    run()
+    assert run.told[0].startswith("Nova can't start.\n\nIt stopped with exit code 3, and said nothing.\n\n")
+
+
+def test_the_box_never_holds_the_launcher_up(launched, monkeypatch):
+    # A message box waits for OK, which may be hours away.
+    run, data = launched
+    up, ok = threading.Event(), threading.Event()
+
+    def box(words):
+        up.set()
+        ok.wait(20)
+
+    monkeypatch.setattr(run.launcher, "box", box)
+    run.codes = [78]
+    run.stop_after = 4
+    try:
+        launcher_main = threading.Thread(target=lambda: pytest.raises(Stop, run.launcher.main, []), daemon=True)
+        launcher_main.start()
+        launcher_main.join(10)
+        # Four starts, with the box still up after the first.
+        assert not launcher_main.is_alive() and len(run.starts) == 4
+        assert up.is_set()
+    finally:
+        ok.set()
+
+
+def test_a_box_which_cant_be_shown_is_only_a_line_in_the_log(launched, monkeypatch):
+    run, data = launched
+
+    def box(words):
+        raise OSError("no desktop to show it on")
+
+    monkeypatch.setattr(run.launcher, "box", box)
+    run.codes = [78]
+    run()
+    assert len(run.starts) == 2
+    assert "Couldn't tell the user Nova can't start: OSError" in (data / "logs" / "launcher.log").read_text()
+
+
+def test_the_box_is_windows_own_named_nova_and_takes_no_key_meant_for_something_else(monkeypatch):
+    launcher = load_launcher()
+    shown = []
+
+    class MessageBoxW:
+        argtypes = None
+
+        def __call__(self, *given):
+            shown.append(given)
+
+    windows = types.SimpleNamespace(user32=types.SimpleNamespace(MessageBoxW=MessageBoxW()))
+    monkeypatch.setattr(launcher.ctypes, "windll", windows, raising=False)
+    # Off Windows there is nothing to show it with.
+    launcher.box("Nova can't start.")
+    assert shown == []
+    monkeypatch.setattr(launcher.sys, "platform", "win32")
+    launcher.box("Nova can't start.")
+    [(window, words, title, kind)] = shown
+    assert (window, words, title) == (None, "Nova can't start.", "Nova")
+    # A warning, with OK alone, kept above other windows - and not MB_SETFOREGROUND, which
+    # would take the keyboard from whatever is being typed in.
+    assert kind == 0x30 | 0x40000 and not kind & 0x10000
 
 
 def test_at_logon_with_the_mark_it_exits_without_starting(launched):

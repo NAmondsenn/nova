@@ -6,7 +6,9 @@ executable: that Quit ends the launcher with exit code 0, so launchd leaves it e
 Restart starts it again after the shortest wait; that the logon start does nothing while
 "Start at login" is off; that only one launcher runs, and a second with --open asks the running
 Nova to open its page; that SIGTERM (a logout, a deploy) gives the satellite its clean-up and
-ends the launcher with 0; and that the satellite is run through Nova.app with Nova's folders set.
+ends the launcher with 0; that the satellite is run through Nova.app with Nova's folders set;
+and that a satellite which can't start with no icon to say so is told to the user in one
+alert, without the launcher waiting on it.
 """
 
 import fcntl
@@ -32,10 +34,14 @@ LAUNCHER = os.path.join(ROOT, "scripts", "mac", "launcher.py")
 
 # The test's satellite: notes how it was run, then exits with the next of the codes in
 # codes.json in its data folder. "wait" instead stays until SIGTERM, cleans up and exits 0;
-# "ignore" stays and ignores SIGTERM.
+# "ignore" stays and ignores SIGTERM. What says.txt there holds, if there is one, it first
+# writes to stderr.
 FAKE_SATELLITE = r'''
 import json, os, signal, sys, time
 data = os.environ["NOVA_DATA"]
+if os.path.exists(os.path.join(data, "says.txt")):
+    with open(os.path.join(data, "says.txt")) as file:
+        sys.stderr.write(file.read())
 runs = os.path.join(data, "runs.jsonl")
 with open(runs, "a") as file:
     file.write(json.dumps({"argv": sys.argv, "cwd": os.getcwd(), "config": os.environ.get("NOVA_CONFIG"),
@@ -353,3 +359,144 @@ def test_helper_threads_never_take_sigterm(mac, monkeypatch):
     assert all(signal.SIGTERM in mask for mask in masks)
     # And the main thread takes it again once they're started.
     assert signal.SIGTERM not in signal.pthread_sigmask(signal.SIG_BLOCK, [])
+
+
+# Telling the user, where no icon can
+
+@pytest.fixture
+def told(mac, monkeypatch):
+    """What each alert said, in place of the alert, with the signals its thread had blocked."""
+    class Said(list):
+        masks = []
+
+    said = Said()
+
+    def alert(words):
+        said.masks.append(signal.pthread_sigmask(signal.SIG_BLOCK, []))
+        said.append(words)
+
+    monkeypatch.setattr(mac.launcher, "alert", alert)
+    yield said
+    for thread in threading.enumerate():
+        if thread.name == "told":
+            thread.join(5)
+
+
+def wait_for_alerts(told, number=1, seconds=5):
+    deadline = time.monotonic() + seconds
+    while len(told) < number and time.monotonic() < deadline:
+        time.sleep(0.02)
+
+
+def test_three_fast_failures_in_a_row_are_told_to_the_user_once_in_an_alert(mac, told):
+    # A broken install showed nothing at all, for ever, and the launcher's log said only "exited (code 1)".
+    (mac.data / "says.txt").write_text("Traceback (most recent call last):\n"
+                                       '  File "satellite.py", line 31, in <module>\n'
+                                       "ModuleNotFoundError: No module named 'numpy'\n")
+    # Three, and then two more after it has said so.
+    assert mac.launch(stop_after=5) == "stopped"
+    wait_for_alerts(told)
+    assert told == ["ModuleNotFoundError: No module named 'numpy'\n\n"
+                    f"Its log is {mac.data / 'logs' / 'satellite-stderr.log'}\n\n"
+                    "Nova tries again by itself, within five minutes."]
+    assert mac.launcher.CANT_START == "Nova can't start"
+    assert "Telling the user Nova can't start, in an alert" in (mac.data / "logs" / "launcher.log").read_text()
+    # Its thread never takes the SIGTERM which is the main thread's to pass on.
+    assert signal.SIGTERM in told.masks[0]
+
+
+def test_two_fast_failures_are_not_yet_worth_an_alert(mac, told):
+    assert mac.launch(stop_after=2) == "stopped"
+    assert len(mac.runs()) == 2 and told == []
+
+
+def test_a_satellite_whose_icon_couldnt_be_shown_is_told_at_once(mac, told):
+    said = ("A satellite needs its password, as NOVA_BACKEND_TOKEN in /Users/someone/Library/Application Support/"
+            "Nova/config/.env. Nova hasn't started: put that right in the file. Its icon couldn't be shown either, "
+            "so it has stopped.")
+    (mac.data / "says.txt").write_text(f"2026-12-14 08:15:02,417 - __main__ - ERROR - {said}\n")
+    mac.codes(satellite.NOT_STARTED_EXIT_STATUS)
+    assert mac.launch(stop_after=1) == "stopped"
+    wait_for_alerts(told)
+    assert len(told) == 1 and told[0].startswith(f"{said}\n\nIts log is ")
+    assert mac.launcher._pc.NOT_STARTED_CODE == satellite.NOT_STARTED_EXIT_STATUS == 78
+
+
+def test_a_restart_chosen_in_the_menu_ends_the_row_of_failures(mac, told):
+    mac.codes(1, 1, satellite.RESTART_CODE, 1, 1)
+    assert mac.launch(stop_after=5) == "stopped"
+    assert told == []
+
+
+def test_a_satellite_which_couldnt_even_be_started_is_told_with_the_launchers_own_log(mac, told):
+    # Neither Nova.app nor the venv's python3 is there to run it.
+    mac.nova.unlink()
+
+    def sleep(seconds):
+        mac.waits.append(seconds)
+        if len(mac.waits) == 3:
+            raise Stop
+
+    mac.launcher.time = types.SimpleNamespace(monotonic=time.monotonic, sleep=sleep)
+    assert mac.launch() == "stopped"
+    wait_for_alerts(told)
+    assert told == [f"The satellite couldn't be started.\n\nIts log is {mac.data / 'logs' / 'launcher.log'}\n\n"
+                    "Nova tries again by itself, within five minutes."]
+
+
+def test_the_alert_never_holds_the_launcher_up(mac, monkeypatch):
+    # An alert waits for OK, which may be hours away.
+    up, ok = threading.Event(), threading.Event()
+
+    def alert(words):
+        up.set()
+        ok.wait(30)
+
+    monkeypatch.setattr(mac.launcher, "alert", alert)
+    mac.codes(satellite.NOT_STARTED_EXIT_STATUS)
+    try:
+        assert mac.launch(stop_after=3) == "stopped"
+        assert up.wait(5) and len(mac.runs()) == 3
+    finally:
+        ok.set()
+
+
+class Call:
+    """One of CoreFoundation's functions, as ctypes gives it: called, and told its types."""
+
+    def __init__(self, do):
+        self.do = do
+
+    def __call__(self, *given):
+        return self.do(*given)
+
+
+def test_the_alert_is_core_foundations_own_headed_nova_cant_start(mac, monkeypatch):
+    strings, alerts, released = [], [], []
+    answers = [0]
+    library = types.SimpleNamespace(
+        CFStringCreateWithCString=Call(lambda allocator, text, encoding: strings.append((text, encoding)) or len(strings)),
+        CFRelease=Call(released.append),
+        CFUserNotificationDisplayAlert=Call(lambda *given: alerts.append(given) or answers[0]))
+    opened = []
+    monkeypatch.setattr(mac.launcher.ctypes, "CDLL", lambda path: opened.append(path) or library)
+    # Off a Mac there is nothing to show it with.
+    mac.launcher.alert("Its log is there")
+    assert opened == []
+    monkeypatch.setattr(mac.launcher.sys, "platform", "darwin")
+    mac.launcher.alert("Its log is there")
+    assert opened == ["/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"]
+    # The heading and the words, as UTF-8.
+    assert strings == [(b"Nova can't start", 0x08000100), (b"Its log is there", 0x08000100)]
+    [given] = alerts
+    # No time limit, a caution, nothing of its own for an icon, a sound or translations, the
+    # heading and the words, no button named (so OK alone), and somewhere for the answer.
+    assert len(given) == 11
+    assert given[:10] == (0, 2, None, None, None, 1, 2, None, None, None)
+    # Both texts are let go afterwards.
+    assert released == [1, 2]
+    # And one macOS won't show is an error, which the launcher only logs.
+    answers[0] = 1
+    with pytest.raises(OSError):
+        mac.launcher.alert("Its log is there")
+    assert released == [1, 2, 3, 4]

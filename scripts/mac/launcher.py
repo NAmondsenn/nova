@@ -34,8 +34,14 @@ user quits: the menu's Quit, or macOS itself asking the app to end, as a log out
 
 Only one launcher runs at a time, by a lock on data/launcher.lock: opening Nova.app while
 Nova runs would otherwise start a second satellite beside the first.
+
+A satellite which can't start until something is put right shows its grey icon saying so,
+and stays. Where no icon can be shown - it exits with code 78 for that, or fails fast three
+times in a row, as with a broken install - the launcher says so itself, in one alert in its
+whole run, as the PC's does in a message box.
 """
 
+import ctypes
 import fcntl
 import importlib.machinery
 import importlib.util
@@ -65,7 +71,12 @@ Backoff = _pc.Backoff
 open_stderr_log = _pc.open_stderr_log
 copy_lines = _pc.copy_lines
 ask_to_open = _pc.ask_to_open
+LastLine = _pc.LastLine
+cant_start_words = _pc.cant_start_words
+worth_telling = _pc.worth_telling
+telling = _pc.telling
 FIRST_WAIT = _pc.FIRST_WAIT
+CANT_START = _pc.CANT_START
 
 # The PC's launcher logs to this too, so ask_to_open's lines land in this launcher's log.
 logger = logging.getLogger("launcher")
@@ -84,6 +95,13 @@ STOP_WAIT = 10
 # How long to wait, once the satellite has ended, for the last of its stderr: something it
 # started may hold the pipe open after it, and that mustn't hold the launcher up.
 COPY_WAIT = 2
+
+# CoreFoundation, which every Mac has, and two of its numbers: the encoding of the text
+# handed to it, UTF-8 (kCFStringEncodingUTF8), and the alert's kind, a caution
+# (kCFUserNotificationCautionAlertLevel).
+CORE_FOUNDATION = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"
+UTF8 = 0x08000100
+CAUTION = 2
 
 # The lock file, open for as long as the launcher runs - macOS lets the lock go as the
 # process ends, and the next launcher can run.
@@ -142,6 +160,47 @@ def only_launcher(data: str) -> bool:
         return True
     _lock = file
     return True
+
+
+def alert(words: str) -> None:
+    """
+    Raises a macOS alert headed CANT_START over the words, and waits for OK - nothing off a
+    Mac, where the tests run. It is CoreFoundation's own (CFUserNotificationDisplayAlert),
+    called through ctypes: it needs none of Nova's packages, so it is there when a missing
+    one is why Nova can't start, nor the main thread, nor any permission, as a notification
+    would; and macOS shows it as Nova's, not a script's.
+
+    Args:
+        words: What it says under its heading.
+
+    Raises:
+        OSError: When macOS wouldn't show it.
+    """
+    if sys.platform != "darwin":
+        return
+    library = ctypes.CDLL(CORE_FOUNDATION)
+    library.CFStringCreateWithCString.restype = ctypes.c_void_p
+    library.CFStringCreateWithCString.argtypes = (ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32)
+    library.CFRelease.argtypes = (ctypes.c_void_p,)
+    # The time limit, the kind, three addresses (an icon, a sound, translations), the heading,
+    # the words, three buttons' names, and where the answer goes.
+    library.CFUserNotificationDisplayAlert.restype = ctypes.c_int32
+    library.CFUserNotificationDisplayAlert.argtypes = (
+        (ctypes.c_double, ctypes.c_ulong) + (ctypes.c_void_p,) * 8 + (ctypes.POINTER(ctypes.c_ulong),))
+    heading = library.CFStringCreateWithCString(None, CANT_START.encode("utf-8"), UTF8)
+    message = library.CFStringCreateWithCString(None, words.encode("utf-8"), UTF8)
+    answer = ctypes.c_ulong()
+    try:
+        # No time limit, and nothing named but the heading and the words: macOS's own icon
+        # for a caution and the one button, OK.
+        failed = library.CFUserNotificationDisplayAlert(0, CAUTION, None, None, None, heading, message,
+                                                        None, None, None, ctypes.byref(answer))
+    finally:
+        for text in (heading, message):
+            if text:
+                library.CFRelease(text)
+    if failed:
+        raise OSError(f"macOS wouldn't show the alert (error {failed})")
 
 
 def _start_without_sigterm(thread: threading.Thread) -> None:
@@ -304,14 +363,23 @@ def _launch(argv: List[str], stop: _Stop) -> int:
     # paths.py reads these two to find the install's settings, keys and saved data.
     environment = dict(os.environ, NOVA_CONFIG=os.path.join(base, "config"), NOVA_DATA=data)
     command = [program(app), os.path.join(app, "satellite.py")]
-    stderr_log = open_stderr_log(os.path.join(logs, "satellite-stderr.log"))
+    stderr_path = os.path.join(logs, "satellite-stderr.log")
+    stderr_log = open_stderr_log(stderr_path)
+    said = LastLine()
+    stderr_log.addHandler(said)
     backoff = Backoff()
+    told = False
     logger.info("Launcher started")
     while not stop.asked:
         started = time.monotonic()
+        # What the user is told with, if this run is one to tell them of.
+        said.line, where = None, stderr_path
         code = _run_satellite(command, app, environment, stderr_log, stop)
         if stop.asked:
             break
+        if code is None:
+            # Why is in the launcher's own log.
+            said.line, where = "The satellite couldn't be started.", handler.baseFilename
         ran_for = time.monotonic() - started
         if code == QUIT_CODE:
             logger.info("The satellite was quit, so the launcher ends")
@@ -323,6 +391,11 @@ def _launch(argv: List[str], stop: _Stop) -> int:
             wait = FIRST_WAIT
         else:
             wait = backoff.next_wait(ran_for)
+            if not told and worth_telling(code, backoff.failures):
+                # Once in the launcher's run, however long it goes on failing.
+                told = True
+                logger.info("Telling the user Nova can't start, in an alert")
+                _start_without_sigterm(telling(alert, cant_start_words(said.line, code, where)))
         logger.warning(f"The satellite exited (code {code}) after {ran_for:.0f} s; starting it again in {wait:.0f} s")
         # Marked before the last look, so SIGTERM either is seen here or ends the wait.
         stop.sleeping = True

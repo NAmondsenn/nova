@@ -29,6 +29,11 @@ stop; a satellite which crashes while the launcher runs still leaves it for the 
 Only one launcher runs in the user's session: the Start-menu shortcut "Nova", which
 names Nova's music in Windows' media controls (docs/decisions/0031), points here too,
 and opening it would otherwise start a second satellite beside the first.
+
+A satellite which can't start until something is put right shows its grey icon saying so,
+and stays. Where no icon can be shown - it exits with code 78 for that, or fails fast three
+times in a row, as with a broken install - the launcher says so itself, in one message box in
+its whole run: the last line the satellite wrote, where its log is, and that it is tried again.
 """
 
 import ctypes
@@ -36,13 +41,15 @@ import http.client
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
 from logging.handlers import RotatingFileHandler
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 logger = logging.getLogger("launcher")
 
@@ -50,8 +57,8 @@ logger = logging.getLogger("launcher")
 FAST_SECONDS = 60
 # The wait after a run which lasted, and the start of the climb after one which didn't.
 FIRST_WAIT = 2
-# The longest wait, so a satellite which can't start (no password yet, the brain
-# unreachable) is tried again every five minutes at most.
+# The longest wait, so a satellite which can't start (a broken install, say) is tried
+# again every five minutes at most.
 LONGEST_WAIT = 300
 # The satellite's stderr log is moved aside when it reaches this size, so it and its one
 # earlier copy hold about twice as much at most, however long the satellite runs.
@@ -62,6 +69,19 @@ STDERR_LOG_MOST = 1_000_000
 # of Nova's (a test holds the two to each other).
 QUIT_CODE = 10
 RESTART_CODE = 11
+# What the satellite exits with when it can't start until something is put right and its icon
+# couldn't be shown to say so: the satellite's own NOT_STARTED_EXIT_STATUS, copied here as the
+# two above are. The user is then told at once, and otherwise after this many fast failures
+# in a row.
+NOT_STARTED_CODE = 78
+TOLD_AFTER = 3
+# What the user is told first, as the box's first line or the Mac's alert's heading.
+CANT_START = "Nova can't start"
+# The most of the satellite's last line which is shown: one of its log's lines can be long.
+LINE_MOST = 300
+# What the satellite's log puts before each line's words, which its copy on stderr has too:
+# the date and time, the module and the level (logging_setup.py's format).
+LOG_PREFIX = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d+ - \S+ - [A-Z]+ - ")
 # The file the satellite leaves in its data folder while "Start with Windows" is off, which
 # the logon start looks for (the satellite's NO_LOGON_MARK is this name in the data folder).
 NO_LOGON_MARK = "no_logon_start"
@@ -84,6 +104,8 @@ class Backoff:
 
     def __init__(self):
         self.wait = FIRST_WAIT
+        # How many runs in a row have been failures, by the same measure.
+        self.failures = 0
 
     def next_wait(self, ran_for: float) -> float:
         """
@@ -96,7 +118,9 @@ class Backoff:
         """
         if ran_for >= FAST_SECONDS:
             self.wait = FIRST_WAIT
+            self.failures = 0
             return self.wait
+        self.failures += 1
         wait = self.wait
         self.wait = min(self.wait * 2, LONGEST_WAIT)
         return wait
@@ -104,6 +128,7 @@ class Backoff:
     def reset(self) -> None:
         """Goes back to the shortest wait, as after a run which lasted."""
         self.wait = FIRST_WAIT
+        self.failures = 0
 
 
 def open_stderr_log(path: str, most: int = STDERR_LOG_MOST) -> logging.Logger:
@@ -125,6 +150,95 @@ def open_stderr_log(path: str, most: int = STDERR_LOG_MOST) -> logging.Logger:
     log.setLevel(logging.INFO)
     log.propagate = False
     return log
+
+
+class LastLine(logging.Handler):
+    """
+    Keeps the last line the satellite wrote to stderr which wasn't blank, as the stderr log
+    is given it: the error itself after a traceback, or the one line a satellite which can't
+    start says why in.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.line: Optional[str] = None
+
+    def emit(self, record: logging.LogRecord) -> None:
+        line = record.getMessage()
+        if line.strip():
+            self.line = line
+
+
+def cant_start_words(line: Optional[str], code: Optional[int], log: str) -> str:
+    """
+    What the user is told under CANT_START, when no icon of Nova's can say it.
+
+    Args:
+        line: The last line the satellite wrote, or what the launcher has to say of a
+            satellite it couldn't start; None if there was nothing.
+        code: What the satellite exited with, said when there's no line.
+        log: The log which has the rest.
+
+    Returns:
+        The line, without the date, module and level its log put before it; where the log
+        is; and that Nova is tried again.
+    """
+    if line:
+        said = LOG_PREFIX.sub("", line).strip()[:LINE_MOST]
+    else:
+        said = f"It stopped with exit code {code}, and said nothing."
+    return f"{said}\n\nIts log is {log}\n\nNova tries again by itself, within five minutes."
+
+
+def worth_telling(code: Optional[int], failures: int) -> bool:
+    """
+    Args:
+        code: What the satellite exited with.
+        failures: How many runs in a row have failed fast, this one included.
+
+    Returns:
+        Whether the user is told, if they haven't been in this launcher's run: at once when
+        the satellite couldn't show its own icon to say why it can't start, else on the
+        third fast failure in a row.
+    """
+    return code == NOT_STARTED_CODE or failures >= TOLD_AFTER
+
+
+def telling(show: Callable[[str], None], words: str) -> threading.Thread:
+    """
+    Args:
+        show: Shows the user the words and waits for their OK: box here, the Mac's alert there.
+        words: What to show.
+
+    Returns:
+        A thread, not yet started, which shows them - so the launcher's loop never waits for
+        an OK, and a failure to show them is only a line in its log.
+    """
+    def run():
+        try:
+            show(words)
+        except Exception as error:
+            logger.warning(f"Couldn't tell the user Nova can't start: {error!r}")
+
+    return threading.Thread(target=run, daemon=True, name="told")
+
+
+def box(words: str) -> None:
+    """
+    Shows the words in a Windows message box named Nova, and waits for OK - nothing off
+    Windows, where the tests run. It is kept above other windows, as the launcher has no
+    window for it to belong to and it could open behind them, but it isn't brought to the
+    front: that could take a key meant for whatever is being typed in.
+
+    Args:
+        words: What it says.
+    """
+    if sys.platform != "win32":
+        return
+    message_box = ctypes.windll.user32.MessageBoxW
+    message_box.argtypes = (ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint)
+    # MB_OK, MB_ICONWARNING and MB_TOPMOST.
+    message_box(None, words, "Nova", 0x00000000 | 0x00000030 | 0x00040000)
 
 
 def copy_lines(stream, log: logging.Logger) -> None:
@@ -276,8 +390,12 @@ def main(argv: Optional[List[str]] = None):
     # paths.py reads these two to find the install's settings, keys and saved data.
     environment = dict(os.environ, NOVA_CONFIG=os.path.join(base, "config"), NOVA_DATA=data)
     command = [program(app), os.path.join(app, "satellite.py")]
-    stderr_log = open_stderr_log(os.path.join(logs, "satellite-stderr.log"))
+    stderr_path = os.path.join(logs, "satellite-stderr.log")
+    stderr_log = open_stderr_log(stderr_path)
+    said = LastLine()
+    stderr_log.addHandler(said)
     backoff = Backoff()
+    told = False
     logger.info("Launcher started")
     # The satellite's RUNNING_MARK, left by the last logon's satellite or the one a deploy
     # ended, neither of which was a crash - see above.
@@ -289,6 +407,8 @@ def main(argv: Optional[List[str]] = None):
         logger.warning(f"Couldn't take away the last run's mark: {error}")
     while True:
         started = time.monotonic()
+        # What the user is told with, if this run is one to tell them of.
+        said.line, where = None, stderr_path
         try:
             # pythonw has no console to write to, so the satellite's own log is the record -
             # and what it writes to stderr, a failure before that log is set up included, is
@@ -302,6 +422,7 @@ def main(argv: Optional[List[str]] = None):
         except OSError as error:
             logger.error(f"Couldn't start the satellite: {error}")
             code = None
+            said.line, where = f"Couldn't start the satellite: {error}", handler.baseFilename
         ran_for = time.monotonic() - started
         if code == QUIT_CODE:
             logger.info("The satellite was quit, so the launcher ends")
@@ -313,6 +434,11 @@ def main(argv: Optional[List[str]] = None):
             wait = FIRST_WAIT
         else:
             wait = backoff.next_wait(ran_for)
+            if not told and worth_telling(code, backoff.failures):
+                # Once in the launcher's run, however long it goes on failing.
+                told = True
+                logger.info("Telling the user Nova can't start, in a box")
+                telling(box, f"{CANT_START}.\n\n{cant_start_words(said.line, code, where)}").start()
         logger.warning(f"The satellite exited (code {code}) after {ran_for:.0f} s; starting it again in {wait:.0f} s")
         time.sleep(wait)
 
