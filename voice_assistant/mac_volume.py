@@ -24,7 +24,7 @@ all is as it was before microphones had names.
 import logging
 import os
 import subprocess
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from voice_assistant import paths, storage
 from voice_assistant.pc_volume import CantBeMuted
@@ -42,7 +42,10 @@ RESTORE_INPUT = 75
 
 # The input volume of each microphone from before Nova's mute of it, by its name:
 # {"levels": {name: 1 to 100}}. An older Nova kept one level and no name, {"level": 1 to 100},
-# which is read as the unnamed microphone's.
+# which is read as the unnamed microphone's where there is no "levels" beside it. Beside
+# "levels" it is a copy, for that older Nova, of the level of the default microphone as it was
+# last muted, named in "level_of": an update taken back in the middle of a mute lands on code
+# which reads "level" alone, and puts the default input back to it as the hour ends.
 LEVEL_FILE = os.path.join(paths.DATA_DIR, "mic_level_before_mute.json")
 
 
@@ -140,29 +143,52 @@ class _Levels:
     def __init__(self, level_file: str):
         self._level_file = level_file
 
-    def _read(self) -> Dict[str, int]:
-        """Every level kept which makes sense; none if the file isn't there or can't be read."""
+    def _read(self) -> Tuple[Dict[str, int], Optional[str]]:
+        """
+        Every level kept which makes sense, none if the file isn't there or can't be read -
+        and the name of the microphone whose level is copied for an older Nova, if any is.
+        """
         try:
             kept = storage.load_json(self._level_file)
         except (OSError, ValueError):
-            return {}
+            return {}, None
         if not isinstance(kept, dict):
-            return {}
-        levels = kept.get("levels")
-        levels = dict(levels) if isinstance(levels, dict) else {}
-        if "level" in kept:
+            return {}, None
+        if isinstance(kept.get("levels"), dict):
+            levels, copied = dict(kept["levels"]), kept.get("level_of")
+        else:
             # As an older Nova kept it, naming no microphone.
-            levels.setdefault("", kept["level"])
-        return {name: round(level) for name, level in levels.items()
-                if isinstance(name, str) and isinstance(level, (int, float)) and not isinstance(level, bool)
-                and 0 < level <= 100}
+            levels, copied = ({"": kept["level"]} if "level" in kept else {}), None
+        levels = {name: round(level) for name, level in levels.items()
+                  if isinstance(name, str) and isinstance(level, (int, float)) and not isinstance(level, bool)
+                  and 0 < level <= 100}
+        return levels, copied if isinstance(copied, str) and copied in levels else None
 
-    def keep(self, name: str, level: int):
-        """Keeps a microphone's level as it is muted. One which can't be kept is logged: the unmute then gives RESTORE_INPUT."""
-        levels = self._read()
+    def _write(self, levels: Dict[str, int], copied: Optional[str]):
+        """
+        Writes the levels, with the copy for an older Nova of the one named, where it is
+        still kept. Raises OSError.
+        """
+        kept: Dict[str, Any] = {"levels": levels}
+        if copied in levels:
+            kept.update(level=levels[copied], level_of=copied)
+        storage.save_json(self._level_file, kept)
+
+    def keep(self, name: str, level: int, default: bool = False):
+        """
+        Keeps a microphone's level as it is muted. One which can't be kept is logged: the unmute
+        then gives RESTORE_INPUT.
+
+        Args:
+            name: The microphone's name.
+            level: Its level, in percent.
+            default: Whether it is the default input, whose level is the one copied for an
+                older Nova - which only ever puts the default input back.
+        """
+        levels, copied = self._read()
         levels[name] = level
         try:
-            storage.save_json(self._level_file, {"levels": levels})
+            self._write(levels, name if default else copied)
         except OSError as e:
             logger.warning(f"Couldn't keep the microphone's level before its mute ({type(e).__name__})")
 
@@ -171,7 +197,7 @@ class _Levels:
         The level a microphone was at before its mute: its own, else the one kept with no name
         (by an older Nova, or while Core Audio couldn't name it), else RESTORE_INPUT.
         """
-        levels = self._read()
+        levels, _ = self._read()
         return levels.get(name, levels.get("", RESTORE_INPUT))
 
     def forget(self, name: str):
@@ -179,12 +205,12 @@ class _Levels:
         Forgets a microphone's level once it is back on, and the one kept with no name, which
         was then this one's - and removes the file with the last of them.
         """
-        levels = self._read()
+        levels, copied = self._read()
         left = {other: level for other, level in levels.items() if other not in (name, "")}
         try:
             if left:
                 if left != levels:
-                    storage.save_json(self._level_file, {"levels": left})
+                    self._write(left, copied)
             else:
                 os.remove(self._level_file)
         except FileNotFoundError:
@@ -196,18 +222,21 @@ class _Levels:
 class _Input:
     """A microphone's volume as 0 to 1, muted when it is 0, in the shape pc_volume's _Endpoint has, with its name."""
 
-    def __init__(self, id: str, read: Callable[[], int], write: Callable[[int], None], levels: _Levels):
+    def __init__(self, id: str, read: Callable[[], int], write: Callable[[int], None], levels: _Levels,
+                 default: bool = False):
         """
         Args:
             id: The microphone's name - its UID, or "" for the default one unnamed.
             read: Gives its volume now, in percent. Raises OSError if it has none to give.
             write: Sets its volume, in percent.
             levels: Where its level from before a mute is kept.
+            default: Whether it is the default input, reached through AppleScript.
         """
         self.id = id
         self._read = read
         self._write = write
         self._levels = levels
+        self._default = default
 
     def level(self) -> float:
         return self._read() / 100
@@ -226,7 +255,7 @@ class _Input:
         if mute:
             now = self._read()
             if now > 0:
-                self._levels.keep(self.id, now)
+                self._levels.keep(self.id, now, default=self._default)
             self._write(0)
             return
         # An unmute of a microphone which isn't muted leaves its level alone.
@@ -523,7 +552,7 @@ class MacAudio:
             read.clear()
             self._run(f"set volume input volume {percent}")
 
-        return _Input(id, volume, set_volume, self._levels)
+        return _Input(id, volume, set_volume, self._levels, default=True)
 
     def _core_audio(self) -> Optional[Any]:
         """MacDevices, made at its first use and tried again at the next if it couldn't be - or None."""

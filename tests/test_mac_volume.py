@@ -135,7 +135,7 @@ def test_the_level_before_a_mute_survives_a_restart(tmp_path):
     fake = FakeOsascript(input=60)
     path = str(tmp_path / "level.json")
     MacAudio(run=fake, level_file=path).microphone().set_mute(True)
-    assert _read(path) == {"levels": {"": 60}}
+    assert _read(path) == {"levels": {"": 60}, "level": 60, "level_of": ""}
     MacAudio(run=fake, level_file=path).microphone().set_mute(False)
     assert fake.settings["input volume"] == 60 and not os.path.exists(path)
 
@@ -248,7 +248,7 @@ def test_the_default_microphone_is_named_by_its_uid(tmp_path):
     assert system.microphone() == ("BuiltInMicrophoneDevice", False)
     assert system.mute_microphone(True) == ("BuiltInMicrophoneDevice", True)
     assert inputs.volumes["BuiltInMicrophoneDevice"] == 0
-    assert _read(tmp_path / "level.json") == {"levels": {"BuiltInMicrophoneDevice": 60}}
+    assert _read(tmp_path / "level.json")["levels"] == {"BuiltInMicrophoneDevice": 60}
     # The default input goes through AppleScript, as ever: Core Audio is only asked its name.
     assert "set volume input volume 0" in fake.scripts and inputs.calls == []
 
@@ -262,7 +262,7 @@ def test_a_muted_microphone_is_put_back_by_name_while_another_is_the_default(tmp
     assert system.microphone() == ("AirPods:input", False)
     assert system.mute_microphone(True) == ("AirPods:input", True)
     assert inputs.volumes == {"BuiltInMicrophoneDevice": 0, "AirPods:input": 0}
-    assert _read(tmp_path / "level.json") == {"levels": {"BuiltInMicrophoneDevice": 60, "AirPods:input": 50}}
+    assert _read(tmp_path / "level.json")["levels"] == {"BuiltInMicrophoneDevice": 60, "AirPods:input": 50}
     # Each is put back to its own level: the default by AppleScript, the other through Core Audio.
     fake.scripts.clear()
     assert system.unmute_microphones(["BuiltInMicrophoneDevice", "AirPods:input"]) == {
@@ -281,7 +281,7 @@ def test_a_microphone_which_is_away_keeps_its_level_until_it_is_back(tmp_path):
     inputs.away.add("AirPods:input")
     inputs.default = "BuiltInMicrophoneDevice"
     assert system.unmute_microphones(["AirPods:input"]) == {"AirPods:input": None}
-    assert _read(tmp_path / "level.json") == {"levels": {"AirPods:input": 50}}
+    assert _read(tmp_path / "level.json")["levels"] == {"AirPods:input": 50}
     with pytest.raises(OSError):
         system.mute_microphone(False, device="AirPods:input")
     inputs.away.clear()
@@ -329,6 +329,61 @@ def test_a_script_which_fails_is_not_taken_for_an_input_with_no_volume(tmp_path)
     with pytest.raises(OSError) as raised:
         system.microphones()
     assert not isinstance(raised.value, CantBeMuted)
+
+
+# An update taken back in its first minutes lands, in the middle of a mute, on the code from
+# before microphones had names, which reads one number from this file and nothing else.
+
+def level_as_the_code_before_reads_it(path):
+    """
+    What the code before this puts the default input back to as the hour ends: the file's
+    "level" if it is a number above 0 and no more than 100, else 75.
+    """
+    try:
+        kept = _read(path)
+    except (OSError, ValueError):
+        return 75
+    level = kept.get("level") if isinstance(kept, dict) else None
+    if isinstance(level, (int, float)) and not isinstance(level, bool) and 0 < level <= 100:
+        return round(level)
+    return 75
+
+
+def test_the_default_microphones_level_is_also_kept_where_the_code_before_looks_for_it(tmp_path):
+    inputs = FakeInputs(**{"BuiltInMicrophoneDevice": 60, "AirPods:input": 50, "USB:input": 40})
+    system, _ = named(inputs, tmp_path)
+    path = tmp_path / "level.json"
+    system.mute_microphone(True)
+    # Its own level, not the 75 which a file with no "level" gives.
+    assert level_as_the_code_before_reads_it(path) == 60
+    assert _read(path) == {"levels": {"BuiltInMicrophoneDevice": 60}, "level": 60,
+                           "level_of": "BuiltInMicrophoneDevice"}
+    # AirPods arrive and are muted too: they are the default one the code before would put back.
+    inputs.default = "AirPods:input"
+    system.mute_microphone(True)
+    assert level_as_the_code_before_reads_it(path) == 50 and _read(path)["level_of"] == "AirPods:input"
+    # One which is not the default, muted by its name, is kept and changes nothing of that.
+    system.mute_microphone(True, device="USB:input")
+    assert _read(path) == {"levels": {"BuiltInMicrophoneDevice": 60, "AirPods:input": 50, "USB:input": 40},
+                           "level": 50, "level_of": "AirPods:input"}
+    # Another one back on leaves it; the default one back on takes it away with its own level.
+    system.mute_microphone(False, device="USB:input")
+    assert level_as_the_code_before_reads_it(path) == 50
+    system.mute_microphone(False)
+    assert _read(path) == {"levels": {"BuiltInMicrophoneDevice": 60}}
+
+
+def test_the_copy_kept_for_the_code_before_is_never_read_back_as_a_microphones_own(tmp_path):
+    # Only a file with no "levels" at all is an older Nova's, whose one level names no microphone.
+    inputs = FakeInputs(**{"BuiltInMicrophoneDevice": 60, "USB:input": 0})
+    system, _ = named(inputs, tmp_path)
+    system.mute_microphone(True)
+    # Found at 0 with nothing kept for it: the restore level, not the built-in one's 60.
+    assert system.unmute_microphones(["USB:input"]) == {"USB:input": True}
+    assert inputs.volumes["USB:input"] == mac_volume.RESTORE_INPUT
+    # And putting that one back did not take the built-in one's level, or its copy, with it.
+    assert _read(tmp_path / "level.json") == {"levels": {"BuiltInMicrophoneDevice": 60}, "level": 60,
+                                              "level_of": "BuiltInMicrophoneDevice"}
 
 
 def test_the_level_an_older_nova_kept_is_the_named_microphones(tmp_path):
@@ -642,7 +697,7 @@ def test_a_named_input_whose_volume_doesnt_change_when_set_is_said_as_not_reache
     inputs.default = "AirPods:input"
     inputs.set_input_volume = lambda uid, level: None
     assert system.unmute_microphones(["BuiltInMicrophoneDevice"]) == {"BuiltInMicrophoneDevice": None}
-    assert _read(tmp_path / "level.json") == {"levels": {"BuiltInMicrophoneDevice": 60}}
+    assert _read(tmp_path / "level.json")["levels"] == {"BuiltInMicrophoneDevice": 60}
     # And a mute which didn't take is a "couldn't", not a mute.
     inputs.volumes["BuiltInMicrophoneDevice"] = 60
     with pytest.raises(OSError, match="didn't change"):
