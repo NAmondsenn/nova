@@ -521,6 +521,71 @@ def test_core_audio_says_when_an_input_is_away_or_has_no_volume_it_can_set():
     assert fake.devices[71]["volumes"] == {0: 0.5}
 
 
+class RecordingFramework:
+    """A framework whose every function is a stand-in which keeps the argtypes and restype it is given."""
+
+    def __init__(self):
+        self.functions = {}
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return self.functions.setdefault(name, lambda *arguments: 0)
+
+
+def test_core_audio_declares_each_function_as_its_header_does():
+    # The fakes above are plain Python, which never reads a declaration; ctypes reads nothing
+    # else. One wrong word here is not a test which fails but the app ending on his Mac: a
+    # restype left off CFStringCreateWithCString cuts its pointer to 32 bits, and CFRelease of
+    # that ends the process, in the microphone watch, every two seconds. So each is pinned by
+    # name against AudioHardware.h, AudioHardwareBase.h, CFString.h and CFBase.h: OSStatus a
+    # 32-bit int, Boolean an unsigned char, AudioObjectID and CFStringEncoding a UInt32, CFIndex
+    # a long, CFTypeID an unsigned long, and every reference a pointer.
+    audio, foundation = RecordingFramework(), RecordingFramework()
+    devices = mac_volume.MacDevices(load={mac_volume.MacDevices.AUDIO: audio,
+                                          mac_volume.MacDevices.FOUNDATION: foundation}.__getitem__)
+    c_void_p, c_uint32, c_int32, c_ubyte = ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int32, ctypes.c_ubyte
+
+    # AudioObjectPropertyAddress: three UInt32, selector, scope and element in that order.
+    Address = devices._Address
+    assert ctypes.sizeof(Address) == 12
+    assert list(Address._fields_) == [("selector", c_uint32), ("scope", c_uint32), ("element", c_uint32)]
+    address = ctypes.POINTER(Address)
+
+    expected = {
+        audio: {
+            # Boolean AudioObjectHasProperty(AudioObjectID, const AudioObjectPropertyAddress*)
+            "AudioObjectHasProperty": ([c_uint32, address], c_ubyte),
+            # OSStatus AudioObjectIsPropertySettable(AudioObjectID, const Address*, Boolean* outIsSettable)
+            "AudioObjectIsPropertySettable": ([c_uint32, address, ctypes.POINTER(c_ubyte)], c_int32),
+            # OSStatus AudioObjectGetPropertyData(AudioObjectID, const Address*, UInt32 inQualifierDataSize,
+            #                                     const void* inQualifierData, UInt32* ioDataSize, void* outData)
+            "AudioObjectGetPropertyData": ([c_uint32, address, c_uint32, c_void_p, ctypes.POINTER(c_uint32), c_void_p],
+                                           c_int32),
+            # OSStatus AudioObjectSetPropertyData(AudioObjectID, const Address*, UInt32, const void*,
+            #                                     UInt32 inDataSize, const void* inData): the size by value here.
+            "AudioObjectSetPropertyData": ([c_uint32, address, c_uint32, c_void_p, c_uint32, c_void_p], c_int32),
+        },
+        foundation: {
+            # CFStringRef CFStringCreateWithCString(CFAllocatorRef, const char*, CFStringEncoding)
+            "CFStringCreateWithCString": ([c_void_p, ctypes.c_char_p, c_uint32], c_void_p),
+            # Boolean CFStringGetCString(CFStringRef, char* buffer, CFIndex bufferSize, CFStringEncoding)
+            "CFStringGetCString": ([c_void_p, ctypes.c_char_p, ctypes.c_long, c_uint32], c_ubyte),
+            # CFTypeID CFGetTypeID(CFTypeRef); CFTypeID CFStringGetTypeID(void); void CFRelease(CFTypeRef)
+            "CFGetTypeID": ([c_void_p], ctypes.c_ulong),
+            "CFStringGetTypeID": ([], ctypes.c_ulong),
+            "CFRelease": ([c_void_p], None),
+        },
+    }
+    for framework, functions in expected.items():
+        # Every function it took from the framework is one of these, and each of these was taken.
+        assert sorted(framework.functions) == sorted(functions)
+        for name, (argtypes, restype) in functions.items():
+            function = framework.functions[name]
+            assert list(function.argtypes) == argtypes, name
+            assert function.restype is restype, name
+
+
 # What Core Audio shouldn't answer, but might: each is refused as a "couldn't", never used.
 
 def test_core_audio_refuses_an_answer_which_isnt_the_size_asked_for():
