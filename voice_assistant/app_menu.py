@@ -12,14 +12,17 @@ from typing import Dict, Iterable, List, NamedTuple, Optional
 # after "Nova: " and the menu's first line says it with a capital. Their order here is the order
 # which wins when more than one holds - what stops Nova answering first, and of those what never
 # mends itself before what may - so a new one is given its place here and nothing else changes.
-# {computer} is "Mac" on a Mac and "computer" anywhere else, and {detail} is AppState's.
+# The most characters of a hover which Windows shows: it cuts a longer one off where it stands.
+HOVER_MOST = 127
+
+# {computer} is "Mac" on a Mac and "computer" anywhere else, and {detail} and {file} are AppState's.
 REASONS: Dict[str, str] = {
     # A microphone which became the default during Nova's mute and can't be muted: before
     # everything else, as nothing else here is his being heard when he asked not to be.
     "mic_live": "can't mute the microphone that's just been connected, so it's live",
-    # Nova hasn't started, and won't until something is put right: {detail} is what, with the
-    # file it is in ("No password in <the file>"). Nothing below can hold then, as nothing runs.
-    "cant_start": "can't start. {detail}",
+    # Nova hasn't started, and won't until something is put right: {detail} is what ("No
+    # password") and {file} the file it is in. Nothing below can hold then, as nothing runs.
+    "cant_start": "can't start. {detail} in {file}",
     # The brain turned this satellite's password away, or has no satellite of its name.
     "password": "wrong password. Press New password for this {computer} on the settings page",
     "unknown": "the brain doesn't know this {computer}. Add it on the settings page",
@@ -73,6 +76,8 @@ class AppState(NamedTuple):
             when nothing is.
         detail: What the reason's sentence is finished with, where it has a {detail}: only
             "cant_start" has.
+        file: The file's whole path, where the sentence has a {file}: "cant_start" again. The
+            menu says all of it, and the hover as much of its end as there's room for.
     """
 
     connected: bool
@@ -85,6 +90,7 @@ class AppState(NamedTuple):
     mac: bool = False
     reason: Optional[str] = None
     detail: str = ""
+    file: str = ""
 
 
 class Item(NamedTuple):
@@ -124,11 +130,44 @@ def first_reason(holding: Iterable[Optional[str]]) -> Optional[str]:
     return next((kind for kind in REASONS if kind in wrong), None)
 
 
-def _wrong(state: AppState) -> Optional[str]:
-    """What is wrong as its sentence, without a capital, or None when nothing is."""
+def _end_of(path: str, room: int) -> str:
+    """
+    Args:
+        path: A file's whole path.
+        room: The most characters there are for it, three or more.
+
+    Returns:
+        "..." and the end of the path, in no more than room: from the start of a folder's
+        name where one is in reach, so what is left still reads as a path and names the
+        file ("...\\AppData\\Local\\nova\\config\\.env"), and otherwise as much of its end as fits.
+    """
+    kept = path[len(path) - (room - 3):]
+    folders = [kept.index(separator) for separator in "\\/" if separator in kept]
+    return "..." + kept[min(folders, default=0):]
+
+
+def _wrong(state: AppState, most: Optional[int] = None) -> Optional[str]:
+    """
+    Args:
+        state: What the app knows.
+        most: The most characters there are for it, or None where there's room for all of it.
+
+    Returns:
+        What is wrong as its sentence, without a capital, or None when nothing is. Only a
+        file's path can take a sentence past most, and then the path loses its start - see
+        _end_of - where the sentence would otherwise be cut off before the file's own name.
+    """
     if state.reason is None:
         return None
-    return REASONS[state.reason].format(computer="Mac" if state.mac else "computer", detail=state.detail)
+
+    def said(file: str) -> str:
+        return REASONS[state.reason].format(computer="Mac" if state.mac else "computer", detail=state.detail,
+                                            file=file)
+
+    whole = said(state.file)
+    if most is None or len(whole) <= most or not state.file:
+        return whole
+    return said(_end_of(state.file, most - (len(whole) - len(state.file))))
 
 
 def items(state: AppState) -> List[Item]:
@@ -193,10 +232,11 @@ def hover(state: AppState) -> str:
 
     Returns:
         "Nova: " and what is wrong, when something is - whatever the icon, so one sentence is
-        all there ever is. Otherwise "Nova: not connected", "Nova: microphone muted" or
+        all there ever is, with a file's path shortened from its start if that is what it
+        takes to fit HOVER_MOST. Otherwise "Nova: not connected", "Nova: microphone muted" or
         "Nova", by the same rule as icon().
     """
-    wrong = _wrong(state)
+    wrong = _wrong(state, HOVER_MOST - len("Nova: "))
     if wrong is not None:
         return f"Nova: {wrong}"
     return {"offline": "Nova: not connected", "muted": "Nova: microphone muted", "ready": "Nova"}[icon(state)]

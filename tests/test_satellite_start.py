@@ -19,7 +19,7 @@ pytest.importorskip("numpy")
 
 import satellite
 from voice_assistant import tray as tray_module
-from voice_assistant.app_menu import SEPARATOR, AppState, Item, hover
+from voice_assistant.app_menu import SEPARATOR, Item
 from voice_assistant.config import ConfigError
 
 # Where a PC keeps them, as its launcher sets NOVA_CONFIG.
@@ -233,8 +233,8 @@ def icon(monkeypatch, pc_files):
     class Watched(satellite.CantStart):
         """Stopped with a code of the test's own after ten seconds, so a choice which is lost fails a test, not hangs it."""
 
-        def __init__(self, shown):
-            super().__init__(shown)
+        def __init__(self, shown, file):
+            super().__init__(shown, file)
             watch = threading.Timer(10, self.stop, args=(99,))
             watch.daemon = True
             watch.start()
@@ -307,13 +307,21 @@ def test_no_brain_address_is_said_on_the_icon_with_the_settings_file(monkeypatch
     assert icon.shown[0][1] == f"Nova: can't start. No brain address in {PC_SETTINGS}"
 
 
-def test_what_the_icon_says_fits_the_hover_windows_shows():
-    # Windows cuts a hover at 127 characters, and the longest name it gives an account is 20.
-    folder = "C:\\Users\\" + "a" * 20 + "\\AppData\\Local\\nova\\config\\"
-    stopped = AppState(False, None, None, None, False, True, reason="cant_start")
-    for detail in (f"No password in {folder}.env", f"No brain address in {folder}config.yaml",
-                   f"A mistake in {folder}config.yaml"):
-        assert len(hover(stopped._replace(detail=detail))) <= 127
+def test_under_a_long_user_folder_the_icon_still_names_the_file_and_the_menu_says_all_of_it(
+        monkeypatch, icon, make_config):
+    # Windows cuts a hover at 127 characters, which a long user folder took the sentence past:
+    # it ended part way through the path, the file's own name gone.
+    folder = "C:\\Users\\alexandria.featherstonehaugh.CONTOSO-EUROPE\\AppData\\Local\\nova\\config\\"
+    monkeypatch.setattr(satellite.paths, "CONFIG_FILE", folder + "config.yaml")
+    monkeypatch.setattr(satellite.paths, "SECRETS_FILE", folder + ".env")
+    icon.choices = ["quit"]
+    icon.click()
+    _start(monkeypatch, satellite.Satellite, config=lambda: make_config(backend={"address": ""}))
+    # With neither an address nor a password, the address is the one the icon says: the longest it can.
+    assert icon.shown[0][1] == ("Nova: can't start. No brain address in ...\\alexandria.featherstonehaugh."
+                                "CONTOSO-EUROPE\\AppData\\Local\\nova\\config\\config.yaml")
+    assert len(icon.shown[0][1]) <= 127
+    assert icon.menus[0][0].label == f"Can't start. No brain address in {folder}config.yaml"
 
 
 def test_a_computer_whose_icon_cant_be_made_stops_with_the_number_its_launcher_tells_the_user_for(

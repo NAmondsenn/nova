@@ -126,7 +126,7 @@ def test_a_nova_which_cant_start_says_why_and_offers_only_restart_and_quit():
     # Nothing showed at all, so nothing said why: there was no icon until Nova had started.
     file = r"C:\Users\someone\AppData\Local\nova\config\.env"
     stopped = AppState(False, None, None, None, False, True, music=False, reason="cant_start",
-                       detail=f"No password in {file}")
+                       detail="No password", file=file)
     assert (icon(stopped), hover(stopped)) == ("offline", f"Nova: can't start. No password in {file}")
     # Nothing else in the menu could work, so only what starts it again or ends it is there.
     assert items(stopped) == [Item("reason", f"Can't start. No password in {file}", enabled=False), SEPARATOR,
@@ -136,8 +136,7 @@ def test_a_nova_which_cant_start_says_why_and_offers_only_restart_and_quit():
     assert order.index("mic_live") < order.index("cant_start") < order.index("password")
     assert first_reason(["not_connected", "cant_start"]) == "cant_start"
     # A file whose name holds braces is said as it is.
-    assert hover(stopped._replace(detail="No password in C:\\{odd}\\.env")) == (
-        "Nova: can't start. No password in C:\\{odd}\\.env")
+    assert hover(stopped._replace(file="C:\\{odd}\\.env")) == "Nova: can't start. No password in C:\\{odd}\\.env"
 
 
 def test_a_mac_away_from_home_says_so_and_anything_wrong_is_said_instead():
@@ -221,6 +220,39 @@ def test_every_reason_fits_the_hover_windows_shows():
     for kind in REASONS:
         for mac in (False, True):
             assert len(hover(ready._replace(reason=kind, mac=mac))) <= 127
+
+
+def test_a_file_too_long_for_the_hover_loses_its_first_folders_and_the_menu_has_it_whole():
+    # The one reason which names a file was only tried with none: under a long Windows user
+    # folder the hover passed 127 characters, and the tray cut it part way through the path.
+    stopped = AppState(False, None, None, None, False, True, music=False, reason="cant_start")
+    # Each thing a Nova which can't start says, the longest first, in the folders the PC and
+    # the Mac keep the file in, under the longest name Windows lets a domain's account have.
+    user = "a" * 104
+    for detail, name in (("No brain address", "config.yaml"), ("No password", ".env"), ("A mistake", "config.yaml")):
+        for file, end in ((f"C:\\Users\\{user}\\AppData\\Local\\nova\\config\\{name}",
+                           f"...\\AppData\\Local\\nova\\config\\{name}"),
+                          (f"/Users/{user}/Library/Application Support/Nova/config/{name}",
+                           f".../Library/Application Support/Nova/config/{name}")):
+            wrong = stopped._replace(detail=detail, file=file)
+            # The start of the path goes, by whole folders, so what is left still names the file.
+            assert hover(wrong) == f"Nova: can't start. {detail} in {end}"
+            assert len(hover(wrong)) <= 127
+            # And the menu's first line, which has the room, says all of it.
+            assert items(wrong)[0].label == f"Can't start. {detail} in {file}"
+    # No more goes than has to: two characters over, and only the first two folders do.
+    rest = "\\alexandria.featherstonehaugh.CONTOSO-EUROPE\\AppData\\Local\\nova\\config\\config.yaml"
+    over = stopped._replace(detail="No brain address", file="C:\\Users" + rest)
+    assert len(f"Nova: can't start. No brain address in {over.file}") == 129
+    assert hover(over) == f"Nova: can't start. No brain address in ...{rest}"
+    # One which fits is said whole, to the last character of room.
+    file = "C:\\Users\\" + "a" * 42 + "\\AppData\\Local\\nova\\config\\config.yaml"
+    fits = stopped._replace(detail="No brain address", file=file[:-1])
+    assert len(hover(fits)) == 127 and hover(fits).endswith(file[9:-1]) and "..." not in hover(fits)
+    assert len(hover(fits._replace(file=file))) <= 127 and "..." in hover(fits._replace(file=file))
+    # With no folder short enough to keep, the end of the name is.
+    name = "C:\\" + "b" * 200
+    assert hover(stopped._replace(detail="A mistake", file=name)) == "Nova: can't start. A mistake in ..." + "b" * 92
 
 
 def test_the_mac_menu_says_start_at_login():

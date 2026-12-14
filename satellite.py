@@ -525,12 +525,12 @@ class Satellite:
         missing = []
         if not self.address:
             missing.append((f"its brain's address, as backend.address in {paths.CONFIG_FILE}",
-                            f"No brain address in {paths.CONFIG_FILE}"))
+                            "No brain address", paths.CONFIG_FILE))
         if not self.password:
             missing.append((f"its password, as NOVA_BACKEND_TOKEN in {paths.SECRETS_FILE}",
-                            f"No password in {paths.SECRETS_FILE}"))
+                            "No password", paths.SECRETS_FILE))
         if missing:
-            raise NotSetUp("A satellite needs " + ", and ".join(said for said, _ in missing), shown=missing[0][1])
+            raise NotSetUp("A satellite needs " + ", and ".join(said for said, _, _ in missing), *missing[0][1:])
         self.hostname = socket.gethostname()
         self.name = backend_config.get("satellite") or self.hostname
         self.sample_rate = audio_config.get("sample_rate", 48000)
@@ -4178,13 +4178,14 @@ class NotSetUp(ConfigError):
     A satellite with no brain to connect to yet: no address for it, or no password.
 
     Attributes:
-        shown: The same in a few words, with the file, for a computer's icon to say - see
-            CantStart.
+        shown: The same in a few words, for a computer's icon to say - see CantStart.
+        file: The file it is to be put right in, by its whole path.
     """
 
-    def __init__(self, said: str, shown: str):
+    def __init__(self, said: str, shown: str, file: str):
         super().__init__(said)
         self.shown = shown
+        self.file = file
 
 
 class CantStart:
@@ -4196,12 +4197,14 @@ class CantStart:
     and told of a Quit as a satellite is, so whatever runs a satellite runs this.
     """
 
-    def __init__(self, shown: str):
+    def __init__(self, shown: str, file: str):
         """
         Args:
-            shown: What's wrong in a few words, with the file, e.g. "No password in <file>".
+            shown: What's wrong in a few words, e.g. "No password".
+            file: The file it is to be put right in, by its whole path.
         """
         self._shown = shown
+        self._file = file
         self._exit_code: Optional[int] = None
         self._asked = threading.Event()
         # There's no shortcut, so nothing is ever pressed or taken.
@@ -4215,7 +4218,7 @@ class CantStart:
         """Gives what the tray shows: not connected, nothing which works, and why Nova can't start."""
         return AppState(connected=False, mic_muted=None, playing=None, shortcut=None, page=False,
                         at_logon=not os.path.exists(NO_LOGON_MARK), music=False, mac=_on_mac(),
-                        reason="cant_start", detail=self._shown)
+                        reason="cant_start", detail=self._shown, file=self._file)
 
     def _menu_chosen(self, choice: str):
         """
@@ -4285,7 +4288,7 @@ def not_started(problem: ConfigError) -> CantStart:
         sys.exit(NOT_STARTED_EXIT_STATUS)
     # A mistake in the settings has a sentence too long for the icon, which names the file
     # and leaves the rest to the log.
-    shown = CantStart(getattr(problem, "shown", f"A mistake in {paths.CONFIG_FILE}"))
+    shown = CantStart(getattr(problem, "shown", "A mistake"), getattr(problem, "file", paths.CONFIG_FILE))
     if not shown.tray.available:
         # Last, as the launcher shows the user the last line written before this exit.
         logger.error(f"{said}. Its icon couldn't be shown either, so it has stopped.")
