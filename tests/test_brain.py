@@ -3891,6 +3891,15 @@ def test_the_brain_sends_each_satellite_its_longest_request(brain, connect):
     assert bedroom.messages("state")[1]["longest_request"] == kitchen.messages("state")[1]["longest_request"] == 20.0
 
 
+def _joined(brain, *names):
+    """
+    Whether each satellite's joining is over: the brain marks one caught up, then sends the others their states
+    again if what's playing is watched, and only then notes it among the satellites the page lists as connected.
+    """
+    connected = {each["name"]: each["connected"] for each in brain.updates.versions(names)["satellites"]}
+    return all(connected[name] for name in names)
+
+
 @pytest.mark.parametrize("name", ["wake_word_confidence", "media_wake_word_confidence"])
 def test_a_wake_word_confidence_saved_is_sent_to_each_satellite(brain, connect, monkeypatch, name):
     # The real session, which works out the value it sends.
@@ -3899,6 +3908,9 @@ def test_a_wake_word_confidence_saved_is_sent_to_each_satellite(brain, connect, 
     bedroom, kitchen = connect(brain), connect(brain, "kitchen", KITCHEN)
     connected(brain)
     connected(brain, "kitchen").home = SimpleNamespace(area="Kitchen", device_id="devkitchen")
+    # Both joined before what's playing is watched: the kitchen's joining sends the bedroom its state again once it
+    # is, and if it came after the line below, the bedroom had a state too many before anything was saved.
+    assert wait_for(lambda: _joined(brain, "bedroom", "kitchen"))
     assert wait_for(lambda: bedroom.messages("state") and kitchen.messages("state"))
     # A film in the kitchen only.
     brain.media = SimpleNamespace(
