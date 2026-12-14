@@ -77,34 +77,49 @@ class SleepWatch:
         # when it began, by the clock which counts sleep and by the steady one.
         self._most: Optional[float] = None
         self._began = (_through_sleep(), monotonic())
+        # A sleep found as a wait ended, in seconds, which nobody has been given yet.
+        self._ungiven = 0.0
+
+    def _so_far(self, now: Tuple[float, float]) -> float:
+        """
+        How long the computer has slept in the wait under way, as of now by both clocks -
+        0.0 unless SLEPT_AT_LEAST or more. Called with the lock held.
+        """
+        awake = now[1] - self._began[1]
+        if self._most is not None:
+            awake = min(awake, self._most)
+        asleep = now[0] - self._began[0] - awake
+        return asleep if asleep >= SLEPT_AT_LEAST else 0.0
 
     def waiting(self, most: Optional[float] = None):
         """
-        Says a wait starts now.
+        Says a wait starts now. A sleep in the one it ends, which nobody has asked about, is
+        kept for whoever asks next - so the moment between asking and saying this can't
+        lose one.
 
         Args:
             most: The longest it can take awake, in seconds - or None when there's no telling,
                 as while a name is looked up or a handler runs.
         """
         with self._lock:
+            now = (_through_sleep(), monotonic())
+            self._ungiven += self._so_far(now)
             self._most = most
-            self._began = (_through_sleep(), monotonic())
+            self._began = now
 
     def slept(self) -> float:
         """
         Returns:
-            How many seconds the computer has slept since the wait began, if SLEPT_AT_LEAST
-            or more - once, as the wait then counts from now - and otherwise 0.0.
+            How many seconds the computer has slept which nobody has been given yet, if
+            SLEPT_AT_LEAST or more - once, as the wait under way then counts from now - and
+            otherwise 0.0.
         """
         with self._lock:
             now = (_through_sleep(), monotonic())
-            awake = now[1] - self._began[1]
-            if self._most is not None:
-                awake = min(awake, self._most)
-            asleep = now[0] - self._began[0] - awake
-            if asleep < SLEPT_AT_LEAST:
-                return 0.0
-            self._began = now
+            asleep = self._ungiven + self._so_far(now)
+            if asleep:
+                self._ungiven = 0.0
+                self._began = now
             return asleep
 
 
@@ -394,6 +409,9 @@ class SatelliteLink:
         # time.monotonic that was last noticed - see slept_since.
         self._sleep = SleepWatch()
         self._woke_at: Optional[float] = None
+        # Held while a look for a sleep is made and acted on, so a second thread which looks
+        # finds the first's sleep noted and the connection closed, never one without the other.
+        self._looking = threading.Lock()
 
     @property
     def connected(self) -> bool:
@@ -441,11 +459,12 @@ class SatelliteLink:
         Returns:
             True if this look found one.
         """
-        if not self._sleep.slept():
-            return False
-        self._woke_at = monotonic()
-        self._close()
-        return True
+        with self._looking:
+            if not self._sleep.slept():
+                return False
+            self._woke_at = monotonic()
+            self._close()
+            return True
 
     def start(self):
         """Starts connecting, and keeps at it until stop."""

@@ -552,6 +552,40 @@ def test_a_send_into_a_connection_the_computer_slept_with_isnt_made(brain, make,
     assert wait_for(lambda: events == [True, False, True], seconds=3)
 
 
+def test_a_sleep_one_thread_is_part_way_through_noticing_is_whole_to_the_next(brain, make, asleep, monkeypatch):
+    # A press looked just as the link's own thread had found the sleep and not yet closed the
+    # connection: it was told of a sleep and shown a connection, and sent into it.
+    monkeypatch.setattr(satellite_link, "SOCKET_TIMEOUT", 5)
+    link, events, messages = make(brain.address)
+    link.start()
+    assert wait_for(lambda: events == [True])
+    # Let the link's thread settle into its five-second read.
+    time.sleep(0.2)
+    close = link._close_locked
+    closing, let_close = threading.Event(), threading.Event()
+
+    def close_once_let(*arguments, **named):
+        closing.set()
+        let_close.wait(5)
+        close(*arguments, **named)
+
+    link._close_locked = close_once_let
+    before = satellite_link.monotonic()
+    asleep(600)
+    first = threading.Thread(target=link.slept_since, args=(before,), daemon=True)
+    first.start()
+    assert closing.wait(5)
+    seen = []
+    second = threading.Thread(target=lambda: seen.append((link.slept_since(before), link.connected)), daemon=True)
+    second.start()
+    time.sleep(0.2)
+    let_close.set()
+    for thread in (first, second):
+        thread.join(5)
+        assert not thread.is_alive()
+    assert seen == [(True, False)]
+
+
 def test_a_handler_which_takes_long_is_not_a_sleep(brain, make, asleep):
     # Nothing says how long a handler may take, so only a clock which stopped could show a
     # sleep in one - and here both ran on, as they do through a slow handler.
@@ -587,6 +621,13 @@ def test_the_sleep_watch_gives_a_sleep_once_and_only_past_what_the_wait_could_ta
     assert watch.slept() == 0.0
     asleep(600)
     assert watch.slept() == pytest.approx(600, abs=1)
+
+    # A sleep nobody asked about before the next wait began is not forgotten with the wait.
+    watch.waiting(2.0)
+    asleep(600)
+    watch.waiting(2.0)
+    assert watch.slept() == pytest.approx(600, abs=1)
+    assert watch.slept() == 0.0
 
 
 def test_the_clock_which_counts_sleep_is_linuxs_own_where_there_is_one(monkeypatch):
