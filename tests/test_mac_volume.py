@@ -361,11 +361,19 @@ class FakeFrameworks:
     {id: {"uid": text, "volumes": {element: 0 to 1}, "settable": bool}}.
     """
 
+    # CFString's type, as CFStringGetTypeID gives it here, and the type of anything else.
+    STRING, OTHER = 7, 18
+
     def __init__(self, devices, default_input=0, default_output=0):
         self.devices = devices
         self.default_input, self.default_output = default_input, default_output
         self.strings = {}
         self.released = []
+        # The selectors answered with fewer bytes than were asked for, and the handles which
+        # aren't strings, for the tests of an answer Core Audio shouldn't give.
+        self.short = set()
+        self.not_strings = set()
+        self.reads = []
         self.audio = types.SimpleNamespace(
             AudioObjectHasProperty=lambda *args: self.has(*args),
             AudioObjectIsPropertySettable=lambda *args: self.settable(*args),
@@ -374,6 +382,8 @@ class FakeFrameworks:
         self.foundation = types.SimpleNamespace(
             CFStringCreateWithCString=lambda *args: self.create(*args),
             CFStringGetCString=lambda *args: self.read(*args),
+            CFGetTypeID=lambda handle: self.OTHER if handle in self.not_strings else self.STRING,
+            CFStringGetTypeID=lambda: self.STRING,
             CFRelease=lambda *args: self.released.append(args[0]))
 
     def load(self, path):
@@ -390,6 +400,7 @@ class FakeFrameworks:
 
     def read(self, handle, buffer, size, encoding):
         assert encoding == 0x08000100 and size == len(buffer)
+        self.reads.append(handle)
         buffer.value = self.strings[handle].encode("utf-8")
         return 1
 
@@ -407,6 +418,9 @@ class FakeFrameworks:
     def get(self, target, address, qualifier_size, qualifier, size, value):
         address = address._obj
         assert size._obj.value == ctypes.sizeof(value._obj)
+        if address.selector in self.short:
+            # Fewer bytes than the value has: the rest is whatever was there.
+            size._obj.value -= 2
         if target == 1 and address.scope == four("glob") and address.element == 0:
             if address.selector == four("dIn "):
                 value._obj.value = self.default_input
@@ -492,6 +506,69 @@ def test_core_audio_says_when_an_input_is_away_or_has_no_volume_it_can_set():
     with pytest.raises(OSError, match="can't be set"):
         devices.set_input_volume("BuiltInMicrophoneDevice", 0.5)
     assert fake.devices[71]["volumes"] == {0: 0.5}
+
+
+# What Core Audio shouldn't answer, but might: each is refused as a "couldn't", never used.
+
+def test_core_audio_refuses_an_answer_which_isnt_the_size_asked_for():
+    fake = frameworks()
+    devices = mac_volume.MacDevices(load=fake.load)
+    fake.short = {four("dIn ")}
+    with pytest.raises(OSError, match="size"):
+        devices.default_input()
+    # A UID which came short is never read as a string: half a pointer is no pointer.
+    fake.short = {four("uid ")}
+    with pytest.raises(OSError, match="size"):
+        devices.default_input()
+    assert fake.reads == []
+    fake.short = {four("volm")}
+    with pytest.raises(OSError, match="size"):
+        devices.input_volume("BuiltInMicrophoneDevice")
+
+
+def test_core_audio_refuses_a_uid_which_isnt_a_string_and_still_releases_it():
+    fake = frameworks()
+    devices = mac_volume.MacDevices(load=fake.load)
+    fake.not_strings = {0x7000}
+    with pytest.raises(OSError, match="isn't a string"):
+        devices.default_input()
+    assert fake.reads == [] and fake.released == [0x7000]
+
+
+@pytest.mark.parametrize("volume", [7.5, -0.25, float("nan")])
+def test_core_audio_refuses_a_volume_which_isnt_0_to_1(volume):
+    fake = frameworks()
+    devices = mac_volume.MacDevices(load=fake.load)
+    fake.devices[71]["volumes"] = {0: volume}
+    with pytest.raises(OSError, match="0 to 1"):
+        devices.input_volume("BuiltInMicrophoneDevice")
+
+
+def test_core_audio_with_a_call_missing_leaves_the_microphone_unnamed_and_the_mute_working(tmp_path, caplog):
+    fake = frameworks()
+    del fake.audio.AudioObjectIsPropertySettable
+    osascript = FakeOsascript(input=60)
+    system = SystemVolume(backend=lambda: MacAudio(run=osascript, level_file=str(tmp_path / "level.json"),
+                                                   devices=lambda: mac_volume.MacDevices(load=fake.load)))
+    assert system.mute_microphone(True) == ("", True) and osascript.settings["input volume"] == 0
+    assert system.unmute_microphones([""]) == {"": True} and osascript.settings["input volume"] == 60
+    assert caplog.text.count("Couldn't ask Core Audio which microphone is the default") == 1
+
+
+def test_a_named_input_whose_volume_doesnt_change_when_set_is_said_as_not_reached(tmp_path):
+    # Core Audio said yes and the level stayed at 0: taken at its word, the microphone would be
+    # counted as back on, its level forgotten, and nothing would ever put it right.
+    inputs = FakeInputs(**{"BuiltInMicrophoneDevice": 60, "AirPods:input": 50})
+    system, _ = named(inputs, tmp_path)
+    system.mute_microphone(True)
+    inputs.default = "AirPods:input"
+    inputs.set_input_volume = lambda uid, level: None
+    assert system.unmute_microphones(["BuiltInMicrophoneDevice"]) == {"BuiltInMicrophoneDevice": None}
+    assert _read(tmp_path / "level.json") == {"levels": {"BuiltInMicrophoneDevice": 60}}
+    # And a mute which didn't take is a "couldn't", not a mute.
+    inputs.volumes["BuiltInMicrophoneDevice"] = 60
+    with pytest.raises(OSError, match="didn't change"):
+        system.mute_microphone(True, device="BuiltInMicrophoneDevice")
 
 
 def test_off_a_mac_core_audio_cant_be_loaded():

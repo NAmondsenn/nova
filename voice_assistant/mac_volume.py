@@ -245,7 +245,13 @@ class MacDevices:
     output is the default, each by its UID - the name macOS keeps for a device across restarts
     and reconnections - and the volume of an input by that name, default or not. Every call
     to Core Audio and Core Foundation is made here and nowhere else. Raises OSError where
-    either can't be loaded, which is anywhere but a Mac.
+    either can't be loaded, which is anywhere but a Mac, and AttributeError where one hasn't a
+    function this uses.
+
+    Nothing Core Audio answers is used until it has been checked: a status which isn't 0, an
+    answer which isn't the size asked for, a UID which isn't a string, and a volume which
+    isn't 0 to 1 are each an OSError, as an input which isn't there is. So whoever asks either
+    falls back to AppleScript or says it couldn't, and nothing wrong is ever acted on.
     """
 
     AUDIO = "/System/Library/Frameworks/CoreAudio.framework/CoreAudio"
@@ -302,6 +308,9 @@ class MacDevices:
              c_int32),
             (foundation, "CFStringCreateWithCString", [c_void_p, ctypes.c_char_p, c_uint32], c_void_p),
             (foundation, "CFStringGetCString", [c_void_p, ctypes.c_char_p, ctypes.c_long, c_uint32], c_ubyte),
+            # A CFTypeID is an unsigned long.
+            (foundation, "CFGetTypeID", [c_void_p], ctypes.c_ulong),
+            (foundation, "CFStringGetTypeID", [], ctypes.c_ulong),
             (foundation, "CFRelease", [c_void_p], None),
         ):
             function = getattr(library, name)
@@ -326,8 +335,12 @@ class MacDevices:
         """
         ctypes = self._ctypes
         device = self._device(uid)
-        return max(self._get(device, self.VOLUME, self.INPUT, element, ctypes.c_float)
-                   for element in self._volume_elements(device))
+        volumes = [self._get(device, self.VOLUME, self.INPUT, element, ctypes.c_float)
+                   for element in self._volume_elements(device)]
+        # Said this way round, so that what isn't a number at all is refused too.
+        if not all(0.0 <= volume <= 1.0 for volume in volumes):
+            raise OSError("Core Audio gave the input a volume which isn't 0 to 1")
+        return max(volumes)
 
     def set_input_volume(self, uid: str, level: float):
         """
@@ -381,6 +394,8 @@ class MacDevices:
         if not text:
             raise OSError("Core Audio gave the device no UID")
         try:
+            if self._foundation.CFGetTypeID(text) != self._foundation.CFStringGetTypeID():
+                raise OSError("Core Audio gave the device a UID which isn't a string")
             buffer = ctypes.create_string_buffer(self.UID_MOST)
             if not self._foundation.CFStringGetCString(text, buffer, self.UID_MOST, self.UTF8):
                 raise OSError("The device's UID couldn't be read")
@@ -426,6 +441,9 @@ class MacDevices:
             None if qualifier is None else ctypes.byref(qualifier), ctypes.byref(size), ctypes.byref(value))
         if status != 0:
             raise OSError(f"Core Audio couldn't read {selector!r}, error {status}")
+        if size.value != ctypes.sizeof(value):
+            # Anything else is not the value asked for, and part of it is whatever was there before.
+            raise OSError(f"Core Audio gave {selector!r} in the wrong size, {size.value} bytes")
         return value.value
 
 
@@ -469,8 +487,18 @@ class MacAudio:
         devices = self._core_audio()
         if devices is None:
             raise OSError("Only the default microphone can be reached without Core Audio")
-        return _Input(id, lambda: round(devices.input_volume(id) * 100),
-                      lambda percent: devices.set_input_volume(id, percent / 100), self._levels)
+
+        def volume() -> int:
+            return round(devices.input_volume(id) * 100)
+
+        def set_volume(percent: int):
+            devices.set_input_volume(id, percent / 100)
+            # Looked at again, rather than taken at Core Audio's word: a level which stayed at
+            # 0 counted as put back would leave the microphone silent with nothing owed.
+            if (volume() == 0) != (percent == 0):
+                raise OSError("The input's volume didn't change")
+
+        return _Input(id, volume, set_volume, self._levels)
 
     def _default_input(self, id: str) -> _Input:
         """The default input through AppleScript, under this name."""
