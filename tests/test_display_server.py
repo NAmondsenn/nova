@@ -157,6 +157,11 @@ class FakeBrain:
         self.sessions = sessions
         self.home = FakeHome()
         self.rooms = SimpleNamespace(area=lambda name: "Office")
+        # Those let in, connected or not.
+        self.known = ["pi", "bedroom", "kitchen"]
+
+    def satellites(self):
+        return list(self.known)
 
     def default_satellite(self):
         return "pi"
@@ -465,6 +470,30 @@ def test_clock_with_no_satellite_follows_the_default(served, parts, clocks):
     _, key = clocks.add("Desk", None)
     assert _ask(served, "/display/api/state?since=6", key)[0] == 200
     assert feed.waits[0][0] == "pi"
+
+
+def test_a_clock_whose_satellite_is_no_longer_let_in_follows_the_default(served, parts, clocks):
+    # Removed by the command line, in another process, nothing changed the clock: it named the
+    # removed satellite for good, and was dead with nothing to say why.
+    brain, _, feed = parts
+    brain.known.remove("kitchen")
+    _, key = clocks.add("Desk", "kitchen")
+    assert _ask(served, "/display/api/state?since=6", key)[0] == 200
+    assert feed.waits[0][0] == "pi"
+    assert _json(_ask(served, "/display/api/mute", key, {"muted": True})) == {"muted": True}
+    assert brain.sessions["pi"].mutes == [True]
+
+
+def test_a_clock_keeps_its_satellite_when_the_satellites_cant_be_read(served, parts, clocks):
+    brain, _, feed = parts
+
+    def unreadable():
+        raise OSError("can't be read")
+
+    brain.satellites = unreadable
+    _, key = clocks.add("Desk", "bedroom")
+    assert _ask(served, "/display/api/state?since=6", key)[0] == 200
+    assert feed.waits[0][0] == "bedroom"
 
 
 @pytest.mark.parametrize("since", ["seven", "7.5", "", "1" * 30])

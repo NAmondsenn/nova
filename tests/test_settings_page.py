@@ -3740,6 +3740,31 @@ def _with_displays(files, **parts):
     return _page(known=["bedroom", "kitchen"], displays=displays, **parts), displays
 
 
+def test_a_removed_satellites_clocks_go_to_the_default_and_the_answer_says_so(files, caplog):
+    # They went on naming it: dead for good, with nothing to say why.
+    page, displays = _with_displays(files, sessions={"bedroom": FakeSession(), "kitchen": FakeSession()})
+    counter, _ = displays.add("Kitchen counter", "kitchen")
+    displays.add("Bedside", "bedroom")
+    with caplog.at_level(logging.INFO):
+        said = page.remove_satellite("kitchen", LOGIN)
+    assert said == {"success": True, "message": "Removed kitchen. Its clock now hears through the default."}
+    assert {each["name"]: each["satellite"] for each in displays.listed()} == {"Kitchen counter": None,
+                                                                               "Bedside": "bedroom"}
+    assert "Settings page: the Kitchen counter clock hears through the default now, as kitchen was removed" \
+        in caplog.text
+    # Two say so as two; none says nothing of clocks.
+    displays.change(counter["id"], {"satellite": "bedroom"})
+    displays.add("Hall", "bedroom")
+    page.brain.sessions.pop("bedroom")
+    assert page.remove_satellite("bedroom", LOGIN)["message"].endswith(
+        "before switching it on. Its 3 clocks now hear through the default.")
+    displays.add("Spare", None)
+    page.brain.known.append("hall")
+    assert page.remove_satellite("hall", LOGIN)["message"] == ("Removed hall. It wasn't connected, so it still has "
+                                                                "a copy of its alarms for the next week - wipe it or "
+                                                                "connect it before switching it on.")
+
+
 def test_add_display_shows_the_key_once(files, caplog):
     caplog.set_level(logging.INFO)
     page, displays = _with_displays(files, display_server=SimpleNamespace(port=8767, serving=True))

@@ -209,16 +209,18 @@ class DisplayServer:
             display: A clock, as Displays.find gives it.
 
         Returns:
-            The satellite it's for - the brain's default for one given none - or None
-            if there's none at all, or the satellites' file can't be read to tell
-            which is the default.
+            The satellite it's for - the brain's default for one given none, or given one
+            the brain no longer lets in, as one removed by the command line still names it -
+            or None if there's none at all. If the satellites' file can't be read to tell,
+            the one it names, or None.
         """
-        if display["satellite"]:
-            return display["satellite"]
+        named = display["satellite"]
         try:
+            if named and named in self.brain.satellites():
+                return named
             return self.brain.default_satellite()
         except (OSError, ValueError):
-            return None
+            return named or None
 
     def session_of(self, display: Dict):
         """The session of a clock's satellite, or None if it isn't connected."""

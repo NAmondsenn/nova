@@ -2677,7 +2677,8 @@ class SettingsPage:
     def remove_satellite(self, name, who: str) -> Dict:
         """
         Stops letting a satellite in, letting it go if it's connected - its timers,
-        alarms and routines going to the default. See Brain.remove_satellite.
+        alarms and routines going to the default, and its clocks hearing through the
+        default. See Brain.remove_satellite.
 
         Args:
             name: The satellite, as the page sent it.
@@ -2699,6 +2700,7 @@ class SettingsPage:
         with self._playlists_lock:
             self._playlists.pop(name, None)
         logger.info(f"Settings page: {who} removed the {name} satellite")
+        clocks = self._clocks_to_the_default(name)
         # Added again with the same name, it shouldn't come back travelling with the user.
         # Failing to save that doesn't undo the removal, which has been made.
         if self.brain.journeys is not None:
@@ -2707,13 +2709,42 @@ class SettingsPage:
             except OSError as e:
                 logger.error(f"Settings page: couldn't save that the removed {name} satellite no longer "
                              f"travels with the user: {e}")
+        said = f"Removed {name}."
         if not emptied:
             # Said whatever the question said, which was asked from what the page
             # last heard - connected then, it may have gone since.
-            return {"success": True, "message": f"Removed {name}. It wasn't connected, so it still has a copy of its "
-                                                f"alarms for the next week - wipe it or connect it before switching "
-                                                f"it on."}
-        return {"success": True, "message": f"Removed {name}."}
+            said += (" It wasn't connected, so it still has a copy of its alarms for the next week - wipe it or "
+                     "connect it before switching it on.")
+        if clocks:
+            said += (" Its clock now hears through the default." if clocks == 1
+                     else f" Its {clocks} clocks now hear through the default.")
+        return {"success": True, "message": said}
+
+    def _clocks_to_the_default(self, name: str) -> int:
+        """
+        Gives each clock of a satellite just removed the default's, as one naming it would be
+        dead for good. One which can't be changed is logged and left: the display server takes
+        a clock whose satellite isn't let in for the default's anyway.
+
+        Returns:
+            How many were changed.
+        """
+        changed = 0
+        try:
+            clocks = [each for each in self.brain.displays.listed() if each["satellite"] == name]
+        except (OSError, ValueError) as e:
+            logger.error(f"Settings page: couldn't read the clocks to move the removed {name} satellite's: {e}")
+            return 0
+        for clock in clocks:
+            try:
+                self.brain.displays.change(clock["id"], {"satellite": None})
+            except (OSError, ValueError) as e:
+                logger.error(f"Settings page: couldn't give the {clock['name']} clock the default satellite: {e}")
+                continue
+            changed += 1
+            logger.info(f"Settings page: the {clock['name']} clock hears through the default now, as {name} "
+                        f"was removed")
+        return changed
 
     def make_default(self, name, who: str) -> Dict:
         """
