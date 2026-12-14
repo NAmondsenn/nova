@@ -4369,6 +4369,8 @@ def test_a_live_microphone_is_said_again_in_the_next_mute_and_never_once_the_mut
     ask_computer(brain, "computer-1", action="mic", mute=True, minutes=60)
     volume.connect("headset")
     assert wait_for(lambda: made._app_state().reason == "mic_live")
+    # The look shows it on the icon under its lock, and logs it only once it has let go, so the line is waited for.
+    assert wait_for(lambda: caplog.text.count(LIVE_LOGGED) == 1)
     # The mute ends (from the menu's own line it couldn't, being greyed: the desk one by voice).
     volume.disconnect("headset", default="desk")
     ask_computer(brain, "computer-2", action="mic", mute=False)
@@ -4381,7 +4383,7 @@ def test_a_live_microphone_is_said_again_in_the_next_mute_and_never_once_the_mut
     ask_computer(brain, "computer-3", action="mic", mute=True, minutes=60)
     volume.connect("headset")
     assert wait_for(lambda: made._app_state().reason == "mic_live")
-    assert caplog.text.count(LIVE_LOGGED) == 2
+    assert wait_for(lambda: caplog.text.count(LIVE_LOGGED) == 2)
 
 
 def test_a_live_microphone_is_said_aloud_once_for_each_microphone_in_each_mute(brain, make, pc, monkeypatch):
