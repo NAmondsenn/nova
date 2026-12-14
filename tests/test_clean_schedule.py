@@ -297,7 +297,7 @@ def test_the_note_goes_once_on_its_day_and_time_with_the_weeks_counts(make, stor
                           "message": "This week Nova swapped 3 clean songs for explicit ones; 1 was left "
                                      "out, 2 are unsure, 1 couldn't be swapped. 4 files wait in the holding folder "
                                      "(.nova-held). "
-                                     "See the settings page."}]
+                                     "See the settings page, under Music."}]
     assert store.schedule()["week_sent"] == "2026-11-16"
     assert store.schedule()["note_at"] == at(16, 9, 30)
 
@@ -308,7 +308,7 @@ def test_the_first_note_counts_only_the_last_seven_days(make, store):
     schedule.look()
 
     assert [sent["message"] for sent in ntfy.sent] == [
-        "This week Nova swapped 1 clean song for an explicit one. See the settings page."]
+        "This week Nova swapped 1 clean song for an explicit one. See the settings page, under Music."]
 
 
 def test_a_later_note_counts_only_what_came_after_the_last(make, store):
@@ -317,7 +317,8 @@ def test_a_later_note_counts_only_what_came_after_the_last(make, store):
     schedule, clock, _, ntfy, _ = make(at(16, 9, 30))
     schedule.look()
 
-    assert [sent["message"] for sent in ntfy.sent] == ["This week 1 song is unsure. See the settings page."]
+    assert [sent["message"] for sent in ntfy.sent] == [
+        "This week 1 song is unsure. See the settings page, under Music."]
 
 
 def test_entries_saved_without_a_time_count_as_old(tmp_path):
@@ -413,7 +414,8 @@ def test_a_note_due_while_nova_was_off_goes_at_the_next_look_once(make, store):
     clock.now = at(23, 12, 1)
     schedule.look()
 
-    assert [sent["message"] for sent in ntfy.sent] == ["This week 1 song is unsure. See the settings page."]
+    assert [sent["message"] for sent in ntfy.sent] == [
+        "This week 1 song is unsure. See the settings page, under Music."]
     assert store.schedule()["week_sent"] == "2026-11-23"
 
 
@@ -425,7 +427,7 @@ def test_started_mid_week_the_first_note_goes_once_with_the_last_seven_days(make
     schedule.look()
 
     assert [sent["message"] for sent in ntfy.sent] == [
-        "This week Nova swapped 1 clean song for an explicit one. See the settings page."]
+        "This week Nova swapped 1 clean song for an explicit one. See the settings page, under Music."]
     assert store.schedule()["week_sent"] == "2026-11-16"
 
 
@@ -441,7 +443,8 @@ def test_a_note_not_sent_while_nova_was_off_goes_later_that_week_but_not_the_nex
     assert len(ntfy.sent) == 1
     clock.now = at(23, 9, 30)
     schedule.look()
-    assert [sent["message"] for sent in ntfy.sent][1] == "This week 1 song is unsure. See the settings page."
+    assert [sent["message"] for sent in ntfy.sent][1] == (
+        "This week 1 song is unsure. See the settings page, under Music.")
 
 
 def test_before_its_day_in_the_week_no_note_goes(make, store):
@@ -500,7 +503,8 @@ def test_moving_the_notes_day_after_it_went_sends_no_extra_note(make, store):
 
     clock.now = at(18, 9, 30)
     schedule.look()
-    assert [sent["message"] for sent in ntfy.sent] == ["This week 1 song is unsure. See the settings page."]
+    assert [sent["message"] for sent in ntfy.sent] == [
+        "This week 1 song is unsure. See the settings page, under Music."]
     assert store.schedule()["week_sent"] == "2026-11-18"
 
 
@@ -520,7 +524,8 @@ def test_moving_the_notes_time_later_after_it_went_sends_no_second_that_day(make
 
     clock.now = at(23, 11, 0)
     schedule.look()
-    assert [sent["message"] for sent in ntfy.sent][1] == "This week 1 song is unsure. See the settings page."
+    assert [sent["message"] for sent in ntfy.sent][1] == (
+        "This week 1 song is unsure. See the settings page, under Music.")
 
 
 def test_a_last_note_whose_date_isnt_one_is_read_as_none_sent(make, store):
@@ -551,8 +556,8 @@ def test_a_song_listed_as_the_note_is_made_is_in_the_next_note_not_this_one(make
     schedule.look()
 
     assert [sent["message"] for sent in ntfy.sent] == [
-        "This week Nova swapped 1 clean song for an explicit one. See the settings page.",
-        "This week 1 song is unsure. See the settings page."]
+        "This week Nova swapped 1 clean song for an explicit one. See the settings page, under Music.",
+        "This week 1 song is unsure. See the settings page, under Music."]
 
 
 def test_a_note_ntfy_wont_take_is_logged_and_the_week_still_done(make, store, caplog):
@@ -634,17 +639,17 @@ def test_a_record_which_cant_be_saved_still_holds_for_this_run(make, store, monk
 @pytest.mark.parametrize("counts, held, said", [
     ({"swapped": 3, "only_clean": 1, "unsure": 2, "couldnt": 1}, 4,
      "This week Nova swapped 3 clean songs for explicit ones; 1 was left out, 2 are unsure, 1 couldn't "
-     "be swapped. 4 files wait in the holding folder (.nova-held). See the settings page."),
+     "be swapped. 4 files wait in the holding folder (.nova-held). See the settings page, under Music."),
     ({"swapped": 1, "only_clean": 0, "unsure": 0, "couldnt": 0}, 0,
-     "This week Nova swapped 1 clean song for an explicit one. See the settings page."),
+     "This week Nova swapped 1 clean song for an explicit one. See the settings page, under Music."),
     ({"swapped": 2, "only_clean": 0, "unsure": 1, "couldnt": 0}, 1,
      "This week Nova swapped 2 clean songs for explicit ones; 1 is unsure. 1 file waits in the holding folder "
-     "(.nova-held). See the settings page."),
+     "(.nova-held). See the settings page, under Music."),
     ({"swapped": 0, "only_clean": 2, "unsure": 0, "couldnt": 3}, 0,
-     "This week 2 songs were left out, 3 couldn't be swapped. See the settings page."),
+     "This week 2 songs were left out, 3 couldn't be swapped. See the settings page, under Music."),
     ({"swapped": 0, "only_clean": 0, "unsure": 0, "couldnt": 1}, 2,
      "This week 1 song couldn't be swapped. 2 files wait in the holding folder (.nova-held). See the settings "
-     "page."),
+     "page, under Music."),
 ])
 def test_the_note_leaves_out_what_didnt_happen(counts, held, said):
     assert note(counts, held) == said
@@ -658,7 +663,8 @@ def test_a_note_after_more_than_eight_days_says_since_the_last_note(make, store)
     schedule.look()
 
     assert [sent["message"] for sent in ntfy.sent] == [
-        "Since the last note, Nova swapped 1 clean song for an explicit one; 1 is unsure. See the settings page."]
+        "Since the last note, Nova swapped 1 clean song for an explicit one; 1 is unsure. See the settings page, "
+        "under Music."]
 
 
 def test_a_note_eight_days_after_the_last_still_says_this_week(make, store):
@@ -668,7 +674,8 @@ def test_a_note_eight_days_after_the_last_still_says_this_week(make, store):
     schedule, _, _, ntfy, _ = make(at(16, 9, 30))
     schedule.look()
 
-    assert [sent["message"] for sent in ntfy.sent] == ["This week 1 song is unsure. See the settings page."]
+    assert [sent["message"] for sent in ntfy.sent] == [
+        "This week 1 song is unsure. See the settings page, under Music."]
 
 
 # The clocks going back

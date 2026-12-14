@@ -250,7 +250,7 @@ def test_a_failed_update_says_so_and_doesnt_restart(folder):
     update.start("kitchen")
     assert wait_for(lambda: not update.running)
     assert brain.said == [("kitchen", "The update didn't work, so I'm still on the old version. "
-                                      "The settings page says why.")]
+                                      "The settings page says why, under Updates.")]
     assert brain.restarts == 0
     outcome = update.outcome()
     assert outcome["state"] == "failed" and outcome["reason"] == "Couldn't fetch the update from GitHub."
@@ -269,7 +269,7 @@ def test_needs_you_says_so(folder):
     updater(folder, "checking", "needs_you", error=needs[0]["why"], needs_you=needs)
     update.start("kitchen")
     assert wait_for(lambda: not update.running)
-    assert brain.said == [("kitchen", "The update needs you: the settings page says what to run.")]
+    assert brain.said == [("kitchen", "The update needs you. The settings page says what to run, under Updates.")]
     outcome = update.outcome()
     assert outcome["state"] == "needs_you" and outcome["needs_you"] == needs
     assert outcome["reason"] == needs[0]["why"] and outcome["command"] == needs[0]["command"]
@@ -282,7 +282,7 @@ def test_an_updater_which_never_answers_needs_installing(folder, monkeypatch):
     update = make(brain, folder, project="/srv/nova")
     update.start("kitchen")
     assert wait_for(lambda: not update.running)
-    assert brain.said == [("kitchen", "The update needs you: the settings page says what to run.")]
+    assert brain.said == [("kitchen", "The update needs you. The settings page says what to run, under Updates.")]
     outcome = update.outcome()
     assert outcome["state"] == "needs_you"
     assert outcome["reason"] == "The brain's updater isn't installed yet."
@@ -299,7 +299,7 @@ def test_not_a_service_cant_restart_and_says_what_to_run(folder):
     update.start("kitchen")
     assert wait_for(lambda: not update.running)
     assert brain.restarts == 1
-    assert brain.said == [("kitchen", "The update needs you: the settings page says what to run.")]
+    assert brain.said == [("kitchen", "The update needs you. The settings page says what to run, under Updates.")]
     outcome = update.outcome()
     assert outcome["state"] == "needs_you"
     assert outcome["reason"] == "Nova isn't running as a service, so it can't restart itself."
@@ -361,7 +361,7 @@ def test_back_with_something_needing_him_says_so_too(folder):
     assert update.outcome()["command"] == "sudo bash /home/nova/Home-Assistant/update.sh --no-pull"
     update.caught_up("kitchen")
     assert wait_for(lambda: brain.said)
-    assert brain.said == [("kitchen", "I'm updated. One thing needs you on the settings page.")]
+    assert brain.said == [("kitchen", "I'm updated. One thing needs you on the settings page, under Updates.")]
 
 
 def test_a_brain_taken_back_shows_it_failed(folder):
@@ -378,7 +378,7 @@ def test_a_brain_taken_back_shows_it_failed(folder):
     update.caught_up("kitchen")
     assert wait_for(lambda: brain.said)
     assert brain.said == [("kitchen", "The update didn't work, so I'm still on the old version. "
-                                      "The settings page says why.")]
+                                      "The settings page says why, under Updates.")]
 
 
 def test_back_on_the_previous_code_is_taken_for_taken_back(folder):
@@ -666,7 +666,7 @@ def test_im_updated_isnt_said_again_and_a_later_take_back_still_says_it_failed(f
     update.caught_up("kitchen")
     assert wait_for(lambda: last.said)
     assert last.said == [("kitchen", "The update didn't work, so I'm still on the old version. "
-                                     "The settings page says why.")]
+                                     "The settings page says why, under Updates.")]
 
 
 def test_asked_goes_with_previous_after_the_first_minute(folder, monkeypatch):
@@ -705,7 +705,7 @@ def test_an_updater_which_stops_without_a_word_failed(folder, monkeypatch):
     assert outcome["reason"] == "The brain's updater stopped without saying how it went."
     assert outcome["command"] == "sudo journalctl -u nova-update"
     assert brain.said == [("kitchen", "The update didn't work, so I'm still on the old version. "
-                                      "The settings page says why.")]
+                                      "The settings page says why, under Updates.")]
 
 
 def test_a_status_written_with_an_earlier_clock_is_still_heard(folder):
@@ -735,7 +735,7 @@ def test_a_restart_which_breaks_says_the_new_code_waits_for_the_next(folder):
     assert outcome["state"] == "needs_you"
     assert outcome["reason"] == "The new code is in place, and will start the next time Nova restarts."
     assert outcome["command"] == "sudo systemctl restart nova-backend"
-    assert brain.said == [("kitchen", "The update needs you: the settings page says what to run.")]
+    assert brain.said == [("kitchen", "The update needs you. The settings page says what to run, under Updates.")]
     assert not (folder / "asked.json").exists()
 
 
@@ -791,12 +791,12 @@ def test_the_outcome_carries_the_sentence_nova_would_say(folder):
     update.start(None)
     assert wait_for(lambda: not update.running)
     assert update.outcome()["message"] == ("The update didn't work, so I'm still on the old version. "
-                                           "The settings page says why.")
+                                           "The settings page says why, under Updates.")
     updater(folder, "checking", "needs_you", error="Missing", to=NEW,
             needs_you=[{"why": "Missing", "command": "pip install x"}])
     update.start(None)
     assert wait_for(lambda: not update.running)
-    assert update.outcome()["message"] == "The update needs you: the settings page says what to run."
+    assert update.outcome()["message"] == "The update needs you. The settings page says what to run, under Updates."
 
 
 def test_a_busy_outcome_carries_its_sentence(folder):
@@ -818,7 +818,7 @@ def test_a_done_outcome_says_nova_is_updated(folder):
     back_from(folder, needs=[{"why": "New unit", "command": "sudo systemctl enable y"}])
     update = make(FakeBrain(), folder, version=NEW)
     update.after_start()
-    assert update.outcome()["message"] == "Nova is updated. One thing needs you on the settings page."
+    assert update.outcome()["message"] == "Nova is updated. One thing needs you on the settings page, under Updates."
 
 
 def test_an_old_outcome_without_a_message_still_reads(folder):

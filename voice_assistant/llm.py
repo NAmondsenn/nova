@@ -1170,7 +1170,8 @@ class LLMHandler:
             return "Sorry, I've had too many requests just now. Try again in a minute."
         if isinstance(error, anthropic.NotFoundError):
             if planning:
-                return "Sorry, Claude doesn't know the model chosen for planning. Choose another on the settings page."
+                return ("Sorry, Claude doesn't know the model chosen for planning. Choose another on the settings page, "
+                        "under Conversation.")
             return "Sorry, Claude doesn't know the model I'm set to use, so Nova needs updating."
         if isinstance(error, anthropic.APIStatusError):
             status = getattr(error, "status_code", None)

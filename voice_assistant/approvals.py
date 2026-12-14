@@ -38,14 +38,14 @@ logger = logging.getLogger(__name__)
 
 # What's said, and shown on the approval page.
 NO_WAY = ("That needs your OK, but there's no way to give it. "
-          "Add a passkey on Nova's settings page, under Approvals.")
+          "Add a passkey on the settings page, under Approvals.")
 # Said instead when there's a passkey but the phone's topic is blank: a passkey only answers
 # from the phone's notification, so "add a passkey" would send him round in a circle.
-NO_PHONE_TOPIC = ("That needs your OK, but Nova can't send it to your phone: set the phone's "
-                  "ntfy topic on Nova's settings page, under Notifications.")
+NO_PHONE_TOPIC = ("That needs your OK, but I can't send it to your phone. Set the phone's "
+                  "ntfy topic on the settings page, under Notifications.")
 # Said instead when there's no passkey but a computer he lets approve isn't connected now.
 NOT_CONNECTED = ("That needs your OK, but the computer you approve on isn't connected. "
-                 "Wake it, or add a passkey on Nova's settings page, under Approvals.")
+                 "Wake it, or add a passkey on the settings page, under Approvals.")
 # Said of a change to how approval works when a way to approve is set up but none can be
 # asked now - the phone's topic blank and the PC asleep, say: refused, never let through.
 CANT_ASK = ("Nova can't reach your phone or the PC to ask: set the phone's ntfy topic or "

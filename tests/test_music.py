@@ -120,7 +120,7 @@ def test_why_theres_no_music_is_said(make_config, monkeypatch):
     assert why_no_player(spotify) == ("Music needs Spotify, which isn't set up. SPOTIFY_REDIRECT_URI isn't set. "
                                       "setup.sh puts it in Nova's .env - add it there, then restart Nova.")
     monkeypatch.setenv("SPOTIFY_REDIRECT_URI", "http://127.0.0.1:8888/callback")
-    assert why_no_player(spotify) == "Nova couldn't set up Spotify - Recent problems, in Status, says why."
+    assert why_no_player(spotify) == "Spotify couldn't be set up. Recent problems, under Status, says why."
 
     navidrome = make_config(music={"player": "navidrome"}, navidrome={"url": "", "username": "nova"})
     assert why_no_player(navidrome) == "Music needs Navidrome, which isn't set up. Add its address under Music."
@@ -129,7 +129,7 @@ def test_why_theres_no_music_is_said(make_config, monkeypatch):
     with_address = make_config(music={"player": "navidrome"}, navidrome={"url": "http://nd:4533", "username": "nova"})
     assert why_no_player(with_address) == "Music needs Navidrome, which isn't set up. Add its password under Keys."
     monkeypatch.setenv("NAVIDROME_PASSWORD", "secret")
-    assert why_no_player(with_address) == "Nova couldn't set up Navidrome - Recent problems, in Status, says why."
+    assert why_no_player(with_address) == "Navidrome couldn't be set up. Recent problems, under Status, says why."
     # Not one of the two, so neither's to blame.
     assert why_no_player(make_config(music={"player": "winamp"})) == (
         "Nova's music player isn't Navidrome or Spotify. Choose one under Music.")
@@ -144,6 +144,9 @@ def test_why_theres_no_music_said_aloud_names_the_settings_page(make_config, mon
         "Music needs Spotify, which isn't set up. Add its client ID and secret on the settings page, under Keys.")
     navidrome = make_config(music={"player": "navidrome"}, navidrome={"url": "http://nd:4533", "username": "nova"})
     assert why_no_music(navidrome) == "Music needs Navidrome, which isn't set up. Add its password on the settings page, under Keys."
+    monkeypatch.setenv("NAVIDROME_PASSWORD", "secret")
+    assert why_no_music(navidrome) == (
+        "Navidrome couldn't be set up. Recent problems, on the settings page, under Status, says why.")
     assert why_no_music(make_config(music={"player": "winamp"})) == (
         "Nova's music player isn't Navidrome or Spotify. Choose one on the settings page, under Music.")
 

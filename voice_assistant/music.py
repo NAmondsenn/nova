@@ -177,7 +177,7 @@ def why_no_player(config, spoken: bool = False) -> str:
     missing = _missing(config, choice, spoken)
     if missing:
         return f"Music needs {name}, which isn't set up. {missing}"
-    return f"Nova couldn't set up {name} - Recent problems, in Status, says why."
+    return f"{name} couldn't be set up. Recent problems, {_on_the_page(spoken)}under Status, says why."
 
 
 def why_no_music(config) -> str:

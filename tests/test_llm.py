@@ -370,7 +370,8 @@ def test_the_model_for_planning_not_being_known_points_at_the_settings_page(make
     conversation.move_up("pc")
     handler.client = FakeClient(_refused(anthropic.NotFoundError, 404, "not_found_error", "model: claude-opus-1"))
     assert handler.process_query("let's plan the trip")["response"] == (
-        "Sorry, Claude doesn't know the model chosen for planning. Choose another on the settings page.")
+        "Sorry, Claude doesn't know the model chosen for planning. Choose another on the settings page, "
+        "under Conversation.")
 
 
 def test_a_failure_anthropic_answered_logs_its_status_and_type(llm, caplog):

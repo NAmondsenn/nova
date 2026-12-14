@@ -97,7 +97,7 @@ def note(counts: Dict[str, int], held: int, opening: str = "This week") -> str:
     Returns:
         e.g. "This week Nova swapped 3 clean songs for explicit ones; 1 was left out, 2
         are unsure, 1 couldn't be swapped. 4 files wait in the holding folder (.nova-held). See the
-        settings page."
+        settings page, under Music."
     """
     swapped = counts.get("swapped", 0)
     rest = [(count, verb) for count, verb in (
@@ -118,7 +118,7 @@ def note(counts: Dict[str, int], held: int, opening: str = "This week") -> str:
     if held > 0:
         # The page's name for it, with the folder's own for finding it.
         text += f" {_many(held, 'file waits', 'files wait')} in the holding folder ({HELD})."
-    return text + " See the settings page."
+    return text + " See the settings page, under Music."
 
 
 class CleanSchedule:

@@ -38,16 +38,16 @@ from voice_assistant.lists import joined
 
 logger = logging.getLogger(__name__)
 
-# What Nova says, exactly as constraints have it.
+# What Nova says: the words decision 0040 gave it, with where on the settings page to look.
 STARTING = "Updating. I'll be back in a minute."
 ALREADY_UPDATING = "I'm already updating."
 CURRENT = "Already up to date."
 CURRENT_UPDATING = "Already up to date; updating {}."
 BUSY = "I couldn't update, as I was busy for {}. Ask again when I'm free."
-FAILED = "The update didn't work, so I'm still on the old version. The settings page says why."
-NEEDS_YOU = "The update needs you: the settings page says what to run."
+FAILED = "The update didn't work, so I'm still on the old version. The settings page says why, under Updates."
+NEEDS_YOU = "The update needs you. The settings page says what to run, under Updates."
 UPDATED = "I'm updated."
-UPDATED_NEEDS_YOU = " One thing needs you on the settings page."
+UPDATED_NEEDS_YOU = " One thing needs you on the settings page, under Updates."
 # The page's word for a finished update, as there is no satellite to say "I'm updated." at.
 PAGE_UPDATED = "Nova is updated."
 

@@ -727,7 +727,7 @@ def test_the_page_says_why_theres_no_music(spotify, make_config, monkeypatch):
     assert page.play("pause", LOGIN) == {"success": False, "message": keys}
 
     monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "client-secret")
-    couldnt = "Nova couldn't set up Spotify - Recent problems, in Status, says why."
+    couldnt = "Spotify couldn't be set up. Recent problems, under Status, says why."
     assert page.music_state()["why"] == couldnt
     assert page.play("pause", LOGIN)["message"] == couldnt
     navidrome = make_config(music={"player": "navidrome"}, navidrome={"url": "", "username": "nova"})
