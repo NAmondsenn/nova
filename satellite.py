@@ -1276,13 +1276,20 @@ class Satellite:
                 pre_roll - and the same for a press.
             pressed: Whether it was a press, which also plays the satellite's own sound
                 for it, and says so to the brain - and which, made just after the computer
-                woke, waits for the brain first (see _wait_out_a_wake).
+                woke, waits for the brain first (see _wait_out_a_wake). One on a Mac which
+                macOS isn't letting use the microphone does all of this but record and
+                play that sound - see _send_nothing.
         """
         recording = None
+        unheard = None
         if pressed:
             self._wait_out_a_wake()
-            if self._press_refused():
-                return
+            # Asked there and then, as he may have allowed it since the last look. Refused, the
+            # press still does all a press does - a reply cut short, the music paused, what
+            # rings quietened - but is told to the brain as one which can't be heard, and
+            # nothing is recorded: macOS would only hand over silence.
+            if self._look_at_mic_permission() == "refused":
+                unheard = "mic_refused"
         # After that wait: the sleep it waited out isn't one this turn was lost to.
         began = time.monotonic()
         with self._waking:
@@ -1323,20 +1330,27 @@ class Satellite:
                     # brain knows without a setting of its own, which could differ. Saying
                     # it was a press only when it was, so a wake word's message is as it was.
                     fields = {"pressed": True} if pressed else {}
+                    if unheard is not None:
+                        fields["unheard"] = unheard
                     if not self.link.send("wake", talked_over=talked_over, pre_roll=heard_at - start,
                                           recording=recording_id, **fields):
                         recording = self._recording = None
         if dismissing:
             self.speaker.allow("announcement")
             return
-        if pressed and recording is not None:
+        if pressed and recording is not None and unheard is None:
             # After the reply was stopped, which would have stopped this with it, as it's
             # the same kind of sound. Not when the brain can't be reached, which is told
             # the phrase and nothing else.
             self._unmute_windows()
             self.speaker.play_file(os.path.join(self.sounds_folder, PRESS_SOUND),
                                    volume=self.state.volume("general"))
-        ended = "dropped" if recording is None else self._send_recording(start, heard_at - start, recording)
+        if recording is None:
+            ended = "dropped"
+        elif unheard is not None:
+            ended = self._send_nothing(recording)
+        else:
+            ended = self._send_recording(start, heard_at - start, recording)
         # Only a recording which was under way: a press with no brain to begin with is told so.
         slept = ended == "dropped" and recording is not None and self.link.slept_since(began)
         with self._lock:
@@ -1376,31 +1390,34 @@ class Satellite:
         while not link.connected and time.monotonic() < until and self._exit_code is None:
             time.sleep(0.05)
 
-    def _press_refused(self) -> bool:
+    def _send_nothing(self, recording: _Recording) -> str:
         """
-        Whether a press can't be listened to, as macOS isn't letting Nova have the microphone -
-        asked there and then, as he may have allowed it since the last look. macOS would hand
-        the recording silence, so there is none: no sound for the press and nothing for the
-        brain to listen to, only Nova saying so in its own voice, with where to allow it (the
-        brain's say). The Mac is unmuted for that first if it is muted, as for any press.
+        Ends the recording of a press which can't be heard, as macOS isn't letting Nova have
+        the microphone, before any of it is made: the brain, which was told as much with the
+        press, is told it is over, and says why as its reply. No sound for the press, no orb
+        listening and no microphone opened. The Mac is unmuted first if it is muted, as for any
+        press, so that reply is heard - but not its microphone, which nothing is to use.
+
+        Args:
+            recording: The press's recording, as _begin made it.
 
         Returns:
-            True when the press ends here. False when the microphone isn't refused - and when it
-            is but there's no brain to say so, where the press goes on as any press with no
-            brain does and is told the brain can't be reached.
+            "unheard", as _send_recording says why one ended.
         """
-        if self._look_at_mic_permission() != "refused" or not self.link.connected:
-            return False
         if self.system_volume is not None:
             try:
                 if self.system_volume.unmute_if_muted():
-                    logger.info("The computer was muted, so it's unmuted for what Nova says of the microphone")
+                    logger.info("The computer was muted, so it's unmuted for the press")
             except Exception as e:
                 logger.warning(f"Couldn't check whether the computer is muted ({type(e).__name__})")
-        if not self.link.send("say", what="mic_refused"):
-            return False
-        logger.info("Pressed, but macOS isn't letting Nova use the microphone, so Nova says so and nothing is recorded")
-        return True
+        logger.info("Pressed, but macOS isn't letting Nova use the microphone, so nothing is recorded and Nova says so")
+        with self._lock:
+            if self._recording is recording:
+                self._recording = None
+            # The brain has all there is, and its answer is to come: losing it now says the phrase.
+            self._turn_open = True
+        self.link.send("audio_end", reason="cancelled")
+        return "unheard"
 
     def _send_follow_up(self):
         """Sends the brain the user's answer to its question, from the moment it asked to hear it."""

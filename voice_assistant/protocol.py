@@ -12,7 +12,11 @@ After the handshake, what a satellite sends the brain:
         the samples sent next are from before the wake word; recording: what the
         satellite calls the recording, e.g. "wake-3" - both optional; pressed: true
         when a push-to-talk satellite started it on a press, with no wake word and so
-        no pre_roll to send - left out otherwise)
+        no pre_roll to send - left out otherwise; unheard: with pressed, a press which
+        can't be heard, and why, as a kind of session.SATELLITE_SAYS - mic_refused: macOS
+        isn't letting Nova use the microphone. The press has done all a press does, no
+        audio follows it but an audio_end, and the brain's reply is the sentence for that
+        kind - a brain which doesn't know the field, or the kind, ends the turn quietly)
     audio  (payload: 16-bit samples at 16kHz)
     audio_end  {"reason": "limit"|"cancelled"|"pressed"}  (pressed: a push-to-talk
         satellite's recording ended on another press; cancelled: given up, as the satellite
@@ -67,9 +71,8 @@ After the handshake, what a satellite sends the brain:
         more; said each time it changes, and as it connects only if something is wrong, so one
         which never says has nothing wrong)
     say  {"what": ...}  (asks Nova to say, in its own voice, the one sentence the brain keeps for
-        that kind - session.SATELLITE_SAYS - as a satellite has no voice of its own: mic_refused
-        at a press of a Mac which macOS isn't letting use the microphone, mic_silent as a
-        recording is given up for want of any audio, mic_live once for each microphone which
+        that kind - session.SATELLITE_SAYS - as a satellite has no voice of its own: mic_silent as
+        a recording is given up for want of any audio, mic_live once for each microphone which
         becomes the computer's default during Nova's mute of it and can't be muted. Never the
         words themselves; a brain which doesn't know the kind says nothing)
 

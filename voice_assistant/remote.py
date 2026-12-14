@@ -1252,6 +1252,9 @@ class RemoteSatellite:
         # Only when it was, so a wake word's is as it was before presses were said.
         if message.get("pressed") is True:
             wake["pressed"] = True
+        # A press the satellite can't listen to, with why as a kind - its session has the words.
+        if isinstance(message.get("unheard"), str):
+            wake["unheard"] = message["unheard"]
         self.wakes.put(wake)
 
     def _audio(self, message: Dict, payload: bytes):

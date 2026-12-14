@@ -284,6 +284,18 @@ def test_a_wake_says_how_much_of_its_recording_is_from_before_it(pair):
     assert [satellite.wakes.get(timeout=2)["pre_roll"] for _ in range(4)] == [4800, None, None, None]
 
 
+def test_a_wake_which_cant_be_heard_says_why(pair):
+    # A press on a Mac which macOS isn't letting use the microphone: all a press does, and no audio.
+    satellite, fake, serving = pair
+    fake.say("wake", talked_over=False, pressed=True, pre_roll=0, unheard="mic_refused")
+    fake.say("wake", talked_over=False, pressed=True, pre_roll=0)
+    fake.say("wake", talked_over=False, pressed=True, pre_roll=0, unheard=["Say this instead"])
+    unheard, ordinary, odd = (satellite.wakes.get(timeout=2) for _ in range(3))
+    assert unheard["unheard"] == "mic_refused" and unheard["pressed"] is True
+    # Only ever a kind, and only when it's said.
+    assert "unheard" not in ordinary and "unheard" not in odd
+
+
 def test_a_pressed_wake_is_marked(pair):
     # A push-to-talk satellite says a recording started on a press, not on a wake word,
     # and has no pre-roll to send. An ordinary wake says nothing of it.

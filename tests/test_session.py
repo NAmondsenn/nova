@@ -3352,6 +3352,55 @@ def test_a_microphone_live_though_he_asked_for_a_mute_is_said_in_the_icons_own_w
     thread.join(5)
 
 
+def test_a_press_which_cant_be_heard_is_answered_with_why_and_nothing_is_listened_for(brain, connect, make_session,
+                                                                                         caplog):
+    # A press on a Mac refused the microphone does all a press does but record: the brain is
+    # told it as a wake which says why, and Nova's reply to it is that sentence.
+    satellite, pi = connect("mac", "mac.local", push_to_talk=True)
+    session = make_session(satellite)
+    session.conversation = ScriptedConversation()
+    session.volume.set("general", 40)
+    thread = running(session)
+    with caplog.at_level(logging.WARNING):
+        pi.say("wake", talked_over=False, pressed=True, pre_roll=0, recording="wake-1", unheard="mic_refused")
+        pi.say("audio_end", reason="cancelled")
+        assert wait_for(lambda: pi.messages("allow") and session._idle.is_set())
+    # Said once, as the reply to the press: at the voice's volume, with no sound before or after
+    # it, and never "I didn't catch that".
+    assert brain.tts.said == [session_module.SATELLITE_SAYS["mic_refused"]]
+    (stream,) = pi.messages("play_stream")
+    assert stream["kind"] == "reply" and stream["volume"] == 0.4
+    assert pi.messages("play_sound") == []
+    # Nothing was listened for or sent to speech-to-text, and nothing is logged as a fault.
+    assert brain.stt.made == [] and session.conversation.heard == []
+    assert [record.getMessage() for record in caplog.records if record.name.startswith("voice_assistant.session")
+            or record.name.startswith("voice_assistant.rec")] == []
+    # What was going off is quietened as the press arrives, before the words, and let back after them.
+    kinds = [message["type"] for message, _ in pi.received]
+    assert pi.messages("silence")[0]["kind"] == "announcement" and pi.messages("allow")[-1]["kind"] == "announcement"
+    assert kinds.index("silence") < kinds.index("play_stream") < max(
+        place for place, kind in enumerate(kinds) if kind == "allow")
+    pi.go()
+    thread.join(5)
+
+
+def test_a_press_which_cant_be_heard_for_a_reason_the_brain_doesnt_know_ends_without_a_word(brain, connect,
+                                                                                            make_session, caplog):
+    # A newer satellite's reason: the press still does what a press does, and its turn ends quietly.
+    satellite, pi = connect("mac", "mac.local", push_to_talk=True)
+    session = make_session(satellite)
+    thread = running(session)
+    with caplog.at_level(logging.WARNING):
+        pi.say("wake", talked_over=False, pressed=True, pre_roll=0, recording="wake-1", unheard="mic_on_fire")
+        pi.say("audio_end", reason="cancelled")
+        assert wait_for(lambda: pi.messages("allow") and session._idle.is_set())
+    assert brain.tts.said == [] and pi.messages("play_sound") == [] and pi.messages("play_stream") == []
+    assert [record.getMessage() for record in caplog.records if record.name.startswith("voice_assistant.session")
+            or record.name.startswith("voice_assistant.rec")] == []
+    pi.go()
+    thread.join(5)
+
+
 def test_a_sentence_still_waiting_to_be_said_isnt_said_twice(brain, connect, make_session):
     # The shortcut held down presses many times a second, and each press asks.
     satellite, pi = connect("mac", "mac.local")

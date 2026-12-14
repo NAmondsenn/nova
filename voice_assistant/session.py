@@ -103,10 +103,11 @@ UNASKED_ENDS = ("idle", "not for nova", "failed")
 # whole. And what a note saved in such a request ends with, as its file is read long after that was said.
 CUT_SHORT = "That was as long as I can listen for, so I only caught the start."
 NOTE_CUT_SHORT = "(Cut off here: that was as long as Nova can listen for.)"
-# What a satellite can ask Nova to say for it, by the kind it sends (protocol's say) - a satellite
-# has no voice of its own, and the words are never the satellite's to choose. mic_refused: a press
-# of a Mac which macOS isn't letting use the microphone, in the shape of every sentence about
-# something macOS must allow, with the whole path to where it is allowed. mic_silent: a recording
+# What a satellite can ask Nova to say for it, by the kind it sends (protocol's say, or a wake's
+# unheard) - a satellite has no voice of its own, and the words are never the satellite's to
+# choose. mic_refused: a press of a Mac which macOS isn't letting use the microphone, said as the
+# reply to that press, in the shape of every sentence about something macOS must allow, with the
+# whole path to where it is allowed. mic_silent: a recording
 # given up because the microphone gave nothing at all. mic_live: a microphone which became the
 # computer's default during Nova's mute of it and can't be muted - the sentence its icon shows
 # (app_menu.REASONS), which is the one place for those words: "I can't mute the microphone that's
@@ -1947,6 +1948,15 @@ class Session:
                 self.conversation.start(ringing, talked_over=talked_over, pressed=wake.get("pressed", False))
             if typed is not None:
                 return self._handle_typed(typed, timeline=timeline)
+            unheard = SATELLITE_SAYS.get(wake.get("unheard"))
+            if unheard is not None:
+                # A press the satellite couldn't listen to - macOS isn't letting it use the
+                # microphone - which has done all a press does but record. Nothing is listened
+                # for, and why is Nova's reply to it. A reason this brain has no words for is
+                # left to end as any press with nothing said does.
+                self.satellite.stop_listening(wake["feed"])
+                timeline.note(outcome="unheard")
+                return self._say(unheard, timeline, listen=True)
             return self._handle_interaction(wake["feed"], timeline=timeline, pre_roll=wake.get("pre_roll"),
                                             pressed=wake.get("pressed", False))
         except Exception as e:
@@ -3746,12 +3756,12 @@ class Session:
 
     def _say_for_satellite(self, what: str):
         """
-        Says the sentence kept for something the satellite asked Nova to say - that macOS
-        isn't letting it use the microphone, at a press which so can't be heard, that its
-        microphone gave nothing, or that one is live though he asked for a mute - as Say from
-        Home Assistant is said: with no sound first, at the voice's own volume, once anything
-        being said or asked is over, and on a thread of its own, as this is the satellite's
-        reading thread. One still waiting to be said isn't said twice.
+        Says the sentence kept for something the satellite asked Nova to say of its own
+        accord - that its microphone gave nothing, or that one is live though he asked for a
+        mute - as Say from Home Assistant is said: with no sound first, at the voice's own
+        volume, once anything being said or asked is over, and on a thread of its own, as this
+        is the satellite's reading thread. One still waiting to be said isn't said twice. (A
+        press which can't be heard is a turn of its own, and answered in it - see _answer.)
 
         Args:
             what: The kind, one of SATELLITE_SAYS - any other is logged and nothing is said.

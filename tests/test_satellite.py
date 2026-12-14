@@ -6871,9 +6871,6 @@ def permission(monkeypatch, mac):
     return fake
 
 
-REFUSED_SAID = [{"type": "say", "what": "mic_refused"}]
-
-
 def test_a_mac_refused_the_microphone_shows_it_and_tells_the_brain_before_any_press(brain, make, permission, caplog):
     # macOS hands a refused app silence, so it looked connected and ready, and was deaf.
     permission.status = "refused"
@@ -6886,46 +6883,109 @@ def test_a_mac_refused_the_microphone_shows_it_and_tells_the_brain_before_any_pr
     assert permission.asked == [] and brain.messages("say") == [] and brain.messages("wake") == []
 
 
-def test_a_press_on_a_mac_refused_the_microphone_has_nova_say_so_and_records_nothing(brain, make, permission):
+def unheard_wake(number, talked_over=False):
+    """The wake a press sends when macOS isn't letting Nova use the microphone, by the recording's number."""
+    return {"type": "wake", "talked_over": talked_over, "pre_roll": 0, "recording": f"wake-{number}",
+            "pressed": True, "unheard": "mic_refused"}
+
+
+CANCELLED = {"type": "audio_end", "reason": "cancelled"}
+
+
+def test_a_press_on_a_mac_refused_the_microphone_tells_the_brain_why_it_cant_be_heard_and_records_nothing(
+        brain, make, permission):
     # It played the press sound, showed the orb listening, sent the brain silence, and then nothing.
     permission.status = "refused"
     made = pressable(brain, make)
     made._pressed()
-    assert wait_for(lambda: brain.messages("say") == REFUSED_SAID)
+    assert wait_for(lambda: brain.messages("audio_end") == [CANCELLED])
     assert wait_for(lambda: not made._press_pending and made._recording is None)
-    assert brain.messages("wake") == [] and brain.recordings() == []
-    assert made.speaker.files() == [] and made.microphone.holds == 0
+    # The press itself is told as any press is, with why nothing follows it: Nova says that as
+    # her reply. Its recording is over before it began, with no audio and no microphone opened.
+    assert brain.messages("wake") == [unheard_wake(1)]
+    assert brain.kinds().index("wake") < brain.kinds().index("audio_end")
+    assert brain.recordings() == [] and made.microphone.holds == 0
+    # No sound for a press which can't be listened to, and the brain is waited on for its words.
+    assert made.speaker.files() == []
+    assert made._busy() == "thinking"
+    brain.say("allow", kind="announcement")
+    assert wait_for(lambda: made._busy() is None)
     # Each press is told again - and a look which fails isn't taken for macOS having allowed it.
     permission.status = None
     made._pressed()
-    assert wait_for(lambda: brain.messages("say") == REFUSED_SAID * 2)
-    assert made._app_state().reason == "mic_refused" and brain.messages("wake") == []
+    assert wait_for(lambda: brain.messages("wake") == [unheard_wake(1), unheard_wake(2)])
+    assert wait_for(lambda: brain.messages("audio_end") == [CANCELLED] * 2)
+    assert made._app_state().reason == "mic_refused" and brain.recordings() == []
+    brain.say("allow", kind="announcement")
 
     # Allowed since, in System Settings: the next press finds out there and then, and is heard.
     permission.status = "allowed"
     made._pressed()
     assert wait_for(lambda: brain.recordings())
-    assert brain.messages("say") == REFUSED_SAID * 2
+    assert "unheard" not in brain.messages("wake")[2] and brain.messages("audio_end") == [CANCELLED] * 2
     assert made.speaker.files() == [os.path.join(made.sounds_folder, "listening.wav")]
     assert wait_for(lambda: brain.messages("microphone")[-1] == {"type": "microphone", "problem": None})
     assert made._app_state().reason != "mic_refused"
     brain.say("stop_listening")
 
 
-def test_a_refused_press_unmutes_the_mac_first_so_nova_is_heard(brain, make, permission):
+def test_a_refused_press_still_stops_a_reply_pauses_the_music_and_silences_what_rings(brain, make, permission):
+    # A press is how he cuts Nova short and how he quietens a ring: a microphone macOS has
+    # refused must not take that away, though nothing can be recorded.
+    permission.status = "refused"
+    made = pressable(brain, make)
+    brain.say("play_stream", id="music-1", rate=44100, channels=2, volume=0.5, kind="music", paused=False)
+    brain.say("play_stream", id="reply-1", rate=22050, channels=1, volume=0.8, kind="reply", paused=False)
+    brain.say("stream_audio", np.array([1, 2, 3], np.int16).tobytes(), id="reply-1")
+    brain.say("play_stream", id="ring-1", rate=22050, channels=1, volume=1.0, kind="announcement", paused=False)
+    assert wait_for(lambda: len(made.speaker.streams()) == 3 and made.speaker.streams()[1].pieces)
+    music, reply, ring = made.speaker.streams()
+    made._pressed()
+
+    assert wait_for(lambda: brain.messages("audio_end") == [CANCELLED])
+    # The reply is cut short, and the brain told the press came over it, before its end.
+    assert reply.stopped
+    assert brain.messages("wake") == [unheard_wake(1, talked_over=True)]
+    assert wait_for(lambda: any(played["id"] == "reply-1" for played in brain.messages("played")))
+    assert brain.kinds().index("wake") < brain.kinds().index("played")
+    # The music is paused, not stopped, for the brain to carry on once Nova has said why.
+    assert music.paused and not music.done
+    # And what was going off is quiet, with anything more of its kind, until the brain lets it back.
+    assert ring.stopped and "announcement" in made.speaker.silenced
+    assert made.speaker.files() == [] and made.microphone.holds == 0 and brain.recordings() == []
+    brain.say("allow", kind="announcement")
+    assert wait_for(lambda: "announcement" not in made.speaker.silenced)
+
+
+def test_a_refused_press_never_shows_the_orb_listening(brain, make, permission, orbs):
+    permission.status = "refused"
+    made = pressable(brain, make)
+    made._pressed()
+    assert wait_for(lambda: brain.messages("audio_end") == [CANCELLED])
+    # Only Nova's words, when they come, and then nothing.
+    say_a_reply(brain)
+    assert wait_for(lambda: made.orb.shown == ["speaking"])
+    brain.say("stream_end", id="reply-1")
+    brain.say("allow", kind="announcement")
+    assert wait_for(lambda: made.orb.shown == ["speaking", "hidden"])
+
+
+def test_a_refused_press_unmutes_the_mac_so_nova_is_heard(brain, make, permission):
     permission.status = "refused"
     made = pressable(brain, make)
     made.system_volume.muted = True
     made._pressed()
-    assert wait_for(lambda: brain.messages("say") == REFUSED_SAID)
+    assert wait_for(lambda: brain.messages("audio_end") == [CANCELLED])
     assert made.system_volume.unmutes == 1 and made.system_volume.muted is False
     # The microphone's own mute is left alone, as nothing is recorded.
     assert made.system_volume.mic_unmutes == 0 and made._mic_held_open is False
+    brain.say("allow", kind="announcement")
 
     # A Mac which can't be asked whether it is muted still has it said.
     made.system_volume.fail = True
     made._pressed()
-    assert wait_for(lambda: brain.messages("say") == REFUSED_SAID * 2)
+    assert wait_for(lambda: brain.messages("audio_end") == [CANCELLED] * 2)
+    assert len(brain.messages("wake")) == 2
 
 
 def test_a_refused_press_with_no_brain_gets_the_phrase_as_any_press_does(brain, make, permission):
