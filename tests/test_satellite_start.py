@@ -352,3 +352,47 @@ def test_a_nova_which_cant_start_is_stopped_as_a_satellite_is(icon, make_config)
     # Ctrl+C, where Nova is run by hand, ends it from inside, as it does a satellite.
     with pytest.raises(SystemExit):
         shown.shutdown()
+
+
+# On a Mac, a satellite with no icon
+
+class Unseen:
+    """A push-to-talk satellite whose icon couldn't be made, as Satellite leaves itself then."""
+
+    push_to_talk = True
+    tray = None
+
+    def __init__(self, config):
+        pass
+
+
+def test_on_a_mac_a_satellite_whose_icon_couldnt_be_made_stops_for_its_launcher_to_start_it_again(monkeypatch,
+                                                                                                    caplog):
+    # It ran on unseen for the whole session: on a Mac the icon holds the shortcut, the menu
+    # and Quit, so there was no way to make it listen and none to end it.
+    run = satellite.mac_main.run
+    monkeypatch.setattr(satellite, "_on_mac", lambda: True)
+    monkeypatch.setattr(satellite, "Config", lambda: "settings")
+    monkeypatch.setattr(satellite, "Satellite", Unseen)
+    monkeypatch.setattr(satellite.mac_main, "run", lambda make, **others: run(make, loop=Loop(), **others))
+    with caplog.at_level("ERROR"):
+        code = satellite._run_on_mac()
+    # An error's code, which its launcher starts it again for - not the one for something to be put right.
+    assert code == 1 != satellite.NOT_STARTED_EXIT_STATUS
+    assert _errors(caplog) == ["Nova's icon couldn't be put in the menu bar, so it has stopped rather than run "
+                               "unseen, with no shortcut and no Quit. It is started again by itself."]
+    assert all(record.exc_info is None for record in caplog.records)
+
+
+def test_a_mac_satellite_with_its_icon_and_a_pc_without_one_run_as_before(monkeypatch):
+    class Seen(Unseen):
+        tray = object()
+
+    monkeypatch.setattr(satellite, "Config", lambda: "settings")
+    monkeypatch.setattr(satellite, "_on_mac", lambda: True)
+    monkeypatch.setattr(satellite, "Satellite", Seen)
+    assert isinstance(satellite._make(), Seen)
+    # The PC's satellite carries on without its icon, as it always has: its press still comes by its port.
+    monkeypatch.setattr(satellite, "_on_mac", lambda: False)
+    monkeypatch.setattr(satellite, "Satellite", Unseen)
+    assert isinstance(satellite._make(), Unseen)

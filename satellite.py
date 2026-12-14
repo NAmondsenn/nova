@@ -3878,11 +3878,28 @@ def not_started(problem: ConfigError) -> CantStart:
 
 
 def _make() -> Union[Satellite, CantStart]:
-    """Makes the satellite from this install's settings, or what says why it can't start - see not_started."""
+    """
+    Makes the satellite from this install's settings, or what says why it can't start - see
+    not_started.
+
+    Raises:
+        SystemExit: With 1, on a Mac whose icon couldn't be made - or as not_started raises it.
+    """
     try:
-        return Satellite(Config())
+        made = Satellite(Config())
     except ConfigError as e:
         return not_started(e)
+    if _on_mac() and made.push_to_talk and made.tray is None:
+        # On a Mac the icon holds the shortcut, the menu and Quit, so without it Nova would
+        # run for the whole session with no way to make it listen and none to end it. The
+        # icon is made once, in its first five seconds, and at login, with everything else
+        # starting, the main thread can be too busy for that: so it ends as an error, which
+        # the launcher starts it again for two seconds later - and tells the user of, should
+        # it happen three times in a row.
+        logger.error("Nova's icon couldn't be put in the menu bar, so it has stopped rather than run unseen, "
+                     "with no shortcut and no Quit. It is started again by itself.")
+        sys.exit(1)
+    return made
 
 
 def _run_on_mac() -> int:
