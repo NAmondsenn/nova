@@ -3,16 +3,26 @@ Press.
 
 How a key press reaches a push-to-talk satellite, such as the PC: a small web server on
 this machine's loopback address, which the key's script (flow100.ahk's Numpad 3) posts
-to. It answers two requests only - POST /press, and POST /open, which a second launch of
-the app makes to have the running one show its page - and refuses anything which isn't
-certainly one of them. A web page open in the user's browser can post to a local address
-too, so the request must carry a header no page can add without the server's say-so
-(X-Nova-Press), and the Host it was sent to must be this address, which a page reaching it
-through a name of its own (DNS rebinding) won't have.
+to. It answers three requests only - POST /press, POST /open, which a second launch of
+the app makes to have the running one show its page, and on a PC POST /quit, which an
+update's or a deploy's stop makes so Nova takes its icon away before it is ended by force -
+and refuses anything which isn't certainly one of them. A web page open in the user's
+browser can post to a local address too, so the request must carry a header no page can
+add without the server's say-so (X-Nova-Press), and the Host it was sent to must be this
+address, which a page reaching it through a name of its own (DNS rebinding) won't have.
+
+Ending Nova asks for more, as anything on the computer can reach the port, another
+account's programs among them: the request must also carry this run's own key
+(X-Nova-Quit), a random one made as the listener is, which the satellite writes only into
+its running mark in its own data folder. So the asker has proved it can read this
+account's own files - which makes it this account, or an administrator, who could end
+Nova anyway - and that it read them during this run.
 """
 
+import hmac
 import logging
 import os
+import secrets
 import socket
 import threading
 import time
@@ -27,6 +37,9 @@ ADDRESS = "127.0.0.1"
 # The header a press must carry, and its value. A browser page can't send a custom
 # header to another origin without asking first (an OPTIONS request, which is refused).
 PRESS_HEADER = "X-Nova-Press"
+
+# The header a request to end Nova must carry as well, holding this run's key.
+QUIT_HEADER = "X-Nova-Quit"
 
 # How soon after one press the next is taken for a bounce of the same key rather than
 # another press, in seconds. A key held down repeats far quicker than anyone presses
@@ -65,18 +78,25 @@ class _Server(ThreadingHTTPServer):
 
 
 class _Handler(BaseHTTPRequestHandler):
-    """Answers POST /press and POST /open, and refuses everything else."""
+    """Answers POST /press, POST /open and POST /quit, and refuses everything else."""
 
     timeout = CLIENT_TIMEOUT
 
     def do_POST(self):
         listener: "PressListener" = self.server.listener
         expected_host = f"{ADDRESS}:{self.server.server_address[1]}"
-        if (self.path not in ("/press", "/open") or self.headers.get(PRESS_HEADER) != "1"
+        if (self.path not in ("/press", "/open", "/quit") or self.headers.get(PRESS_HEADER) != "1"
                 or self.headers.get("Host") != expected_host):
             self._answer(403)
             return
-        if self.path == "/open":
+        if self.path == "/quit":
+            if not listener.is_this_runs_key(self.headers.get(QUIT_HEADER)):
+                # Never the key itself, nor what was sent: only that it happened.
+                logger.warning("A request to end Nova was refused, as it didn't carry this run's key")
+                self._answer(403)
+                return
+            action, failure = listener.asked_to_end, "A request to end Nova"
+        elif self.path == "/open":
             if not listener.has_open:
                 # Nothing to open on this satellite, so it's refused like anything else.
                 self._answer(403)
@@ -110,9 +130,10 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 class PressListener:
-    """Calls a function whenever a press or a request to open is posted to it, from a thread of its own."""
+    """Calls a function whenever a press, a request to open or one to end is posted to it, from a thread of its own."""
 
-    def __init__(self, port: int, on_press: Callable[[], None], on_open: Optional[Callable[[], None]] = None):
+    def __init__(self, port: int, on_press: Callable[[], None], on_open: Optional[Callable[[], None]] = None,
+                 on_quit: Optional[Callable[[], None]] = None):
         """
         Args:
             port: Where to listen on this machine, or 0 for any free port - see port.
@@ -121,10 +142,16 @@ class PressListener:
             on_open: Called, on one of the listener's threads, for each request to open the
                 app's page, none of them taken for bounces. It should return quickly. Without
                 it, such a request is refused.
+            on_quit: Called, on one of the listener's threads, for each request to end Nova
+                which carries quit_key. Without it there is no key, and every such request
+                is refused.
         """
         self._port = port
         self._on_press = on_press
         self._on_open = on_open
+        self._on_quit = on_quit
+        # This run's own, never written anywhere by the listener - see the module's note.
+        self._quit_key = secrets.token_hex(32) if on_quit is not None else None
         self._server: Optional[_Server] = None
         self._thread: Optional[threading.Thread] = None
         # Guards the time of the last press, as each request has a thread of its own.
@@ -135,6 +162,17 @@ class PressListener:
     def port(self) -> int:
         """Where it listens - once started, the free port it found if it was given 0."""
         return self._port
+
+    @property
+    def quit_key(self) -> Optional[str]:
+        """The key a request to end Nova must carry, or None if this listener can't be asked to."""
+        return self._quit_key
+
+    def is_this_runs_key(self, sent: Optional[str]) -> bool:
+        """Whether what a request sent is quit_key, compared in a time which doesn't give it away."""
+        if self._quit_key is None or not sent:
+            return False
+        return hmac.compare_digest(sent.encode("utf-8", "replace"), self._quit_key.encode())
 
     @property
     def has_open(self) -> bool:
@@ -188,3 +226,8 @@ class PressListener:
         """Passes on one request which has been accepted as asking for the page to open."""
         if self._on_open is not None:
             self._on_open()
+
+    def asked_to_end(self):
+        """Passes on one request which has been accepted as asking Nova to end."""
+        if self._on_quit is not None:
+            self._on_quit()

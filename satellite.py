@@ -861,7 +861,10 @@ class Satellite:
             if self.push_to_talk:
                 # Before the link, so one which can't have its port stops before the brain
                 # hears of it. A press meanwhile waits for the main loop, after the link.
-                self.press_listener = PressListener(self.press_port, self._pressed, on_open=self._open_page)
+                # Only a PC's can be asked to end Nova: a Mac's update and deploy stop it with a signal,
+                # which it ends cleanly on.
+                self.press_listener = PressListener(self.press_port, self._pressed, on_open=self._open_page,
+                                                    on_quit=self._end_as_asked if _on_windows() else None)
                 self.press_listener.start()
             self.link = SatelliteLink(self.address, self.name, self.hostname, self.password, self.sample_rate,
                                       self._note_start(), self._on_message, self._on_connected,
@@ -2101,7 +2104,7 @@ class Satellite:
             logger.warning(f"Couldn't change whether Nova starts at sign-in ({type(e).__name__})")
         self._tray_changed()
 
-    def _leave(self, code: int, why: str):
+    def _leave(self, code: int, why: str, chosen: bool = True):
         """
         Ends the app with this exit code, as Quit and Restart do. The icon goes at once - closing
         the tray from its own thread doesn't wait for itself - while the rest is closed down
@@ -2110,15 +2113,27 @@ class Satellite:
         Args:
             code: The exit code: QUIT_CODE or RESTART_CODE, which the launcher acts on.
             why: What's logged, as it goes.
+            chosen: Whether he chose it in the menu, when QUIT_CODE is his Quit (see quitting).
         """
         logger.info(why)
         try:
             if self.tray is not None:
                 self.tray.close()
         finally:
-            if code == QUIT_CODE:
+            if code == QUIT_CODE and chosen:
                 self.quitting()
             self.stop(code)
+
+    def _end_as_asked(self):
+        """
+        Ends the app, and its launcher, for an update's or a deploy's stop on a PC, which asks
+        over the press port with this run's key a few seconds before it ends Nova by force (see
+        stop_nova.ps1): so the icon leaves the tray now, where a process ended by force leaves
+        it, dead, until the pointer passes over it. On the press listener's thread, so the icon
+        goes even if the main loop is stuck. Not his Quit: a mute of the microphone by Nova is
+        kept, as for a restart, and the next Nova carries it on.
+        """
+        self._leave(QUIT_CODE, "Ending, as an update or a deploy asked", chosen=False)
 
     def _open_page(self):
         """
@@ -3707,6 +3722,10 @@ class Satellite:
             if self.press_listener is not None:
                 # Where a second launch of the app finds this one, to ask it to open its page.
                 mark["press_port"] = self.press_listener.port
+                if self.press_listener.quit_key is not None:
+                    # Where an update's or a deploy's stop finds the key to ask it to end with
+                    # (stop_nova.ps1): in this account's own data folder, which no other can read.
+                    mark["quit_key"] = self.press_listener.quit_key
             storage.save_json(RUNNING_MARK, mark)
         except OSError as e:
             logger.warning(f"Couldn't note that the satellite is running: {e}")

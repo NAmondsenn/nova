@@ -14,6 +14,12 @@
 # the satellite is a hard stop, which the launcher's next start forgives. The task "Nova
 # update" is never stopped here: it is the helper's own.
 #
+# Before all that the running Nova is asked to end, over its press port, and given a few
+# seconds to: a process ended by force leaves its icon in the tray, dead, until the pointer
+# passes over it. The ask carries the key that run of Nova wrote in its running mark, in this
+# account's own data folder, which no other account can read; Nova refuses it without. It ends
+# Nova and its launcher as Quit does, but keeps a mute of the microphone, as a restart does.
+#
 # Plain ASCII, and nothing newer than Windows PowerShell 5.1.
 
 $base = Join-Path $env:LOCALAPPDATA 'nova'
@@ -29,9 +35,37 @@ function Find-Running {
             $_.CommandLine.IndexOf((Join-Path $app 'scripts\windows\launcher.pyw'), [StringComparison]::OrdinalIgnoreCase) -ge 0) }
 }
 
-# Stops both tasks and then the processes, up to 20 tries half a second apart, and throws if
-# Nova is still running, so an install never goes on over a running satellite.
+# Asks the running Nova to end, as above. True if it said yes; false, having done nothing else,
+# for a Nova with no key in its mark (one from before this, or not on a PC), one not running,
+# or one which didn't answer within five seconds. Never throws, and never shows the key.
+function Request-NovaEnd {
+    try {
+        $mark = Get-Content -LiteralPath (Join-Path $base 'data\running') -Raw | ConvertFrom-Json
+        $port = [int]$mark.press_port
+        $key = [string]$mark.quit_key
+        if (-not $key -or $port -lt 1 -or $port -gt 65535) { return $false }
+        $request = [System.Net.HttpWebRequest]::Create("http://127.0.0.1:$port/quit")
+        $request.Method = 'POST'
+        # Straight to this computer, whatever the system's proxy settings say.
+        $request.Proxy = $null
+        $request.Timeout = 5000
+        $request.ContentLength = 0
+        $request.ServicePoint.Expect100Continue = $false
+        $request.Headers.Add('X-Nova-Press', '1')
+        $request.Headers.Add('X-Nova-Quit', $key)
+        $request.GetResponse().Close()
+        return $true
+    }
+    catch { return $false }
+}
+
+# Asks Nova to end and waits up to five seconds for it to, then stops both tasks and the
+# processes, up to 20 tries half a second apart, and throws if Nova is still running, so an
+# install never goes on over a running satellite.
 function Stop-Nova {
+    if (Request-NovaEnd) {
+        for ($try = 0; $try -lt 10 -and @(Find-Running).Count -gt 0; $try++) { Start-Sleep -Milliseconds 500 }
+    }
     foreach ($task in @('Nova satellite', 'Nova start')) {
         try { Stop-ScheduledTask -TaskName $task -ErrorAction Stop } catch { }
     }

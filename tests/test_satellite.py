@@ -327,10 +327,12 @@ class FakeSpeaker:
 class FakePress:
     """Stands in for the press listener, which would take a real port of this machine."""
 
-    def __init__(self, port, on_press, on_open=None):
+    def __init__(self, port, on_press, on_open=None, on_quit=None):
         self.port = port
         self.on_press = on_press
         self.on_open = on_open
+        self.on_quit = on_quit
+        self.quit_key = "k" * 64 if on_quit is not None else None
         self.started = False
         self.closed = False
 
@@ -2436,6 +2438,24 @@ def test_the_running_mark_says_the_press_port(brain, make, tmp_path):
     assert isinstance(mark["started_at"], float)
 
 
+def test_on_a_pc_the_listener_can_be_asked_to_end_nova_with_the_key_in_the_running_mark(brain, make, tmp_path,
+                                                                                         monkeypatch):
+    # The key an update's or a deploy's stop reads, from a file only this account can read.
+    monkeypatch.setattr(satellite, "_on_windows", lambda: True)
+    made = pressable(brain, make)
+    assert made.press_listener.on_quit == made._end_as_asked
+    mark = json.loads((tmp_path / "running").read_text())
+    assert mark["quit_key"] == made.press_listener.quit_key == "k" * 64
+
+
+def test_elsewhere_the_listener_cant_be_asked_to_end_nova(brain, make, tmp_path, monkeypatch):
+    # A Mac's update and deploy stop Nova with a signal, which it ends cleanly on: no need, so no way in.
+    monkeypatch.setattr(satellite, "_on_windows", lambda: False)
+    made = pressable(brain, make)
+    assert made.press_listener.on_quit is None
+    assert "quit_key" not in json.loads((tmp_path / "running").read_text())
+
+
 def test_a_wake_word_satellites_mark_has_no_port(brain, make, tmp_path):
     made = make()
     assert wait_for(lambda: connected(made))
@@ -2460,7 +2480,7 @@ def test_a_satellite_which_cant_have_its_press_port_stops_before_reaching_the_br
 def test_a_press_through_the_real_listener_starts_a_recording(brain, make, monkeypatch):
     # Port 0, as the setting can't be, so the test takes whichever port is free.
     monkeypatch.setattr(satellite, "PressListener",
-                        lambda port, on_press, on_open=None: PressListener(0, on_press, on_open))
+                        lambda port, on_press, on_open=None, on_quit=None: PressListener(0, on_press, on_open, on_quit))
     made = pressable(brain, make)
     assert wait_for(lambda: made.press_listener is not None and made.press_listener.port)
     port = made.press_listener.port
@@ -5522,7 +5542,7 @@ def test_the_start_menu_ask_does_nothing_where_a_page_cant_be_opened(brain, make
     # Answered all the same, so a second launch of the app isn't told of a failure.
     pc.loads = False
     monkeypatch.setattr(satellite, "PressListener",
-                        lambda port, on_press, on_open=None: PressListener(0, on_press, on_open))
+                        lambda port, on_press, on_open=None, on_quit=None: PressListener(0, on_press, on_open, on_quit))
     made = tray_pressable(brain, make)
     assert made.opens is False
     brain.say("state", volumes={}, muted=False, app={"page": "https://nova.example"})
@@ -5565,7 +5585,7 @@ def test_a_page_windows_cant_open_is_logged_and_goes_no_further(brain, make, pc,
 def test_the_start_menu_ask_opens_the_page(brain, make, pc, monkeypatch):
     # A second launch of the app posts /open, which the real listener answers.
     monkeypatch.setattr(satellite, "PressListener",
-                        lambda port, on_press, on_open=None: PressListener(0, on_press, on_open))
+                        lambda port, on_press, on_open=None, on_quit=None: PressListener(0, on_press, on_open, on_quit))
     made = pressable(brain, make)
     opened = []
     monkeypatch.setattr(made, "_open_in_browser", opened.append)
@@ -5616,6 +5636,19 @@ def test_restart_and_quit_stop_with_their_codes(brain, make, choice, code):
     assert made.exited == [code]
     # Closed at once by the choice, so the icon goes, and again by the clean up.
     assert tray.closes == 2 and made.speaker.closed
+
+
+def test_an_update_asking_nova_to_end_takes_its_icon_away_and_ends_the_launcher_too(brain, make, caplog):
+    # Ended by force, Nova left its icon in the tray, dead, until the pointer passed over it.
+    caplog.set_level("INFO")
+    made = tray_pressable(brain, make)
+    tray = made.tray
+    made._end_as_asked()
+    # Taken away at once, before the main loop has looked, and again by the clean up.
+    assert tray.closes >= 1
+    assert wait_for(lambda: made.exited)
+    assert made.exited == [satellite.QUIT_CODE] and tray.closes == 2
+    assert "Ending, as an update or a deploy asked" in caplog.text
 
 
 def test_a_stop_after_quit_keeps_the_quit_code(brain, make):
@@ -5675,12 +5708,15 @@ def stop_as(made, how):
         made.tray.on_choice("restart")
     elif how == "the brain's restart":
         made.stop(1)
+    elif how == "an update's ask":
+        # An update's or a deploy's stop on a PC, over the press port, before its hard stop.
+        made._end_as_asked()
     else:
         # An update's or a deploy's stop on a Mac, which ends the launcher as Quit does.
         made.stop(satellite.QUIT_CODE)
 
 
-@pytest.mark.parametrize("how", ["the menu's restart", "the brain's restart", "an update's stop"])
+@pytest.mark.parametrize("how", ["the menu's restart", "the brain's restart", "an update's stop", "an update's ask"])
 def test_a_stop_which_isnt_quit_keeps_the_hour_of_a_mute_by_nova(brain, make, pc, how):
     made = tray_pressable(brain, make)
     ask_computer(brain, "computer-1", action="mic", mute=True, minutes=60)

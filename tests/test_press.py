@@ -89,6 +89,52 @@ def test_press_still_works_beside_open():
         made.close()
 
 
+@pytest.fixture
+def ending():
+    """A listener which can be asked to end Nova, noting each time it is and on which thread."""
+    ended, presses = [], []
+    made = PressListener(0, lambda: presses.append(1),
+                         on_quit=lambda: ended.append(threading.current_thread() is not threading.main_thread()))
+    made.ended, made.presses = ended, presses
+    made.start()
+    yield made
+    made.close()
+
+
+def test_asked_to_end_with_this_runs_key_it_ends_on_the_listeners_thread(ending):
+    # On the listener's own thread, so it is done even while the satellite's main loop is stuck.
+    assert ask(ending, path="/quit", headers={"X-Nova-Press": "1", "X-Nova-Quit": ending.quit_key}) == 204
+    assert ending.ended == [True] and ending.presses == []
+
+
+def test_asked_to_end_without_this_runs_key_nothing_ends(ending, caplog):
+    # Anything on the computer can reach the port, another account's programs among them: only
+    # one which can read this account's own files has the key, and the key is this run's alone.
+    other = PressListener(0, lambda: None, on_quit=lambda: None)
+    with caplog.at_level("WARNING"):
+        for headers in ({"X-Nova-Press": "1"}, {"X-Nova-Press": "1", "X-Nova-Quit": ""},
+                        {"X-Nova-Press": "1", "X-Nova-Quit": "0" * 64},
+                        {"X-Nova-Press": "1", "X-Nova-Quit": other.quit_key},
+                        {"X-Nova-Press": "1", "X-Nova-Quit": ending.quit_key.upper()},
+                        {"X-Nova-Quit": ending.quit_key}):
+            assert ask(ending, path="/quit", headers=headers) == 403
+    assert ask(ending, path="/quit", headers={"X-Nova-Press": "1", "X-Nova-Quit": ending.quit_key},
+               host=f"evil.example:{ending.port}") == 403
+    assert ask(ending, "GET", "/quit", headers={"X-Nova-Press": "1", "X-Nova-Quit": ending.quit_key}) in (403, 405)
+    assert ending.ended == [] and ending.presses == []
+    # Said, as it is never Nova's own helper which gets it wrong.
+    assert "A request to end Nova was refused" in caplog.text
+    assert ending.quit_key not in caplog.text and other.quit_key not in caplog.text
+
+
+def test_each_run_has_a_key_of_its_own_and_one_with_nothing_to_end_has_none(listener):
+    keys = {PressListener(0, lambda: None, on_quit=lambda: None).quit_key for _ in range(3)}
+    assert len(keys) == 3 and all(len(key) == 64 for key in keys)
+    # The fixture's listener was given nothing to end, so it can't be asked, whatever is sent.
+    assert listener.quit_key is None
+    assert ask(listener, path="/quit", headers={"X-Nova-Press": "1", "X-Nova-Quit": "None"}) == 403
+
+
 def test_without_the_header_nothing_happens(listener):
     assert ask(listener, headers={}) == 403
     assert ask(listener, headers={"X-Nova-Press": "0"}) == 403

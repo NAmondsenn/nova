@@ -510,6 +510,40 @@ def test_deploy_and_the_helper_stop_nova_the_same_way():
     assert "-FromUpdate" not in deploy
 
 
+def test_the_stop_asks_nova_to_end_with_this_runs_key_before_ending_it_by_force():
+    """Ended by force, Nova left its icon in the tray, dead, until the pointer passed over it."""
+    from voice_assistant import press
+    stop = read(STOP)
+    code = "\n".join(statements(function_body(stop, "Request-NovaEnd")))
+    # The port and the key from the running mark the satellite wrote in this account's data folder.
+    assert "Get-Content -LiteralPath (Join-Path $base 'data\\running') -Raw | ConvertFrom-Json" in code
+    assert "$port = [int]$mark.press_port" in code and "$key = [string]$mark.quit_key" in code
+    assert "[System.Net.HttpWebRequest]::Create(\"http://127.0.0.1:$port/quit\")" in code
+    assert "$request.Method = 'POST'" in code
+    assert f"$request.Headers.Add('{press.PRESS_HEADER}', '1')" in code
+    assert f"$request.Headers.Add('{press.QUIT_HEADER}', $key)" in code
+    # Never through a proxy, never for long, and the key is never shown.
+    assert "$request.Proxy = $null" in code and "$request.Timeout = 5000" in code
+    assert "Write-Host" not in code
+    # An older Nova, whose mark has no key, or one which doesn't answer, is only ended by force.
+    assert "if (-not $key -or $port -lt 1 -or $port -gt 65535) { return $false }" in code
+    assert "catch { return $false }" in code
+    body = "\n".join(statements(function_body(stop, "Stop-Nova")))
+    # Asked first, given a few seconds to go, then the tasks and the hard stop as before.
+    before(body, "if (Request-NovaEnd) {", "Stop-ScheduledTask")
+    wait = body[body.index("if (Request-NovaEnd) {"):body.index("Stop-ScheduledTask")]
+    assert "for ($try = 0; $try -lt 10 -and @(Find-Running).Count -gt 0; $try++) { Start-Sleep -Milliseconds 500 }" in wait
+    assert "Stop-Process -Id $process.ProcessId -Force" in body
+
+
+def test_the_key_the_stop_reads_is_the_one_the_satellite_writes():
+    with open(os.path.join(ROOT, "satellite.py"), encoding="utf-8") as file:
+        satellite = file.read()
+    assert 'mark["quit_key"] = self.press_listener.quit_key' in satellite
+    assert 'mark["press_port"] = self.press_listener.port' in satellite
+    assert "$mark.quit_key" in read(STOP) and "$mark.press_port" in read(STOP)
+
+
 @pytest.mark.parametrize("path", [HELPER, STOP])
 def test_the_new_scripts_are_plain_ascii(path):
     with open(path, "rb") as file:
