@@ -2548,7 +2548,8 @@ class Brain:
         so _resume_music carries it on if the same satellite is back within RESUME_WITHIN; after
         a sleep it is dropped there instead (see _catch_up). Nothing is kept when the brain is
         stopping, which keeps music for its own restart only for an update, nor for a satellite
-        removed or given a new password, which the brain let go. Called with _connecting held,
+        removed or given a new password, which the brain let go, nor for one which said it was
+        going because he chose Quit, which stops the music as a closed lid does. Called with _connecting held,
         as _start_session holds it, so a new connection's _resume_music never looks before
         the old connection's music is kept.
 
@@ -2556,6 +2557,8 @@ class Brain:
             session: The session of the connection which went.
             password: The password that connection proved, or None not to check it's still its own.
         """
+        if getattr(session.satellite, "quitting", False):
+            return
         if self._stopped.is_set() or self._removed(session.satellite.name, password):
             return
         self._keep_music(session, "if it's back soon", "as it went")

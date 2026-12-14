@@ -54,6 +54,9 @@ After the handshake, what a satellite sends the brain:
         doesn't hear its speaker at all, as with headphones on)
     cut_in  {"recording": ...}  (a press over a reply while an open recording was being sent, which
         stopped the reply at once and left the recording going - see listen's open)
+    quitting  {}  (the satellite is going because the user chose Quit, said just before it closes
+        the connection, so the brain doesn't carry its music on when Nova is started again; a
+        satellite which doesn't say is going as any other)
     at_home  {"home": true|false}  (whether a computer which goes out of the house - the Mac - is on
         the home network the brain sent it, as it connects and each time that changes; one which never
         says is at home - see whereabouts.py)

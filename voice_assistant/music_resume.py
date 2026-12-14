@@ -1,13 +1,15 @@
 """
 Music Resume Module.
 
-Keeps the music each satellite was playing across an update, so it carries on where it
-was once that satellite is back. An update restarts the brain, which holds every
-satellite's music player, and a satellite's own restart ends its session, so the music
-would stop for good. Before either, the brain has the player hand its music over - the
-queue, the song and how far into it - and the state is kept here, in a file in the
-update folder as the brain's own restart must not lose it. When the satellite is back
-and caught up, the brain takes it out again and has the new player carry on.
+Keeps the music each satellite was playing across an update, or a connection which went
+by itself (the network dropped), so it carries on where it was once that satellite is
+back. An update restarts the brain, which holds every satellite's music player, and a
+satellite's own restart or a lost connection ends its session, so the music would stop
+for good. Before that, the brain has the player hand its music over - the queue, the song
+and how far into it - and the state is kept here, in a file in the update folder as the
+brain's own restart must not lose it. When the satellite is back and caught up, the
+brain takes it out again and has the new player carry on - unless its computer slept,
+when it is dropped, as is music the user stopped by choosing Quit, which is never kept.
 
 Only Navidrome music is kept: Spotify plays on the satellite's own Spotify Connect
 speaker, which neither restart stops.

@@ -924,6 +924,7 @@ class Satellite:
         mute of the microphone by Nova ended as the satellite goes (see _end_mic_mute_as_quit),
         as nothing would turn it back on. Never read from the exit code: an update's or a
         deploy's stop on a Mac ends with QUIT_CODE too, and those keep the hour, as a restart does.
+        The brain is told too, as the link is closed (see _clean_up).
         """
         self._quit = True
 
@@ -3780,6 +3781,11 @@ class Satellite:
             # First, so no press arrives to start a recording of a satellite shutting down.
             self.press_listener.close()
         if self.link is not None:
+            if self._quit:
+                # Before the connection closes, so the brain doesn't keep the music for a Nova
+                # started again soon after: his Quit stops it as a closed lid does. With no brain
+                # to tell, nothing was playing through it.
+                self.link.send("quitting")
             self.link.stop()
         # Feishin plays on: only the link to it is closed.
         with self._feishin_lock:

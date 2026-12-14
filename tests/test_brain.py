@@ -5624,6 +5624,32 @@ def test_music_isnt_played_on_at_a_satellite_whose_computer_slept(moving, connec
     assert brain.music_resume.take("bedroom") is None
 
 
+def test_music_isnt_played_on_after_he_chose_quit_and_started_nova_again(moving, connect, monkeypatch):
+    # Quit stops the music as surely as a shut lid: started again a minute later, Nova stays quiet.
+    brain = moving.brain
+    satellite = _playing_on(brain, connect, monkeypatch, moving)
+    satellite.say("quitting")
+    satellite.go()
+    assert wait_for(lambda: "bedroom" not in brain.sessions)
+    connect(brain, fresh=True)
+    connected(brain)
+    time.sleep(0.2)
+    assert moving.moved() == []
+    assert brain.music_resume.take("bedroom") is None
+
+
+def test_music_isnt_carried_over_to_a_new_connection_after_quit_either(moving, connect, monkeypatch):
+    # Started again before the brain had seen the last connection go.
+    brain = moving.brain
+    satellite = _playing_on(brain, connect, monkeypatch, moving)
+    satellite.say("quitting")
+    assert wait_for(lambda: getattr(brain.session_for("bedroom").satellite, "quitting", False))
+    connect(brain, fresh=True)
+    connected(brain)
+    time.sleep(0.2)
+    assert moving.moved() == []
+
+
 def test_music_isnt_kept_for_a_satellite_the_brain_let_go(moving, connect, monkeypatch, passwords):
     brain = moving.brain
     _playing_on(brain, connect, monkeypatch, moving)

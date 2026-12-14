@@ -658,6 +658,9 @@ class RemoteSatellite:
         # voice - None from a satellite which doesn't say: one pressed to talk, or an older
         # one, which may well have one.
         self.checks_voice: Optional[bool] = hello.get("checks_voice")
+        # Whether it said it is going because the user chose Quit, so what it played is not to be
+        # carried on when Nova is started again - False from a satellite which doesn't say.
+        self.quitting: bool = False
         # Whether its echo canceller is taking Nova's own sound out, as it last said - False
         # until it does, so each connection starts as if nothing had been said.
         self.echo_ready: bool = False
@@ -756,6 +759,7 @@ class RemoteSatellite:
             "approval_answer": self._approval_answer,
             "update_result": self._update_result,
             "update_installing": self._update_installing,
+            "quitting": self._quitting,
         }
 
     @property
@@ -1363,6 +1367,11 @@ class RemoteSatellite:
                                    for each in needs]
         if self.on_update_result is not None:
             self.on_update_result(self.name, result)
+
+    def _quitting(self, message: Dict, payload: bytes):
+        """The satellite going because the user chose Quit, which it says just before it closes the connection."""
+        logger.info(f"The {self.name} satellite is quitting, as the user chose")
+        self.quitting = True
 
     def _update_installing(self, message: Dict, payload: bytes):
         """The satellite saying it has begun installing a version, from which it restarts."""

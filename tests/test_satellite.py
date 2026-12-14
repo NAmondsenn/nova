@@ -5651,6 +5651,41 @@ def test_an_update_asking_nova_to_end_takes_its_icon_away_and_ends_the_launcher_
     assert "Ending, as an update or a deploy asked" in caplog.text
 
 
+def test_quit_tells_the_brain_before_the_connection_closes(brain, make):
+    # So the brain doesn't keep the music for a Nova started again within ten minutes.
+    made = tray_pressable(brain, make)
+    made.tray.on_choice("quit")
+    assert wait_for(lambda: made.exited)
+    assert brain.messages("quitting") == [{"type": "quitting"}]
+
+
+def test_macos_ending_the_app_tells_the_brain_too(brain, make):
+    made = tray_pressable(brain, make)
+    made.quitting()
+    made.stop(satellite.QUIT_CODE)
+    assert wait_for(lambda: made.exited)
+    assert brain.messages("quitting") == [{"type": "quitting"}]
+
+
+@pytest.mark.parametrize("how", ["the menu's restart", "the brain's restart", "an update's stop", "an update's ask"])
+def test_a_stop_which_isnt_quit_doesnt_say_it_is_quitting(brain, make, pc, how):
+    # An update's music is kept for its return, and a restart's carries on.
+    made = tray_pressable(brain, make)
+    stop_as(made, how)
+    assert wait_for(lambda: made.exited)
+    assert brain.messages("quitting") == []
+
+
+def test_a_quit_with_no_brain_tells_nothing(brain, make):
+    made = tray_pressable(brain, make)
+    brain.up = False
+    brain.drop()
+    assert wait_for(lambda: not connected(made))
+    made.tray.on_choice("quit")
+    assert wait_for(lambda: made.exited)
+    assert brain.messages("quitting") == []
+
+
 def test_a_stop_after_quit_keeps_the_quit_code(brain, make):
     # On a Mac a SIGTERM stops the satellite with 0 (mac_main.run): arriving after a Quit, it
     # mustn't turn the Quit into a plain exit, which the launcher starts again.
