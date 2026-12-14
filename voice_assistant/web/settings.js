@@ -143,6 +143,40 @@ const NO_PLAYER = "Music needs a music player, which isn't set up. Choose Navidr
 // NO_HOME, word for word.
 const NO_HOME = "This needs Home Assistant, which isn't set up. Add its address under Everything else, and its token under Keys.";
 
+// What a part of the page says until its first answer: while it's awaited, and once a look has failed.
+const ASKING = "Asking Nova…";
+const UNANSWERED = "Nova didn't answer for this. It will be tried again.";
+
+// Where each look's row goes until its first answer, by the part of the page it draws - see awaited. A
+// place is a list, which the row is the one row of, or a note of its own in the page, with what is
+// shown (`shows`) and hidden (`hides`) meanwhile: an add form under a list, a player that would say
+// nothing plays. What's hidden is shown again at the first answer, before the part is drawn, which
+// may hide it again.
+const AWAITED = {
+  state: [
+    { note: "status-awaiting", hides: ["problems-title", "problems"] },
+    { list: "satellites", hides: ["add-satellite", "mute-list"] },
+    { note: "sound-awaiting", hides: ["volumes-hint"] },
+    { list: "clock", hides: ["add-alarm"] },
+    { list: "displays", hides: ["add-display"] },
+    { list: "memories" },
+    { note: "keys-awaiting" },
+    { list: "own-routines", hides: ["new-routine"] },
+    { list: "updates-machines", hides: ["update-now"] },
+    // The sections which hold only settings.
+    ...["journeys", "claude", "conversation", "plans", "notifications", "else"].map((id) => ({ note: `${id}-awaiting` })),
+  ],
+  music: [{ note: "music-awaiting", hides: ["music"] }],
+  clean: [{ note: "clean-awaiting", shows: ["clean-title"] }],
+  home: [{ list: "lights" }],
+  homeChoices: [{ list: "lists", shows: ["lists-title"] }],
+  batteries: [{ list: "batteries" }],
+  football: [{ list: "football" }],
+  // The section's own note for why there are none, kept for it to say once it has an answer.
+  calendars: [{ note: "calendars-missing", kept: true }],
+  approvals: [{ list: "passkeys", hides: ["add-passkey", "recent-approvals-title", "recent-approvals"] }],
+};
+
 // What Nova's doing, in words. While it waits, what it waits for is the looked-after satellite's:
 // see waitingFor.
 const DOING = { listening: "Listening", thinking: "Thinking", speaking: "Speaking", offline: "Can't reach Nova" };
@@ -285,6 +319,10 @@ let stateSaid = null;
 // Whether the last try of each of the other loads worked. Several swallow a failure and keep
 // what they held before it, which is then from the past.
 const worked = { music: false, home: false, batteries: false, football: false, calendars: false, approvals: false };
+
+// Each part of the page's first answer, by the part, as AWAITED has them: true once one has come and the
+// part has been drawn from it, false while its last look failed before then, "asking" while one is awaited.
+const firstAnswers = {};
 
 // Whether the save bar offers to restart Nova rather than to save - once a save has
 // something which waits for a restart, while nothing else is waiting to be saved - and
@@ -542,11 +580,48 @@ async function change(path, body, reload = load, within = CHANGE_WITHIN) {
   return result;
 }
 
+// Says where a part of the page is drawn that its first answer is awaited - as a look begins, with `ok`
+// left out - or that the look failed (false), and takes it away as the first answer comes (true), just
+// before the part is drawn from it. Before then the part has nothing to show, or the page's own
+// placeholder, which says nothing plays, say. Only until the first answer: once drawn, a part keeps
+// what it showed through a failed look, and a failure is said until there's an answer, not "Asking"
+// again at each try.
+function awaited(part, ok) {
+  const was = firstAnswers[part];
+  if (was === true || (ok === undefined && was !== undefined) || (ok === false && was === false)) return;
+  firstAnswers[part] = ok === undefined ? "asking" : ok;
+  for (const place of AWAITED[part]) {
+    const row = document.getElementById(place.list || place.note);
+    if (ok) {
+      for (const id of place.hides || []) document.getElementById(id).hidden = false;
+      // Emptied for the part to draw into. A note of its own goes; the section's own is the part's to say.
+      if (place.list) row.replaceChildren();
+      else if (!place.kept) {
+        row.hidden = true;
+        row.textContent = "";
+      }
+      continue;
+    }
+    for (const id of place.shows || []) document.getElementById(id).hidden = false;
+    for (const id of place.hides || []) document.getElementById(id).hidden = true;
+    const words = ok === false ? UNANSWERED : ASKING;
+    row.hidden = false;
+    if (place.list) {
+      const said = emptyRow(words);
+      said.classList.add("awaiting");
+      row.replaceChildren(said);
+    } else {
+      row.textContent = words;
+    }
+  }
+}
+
 async function load() {
   // Whether the page password is set may have changed on another device.
   if (loginFresh) loginFresh = false;
   else await checkLogin();
   if (locked) return;
+  awaited("state");
   let state;
   try {
     const response = answered(await fetchWithin(forChosen("/api/state")));
@@ -556,6 +631,7 @@ async function load() {
     // What's shown stays, and the star says Nova can't be reached. The list says nothing of
     // what it can't know, rather than what it last knew.
     stateSaid = null;
+    awaited("state", false);
     drawList();
     return;
   }
@@ -575,6 +651,7 @@ async function load() {
     : satellites.find((satellite) => satellite.name === state.satellite)
       || satellites.find((satellite) => satellite.default) || satellites[0] || null;
   satelliteSaid = true;
+  awaited("state", true);
   showActivity();
   showStatus(state.status);
   showSatellites(state);
@@ -1933,18 +2010,22 @@ function volumeSlider(category) {
 // What's playing
 
 async function loadMusic() {
+  awaited("music");
   try {
     const response = answered(await fetchWithin(forChosen("/api/music")));
     if (!response.ok) {
+      awaited("music", false);
       noted("music", false);
       return;
     }
     music = await response.json();
     musicAt = Date.now();
   } catch (error) {
+    awaited("music", false);
     noted("music", false);
     return;
   }
+  awaited("music", true);
   showMusic();
   noted("music", true);
 }
@@ -2092,20 +2173,25 @@ async function loadApprovals() {
   document.getElementById("approvals-npm").hidden = !npm;
   if (npm) {
     approvals = null;
+    awaited("approvals", true);
     noted("approvals", true);
     return;
   }
+  awaited("approvals");
   try {
     const response = answered(await fetchWithin("/api/approvals"));
     if (!response.ok) {
+      awaited("approvals", false);
       noted("approvals", false);
       return;
     }
     approvals = await response.json();
   } catch (error) {
+    awaited("approvals", false);
     noted("approvals", false);
     return;
   }
+  awaited("approvals", true);
   showApprovals();
   noted("approvals", true);
 }
@@ -2367,17 +2453,21 @@ async function removePasskey(passkey, button) {
 // Calendars and lists
 
 async function loadCalendars() {
+  awaited("calendars");
   try {
     const response = answered(await fetchWithin("/api/calendars"));
     if (!response.ok) {
+      awaited("calendars", false);
       noted("calendars", false);
       return;
     }
     calendars = await response.json();
   } catch (error) {
+    awaited("calendars", false);
     noted("calendars", false);
     return;
   }
+  awaited("calendars", true);
   showCalendars();
   noted("calendars", true);
 }
@@ -2474,13 +2564,19 @@ function satellitePcs() {
 }
 
 async function loadHomeChoices() {
+  awaited("homeChoices");
   try {
     const response = answered(await fetchWithin("/api/home-choices"));
-    if (!response.ok) return;
+    if (!response.ok) {
+      awaited("homeChoices", false);
+      return;
+    }
     homeChoices = await response.json();
   } catch (error) {
+    awaited("homeChoices", false);
     return;
   }
+  awaited("homeChoices", true);
   showHomeChoices();
   // The satellites' rows have the PC choice, once it's known.
   if (stateSaid) showSatellites(stateSaid);
@@ -2615,17 +2711,21 @@ async function playMusic(body, say) {
 // Home Assistant
 
 async function loadHome() {
+  awaited("home");
   try {
     const response = answered(await fetchWithin(forChosen("/api/home")));
     if (!response.ok) {
+      awaited("home", false);
       noted("home", false);
       return;
     }
     home = await response.json();
   } catch (error) {
+    awaited("home", false);
     noted("home", false);
     return;
   }
+  awaited("home", true);
   showHome();
   noted("home", true);
 }
@@ -2666,17 +2766,21 @@ function showHome() {
 // The batteries
 
 async function loadBatteries() {
+  awaited("batteries");
   try {
     const response = answered(await fetchWithin("/api/batteries"));
     if (!response.ok) {
+      awaited("batteries", false);
       noted("batteries", false);
       return;
     }
     batteries = await response.json();
   } catch (error) {
+    awaited("batteries", false);
     noted("batteries", false);
     return;
   }
+  awaited("batteries", true);
   showBatteries(batteries);
   noted("batteries", true);
 }
@@ -2781,13 +2885,19 @@ function batteryRow(device) {
 // Clean songs
 
 async function loadClean() {
+  awaited("clean");
   try {
     const response = answered(await fetchWithin("/api/clean"));
-    if (!response.ok) return;
+    if (!response.ok) {
+      awaited("clean", false);
+      return;
+    }
     cleanSongs = await response.json();
   } catch (error) {
+    awaited("clean", false);
     return;
   }
+  awaited("clean", true);
   showClean(cleanSongs);
 }
 
@@ -2875,17 +2985,21 @@ function cleanRow(song, kind) {
 // Football
 
 async function loadFootball() {
+  awaited("football");
   try {
     const response = answered(await fetchWithin("/api/football"));
     if (!response.ok) {
+      awaited("football", false);
       noted("football", false);
       return;
     }
     football = await response.json();
   } catch (error) {
+    awaited("football", false);
     noted("football", false);
     return;
   }
+  awaited("football", true);
   showFootball(football);
   noted("football", true);
 }

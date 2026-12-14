@@ -80,8 +80,9 @@ class Node {
     this.attributes.delete(name);
   }
 
-  querySelector() {
-    return null;
+  querySelector(selector) {
+    // The page's play button has its icon's <use> under it, which the stand-in doesn't draw.
+    return selector === "use" ? new Node("use") : null;
   }
 
   querySelectorAll() {
@@ -558,6 +559,16 @@ test("every id the script asks the page for by name is in the page, exactly once
   assert.equal(wrong.join(","), "");
 });
 
+test("every place a part's first answer is awaited in, and what it shows and hides meanwhile, is in the page once", () => {
+  const places = JSON.parse(vm.runInContext("JSON.stringify(AWAITED)", page().context));
+  const ids = Object.values(places).flat().flatMap((place) => [place.list || place.note, ...(place.shows || []), ...(place.hides || [])]);
+  assert.equal(ids.length > 30, true);
+  assert.equal(ids.filter((id) => HTML.split(`id="${id}"`).length - 1 !== 1).join(","), "");
+  // A note of its own starts hidden, as nothing is asked until the page is unlocked.
+  const own = Object.values(places).flat().filter((place) => place.note && !place.kept).map((place) => place.note);
+  assert.equal(own.filter((id) => !HTML.includes(`<p class="panel note awaiting" id="${id}" hidden></p>`)).join(","), "");
+});
+
 test("the approvals section is hidden through npm", async () => {
   const shown = page({ route: "npm" });
   await arrived(shown);
@@ -691,3 +702,79 @@ test("a satellite which can approve is named as it's said, with its machine name
   assert.equal(texts.includes("The PC"), true);
   assert.equal(texts.includes("pc · Connected"), true);
 });
+
+// What a part says before its first answer, and if that answer fails.
+const ASKING = "Asking Nova…";
+const UNANSWERED = "Nova didn't answer for this. It will be tried again.";
+
+// Each look at Nova the page makes, the path it asks, where its row is until the first answer (a list, whose one
+// row it is, and a note of its own), what is hidden until then, and an answer which draws the part.
+const FIRST_ANSWERS = [
+  { loader: "load", path: "/api/state", list: "clock", note: "claude-awaiting",
+    hidden: ["add-alarm", "add-satellite", "mute-list", "update-now", "problems-title"], answer: STATE },
+  { loader: "loadMusic", path: "/api/music", note: "music-awaiting", hidden: ["music"],
+    answer: { available: true, now: null, playlists: [], spotify: null } },
+  { loader: "loadHome", path: "/api/home", list: "lights", hidden: [], answer: { available: false } },
+  { loader: "loadHomeChoices", path: "/api/home-choices", list: "lists", hidden: [],
+    answer: { available: true, lists: [], sending: [], weather: null, pcs: null } },
+  { loader: "loadBatteries", path: "/api/batteries", list: "batteries", hidden: [],
+    answer: { available: true, also_send_when_said: false, devices: [] } },
+  { loader: "loadFootball", path: "/api/football", list: "football", hidden: [],
+    answer: { available: false, message: "Home Assistant isn't connected." } },
+  { loader: "loadClean", path: "/api/clean", note: "clean-awaiting", hidden: [],
+    answer: { running: false, paused: false, error: "", held: 0, last_finished: null, swapped: [], only_clean: [], unsure: [],
+              couldnt: [] } },
+  // The section's own note for why there are no calendars, which says the answer's reason once it's there.
+  { loader: "loadCalendars", path: "/api/calendars", note: "calendars-missing", kept: true, hidden: [],
+    answer: { available: false, message: "Google isn't set up." } },
+  { loader: "loadApprovals", path: "/api/approvals", list: "passkeys", hidden: ["add-passkey", "recent-approvals"],
+    answer: APPROVALS },
+];
+
+for (const one of FIRST_ANSWERS) {
+  test(`${one.loader} says Nova is being asked until its first answer, that it didn't answer if that fails, and neither once it has`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const shown = page();
+    // How Nova answers this look: never, with a failure, or with the answer.
+    let reply = "never";
+    const others = shown.context.fetch;
+    shown.context.fetch = async (path, options) => {
+      if (path !== one.path) return others(path, options);
+      if (reply === "never") return new Promise(() => {});
+      if (reply === "fails") return { ok: false, status: 500, json: async () => ({}), text: async () => "broken" };
+      return { ok: true, status: 200, json: async () => one.answer, text: async () => "" };
+    };
+    const said = () => [one.list, one.note].filter(Boolean).map((id) => shown.node(id).textContent);
+    const hidden = () => one.hidden.map((id) => shown.node(id).hidden).join(",");
+    const all = (value) => one.hidden.map(() => value).join(",");
+
+    shown.context[one.loader]();
+    await settle();
+    assert.equal(said().join("|"), said().map(() => ASKING).join("|"));
+    if (one.note) assert.equal(shown.node(one.note).hidden, false);
+    if (one.list) assert.equal(shown.node(one.list).hidden, false);
+    assert.equal(hidden(), all(true));
+
+    reply = "fails";
+    await shown.context[one.loader]();
+    assert.equal(said().join("|"), said().map(() => UNANSWERED).join("|"));
+    // Asked again, it says that until there's an answer, rather than going back to asking.
+    reply = "never";
+    shown.context[one.loader]();
+    await settle();
+    assert.equal(said().join("|"), said().map(() => UNANSWERED).join("|"));
+    assert.equal(hidden(), all(true));
+
+    reply = "answers";
+    await shown.context[one.loader]();
+    const drawn = said().join("|");
+    assert.equal(drawn.includes(ASKING) || drawn.includes(UNANSWERED), false, drawn);
+    if (one.note && !one.kept) assert.equal(shown.node(one.note).hidden, true);
+    assert.equal(hidden(), all(false));
+
+    // Once drawn, a failed look leaves what was drawn.
+    reply = "fails";
+    await shown.context[one.loader]();
+    assert.equal(said().join("|"), drawn);
+  });
+}

@@ -86,8 +86,10 @@
             <p>Saved changes are used once Nova restarts.</p>
             <button type="button" class="button" id="restart-button">Restart Nova</button>
           </div>
+          <!-- Until Nova's first answer, what settings.js says of it: see AWAITED there, as for each below. -->
+          <p class="panel note awaiting" id="status-awaiting" hidden></p>
           <div class="tiles" id="status"></div>
-          <h3 class="subheading">Recent problems</h3>
+          <h3 class="subheading" id="problems-title">Recent problems</h3>
           <ul class="list problems" id="problems"></ul>
           <button type="button" class="button quiet" id="problems-all" aria-controls="problems" aria-expanded="false"
                   hidden>Show all</button>
@@ -95,6 +97,7 @@
 
         <section id="section-music" data-section="music" aria-labelledby="music-title">
           <h2 class="heading" id="music-title" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-music"></use></svg>Music</h2>
+          <p class="panel note awaiting" id="music-awaiting" hidden></p>
           <div id="music">
             <div class="panel player">
               <div class="track">
@@ -154,6 +157,7 @@
                or when it last finished, the songs held aside, then each list with a song in it.
                Hidden until Nova has said how the check is. -->
           <h3 class="subheading" id="clean-title" hidden>Clean songs</h3>
+          <p class="panel note awaiting" id="clean-awaiting" hidden></p>
           <div class="panel clean" id="clean" hidden>
             <div class="entry">
               <p class="about" id="clean-progress"></p>
@@ -186,6 +190,7 @@
           <!-- How many journeys Nova has asked Google for this month, from /api/state: hidden without it. -->
           <p class="panel note" id="journeys-used" hidden></p>
           <div class="settings-of" data-settings="journeys" hidden></div>
+          <p class="panel note awaiting" id="journeys-awaiting" hidden></p>
         </section>
 
         <!-- The teams Home Assistant is following, each with what Nova says of its matches, and a
@@ -342,7 +347,7 @@
             <button type="submit" class="button quiet">Add a satellite</button>
           </form>
           <!-- The microphone's mute, which Home Assistant can change too. -->
-          <ul class="list microphone">
+          <ul class="list microphone" id="mute-list">
             <li id="microphone">
               <svg class="icon" aria-hidden="true"><use href="#i-microphone"></use></svg>
               <span class="what"><label for="mute">Mute the microphone</label><span class="detail" id="mute-detail"></span></span>
@@ -383,7 +388,7 @@
         <section id="section-updates" data-section="updates" aria-labelledby="updates-title">
           <h2 class="heading" id="updates-title" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-server"></use></svg>Updates</h2>
           <ul class="list updates" id="updates-machines"></ul>
-          <div class="panel update-now">
+          <div class="panel update-now" id="update-now">
             <div class="entry">
               <p class="about" id="updates-last" hidden></p>
               <button type="button" class="button" id="updates-button" disabled>Update Nova</button>
@@ -396,6 +401,7 @@
         <section id="section-sound" data-section="sound" aria-labelledby="sound-title">
           <h2 class="heading" id="sound-title" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-sound"></use></svg><span class="title">Sound and voice<span class="whose" hidden></span></span></h2>
           <div class="tiles single" id="volumes"></div>
+          <p class="panel note awaiting" id="sound-awaiting" hidden></p>
           <p class="panel note" id="volumes-missing" hidden></p>
           <p class="hint" id="volumes-hint">As you drag, Nova beeps at the new level, so you can hear how loud it is.</p>
           <div class="settings-of" data-settings="sound" hidden></div>
@@ -456,21 +462,25 @@
         <section id="section-claude" data-section="claude" aria-labelledby="claude-title">
           <h2 class="heading" id="claude-title" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-reply"></use></svg>Claude</h2>
           <div class="settings-of" data-settings="claude" hidden></div>
+          <p class="panel note awaiting" id="claude-awaiting" hidden></p>
         </section>
 
         <section id="section-conversation" data-section="conversation" aria-labelledby="conversation-title">
           <h2 class="heading" id="conversation-title" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-voice"></use></svg>Conversation</h2>
           <div class="settings-of" data-settings="conversation" hidden></div>
+          <p class="panel note awaiting" id="conversation-awaiting" hidden></p>
         </section>
 
         <section id="section-plans" data-section="plans" aria-labelledby="plans-title">
           <h2 class="heading" id="plans-title" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-note"></use></svg>Plans</h2>
           <div class="settings-of" data-settings="plans" hidden></div>
+          <p class="panel note awaiting" id="plans-awaiting" hidden></p>
         </section>
 
         <section id="section-notifications" data-section="notifications" aria-labelledby="notifications-title">
           <h2 class="heading" id="notifications-title" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-bell"></use></svg>Notifications</h2>
           <div class="settings-of" data-settings="notifications" hidden></div>
+          <p class="panel note awaiting" id="notifications-awaiting" hidden></p>
         </section>
 
         <section id="section-memory" data-section="memory" aria-labelledby="memory-title">
@@ -480,6 +490,7 @@
 
         <section id="section-keys" data-section="keys" aria-labelledby="keys-title">
           <h2 class="heading" id="keys-title" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-key"></use></svg>Keys</h2>
+          <p class="panel note awaiting" id="keys-awaiting" hidden></p>
           <div class="keys" id="keys"></div>
           <p class="hint">Saved on Nova and never shown again. A new key is used once Nova restarts.</p>
           <!-- The page's own password, for its NPM address: drawn by settings.js from
@@ -495,6 +506,7 @@
         <section id="section-else" data-section="else" aria-labelledby="else-title">
           <h2 class="heading" id="else-title" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg>Everything else</h2>
           <div class="settings-of" data-settings="else" hidden></div>
+          <p class="panel note awaiting" id="else-awaiting" hidden></p>
         </section>
       </main>
     </div>
