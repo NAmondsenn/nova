@@ -18,6 +18,7 @@ import logging
 import os
 import signal
 import threading
+import time
 from typing import Any, Callable, Optional, TypeVar
 
 logger = logging.getLogger(__name__)
@@ -29,6 +30,12 @@ MAIN_WAIT = 5
 # only runs a signal's handler once Python code runs on the main thread, so this also bounds
 # how long a SIGTERM waits while AppKit's loop has nothing else to do.
 TICK = 0.25
+
+# The most seconds macOS is kept waiting, once it has asked the app to end (a log out, a
+# restart, a shut down), for the satellite to stop. Past it macOS is told to go ahead all the
+# same: an app which never answers has macOS give the log out or shut down up, saying an app
+# stopped it. In all but something gone wrong the satellite stops within a second or two.
+STOP_WAIT = 10
 
 T = TypeVar("T")
 
@@ -130,11 +137,18 @@ class _AppKitLoop:
         # once, though tick goes on calling stop until AppKit ends the process.
         self._terminating = False
         self._replied = False
+        # When it asked, by time.monotonic, from which STOP_WAIT runs.
+        self._asked_at = 0.0
 
     @property
     def terminating(self) -> bool:
         """Whether macOS itself has asked the app to end (a log out, a shut down, a Quit from the system)."""
         return self._terminating
+
+    @property
+    def waited_out(self) -> bool:
+        """Whether macOS has been waiting STOP_WAIT seconds or more for its answer, and still hasn't had it."""
+        return self._terminating and not self._replied and time.monotonic() - self._asked_at >= STOP_WAIT
 
     def start(self, tick: Callable[[], None], reopen: Callable[[], None]) -> None:
         """
@@ -169,9 +183,11 @@ class _AppKitLoop:
         """
         macOS has asked the app to end, and has been told to wait (NSTerminateLater). It's
         taken the way launchd's stop is, so the satellite stops cleanly first, and stop() then
-        tells macOS it may go ahead.
+        tells macOS it may go ahead - as it also does STOP_WAIT seconds from now, if the
+        satellite hasn't stopped by then (see run's tick).
         """
         self._terminating = True
+        self._asked_at = time.monotonic()
         os.kill(os.getpid(), signal.SIGTERM)
 
     def _will_terminate(self) -> None:
@@ -270,7 +286,8 @@ def run(make: Callable[[], Any], on_reopen: Callable[[Any], None] = lambda made:
     Monitor's Quit, which sends the satellite SIGTERM alone) have the satellite stop as its
     Quit does, with terminate_code, so the launcher doesn't start it again - when the
     launcher passed the signal on it is ending anyway. The handlers from before are put
-    back afterwards.
+    back afterwards. When it is macOS which asked the app to end, it is answered once the
+    satellite has stopped, or after STOP_WAIT seconds whether it has or not.
 
     Args:
         make: Makes the satellite, on its thread, as Satellite(Config()) does.
@@ -324,6 +341,12 @@ def run(make: Callable[[], Any], on_reopen: Callable[[Any], None] = lambda made:
 
     def tick():
         if not thread.is_alive():
+            loop.stop()
+        elif getattr(loop, "waited_out", False):
+            # Only AppKit's loop is ever asked by macOS. It ends the process once it has its
+            # answer, with the satellite's thread as it is: nothing more is cleaned up.
+            logger.warning(f"The satellite hadn't stopped {STOP_WAIT} seconds after macOS asked Nova to end, so "
+                           f"macOS is told to go ahead without it")
             loop.stop()
 
     def reopen():

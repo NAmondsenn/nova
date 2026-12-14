@@ -6,6 +6,7 @@ passes on a reopen and returns how it ended. AppKit itself is never reached: the
 thread's posting and its loop are fakes, so this runs anywhere.
 """
 
+import logging
 import os
 import signal
 import threading
@@ -266,6 +267,59 @@ def test_a_signal_alone_isnt_told_to_the_satellite_as_macos_ending_the_app():
         satellite.__init__()
         assert mac_main.run(lambda: satellite, loop=loop, terminate_code=10, on_terminate=told.append) == 10
         assert satellite.stop_codes == [10] and told == []
+
+
+class StubbornSatellite(FakeSatellite):
+    """A satellite which doesn't stop when asked, as one stuck in something which can't end - until the test lets it."""
+
+    def __init__(self):
+        super().__init__()
+        self.let_go = threading.Event()
+
+    def run(self):
+        self.running.set()
+        self.let_go.wait(10)
+        raise SystemExit(self.stop_codes[0] if self.stop_codes else 99)
+
+    def stop(self, code=0):
+        self.stop_codes.append(code)
+
+
+def test_macos_is_told_to_go_ahead_ten_seconds_after_it_asked_whatever_the_satellite_is_doing(monkeypatch, caplog):
+    # Nothing bounded the wait: a satellite which never stopped never let macOS log out or shut
+    # down, which it then gave up, saying an app had stopped it.
+    assert mac_main.STOP_WAIT == 10
+    monkeypatch.setattr(mac_main, "STOP_WAIT", 0.3)
+    satellite = StubbornSatellite()
+    app = FakeApp()
+    times = {}
+
+    class TerminatingLoop(mac_main._AppKitLoop):
+        def start(self, tick, reopen):
+            self._app = app
+            assert satellite.running.wait(5)
+            times["asked"] = time.monotonic()
+            self._should_terminate()
+            deadline = time.monotonic() + 3
+            while not app.calls and time.monotonic() < deadline:
+                tick()
+                time.sleep(0.01)
+            times["answered"] = time.monotonic()
+            # A few more looks, as AppKit's timer goes on firing until the process has ended.
+            for _ in range(5):
+                tick()
+            # AppKit would end the process here: the test lets the satellite go instead.
+            satellite.let_go.set()
+
+    with caplog.at_level(logging.WARNING):
+        assert mac_main.run(lambda: satellite, loop=TerminatingLoop(terminate_code=10), terminate_code=10) == 10
+    # Asked to stop as ever, and macOS answered yes, once, when the wait ran out and no sooner.
+    assert satellite.stop_codes == [10]
+    assert app.calls == [("reply", True)]
+    assert 0.3 <= times["answered"] - times["asked"] < 2
+    said = [record.getMessage() for record in caplog.records if "macOS asked Nova to end" in record.getMessage()]
+    assert said == ["The satellite hadn't stopped 0.3 seconds after macOS asked Nova to end, so macOS is told to "
+                    "go ahead without it"]
 
 
 def test_a_request_to_terminate_is_answered_only_once():
