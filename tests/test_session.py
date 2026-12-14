@@ -7178,7 +7178,8 @@ def test_a_voice_dips_the_reply_and_words_stop_it(brain, connect, make_session):
     assert _fades(pi, reply) == [(0.21, 0.05)] and _stopped(pi, reply)
     # His words are his next turn, said over a reply, in the listen the reply was heard over - no other asked for.
     assert session.conversation.heard[2] == ("Hang on, what about Tuesday?", False)
-    assert session.conversation.started == [False, False, True]
+    # The turn after it may have begun by now: the satellite finishes the third reply as soon as it has it all.
+    assert session.conversation.started[:3] == [False, False, True]
     assert _listens_and_replies(pi)[:6] == ["play_stream", "listen", "listen", "play_stream", "listen",
                                             "play_stream"]
     # Its recording starts half a second before his voice began - by the frame it was heard in - so his first
