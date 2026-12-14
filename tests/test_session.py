@@ -7630,7 +7630,8 @@ def test_a_voice_still_going_as_the_reply_ends_starts_the_next_turn(brain, conne
     assert not _stopped(pi, reply) and _fades(pi, reply) == [(0.21, 0.05)]
     # The next turn is in the same listen, from half a second before his voice began, so all of it is heard.
     assert session.conversation.heard[2] == ("Hang on, and Tuesday?", False)
-    assert session.conversation.started == [False, False, False]
+    # The turn after it may have begun by now: the satellite finishes the third reply as soon as it has it all.
+    assert session.conversation.started[:3] == [False, False, False]
     recording = brain.stt.made[3].finished_with
     began = np.flatnonzero(recording)[0]
     assert 8000 <= began < 8000 + FRAME and (recording[began:began + RATE] > 0).all()
