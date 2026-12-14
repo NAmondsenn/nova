@@ -523,6 +523,23 @@ def test_a_new_satellites_entity_ids_name_it_so_two_never_race(monkeypatch, make
     assert len(theirs) == len(_ids(bedroom)) and not theirs & {entity for _, entity in ids.values()}
 
 
+def test_an_announcement_is_taken_back_so_home_assistant_removes_the_device(started):
+    # A removed satellite's device stayed in Home Assistant for good, every entity unavailable: the
+    # broker keeps the announcement until an empty one takes its place.
+    device, client = started
+    assert device.withdraw("nova_kitchen") is False and client.published == []
+    client.connects()
+    assert device.withdraw("nova_kitchen") is True
+    assert client.sent("homeassistant/device/nova_kitchen/config") == [
+        ("homeassistant/device/nova_kitchen/config", "", 1, True)]
+    # Its own, as it's let go: and nothing announces it again after, Home Assistant coming back included.
+    assert device.withdraw() is True
+    assert client.sent(DISCOVERY)[-1] == (DISCOVERY, "", 1, True)
+    client.delivers("homeassistant/status", "online")
+    device._announce()
+    assert client.sent(DISCOVERY)[-1] == (DISCOVERY, "", 1, True)
+
+
 def test_stopping_says_its_offline(started):
     device, client = started
     client.connects()

@@ -168,6 +168,8 @@ class FakeSession:
         self.muted = False
         # How many times Stop was pressed for it.
         self.stopped = 0
+        # Its device in Home Assistant: none, unless a test gives it one.
+        self.device = None
 
     def send_state(self):
         longest = self.brain.config.section("thresholds").get("recording_timeout", 15.0)
@@ -1598,6 +1600,50 @@ def test_a_removed_computer_is_no_longer_one_to_open_things_on(brain, passwords)
     assert brain.computer_meant("bedroom", None) == (None, None)
 
 
+class Withdrawing:
+    """Stands in for a device in Home Assistant, connected to its broker or not, keeping what it took back."""
+
+    def __init__(self, identifier, connected=True):
+        self.identifier, self.connected, self.withdrawn = identifier, connected, []
+
+    def withdraw(self, identifier=None):
+        if self.connected:
+            self.withdrawn.append(identifier or self.identifier)
+        return self.connected
+
+
+def test_a_removed_satellites_device_is_taken_out_of_home_assistant(brain, passwords, caplog):
+    # Its announcement was kept by the broker for good, so its device stayed, every entity unavailable.
+    # Away when it's removed, through whichever of Nova's devices is connected.
+    for name in ("pc", "never", "study"):
+        passwords.add(name, f"the-{name}s-password")
+    # Seen by the brain's look at the passwords, as the server's poll has it.
+    brain._shut_out_removed()
+    brain.rooms.set_device_id("pc", "nova_desktop_pc")
+    brain.usage_device = Withdrawing("nova_usage_nova", connected=False)
+    brain.music_device = Withdrawing("nova_music_nova")
+    brain.remove_satellite("pc")
+    assert brain.music_device.withdrawn == ["nova_desktop_pc"] and brain.usage_device.withdrawn == []
+    # One which never had a device is left be, and with none connected it's said what to do.
+    brain.remove_satellite("never")
+    assert brain.music_device.withdrawn == ["nova_desktop_pc"]
+    brain.rooms.set_device_id("study", "nova_study_pc")
+    brain.music_device.connected = False
+    with caplog.at_level(logging.WARNING):
+        brain.remove_satellite("study")
+    assert any("study" in record.getMessage() and "delete" in record.getMessage() for record in caplog.records)
+
+
+def test_a_satellite_removed_while_connected_takes_its_own_device_back_as_its_let_go(brain, connect, passwords):
+    serving(brain)
+    connect(brain, "kitchen", KITCHEN)
+    session = connected(brain, "kitchen")
+    session.device = Withdrawing("nova_kitchen_pi")
+    passwords.remove("kitchen")
+    assert wait_for(lambda: brain.session_for("kitchen") is None)
+    assert session.device.withdrawn == ["nova_kitchen_pi"]
+
+
 def test_a_removed_satellites_volumes_are_kept(brain, passwords):
     volume = VolumeControl(path=session_module._kept_for("volume", "kitchen"))
     volume.set("music", 20)
@@ -2405,6 +2451,7 @@ class FakeDevice:
 
     def __init__(self):
         self.connected = False
+        self.identifier = "nova_bedroom_pi"
 
     def start(self):
         self.connected = True

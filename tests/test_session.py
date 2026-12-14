@@ -2488,6 +2488,8 @@ def test_two_satellites_on_machines_of_one_name_are_two_devices_in_home_assistan
     with caplog.at_level(logging.WARNING):
         bedroom = make_session(connect("bedroom", "raspberrypi.local")[0])
     assert kitchen.device.identifier == "nova_raspberrypi" and bedroom.device.identifier == "nova_bedroom"
+    # Each kept, so a removal while it's away can still take it out of Home Assistant.
+    assert (brain.rooms.device_id("kitchen"), brain.rooms.device_id("bedroom")) == ("nova_raspberrypi", "nova_bedroom")
     told = [record.getMessage() for record in caplog.records if "raspberrypi" in record.getMessage()]
     assert len(told) == 1 and "kitchen" in told[0] and "bedroom" in told[0]
     # Kept: connecting first after a restart, it's still the device it became, and nothing more is said.

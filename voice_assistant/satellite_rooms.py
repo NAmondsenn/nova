@@ -37,7 +37,7 @@ def _blank(own_entity_ids: bool = True) -> Dict:
     return {"push_to_talk": False, "area": None, "machine": None, "saves_notes": False, "called": [],
             "opens_things": True, "ready_sound": True, "music_in": "nova", "app_names": {}, "pc_device": None,
             "approves": False, "can_approve": None, "shortcut": shortcut.DEFAULT, "own_entity_ids": own_entity_ids,
-            "own_device_id": False}
+            "own_device_id": False, "device_id": None}
 
 
 def _shortcut(stored: Any) -> str:
@@ -121,7 +121,8 @@ class SatelliteRooms:
                               "shortcut": _shortcut(each["shortcut"]) if "shortcut" in each else shortcut.DEFAULT,
                               # Not there before either: one an earlier brain knew keeps the shared ids.
                               "own_entity_ids": each.get("own_entity_ids") is True,
-                              "own_device_id": each.get("own_device_id") is True}
+                              "own_device_id": each.get("own_device_id") is True,
+                              "device_id": each.get("device_id") if isinstance(each.get("device_id"), str) else None}
                        for name, each in stored.items()}
 
     def _new_entry(self) -> Dict:
@@ -483,6 +484,24 @@ class SatelliteRooms:
             OSError: If it couldn't be saved. It isn't kept in memory either then.
         """
         self._set_field(name, "own_device_id", True)
+
+    def set_device_id(self, name: str, identifier: str):
+        """
+        Notes the id of a satellite's device in Home Assistant as its session makes it, so the device can
+        be taken out of Home Assistant if the satellite is removed while it's away. One which can't be
+        saved is logged, and kept in memory.
+        """
+        with self._lock:
+            each = self._known.setdefault(name, self._new_entry())
+            if each["device_id"] == identifier:
+                return
+            each["device_id"] = identifier
+            self._save()
+
+    def device_id(self, name: str) -> Optional[str]:
+        """Returns the id of a satellite's device in Home Assistant, as last made - None for one never made."""
+        with self._lock:
+            return self._known.get(name, {}).get("device_id")
 
     def area(self, name: str) -> Optional[str]:
         """Returns the room a satellite is in, or None if it isn't known."""

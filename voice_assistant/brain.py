@@ -1654,6 +1654,8 @@ class Brain:
             self._caught_up.discard(name)
         emptied = False
         was_connected = False
+        # Out of Home Assistant before its session is let go, as its own device may be the one connected.
+        self._withdraw_device(name, session)
         if session is not None:
             logger.info(f"The {name} satellite was removed, so it's let go")
             # Emptied before it's let go, so it never rings its old alarms from its
@@ -1688,6 +1690,28 @@ class Brain:
                 self._unowned_given = False
         self.clock.move_satellite(name, default)
         self.routines.forget_satellite(name, default)
+
+    def _withdraw_device(self, name: str, session: Optional[Session]):
+        """
+        Takes a removed satellite's device out of Home Assistant, whose broker would otherwise keep
+        its announcement, and with it a device of unavailable entities, for good. Through its own
+        device if it's connected, else any of Nova's which is - the brain's own, or another
+        satellite's. One which never had a device is left be. Never raises.
+        """
+        try:
+            own = session.device if session is not None else None
+            identifier = own.identifier if own is not None else self.rooms.device_id(name)
+            if identifier is None:
+                return
+            others = [each.device for each in self.connected_sessions() if each.device is not None]
+            for device in [own, self.usage_device, self.music_device, *others]:
+                if device is not None and device.withdraw(None if device is own else identifier):
+                    logger.info(f"The removed {name} satellite's device was taken out of Home Assistant")
+                    return
+            logger.warning(f"The removed {name} satellite's device couldn't be taken out of Home Assistant, as "
+                           f"nothing of Nova's is connected to its broker now: delete it there, under Devices")
+        except Exception:
+            logger.exception(f"Couldn't take the removed {name} satellite's device out of Home Assistant")
 
     def _let_go(self, session: Session):
         """

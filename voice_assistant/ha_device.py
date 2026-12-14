@@ -286,6 +286,8 @@ class NovaDevice:
         # Whether a device without tiles has removed those of an earlier run - see discovery.
         self._tiles_cleared = False
         self._discovery_topic = f"{DISCOVERY_PREFIX}/device/{self.node_id}/config"
+        # Set once its announcement is taken back, so nothing announces it again - see withdraw.
+        self._withdrawn = False
 
         self._client = None
         self._connected = False
@@ -669,7 +671,30 @@ class NovaDevice:
         client = self._client
         if client is not None:
             with self._announcing:
-                client.publish(self._discovery_topic, json.dumps(self.discovery()), qos=QOS, retain=True)
+                if not self._withdrawn:
+                    client.publish(self._discovery_topic, json.dumps(self.discovery()), qos=QOS, retain=True)
+
+    def withdraw(self, identifier: Optional[str] = None) -> bool:
+        """
+        Takes an announcement back, so Home Assistant removes the device: an empty message, kept by
+        the broker in place of the announcement it was keeping - for a satellite which has been
+        removed. Its own, as it's let go, which is then never announced again; or another device's,
+        by its id, through this one's connection.
+
+        Args:
+            identifier: The device's id, as NovaDevice.identifier gives it - None for this one's own.
+
+        Returns:
+            Whether it was sent: only while connected to the broker.
+        """
+        client = self._client
+        if client is None or not self._connected:
+            return False
+        with self._announcing:
+            if identifier is None or identifier == self.node_id:
+                self._withdrawn = True
+            client.publish(f"{DISCOVERY_PREFIX}/device/{identifier or self.node_id}/config", "", qos=QOS, retain=True)
+        return True
 
     # Nova's state, to Home Assistant
 

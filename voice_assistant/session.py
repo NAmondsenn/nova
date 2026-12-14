@@ -3445,11 +3445,11 @@ class Session:
 
         device = make(rooms.own_device_id(name))
         if device is None or rooms.own_device_id(name):
-            return device
+            return self._kept(device)
         other = next((each.satellite.name for each in self.brain.connected_sessions()
                       if each.device is not None and each.device.identifier == device.identifier), None)
         if other is None:
-            return device
+            return self._kept(device)
         logger.warning(f"The {other} and {name} satellites are on machines both called "
                        f"{(self.satellite.hostname or '').split('.')[0]}, so they'd be one device in Home Assistant, "
                        f"each knocking the other off its broker: the {name} one is in Home Assistant by its own name now")
@@ -3458,7 +3458,13 @@ class Session:
         except OSError as e:
             # By its own name all the same while the brain runs: said again after a restart.
             logger.error(f"Could not save that the {name} satellite is in Home Assistant by its own name: {e}")
-        return make(True)
+        return self._kept(make(True))
+
+    def _kept(self, device: Optional[NovaDevice]) -> Optional[NovaDevice]:
+        """Returns the device, its id noted first, so it can be taken out of Home Assistant if the satellite is removed while away."""
+        if device is not None:
+            self.brain.rooms.set_device_id(self.satellite.name, device.identifier)
+        return device
 
     def _device_controls(self) -> DeviceControls:
         """
