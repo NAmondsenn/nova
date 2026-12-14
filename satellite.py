@@ -52,8 +52,8 @@ from voice_assistant.screen_orb import PLACES, OrbStates, ScreenOrb
 from voice_assistant.speaker import BLOCK_SECONDS, Playback, Speaker
 from voice_assistant.timeline import Timeline
 from voice_assistant.tray import MAC_ICON_FILES, Tray
-from voice_assistant.update_install import (InstallRefused, install_bundle, install_mac_zip, install_zip,
-                                           installer_running)
+from voice_assistant.update_install import (ELEVATED_TASK, InstallRefused, install_bundle, install_mac_zip,
+                                           install_zip, installer_running, update_task_elevated)
 from voice_assistant.update_receive import WRONG_FORMAT, UpdateReceiver, UpdateRefused, Verified
 from voice_assistant.update_state import UpdateState, clean_result
 from voice_assistant.wake_clips import WakeClips, clip_start
@@ -3388,21 +3388,54 @@ class Satellite:
         """
         try:
             with self._result_lock:
-                if self.update_state.confirm(self.version):
-                    logger.info(f"Running update {code_version.short(self.version)}, so it is confirmed")
-                stored = self.update_state.result_to_send()
-                if stored is None:
+                confirmed = self.update_state.confirm(self.version)
+            if confirmed:
+                logger.info(f"Running update {code_version.short(self.version)}, so it is confirmed")
+                if _on_windows():
+                    # On a thread of its own, as schtasks can take seconds and this is the link's;
+                    # it sends the result once it has looked.
+                    threading.Thread(target=self._look_at_update_task, daemon=True, name="update-task").start()
                     return
-                # Only the result's own fields, whatever else the file holds.
-                result = clean_result(stored)
-                if result is None:
-                    # The brain would drop it, so sending it on every connection is no use.
-                    logger.warning("The last update's result made no sense, so it was dropped")
-                    self.update_state.sent()
-                elif self.link.send("update_result", **result):
-                    self.update_state.sent()
+            self._send_update_result()
         except Exception:
             logger.exception("Couldn't confirm or report the last update")
+
+    def _send_update_result(self):
+        """Sends the brain the update's result it hasn't been told, if there is one. Forgotten only once sent."""
+        with self._result_lock:
+            stored = self.update_state.result_to_send()
+            if stored is None:
+                return
+            # Only the result's own fields, whatever else the file holds.
+            result = clean_result(stored)
+            if result is None:
+                # The brain would drop it, so sending it on every connection is no use.
+                logger.warning("The last update's result made no sense, so it was dropped")
+                self.update_state.sent()
+            elif self.link.send("update_result", **result):
+                self.update_state.sent()
+
+    def _look_at_update_task(self):
+        """
+        Looks, with the update this PC has just confirmed, at whether its task "Nova update"
+        still runs with highest privileges, as installs before 0.9.9 registered it, and if so
+        puts what he must do in that update's result, for the settings page to show; then sends
+        it. Only said when the look shows it: a look which fails says nothing either way, and
+        the result goes as it was. Run on a thread of its own.
+        """
+        try:
+            elevated = update_task_elevated()
+            if elevated:
+                logger.warning("The update task runs with highest privileges, so the settings page is told how "
+                               "to remove it")
+                with self._result_lock:
+                    self.update_state.add_needs_you(self.version, ELEVATED_TASK)
+            elif elevated is None:
+                logger.warning("Couldn't look at the PC's update task, so whether it runs with highest privileges "
+                               "isn't known: check_app.ps1 shows it")
+            self._send_update_result()
+        except Exception:
+            logger.exception("Couldn't look at the update task or report the last update")
 
     def _follow(self, id: str, playing: _FromBrain):
         """Keeps one of the brain's playbacks by its id, and reports on it until it ends."""

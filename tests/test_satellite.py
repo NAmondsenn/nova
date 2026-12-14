@@ -7251,6 +7251,34 @@ def test_the_new_code_confirms_and_reports_as_it_connects(brain, make, updates, 
     assert wait_for(lambda: state.result_to_send() is None)
 
 
+@pytest.mark.parametrize("elevated", [True, False, None])
+def test_a_pc_says_with_the_update_it_confirms_whether_its_update_task_runs_elevated(brain, make, updates, tmp_path,
+                                                                                     monkeypatch, caplog, elevated):
+    # An install from before updates ran at the ordinary level left the task with highest privileges,
+    # which only check_app.ps1 said. A look which fails says nothing, either way.
+    from voice_assistant.update_install import ELEVATED_TASK
+    caplog.set_level("INFO")
+    monkeypatch.setattr(satellite, "_on_windows", lambda: True)
+    monkeypatch.setattr(satellite, "update_task_elevated", lambda: elevated)
+    UpdateState(str(tmp_path / "update")).begin(OLD, "0" * 40)
+    updatable(brain, make)
+    assert wait_for(lambda: results(brain))
+    assert results(brain) == [{"version": OLD, "ok": True, "needs_you": [ELEVATED_TASK] if elevated else []}]
+    assert (tmp_path / "update" / "confirmed").read_text() == OLD
+    if elevated is None:
+        assert "Couldn't look at the PC's update task" in caplog.text
+
+
+def test_elsewhere_the_update_task_isnt_looked_at(brain, make, updates, tmp_path, monkeypatch):
+    looked = []
+    monkeypatch.setattr(satellite, "_on_windows", lambda: False)
+    monkeypatch.setattr(satellite, "update_task_elevated", lambda: looked.append(1) or True, raising=False)
+    UpdateState(str(tmp_path / "update")).begin(OLD, "0" * 40)
+    updatable(brain, make)
+    assert wait_for(lambda: results(brain))
+    assert results(brain) == [{"version": OLD, "ok": True, "needs_you": []}] and looked == []
+
+
 def test_a_result_unsent_is_sent_on_the_next_connection(brain, make, updates, tmp_path, monkeypatch):
     state = UpdateState(str(tmp_path / "update"))
     state.note_result({"version": OLD, "ok": True, "needs_you": []})

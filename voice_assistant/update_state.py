@@ -184,6 +184,23 @@ class UpdateState:
         self._remove("notes")
         return True
 
+    def add_needs_you(self, version: str, note: Dict) -> None:
+        """
+        Puts something he must do first in the result of the update this satellite has just
+        confirmed, once - or, if that has been sent already, in a result of its own for the
+        version running, as the brain reads either the same way.
+
+        Args:
+            version: The version running, which was just confirmed.
+            note: {"why", "command"}.
+        """
+        result = self._read("result.json")
+        if not result or result.get("version") != version or result.get("ok") is not True:
+            result = {"version": version, "ok": True, "needs_you": []}
+        others = [each for each in result.get("needs_you") or [] if each != note]
+        result["needs_you"] = ([note] + others)[:_NEEDS_YOU_MOST]
+        storage.save_json(self._path("result.json"), result)
+
     def note_result(self, result: Dict) -> None:
         """
         Keeps a result to send; a failure is also kept whole as the latest in failed.json,

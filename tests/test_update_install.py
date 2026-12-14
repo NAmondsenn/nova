@@ -335,3 +335,49 @@ def test_a_launchctl_which_cannot_run_needs_a_deploy_by_hand(tmp_path, mac_scrip
                                        "command": "bash scripts/deploy_mac.sh"}
     assert not (folder / "new").exists() and not (folder / "job.json").exists()
     assert not [n for n in os.listdir(folder) if n.endswith((".sh", ".tmp"))]
+
+
+def task_xml(level=None, encoding="utf-16"):
+    """The task "Nova update" as schtasks /XML gives it, with this run level, or none."""
+    run_level = f"<RunLevel>{level}</RunLevel>" if level else ""
+    text = ('<?xml version="1.0" encoding="UTF-16"?>\r\n'
+            '<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">\r\n'
+            '  <Principals>\r\n    <Principal id="Author">\r\n      <UserId>S-1-5-21-1-2-3-1001</UserId>\r\n'
+            f'      <LogonType>InteractiveToken</LogonType>\r\n      {run_level}\r\n    </Principal>\r\n'
+            '  </Principals>\r\n</Task>\r\n')
+    return text.encode(encoding)
+
+
+@pytest.mark.parametrize("level, expected", [("HighestAvailable", True), ("LeastPrivilege", False),
+                                             # The schema's own default is the ordinary level.
+                                             (None, False),
+                                             # A level it doesn't know is never passed over.
+                                             ("SomethingNew", True)])
+def test_the_pcs_update_task_is_looked_at_for_highest_privileges(level, expected):
+    run = Answers(out=task_xml(level))
+    assert update_install.update_task_elevated(run=run) is expected
+    # Only looked at: a query, which an ordinary token may make, never a change.
+    assert run.calls == [["schtasks", "/Query", "/TN", "Nova update", "/XML"]]
+    assert run.kwargs[0]["timeout"] == 10 and "creationflags" in run.kwargs[0]
+    assert "text" not in run.kwargs[0]
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-le", "utf-8"])
+def test_the_task_is_read_however_schtasks_wrote_it(encoding):
+    assert update_install.update_task_elevated(run=Answers(out=task_xml("HighestAvailable", encoding))) is True
+
+
+def test_a_look_at_the_task_which_fails_says_nothing_either_way():
+    for run in (Answers(code=1, out=b""), Answers(out=b""),
+                Answers(out="ERROR: The system cannot find the file specified.\r\n".encode("utf-16")),
+                Answers(error=OSError("no schtasks")), Answers(error=subprocess.TimeoutExpired("schtasks", 10))):
+        assert update_install.update_task_elevated(run=run) is None
+
+
+def test_what_the_page_is_told_fits_a_needs_you_and_names_the_one_line_to_run():
+    from voice_assistant.update_state import _TEXT_MOST
+    note = update_install.ELEVATED_TASK
+    assert set(note) == {"why", "command"}
+    assert len(note["why"]) <= _TEXT_MOST and len(note["command"]) <= _TEXT_MOST
+    assert note["command"] == "Unregister-ScheduledTask 'Nova update' -Confirm:$false"
+    assert "highest privileges" in note["why"] and "administrator's PowerShell" in note["why"]

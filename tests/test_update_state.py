@@ -148,3 +148,22 @@ def test_the_words_looked_for_are_the_ones_every_installer_writes():
         assert said, script
         assert all(looked_for in line for line in said), script
     assert NOT_RECONNECTED.startswith(looked_for)
+
+
+def test_a_note_for_him_is_added_to_the_result_of_the_update_just_confirmed(tmp_path):
+    state = UpdateState(str(tmp_path))
+    note = {"why": "Something to do.", "command": "do it"}
+    state.begin("a" * 40, "b" * 40)
+    (tmp_path / "notes").write_text("An update's own\trun this\n")
+    assert state.confirm("a" * 40) is True
+    state.add_needs_you("a" * 40, note)
+    # First, as it matters most, and the update's own kept.
+    assert state.result_to_send() == {"version": "a" * 40, "ok": True,
+                                      "needs_you": [note, {"why": "An update's own", "command": "run this"}]}
+    # Once, however often it is added.
+    state.add_needs_you("a" * 40, note)
+    assert state.result_to_send()["needs_you"].count(note) == 1
+    # Sent already, it is a result of its own for the version running.
+    state.sent()
+    state.add_needs_you("a" * 40, note)
+    assert state.result_to_send() == {"version": "a" * 40, "ok": True, "needs_you": [note]}

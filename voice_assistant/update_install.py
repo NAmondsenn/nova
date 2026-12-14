@@ -22,6 +22,7 @@ import io
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -50,6 +51,16 @@ UPDATE_AGENT = "uk.amondsen.nova.update"
 
 # The scheduled task which runs the helper.
 UPDATE_TASK = "Nova update"
+
+# What the PC's Nova tells the settings page while its update task runs with highest
+# privileges, as installs from before 0.9.9 registered it: the task runs files any program on
+# the PC can write, so any of them could run as administrator through it. check_app.ps1 says
+# the same, in the same words; only an administrator can take the task away, and the next
+# install registers it again at the ordinary level.
+ELEVATED_TASK = {"why": "The PC's update task runs with highest privileges, so any program on the PC can run as "
+                        "administrator through it. Remove it in an administrator's PowerShell, then install Nova "
+                        "again.",
+                 "command": "Unregister-ScheduledTask 'Nova update' -Confirm:$false"}
 
 # How long git or systemd-run may take to answer.
 RUN_TIMEOUT = 60
@@ -322,6 +333,44 @@ def _agent_running(run: Callable) -> Optional[bool]:
     if not lines:
         return None
     return "state = running" in lines
+
+
+def update_task_elevated(run: Callable = subprocess.run) -> Optional[bool]:
+    """
+    Looks at the PC's task "Nova update", which nothing an update does may change (see
+    update_pc.ps1), for the level it runs at. Only a query, which the ordinary token Nova runs
+    with may make.
+
+    Args:
+        run: subprocess.run, or a stand-in.
+
+    Returns:
+        True if it runs at any level but the ordinary one (LeastPrivilege, which is also what a
+        task which names none runs at), so a level this doesn't know is never passed over;
+        False at the ordinary level; None if the look failed - no task, schtasks failed or
+        timed out, or what it gave isn't a task - which says nothing either way.
+    """
+    try:
+        answer = run(["schtasks", "/Query", "/TN", UPDATE_TASK, "/XML"], capture_output=True,
+                     timeout=CHECK_TIMEOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError) as error:
+        logger.debug("Couldn't ask schtasks about the update task: %s", error)
+        return None
+    if answer.returncode != 0:
+        return None
+    data = answer.stdout or b""
+    # schtasks writes the task as UTF-16, with or without its mark, or in the console's own
+    # code page: the tags are plain ASCII whichever it was.
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        text = data.decode("utf-16", errors="replace")
+    elif b"\x00" in data:
+        text = data.decode("utf-16-le", errors="replace")
+    else:
+        text = data.decode("utf-8", errors="replace")
+    if "<Task" not in text or "</Task>" not in text:
+        return None
+    levels = re.findall(r"<RunLevel>\s*([^<]*?)\s*</RunLevel>", text)
+    return any(level != "LeastPrivilege" for level in levels)
 
 
 def _clean(folder: str, helper_files: tuple) -> None:
