@@ -67,3 +67,17 @@ def test_a_clock_gone_backwards_is_too_old_and_a_dropped_entry_is_logged(tmp_pat
         assert kept.take("pc") is None
     assert any("pc" in record.message and "700" in record.message and "too long" in record.message
                for record in caplog.records)
+
+
+def test_music_kept_as_a_satellite_dropped_can_be_let_go_without_that_kept_for_an_update(tmp_path):
+    kept = MusicResume(str(tmp_path / "music.json"))
+    kept.keep("bedroom", STATE, dropped=True)
+    kept.keep("pc", STATE)
+    # The PC's was kept for an update, which a new run of it carries on.
+    assert kept.let_go("pc", only_dropped=True) is False
+    assert kept.let_go("bedroom", only_dropped=True) is True
+    assert kept.take("bedroom") is None and kept.take("pc") == STATE
+    # Whatever kept it, when asked to.
+    kept.keep("pc", STATE)
+    assert kept.let_go("pc") is True and kept.take("pc") is None
+    assert kept.let_go("mac") is False

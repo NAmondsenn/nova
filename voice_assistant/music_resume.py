@@ -9,7 +9,9 @@ for good. Before that, the brain has the player hand its music over - the queue,
 and how far into it - and the state is kept here, in a file in the update folder as the
 brain's own restart must not lose it. When the satellite is back and caught up, the
 brain takes it out again and has the new player carry on - unless its computer slept,
-when it is dropped, as is music the user stopped by choosing Quit, which is never kept.
+when it is dropped, or the satellite is a new run of itself (a restart of the computer or of
+Nova), when what a dropped connection kept is dropped. Music the user stopped by choosing
+Quit is never kept.
 
 Only Navidrome music is kept: Spotify plays on the satellite's own Spotify Connect
 speaker, which neither restart stops.
@@ -46,13 +48,15 @@ class MusicResume:
         self.path = path
         self._lock = threading.Lock()
 
-    def keep(self, name: str, state: Dict) -> None:
+    def keep(self, name: str, state: Dict, dropped: bool = False) -> None:
         """
         Keeps a satellite's music, replacing any kept for it before.
 
         Args:
             name: The satellite's name.
             state: What its player's hand_over gave.
+            dropped: Whether it was kept as the satellite's connection went by itself, which only
+                the same run of it reconnecting carries on (see let_go) - not for an update.
 
         Raises:
             OSError or TypeError if it couldn't be saved.
@@ -60,8 +64,34 @@ class MusicResume:
         with self._lock:
             kept = self._read()
             kept[name] = {"state": state, "kept_at": time.time()}
+            if dropped:
+                kept[name]["dropped"] = True
             storage.private_folder(os.path.dirname(self.path))
             storage.save_json(self.path, kept)
+
+    def let_go(self, name: str, only_dropped: bool = False) -> bool:
+        """
+        Forgets a satellite's kept music, so nothing carries it on.
+
+        Args:
+            name: The satellite's name.
+            only_dropped: Only if it was kept as the connection went by itself, leaving music kept
+                for an update, which a new run of the satellite carries on.
+
+        Returns:
+            Whether anything was forgotten.
+        """
+        with self._lock:
+            kept = self._read()
+            entry = kept.get(name)
+            if entry is None or (only_dropped and not (isinstance(entry, dict) and entry.get("dropped"))):
+                return False
+            del kept[name]
+            try:
+                storage.save_json(self.path, kept)
+            except Exception as e:
+                logger.warning(f"Couldn't forget the {name} satellite's kept music in {self.path}: {e}")
+        return True
 
     def take(self, name: str) -> Optional[Dict]:
         """

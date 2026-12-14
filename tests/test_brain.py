@@ -5666,6 +5666,53 @@ def test_music_isnt_played_on_at_a_satellite_whose_computer_slept(moving, connec
     assert brain.music_resume.take("bedroom") is None
 
 
+def test_music_isnt_played_on_by_a_new_run_of_a_satellite_which_dropped(moving, connect, monkeypatch):
+    # A PC restarted, or a Pi rebooted, says nothing as it goes: only that its next hello is a new
+    # run's. Its music comes back only to the same run, reconnecting.
+    brain = moving.brain
+    satellite = _playing_on(brain, connect, monkeypatch, moving)
+    satellite.go()
+    assert wait_for(lambda: moving.moved() == [("hand_over", "bedroom")])
+    assert wait_for(lambda: "bedroom" not in brain.sessions)
+    connect(brain, fresh=True)
+    connected(brain)
+    time.sleep(0.2)
+    assert moving.moved() == [("hand_over", "bedroom")]
+    assert brain.music_resume.take("bedroom") is None
+
+
+def test_music_kept_for_an_update_plays_on_at_the_new_run_the_update_starts(moving, connect, monkeypatch):
+    brain = moving.brain
+    brain.updates.installing = lambda name, version: None
+    satellite = _playing_on(brain, connect, monkeypatch, moving)
+    satellite.say("update_installing", version="a" * 40)
+    assert wait_for(lambda: moving.moved() == [("hand_over", "bedroom")])
+    satellite.go()
+    assert wait_for(lambda: "bedroom" not in brain.sessions)
+    connect(brain, fresh=True)
+    connected(brain)
+    assert wait_for(lambda: [event for event in moving.moved() if event[0] == "take_over"])
+    assert moving.moved()[-1] == ("take_over", "bedroom", {"queue": ["a song from bedroom"]})
+
+
+@pytest.mark.parametrize("said", [{"fresh": True}, {"slept": True}])
+def test_music_a_new_run_or_a_sleep_let_go_stays_let_go_if_its_catch_up_fails(moving, connect, monkeypatch, said):
+    # Let go to connect again and say what happened while away, the next hello says neither.
+    brain = moving.brain
+    satellite = _playing_on(brain, connect, monkeypatch, moving)
+    satellite.go()
+    assert wait_for(lambda: moving.moved() == [("hand_over", "bedroom")])
+    assert wait_for(lambda: "bedroom" not in brain.sessions)
+    away_wait = brain_module.AWAY_WAIT
+    monkeypatch.setattr(brain_module, "AWAY_WAIT", 0.1)
+    assert connect(brain, away=None, **said).gone.wait(5)
+    monkeypatch.setattr(brain_module, "AWAY_WAIT", away_wait)
+    connect(brain)
+    connected(brain)
+    time.sleep(0.2)
+    assert moving.moved() == [("hand_over", "bedroom")]
+
+
 def test_music_isnt_played_on_after_he_chose_quit_and_started_nova_again(moving, connect, monkeypatch):
     # Quit stops the music as surely as a shut lid: started again a minute later, Nova stays quiet.
     brain = moving.brain

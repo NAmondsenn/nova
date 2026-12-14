@@ -1506,6 +1506,9 @@ class Brain:
         session = None
         try:
             session = self._start_session(satellite, password)
+            if session is not None:
+                # Before the catch-up, which may let it go to connect again, saying neither.
+                self._let_go_of_music_not_to_carry_on(satellite)
             if session is not None and self._catch_up(session, hello_at):
                 self._satellites_changed(but=session)
                 self.updates.seen(satellite)
@@ -2008,14 +2011,33 @@ class Brain:
         # "I'm updated." at the satellite he asked at, if the brain has just restarted into
         # an update - said on a thread of its own, so this session isn't held up.
         self.update.caught_up(satellite.name)
-        if getattr(satellite, "slept", False):
-            # A lid shut on the music stops it: it stays stopped when the lid opens.
-            if self.music_resume.take(satellite.name) is not None:
-                logger.info(f"The {satellite.name} satellite's computer slept, so the music kept for it isn't "
-                            f"carried on")
-        else:
-            self._resume_music(session)
+        self._resume_music(session)
         return True
+
+    def _let_go_of_music_not_to_carry_on(self, satellite: RemoteSatellite) -> None:
+        """
+        As a satellite is let in, before it is caught up: forgets the music kept for it which
+        isn't to be carried on. Music kept as its connection went by itself comes back only to
+        the same run of it reconnecting, the link having dropped: not to a new run (the computer
+        restarted, or Nova was), which says only that its hello is its first (fresh). And after
+        a sleep nothing comes back, an update's music too: a lid shut on the music stops it. Done
+        here, after _start_session has kept the last connection's music, and before a catch-up
+        which may let the satellite go to connect again with a hello which says neither.
+
+        Args:
+            satellite: The satellite, just let in.
+        """
+        name = satellite.name
+        try:
+            if getattr(satellite, "slept", False):
+                if self.music_resume.let_go(name):
+                    logger.info(f"The {name} satellite's computer slept, so the music kept for it isn't carried on")
+            elif getattr(satellite, "fresh", False):
+                if self.music_resume.let_go(name, only_dropped=True):
+                    logger.info(f"The {name} satellite has started again, so the music it had as it went isn't "
+                                f"carried on")
+        except Exception as e:
+            logger.warning(f"Couldn't look at the music kept for the {name} satellite: {e}")
 
     def _play_ready_sound(self, session: Session) -> None:
         """
@@ -2523,7 +2545,7 @@ class Brain:
         for name, session in sessions:
             self._keep_music(session, "after the restart", "for the update")
 
-    def _keep_music(self, session: Session, after: str, why: str) -> None:
+    def _keep_music(self, session: Session, after: str, why: str, dropped: bool = False) -> None:
         """
         Keeps a satellite's music in music_resume, for _resume_music to carry on: only Navidrome
         music which is playing, or held while Nova speaks, handed over after any pause on its way
@@ -2533,6 +2555,7 @@ class Brain:
             session: The satellite's session.
             after: When it is to carry on, for the log - "after the restart".
             why: What it is kept for, for the log of a failure - "for the update".
+            dropped: Whether it is kept as the connection went by itself (see MusicResume.keep).
         """
         name = session.satellite.name
         player = getattr(session, "music_player", None)
@@ -2546,7 +2569,7 @@ class Brain:
             state = player.hand_over()
             if state is not None:
                 try:
-                    self.music_resume.keep(name, state)
+                    self.music_resume.keep(name, state, dropped=dropped)
                 except Exception:
                     # Not kept, so nothing would carry it on: it plays on where it is.
                     player.take_over(state)
@@ -2559,8 +2582,9 @@ class Brain:
         """
         Keeps the music of a satellite whose connection went without the brain letting it go -
         the network dropped, the computer slept, the satellite restarted - as an update keeps it,
-        so _resume_music carries it on if the same satellite is back within RESUME_WITHIN; after
-        a sleep it is dropped there instead (see _catch_up). Nothing is kept when the brain is
+        so _resume_music carries it on if the same run of the satellite is back within
+        RESUME_WITHIN; a new run of it, or one after a sleep, lets it go instead (see
+        _let_go_of_music_not_to_carry_on). Nothing is kept when the brain is
         stopping, which keeps music for its own restart only for an update, nor for a satellite
         removed or given a new password, which the brain let go, nor for one which said it was
         going because he chose Quit, which stops the music as a closed lid does. Called with _connecting held,
@@ -2575,7 +2599,7 @@ class Brain:
             return
         if self._stopped.is_set() or self._removed(session.satellite.name, password):
             return
-        self._keep_music(session, "if it's back soon", "as it went")
+        self._keep_music(session, "if it's back soon", "as it went", dropped=True)
 
     def _approvers(self) -> List[RemoteSatellite]:
         """
