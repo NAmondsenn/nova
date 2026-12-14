@@ -86,14 +86,15 @@ ANSWERED_WITH_ERROR = ("SoulSync answered with an error, so its address on the s
                        "and its API switch need checking.")
 # An address requests can't ask at all - malformed - or https to a SoulSync which answers plain http.
 ADDRESS_WRONG = "SoulSync's address on the settings page, under Music, doesn't look right."
-# Spoken, so each names a key as the settings page's Keys do, never by its name in .env.
-KEY_REFUSED = "SoulSync didn't accept its key, so SoulSync's key, on the settings page, under Keys, needs checking."
+# Spoken, so each names a key as the settings page's Keys do, never by its name in .env - in the one shape
+# every refused key, token and password is said in (see home_assistant.TOKEN_REFUSED).
+KEY_REFUSED = "SoulSync didn't accept my key. Check it on the settings page, under Keys."
 NOT_FOUND = "SoulSync couldn't find it."
-MCP_OFF = "SoulSync's MCP is off, so it can't download albums. Turn it on in SoulSync's settings."
+MCP_OFF = "SoulSync's MCP server is off, so it can't download albums. Turn it on in SoulSync's settings."
 
 # The reasons a swap couldn't make SoulSync forget a song, listed with it on the settings page.
-ADMIN_REFUSED = ("SoulSync didn't accept Nova's admin profile, so the SoulSync admin password, on the settings page, "
-                 "under Keys, needs checking.")
+ADMIN_REFUSED = ("SoulSync didn't accept Nova's admin profile. Check the SoulSync admin password on the settings "
+                 "page, under Keys.")
 ADMIN_NOT_ALLOWED = "SoulSync didn't let Nova's admin profile remove a song, so it needs admin rights."
 NOT_FORGOTTEN = "SoulSync couldn't forget the song's old copy."
 NOT_IN_MUSIC_FOLDER = "Nova couldn't tell SoulSync which file it was."

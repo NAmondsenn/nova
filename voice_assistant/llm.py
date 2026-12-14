@@ -37,7 +37,7 @@ from voice_assistant.usage import UsageLog, kind_of, what_it_did
 OFFLINE_MESSAGE = "Sorry, I can't reach the internet right now. Timers, alarms and the time still work."
 
 # Said when Anthropic won't take Claude's key - the settings page's Keys section holds it.
-KEY_NOT_WORKING = "Sorry, my Claude API key isn't working. Check it on the settings page, under Keys."
+KEY_NOT_WORKING = "Claude didn't accept my key. Check it on the settings page, under Keys."
 # Said when there's no key at all, which is Claude not set up. A key saved there is read as Nova
 # starts, which the page says as it's saved.
 NO_KEY = "That needs Claude, which isn't set up. Add its key on the settings page, under Keys."

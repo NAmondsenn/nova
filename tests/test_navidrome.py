@@ -290,12 +290,14 @@ def test_something_not_in_the_library_says_so(make_player):
                                                "message": "I couldn't find Gooba by 6ix9ine on Navidrome."}
 
 
-def test_a_wrong_password_says_which_setting_to_check(make_player):
+def test_a_wrong_password_says_where_on_the_settings_page_to_check_it(make_player):
+    # Spoken: never a setting's name in capitals, nor a file the page already edits.
     player = make_player()
     player._session.answers["search3"] = {}
     player._session.get = lambda *args, **kwargs: FakeResponse({"subsonic-response": {
         "status": "failed", "error": {"code": 40, "message": "Wrong username or password"}}})
-    assert "NAVIDROME_PASSWORD" in player.play("Drake")["message"]
+    assert player.play("Drake")["message"] == (
+        "Navidrome didn't accept my password. Check it on the settings page, under Keys.")
 
 
 def test_a_failed_request_never_logs_the_token(make_player, caplog):

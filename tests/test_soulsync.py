@@ -601,7 +601,7 @@ def test_mcp_switched_off_says_where_to_turn_it_on(soulsync, http):
     http.mcp_answer = MCP_OFF
     with pytest.raises(SoulSyncError) as error:
         soulsync.request_album("Rumours", "Fleetwood Mac")
-    assert error.value.reason == ("SoulSync's MCP is off, so it can't download albums. "
+    assert error.value.reason == ("SoulSync's MCP server is off, so it can't download albums. "
                                   "Turn it on in SoulSync's settings.")
 
 
@@ -638,14 +638,13 @@ def test_a_refused_key_says_which_key_to_check(soulsync, http, refusal):
                 lambda: soulsync.request_album("Rumours", "Fleetwood Mac")):
         with pytest.raises(SoulSyncError) as error:
             ask()
-        assert error.value.reason == ("SoulSync didn't accept its key, so SoulSync's key, on the settings page, "
-                                      "under Keys, needs checking.")
+        assert error.value.reason == "SoulSync didn't accept my key. Check it on the settings page, under Keys."
 
 
 def test_a_refused_key_or_password_is_named_as_the_settings_page_names_it():
     # Spoken: never a setting's name in capitals, which the voice would spell out.
-    assert ADMIN_REFUSED == ("SoulSync didn't accept Nova's admin profile, so the SoulSync admin password, on the "
-                             "settings page, under Keys, needs checking.")
+    assert ADMIN_REFUSED == ("SoulSync didn't accept Nova's admin profile. Check the SoulSync admin password on the "
+                             "settings page, under Keys.")
     assert "SOULSYNC" not in KEY_REFUSED + ADMIN_REFUSED
 
 

@@ -471,7 +471,7 @@ class NavidromeLibrary:
         logger.error(f"Navidrome request failed: {type(error).__name__}"
                      + (f" ({error})" if isinstance(error, NavidromeError) else ""))
         if isinstance(error, NavidromeError) and error.code == WRONG_LOGIN:
-            return "Navidrome didn't accept my password. NAVIDROME_PASSWORD in the .env file needs checking."
+            return "Navidrome didn't accept my password. Check it on the settings page, under Keys."
         if isinstance(error, (requests.ConnectionError, requests.Timeout)):
             return "I can't reach Navidrome right now."
         return "Navidrome had a problem with that."
