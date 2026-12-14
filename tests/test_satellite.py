@@ -6953,7 +6953,7 @@ def test_a_mac_which_never_asked_for_the_microphone_asks_as_nova_starts(brain, m
         threading.Thread(target=permission.asked[0], args=(False,), daemon=True).start()
         assert wait_for(lambda: brain.messages("microphone") == [{"type": "microphone", "problem": "mic_refused"}])
     assert made._app_state().reason == "mic_refused"
-    assert "He refused Nova the microphone when macOS asked" in caplog.text and satellite.MIC_REFUSED in caplog.text
+    assert "Nova was refused the microphone when macOS asked" in caplog.text and satellite.MIC_REFUSED in caplog.text
     # The icon is told, to draw it again.
     assert made.tray.changes
 
@@ -7068,8 +7068,10 @@ def test_a_mac_which_wont_start_nova_at_login_doesnt_tick_it_and_says_where_to_a
     made._menu_chosen("login_items_pane")
     assert opened == ["login_items"]
     # And so does choosing Start at login: Nova's own choice is already yes, and stays so.
-    made._menu_chosen("at_logon")
+    with caplog.at_level(logging.INFO):
+        made._menu_chosen("at_logon")
     assert opened == ["login_items"] * 2 and not os.path.exists(satellite.NO_LOGON_MARK)
+    assert "Nova is to start at sign-in, but macOS has that switched off, so Login Items is opened" in caplog.text
 
 
 def test_the_update_agent_switched_off_is_said_though_nova_still_starts_at_login(brain, make, background, caplog):

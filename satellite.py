@@ -2125,7 +2125,7 @@ class Satellite:
 
         def answered(allowed: bool):
             try:
-                logger.info(f"He {'allowed' if allowed else 'refused'} Nova the microphone when macOS asked")
+                logger.info(f"Nova was {'allowed' if allowed else 'refused'} the microphone when macOS asked")
                 self._look_at_mic_permission()
             except Exception:
                 # Never into macOS's own thread.
@@ -2394,7 +2394,7 @@ class Satellite:
                 pass
             except OSError as e:
                 logger.warning(f"Couldn't change whether Nova starts at sign-in ({type(e).__name__})")
-            logger.info("Nova is to start when he signs in, but macOS has that switched off, so Login Items is opened")
+            logger.info("Nova is to start at sign-in, but macOS has that switched off, so Login Items is opened")
             self._open_pane("login_items")
             self._tray_changed()
             return
