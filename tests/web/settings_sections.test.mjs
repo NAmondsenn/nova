@@ -605,7 +605,7 @@ test("a change which waits for his OK is given as long as Nova waits, the contro
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const off = { ...APPROVALS, satellites: [{ ...APPROVALS.satellites[0], can_approve: false }] };
   const run = async (state, after) => {
-    const shown = page({ state, approvals: off, post: waitsForOk(after, "pc can approve now.") });
+    const shown = page({ state, approvals: off, post: waitsForOk(after, "The PC can approve now.") });
     await arrived(shown);
     await shown.context.loadApprovals();
     const box = descendants(shown.node("approvers")).find((one) => one.getAttribute("role") === "switch");
@@ -625,7 +625,7 @@ test("a change which waits for his OK is given as long as Nova waits, the contro
   assert.equal(unknown.words.text, "Check your phone.");
   t.mock.timers.tick(30000);
   await unknown.done;
-  assert.equal(unknown.shown.node("toast").textContent, "pc can approve now.");
+  assert.equal(unknown.shown.node("toast").textContent, "The PC can approve now.");
   assert.equal(unknown.words.text, "Can approve");
   assert.equal(unknown.box.disabled, false);
   // With it known, 2 minutes and 15 seconds - and no longer.

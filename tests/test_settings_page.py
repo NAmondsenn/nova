@@ -2916,7 +2916,7 @@ def test_the_music_and_lights_are_the_satellite_named(files):
 
 def test_a_satellite_which_isnt_connected_is_said_so(files):
     page = _page(sessions={"bedroom": FakeSession()}, known=["bedroom", "garage"])
-    said = {"success": False, "message": "garage isn't connected."}
+    said = {"success": False, "message": "Garage isn't connected."}
     assert page.set_volume("general", 20, LOGIN, "garage") == said
     assert page.set_muted(True, LOGIN, "garage") == said
     assert page.play("pause", LOGIN, satellite="garage") == said
@@ -2924,7 +2924,7 @@ def test_a_satellite_which_isnt_connected_is_said_so(files):
     assert page.run("scene.relax", LOGIN, satellite="garage") == said
     # The default is named in the same way when it's the one which isn't connected.
     away = _page(sessions={}, known=["bedroom"])
-    assert away.set_volume("general", 20, LOGIN) == {"success": False, "message": "bedroom isn't connected."}
+    assert away.set_volume("general", 20, LOGIN) == {"success": False, "message": "Bedroom isn't connected."}
     assert away.music_state() == {"available": False, "why": "No satellite is connected just now."}
     assert away.home_state() == {"available": False, "message": page_module.NO_HOME}
     assert away.cover() is None and away.state()["volumes"] == {}
@@ -2991,7 +2991,7 @@ def test_the_page_asks_after_the_satellite_it_names(served):
     _ask(served, "/api/volume", {"category": "general", "percent": 5, "satellite": "kitchen"}, X_Nova="page")
     assert served.brain.sessions["kitchen"].volume.levels["general"] == 5
     said = json.loads(_ask(served, "/api/mute", {"muted": True, "satellite": "porch"}, X_Nova="page")[2])
-    assert said == {"success": False, "message": "porch isn't connected."}
+    assert said == {"success": False, "message": "Porch isn't connected."}
 
 
 def test_an_alarm_is_never_set_for_a_satellite_the_brain_doesnt_know(files):
@@ -3044,7 +3044,7 @@ def test_run_on_the_page_runs_a_routine_on_its_own_satellite(files):
 
 def test_a_satellite_which_doesnt_exist_is_handled_everywhere(served):
     ghost = "ghost"
-    said = {"success": False, "message": "ghost isn't connected."}
+    said = {"success": False, "message": "Ghost isn't connected."}
 
     def post(path, body):
         return json.loads(_ask(served, path, {**body, "satellite": ghost}, X_Nova="page")[2])
@@ -3085,7 +3085,7 @@ def test_a_satellite_is_removed_or_made_the_default_on_the_page(served):
     # The kitchen wasn't connected, so nothing could empty its copy.
     assert said == [{"success": True, "message": "Removed kitchen. It wasn't connected, so it still has a copy of its "
                                                  "alarms for the next week - wipe it or connect it before switching it on."},
-                    {"success": True, "message": "hall is the default now."},
+                    {"success": True, "message": "Hall is the default now."},
                     {"success": False, "message": "There's no satellite called ghost."},
                     {"success": False, "message": "There's no satellite called ghost."}]
     assert served.brain.known == ["hall", "bedroom"]
@@ -3113,12 +3113,12 @@ def test_a_satellite_is_marked_as_travelling_with_the_user_and_logged(files, tmp
     assert [s["travels"] for s in page.state()["satellites"]] == [False, False]
 
     with caplog.at_level(logging.INFO):
-        assert page.set_travels("car", True, LOGIN) == {"success": True, "message": "car travels with you now."}
+        assert page.set_travels("car", True, LOGIN) == {"success": True, "message": "Car travels with you now."}
     assert f"Settings page: {LOGIN} made the car satellite travel with the user" in caplog.text
     assert journeys.travels("car") and not journeys.travels("bedroom")
     assert {s["name"]: s["travels"] for s in page.state()["satellites"]} == {"bedroom": False, "car": True}
 
-    assert page.set_travels("car", False, LOGIN) == {"success": True, "message": "car stays at home now."}
+    assert page.set_travels("car", False, LOGIN) == {"success": True, "message": "Car stays at home now."}
     assert not journeys.travels("car")
     assert [s["travels"] for s in page.state()["satellites"]] == [False, False]
 
@@ -3190,7 +3190,7 @@ def test_the_travels_route_needs_the_pages_own_header(served, tmp_path):
     assert _ask(served, "/api/satellites/travels", {"name": "bedroom", "on": True})[0] == 403
     assert not served.brain.journeys.travels("bedroom")
     said = json.loads(_ask(served, "/api/satellites/travels", {"name": "bedroom", "on": True}, X_Nova="page")[2])
-    assert said == {"success": True, "message": "bedroom travels with you now."}
+    assert said == {"success": True, "message": "Bedroom travels with you now."}
     assert served.brain.journeys.travels("bedroom")
 
 
@@ -3208,6 +3208,32 @@ def _three(tmp_path):
     rooms.set_called("pc", ["Desk"])
     sessions = {"home-assistant": FakeSession(), "pc": FakeSession(), "mac": FakeSession()}
     return _page(sessions=sessions, rooms=rooms)
+
+
+def test_an_answer_names_a_satellite_as_its_row_on_the_page_is_headed(files, tmp_path):
+    # A toast said "pc is the default now." under a row headed "Desk", and "home-assistant" of one headed "The Pi".
+    page = _three(tmp_path)
+    assert page.make_default("pc", LOGIN) == {"success": True, "message": "Desk is the default now."}
+    assert page.make_default("mac", LOGIN)["message"] == "The Mac is the default now."
+    assert page.hear_voice(1.0, LOGIN, "home-assistant")["message"] == "That's being said on the Pi."
+    page.brain.sessions.pop("mac")
+    assert page.set_muted(True, LOGIN, "mac") == {"success": False, "message": "The Mac isn't connected."}
+    # Removed, it is said as it was until then.
+    assert page.remove_satellite("home-assistant", LOGIN)["message"] == "Removed the Pi."
+    # A name which is only a machine's, for one the brain has no other word for yet, is written as the page writes it.
+    bare = _page(sessions={"bedroom": FakeSession(), "pc": FakeSession()})
+    assert bare.make_default("pc", LOGIN)["message"] == "PC is the default now."
+    assert bare.make_default("bedroom", LOGIN)["message"] == "Bedroom is the default now."
+    # A name nothing is known by is said as it was sent.
+    assert bare.make_default("ghost", LOGIN)["message"] == "There's no satellite called ghost."
+
+
+def test_other_names_just_given_are_said_of_the_name_a_satellite_had_until_then(files, tmp_path):
+    # Said by the new one it would be "Desk is also called Desk and Study."
+    rooms = _rooms(tmp_path, ("pc", "pc", True))
+    page = _page(sessions={"pc": FakeSession()}, rooms=rooms)
+    assert page.set_called("pc", "Desk, Study", LOGIN)["message"] == "The PC is also called Desk and Study."
+    assert page.set_called("pc", "", LOGIN)["message"] == "Desk has no other names now."
 
 
 def test_satellites_say_machine_called_and_notes(files, tmp_path):
@@ -3289,11 +3315,11 @@ def test_the_page_shows_and_saves_the_sound_when_a_satellite_is_ready(files, tmp
     # On until he says otherwise, for every satellite whatever it can do.
     assert page.state()["satellites"][0]["ready_sound"] is True
     with caplog.at_level(logging.INFO):
-        assert page.set_ready_sound("pc", False, LOGIN) == {"success": True, "message": "pc won't play a sound when it's ready."}
+        assert page.set_ready_sound("pc", False, LOGIN) == {"success": True, "message": "The PC won't play a sound when it's ready."}
     assert page.brain.rooms.ready_sound("pc") is False
     assert page.state()["satellites"][0]["ready_sound"] is False
     assert f"Settings page: {LOGIN} switched off the sound when the pc satellite is ready" in caplog.text
-    assert page.set_ready_sound("pc", True, LOGIN)["message"] == "pc plays a sound when it's ready."
+    assert page.set_ready_sound("pc", True, LOGIN)["message"] == "The PC plays a sound when it's ready."
     assert page.brain.rooms.ready_sound("pc") is True
     assert page.set_ready_sound("ghost", True, LOGIN)["success"] is False
     assert page.set_ready_sound("pc", "false", LOGIN) == {"success": False, "message": "That didn't make sense."}
@@ -3365,12 +3391,12 @@ def test_route_saves_and_tells_the_satellite(files, tmp_path, make_config, caplo
     heard = []
     page.brain.rooms.on_music_in_change(lambda name, value: heard.append((name, value)))
     with caplog.at_level(logging.INFO):
-        assert page.set_music_in("pc", "feishin", LOGIN) == {"success": True, "message": "pc plays its music in Feishin now."}
+        assert page.set_music_in("pc", "feishin", LOGIN) == {"success": True, "message": "The PC plays its music in Feishin now."}
     assert page.brain.rooms.music_in("pc") == "feishin" and heard == [("pc", "feishin")]
     assert f"Settings page: {LOGIN} set the pc satellite to play its music in feishin" in caplog.text
     # The satellite is sent its state at once, with no restart, and only that one.
     assert (pc.states_sent, page.brain.sessions["mac"].states_sent) == (1, 0)
-    assert page.set_music_in("pc", "nova", LOGIN)["message"] == "pc plays its music in Nova now."
+    assert page.set_music_in("pc", "nova", LOGIN)["message"] == "The PC plays its music in Nova now."
     assert page.brain.rooms.music_in("pc") == "nova" and pc.states_sent == 2
     # One which isn't connected is sent it as it connects.
     page.brain.sessions.pop("pc")
@@ -3413,17 +3439,17 @@ def test_the_music_in_route_needs_the_pages_own_header(served, tmp_path, make_co
     assert _ask(served, "/api/satellites/music-in", body)[0] == 403
     assert served.brain.rooms.music_in("pc") == "nova"
     said = json.loads(_ask(served, "/api/satellites/music-in", body, X_Nova="page")[2])
-    assert said == {"success": True, "message": "pc plays its music in Feishin now."}
+    assert said == {"success": True, "message": "The PC plays its music in Feishin now."}
     assert served.brain.rooms.music_in("pc") == "feishin"
 
 
 def test_set_opens_saves_the_switch(files, tmp_path, caplog):
     page = _opening(tmp_path)
     with caplog.at_level(logging.INFO):
-        assert page.set_opens("pc", False, LOGIN) == {"success": True, "message": "pc won't open things now."}
+        assert page.set_opens("pc", False, LOGIN) == {"success": True, "message": "The PC won't open things now."}
     assert page.brain.rooms.opens_things("pc") is False
     assert f"Settings page: {LOGIN} stopped the pc satellite opening things" in caplog.text
-    assert page.set_opens("pc", True, LOGIN)["message"] == "pc opens things now."
+    assert page.set_opens("pc", True, LOGIN)["message"] == "The PC opens things now."
     assert page.brain.rooms.opens_things("pc") is True
     assert page.set_opens("ghost", True, LOGIN)["success"] is False
     assert page.set_opens("pc", "false", LOGIN) == {"success": False, "message": "That didn't make sense."}
@@ -3433,26 +3459,26 @@ def test_a_shortcut_is_saved_as_written_and_sent_at_once(files, tmp_path, caplog
     page = _opening(tmp_path)
     with caplog.at_level(logging.INFO):
         assert page.set_shortcut("pc", "Alt+CTRL+N", LOGIN) == {"success": True,
-                                                              "message": "pc listens on Ctrl+Alt+N now."}
+                                                              "message": "The PC listens on Ctrl+Alt+N now."}
     # In the one form the app reads, whatever order and case it was typed in.
     assert page.brain.rooms.shortcut("pc") == "ctrl+alt+n"
     assert page.brain.sessions["pc"].states_sent == 1 and page.brain.sessions["mac"].states_sent == 0
     assert f"Settings page: {LOGIN} set the shortcut of the pc satellite to ctrl+alt+n" in caplog.text
-    assert page.set_shortcut("pc", " shift + F5 ", LOGIN)["message"] == "pc listens on Shift+F5 now."
+    assert page.set_shortcut("pc", " shift + F5 ", LOGIN)["message"] == "The PC listens on Shift+F5 now."
     assert page.brain.rooms.shortcut("pc") == "shift+f5" and page.brain.sessions["pc"].states_sent == 2
 
 
 def test_a_shortcut_for_a_satellite_which_is_away_is_saved_for_when_it_is_back(files, tmp_path):
     rooms = _rooms(tmp_path, ("pc", "pc", True))
     page = _page(sessions={}, known=["pc"], rooms=rooms)
-    assert page.set_shortcut("pc", "ctrl+alt+m", LOGIN) == {"success": True, "message": "pc listens on Ctrl+Alt+M now."}
+    assert page.set_shortcut("pc", "ctrl+alt+m", LOGIN) == {"success": True, "message": "The PC listens on Ctrl+Alt+M now."}
     assert rooms.shortcut("pc") == "ctrl+alt+m"
 
 
 def test_an_empty_shortcut_is_none(files, tmp_path, caplog):
     page = _opening(tmp_path)
     with caplog.at_level(logging.INFO):
-        assert page.set_shortcut("pc", "  ", LOGIN) == {"success": True, "message": "pc has no shortcut now."}
+        assert page.set_shortcut("pc", "  ", LOGIN) == {"success": True, "message": "The PC has no shortcut now."}
     # Kept as none, which isn't the default it started as.
     assert page.brain.rooms.shortcut("pc") == "" and page.brain.sessions["pc"].states_sent == 1
     assert f"Settings page: {LOGIN} took away the shortcut of the pc satellite" in caplog.text
@@ -3524,7 +3550,7 @@ def test_app_names_saved_and_checked(files, tmp_path, caplog):
     rooms = page.brain.rooms
     with caplog.at_level(logging.INFO):
         said = page.set_app_names("pc", " GTA = Grand Theft Auto V Enhanced, FC = ea sports fc 25 ,", LOGIN)
-    assert said == {"success": True, "message": "pc has 2 other names for apps."}
+    assert said == {"success": True, "message": "The PC has 2 other names for apps."}
     # Kept as said by the alias's plain form, with the app's name as it's listed.
     assert rooms.app_names("pc") == {"gta": "Grand Theft Auto V Enhanced", "fc": "EA SPORTS FC™ 25"}
     assert page.state()["satellites"][0]["app_names"] == rooms.app_names("pc")
@@ -3541,7 +3567,8 @@ def test_app_names_saved_and_checked(files, tmp_path, caplog):
     assert rooms.app_names("pc") == {"ow": "Overwatch"}
     assert kept != rooms.app_names("pc")
     # Empty clears them.
-    assert page.set_app_names("pc", "", LOGIN) == {"success": True, "message": "pc has no other names for apps now."}
+    assert page.set_app_names("pc", "", LOGIN) == {
+        "success": True, "message": "Nathaniel's PC has no other names for apps now."}
     assert rooms.app_names("pc") == {}
     assert page.set_app_names("ghost", "GTA = Overwatch", LOGIN)["success"] is False
     assert page.set_app_names("pc", 3, LOGIN) == {"success": False, "message": "That didn't make sense."}
@@ -3567,7 +3594,7 @@ def test_the_pc_choice_is_shown_only_with_more_than_one_pc(files, tmp_path, capl
         {"device": "desk", "name": "Desk"}, {"device": "laptop", "name": "Laptop"}]
     assert two.state()["satellites"][0]["pc_device"] is None
     with caplog.at_level(logging.INFO):
-        assert two.set_pc("pc", "laptop", LOGIN) == {"success": True, "message": "pc is the Laptop PC now."}
+        assert two.set_pc("pc", "laptop", LOGIN) == {"success": True, "message": "The PC is the Laptop PC now."}
     assert two.state()["satellites"][0]["pc_device"] == "laptop"
     assert two.set_pc("pc", "nowhere", LOGIN)["success"] is False
     assert two.brain.rooms.pc_device("pc") == "laptop"
@@ -3630,7 +3657,7 @@ def test_set_called_saves_trimmed_names(files, tmp_path, caplog):
     page = _page(rooms=rooms)
     with caplog.at_level(logging.INFO):
         assert page.set_called("bedroom", "Desk, , computer ", LOGIN) == {
-            "success": True, "message": "bedroom is also called Desk and computer."}
+            "success": True, "message": "The Pi is also called Desk and computer."}
     assert rooms.called("bedroom") == ["Desk", "computer"]
     assert page.state()["satellites"][0]["called"] == ["Desk", "computer"]
     assert f"Settings page: {LOGIN} gave the bedroom satellite the other names ['Desk', 'computer']" in caplog.text
@@ -3639,7 +3666,7 @@ def test_set_called_saves_trimmed_names(files, tmp_path, caplog):
     # What it said about itself is left alone.
     assert rooms.machine("bedroom") == "pi"
     # One name is said as one.
-    assert page.set_called("bedroom", "Study", LOGIN)["message"] == "bedroom is also called Study."
+    assert page.set_called("bedroom", "Study", LOGIN)["message"] == "Desk is also called Study."
 
 
 def test_set_called_refuses_too_many_or_too_long(files, tmp_path):
@@ -3755,7 +3782,7 @@ def test_set_called_empty_clears(files, tmp_path, caplog):
     rooms.set_called("bedroom", ["Desk", "Study"])
     page = _page(rooms=rooms)
     with caplog.at_level(logging.INFO):
-        assert page.set_called("bedroom", "", LOGIN) == {"success": True, "message": "bedroom has no other names now."}
+        assert page.set_called("bedroom", "", LOGIN) == {"success": True, "message": "Desk has no other names now."}
     assert rooms.called("bedroom") == []
     assert f"Settings page: {LOGIN} cleared the other names of the bedroom satellite" in caplog.text
     # Only commas and spaces left is the same as nothing.
@@ -3770,7 +3797,7 @@ def test_the_called_route_needs_the_pages_own_header(served, tmp_path):
     assert served.brain.rooms.called("bedroom") == []
     said = json.loads(_ask(served, "/api/satellites/called", {"name": "bedroom", "called": "Desk, Study"},
                            X_Nova="page")[2])
-    assert said == {"success": True, "message": "bedroom is also called Desk and Study."}
+    assert said == {"success": True, "message": "The Pi is also called Desk and Study."}
     assert served.brain.rooms.called("bedroom") == ["Desk", "Study"]
 
 
@@ -6449,7 +6476,7 @@ def test_switching_can_approve_on_needs_an_approval_and_off_doesnt(approving):
     assert listed["trusted_until"] is None and listed["recent"] == []
     sent = len(approving.ntfy.sent)
     assert approving.post("/api/approvals/can-approve", {"name": "pc", "on": False}) == (
-        200, {"success": True, "message": "pc won't be asked to approve now."})
+        200, {"success": True, "message": "The PC won't be asked to approve now."})
     assert len(approving.ntfy.sent) == sent and approving.rooms.can_approve("pc") is False
     said = approving.asked("/api/approvals/can-approve", {"name": "pc", "on": True}, approving.refuse)
     assert said == (200, {"success": False, "message": NEEDS_OK})
@@ -6457,7 +6484,7 @@ def test_switching_can_approve_on_needs_an_approval_and_off_doesnt(approving):
     assert approving.rooms.can_approve("pc") is False
     said = approving.asked("/api/approvals/can-approve", {"name": "pc", "on": True},
                            approving.approve_with(approving.phones[0]))
-    assert said == (200, {"success": True, "message": "pc can approve now."})
+    assert said == (200, {"success": True, "message": "The PC can approve now."})
     assert approving.rooms.can_approve("pc") is True
     # Switched off and on again, it asks again, though the trust window is open.
     assert approving.post("/api/approvals/can-approve", {"name": "pc", "on": False})[1]["success"]

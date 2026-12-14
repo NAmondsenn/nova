@@ -378,6 +378,10 @@ CLIPS_KEPT = 4
 # there's no such satellite, which would send the user looking for one.
 SATELLITES_UNREADABLE = "The satellites' file can't be read, so nothing was changed."
 
+# A satellite's machine name which is only the kind of machine, as it's written - for one with no other word
+# for it yet, as the page's MACHINE_NAMES has it. See SettingsPage._said.
+_MACHINE_NAMES = {"pc": "PC", "pi": "Pi", "mac": "Mac"}
+
 # How many other names a satellite can be given on the page, and how long each can be - so
 # the box stays something to read, and what's said in a reply stays short.
 MOST_CALLED = 5
@@ -933,12 +937,30 @@ class SettingsPage:
         except (OSError, ValueError):
             return self.brain.session_for(satellite) if satellite else None, satellite
 
-    @staticmethod
-    def _not_connected(name: Optional[str]) -> Dict:
+    def _said(self, name: str) -> str:
+        """
+        Args:
+            name: A satellite's name.
+
+        Returns:
+            It as an answer to the page names it in the middle of a sentence: as it's said (see
+            Brain.spoken_name) - "the PC", "Desk" - which is how the page names it everywhere. One
+            with no word but a machine name which is only the kind of machine is written as that
+            is, "PC", as the page's MACHINE_NAMES has it.
+        """
+        spoken = self.brain.spoken_name(name)
+        return _MACHINE_NAMES.get(name, spoken) if spoken == name else spoken
+
+    def _named(self, name: str) -> str:
+        """The same to start a sentence with, as the page heads its row: "The PC", "Desk"."""
+        said = self._said(name)
+        return said[:1].upper() + said[1:]
+
+    def _not_connected(self, name: Optional[str]) -> Dict:
         """What to say when a change is for a satellite which isn't connected."""
         if name is None:
             return {"success": False, "message": "There's no satellite to do that on."}
-        return {"success": False, "message": f"{name} isn't connected."}
+        return {"success": False, "message": f"{self._named(name)} isn't connected."}
 
     def _satellites(self, names: List[str]) -> List[Dict]:
         """
@@ -1685,7 +1707,7 @@ class SettingsPage:
         if not session.hear_voice(float(speed)):
             return {"success": False, "message": "Nova's busy - try again in a moment."}
         logger.info(f"Settings page: {who} heard the speaking speed {speed:g} on the {name} satellite")
-        return {"success": True, "message": f"That's being said on {name}."}
+        return {"success": True, "message": f"That's being said on {self._said(name)}."}
 
     def set_muted(self, muted: bool, who: str, satellite: Optional[str] = None) -> Dict:
         """Mutes or unmutes a satellite's microphone - see Session.set_muted."""
@@ -2796,7 +2818,7 @@ class SettingsPage:
             # Removed since.
             return missing
         logger.info(f"Settings page: {who} gave the {name} satellite a new password")
-        return {"success": True, "message": f"{name} has a new password. It's shown only this once.",
+        return {"success": True, "message": f"{self._named(name)} has a new password. It's shown only this once.",
                 "password": password}
 
     def opened_at(self, host: Optional[str], proto: Optional[str]):
@@ -2835,6 +2857,8 @@ class SettingsPage:
         names = self._satellite_names()
         if names is None:
             return {"success": False, "message": SATELLITES_UNREADABLE}
+        # Said as it was until now: once removed, nothing is known of it but its name.
+        said_as = self._said(name) if name in names else None
         with self._removing:
             emptied = self.brain.remove_satellite(name) if name in names else None
         if emptied is None:
@@ -2852,7 +2876,7 @@ class SettingsPage:
             except OSError as e:
                 logger.error(f"Settings page: couldn't save that the removed {name} satellite no longer "
                              f"travels with the user: {e}")
-        said = f"Removed {name}."
+        said = f"Removed {said_as}."
         if not emptied:
             # Said whatever the question said, which was asked from what the page
             # last heard - connected then, it may have gone since.
@@ -2915,7 +2939,7 @@ class SettingsPage:
             # Removed since.
             return missing
         logger.info(f"Settings page: {who} made the {name} satellite the default")
-        return {"success": True, "message": f"{name} is the default now."}
+        return {"success": True, "message": f"{self._named(name)} is the default now."}
 
     def set_travels(self, name, on, who: str) -> Dict:
         """
@@ -2950,8 +2974,9 @@ class SettingsPage:
             return {"success": False, "message": "That couldn't be saved."}
         logger.info(f"Settings page: {who} {'made' if on else 'stopped making'} the {name} satellite "
                     f"travel with the user")
+        named = self._named(name)
         return {"success": True,
-                "message": f"{name} travels with you now." if on else f"{name} stays at home now."}
+                "message": f"{named} travels with you now." if on else f"{named} stays at home now."}
 
     def set_called(self, name, called, who: str) -> Dict:
         """
@@ -3008,6 +3033,8 @@ class SettingsPage:
             other = taken.get(satellite_names.plain(each))
             if other is not None:
                 return {"success": False, "message": f"{each} is already what you call {other}."}
+        # Said by the name it had until now, as one just given would be "Desk is also called Desk.".
+        named = self._named(name)
         try:
             rooms.set_called(name, given)
         except OSError as e:
@@ -3015,9 +3042,9 @@ class SettingsPage:
             return {"success": False, "message": "That couldn't be saved."}
         if not given:
             logger.info(f"Settings page: {who} cleared the other names of the {name} satellite")
-            return {"success": True, "message": f"{name} has no other names now."}
+            return {"success": True, "message": f"{named} has no other names now."}
         logger.info(f"Settings page: {who} gave the {name} satellite the other names {given!r}")
-        return {"success": True, "message": f"{name} is also called {satellite_names.listed(given, 'and')}."}
+        return {"success": True, "message": f"{named} is also called {satellite_names.listed(given, 'and')}."}
 
     def set_opens(self, name, on, who: str) -> Dict:
         """
@@ -3046,7 +3073,8 @@ class SettingsPage:
             return {"success": False, "message": "That couldn't be saved."}
         logger.info(f"Settings page: {who} {'let' if on else 'stopped'} the {name} satellite "
                     f"{'open' if on else 'opening'} things")
-        return {"success": True, "message": f"{name} opens things now." if on else f"{name} won't open things now."}
+        named = self._named(name)
+        return {"success": True, "message": f"{named} opens things now." if on else f"{named} won't open things now."}
 
     def set_ready_sound(self, name, on, who: str) -> Dict:
         """
@@ -3074,8 +3102,9 @@ class SettingsPage:
             logger.error(f"Settings page: couldn't save whether the {name} satellite plays a sound when it's ready: {e}")
             return {"success": False, "message": "That couldn't be saved."}
         logger.info(f"Settings page: {who} switched {'on' if on else 'off'} the sound when the {name} satellite is ready")
+        named = self._named(name)
         return {"success": True,
-                "message": f"{name} plays a sound when it's ready." if on else f"{name} won't play a sound when it's ready."}
+                "message": f"{named} plays a sound when it's ready." if on else f"{named} won't play a sound when it's ready."}
 
     def set_music_in(self, name, value, who: str) -> Dict:
         """
@@ -3117,7 +3146,8 @@ class SettingsPage:
         if session is not None:
             session.send_state()
         logger.info(f"Settings page: {who} set the {name} satellite to play its music in {value}")
-        return {"success": True, "message": f"{name} plays its music in {'Feishin' if value == 'feishin' else 'Nova'} now."}
+        return {"success": True,
+                "message": f"{self._named(name)} plays its music in {'Feishin' if value == 'feishin' else 'Nova'} now."}
 
     def set_shortcut(self, name, text, who: str) -> Dict:
         """
@@ -3156,9 +3186,9 @@ class SettingsPage:
             session.send_state()
         if chosen is None:
             logger.info(f"Settings page: {who} took away the shortcut of the {name} satellite")
-            return {"success": True, "message": f"{name} has no shortcut now."}
+            return {"success": True, "message": f"{self._named(name)} has no shortcut now."}
         logger.info(f"Settings page: {who} set the shortcut of the {name} satellite to {written}")
-        return {"success": True, "message": f"{name} listens on {shortcut.shown(chosen)} now."}
+        return {"success": True, "message": f"{self._named(name)} listens on {shortcut.shown(chosen)} now."}
 
     def set_app_names(self, name, text, who: str) -> Dict:
         """
@@ -3188,7 +3218,7 @@ class SettingsPage:
             return {"success": False, "message": f"That's more than {MOST_APP_NAMES} names."}
         apps = self.brain.computers.apps(name)
         # As it's said mid-sentence, "the PC" or the name he gave it.
-        spoken = self.brain.spoken_name(name)
+        spoken = self._said(name)
         given: Dict[str, str] = {}
         for pair in pairs:
             alias, _, app = (part.strip() for part in pair.partition("="))
@@ -3210,9 +3240,9 @@ class SettingsPage:
             return {"success": False, "message": "That couldn't be saved."}
         if not given:
             logger.info(f"Settings page: {who} cleared the app names of the {name} satellite")
-            return {"success": True, "message": f"{name} has no other names for apps now."}
+            return {"success": True, "message": f"{self._named(name)} has no other names for apps now."}
         logger.info(f"Settings page: {who} gave the {name} satellite {len(given)} other names for apps")
-        return {"success": True, "message": f"{name} has {len(given)} other names for apps."}
+        return {"success": True, "message": f"{self._named(name)} has {len(given)} other names for apps."}
 
     def set_pc(self, name, device, who: str) -> Dict:
         """
@@ -3250,7 +3280,7 @@ class SettingsPage:
             logger.error(f"Settings page: couldn't save which PC the {name} satellite is: {e}")
             return {"success": False, "message": "That couldn't be saved."}
         logger.info(f"Settings page: {who} chose which PC the {name} satellite is")
-        return {"success": True, "message": f"{name} is the {chosen['name']} PC now."}
+        return {"success": True, "message": f"{self._named(name)} is the {chosen['name']} PC now."}
 
     # The clock displays. Their file keeps its own lock, as the satellites' passwords
     # do, so none of these holds _saving either. See docs/decisions/0013.
@@ -3678,7 +3708,7 @@ class SettingsPage:
             return {"success": False, "message": f"There's no satellite called {name}."}
         rooms = self.brain.rooms
         if not rooms.approves(name):
-            return {"success": False, "message": f"{name} can't approve."}
+            return {"success": False, "message": f"{self._named(name)} can't approve."}
         if on and not rooms.can_approve(name):
             refused = self._approve_change(approvals, f"Let {self.brain.spoken_name(name)} approve", who)
             if refused:
@@ -3689,7 +3719,8 @@ class SettingsPage:
             logger.error(f"Settings page: couldn't save whether the {name} satellite approves: {e}")
             return {"success": False, "message": "That couldn't be saved."}
         logger.info(f"Settings page: {who} {'let' if on else 'stopped'} the {name} satellite approve")
-        return {"success": True, "message": f"{name} can approve now." if on else f"{name} won't be asked to approve now."}
+        named = self._named(name)
+        return {"success": True, "message": f"{named} can approve now." if on else f"{named} won't be asked to approve now."}
 
     # The page's password, for NPM
 
