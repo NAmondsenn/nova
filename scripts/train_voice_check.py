@@ -34,7 +34,8 @@ scored again is counted on its own line. The
 recordings are always trained on, and each run gives the same results as the last.
 Then it trains on everything and saves the check, readable by you only, as
 ~/.local/share/nova/voice_check.json, keeping the one before as voice_check.json.previous
-and the one before that as voice_check.json.previous-2.
+and the one before that as voice_check.json.previous-2 - and the last one saved without
+--force as voice_check.json.passed, however many forced ones come after it.
 The satellite loads it when it starts - any start, so a check which kept under 90% of the
 held-back requests isn't saved at all, unless --force says to. That is judged at how sure
 the check must be as the settings page last told the satellite, which it keeps - or at 0.2,
@@ -325,6 +326,9 @@ def enough_kept(kept: int, reached: int, force: bool, show: Callable[[str], None
         show: Shows the user a line.
         guard: That setting.
 
+    Returns:
+        Whether it kept enough - False for a check saved only as it's forced.
+
     Raises:
         ValueError: It kept under KEEP_AT_LEAST of them, or there were none to tell by,
             and it isn't forced.
@@ -335,11 +339,12 @@ def enough_kept(kept: int, reached: int, force: bool, show: Callable[[str], None
         problem = (f"kept only {_share(kept, reached, 'held-back requests')} at {guard}, "
                    f"under {round(100 * KEEP_AT_LEAST)}%")
     else:
-        return
+        return True
     if not force:
         raise ValueError(f"{problem}, so the check wasn't saved, as it could stop you - check the labels, or "
                          f"run it again with --force to save it anyway")
     show(f"{problem[0].upper()}{problem[1:]}, but saving the check anyway, as --force says.")
+    return False
 
 
 def keep_previous(check_path: str) -> Optional[str]:
@@ -370,6 +375,32 @@ def keep_previous(check_path: str) -> Optional[str]:
         pass
     storage.save_text(previous, text)
     return previous
+
+
+def keep_last_passed(check_path: str, data: Optional[dict]) -> Optional[str]:
+    """
+    Keeps the last check saved without --force as check_path + ".passed", which forced ones
+    never replace - kept two back alone, three forced in a row would lose it. A check from
+    before there was such a file is taken for one, at the first forced save after it.
+
+    Args:
+        check_path: Where the check is saved - after keep_previous has kept the one before.
+        data: The check just saved, if it was saved without --force; None if forced.
+
+    Returns:
+        Where the last check saved without --force is, if it isn't the one just saved.
+
+    Raises:
+        OSError: It couldn't be kept.
+    """
+    passed = check_path + ".passed"
+    if data is not None:
+        voice_check.save(data, passed)
+        return None
+    if not os.path.exists(passed) and os.path.exists(check_path + ".previous"):
+        with open(check_path + ".previous") as file:
+            storage.save_text(passed, file.read())
+    return passed if os.path.exists(passed) else None
 
 
 def _wavs(folder: str) -> List[str]:
@@ -432,7 +463,7 @@ def train(wake_folder: str, labels_path: str, check_path: str, model: str, extra
     requests = [extract(os.path.join(clips_folder, name)) for name in pos]
     false_wakes = [extract(os.path.join(clips_folder, name)) for name in neg]
 
-    enough_kept(*held_back(recordings, requests, false_wakes, rounds, fit, show, guard), force, show, guard)
+    passed = enough_kept(*held_back(recordings, requests, false_wakes, rounds, fit, show, guard), force, show, guard)
 
     pipeline = fit(*training_set(recordings[0] + requests, recordings[1] + false_wakes))
     counts = {HEY_NOVA_FOLDER: len(hey_nova), NOT_HEY_NOVA_FOLDER: len(not_hey_nova), "pos": len(pos),
@@ -440,11 +471,15 @@ def train(wake_folder: str, labels_path: str, check_path: str, model: str, extra
     data = voice_check.from_pipeline(pipeline, model, counts)
     previous = keep_previous(check_path)
     voice_check.save(data, check_path)
+    last_passed = keep_last_passed(check_path, data if passed else None)
     show(f"Trained on {len(hey_nova)} recordings of \"Hey Nova\", {len(not_hey_nova)} of other sounds, "
          f"{len(pos)} clips marked pos and {len(neg)} marked neg - {dropped} marked drop and {unlisted} not "
          f"listed were left out.")
     show(f"Saved the check as {check_path}{f', and kept the last one as {previous}' if previous else ''}. "
          f"Restart Nova to use it.")
+    if last_passed:
+        show(f"The last check saved without --force is kept as {last_passed} - put it back as {check_path} if "
+             f"this one stops you.")
     return data
 
 

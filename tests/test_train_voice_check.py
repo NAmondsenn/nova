@@ -10,6 +10,7 @@ anywhere they aren't.
 
 import datetime
 import importlib.util
+import json
 import os
 import stat
 import types
@@ -235,18 +236,22 @@ def test_it_trains_from_the_labels_says_how_held_back_clips_did_and_writes_the_c
     assert check.score(_features(1.0, 1)[None]) > 0.5
     assert check.score(_features(-1.0, 2)[None]) < 0.5
 
-    # Nothing it read was deleted, or changed - the check is all that's new.
+    # Nothing it read was deleted, or changed - the check, and its copy as the last saved
+    # without --force, are all that's new.
     after = _everything(tmp_path)
-    after.pop(os.path.relpath(check_path, tmp_path))
+    written = after.pop(os.path.relpath(check_path, tmp_path))
+    assert zlib.crc32(after.pop(os.path.relpath(check_path, tmp_path) + ".passed")) == zlib.crc32(written)
     assert after == before
 
 
 class FakeFit:
     """Stands in for openWakeWord's trainer, keeping what each round was trained on - its check gives every moment one score."""
 
-    def __init__(self, score=1.0):
+    def __init__(self, score=1.0, bias=0.0):
         self.trained = []
         self.score = score
+        # Saved as the check's bias, so one check can be told from another.
+        self.bias = bias
 
     def __call__(self, features, labels):
         # Each made-up moment is filled with its file's number, so it can be told whose it was.
@@ -260,7 +265,7 @@ class FakeFit:
         # Indexed as a pipeline is, for the check saved at the end: its scaler, then its regression.
         size = FRAMES * FEATURES
         return [types.SimpleNamespace(mean_=np.zeros(size), scale_=np.ones(size)),
-                types.SimpleNamespace(coef_=np.zeros((1, size)), intercept_=np.zeros(1),
+                types.SimpleNamespace(coef_=np.zeros((1, size)), intercept_=np.full(1, self.bias),
                                       classes_=np.array([0, 1]))][index]
 
 
@@ -384,6 +389,61 @@ def test_the_check_before_the_last_is_kept_too(tmp_path):
     assert (tmp_path / "voice_check.json.previous").read_text() == '{"made": "last"}'
     assert (tmp_path / "voice_check.json.previous-2").read_text() == '{"made": "before"}'
     assert voice_check.load(str(check_path)) is not None
+
+
+def _forced(wake, labels, users, check_path, shown=None):
+    train.train(str(wake), str(labels), str(check_path), "hey_nova", Extract(users), rounds=4,
+                show=(shown.append if shown is not None else lambda line: None), fit=FakeFit(score=0.1), force=True)
+
+
+def _bias(path):
+    """Which check a file holds, by the bias FakeFit gave it."""
+    return json.loads(path.read_text())["bias"]
+
+
+def test_however_many_forced_checks_follow_it_the_last_check_saved_without_force_is_kept(tmp_path):
+    # Two back are kept, so three bad checks saved with --force in a row lost the last good one.
+    wake, labels, users = _wake_folder(tmp_path)
+    check_path = tmp_path / "voice_check.json"
+    train.train(str(wake), str(labels), str(check_path), "hey_nova", Extract(users), rounds=2,
+                show=lambda line: None, fit=FakeFit(bias=1.0))
+    shown = []
+
+    for _ in range(3):
+        _forced(wake, labels, users, check_path, shown)
+
+    assert [_bias(tmp_path / name) for name in ("voice_check.json", "voice_check.json.previous",
+                                                 "voice_check.json.previous-2")] == [0.0, 0.0, 0.0]
+    passed = tmp_path / "voice_check.json.passed"
+    assert _bias(passed) == 1.0
+    assert stat.S_IMODE(os.stat(passed).st_mode) == 0o600
+    assert (f"The last check saved without --force is kept as {passed} - put it back as {check_path} if this "
+            f"one stops you.") in shown
+
+
+def test_a_check_from_before_is_taken_for_the_last_saved_without_force_at_the_first_forced_save(tmp_path):
+    wake, labels, users = _wake_folder(tmp_path)
+    check_path = tmp_path / "voice_check.json"
+    check_path.write_text('{"made": "before"}')
+
+    for _ in range(3):
+        _forced(wake, labels, users, check_path)
+
+    assert (tmp_path / "voice_check.json.passed").read_text() == '{"made": "before"}'
+
+
+def test_a_check_saved_without_force_is_the_one_kept_from_then_on(tmp_path):
+    wake, labels, users = _wake_folder(tmp_path)
+    check_path = tmp_path / "voice_check.json"
+    check_path.write_text('{"made": "before"}')
+    _forced(wake, labels, users, check_path)
+    shown = []
+    train.train(str(wake), str(labels), str(check_path), "hey_nova", Extract(users), rounds=2,
+                show=shown.append, fit=FakeFit())
+
+    assert zlib.crc32((tmp_path / "voice_check.json.passed").read_bytes()) == zlib.crc32(check_path.read_bytes())
+    # It is the check just saved, so there's nothing to say about it.
+    assert not any("without --force" in line for line in shown)
 
 
 def test_with_no_check_before_there_is_nothing_kept(tmp_path):
