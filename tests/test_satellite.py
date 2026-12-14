@@ -3455,13 +3455,14 @@ def test_a_press_holding_the_microphone_open_is_kept_with_the_hour(brain, make, 
     assert storage.load_json(satellite.MIC_MUTE_FILE) == {"until": until, "devices": ["desk"]}
     made.longest_request = 30
     made._pressed()
-    assert wait_for(lambda: made._mic_held_open)
-    assert storage.load_json(satellite.MIC_MUTE_FILE) == {"until": until, "devices": ["desk"], "held_open": True,
-                                                          "opened": "desk"}
+    # The file is written just after the flag is set, so it is the file which is waited for.
+    assert wait_for(lambda: storage.load_json(satellite.MIC_MUTE_FILE) == {
+        "until": until, "devices": ["desk"], "held_open": True, "opened": "desk"})
+    assert made._mic_held_open
     brain.say("stop_listening")
     end_turn(brain)
-    assert wait_for(lambda: not made._mic_held_open)
-    assert storage.load_json(satellite.MIC_MUTE_FILE) == {"until": until, "devices": ["desk"]}
+    assert wait_for(lambda: storage.load_json(satellite.MIC_MUTE_FILE) == {"until": until, "devices": ["desk"]})
+    assert not made._mic_held_open
 
 
 def test_a_microphone_left_open_by_a_turn_which_didnt_finish_is_muted_again(brain, make, pc, monkeypatch, caplog):
@@ -3910,8 +3911,8 @@ def test_the_default_microphone_turned_on_by_hand_ends_the_mute_for_every_microp
     # The headset's own button, or Windows: the one programs hear is on by his hand.
     made.system_volume.mics["headset"] = False
     assert wait_for(lambda: made._mic_until is None)
-    assert made.system_volume.mics == {"desk": False, "headset": False}
-    assert not os.path.exists(satellite.MIC_MUTE_FILE)
+    assert wait_for(lambda: made.system_volume.mics == {"desk": False, "headset": False})
+    assert wait_for(lambda: not os.path.exists(satellite.MIC_MUTE_FILE))
     assert "turned back on by hand, so Nova's mute of it is over" in caplog.text
     assert mic_on_sounds(made) == []
 
@@ -4196,7 +4197,8 @@ def test_the_default_microphone_for_calls_is_muted_too_and_comes_back_with_the_r
     until = made._mic_until
     # At once, not at the hour's next slice: the mute itself wakes the look.
     assert wait_for(lambda: volume.mics == {"desk": True, "headset": True}, seconds=0.3)
-    assert storage.load_json(satellite.MIC_MUTE_FILE) == {"until": until, "devices": ["desk", "headset"]}
+    assert wait_for(lambda: storage.load_json(satellite.MIC_MUTE_FILE) == {"until": until,
+                                                                        "devices": ["desk", "headset"]})
     assert "The computer's default microphone for calls is another one, so it's muted too" in caplog.text
     assert wait_for(lambda: mic_on_sounds(made))
     assert volume.mics == {"desk": False, "headset": False}
@@ -4215,7 +4217,7 @@ def test_the_microphone_for_calls_turned_on_by_hand_ends_the_mute_as_the_default
     # The headset's own button: he means to be heard on his call.
     volume.mics["headset"] = False
     assert wait_for(lambda: made._mic_until is None)
-    assert volume.mics == {"desk": False, "headset": False} and mic_on_sounds(made) == []
+    assert wait_for(lambda: volume.mics == {"desk": False, "headset": False}) and mic_on_sounds(made) == []
     assert "turned back on by hand, so Nova's mute of it is over" in caplog.text
 
 
