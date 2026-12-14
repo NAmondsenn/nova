@@ -7401,7 +7401,8 @@ def test_a_reply_begun_before_the_voice_could_cut_in_is_listened_over_once_it_ca
     assert wait_for(lambda: len(pi.messages("play_stream")) >= 3, seconds=TURNS)
     assert _fades(pi, reply) == [(0.21, 0.05)] and _stopped(pi, reply)
     assert session.conversation.heard[2] == ("Hang on, what about Tuesday?", False)
-    assert session.conversation.started == [False, False, True]
+    # The turn after it may have begun by now: the satellite finishes the third reply as soon as it has it all.
+    assert session.conversation.started[:3] == [False, False, True]
     assert _listens_and_replies(pi)[:6] == ["play_stream", "listen", "play_stream", "listen", "listen",
                                             "play_stream"]
     assert wait_for(lambda: any(turn.get("cut_in") == "voice" for turn in _turns_logged()))
