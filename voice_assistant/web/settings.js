@@ -143,9 +143,18 @@ const NO_PLAYER = "Music needs a music player, which isn't set up. Choose Navidr
 // NO_HOME, word for word.
 const NO_HOME = "This needs Home Assistant, which isn't set up. Add its address under Everything else, and its token under Keys.";
 
-// What Nova's doing, in words. While it waits, it's waiting for its wake word, which
-// /api/state says.
+// What Nova's doing, in words. While it waits, what it waits for is the looked-after satellite's:
+// see waitingFor.
 const DOING = { listening: "Listening", thinking: "Thinking", speaking: "Speaking", offline: "Can't reach Nova" };
+
+// A satellite which isn't connected, and a push-to-talk computer waiting, as its row in Satellites says
+// it - and the masthead too, for the one looked after.
+const NOT_CONNECTED = "Not connected";
+const KEY_PRESS = "Waiting for a key press";
+// What the masthead and Sound and voice say before any satellite has been added.
+const NO_SATELLITE = "No satellite yet: add one under Satellites";
+// Sound and voice's note for a satellite not connected, which has no volumes to show.
+const NO_VOLUMES = "This satellite isn't connected, so its volumes can't be changed.";
 
 const VOLUMES = {
   general: { label: "Voice", icon: "i-voice" },
@@ -205,6 +214,11 @@ let muted = false;
 // after - or null for the default. The choice is only offered when there's more than one.
 let satellites = [];
 let chosen = null;
+// The looked-after satellite's own row in what /api/state last said, for what the masthead and the mute
+// row say: null when none has been added, and undefined while the satellites' file can't be read, which
+// leaves no telling. `satelliteSaid` is whether /api/state has said, for the one looked after now.
+let lookedAfter;
+let satelliteSaid = false;
 
 // The port the brain serves the clock displays on, as /api/state last said - 0 while it
 // doesn't - for the address a clock's new key is opened at.
@@ -556,6 +570,11 @@ async function load() {
     choose(null);
     return;
   }
+  // Nova names the one it answered for, which is the default's unless another is chosen.
+  lookedAfter = state.satellites_unreadable ? undefined
+    : satellites.find((satellite) => satellite.name === state.satellite)
+      || satellites.find((satellite) => satellite.default) || satellites[0] || null;
+  satelliteSaid = true;
   showActivity();
   showStatus(state.status);
   showSatellites(state);
@@ -1083,8 +1102,24 @@ function drawIfChanged(part, data, draw) {
 
 function showActivity() {
   document.getElementById("star").dataset.activity = activity in DOING ? activity : "idle";
-  document.getElementById("doing").textContent =
-    DOING[activity] || (muted ? "Microphone muted" : `Waiting for “${wakeWord}”`);
+  document.getElementById("doing").textContent = DOING[activity] || waitingFor();
+}
+
+// A satellite which isn't connected, by the name it's said by: "The PC isn't connected".
+function notConnected(satellite) {
+  return `${capitalised(spokenOf(satellite))} isn't connected`;
+}
+
+// What the looked-after satellite waits for, for the masthead while it does nothing else: nothing
+// before Nova has said, as a satellite not yet known may hear nothing at all; a key press at a
+// push-to-talk computer; its wake word, or its being muted, at one which listens for one. Nova says
+// "idle" for no satellite and for one not connected too, which are said as that.
+function waitingFor() {
+  if (!satelliteSaid) return "";
+  if (lookedAfter === null) return NO_SATELLITE;
+  if (lookedAfter && !lookedAfter.connected) return notConnected(lookedAfter);
+  if (lookedAfter && lookedAfter.push_to_talk) return KEY_PRESS;
+  return muted ? "Microphone muted" : `Waiting for “${wakeWord}”`;
 }
 
 function tile(about) {
@@ -1204,8 +1239,8 @@ function showSatellites(state) {
     const listening = satellite.wake_word ? `Listening for “${satellite.wake_word}”` : "Listening for its wake word";
     what.append(element("span",
       satellite.connected ? (DOING[satellite.activity] || (satellite.muted ? "Microphone muted"
-        : satellite.push_to_talk ? "Waiting for a key press" : listening))
-        : "Not connected", "detail"));
+        : satellite.push_to_talk ? KEY_PRESS : listening))
+        : NOT_CONNECTED, "detail"));
     // Said whatever it's doing, as saying the wake word it was set up with does nothing there.
     if (satellite.wake_word && satellite.wake_stand_in) {
       what.append(element("span", `“${satellite.wake_word}” is standing in, as this satellite has no model for the `
@@ -1723,6 +1758,9 @@ function closeDisplayKey() {
 // Looks after another satellite, showing what's its own from the start.
 function choose(name) {
   chosen = name;
+  // The masthead says nothing of what it waits for until Nova has said of this one.
+  satelliteSaid = false;
+  showActivity();
   for (const part of ["satellite-choice", "clock", "lights", "routines"]) delete drawn[part];
   for (const category of Object.keys(sliders)) {
     sliders[category].remove();
@@ -1740,10 +1778,25 @@ function choose(name) {
   loadHome();
 }
 
+// Why the looked-after satellite can't be muted, or null when it can: there's none, it isn't connected,
+// or it's a push-to-talk computer, which a press makes listen whatever the mute.
+function cantMute() {
+  if (lookedAfter === null) return "No satellite to mute yet";
+  if (lookedAfter && !lookedAfter.connected) return notConnected(lookedAfter);
+  if (lookedAfter && lookedAfter.push_to_talk) {
+    return `${capitalised(spokenOf(lookedAfter))} only listens when its key is pressed, so there's nothing to mute`;
+  }
+  return null;
+}
+
 function showMuted() {
-  document.getElementById("mute").checked = muted;
+  const why = satelliteSaid ? cantMute() : null;
+  const mute = document.getElementById("mute");
+  mute.checked = muted;
+  // Off too with no volumes, which a satellite whose file can't be read has none of either.
+  if (stateSaid) mute.disabled = why !== null || Object.keys(stateSaid.volumes).length === 0;
   document.getElementById("microphone").classList.toggle("muted", muted);
-  document.getElementById("mute-detail").textContent = muted
+  document.getElementById("mute-detail").textContent = why !== null ? why : muted
     ? `Not listening for “${wakeWord}”. Alarms and timers still ring.`
     : `Listening for “${wakeWord}”`;
 }
@@ -1755,8 +1808,11 @@ function showVolumes(volumes, name) {
   // connected, so the note never blames the connection for volumes missing for another
   // reason; with no satellite to ask after, there being no volumes is all there is to go on.
   const shown = satellites.find((satellite) => satellite.name === name);
-  document.getElementById("volumes-missing").hidden = shown ? shown.connected : !none;
-  document.getElementById("mute").disabled = none;
+  const missing = document.getElementById("volumes-missing");
+  missing.hidden = shown ? shown.connected : !none;
+  missing.textContent = lookedAfter === null ? `${NO_SATELLITE}.` : NO_VOLUMES;
+  // Nothing to drag without a slider.
+  document.getElementById("volumes-hint").hidden = none;
   if (none) {
     for (const category of Object.keys(sliders)) {
       sliders[category].remove();

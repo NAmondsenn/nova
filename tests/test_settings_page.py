@@ -1327,6 +1327,15 @@ def test_the_page_says_what_the_satellite_looked_after_is_waiting_to_hear(files)
     assert page.set_muted(True, LOGIN, "study")["message"] == "Muted. Nova won't hear \"Alexa\" until it's unmuted."
 
 
+def test_a_push_to_talk_computer_muted_is_told_so_with_no_wake_word_named(files):
+    # It has none to stop hearing: a press of its key is heard whatever the mute.
+    sessions = {"pc": FakeSession(push_to_talk=True)}
+    page = _page(sessions=sessions, known=["pc"])
+    said = page.set_muted(True, LOGIN, "pc")
+    assert said["success"] and said["message"] == "Muted, but it still listens when its key is pressed."
+    assert page.set_muted(False, LOGIN, "pc")["message"] == "Unmuted."
+
+
 def test_a_satellite_which_doesnt_say_is_waiting_for_the_brains_own_wake_word(files, make_config):
     # An older one, one pressed to talk, or one which isn't connected: as the brain is set, which
     # used to be shown as the default "Hey Nova" whatever the brain's own settings said.

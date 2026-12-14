@@ -1039,6 +1039,68 @@ test("the masthead and the mute line say the wake word of the satellite looked a
   assert.equal(shown.node("mute-detail").textContent, "Listening for “Hey Jarvis”");
 });
 
+test("before Nova has said anything the masthead says nothing, rather than a wake word nothing may be listening for", async () => {
+  assert.equal(HTML.includes('<p class="doing" id="doing"></p>'), true);
+  const shown = page();
+  shown.context.showActivity();
+  assert.equal(shown.node("doing").textContent, "");
+  // Nor while another satellite is chosen and not yet asked after.
+  await shown.context.load();
+  shown.context.fetch = () => new Promise(() => {});
+  shown.context.choose("kitchen");
+  shown.context.showActivity();
+  assert.equal(shown.node("doing").textContent, "");
+});
+
+test("with no satellite added the masthead, the mute row and Sound and voice say there's none yet", async () => {
+  const shown = page();
+  await shown.context.load();
+  assert.equal(shown.node("doing").textContent, "No satellite yet: add one under Satellites");
+  assert.equal(shown.node("mute-detail").textContent, "No satellite to mute yet");
+  assert.equal(shown.node("mute").disabled, true);
+  assert.equal(shown.node("volumes-missing").hidden, false);
+  assert.equal(shown.node("volumes-missing").textContent, "No satellite yet: add one under Satellites.");
+  // With no sliders there's nothing to drag.
+  assert.equal(shown.node("volumes-hint").hidden, true);
+});
+
+test("the looked-after satellite not connected is named as that in the masthead and the mute row", async () => {
+  const bedroom = { name: "bedroom", spoken: "bedroom", connected: false, default: true, travels: false };
+  const shown = page({ state: { ...STATE, satellites: [bedroom], satellite: "bedroom" } });
+  await shown.context.load();
+  assert.equal(shown.node("doing").textContent, "Bedroom isn't connected");
+  assert.equal(shown.node("mute-detail").textContent, "Bedroom isn't connected");
+  assert.equal(shown.node("mute").disabled, true);
+  assert.equal(shown.node("volumes-missing").textContent, "This satellite isn't connected, so its volumes can't be changed.");
+  assert.equal(shown.node("volumes-hint").hidden, true);
+  // By the name it's said by, as the Approvals section names it.
+  shown.given.state = { ...STATE, satellites: [{ ...bedroom, name: "pc", spoken: "the PC" }], satellite: "pc" };
+  await shown.context.load();
+  assert.equal(shown.node("doing").textContent, "The PC isn't connected");
+});
+
+test("a push-to-talk computer looked after waits for a key press, and its mute switch is off as muting does nothing there", async () => {
+  const pc = { name: "pc", spoken: "the PC", connected: true, default: true, travels: false, push_to_talk: true, machine: "pc" };
+  const shown = page({ state: { ...STATE, satellites: [pc], satellite: "pc", volumes: { general: 50 } } });
+  await shown.context.load();
+  assert.equal(shown.node("doing").textContent, "Waiting for a key press");
+  assert.equal(shown.node("mute-detail").textContent, "The PC only listens when its key is pressed, so there's nothing to mute");
+  assert.equal(shown.node("mute").disabled, true);
+  assert.equal(shown.node("volumes-hint").hidden, false);
+  // The same words as its own row says.
+  assert.equal(detailsOf(satelliteRow(shown, "pc"))[0], "Waiting for a key press");
+  // What it's doing still comes first.
+  shown.set("activity", "listening");
+  shown.context.showActivity();
+  assert.equal(shown.node("doing").textContent, "Listening");
+  // A wake-word satellite with its volumes has the switch on.
+  shown.given.state = { ...STATE, satellites: [{ ...pc, push_to_talk: false }], satellite: "pc", volumes: { general: 50 } };
+  shown.set("activity", "idle");
+  await shown.context.load();
+  assert.equal(shown.node("doing").textContent, "Waiting for “Hey Nova”");
+  assert.equal(shown.node("mute").disabled, false);
+});
+
 test("a satellite whose room isn't known says what Nova needs to know it", async () => {
   // A room needs Home Assistant, MQTT and an administrator's token, and its device in an area there.
   const satellites = [{ ...MACHINES_SEEN[0], area: "Bedroom" }, { ...MACHINES_SEEN[1], area: null }];
