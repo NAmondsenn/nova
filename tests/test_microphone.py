@@ -634,3 +634,29 @@ def test_the_microphone_says_how_long_it_has_given_nothing(streams, monkeypatch)
     now[0] = 604.0
     assert microphone.silent_for == 4.0
     microphone.release()
+
+
+def test_a_microphone_slow_to_open_is_counted_as_silent_only_from_when_it_has_opened(streams, monkeypatch):
+    # A headset changing over to its microphone can take seconds to open, which is not seconds
+    # of an open microphone giving nothing: counted from before, it was given up on too soon.
+    now = [100.0]
+    monkeypatch.setattr(microphone_module.time, "monotonic", lambda: now[0])
+    microphone = Microphone(sample_rate=RATE, always_open=False)
+    opening = microphone._open
+
+    def slow_to_open():
+        now[0] += 2.5
+        return opening()
+
+    microphone._open = slow_to_open
+    now[0] = 700.0
+    microphone.hold()
+    assert now[0] == 702.5 and microphone.silent_for == 0.0
+    now[0] = 703.5
+    assert microphone.silent_for == 1.0
+    # A stream opened afresh because it went quiet is no new start: the count runs on.
+    microphone._open = opening
+    microphone._recover()
+    now[0] = 705.5
+    assert microphone.silent_for == 3.0
+    microphone.release()

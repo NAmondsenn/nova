@@ -188,6 +188,9 @@ class Microphone:
 
         # When the newest sample arrived, so a position can be turned back into a time.
         self._newest_at = time.monotonic()
+        # When a stream which is only open while held last finished opening - or when this
+        # was made - from which silent_for counts until audio arrives.
+        self._opened_at = time.monotonic()
         # When audio last arrived, or a reopen was last tried - whichever is later.
         self._last_activity = time.monotonic()
         self._retry_delay = stall_timeout
@@ -275,6 +278,10 @@ class Microphone:
                 self._newest_at = self._last_activity = time.monotonic()
                 self._retry_delay = self.stall_timeout
             self._open()
+            # Opening can itself take seconds - a headset changing over to its microphone -
+            # which is not seconds of an open microphone giving nothing.
+            with self._condition:
+                self._opened_at = time.monotonic()
 
     def release(self):
         """Ends a hold, closing the stream once nothing holds it - see hold."""
@@ -350,11 +357,12 @@ class Microphone:
     def silent_for(self) -> float:
         """
         How many seconds it is since any audio arrived - or since a stream which is only open
-        while held was last opened, if none has since. Seconds of it, from a microphone
-        something is reading, is one which isn't there or has died.
+        while held last finished opening (or failed to open), if none has since. A stream
+        opened afresh because it went quiet doesn't start the count again. Seconds of it, from
+        a microphone something is reading, is one which isn't there or has died.
         """
         with self._condition:
-            return time.monotonic() - self._newest_at
+            return time.monotonic() - max(self._newest_at, self._opened_at)
 
     def time_at(self, position: int) -> float:
         """
