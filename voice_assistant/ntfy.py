@@ -64,6 +64,10 @@ OWN_TAG = "nova"
 # ALERTS_FILE, so one nobody's heard yet is still there after a restart.
 KEPT = 20
 ALERTS_FILE = os.path.join(paths.DATA_DIR, "alerts.json")
+# Beside it, in "alerts-since.json", the id of the last message heard, so listening after a
+# restart carries on from there and an alert posted while the brain was off is still had. A
+# file of its own, so a brain taken back to before it still reads the alerts kept.
+SINCE_SUFFIX = "-since.json"
 
 # What retopic changes as Nova runs, in the order it takes them - every ntfy setting
 # the settings page uses straight away.
@@ -130,7 +134,7 @@ class Ntfy:
             clock: The time now, in seconds - only replaced by the tests.
             now: The date and time now - only replaced by the tests.
             path: Where the alerts kept are saved, or None for nowhere - from_config
-                gives ALERTS_FILE.
+                gives ALERTS_FILE. The place in the stream is kept beside it.
         """
         self.url = url.rstrip("/")
         self.alerts = [topic for topic in alerts if topic]
@@ -143,13 +147,14 @@ class Ntfy:
         self._now = now
 
         self.path = path
+        self._since_path = os.path.splitext(path)[0] + SINCE_SUFFIX if path else None
         self._lock = threading.Lock()
         self._kept: List[Alert] = self._load()
         self._last_said: Optional[Alert] = None
         self._said_at = 0.0
-        # The last message heard, so listening again after a dropped connection
-        # carries on from it rather than missing what came in meanwhile.
-        self._last_id: Optional[str] = None
+        # The last message heard, so listening again after a dropped connection - or a
+        # restart, as it's kept - carries on from it rather than missing what came in meanwhile.
+        self._last_id: Optional[str] = self._load_since()
         self._stopping = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._response = None
@@ -185,6 +190,26 @@ class Ntfy:
         except (OSError, ValueError, TypeError) as e:
             logger.error(f"Couldn't read the alerts kept, so starting without them: {e}")
             return []
+
+    def _load_since(self) -> Optional[str]:
+        """The id of the last message heard before the last restart - None if none was kept, or it can't be read."""
+        if not self._since_path:
+            return None
+        try:
+            since = storage.load_json(self._since_path, default={}).get("since")
+        except (OSError, ValueError, AttributeError) as e:
+            logger.error(f"Couldn't read where the alerts were listened to, so listening from now: {e}")
+            return None
+        return since if isinstance(since, str) and since else None
+
+    def _save_since(self):
+        """Keeps the place in the stream for the next start. One which can't be written is logged, and kept in memory."""
+        if not self._since_path:
+            return
+        try:
+            storage.save_json(self._since_path, {"since": self._last_id})
+        except (OSError, TypeError) as e:
+            logger.error(f"Couldn't save where the alerts were listened to: {e}")
 
     def _save(self):
         """Keeps the alerts for the next start. Called with the lock held."""
@@ -375,7 +400,9 @@ class Ntfy:
         """
         if event.get("event") != "message":
             return
-        self._last_id = event.get("id") or self._last_id
+        if event.get("id") and event["id"] != self._last_id:
+            self._last_id = event["id"]
+            self._save_since()
         if OWN_TAG in (event.get("tags") or []):
             return
         alert = Alert(topic=event.get("topic", ""), title=(event.get("title") or "").strip(),

@@ -223,6 +223,31 @@ def test_listening_carries_on_from_the_last_message_after_a_drop():
     assert [alert.headline for alert in said] == ["Backup failed"]
 
 
+def test_listening_after_a_restart_carries_on_from_the_last_message_before_it(tmp_path, caplog):
+    # An alert posted while the brain was updating or rebooting came in with no place to listen
+    # from, so ntfy sent only new ones and it was never said nor kept for "any notifications?".
+    path = str(tmp_path / "alerts.json")
+    session = FakeSession(streams=[FakeResponse(lines=[_message(title="Backup failed", id="abc123"),
+                                                       _message(title="Nova restarted", tags=["nova"], id="def456")])])
+    ntfy, _ = _ntfy(session=session, path=path)
+    ntfy._listen_once()
+
+    later = FakeSession(streams=[FakeResponse(lines=[])])
+    restarted, _ = _ntfy(session=later, path=path)
+    restarted._listen_once()
+    # From the last message of all, Nova's own included, so nothing is heard twice.
+    assert later.listened[0]["params"] == {"since": "def456"}
+    # With none kept, or one which can't be read, from now, as before.
+    fresh = FakeSession(streams=[FakeResponse(lines=[])])
+    _ntfy(session=fresh, path=str(tmp_path / "other.json"))[0]._listen_once()
+    assert fresh.listened[0]["params"] == {}
+    (tmp_path / "alerts-since.json").write_text("{not json")
+    broken = FakeSession(streams=[FakeResponse(lines=[])])
+    _ntfy(session=broken, path=path)[0]._listen_once()
+    assert broken.listened[0]["params"] == {}
+    assert any("Couldn't read where the alerts were listened to" in message for message in caplog.messages)
+
+
 def test_listening_stops_when_asked():
     ntfy, _ = _ntfy(session=FakeSession(streams=[]))
     ntfy.stop()
