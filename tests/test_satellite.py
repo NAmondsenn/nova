@@ -3819,7 +3819,7 @@ def test_a_press_unmutes_a_muted_microphone_for_the_turn_only(brain, make, pc, c
 
 
 def test_the_microphone_stays_on_for_the_answer_to_a_question(brain, make, pc):
-    # "The mic or the audio?", or "Shut down the PC?": heard without another press.
+    # "The microphone or the sound?", or "Shut down the PC?": heard without another press.
     made, order = press_on_pc(brain, make, mic_muted=True)
     assert wait_for(lambda: made._recording is None)
     sent = len(brain.recordings())

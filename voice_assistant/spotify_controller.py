@@ -1063,7 +1063,7 @@ class SpotifyController:
             return {"success": True, "message": "Skipped", "silent": True}
         except Exception as e:
             logger.error(f"Skip failed: {e}")
-            return {"success": False, "message": _said_for(e, "Sorry, I couldn't skip the track.")}
+            return {"success": False, "message": _said_for(e, "Sorry, I couldn't skip the song.")}
 
     def previous(self) -> Dict:
         """Go back to the previous track."""
@@ -1081,10 +1081,10 @@ class SpotifyController:
             self.sp.previous_track()
             logger.info("Went to previous track")
             # Silent: the previous song starting is the confirmation.
-            return {"success": True, "message": "Previous track", "silent": True}
+            return {"success": True, "message": "Previous song", "silent": True}
         except Exception as e:
             logger.error(f"Previous failed: {e}")
-            return {"success": False, "message": _said_for(e, "Sorry, I couldn't go back a track.")}
+            return {"success": False, "message": _said_for(e, "Sorry, I couldn't go back a song.")}
 
     def get_volume(self) -> Optional[int]:
         """
@@ -1152,7 +1152,7 @@ class SpotifyController:
             return {"success": True, "message": "Starting it again", "silent": True}
         except Exception as e:
             logger.error(f"Restart failed: {e}")
-            return {"success": False, "message": _said_for(e, "Sorry, I couldn't restart the track.")}
+            return {"success": False, "message": _said_for(e, "Sorry, I couldn't restart the song.")}
 
     def repeat(self, mode: str) -> Dict:
         """
@@ -1176,7 +1176,7 @@ class SpotifyController:
         try:
             self.sp.repeat(api_mode)
             logger.info(f"Repeat set to {api_mode}")
-            messages = {"off": "Repeat off", "track": "Repeating this track",
+            messages = {"off": "Repeat off", "track": "Repeating this song",
                         "context": "Repeating everything"}
             return {"success": True, "message": messages[api_mode], "chime": True}
         except Exception as e:

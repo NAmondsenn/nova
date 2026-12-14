@@ -222,7 +222,7 @@ class Action:
 @dataclass(frozen=True)
 class Choice:
     """
-    A question with set answers, each doing its own thing - "The mic or the audio?" - asked
+    A question with set answers, each doing its own thing - "The microphone or the sound?" - asked
     first as a yes or no question is, and answered the same way: only by the very next thing
     said, with anything else a fresh request (see ActionResult.ask_first, Conversation.handle).
 
@@ -243,7 +243,7 @@ class Choice:
         return next((action for pattern, action in self.answers if re.fullmatch(pattern, said)), None)
 
 
-# The answers to "The mic or the audio?" - "the mic", "microphone", "mute the sound" - each with the
+# The answers to "The microphone or the sound?" - "the mic", "microphone", "mute the sound" - each with the
 # question's own verb, if one is said: "mute the audio" isn't an answer to "Unmute.", so it's a
 # fresh request.
 MIC_ANSWER = r"(?:{verb} )?(?:the |my )?(?:mic|microphone)"
@@ -251,7 +251,7 @@ SOUND_ANSWER = r"(?:{verb} )?(?:the |my )?(?:audio|sound)"
 # Both at once, for an unmute only (his ruling, 20 Nov): "everything", "both", "all of it".
 EVERYTHING_ANSWER = r"(?:unmute )?(?:everything|both|all)(?: of (?:it|them))?"
 # Asked at the PC of a plain "mute" or "unmute", which could be either (his ruling, 20 Nov).
-MIC_OR_AUDIO = "The mic or the audio?"
+MIC_OR_AUDIO = "The microphone or the sound?"
 
 
 def _shown(value: Any, host: bool) -> str:
@@ -289,7 +289,7 @@ class ActionResult:
             answer has its own - a list of timers without a private reminder's time - or None.
         ask_first: What to do if the user says yes to the question it asks - downloading,
             after "Do you want me to download it?" - or a Choice, for a question with set
-            answers ("The mic or the audio?"), or None (see Conversation.handle).
+            answers ("The microphone or the sound?"), or None (see Conversation.handle).
         after_said: Something to do once the reply has been said, not before - putting the PC
             to sleep, so "Putting your PC to sleep." is heard - or None. Gives {"success",
             "message"} (see Reply.after).
@@ -2004,7 +2004,7 @@ class ActionExecutor:
         ))}
 
     # Only run by the local rules ("unmute everything", "unmute both") and the answer "everything" to
-    # "The mic or the audio?" - never "mute everything".
+    # "The microphone or the sound?" - never "mute everything".
     @tool(
         "Unmute both the microphone and the sound of the computer the user is talking at.",
         needs="computer_mic",
@@ -2015,11 +2015,11 @@ class ActionExecutor:
         sound = self._system_volume(None, None, None, False)
         if mic.get("success") and sound.get("success"):
             # One mic_on.wav for both, and no words.
-            return {"success": True, "message": "Microphone and audio on.", "sound": "mic_on.wav",
+            return {"success": True, "message": "Microphone and sound on.", "sound": "mic_on.wav",
                     "sound_category": "general"}
         if not mic.get("success") and not sound.get("success"):
-            return {"success": False, "message": "I couldn't unmute the mic or the audio."}
-        failed, worked = ("mic", "audio") if sound.get("success") else ("audio", "mic")
+            return {"success": False, "message": "I couldn't unmute the microphone or the sound."}
+        failed, worked = ("microphone", "sound") if sound.get("success") else ("sound", "microphone")
         return {"success": False, "message": f"The {worked} is on, but I couldn't unmute the {failed}."}
 
     @staticmethod

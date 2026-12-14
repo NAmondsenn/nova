@@ -247,7 +247,7 @@ class FeishinPlayer(NavidromeChooser):
             place = self._place(state)
         if place > RESTART_AFTER or state["start"] + state["index"] == 0:
             return self._step("seek", {"position": 0.0}, {"success": True, "message": "Starting it again", "silent": True})
-        return self._step("previous", {}, {"success": True, "message": "Previous track", "silent": True})
+        return self._step("previous", {}, {"success": True, "message": "Previous song", "silent": True})
 
     def restart(self) -> Dict:
         state, problem = self._controllable()
@@ -260,7 +260,7 @@ class FeishinPlayer(NavidromeChooser):
 
     def repeat(self, mode: str) -> Dict:
         mode = "all" if mode in ("all", "context", "playlist", "album") else mode
-        messages = {"off": "Repeat off", "track": "Repeating this track", "all": "Repeating everything"}
+        messages = {"off": "Repeat off", "track": "Repeating this song", "all": "Repeating everything"}
         if mode not in messages:
             return {"success": False, "message": f"I don't know how to repeat '{mode}'."}
         problem = self._settable()

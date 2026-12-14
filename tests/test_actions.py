@@ -413,9 +413,9 @@ def test_the_pcs_own_microphone_is_offered_only_at_a_pc_which_can_reach_it(pc_an
     assert refused.say == "I can't mute a computer's microphone from here."
 
 
-def test_mute_which_asks_the_mic_or_the_audio(pc_and_pi):
+def test_mute_which_asks_the_microphone_or_the_sound(pc_and_pi):
     result = pc_and_pi.pc.actions.execute(Action("mute_which", {"muted": False}))
-    assert (result.ok, result.say) == (True, "The mic or the audio?")
+    assert (result.ok, result.say) == (True, "The microphone or the sound?")
     assert result.ask_first.chosen("the mic") == Action("mute_computer_mic", {"muted": False})
     assert result.ask_first.chosen("microphone") == Action("mute_computer_mic", {"muted": False})
     assert result.ask_first.chosen("unmute the audio") == Action("set_volume", {"mute": False})

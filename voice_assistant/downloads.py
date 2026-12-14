@@ -61,7 +61,7 @@ NOT_SET_UP = f"Downloading music needs SoulSync, which isn't set up. {SET_UP_SOU
 # Said after "I couldn't download X." when SoulSync queued none of an album - it only
 # queues the tracks it hasn't got and isn't already getting - and Navidrome had none
 # of it, or only a clean version: see _none_queued.
-NOTHING_QUEUED = "SoulSync says it already has every track, or is already getting them."
+NOTHING_QUEUED = "SoulSync says it already has every song, or is already getting them."
 
 # Said for "download" everything by an artist, which can mean dozens of albums - the user
 # said a whole discography "could go wrong".
@@ -335,22 +335,22 @@ def _album_tracks(request: AlbumRequest, new: List[Dict]) -> List[List[Dict]]:
 
 
 def _of_its_tracks(count: int, start: bool) -> str:
-    """'One of its tracks' (or 'one', within a sentence), or '2 of its tracks'."""
+    """'One of its songs' (or 'one', within a sentence), or '2 of its songs'."""
     if count == 1:
-        return f"{'One' if start else 'one'} of its tracks"
-    return f"{count} of its tracks"
+        return f"{'One' if start else 'one'} of its songs"
+    return f"{count} of its songs"
 
 
 def _album_said(lead: str, outcomes: Counter, already_had: bool = False) -> str:
     """
     What's said of an album once the tracks which came down are heard: the lead, then how
     many were swapped for explicit copies and how many weren't plainly downloaded, e.g.
-    "Rumours by Fleetwood Mac has been downloaded. 2 of its tracks came down clean, so I
-    swapped them for the explicit ones. One of its tracks only came down clean, so I've
+    "Rumours by Fleetwood Mac has been downloaded. 2 of its songs came down clean, so I
+    swapped them for the explicit ones. One of its songs only came down clean, so I've
     kept it."
 
     Args:
-        lead: "X has been downloaded." or "Only N of the M tracks of X came down."
+        lead: "X has been downloaded." or "Only N of the M songs of X came down."
         outcomes: How many tracks ended each way - "downloaded", "swapped", "only_clean",
             "left_out", "couldnt" or "not_judged" (heard on landing and kept).
         already_had: Whether the clean tracks were Navidrome's already, swapped on a yes to
@@ -1054,7 +1054,7 @@ class Downloads:
             return (self._heard_song(wanted, sought, new, satellite) if new else "") or self._not_in_time(wanted)
         tracks = _album_tracks(request, new)
         if tracks and len(tracks) < request.queued:
-            return self._heard_album(f"Only {len(tracks)} of the {request.queued} tracks of {wanted.name} came down.",
+            return self._heard_album(f"Only {len(tracks)} of the {request.queued} songs of {wanted.name} came down.",
                                      tracks, satellite)
         if tracks:
             # All of it, at the last look.

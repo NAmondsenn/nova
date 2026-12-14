@@ -756,12 +756,12 @@ def test_a_part_owned_album_is_downloaded_once_what_soulsync_queued_has_landed(w
     # With only five of the nine in by its time limit, it's out of the nine.
     library = FakeLibrary(clock, tracks=[had, had + queued[:5]])
     watching(FakeSoulSync(album=AlbumRequest(None, [], 11, 9)), library)._watch(RUMOURS_WANTED, "kitchen")
-    assert said[-1] == ("kitchen", "Only 5 of the 9 tracks of Rumours by Fleetwood Mac came down.")
+    assert said[-1] == ("kitchen", "Only 5 of the 9 songs of Rumours by Fleetwood Mac came down.")
 
 
 def test_an_album_soulsync_queued_none_of_is_said_at_once(watching, clock, said):
     downloads = watching(FakeSoulSync(album=AlbumRequest(None, [], 11, 0)), FakeLibrary(clock))
-    message = ("I couldn't download Rumours by Fleetwood Mac. SoulSync says it already has every track, "
+    message = ("I couldn't download Rumours by Fleetwood Mac. SoulSync says it already has every song, "
                "or is already getting them.")
 
     assert downloads._watch(RUMOURS_WANTED, "kitchen") == message
@@ -776,7 +776,7 @@ def test_a_clean_copy_and_the_explicit_one_of_a_track_count_once(watching, clock
 
     downloads._watch(RUMOURS_WANTED, "kitchen")
 
-    assert said[-1] == ("kitchen", "Only 2 of the 3 tracks of Rumours by Fleetwood Mac came down.")
+    assert said[-1] == ("kitchen", "Only 2 of the 3 songs of Rumours by Fleetwood Mac came down.")
     assert 1800 <= clock.given_up_at < 1800 + POLL_EVERY
 
 
@@ -804,7 +804,7 @@ def test_a_live_take_of_a_track_is_a_track_of_its_own(watching, clock, said):
     landed = [DREAMS, _track(6, "Dreams - Radio Edit"), _track(5, "Dreams (Live)"), THE_CHAIN]
     watching(FakeSoulSync(album=AlbumRequest(None, [], 4, 4)),
              FakeLibrary(clock, tracks=[[], landed]))._watch(RUMOURS_WANTED, "kitchen")
-    assert said[-1] == ("kitchen", "Only 3 of the 4 tracks of Rumours by Fleetwood Mac came down.")
+    assert said[-1] == ("kitchen", "Only 3 of the 4 songs of Rumours by Fleetwood Mac came down.")
 
 
 def test_each_track_of_an_album_is_heard_and_the_clean_ones_swapped_one_at_a_time(watching, clock, said, ears,
@@ -819,7 +819,7 @@ def test_each_track_of_an_album_is_heard_and_the_clean_ones_swapped_one_at_a_tim
     # Each asked for again as a song, by its own title and artist, as a download's.
     assert swapper.swaps == [("r2", Wanted("Go Your Own Way", "Fleetwood Mac", "track"), "kitchen", False),
                              ("r3", Wanted("The Chain", "Fleetwood Mac", "track"), "kitchen", False)]
-    assert said[-1] == ("kitchen", "Rumours by Fleetwood Mac has been downloaded. 2 of its tracks came down clean, "
+    assert said[-1] == ("kitchen", "Rumours by Fleetwood Mac has been downloaded. 2 of its songs came down clean, "
                                    "so I swapped them for the explicit ones.")
 
 
@@ -843,18 +843,18 @@ def test_an_album_says_how_many_were_swapped_and_how_many_werent(watching, clock
     watching(FakeSoulSync(album=AlbumRequest(None, [], 11, 7)),
              FakeLibrary(clock, tracks=[[], tracks]))._watch(RUMOURS_WANTED, "kitchen")
 
-    assert said[-1] == ("kitchen", "Rumours by Fleetwood Mac has been downloaded. 2 of its tracks came down "
-                                   "clean, so I swapped them for the explicit ones. 2 of its tracks only came down "
-                                   "clean, so I've left them out. One of its tracks came down clean, and I couldn't swap "
-                                   "it. I couldn't check one of its tracks for a clean version.")
+    assert said[-1] == ("kitchen", "Rumours by Fleetwood Mac has been downloaded. 2 of its songs came down "
+                                   "clean, so I swapped them for the explicit ones. 2 of its songs only came down "
+                                   "clean, so I've left them out. One of its songs came down clean, and I couldn't swap "
+                                   "it. I couldn't check one of its songs for a clean version.")
 
 
 @pytest.mark.parametrize("outcomes, message", [
     ({"r1": Outcome("left_out", "listening took too long"), "r2": Outcome("left_out", "no lyrics")},
-     "Rumours by Fleetwood Mac has been downloaded. 2 of its tracks aren't plainly explicit, and I couldn't swap "
+     "Rumours by Fleetwood Mac has been downloaded. 2 of its songs aren't plainly explicit, and I couldn't swap "
      "them, so I've left them out."),
     ({"r1": Outcome("left_out", "no lyrics")},
-     "Rumours by Fleetwood Mac has been downloaded. One of its tracks isn't plainly explicit, and I couldn't swap "
+     "Rumours by Fleetwood Mac has been downloaded. One of its songs isn't plainly explicit, and I couldn't swap "
      "it, so I've left it out."),
 ])
 def test_an_albums_tracks_left_out_are_said_to_be_left_out(watching, clock, said, ears, swapper, outcomes,
@@ -873,7 +873,7 @@ def test_part_of_an_album_by_its_time_limit_is_heard_too(watching, clock, said, 
     watching(FakeSoulSync(), FakeLibrary(clock, tracks=[[], [DREAMS, GO_YOUR_OWN_WAY]]))._watch(RUMOURS_WANTED,
                                                                                                "kitchen")
 
-    assert said[-1] == ("kitchen", "Only 2 of the 3 tracks of Rumours by Fleetwood Mac came down. One of its tracks "
+    assert said[-1] == ("kitchen", "Only 2 of the 3 songs of Rumours by Fleetwood Mac came down. One of its songs "
                                    "came down clean, so I swapped it for the explicit one.")
     assert [swap[0] for swap in swapper.swaps] == ["r1"]
 
@@ -897,7 +897,7 @@ def test_a_track_which_came_down_both_clean_and_not_isnt_counted_clean(watching,
 def test_part_of_an_album_by_the_time_limit_says_how_much(watching, clock, said):
     downloads = watching(FakeSoulSync(), FakeLibrary(clock, tracks=[[], [DREAMS], [DREAMS, GO_YOUR_OWN_WAY]]))
 
-    only_two = "Only 2 of the 3 tracks of Rumours by Fleetwood Mac came down."
+    only_two = "Only 2 of the 3 songs of Rumours by Fleetwood Mac came down."
     assert downloads._watch(RUMOURS_WANTED, "kitchen") == only_two
     assert said[-1] == ("kitchen", only_two)
     assert 1800 <= clock.given_up_at < 1800 + POLL_EVERY
@@ -1398,14 +1398,14 @@ def test_an_album_had_only_clean_with_none_queued_isnt_said_to_be_got(watching, 
     assert downloads.request("Rumours by Fleetwood Mac", "album", "kitchen")["later"]
     assert _all_ended()
     assert said == [("kitchen", "I couldn't download Rumours by Fleetwood Mac. SoulSync says it already has "
-                                "every track, or is already getting them.")]
+                                "every song, or is already getting them.")]
 
 
 @pytest.mark.parametrize("kinds, outcomes, message", [
     # Had, not just downloaded: its tracks "are" clean, rather than "came down" clean.
     ({"r5": "clean", "r6": "clean"}, {"r6": Outcome("only_clean")},
-     "Rumours by Fleetwood Mac has been downloaded. One of its tracks is clean, so I swapped it for the "
-     "explicit one. One of its tracks only came down clean, so I've left it out."),
+     "Rumours by Fleetwood Mac has been downloaded. One of its songs is clean, so I swapped it for the "
+     "explicit one. One of its songs only came down clean, so I've left it out."),
     # Heard again first: tracks no longer clean aren't swapped, and with none, it's had.
     ({"r5": "explicit", "r6": "explicit"}, {}, "You've already got Rumours by Fleetwood Mac."),
     # Nothing swapped is never "downloaded": the library is as clean as it was.
@@ -1413,24 +1413,24 @@ def test_an_album_had_only_clean_with_none_queued_isnt_said_to_be_got(watching, 
      {"r5": Outcome("couldnt", "the SoulSync admin profile isn't set up"),
       "r6": Outcome("couldnt", "the SoulSync admin profile isn't set up")},
      "I couldn't download Rumours by Fleetwood Mac, so you've still got the clean version: the SoulSync admin "
-     "profile isn't set up. 2 of its tracks are clean, and I couldn't swap them."),
+     "profile isn't set up. 2 of its songs are clean, and I couldn't swap them."),
     ({"r5": "clean", "r6": "clean"}, {"r5": Outcome("only_clean", "3 copies came down clean"),
                                       "r6": Outcome("only_clean", "3 copies came down clean")},
-     "I couldn't get an explicit Rumours by Fleetwood Mac. 2 of its tracks only came down clean, so I've left "
+     "I couldn't get an explicit Rumours by Fleetwood Mac. 2 of its songs only came down clean, so I've left "
      "them out."),
     ({"r5": "unsure", "r6": "unsure"}, {},
-     "Rumours by Fleetwood Mac has been downloaded. 2 of its tracks are clean, so I swapped them for the "
+     "Rumours by Fleetwood Mac has been downloaded. 2 of its songs are clean, so I swapped them for the "
      "explicit ones."),
     # Some left out and some which stayed: never "you've still got the clean version" as the lead.
     ({"r5": "clean", "r6": "clean"}, {"r5": Outcome("left_out", "Navidrome still lists it"),
                                       "r6": Outcome("couldnt", "Navidrome still lists it")},
-     "I couldn't get an explicit Rumours by Fleetwood Mac. One of its tracks isn't plainly explicit, and I couldn't "
-     "swap it, so I've left it out. One of its tracks is clean, and I couldn't swap it."),
+     "I couldn't get an explicit Rumours by Fleetwood Mac. One of its songs isn't plainly explicit, and I couldn't "
+     "swap it, so I've left it out. One of its songs is clean, and I couldn't swap it."),
     ({"r5": "clean", "r6": "clean"}, {"r6": Outcome("couldnt", "Navidrome still lists it")},
-     "Rumours by Fleetwood Mac has been downloaded. One of its tracks is clean, so I swapped it for the "
-     "explicit one. One of its tracks is clean, and I couldn't swap it."),
+     "Rumours by Fleetwood Mac has been downloaded. One of its songs is clean, so I swapped it for the "
+     "explicit one. One of its songs is clean, and I couldn't swap it."),
     ({"r5": "clean", "r6": "clean"}, {},
-     "Rumours by Fleetwood Mac has been downloaded. 2 of its tracks are clean, so I swapped them for the "
+     "Rumours by Fleetwood Mac has been downloaded. 2 of its songs are clean, so I swapped them for the "
      "explicit ones."),
 ])
 def test_a_yes_to_an_albums_explicit_tracks_swaps_each_track_heard_clean(watching, set_up, clock, said, store, ears,

@@ -1511,7 +1511,7 @@ class NavidromePlayer(NavidromeChooser):
                 self._jump(index)
                 return {"success": True, "message": "Starting it again", "silent": True}
             self._jump(index - 1)
-        return {"success": True, "message": "Previous track", "silent": True}
+        return {"success": True, "message": "Previous song", "silent": True}
 
     def restart(self) -> Dict:
         with self._lock:
@@ -1522,7 +1522,7 @@ class NavidromePlayer(NavidromeChooser):
 
     def repeat(self, mode: str) -> Dict:
         mode = "all" if mode in ("all", "context", "playlist", "album") else mode
-        messages = {"off": "Repeat off", "track": "Repeating this track", "all": "Repeating everything"}
+        messages = {"off": "Repeat off", "track": "Repeating this song", "all": "Repeating everything"}
         if mode not in messages:
             return {"success": False, "message": f"I don't know how to repeat '{mode}'."}
         with self._lock:

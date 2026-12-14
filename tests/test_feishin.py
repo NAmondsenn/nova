@@ -328,7 +328,7 @@ def test_pause_skip_previous_restart(make_player):
 
     satellite.asked.clear()
     satellite.push(state(index=1, position=1.0))
-    assert player.previous() == {"success": True, "message": "Previous track", "silent": True}
+    assert player.previous() == {"success": True, "message": "Previous song", "silent": True}
     satellite.push(state(index=0, position=1.0))
     assert player.previous() == {"success": True, "message": "Starting it again", "silent": True}
     assert satellite.asked == [("previous", {}), ("seek", {"position": 0.0})]
@@ -352,7 +352,7 @@ def test_controls_with_nothing_playing_say_so(make_player):
 def test_shuffle_and_repeat_reply_as_navidrome(make_player):
     player, satellite = make_player(state())
     assert player.repeat("context") == {"success": True, "message": "Repeating everything", "chime": True}
-    assert player.repeat("track") == {"success": True, "message": "Repeating this track", "chime": True}
+    assert player.repeat("track") == {"success": True, "message": "Repeating this song", "chime": True}
     assert player.repeat("off") == {"success": True, "message": "Repeat off", "chime": True}
     assert player.repeat("sideways") == {"success": False, "message": "I don't know how to repeat 'sideways'."}
     assert player.shuffle(True) == {"success": True, "message": "Shuffle on", "chime": True}
@@ -494,7 +494,7 @@ def test_skip_and_previous_while_talking_wait_for_the_hold(make_player):
     player, satellite = make_player(state(index=1, position=1.0))
     player.pause_for_speech()
     assert player.skip() == {"success": True, "message": "Skipped", "silent": True}
-    assert player.previous() == {"success": True, "message": "Previous track", "silent": True}
+    assert player.previous() == {"success": True, "message": "Previous song", "silent": True}
     assert satellite.actions() == ["pause"]
     player.resume_after_speech()
     # In the order said, then carried on, as it was playing.

@@ -1168,7 +1168,7 @@ def test_going_back_soon_after_a_song_starts_goes_to_the_one_before(make_player)
     _playing(player)
     player.skip()
     _until(lambda: len(player.speaker_started) == 2)
-    assert player.previous()["message"] == "Previous track"
+    assert player.previous()["message"] == "Previous song"
     _until(lambda: len(player.speaker_started) == 3)
     assert player.speaker_started[2].song["id"] == "1"
 

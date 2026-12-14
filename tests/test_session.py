@@ -2170,7 +2170,7 @@ def test_mute_the_mic_at_the_pc_mutes_windows_microphone_with_a_sound(windows_pc
 def test_plain_mute_at_the_pc_asks_and_the_mic_answer_mutes_windows_microphone(windows_pc, answer):
     pc, windows = windows_pc.pc, windows_pc.windows
     asked = pc.conversation.handle("Mute.")
-    assert asked.say == "The mic or the audio?" and asked.listen_again
+    assert asked.say == "The microphone or the sound?" and asked.listen_again
     assert windows.asked == []
     # The answer, heard without the wake word.
     reply = pc.conversation.handle(answer, follow_up=True)
@@ -2218,13 +2218,13 @@ def test_unmute_everything_at_the_pc_unmutes_the_mic_and_the_sound_with_one_soun
 
 def test_everything_answers_the_question_of_a_plain_unmute_but_not_a_mute(windows_pc):
     pc, windows = windows_pc.pc, windows_pc.windows
-    assert pc.conversation.handle("Unmute.").say == "The mic or the audio?"
+    assert pc.conversation.handle("Unmute.").say == "The microphone or the sound?"
     reply = pc.conversation.handle("both", follow_up=True)
     assert windows.asked == [("mic", {"mute": False}), ("volume", {"mute": False})]
     assert (reply.say, reply.sounds) == ("", [("mic_on.wav", "general")])
     # No "mute everything": it isn't an answer to "Mute.".
     windows.asked.clear()
-    assert pc.conversation.handle("Mute.").say == "The mic or the audio?"
+    assert pc.conversation.handle("Mute.").say == "The microphone or the sound?"
     pc.conversation.handle("everything", follow_up=True)
     assert ("mic", {"mute": True, "minutes": 60}) not in windows.asked
 
@@ -2236,13 +2236,13 @@ def test_unmute_everything_says_which_half_failed(windows_pc, monkeypatch):
     monkeypatch.setattr(pc.satellite, "ask_computer",
                         lambda action, **fields: {"error": "No."} if action in broken else real(action, **fields))
     reply = pc.conversation.handle("Unmute everything.")
-    assert reply.sounds == [] and "couldn't unmute the mic" in reply.say and "audio is on" in reply.say
+    assert reply.sounds == [] and reply.say == "The sound is on, but I couldn't unmute the microphone."
     broken.clear()
     broken.add("volume")
     reply = pc.conversation.handle("Unmute everything.")
-    assert reply.sounds == [] and "couldn't unmute the audio" in reply.say and "mic is on" in reply.say
+    assert reply.sounds == [] and reply.say == "The microphone is on, but I couldn't unmute the sound."
     broken.add("mic")
-    assert "mic or the audio" in pc.conversation.handle("Unmute everything.").say
+    assert pc.conversation.handle("Unmute everything.").say == "I couldn't unmute the microphone or the sound."
 
 
 def test_unmute_everything_is_not_a_phrase_away_from_the_pc(windows_pc):
@@ -2253,10 +2253,10 @@ def test_unmute_everything_is_not_a_phrase_away_from_the_pc(windows_pc):
 
 def test_plain_unmute_at_the_pc_asks_too(windows_pc):
     pc, windows = windows_pc.pc, windows_pc.windows
-    assert pc.conversation.handle("Unmute.").say == "The mic or the audio?"
+    assert pc.conversation.handle("Unmute.").say == "The microphone or the sound?"
     reply = pc.conversation.handle("the mic", follow_up=True)
     assert reply.sounds == [("mic_on.wav", "general")] and windows.asked == [("mic", {"mute": False})]
-    assert pc.conversation.handle("Unmute.").say == "The mic or the audio?"
+    assert pc.conversation.handle("Unmute.").say == "The microphone or the sound?"
     reply = pc.conversation.handle("audio", follow_up=True)
     assert windows.asked[-1] == ("volume", {"mute": False})
     assert (reply.say, reply.sounds) == ("", [("mic_on.wav", "general")])
@@ -2298,7 +2298,7 @@ def test_plain_mute_at_the_pc_stops_the_pi_ringing_in_its_room_rather_than_askin
 
     monkeypatch.setattr(brain.clock, "dismiss", dismiss)
     reply = pc.conversation.handle("Mute.")
-    assert reply.say != "The mic or the audio?" and not reply.listen_again
+    assert reply.say != "The microphone or the sound?" and not reply.listen_again
     assert ringing == set() and windows.asked == [] and not pi.muted
 
 

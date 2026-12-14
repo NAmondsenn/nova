@@ -225,7 +225,7 @@ class Conversation:
         self.reminder_answer_pending = False
         # What a yes to the question just asked would do - setting the reminder to leave, after
         # "Want a reminder?" - or, for a question with set answers, what each would do
-        # ("The mic or the audio?"), or None. Only ever the very next thing said in the same
+        # ("The microphone or the sound?"), or None. Only ever the very next thing said in the same
         # conversation answers it, so a new wake word drops it.
         self.asked_first: Union[Action, Choice, None] = None
         # Earlier conversations are only remembered for a few minutes, so this
@@ -276,7 +276,7 @@ class Conversation:
         # Answering "Want a reminder?" or "Do you want me to download it?" - read before
         # anything else, the follow-up window's going straight to Claude included, and only
         # once: whatever's said next drops it. Only a yes runs it, and as Nova's own action,
-        # never the model's. A question with set answers ("The mic or the audio?") runs the
+        # never the model's. A question with set answers ("The microphone or the sound?") runs the
         # one said back.
         asked_first, self.asked_first = self.asked_first, None
         if asked_first is not None:

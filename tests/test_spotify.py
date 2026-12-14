@@ -680,7 +680,7 @@ def test_anything_else_spotify_refuses_says_the_commands_own_sentence(make_contr
     assert controller.pause()["message"] == "Sorry, I couldn't pause the music."
     # A refusal for no Premium of something else is no sign of the account's.
     controller.sp = Refusing(SpotifyRefusal(403, "UNKNOWN"))
-    assert controller.skip()["message"] == "Sorry, I couldn't skip the track."
+    assert controller.skip()["message"] == "Sorry, I couldn't skip the song."
 
 
 def test_playing_twice_doesnt_look_the_speaker_up_twice(make_controller):
