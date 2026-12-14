@@ -8,7 +8,10 @@ and the listening stats.
 """
 
 import json
+import logging
 import threading
+import time
+from dataclasses import replace
 from datetime import datetime
 
 import pytest
@@ -16,6 +19,7 @@ import pytest
 from test_ha_device import FakeClient
 from voice_assistant import ha_device, music_device
 from voice_assistant.listening import Snapshot
+from voice_assistant.music_search import BoardView, Row
 from voice_assistant.music_device import MusicDevice
 
 BASE = "nova/nova_music_nova"
@@ -396,3 +400,413 @@ def test_its_id_comes_from_the_brains_hostname(monkeypatch, make_config, listeni
     assert device.identifier == "nova_music_nova" and (device.host, device.port) == ("192.168.1.20", 1883)
     assert device.username == "nova" and device.password == "pw" and device.name == "Nova music"
     assert device.listening is listening
+
+
+# The search: a box, a status, eight results with Get, More and Clear
+
+SLOTS = 8
+
+
+class FakeBoard:
+    """Stands in for the Board: records what it's told, and shows the view it's given."""
+
+    def __init__(self):
+        self.calls = []
+        self.current = BoardView("", "", [None] * SLOTS)
+        self.covers = {}
+        self.cover_calls = []
+        self.cover_gate = None
+
+    def search(self, query):
+        self.calls.append(("search", query))
+
+    def more(self):
+        self.calls.append(("more",))
+
+    def clear(self):
+        self.calls.append(("clear",))
+
+    def get_slot(self, n):
+        self.calls.append(("get", n))
+
+    def view(self):
+        return self.current
+
+    def cover_of(self, track_id):
+        self.cover_calls.append(track_id)
+        if self.cover_gate is not None:
+            self.cover_gate.wait(5)
+        return self.covers.get(track_id)
+
+    def show(self, query, status, rows):
+        self.current = BoardView(query, status, list(rows) + [None] * (SLOTS - len(rows)))
+
+
+def _row(n, **changes):
+    row = Row(id=f"{n}00", title=f"Song {n}", artists=["Artist One", "Artist Two"], album="Album One", label=None,
+              best=n == 1, cover=True)
+    return replace(row, **changes)
+
+
+def _wait(condition, seconds=3.0):
+    """Waits for something a worker thread does, as the command thread's work isn't synchronous."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if condition():
+            return True
+        time.sleep(0.01)
+    return condition()
+
+
+@pytest.fixture
+def searching(listening):
+    """A MusicDevice with a FakeBoard, started: (device, client, board), not yet connected."""
+    made = []
+
+    def factory(client_id):
+        made.append(FakeClient(client_id))
+        return made[-1]
+
+    board = FakeBoard()
+    device = MusicDevice("broker.local", 1883, "nova", "secret", listening, client_factory=factory,
+                         hostname="nova", board=board)
+    device.start()
+    yield device, made[0], board
+    device.stop()
+
+
+def _commands_done(device):
+    """Waits for the commands' thread to have carried out everything queued."""
+    done = threading.Event()
+    device._queue("Test", done.set)
+    assert done.wait(3)
+
+
+def test_discovery_has_search_entities(searching):
+    device, client, board = searching
+    client.connects()
+    controls = _config(client)["cmps"]
+    box = controls["search"]
+    assert (box["p"], box["name"], box["mode"], box["max"]) == ("text", "Find music", "text", 100)
+    assert box["state_topic"] == f"{BASE}/search" and box["command_topic"] == f"{BASE}/search/set"
+    assert box["default_entity_id"] == "text.nova_music_search"
+    status = controls["search_status"]
+    assert (status["p"], status["name"], status["icon"]) == ("sensor", "Search", "mdi:magnify")
+    assert status["state_topic"] == f"{BASE}/search_status"
+    assert status["default_entity_id"] == "sensor.nova_music_search_status"
+    for name in ("more", "clear"):
+        button = controls[f"search_{name}"]
+        assert button["p"] == "button" and button["command_topic"] == f"{BASE}/search/{name}"
+        assert button["default_entity_id"] == f"button.nova_music_search_{name}"
+    for n in range(1, SLOTS + 1):
+        sensor, image, get = controls[f"result_{n}"], controls[f"result_{n}_image"], controls[f"result_{n}_get"]
+        assert sensor["p"] == "sensor" and sensor["default_entity_id"] == f"sensor.nova_music_result_{n}"
+        assert sensor["state_topic"] == f"{BASE}/result_{n}"
+        assert sensor["json_attributes_topic"] == f"{BASE}/result_{n}/attributes"
+        assert image["p"] == "image" and image["default_entity_id"] == f"image.nova_music_result_{n}"
+        assert image["image_topic"] == f"{BASE}/result_{n}/image" and image["content_type"] == "image/jpeg"
+        assert get["p"] == "button" and get["name"] == "Get"
+        assert get["default_entity_id"] == f"button.nova_music_result_{n}_get"
+        assert get["command_topic"] == f"{BASE}/result_{n}/get"
+        for entity in (sensor, image, get):
+            # The device's own topic and the slot's, both needed.
+            assert entity["availability"] == [{"topic": f"{BASE}/availability"},
+                                              {"topic": f"{BASE}/result_{n}/available"}]
+            assert entity["availability_mode"] == "all"
+            assert "availability_topic" not in entity
+    # Beside the stats: five sensors, twenty artist images and the search.
+    assert len(controls) == 5 + 20 + 1 + 1 + 2 + SLOTS * 3
+    assert len({s["unique_id"] for s in controls.values()}) == len(controls)
+    # A list at the top too, as a topic and a list are not given to one entity together.
+    assert "availability_topic" not in _config(client) and _config(client)["availability"] == [
+        {"topic": f"{BASE}/availability"}]
+
+
+def test_no_board_no_search_entities(started):
+    device, client = started
+    client.connects()
+    config = _config(client)
+    assert len(config["cmps"]) == 25
+    assert not any(key.startswith(("search", "result_")) for key in config["cmps"])
+    assert config["availability_topic"] == f"{BASE}/availability"
+    assert client.subscribed == [("homeassistant/status", 1)]
+    # Nothing it wasn't given a board for is acted on.
+    client.delivers(f"{BASE}/search/set", "Song One")
+    assert not any("search" in topic for topic in client.latest())
+
+
+def test_subscribes_to_the_search_commands(searching):
+    device, client, board = searching
+    client.connects()
+    assert set(client.subscribed) == {
+        ("homeassistant/status", 1), (f"{BASE}/search/set", 1), (f"{BASE}/search/more", 1),
+        (f"{BASE}/search/clear", 1), *((f"{BASE}/result_{n}/get", 1) for n in range(1, SLOTS + 1))}
+
+
+def test_search_command_starts_a_search(searching, caplog):
+    device, client, board = searching
+    client.connects()
+    with caplog.at_level(logging.INFO, logger=music_device.__name__):
+        # With the zero-width space a box may hold from its flipped state.
+        client.delivers(f"{BASE}/search/set", "​ Song One ​")
+        _commands_done(device)
+    assert board.calls == [("search", "Song One")]
+    [record] = [r for r in caplog.records if "Song One" in r.getMessage()]
+    assert record.transcript is True
+    # Nothing else carries the words.
+    assert not [r for r in caplog.records if "Song One" in r.getMessage() and not getattr(r, "transcript", False)]
+
+
+def test_blank_search_ignored(searching):
+    device, client, board = searching
+    client.connects()
+    for payload in ("", "   ", "​"):
+        client.delivers(f"{BASE}/search/set", payload)
+    _commands_done(device)
+    assert board.calls == []
+
+
+def test_query_over_100_chars_cut(searching):
+    device, client, board = searching
+    client.connects()
+    client.delivers(f"{BASE}/search/set", "a" * 150)
+    _commands_done(device)
+    assert board.calls == [("search", "a" * 100)]
+
+
+def test_get_command_presses_the_slot(searching):
+    device, client, board = searching
+    client.connects()
+    # The payload isn't read, only the slot in the topic.
+    client.delivers(f"{BASE}/result_3/get", "PRESS")
+    client.delivers(f"{BASE}/result_8/get", "anything else")
+    _commands_done(device)
+    assert board.calls == [("get", 3), ("get", 8)]
+
+
+def test_get_on_empty_slot_does_nothing(searching):
+    device, client, board = searching
+    client.connects()
+    # The board has nothing in its slots: the device asks it, and it does nothing, as the real one does.
+    client.delivers(f"{BASE}/result_5/get", "PRESS")
+    _commands_done(device)
+    assert board.calls == [("get", 5)]
+    assert board.view().slots[4] is None
+
+
+def test_more_and_clear(searching):
+    device, client, board = searching
+    client.connects()
+    client.delivers(f"{BASE}/search/more", "PRESS")
+    client.delivers(f"{BASE}/search/clear", "PRESS")
+    _commands_done(device)
+    assert board.calls == [("more",), ("clear",)]
+
+
+def test_retained_command_ignored(searching):
+    device, client, board = searching
+    client.connects()
+    for topic in ("search/set", "search/more", "search/clear", "result_1/get"):
+        client.delivers(f"{BASE}/{topic}", "Song One", retain=True)
+    _commands_done(device)
+    assert board.calls == []
+
+
+def test_search_status_and_box_follow_the_board(searching):
+    device, client, board = searching
+    client.connects()
+    # Nothing searched: the box is empty and the status unknown, before the listening snapshot is even read.
+    assert client.latest()[f"{BASE}/search"] == "-"
+    assert client.latest()[f"{BASE}/search_status"] == "None"
+    board.show("Song One by Artist One", "1 to 8 of 19", [_row(1)])
+    device.publish_state()
+    assert client.latest()[f"{BASE}/search"] == "Song One by Artist One"
+    assert client.latest()[f"{BASE}/search_status"] == "1 to 8 of 19"
+    board.show("", "", [])
+    device.publish_state()
+    assert client.latest()[f"{BASE}/search"] == "-"
+
+
+def test_the_box_and_status_are_never_sent_empty(searching):
+    device, client, board = searching
+    client.connects()
+    for query, status in (("", ""), ("Song One", "Searching"), ("", ""), ("Song One", "No songs found.")):
+        board.show(query, status, [])
+        device.publish_state()
+    # An empty retained payload is the broker forgetting the state, which leaves the box unknown after a restart.
+    for topic in (f"{BASE}/search", f"{BASE}/search_status"):
+        sent = [(payload, retained) for t, payload, _, retained in client.published if t == topic]
+        assert sent and all(payload != "" and retained for payload, retained in sent)
+    # The placeholder is shown as an empty box, and words as themselves.
+    template = _config(client)["cmps"]["search"]["value_template"]
+    assert template == "{{ '' if value == '-' else value }}"
+
+
+def test_search_is_sent_before_the_listening_snapshot_is_read(searching, listening):
+    device, client, board = searching
+    listening.current = Snapshot(windows={}, year={}, pictures={}, at=None)
+    board.show("Song One", "Searching", [])
+    client.connects()
+    assert client.latest()[f"{BASE}/search_status"] == "Searching"
+    assert f"{BASE}/plays_7d" not in client.latest()
+
+
+# Names Home Assistant drops from an MQTT sensor's JSON attributes. From home-assistant/core, checked 14 Dec 2026:
+# MQTT_ATTRIBUTES_BLOCKED in homeassistant/components/mqtt/entity.py, plus MQTT_SENSOR_ATTRIBUTES_BLOCKED in
+# mqtt/sensor.py. The enum members are written as their string values (group_entities is "entity_id").
+HA_BLOCKED_ATTRIBUTES = {
+    "available", "device_info", "entity_category", "entity_id", "entity_registry_enabled_default",
+    "extra_state_attributes", "force_update", "should_poll", "state", "unique_id",
+    "assumed_state", "device_class", "entity_picture", "friendly_name", "icon", "supported_features",
+    "unit_of_measurement", "last_reset", "state_class"}
+
+
+def test_slot_attributes_avoid_the_names_home_assistant_drops(searching):
+    device, client, board = searching
+    client.connects()
+    board.show("Song", "1 to 8 of 1", [_row(1)])
+    device.publish_state()
+    keys = set(json.loads(client.latest()[f"{BASE}/result_1/attributes"]))
+    assert "row_state" in keys
+    assert not keys & HA_BLOCKED_ATTRIBUTES
+
+
+def test_slot_state_and_attributes(searching):
+    device, client, board = searching
+    client.connects()
+    row = _row(2, label="Live", best=True, state="failed", reason="Not found")
+    board.show("Song", "1 to 8 of 19", [_row(1), row])
+    device.publish_state()
+    sent = client.latest()
+    assert sent[f"{BASE}/result_2"] == "Song 2"
+    attributes = json.loads(sent[f"{BASE}/result_2/attributes"])
+    assert attributes == {"artists": "Artist One, Artist Two", "album": "Album One", "label": "Live", "best": True,
+                          "row_state": "failed", "reason": "Not found", "has_cover": False}
+    assert json.loads(sent[f"{BASE}/result_1/attributes"])["label"] is None
+    assert sent[f"{BASE}/result_1/available"] == "online"
+    # Offline when connected, online once there's a row.
+    assert [p[1] for p in client.sent(f"{BASE}/result_1/available")] == ["offline", "online"]
+    _, _, qos, retained = client.sent(f"{BASE}/result_1/available")[-1]
+    assert retained and qos == 1
+
+
+def test_empty_slot_offline(searching):
+    device, client, board = searching
+    client.connects()
+    board.show("Song", "1 to 8 of 1", [_row(1)])
+    device.publish_state()
+    sent = client.latest()
+    for n in range(2, SLOTS + 1):
+        assert sent[f"{BASE}/result_{n}/available"] == "offline"
+        assert sent[f"{BASE}/result_{n}"] == "None"
+        assert sent[f"{BASE}/result_{n}/attributes"] == "{}"
+        assert sent[f"{BASE}/result_{n}/image"] == b""
+    # And a slot emptied again goes offline.
+    board.show("", "", [])
+    device.publish_state()
+    assert client.latest()[f"{BASE}/result_1/available"] == "offline"
+
+
+def test_cover_bytes_on_image_topic(searching):
+    device, client, board = searching
+    board.covers = {"100": (b"\x89PNGcover", "image/png")}
+    client.connects()
+    board.show("Song", "1 to 8 of 2", [_row(1), _row(2)])
+    device.publish_state()
+    # Not fetched in the state call: the row is shown at once with no picture, and the picture follows.
+    assert _wait(lambda: client.latest().get(f"{BASE}/result_1/image") == b"\x89PNGcover")
+    assert client.latest()[f"{BASE}/result_2/image"] == b""
+    assert json.loads(client.latest()[f"{BASE}/result_1/attributes"])["has_cover"] is True
+    assert json.loads(client.latest()[f"{BASE}/result_2/attributes"])["has_cover"] is False
+    # Its type is announced with it.
+    assert _wait(lambda: _config_latest(client)["cmps"]["result_1_image"]["content_type"] == "image/png")
+    assert _config_latest(client)["cmps"]["result_2_image"]["content_type"] == "image/jpeg"
+    # Fetched once for each row, however often the state is looked at.
+    for _ in range(3):
+        device.publish_state()
+    _commands_done(device)
+    assert sorted(board.cover_calls) == ["100", "200"]
+
+
+def _config_latest(client):
+    return json.loads(client.sent(DISCOVERY)[-1][1])
+
+
+def test_cover_fetch_is_not_in_the_state_call(searching):
+    device, client, board = searching
+    board.cover_gate = threading.Event()
+    board.covers = {"100": (b"cover", "image/jpeg")}
+    client.connects()
+    board.show("Song", "1 to 8 of 1", [_row(1)])
+    started = time.monotonic()
+    device.publish_state()
+    # The fetch is held shut, and the state call has still come back.
+    assert time.monotonic() - started < 1
+    assert client.latest()[f"{BASE}/result_1/image"] == b""
+    board.cover_gate.set()
+    assert _wait(lambda: client.latest().get(f"{BASE}/result_1/image") == b"cover")
+
+
+def test_a_cover_is_dropped_when_its_slot_changes_row(searching):
+    device, client, board = searching
+    board.covers = {"100": (b"cover one", "image/jpeg")}
+    client.connects()
+    board.show("Song", "1 to 8 of 2", [_row(1)])
+    device.publish_state()
+    assert _wait(lambda: client.latest().get(f"{BASE}/result_1/image") == b"cover one")
+    # Another song in the slot, with no cover to be had: the old one is not left on show.
+    board.show("Song", "9 to 9 of 9", [_row(2)])
+    device.publish_state()
+    assert client.latest()[f"{BASE}/result_1/image"] == b""
+    _commands_done(device)
+    assert _wait(lambda: board.cover_calls == ["100", "200"])
+    assert client.latest()[f"{BASE}/result_1/image"] == b""
+
+
+def test_a_slow_cover_for_a_row_since_replaced_is_not_shown(searching):
+    device, client, board = searching
+    board.cover_gate = threading.Event()
+    board.covers = {"100": (b"cover one", "image/jpeg")}
+    client.connects()
+    board.show("Song", "1 to 8 of 1", [_row(1)])
+    device.publish_state()
+    board.show("Song", "9 to 9 of 9", [_row(2, cover=False)])
+    device.publish_state()
+    board.cover_gate.set()
+    _commands_done(device)
+    assert _wait(lambda: board.cover_calls == ["100"])
+    time.sleep(0.1)
+    assert client.latest()[f"{BASE}/result_1/image"] == b""
+
+
+def test_a_row_with_no_cover_address_fetches_nothing(searching):
+    device, client, board = searching
+    client.connects()
+    board.show("Song", "1 to 8 of 1", [_row(1, cover=False)])
+    device.publish_state()
+    _commands_done(device)
+    assert board.cover_calls == [] and client.latest()[f"{BASE}/result_1/image"] == b""
+
+
+def test_a_cover_which_couldnt_be_fetched_is_not_asked_for_again_each_second(searching):
+    device, client, board = searching
+    client.connects()
+    board.show("Song", "1 to 8 of 1", [_row(1)])
+    for _ in range(3):
+        device.publish_state()
+        _wait(lambda: len(board.cover_calls) >= 1)
+        time.sleep(0.05)
+    assert board.cover_calls == ["100"]
+
+
+def test_covers_are_sent_again_after_reconnecting(searching):
+    device, client, board = searching
+    board.covers = {"100": (b"cover", "image/jpeg")}
+    client.connects()
+    board.show("Song", "1 to 8 of 1", [_row(1)])
+    device.publish_state()
+    assert _wait(lambda: client.latest().get(f"{BASE}/result_1/image") == b"cover")
+    count = len(client.sent(f"{BASE}/result_1/image"))
+    client.connects()
+    assert len(client.sent(f"{BASE}/result_1/image")) == count + 1
+    assert board.cover_calls == ["100"]

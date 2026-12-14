@@ -29,8 +29,8 @@ from urllib.parse import quote, urlsplit
 import requests
 
 from voice_assistant import network
-from voice_assistant.navidrome import (BRACKETED, CLEAN_VERSIONS, DASH, VERSIONS, artist_likeness, is_clean, likeness,
-                                       normalise)
+from voice_assistant.navidrome import (BRACKETED, CLEAN_VERSIONS, CREDIT_WORDS, DASH, VERSIONS, artist_likeness,
+                                       is_clean, likeness, normalise)
 
 # Logger setup
 logger = logging.getLogger(__name__)
@@ -56,6 +56,10 @@ PICTURE_TYPES = ("image/jpeg", "image/png", "image/webp")
 # for past the live and demo versions. "Gary Numan - M.E." found the studio one,
 # then live and demo ones.
 SEARCH_LIMIT = 10
+
+# How many songs a search for a list is asked for: the most SoulSync's Deezer gave a
+# page of in the live check (limit 24 gave 24), which Nova pages through itself.
+SEARCH_MOST = 24
 
 # The providers SoulSync's watchlist keeps an artist's id for, as it names them, each with its column in a
 # watchlist row and in a library artist, in the order its own add of library artists tries them
@@ -103,9 +107,23 @@ SONG_VERSIONS = OTHER_VERSIONS + ("unplugged",)
 # release, "Strobe (Original Mix)" is the original.
 ORIGINALS = ("original mix", "original version")
 
+# How version_label shows each of SONG_VERSIONS, as a short capitalised word.
+LABELS = {"live": "Live", "remix": "Remix", "acoustic": "Acoustic", "instrumental": "Instrumental",
+          "sped up": "Sped up", "slowed": "Slowed", "karaoke": "Karaoke", "demo": "Demo",
+          "unplugged": "Unplugged"}
+
 # How a part which credits another artist starts, once normalised - never a version,
 # whatever the artist is called: "(with Little Mix)", "(feat. Live Wire)".
 CREDITS = ("feat ", "ft ", "featuring ", "with ")
+
+# The words which, in a bracketed or dashed part of a song's title, say only which release it
+# came from - "(2011 Remaster)", "- Remastered 2009", "[Deluxe Edition]", "(Bonus Track)" -
+# which a library's tags may leave out, and no voice request would say: see spoken_title.
+EDITION_WORDS = ("remaster", "remastered", "deluxe", "bonus track")
+
+# The words which, ending a version's part, tell nothing apart - "(Acoustic Version)" is the
+# acoustic one, as "(Acoustic)" is - as navidrome's CLEAN_TAILS has them after a clean word.
+FILLER_WORDS = ("album", "version", "edit", "edition")
 
 # How alike an artist's name must be to the one asked for (difflib's ratio, from 0 to
 # 1) to be taken for a mishearing of it - and then only for exactly the title asked
@@ -284,6 +302,28 @@ def _spelt_like(name: str, artist: str) -> bool:
     return difflib.SequenceMatcher(None, normalise(name), normalise(artist)).ratio() >= CLOSE_SPELLING
 
 
+def _versions_named(part: str) -> List[str]:
+    """
+    The versions a part of a song's name, or of its album's, names: each of SONG_VERSIONS
+    it names, or if none, the part itself when it ends in "mix", as "Extended Mix" and
+    "Club Mix" do. An original mix, or an original version, is no version at all - see
+    ORIGINALS - and nor is a credit, however its artist is called - see CREDITS.
+
+    Args:
+        part: One bracketed or dashed part, as _parts has it.
+
+    Returns:
+        The versions, normalised, in SONG_VERSIONS' order; none for a part which names none.
+    """
+    words = normalise(part)
+    if words in ORIGINALS or words.startswith(CREDITS):
+        return []
+    versions = [version for version in SONG_VERSIONS if _names(words, version)]
+    if not versions and words.endswith("mix"):
+        versions = [words]
+    return versions
+
+
 def _another_version(parts: List[str], title: str) -> bool:
     """
     Whether a part of a song's name, or of its album's, says it's a version other than
@@ -298,16 +338,87 @@ def _another_version(parts: List[str], title: str) -> bool:
         parts: The bracketed and dashed parts of the song's name and its album's.
         title: The song as asked for.
     """
-    for part in parts:
-        words = normalise(part)
-        if words in ORIGINALS or words.startswith(CREDITS):
-            continue
-        versions = [version for version in SONG_VERSIONS if _names(words, version)]
-        if not versions and words.endswith("mix"):
-            versions = [words]
-        if any(not _names(title, version) for version in versions):
-            return True
-    return False
+    return any(not _names(title, version) for part in parts for version in _versions_named(part))
+
+
+def version_label(track: Dict) -> Optional[str]:
+    """
+    Which version of a song a track from SoulSync's search is, for a list to show: read
+    from its name and its album's as _another_version reads them. A part naming several
+    versions gives the first of SONG_VERSIONS it names ("Live Acoustic" is "Live").
+
+    Args:
+        track: The track as the search lists it, its album a plain string or a dict.
+
+    Returns:
+        A short capitalised word - "Live", "Sped up", or a mix's own words, "Extended Mix" -
+        or None for the plain song, a credit, or an original mix.
+    """
+    for part in _parts(_name_of(track.get("name"))) + _parts(_name_of(track.get("album"))):
+        versions = _versions_named(part)
+        if versions:
+            return LABELS.get(versions[0]) or versions[0].title()
+    return None
+
+
+def spoken_title(title: str) -> str:
+    """
+    A song's title as voice would ask for it, from the full one SoulSync's search gave: its
+    own words, without a credit, a remaster's part or an original mix's. A Get is requested,
+    waited on and looked for in Navidrome by this, as a voice request is by the words said, so
+    the two meet, and a copy tagged without the credit is still found: "Song One (feat. Artist
+    Two)" and "Song One - 2011 Remaster" are "Song One", "Song One feat. Artist Two" is "Song
+    One". A version keeps its own words, as they tell one remix or live take from another:
+    "Song One (Made Up Remix) [feat. Artist Two]" is "Song One Made Up Remix", and a copy
+    tagged "Song One (Other Remix)" isn't it; "Song One (Made Up ft. Artist Two Remix)" is
+    "Song One Made Up Remix" too, and "Song One (Acoustic Version)" is "Song One Acoustic". Only a version part which also names an edition
+    is cut to its version's word: "Song One - Live at the Arena / 2011 Remaster" is "Song One
+    Live". Any other part stays, as it may be what tells two songs apart.
+
+    Args:
+        title: The title as SoulSync has it.
+
+    Returns:
+        The shorter title, or the title as it was if nothing of its own would be left.
+    """
+    # The words before any bracket or spaced dash, cut at an unbracketed credit, as
+    # navidrome's _own_words cuts them - but as written, for anything said of it.
+    own = DASH.split(BRACKETED.sub("", title), 1)[0].split()
+    words = own[:next((index for index, word in enumerate(own) if index and normalise(word) in CREDIT_WORDS),
+                      len(own))]
+    for part in _parts(title):
+        versions = _versions_named(part)
+        edition = any(_names(part, word) for word in EDITION_WORDS)
+        if versions and edition:
+            # Its own words are tangled with the edition's, so only the version's word is kept.
+            words.append(LABELS.get(versions[0]) or versions[0].title())
+        elif versions:
+            # Its own words, as far as any credit in it: "Made Up Remix", "Live at the Arena".
+            said = part.split()
+            kept = said[:next((index for index, word in enumerate(said)
+                               if index and normalise(word) in CREDIT_WORDS), len(said))]
+            # Without a closing "Version" or the like, while what's left still names the version.
+            while len(kept) > 1 and normalise(kept[-1]) in FILLER_WORDS and _versions_named(" ".join(kept[:-1])):
+                kept.pop()
+            if not _versions_named(" ".join(kept)):
+                # The credit came before the version's word - "Made Up ft. Artist Two Remix" - so
+                # the word is put back: "Made Up Remix".
+                kept.append(LABELS.get(versions[0]) or said[-1])
+            words.extend(kept)
+        elif not (normalise(part) in ORIGINALS or normalise(part).startswith(CREDITS) or edition):
+            words.append(part.strip())
+    return " ".join(words) or title
+
+
+def is_clean_track(track: Dict) -> bool:
+    """
+    Whether a track from SoulSync's search is a clean version, as navidrome reads a track
+    in the library - by its title or its album's - and as pick_track does.
+
+    Args:
+        track: The track as the search lists it, its album a plain string or a dict.
+    """
+    return is_clean({"title": _name_of(track.get("name")), "album": _name_of(track.get("album"))})
 
 
 def pick_track(candidates: List[Dict], title: str, artist: Optional[str]) -> Optional[Dict]:
@@ -345,7 +456,7 @@ def pick_track(candidates: List[Dict], title: str, artist: Optional[str]) -> Opt
         if title_score < 2 or _another_version(_parts(name) + _parts(album), title):
             continue
         # As navidrome reads a track in the library: its title or its album's naming a clean version.
-        if is_clean({"title": name, "album": album}):
+        if is_clean_track(candidate):
             continue
         if not artist:
             return candidate
@@ -763,6 +874,25 @@ class SoulSync:
 
     # What the assistant asks for
 
+    def search_tracks(self, query: str, limit: int) -> List[Dict]:
+        """
+        Searches SoulSync for songs by the words given, as they are.
+
+        Args:
+            query: The words to search for.
+            limit: How many songs to ask for.
+
+        Returns:
+            The songs as SoulSync lists them, in its order.
+
+        Raises:
+            SoulSyncError: If SoulSync couldn't be asked, refused its key, or answered with an error.
+        """
+        status, answer = self._send("/api/v1/search/tracks", SEARCH_TIMEOUT, {"query": query, "limit": limit})
+        data = self._read(status, answer).get("data")
+        tracks = data.get("tracks") if isinstance(data, dict) else None
+        return [track for track in tracks if isinstance(track, dict)] if isinstance(tracks, list) else []
+
     def find_song(self, title: str, artist: Optional[str], album: Optional[str] = None) -> SongRequest:
         """
         Finds the song asked for: searches SoulSync for it, and takes the one
@@ -784,11 +914,7 @@ class SoulSync:
         Raises:
             SoulSyncError: If SoulSync couldn't be asked, or found nothing that will do.
         """
-        status, answer = self._send("/api/v1/search/tracks", SEARCH_TIMEOUT,
-                                    {"query": f"{artist} - {title}" if artist else title, "limit": SEARCH_LIMIT})
-        data = self._read(status, answer).get("data")
-        tracks = data.get("tracks") if isinstance(data, dict) else None
-        tracks = [track for track in tracks if isinstance(track, dict)] if isinstance(tracks, list) else []
+        tracks = self.search_tracks(f"{artist} - {title}" if artist else title, SEARCH_LIMIT)
         # An album of nothing but marks, "!!!", normalises to "", as would any album SoulSync
         # lists as "???": no album to prefer.
         want = normalise(album) if album else ""

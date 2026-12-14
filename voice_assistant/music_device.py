@@ -11,21 +11,29 @@ It has five sensors, all read from the listening snapshot (see listening.py): th
 in each of SoulSync's four windows, with the top lists, the clock and the rest of that window
 as attributes, and the library, with its health and size. And twenty images, the pictures
 of each window's five top artists, which the Music view shows. Home Assistant can only read
-them - there's nothing to press or set, so it listens for nothing but its own restart,
-after which the announcement is sent again.
+them - there's nothing to press or set on those, so without a search it listens for nothing
+but its own restart, after which the announcement is sent again.
 
 Only the snapshot is read, never SoulSync: the state is looked at every second, and the
 snapshot is the stats as they were at the last refresh, which is what Nova says too, so
 what's shown and what's said can't disagree.
+
+Given a Board (see music_search.py), it also has Home Assistant's one shared music search: a
+box to type into, a status, eight results each with a title, a cover and a Get button, and
+More and Clear. Those can be pressed, so it listens for them too - but only for them, and
+only for ones sent just now, as a kept command would act again on every reconnect.
 """
 
 import json
 import logging
+import threading
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 
-from voice_assistant.ha_device import HA_STATUS, QOS, UNKNOWN, NovaDevice
+from voice_assistant.ha_device import ASK_PLACEHOLDER, HA_STATUS, OFFLINE, ONLINE, QOS, UNKNOWN, NovaDevice
 from voice_assistant.listening import Listening
+from voice_assistant.logging_setup import TRANSCRIPT
+from voice_assistant.music_search import Board, Row
 
 # Logger setup
 logger = logging.getLogger(__name__)
@@ -44,6 +52,20 @@ WINDOWS = (("7d", "7 days", "7_days"), ("30d", "30 days", "30_days"),
 PICTURES_OF = 5
 TOP_OF = 10
 GENRES_OF = 5
+
+# How many results the search shows at a time - the board's own page, so a slot is a row.
+SLOTS = 8
+
+# The longest search the box takes, as Home Assistant's own limit on it is.
+QUERY_MOST = 100
+
+# What the box shows for its placeholder: empty. An empty retained payload would make the broker forget the
+# box's state, leaving it "unknown" after a Home Assistant restart (decision 0027), so the empty box is sent as
+# ASK_PLACEHOLDER and turned back into nothing here.
+BOX_VALUE_TEMPLATE = "{{ '' if value == '" + ASK_PLACEHOLDER + "' else value }}"
+
+# The longest a sensor's state can be in Home Assistant.
+STATE_MOST = 255
 
 # What an image's content type is until its picture says otherwise - what SoulSync's covers are.
 DEFAULT_TYPE = "image/jpeg"
@@ -110,7 +132,7 @@ class MusicDevice(NovaDevice):
     """The brain's device in Home Assistant, showing what the user has listened to."""
 
     def __init__(self, host: str, port: int, username: str, password: str, listening: Listening,
-                 client_factory=None, hostname: Optional[str] = None):
+                 client_factory=None, hostname: Optional[str] = None, board: Optional[Board] = None):
         """
         Args:
             host: Home Assistant's broker - its own address on the home network.
@@ -122,6 +144,8 @@ class MusicDevice(NovaDevice):
             client_factory: Makes the MQTT client from its client id - only replaced by
                 the tests.
             hostname: The machine whose name goes in the id, if it isn't this one.
+            board: The search Home Assistant shows and presses, or None for a device of the stats alone.
+                Its on_change is the brain's to wire to publish_state.
         """
         # No controls: nothing about how Nova is, and nothing Home Assistant can do.
         super().__init__(host, port, username, password, None, name=NAME, client_factory=client_factory,
@@ -139,9 +163,13 @@ class MusicDevice(NovaDevice):
         self._announced_types = dict(self._types)
         # The windows whose attributes are too big even without a timeline, so each is logged once.
         self._oversize = set()
+        self.board = board
+        if board is not None:
+            self._search_topics()
 
     @classmethod
-    def from_config(cls, config, password: Optional[str], listening: Listening) -> Optional["MusicDevice"]:
+    def from_config(cls, config, password: Optional[str], listening: Listening,
+                    board: Optional[Board] = None) -> Optional["MusicDevice"]:
         """
         The device mqtt.host in config.yaml sets up, or None if it doesn't name a broker.
 
@@ -149,6 +177,7 @@ class MusicDevice(NovaDevice):
             config: Configs loaded from config.yaml.
             password: MQTT_PASSWORD.
             listening: The listening stats, whose snapshot the sensors and images show.
+            board: The search to show, if there is one.
         """
         settings = config.section("mqtt")
         host = (settings.get("host") or "").strip()
@@ -158,7 +187,27 @@ class MusicDevice(NovaDevice):
             logger.warning("mqtt.host is set but MQTT_PASSWORD isn't, in ~/.config/nova/.env, "
                            "so Home Assistant's broker will most likely turn Nova's music away")
         return cls(host, int(settings.get("port") or 1883), (settings.get("username") or "").strip(),
-                   password or "", listening)
+                   password or "", listening, board=board)
+
+    def _search_topics(self):
+        """Makes the search's topics, and what each slot's cover is - only for a device which has a board."""
+        base = f"nova/{self.node_id}"
+        self._search = f"{base}/search"
+        self._search_set = f"{base}/search/set"
+        self._search_status = f"{base}/search_status"
+        self._more, self._clear = f"{base}/search/more", f"{base}/search/clear"
+        self._slot = {n: f"{base}/result_{n}" for n in range(1, SLOTS + 1)}
+        self._slot_available = {n: f"{base}/result_{n}/available" for n in range(1, SLOTS + 1)}
+        self._slot_image = {n: f"{base}/result_{n}/image" for n in range(1, SLOTS + 1)}
+        self._slot_get = {n: f"{base}/result_{n}/get" for n in range(1, SLOTS + 1)}
+        for n in range(1, SLOTS + 1):
+            self._types[f"result_{n}_image"] = DEFAULT_TYPE
+        self._announced_types = dict(self._types)
+        # Each slot's cover, the track id it's for and whether it's been asked for: a row's cover is
+        # fetched once, when the row first shows in the slot, and never from the state call.
+        self._cover_lock = threading.Lock()
+        self._cover_for: Dict[int, Optional[str]] = {}
+        self._slot_covers: Dict[int, bytes] = {}
 
     def discovery(self) -> Dict:
         """
@@ -177,20 +226,101 @@ class MusicDevice(NovaDevice):
             controls[control] = {"p": "image", "name": name, "image_topic": self._topics[control],
                                  "content_type": self._types[control], "default_entity_id": entity_id,
                                  "unique_id": f"{self.node_id}_{control}", "qos": QOS}
+        if self.board is not None:
+            controls.update(self._search_discovery())
         self._announced_types = dict(self._types)
-        return {"dev": {"ids": [self.node_id], "name": self.name, "mf": "Nova", "mdl": "Nova brain"},
-                "o": {"name": "Nova"},
-                "availability_topic": self._availability,
-                "cmps": controls}
+        message = {"dev": {"ids": [self.node_id], "name": self.name, "mf": "Nova", "mdl": "Nova brain"},
+                   "o": {"name": "Nova"},
+                   "cmps": controls}
+        if self.board is None:
+            message["availability_topic"] = self._availability
+        else:
+            # A list, as the slots' own are: Home Assistant doesn't take a topic and a list in one entity.
+            message["availability"] = [{"topic": self._availability}]
+        return message
+
+    def _search_discovery(self) -> Dict[str, Dict]:
+        """
+        The search's controls: the box, its status, a result's sensor, cover and Get for each slot, More and Clear.
+        Entity ids are set here as the stats' are, since the dashboards are built on them.
+        """
+        controls = {
+            "search": {"p": "text", "name": "Find music", "mode": "text", "max": QUERY_MOST,
+                       "command_topic": self._search_set, "state_topic": self._search,
+                       "value_template": BOX_VALUE_TEMPLATE,
+                       "icon": "mdi:text-search", "default_entity_id": "text.nova_music_search",
+                       "unique_id": f"{self.node_id}_search", "qos": QOS},
+            "search_status": {"p": "sensor", "name": "Search", "state_topic": self._search_status,
+                              "icon": "mdi:magnify", "default_entity_id": "sensor.nova_music_search_status",
+                              "unique_id": f"{self.node_id}_search_status", "qos": QOS},
+            "search_more": {"p": "button", "name": "More", "command_topic": self._more, "icon": "mdi:dots-horizontal",
+                            "default_entity_id": "button.nova_music_search_more",
+                            "unique_id": f"{self.node_id}_search_more", "qos": QOS},
+            "search_clear": {"p": "button", "name": "Clear", "command_topic": self._clear, "icon": "mdi:close",
+                             "default_entity_id": "button.nova_music_search_clear",
+                             "unique_id": f"{self.node_id}_search_clear", "qos": QOS},
+        }
+        for n in range(1, SLOTS + 1):
+            # A slot is there only while it has a row: its own topic says so, beside the device's, and
+            # both must be online - so an empty slot shows as unavailable and its Get can't be pressed.
+            own = {"availability": [{"topic": self._availability}, {"topic": self._slot_available[n]}],
+                   "availability_mode": "all", "qos": QOS}
+            controls[f"result_{n}"] = {"p": "sensor", "name": f"Result {n}", "state_topic": self._slot[n],
+                                       "json_attributes_topic": f"{self._slot[n]}/attributes",
+                                       "icon": "mdi:music-note", "default_entity_id": f"sensor.nova_music_result_{n}",
+                                       "unique_id": f"{self.node_id}_result_{n}", **own}
+            controls[f"result_{n}_image"] = {"p": "image", "name": f"Result {n} cover",
+                                             "image_topic": self._slot_image[n],
+                                             "content_type": self._types[f"result_{n}_image"],
+                                             "default_entity_id": f"image.nova_music_result_{n}",
+                                             "unique_id": f"{self.node_id}_result_{n}_image", **own}
+            controls[f"result_{n}_get"] = {"p": "button", "name": "Get", "command_topic": self._slot_get[n],
+                                           "icon": "mdi:download", "default_entity_id": f"button.nova_music_result_{n}_get",
+                                           "unique_id": f"{self.node_id}_result_{n}_get", **own}
+        return controls
 
     def _subscriptions(self) -> List[Tuple[str, int]]:
-        """Only Home Assistant saying it's back, so the announcement is sent again."""
-        return [(HA_STATUS, QOS)]
+        """Home Assistant saying it's back, so the announcement is sent again - and, with a search, its commands."""
+        topics = [HA_STATUS]
+        if self.board is not None:
+            topics += [self._search_set, self._more, self._clear, *self._slot_get.values()]
+        return [(topic, QOS) for topic in topics]
 
-    def _on_message(self, client, userdata, message):
-        """paho's callback for a message - only Home Assistant being back means anything."""
-        if message.topic == HA_STATUS:
-            super()._on_message(client, userdata, message)
+    def _command(self, topic: str, payload: str, retained: bool):
+        """
+        Checks one of Home Assistant's commands, and queues it to be carried out - the search's, or it being back.
+
+        Args:
+            topic: Where it came in.
+            payload: What it said, without any zero-width space a box may hold from its flipped state.
+            retained: Whether the broker had kept it, rather than it being sent just now.
+        """
+        if topic == HA_STATUS:
+            super()._command(topic, payload, retained)
+            return
+        # Home Assistant never has the broker keep a command, so one that's kept is left over from
+        # something else - and would search, or Get, every time the brain connected.
+        if self.board is None or retained:
+            return
+        if topic == self._search_set:
+            # Cut as the box cuts it, whoever sent it.
+            query = payload[:QUERY_MOST].strip()
+            if query:
+                logger.info(f"Home Assistant searched for music: '{query}'", extra=TRANSCRIPT)
+                self._queue("Find music", self.board.search, query)
+        elif topic == self._more:
+            logger.info("More music results, from Home Assistant")
+            self._queue("More", self.board.more)
+        elif topic == self._clear:
+            logger.info("Music search cleared, from Home Assistant")
+            self._queue("Clear", self.board.clear)
+        else:
+            # A button's payload is only Home Assistant's "PRESS", so it isn't looked at: the topic names the slot.
+            for n, where in self._slot_get.items():
+                if topic == where:
+                    logger.info(f"Get on result {n}, from Home Assistant")
+                    self._queue("Get", self.board.get_slot, n)
+                    break
 
     def publish_state(self):
         """Sends what's changed, and announces the images again if a picture's type isn't what they were announced with."""
@@ -238,6 +368,74 @@ class MusicDevice(NovaDevice):
 
     def _state(self) -> Dict[str, object]:
         """What each state topic, each one's attributes and each image's picture should say now."""
+        state = self._search_state() if self.board is not None else {}
+        state.update(self._listening_state())
+        return state
+
+    def _search_state(self) -> Dict[str, object]:
+        """What the search says now: the box, the status and each slot. Sent before the snapshot is read."""
+        view = self.board.view()
+        state: Dict[str, object] = {
+            # The words he typed: Home Assistant has them already, so it only confirms. Never an empty
+            # payload, which the broker would take as forgetting it: the placeholder, once cleared.
+            self._search: view.query or ASK_PLACEHOLDER,
+            self._search_status: view.status[:STATE_MOST] or UNKNOWN,
+        }
+        for n in range(1, SLOTS + 1):
+            row = view.slots[n - 1] if n <= len(view.slots) else None
+            picture = self._cover_in(n, row)
+            if row is None:
+                state[self._slot[n]] = UNKNOWN
+                state[f"{self._slot[n]}/attributes"] = "{}"
+            else:
+                state[self._slot[n]] = row.title[:STATE_MOST]
+                # "row_state", not "state": Home Assistant drops a reserved name like "state" from MQTT attributes.
+                state[f"{self._slot[n]}/attributes"] = json.dumps({
+                    "artists": ", ".join(row.artists), "album": row.album, "label": row.label, "best": row.best,
+                    "row_state": row.state, "reason": row.reason, "has_cover": bool(picture)})
+            state[self._slot_available[n]] = ONLINE if row is not None else OFFLINE
+            # Nothing is an empty payload, so Home Assistant shows none rather than the last row's.
+            state[self._slot_image[n]] = picture
+        return state
+
+    def _cover_in(self, n: int, row: Optional[Row]) -> bytes:
+        """
+        The cover held for a slot's row, b"" until it's fetched. A row new to the slot starts its fetch
+        on a thread, as this runs every second and a fetch can take seconds.
+
+        Args:
+            n: The slot, from 1.
+            row: What the slot shows, or None.
+        """
+        wanted = row.id if row is not None else None
+        with self._cover_lock:
+            if self._cover_for.get(n) != wanted:
+                self._cover_for[n] = wanted
+                self._slot_covers.pop(n, None)
+                if row is not None and row.cover:
+                    threading.Thread(target=self._read_slot_cover, args=(n, row.id), daemon=True,
+                                     name="music-cover").start()
+            return self._slot_covers.get(n, b"")
+
+    def _read_slot_cover(self, n: int, track_id: str):
+        """Fetches a slot's cover, and shows it - unless the slot has another row by then."""
+        try:
+            picture = self.board.cover_of(track_id)
+        except Exception as e:
+            logger.warning(f"Couldn't read a song's cover for Home Assistant: {e}")
+            return
+        if not picture:
+            return
+        with self._cover_lock:
+            if self._cover_for.get(n) != track_id:
+                return
+            self._slot_covers[n] = picture[0]
+            self._types[f"result_{n}_image"] = picture[1] or DEFAULT_TYPE
+        # Sent now, and the image announced again if its type isn't what it was announced with.
+        self.publish_state()
+
+    def _listening_state(self) -> Dict[str, object]:
+        """What the stats' topics say now."""
         # Only read: snapshot() gives the latest one at once, and never asks SoulSync, which this
         # runs too often to do.
         snapshot = self.listening.snapshot()

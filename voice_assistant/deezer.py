@@ -14,7 +14,7 @@ import re
 import time
 import unicodedata
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 import requests
@@ -44,6 +44,19 @@ PREVIEW_DEADLINE = 30
 
 # The hosts a preview is fetched from, with their subdomains, and no others.
 PREVIEW_HOSTS = ("dzcdn.net", "deezer.com")
+
+# Seconds Deezer is given when a search is waiting on it for a list of songs: short, so a slow
+# Deezer costs the list its marks (and the caller can decide what to do) rather than the wait.
+DEEZER_WAIT = 5
+
+# The hosts a cover is fetched from: Deezer's, as for a preview.
+COVER_HOSTS = ("dzcdn.net", "deezer.com")
+
+# The most bytes of a cover taken. A 500 pixel cover is tens of KB; this is a ceiling, not a size.
+COVER_MOST = 512 * 1024
+
+# The types a cover may be. Not SVG: it can carry script, and the page would be showing it.
+COVER_TYPES = ("image/jpeg", "image/png", "image/webp")
 
 # What joins several artists in a name, or a guest to the main one: "A & B", "A, B", "A feat. B".
 SEPARATORS = re.compile(r"\s*(?:,|&|\band\b|\bfeat\.?|\bft\.?|\bfeaturing\b|\bx\b|•)\s*", re.IGNORECASE)
@@ -91,8 +104,20 @@ def versions(artist: str, title: str, length_seconds: float, session=None) -> Li
 
 def _search(session, artist: str, title: str, length_seconds: float) -> List[Version]:
     """The work of versions, with the session it is to use."""
+    results = _results(session, f"{artist} {title}", TIMEOUT)
+    names = _names(artist)
+    found = []
+    for result in results:
+        version = _version(result, names, length_seconds)
+        if version:
+            found.append(version)
+    return found
+
+
+def _results(session, query: str, timeout: float) -> list:
+    """What Deezer's search lists for the words, as it gave them: its "data" list."""
     try:
-        response = session.get(SEARCH, params={"q": f"{artist} {title}", "limit": LIMIT}, timeout=TIMEOUT)
+        response = session.get(SEARCH, params={"q": query, "limit": LIMIT}, timeout=timeout)
         response.raise_for_status()
         results = response.json().get("data")
     except (requests.RequestException, ValueError, AttributeError) as e:
@@ -100,12 +125,42 @@ def _search(session, artist: str, title: str, length_seconds: float) -> List[Ver
         raise DeezerError("couldn't search Deezer") from e
     if not isinstance(results, list):
         raise DeezerError("Deezer's answer wasn't a list of songs")
-    names = _names(artist)
-    found = []
+    return results
+
+
+def marks(query: str, session=None, timeout: float = DEEZER_WAIT) -> Dict[int, int]:
+    """
+    Deezer's own mark on each song a search finds, for keeping clean versions out of a list.
+
+    SoulSync's track ids are Deezer's, so a song in its list is looked up here by id.
+
+    Args:
+        query: The words searched, the same as were sent to SoulSync.
+        session: What Deezer is asked through - a requests.Session, or None for a new one.
+        timeout: Seconds to wait for Deezer.
+
+    Returns:
+        Deezer's id for each song -> its explicit_content_lyrics (1 explicit, 3 edited, 0 or
+        other where there's nothing to censor). A result with no whole-number id or label is left out.
+
+    Raises:
+        DeezerError: Deezer couldn't be asked, or answered something unreadable.
+    """
+    owned = session is None
+    session = session or requests.Session()
+    try:
+        results = _results(session, query, timeout)
+    finally:
+        if owned:
+            session.close()
+    found = {}
     for result in results:
-        version = _version(result, names, length_seconds)
-        if version:
-            found.append(version)
+        if not isinstance(result, dict):
+            continue
+        deezer_id, label = result.get("id"), result.get("explicit_content_lyrics")
+        # bool is an int to Python, and neither is a mark.
+        if all(isinstance(value, int) and not isinstance(value, bool) for value in (deezer_id, label)):
+            found[deezer_id] = label
     return found
 
 
@@ -124,19 +179,51 @@ def preview(url: str, session=None) -> bytes:
         DeezerError: The address isn't Deezer's, the fetch failed, or the file is over
             PREVIEW_LIMIT bytes.
     """
-    if not _allowed(url):
+    if not _allowed(url, PREVIEW_HOSTS):
         raise DeezerError("the preview isn't on a Deezer address")
     owned = session is None
     session = session or requests.Session()
     try:
-        return _fetch(session, url)
+        return _fetch(session, url, PREVIEW_LIMIT, "preview")[0]
     finally:
         if owned:
             session.close()
 
 
-def _fetch(session, url: str) -> bytes:
-    """The work of preview, with the session it is to use."""
+def cover(url: str, session=None) -> Tuple[bytes, str]:
+    """
+    Fetches a song's cover, for the page to show through the brain.
+
+    Args:
+        url: The cover's address, from SoulSync. Only https, on a host of Deezer's.
+        session: What it's fetched through - a requests.Session, or None for a new one.
+
+    Returns:
+        The image's bytes and its type (image/jpeg, image/png or image/webp).
+
+    Raises:
+        DeezerError: The address isn't Deezer's, the fetch failed, the file is over
+            COVER_MOST bytes, or it isn't a JPEG, PNG or WebP.
+    """
+    if not _allowed(url, COVER_HOSTS):
+        raise DeezerError("the cover isn't on a Deezer address")
+    owned = session is None
+    session = session or requests.Session()
+    try:
+        return _fetch(session, url, COVER_MOST, "cover", COVER_TYPES)
+    finally:
+        if owned:
+            session.close()
+
+
+def _fetch(session, url: str, limit: int, what: str, types: Optional[tuple] = None) -> Tuple[bytes, str]:
+    """
+    The work of preview and cover, with the session it is to use.
+
+    Returns:
+        The bytes, and the response's Content-Type without its parameters, lower case.
+        With types given, any other type is refused before the body is read.
+    """
     deadline = time.monotonic() + PREVIEW_DEADLINE
     try:
         # Redirects are not followed: one could lead off Deezer's hosts.
@@ -144,22 +231,28 @@ def _fetch(session, url: str) -> bytes:
         with response:
             response.raise_for_status()
             if 300 <= response.status_code < 400:
-                raise DeezerError("the preview moved")
+                raise DeezerError(f"the {what} moved")
+            # Headers are read only where a type is asked for: a preview's isn't checked.
+            kind = ""
+            if types is not None:
+                kind = str(response.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                if kind not in types:
+                    raise DeezerError(f"the {what} isn't a kind of picture that's allowed")
             data = bytearray()
             for chunk in response.iter_content(65536):
                 data += chunk
-                if len(data) > PREVIEW_LIMIT:
-                    raise DeezerError("the preview is too big")
+                if len(data) > limit:
+                    raise DeezerError(f"the {what} is too big")
                 if time.monotonic() > deadline:
-                    raise DeezerError("the preview is too slow to come")
+                    raise DeezerError(f"the {what} is too slow to come")
     except requests.RequestException as e:
-        logger.warning(f"Couldn't fetch a Deezer preview: {type(e).__name__}")
-        raise DeezerError("couldn't fetch the preview") from e
-    return bytes(data)
+        logger.warning(f"Couldn't fetch a Deezer {what}: {type(e).__name__}")
+        raise DeezerError(f"couldn't fetch the {what}") from e
+    return bytes(data), kind
 
 
-def _allowed(url) -> bool:
-    """Whether a preview address is https on Deezer's own hosts."""
+def _allowed(url, hosts: tuple) -> bool:
+    """Whether an address is https on one of the hosts, or their subdomains."""
     if not isinstance(url, str):
         return False
     try:
@@ -167,7 +260,7 @@ def _allowed(url) -> bool:
         host = (parts.hostname or "").lower()
     except ValueError:
         return False
-    return parts.scheme == "https" and any(host == name or host.endswith("." + name) for name in PREVIEW_HOSTS)
+    return parts.scheme == "https" and any(host == name or host.endswith("." + name) for name in hosts)
 
 
 def _fold(name: str) -> str:
