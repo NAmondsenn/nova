@@ -205,6 +205,42 @@ def test_without_speexdsp_the_microphone_is_left_alone(make_config, monkeypatch)
     assert make_echo_canceller(make_config(audio={"echo_cancellation": False}), 48000) is None
 
 
+def test_a_speexdsp_without_a_function_nova_uses_leaves_the_microphone_alone_too(make_config, monkeypatch, caplog):
+    # Another build or version of the library loads, then lacks a function: that stopped the
+    # satellite starting, as only a library which wouldn't load was caught. The C library stands
+    # in for it - it loads, and has none of speexdsp's functions.
+    import ctypes.util
+    monkeypatch.setattr(echo_module, "library_path", lambda: ctypes.util.find_library("c"))
+    monkeypatch.setattr(echo_module, "_on_windows", lambda: False)
+    monkeypatch.setattr(echo_module.sys, "platform", "linux")
+    with caplog.at_level(logging.WARNING, logger=echo_module.__name__):
+        assert make_echo_canceller(make_config(audio={"echo_cancellation": True}), 48000) is None
+    assert "speexdsp here doesn't have everything Nova uses" in caplog.text
+    assert "run 'sudo apt install --reinstall libspeexdsp1', then restart Nova" in caplog.text
+
+
+@pytest.mark.parametrize("platform, windows, told", [
+    ("linux", False, "To put it right, run 'sudo apt install libspeexdsp1', then restart Nova."),
+    ("win32", True, "To put it right, install Nova again, which puts it back."),
+    ("darwin", False, "To put it right, install Nova again, which puts it back."),
+])
+def test_a_missing_speexdsp_says_what_to_do_on_each_kind_of_machine(make_config, monkeypatch, caplog, platform,
+                                                                   windows, told):
+    # It said only that music would be harder to talk over.
+    def missing(*args, **kwargs):
+        raise OSError("libspeexdsp.so.1: cannot open shared object file")
+
+    monkeypatch.setattr(echo_module, "Speex", missing)
+    monkeypatch.setattr(echo_module, "_on_windows", lambda: windows)
+    monkeypatch.setattr(echo_module.sys, "platform", platform)
+    with caplog.at_level(logging.WARNING, logger=echo_module.__name__):
+        assert make_echo_canceller(make_config(audio={"echo_cancellation": True}), 48000) is None
+    [record] = caplog.records
+    assert record.getMessage() == ("No echo cancelling - speexdsp isn't installed (libspeexdsp.so.1: cannot open "
+                                   "shared object file). Music the assistant plays will be harder to talk over. "
+                                   + told)
+
+
 def test_ready_only_once_the_gap_is_agreed(monkeypatch):
     canceller = _canceller(monkeypatch, FakeSpeex())
     assert not canceller.ready

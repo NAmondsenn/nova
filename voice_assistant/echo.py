@@ -597,7 +597,8 @@ class EchoCanceller:
 def make_echo_canceller(config, speaker_rate: int, engaged: bool = True) -> Optional[EchoCanceller]:
     """
     The echo canceller audio.echo_cancellation in config.yaml asks for, or None if
-    it's switched off or speexdsp isn't installed.
+    it's switched off or speexdsp isn't installed, or can't be used - saying how to put
+    that right on this kind of machine.
 
     Args:
         config: The settings.
@@ -608,9 +609,20 @@ def make_echo_canceller(config, speaker_rate: int, engaged: bool = True) -> Opti
         return None
     try:
         canceller = EchoCanceller(PlayedAudio(speaker_rate), engaged=engaged)
-    except OSError as e:
-        logger.warning(f"No echo cancelling - speexdsp isn't installed ({e}). "
-                       f"Music the assistant plays will be harder to talk over.")
+    except (OSError, AttributeError) as e:
+        # AttributeError is a library which loads but lacks one of the functions Nova calls -
+        # another build or version of it - which mustn't stop the satellite starting either.
+        if isinstance(e, OSError):
+            what, package = "isn't installed", "'sudo apt install libspeexdsp1'"
+        else:
+            what, package = "here doesn't have everything Nova uses", "'sudo apt install --reinstall libspeexdsp1'"
+        if _on_windows() or sys.platform == "darwin":
+            # The install puts it in the data folder, as neither system has a package of it.
+            fix = "install Nova again, which puts it back"
+        else:
+            fix = f"run {package}, then restart Nova"
+        logger.warning(f"No echo cancelling - speexdsp {what} ({e}). Music the assistant plays will be harder to "
+                       f"talk over. To put it right, {fix}.")
         return None
     logger.info("Echo cancelling on")
     return canceller
