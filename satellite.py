@@ -160,7 +160,8 @@ MIC_MUTED_AGAIN = "A microphone Nova muted was on when it was next the default, 
 
 # What's logged, once for each microphone in each mute, when one which has become a default
 # during Nova's mute can't be muted. The icon and its menu say the same for as long as it is
-# so, in app_menu.REASONS' "mic_live", which is the sentence for his ear.
+# so, in app_menu.REASONS' "mic_live", which is the sentence for his ear - and which Nova
+# says aloud then too, with "I" before it (session.SATELLITE_SAYS).
 MIC_LIVE = "A microphone which became the computer's default during Nova's mute can't be muted, so it's live"
 
 # What's logged when macOS is found not to let Nova have the microphone, as Nova starts and
@@ -3116,6 +3117,11 @@ class Satellite:
         for line in said:
             # He asked not to be heard, and is: a warning, where the rest is only what was done.
             logger.log(logging.WARNING if line == MIC_LIVE else logging.INFO, line)
+            # And Nova says it, once for each such microphone in each mute, if there's a brain
+            # to say it (the brain's say): the icon may be out of sight when a headset goes on.
+            link = self.link
+            if line == MIC_LIVE and (link is None or not link.send("say", what="mic_live")):
+                logger.info("The brain can't be reached to say a microphone is live")
         return ended
 
     def _mute_default_mic(self, name: str) -> Tuple[bool, bool]:

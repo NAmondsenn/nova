@@ -4380,6 +4380,36 @@ def test_a_live_microphone_is_said_again_in_the_next_mute_and_never_once_the_mut
     assert caplog.text.count(LIVE_LOGGED) == 2
 
 
+def test_a_live_microphone_is_said_aloud_once_for_each_microphone_in_each_mute(brain, make, pc, monkeypatch):
+    # He asked not to be heard, and is: the icon and the log said so, and Nova said nothing.
+    monkeypatch.setattr(satellite, "MIC_LOOK_EVERY", 0.02)
+    made = pressable(brain, make, tray=FakeTray)
+    volume = made.system_volume
+    volume.no_mute.update({"headset", "webcam"})
+    ask_computer(brain, "computer-1", action="mic", mute=True, minutes=60)
+    assert brain.messages("say") == []
+    live_said = [{"type": "say", "what": "mic_live"}]
+    volume.connect("headset")
+    assert wait_for(lambda: brain.messages("say") == live_said)
+    # Switched off and on again in the same mute: he has been told of that one.
+    volume.disconnect("headset", default="desk")
+    assert wait_for(lambda: made._app_state().reason != "mic_live")
+    volume.connect("headset")
+    assert wait_for(lambda: made._app_state().reason == "mic_live")
+    time.sleep(0.1)
+    assert brain.messages("say") == live_said
+    # Another microphone which can't be muted is another he is being heard through.
+    volume.connect("webcam")
+    assert wait_for(lambda: brain.messages("say") == live_said * 2)
+    # And the same one again in the next mute.
+    volume.disconnect("webcam", default="desk")
+    volume.disconnect("headset", default="desk")
+    ask_computer(brain, "computer-2", action="mic", mute=False)
+    ask_computer(brain, "computer-3", action="mic", mute=True, minutes=60)
+    volume.connect("headset")
+    assert wait_for(lambda: brain.messages("say") == live_said * 3)
+
+
 def test_a_mute_which_fails_once_is_tried_again_before_he_is_told_anything(brain, make, pc, monkeypatch, caplog):
     # One slow answer from the computer is not a microphone which can't be muted.
     monkeypatch.setattr(satellite, "MIC_LOOK_EVERY", 0.02)

@@ -3337,6 +3337,21 @@ def test_a_microphone_which_gave_nothing_is_said_with_what_to_check(brain, conne
     thread.join(5)
 
 
+def test_a_microphone_live_though_he_asked_for_a_mute_is_said_in_the_icons_own_words(brain, connect, make_session):
+    # The one sentence the computer's icon and its menu show, with "I" before it.
+    from voice_assistant.app_menu import REASONS
+
+    satellite, pi = connect("pc", "pc.local")
+    session = make_session(satellite)
+    thread = running(session)
+    pi.say("say", what="mic_live")
+    assert wait_for(lambda: pi.messages("stream_end") and not session._saying)
+    assert brain.tts.said == ["I can't mute the microphone that's just been connected, so it's live."]
+    assert brain.tts.said == [f"I {REASONS['mic_live']}."]
+    pi.go()
+    thread.join(5)
+
+
 def test_a_sentence_still_waiting_to_be_said_isnt_said_twice(brain, connect, make_session):
     # The shortcut held down presses many times a second, and each press asks.
     satellite, pi = connect("mac", "mac.local")

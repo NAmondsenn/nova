@@ -69,8 +69,9 @@ After the handshake, what a satellite sends the brain:
     say  {"what": ...}  (asks Nova to say, in its own voice, the one sentence the brain keeps for
         that kind - session.SATELLITE_SAYS - as a satellite has no voice of its own: mic_refused
         at a press of a Mac which macOS isn't letting use the microphone, mic_silent as a
-        recording is given up for want of any audio. Never the words themselves; a brain
-        which doesn't know the kind says nothing)
+        recording is given up for want of any audio, mic_live once for each microphone which
+        becomes the computer's default during Nova's mute of it and can't be muted. Never the
+        words themselves; a brain which doesn't know the kind says nothing)
 
 and what the brain sends a satellite:
 
