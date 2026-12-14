@@ -37,6 +37,9 @@ class FakeWindows:
         # Windows which appear once this many looks have been had, as (hwnd, entry).
         self.later = []
         self.looks = 0
+        # Windows Windows won't let Nova close or minimise: a program running as administrator's,
+        # when Nova isn't.
+        self.refused = set()
 
     def windows(self):
         self.looks += 1
@@ -62,11 +65,16 @@ class FakeWindows:
         return self.front
 
     def post_close(self, hwnd):
+        if hwnd in self.refused:
+            return False
         self.closed.append(hwnd)
         return True
 
     def minimise(self, hwnd):
+        # As ShowWindow does, whether the window was shown before, not whether it worked.
         self.minimised.append(hwnd)
+        if hwnd not in self.refused:
+            self.iconic.add(hwnd)
         return True
 
     def allow_foreground(self):
@@ -176,6 +184,36 @@ def test_close_of_something_not_open_closes_nothing(windows):
     fake = windows(dict([NOTEPAD]))
     assert pc_windows.close("Steam") is None
     assert fake.closed == []
+
+
+TASK_MANAGER = (50, ("TaskManagerWindow", 8000, r"C:\Windows\System32\Taskmgr.exe"))
+
+
+def test_a_program_windows_wont_let_nova_close_is_refused_not_missing(windows):
+    # Task Manager runs as administrator on an administrator's account, and Windows refuses an
+    # ordinary program's WM_CLOSE to it: it was answered as not open, while it sat on the screen.
+    fake = windows(dict([NOTEPAD, TASK_MANAGER]))
+    fake.descriptions[r"C:\Windows\System32\Taskmgr.exe"] = "Task Manager"
+    fake.refused.add(50)
+    with pytest.raises(pc_windows.Refused) as refused:
+        pc_windows.close("task manager")
+    assert refused.value.name == "Task Manager" and fake.closed == []
+    # One window of several closed is a close.
+    fake.shown[51] = TASK_MANAGER[1]
+    fake.refused = {50}
+    assert pc_windows.close("Task Manager") == "Task Manager" and fake.closed == [51]
+
+
+def test_a_program_windows_wont_let_nova_minimise_is_refused_not_hidden(windows):
+    # ShowWindow says whether the window was shown before, not whether it minimised: so it was
+    # answered as hidden while it stayed where it was. Looked at afterwards instead.
+    fake = windows(dict([NOTEPAD, TASK_MANAGER]))
+    fake.descriptions[r"C:\Windows\System32\Taskmgr.exe"] = "Task Manager"
+    fake.refused.add(50)
+    with pytest.raises(pc_windows.Refused) as refused:
+        pc_windows.hide("task manager")
+    assert refused.value.name == "Task Manager"
+    assert pc_windows.hide("notepad") == "notepad"
 
 
 @pytest.mark.parametrize("front", [0, 10, 11, 12, 13, 14])

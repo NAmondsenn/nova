@@ -24,7 +24,7 @@ import pytest
 np = pytest.importorskip("numpy")
 
 import satellite
-from voice_assistant import fallback, paths, protocol, satellite_link, storage, wake_clips
+from voice_assistant import fallback, paths, pc_windows, protocol, satellite_link, storage, wake_clips
 from voice_assistant.fallback import AlarmCopy, Phrase, StateCopy
 from voice_assistant.notes import NoteRefused
 from voice_assistant.press import PressListener
@@ -2870,9 +2870,13 @@ def test_the_media_controls_are_closed_with_the_satellite(brain, make, windows):
 class FakePcWindows:
     """Stands in for pc_windows: some programs open, and what was opened, closed and brought to the front."""
 
+    Refused = pc_windows.Refused
+
     def __init__(self, loads=True):
         self.loads = loads
         self.open = ["Discord", "Notepad"]
+        # Open, but Windows won't let Nova close or minimise them.
+        self.refusing = []
         self.front = "Notepad"
         self.started = []
         self.fronted = []
@@ -2892,6 +2896,8 @@ class FakePcWindows:
         return list(self.open)
 
     def close(self, name):
+        if name.lower() in [each.lower() for each in self.refusing]:
+            raise pc_windows.Refused(next(each for each in self.refusing if each.lower() == name.lower()))
         found = next((each for each in self.open if each.lower() == name.lower()), None)
         if found is not None:
             self.closed.append(found)
@@ -2902,6 +2908,8 @@ class FakePcWindows:
         return self.front
 
     def hide(self, name):
+        if name.lower() in [each.lower() for each in self.refusing]:
+            raise pc_windows.Refused(next(each for each in self.refusing if each.lower() == name.lower()))
         found = next((each for each in self.open if each.lower() == name.lower()), None)
         if found is not None:
             self.hidden.append(found)
@@ -3134,6 +3142,19 @@ def test_close_answers_with_the_name_closed_or_that_it_isnt_open(brain, make, pc
     assert ask_computer(brain, "computer-1", action="close", name="discord")["said"] == "Closing Discord."
     assert ask_computer(brain, "computer-2", action="close", name="Steam")["error"] == "Steam isn't open."
     assert pc.closed == ["Discord"]
+
+
+def test_a_program_windows_wont_let_nova_close_or_hide_isnt_called_not_open(brain, make, pc, caplog):
+    # "Close Task Manager", with it on the screen, was answered "Task Manager isn't open."
+    pressable(brain, make)
+    pc.refusing = ["Task Manager"]
+    with caplog.at_level(logging.INFO):
+        assert ask_computer(brain, "computer-1", action="close", name="task manager")["error"] == (
+            "Windows won't let me close Task Manager. It may be running as administrator.")
+        assert ask_computer(brain, "computer-2", action="hide", name="task manager")["error"] == (
+            "Windows won't let me hide Task Manager. It may be running as administrator.")
+    assert "Windows wouldn't let Nova close Task Manager" in caplog.text
+    assert pc.closed == [] and pc.hidden == []
 
 
 def test_close_front_answers_with_the_program_or_nothing_to_close(brain, make, pc):

@@ -137,6 +137,21 @@ def _program(hwnd: int) -> Optional[Dict[str, str]]:
     return {"name": _installed_name(path) or own, "own": own, "exe": exe}
 
 
+class Refused(Exception):
+    """
+    Windows wouldn't let Nova close or minimise any window of a program which has one open. It
+    refuses an ordinary program's messages to one running as administrator - Task Manager is, on an
+    administrator's account - so this is told apart from the program not being open.
+
+    Attributes:
+        name: The program, as open_windows names it.
+    """
+
+    def __init__(self, name: str):
+        super().__init__(name)
+        self.name = name
+
+
 def open_windows() -> List[str]:
     """The names of the programs with a window open, each once, in order of name."""
     names = set()
@@ -156,8 +171,11 @@ def close(name: str) -> Optional[str]:
 
     Returns:
         The program's name, or None if none of its windows is open.
+
+    Raises:
+        Refused: Windows wouldn't let Nova close any of its windows.
     """
-    wanted, closed = plain(name), None
+    wanted, closed, refused = plain(name), None, None
     for hwnd in _api.windows():
         program = _program(hwnd)
         if program is None or wanted not in (plain(program["name"]), plain(program["own"]),
@@ -165,6 +183,10 @@ def close(name: str) -> Optional[str]:
             continue
         if _api.post_close(hwnd):
             closed = program["name"]
+        else:
+            refused = program["name"]
+    if closed is None and refused is not None:
+        raise Refused(refused)
     return closed
 
 
@@ -195,15 +217,24 @@ def hide(name: str) -> Optional[str]:
 
     Returns:
         The program's name, or None if none of its windows is open.
+
+    Raises:
+        Refused: None of its windows was minimised afterwards.
     """
-    wanted, hidden = plain(name), None
+    wanted, hidden, refused = plain(name), None, None
     for hwnd in _api.windows():
         program = _program(hwnd)
         if program is None or wanted not in (plain(program["name"]), plain(program["own"]),
                                              plain(ntpath.splitext(program["exe"])[0])):
             continue
-        if _api.minimise(hwnd):
+        # Looked at afterwards, as ShowWindow's answer is whether the window was shown before.
+        _api.minimise(hwnd)
+        if _api.is_iconic(hwnd):
             hidden = program["name"]
+        else:
+            refused = program["name"]
+    if hidden is None and refused is not None:
+        raise Refused(refused)
     return hidden
 
 

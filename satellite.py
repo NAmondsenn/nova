@@ -2369,7 +2369,10 @@ class Satellite:
             name = message.get("name")
             if not isinstance(name, str) or not name.strip():
                 return {"error": CANT_DO}, None
-            closed = self._windows_api.close(name)
+            try:
+                closed = self._windows_api.close(name)
+            except pc_windows.Refused as refused:
+                return self._refused_by_windows("close", refused.name), None
             if closed is None:
                 return {"error": f"{name.strip()} isn't open."}, None
             logger.info(f"Closing {closed}")
@@ -2389,7 +2392,10 @@ class Satellite:
             name = message.get("name")
             if not isinstance(name, str) or not name.strip():
                 return {"error": CANT_DO}, None
-            hidden = self._windows_api.hide(name)
+            try:
+                hidden = self._windows_api.hide(name)
+            except pc_windows.Refused as refused:
+                return self._refused_by_windows("hide", refused.name), None
             if hidden is None:
                 return {"error": f"{name.strip()} isn't open."}, None
             logger.info(f"Hiding {hidden}")
@@ -2402,6 +2408,20 @@ class Satellite:
             return {"said": f"Hiding {hidden}."}, None
         # One added to the protocol which this satellite doesn't know yet.
         return {"error": CANT_DO}, None
+
+    @staticmethod
+    def _refused_by_windows(doing: str, name: str) -> Dict:
+        """
+        The answer to a close or hide of a program which is open but Windows wouldn't let Nova
+        touch - one running as administrator, as Task Manager is on an administrator's account -
+        rather than that it isn't open, which it plainly is.
+
+        Args:
+            doing: "close" or "hide".
+            name: The program, as pc_windows names it.
+        """
+        logger.info(f"Windows wouldn't let Nova {doing} {name}")
+        return {"error": f"Windows won't let me {doing} {name}. It may be running as administrator."}
 
     def _power(self, message: Dict) -> Tuple[Dict, Optional[Callable[[], object]]]:
         """
