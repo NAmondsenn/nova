@@ -303,7 +303,7 @@ class Satellite:
 
     def __init__(self, brain, name="bedroom", password=BEDROOM, unclean=False, away=NOTHING_AWAY, push_to_talk=False,
                  machine=None, saves_notes=False, media_controls=False, opens=False, approves=False,
-                 version=None, update_format=None, fresh=False, feishin=False, hostname=None):
+                 version=None, update_format=None, fresh=False, feishin=False, hostname=None, slept=False):
         self.socket = socket.create_connection(("127.0.0.1", brain.port), timeout=5)
         self.stream = self.socket.makefile("rwb")
         self.lock = threading.Lock()
@@ -316,7 +316,7 @@ class Satellite:
                                          push_to_talk=push_to_talk, machine=machine, saves_notes=saves_notes,
                                          media_controls=media_controls, opens=opens, approves=approves,
                                          version=version, update_format=update_format, fresh=fresh,
-                                         feishin=feishin)
+                                         feishin=feishin, slept=slept)
         except BaseException:
             # As satellite_link does, so the brain sees it hang up.
             self.socket.close()
@@ -5559,6 +5559,79 @@ def test_music_kept_for_a_restart_which_doesnt_happen_plays_on(moving, monkeypat
     brain.resume_kept_music()
 
     assert player.playing is True
+    assert brain.music_resume.take("bedroom") is None
+
+
+# Music carrying on after a satellite's connection went by itself
+
+def _playing_on(brain, connect, monkeypatch, moving, playing=True):
+    """Connects the bedroom with music on its Navidrome player, playing or paused, and gives the satellite."""
+    _with_player(monkeypatch, MovingPlayer("bedroom", moving.happened, True, playing))
+    serving(brain)
+    satellite = connect(brain)
+    connected(brain)
+    moving.happened.clear()
+    return satellite
+
+
+def test_music_playing_as_a_satellite_drops_plays_on_when_it_is_back(moving, connect, monkeypatch):
+    brain = moving.brain
+    satellite = _playing_on(brain, connect, monkeypatch, moving)
+    # The WiFi blinks: the connection goes, nobody asked it to.
+    satellite.go()
+    assert wait_for(lambda: moving.moved() == [("hand_over", "bedroom")])
+    assert wait_for(lambda: "bedroom" not in brain.sessions)
+
+    connect(brain)
+    connected(brain)
+    assert wait_for(lambda: [event for event in moving.moved() if event[0] == "take_over"])
+    assert moving.moved()[-1] == ("take_over", "bedroom", {"queue": ["a song from bedroom"]})
+    assert brain.music_resume.take("bedroom") is None
+
+
+def test_music_carries_on_when_a_new_connection_replaces_one_the_brain_hadnt_seen_go(moving, connect, monkeypatch):
+    brain = moving.brain
+    _playing_on(brain, connect, monkeypatch, moving)
+    # The satellite connects again before the brain has noticed its last connection went.
+    connect(brain)
+    assert wait_for(lambda: [event for event in moving.moved() if event[0] == "take_over"])
+    assert moving.moved() == [("hand_over", "bedroom"), ("take_over", "bedroom", {"queue": ["a song from bedroom"]})]
+
+
+def test_music_paused_as_a_satellite_drops_isnt_kept(moving, connect, monkeypatch):
+    brain = moving.brain
+    satellite = _playing_on(brain, connect, monkeypatch, moving, playing=False)
+    satellite.go()
+    assert wait_for(lambda: "bedroom" not in brain.sessions)
+    connect(brain)
+    connected(brain)
+    time.sleep(0.2)
+    assert moving.moved() == []
+
+
+def test_music_isnt_played_on_at_a_satellite_whose_computer_slept(moving, connect, monkeypatch, caplog):
+    # The lid shut on the music: it stays stopped when the lid opens, and isn't kept for later either.
+    brain = moving.brain
+    satellite = _playing_on(brain, connect, monkeypatch, moving)
+    satellite.go()
+    assert wait_for(lambda: "bedroom" not in brain.sessions)
+    with caplog.at_level(logging.INFO, logger="voice_assistant.brain"):
+        connect(brain, slept=True)
+        connected(brain)
+        assert wait_for(lambda: any("slept" in record.getMessage() and "music" in record.getMessage()
+                                    for record in caplog.records))
+    assert [event[0] for event in moving.moved()] == ["hand_over"]
+    assert brain.music_resume.take("bedroom") is None
+
+
+def test_music_isnt_kept_for_a_satellite_the_brain_let_go(moving, connect, monkeypatch, passwords):
+    brain = moving.brain
+    _playing_on(brain, connect, monkeypatch, moving)
+    # Removed on the settings page: let go, and nothing of it carried on.
+    passwords.remove("bedroom")
+    brain._shut_out_removed()
+    assert wait_for(lambda: "bedroom" not in brain.sessions)
+    time.sleep(0.2)
     assert brain.music_resume.take("bedroom") is None
 
 
