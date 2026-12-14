@@ -102,6 +102,16 @@ if ! git -C "$project" fetch -q "$bundle" HEAD \
     refuse "The update's code isn't the commit it said."
 fi
 
+# A brain gone back to code from before the satellite's unit was nova-satellite isn't followed
+# back: that code's update.sh would stop the satellite and then be refused by systemd as it
+# installed the unit under its old name, which is now only another name for the new one (see
+# install_service in setup.sh). The satellite stays on its own code, started again, until the
+# brain is updated again. Only a satellite running this code checks, and only before anything
+# moves, so an update forward, and a take-back to the code before, go on as ever.
+if ! git -C "$project" cat-file -e "${version}:nova-satellite.service" 2> /dev/null; then
+    refuse "The brain's code is from before the Pi's satellite was renamed, so the Pi stays on its own code until the brain is updated again."
+fi
+
 previous=$(git -C "$project" rev-parse HEAD)
 # From the moment the code moves until the new code is confirmed, being stopped (the
 # unit stopped, a shutdown) takes the code back rather than leaving it unconfirmed.

@@ -38,9 +38,14 @@ def git(folder, *args):
                           check=True, capture_output=True, text=True).stdout.strip()
 
 
-def commit(repo, name):
+def commit(repo, name, unit=True):
+    """A commit of the clone; with unit=False, one from before the satellite's unit was nova-satellite."""
     (repo / "file").write_text(name)
     (repo / "update.sh").write_text(STUB)
+    if unit:
+        (repo / "nova-satellite.service").write_text("[Unit]\nDescription=Nova's satellite\n")
+    else:
+        (repo / "nova-satellite.service").unlink(missing_ok=True)
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", name)
     return git(repo, "rev-parse", "HEAD")
@@ -99,6 +104,38 @@ def test_a_pi_whose_unit_has_its_old_name_still_is_restarted_by_that(tmp_path):
     process, folder, result = run_script(tmp_path, pi, two, bundle, mode="silent", renamed=False)
     assert git(pi, "rev-parse", "HEAD") == one
     assert calls(tmp_path)[-2:] == ["--user restart nova-satellite", "--user restart voice-assistant"]
+
+
+def test_a_brain_gone_back_to_before_the_units_rename_isnt_followed_back(tmp_path):
+    # Its older update.sh would stop the satellite, write its unit through the new one's other
+    # name and be refused by systemd - so the page said "Refusing to operate on linked unit file".
+    brain = tmp_path / "brain"
+    brain.mkdir()
+    git(brain, "init", "-q", "-b", "main")
+    old = commit(brain, "old", unit=False)
+    pi = tmp_path / "pi"
+    subprocess.run(["git", "clone", "-q", str(brain), str(pi)], check=True)
+    new = commit(pi, "new")
+    bundle = bundle_of(brain, tmp_path)
+
+    process, folder, result = run_script(tmp_path, pi, old, bundle)
+
+    assert git(pi, "rev-parse", "HEAD") == new
+    assert result == {"version": old, "ok": False,
+                      "error": "The brain's code is from before the Pi's satellite was renamed, so the Pi stays on "
+                               "its own code until the brain is updated again."}
+    assert not (folder / "stub.log").exists()
+    # Started again on its own code, as after any refusal, so it reconnects and sends the result.
+    assert calls(tmp_path) == ["--user restart nova-satellite"]
+    assert not bundle.exists()
+
+
+def test_a_pi_ahead_of_a_brain_which_has_the_renamed_unit_too_is_still_moved_back(tmp_path):
+    brain, pi, one, two = setup_world(tmp_path)
+    git(pi, "pull", "-q")
+    commit(pi, "three")
+    process, folder, result = run_script(tmp_path, pi, two, bundle_of(brain, tmp_path))
+    assert result is None and git(pi, "rev-parse", "HEAD") == two
 
 
 def test_a_newer_commit_is_fast_forwarded_installed_and_confirmed(tmp_path):
