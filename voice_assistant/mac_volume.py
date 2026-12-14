@@ -27,6 +27,7 @@ import subprocess
 from typing import Any, Callable, Dict, List, Optional
 
 from voice_assistant import paths, storage
+from voice_assistant.pc_volume import CantBeMuted
 
 logger = logging.getLogger(__name__)
 
@@ -514,7 +515,8 @@ class MacAudio:
                 read.update(parse_settings(self._run("get volume settings")))
             value = read.get("input volume")
             if value is None:
-                raise OSError("The input has no volume to set")
+                # `missing value`: the input is there, and has no volume of its own.
+                raise CantBeMuted("The input has no volume to set")
             return value
 
         def set_volume(percent: int):

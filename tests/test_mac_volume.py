@@ -14,7 +14,7 @@ import pytest
 
 from voice_assistant import mac_volume
 from voice_assistant.mac_volume import MacAudio
-from voice_assistant.pc_volume import SystemVolume
+from voice_assistant.pc_volume import CantBeMuted, SystemVolume
 
 
 class FakeOsascript:
@@ -312,10 +312,23 @@ def test_a_default_input_with_no_volume_cant_be_muted(tmp_path):
     inputs = FakeInputs(**{"BuiltInMicrophoneDevice": 60, "AirPods:input": None})
     system, _ = named(inputs, tmp_path)
     inputs.default = "AirPods:input"
-    with pytest.raises(OSError):
+    # Said as that, not as a look which failed: it is there, named, and has no mute.
+    with pytest.raises(CantBeMuted):
         system.microphone()
-    with pytest.raises(OSError):
+    with pytest.raises(CantBeMuted):
         system.mute_microphone(True)
+    assert system.microphones() == [("AirPods:input", None)]
+
+
+def test_a_script_which_fails_is_not_taken_for_an_input_with_no_volume(tmp_path):
+    def failing(script):
+        raise OSError("osascript failed (TimeoutExpired)")
+
+    system = SystemVolume(backend=lambda: MacAudio(run=failing, level_file=str(tmp_path / "level.json"),
+                                                   devices=lambda: FakeInputs(**{"BuiltInMicrophoneDevice": 60})))
+    with pytest.raises(OSError) as raised:
+        system.microphones()
+    assert not isinstance(raised.value, CantBeMuted)
 
 
 def test_the_level_an_older_nova_kept_is_the_named_microphones(tmp_path):

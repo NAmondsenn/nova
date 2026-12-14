@@ -24,7 +24,7 @@ import pytest
 np = pytest.importorskip("numpy")
 
 import satellite
-from voice_assistant import fallback, paths, pc_windows, protocol, satellite_link, storage, wake_clips
+from voice_assistant import fallback, paths, pc_volume, pc_windows, protocol, satellite_link, storage, wake_clips
 from voice_assistant.fallback import AlarmCopy, Phrase, StateCopy
 from voice_assistant.notes import NoteRefused
 from voice_assistant.press import PressListener
@@ -2947,6 +2947,8 @@ class FakeSystemVolume:
         self.log = None
         # Whether each microphone is muted, by name; which is the default; and which are away.
         self.mics = {"desk": False}
+        # Those with no mute of their own, as a Mac's input with no volume: there, and live.
+        self.no_mute = set()
         self.default_mic = "desk"
         # The default for calls, where the computer has another for them than the default device.
         self.calls_mic = None
@@ -3025,19 +3027,23 @@ class FakeSystemVolume:
 
     def microphone(self):
         name = self._named(None)
+        if name in self.no_mute:
+            raise pc_volume.CantBeMuted("no mute")
         return name, self.mics[name]
 
     def microphones(self):
-        both = [self.microphone()]
+        names = [self._named(None)]
         if self.calls_mic not in (None, self.default_mic) and self.calls_mic not in self.away:
-            both.append((self.calls_mic, self.mics[self.calls_mic]))
-        return both
+            names.append(self.calls_mic)
+        return [(name, None if name in self.no_mute else self.mics[name]) for name in names]
 
     def microphone_muted(self):
         return self.microphone()[1]
 
     def mute_microphone(self, mute, device=None):
         name = self._named(device)
+        if name in self.no_mute:
+            raise pc_volume.CantBeMuted("no mute")
         self.mic_changes.append(mute)
         self.mics[name] = mute
         if self.log is not None:
@@ -3983,6 +3989,8 @@ def test_a_new_default_microphone_which_cant_be_muted_is_logged_once_and_the_hou
     time.sleep(0.2)
     assert caplog.text.count("and it couldn't be muted (OSError)") == 1
     assert made._mic_until == until and volume.mics == {"desk": True, "headset": False}
+    # Still failing at the look after: he is told it's live, once.
+    assert caplog.text.count(LIVE_LOGGED) == 1 and made._app_state().reason == "mic_live"
 
 
 def test_the_watch_has_a_new_default_microphone_muted_within_its_look(brain, make, pc, monkeypatch):
@@ -3995,6 +4003,110 @@ def test_the_watch_has_a_new_default_microphone_muted_within_its_look(brain, mak
     made.system_volume.connect("headset")
     assert wait_for(lambda: made.system_volume.mics["headset"] is True)
     assert wait_for(lambda: made._app_state().mic_muted is True)
+
+
+# A microphone which arrives during Nova's mute and can't be muted is live though he asked not
+# to be heard: he is told, once for each microphone in each mute, on the icon and its menu and
+# in the log. (Said aloud too once a satellite can ask the brain to say something.)
+
+LIVE_LOGGED = "A microphone which became the computer's default during Nova's mute can't be muted, so it's live"
+
+
+def test_a_microphone_which_arrives_and_cant_be_muted_is_said_on_the_icon_and_once_in_the_log(brain, make, pc,
+                                                                                              monkeypatch, caplog):
+    monkeypatch.setattr(satellite, "MIC_LOOK_EVERY", 0.02)
+    made = pressable(brain, make, tray=FakeTray)
+    volume = made.system_volume
+    volume.no_mute.add("headset")
+    ask_computer(brain, "computer-1", action="mic", mute=True, minutes=60)
+    until = made._mic_until
+    assert made._app_state().reason is None
+    volume.connect("headset")
+    assert wait_for(lambda: made._app_state().reason == "mic_live")
+    # The tray is told, so the hover and the menu's first line say it without being opened.
+    told = len(made.tray.changes)
+    assert wait_for(lambda: len(made.tray.changes) >= told) and made._app_state().mic_muted is None
+    time.sleep(0.15)
+    assert caplog.text.count(LIVE_LOGGED) == 1
+    # The hour goes on for the microphone Nova did mute, and what he was told of is kept with it.
+    assert made._mic_until == until and volume.mics["desk"] is True
+    assert storage.load_json(satellite.MIC_MUTE_FILE) == {"until": until, "devices": ["desk"], "told": ["headset"]}
+
+    # Switched off: nothing is live, and the icon says nothing.
+    volume.disconnect("headset", default="desk")
+    assert wait_for(lambda: made._app_state().reason is None)
+    assert made._app_state().mic_muted is True
+    # Switched on again in the same mute: shown again, as it is live again, but not logged again.
+    volume.connect("headset")
+    assert wait_for(lambda: made._app_state().reason == "mic_live")
+    time.sleep(0.1)
+    assert caplog.text.count(LIVE_LOGGED) == 1
+
+
+def test_a_live_microphone_is_said_again_in_the_next_mute_and_never_once_the_mute_is_over(brain, make, pc,
+                                                                                          monkeypatch, caplog):
+    monkeypatch.setattr(satellite, "MIC_LOOK_EVERY", 0.02)
+    made = pressable(brain, make, tray=FakeTray)
+    volume = made.system_volume
+    volume.no_mute.add("headset")
+    ask_computer(brain, "computer-1", action="mic", mute=True, minutes=60)
+    volume.connect("headset")
+    assert wait_for(lambda: made._app_state().reason == "mic_live")
+    # The mute ends (from the menu's own line it couldn't, being greyed: the desk one by voice).
+    volume.disconnect("headset", default="desk")
+    ask_computer(brain, "computer-2", action="mic", mute=False)
+    assert made._app_state().reason is None and not os.path.exists(satellite.MIC_MUTE_FILE)
+    volume.connect("headset")
+    time.sleep(0.15)
+    # No mute is running, so a live microphone is nothing to remark on.
+    assert made._app_state().reason is None and caplog.text.count(LIVE_LOGGED) == 1
+    volume.disconnect("headset", default="desk")
+    ask_computer(brain, "computer-3", action="mic", mute=True, minutes=60)
+    volume.connect("headset")
+    assert wait_for(lambda: made._app_state().reason == "mic_live")
+    assert caplog.text.count(LIVE_LOGGED) == 2
+
+
+def test_a_mute_which_fails_once_is_tried_again_before_he_is_told_anything(brain, make, pc, monkeypatch, caplog):
+    # One slow answer from the computer is not a microphone which can't be muted.
+    monkeypatch.setattr(satellite, "MIC_LOOK_EVERY", 0.02)
+    made = pressable(brain, make, tray=FakeTray)
+    volume = made.system_volume
+    ask_computer(brain, "computer-1", action="mic", mute=True, minutes=60)
+    mute, tries = volume.mute_microphone, []
+
+    def slow_once(muted, device=None):
+        tries.append(device)
+        if len(tries) == 1:
+            raise TimeoutError("slow")
+        return mute(muted, device)
+
+    volume.mute_microphone = slow_once
+    volume.connect("headset")
+    assert wait_for(lambda: volume.mics["headset"] is True)
+    time.sleep(0.1)
+    assert LIVE_LOGGED not in caplog.text and made._app_state().reason is None
+
+
+def test_what_he_was_told_of_a_live_microphone_outlives_a_restart(brain, make, pc, monkeypatch, caplog):
+    # An update in the middle of the mute: the icon still says it, and the log doesn't say it twice.
+    monkeypatch.setattr(satellite, "MIC_LOOK_EVERY", 0.02)
+
+    class WithAHeadsetWhichCantBeMuted(FakeSystemVolume):
+        def __init__(self):
+            super().__init__()
+            self.mics = {"desk": True, "headset": False}
+            self.no_mute.add("headset")
+            self.default_mic = "headset"
+
+    monkeypatch.setattr(satellite, "SystemVolume", WithAHeadsetWhichCantBeMuted)
+    until = time.time() + 600
+    storage.save_json(satellite.MIC_MUTE_FILE, {"until": until, "devices": ["desk"], "told": ["headset"]})
+    made = pressable(brain, make, tray=FakeTray)
+    assert wait_for(lambda: made._app_state().reason == "mic_live")
+    time.sleep(0.1)
+    assert LIVE_LOGGED not in caplog.text
+    assert storage.load_json(satellite.MIC_MUTE_FILE) == {"until": until, "devices": ["desk"], "told": ["headset"]}
 
 
 # Windows has a second default microphone, for calls, which programs such as Discord listen to.

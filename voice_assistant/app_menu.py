@@ -14,6 +14,9 @@ from typing import Dict, Iterable, List, NamedTuple, Optional
 # mends itself before what may - so a new one is given its place here and nothing else changes.
 # {computer} is "Mac" on a Mac and "computer" anywhere else.
 REASONS: Dict[str, str] = {
+    # A microphone which became the default during Nova's mute and can't be muted: before
+    # everything else, as nothing else here is his being heard when he asked not to be.
+    "mic_live": "can't mute the microphone that's just been connected, so it's live",
     # The brain turned this satellite's password away, or has no satellite of its name.
     "password": "wrong password. Press New password for this {computer} on the settings page",
     "unknown": "the brain doesn't know this {computer}. Add it on the settings page",

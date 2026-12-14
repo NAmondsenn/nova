@@ -40,6 +40,14 @@ JOB_WAIT = 3
 STEP = 10
 
 
+class CantBeMuted(OSError):
+    """
+    A microphone which is there, by its name, but has no mute for Nova to read or set - on a
+    Mac, an input with no volume of its own, as some USB and Bluetooth ones have none. Not a
+    look which failed: nothing later will mute it.
+    """
+
+
 def _apply(endpoint, direction: Optional[str], step: Optional[int], level: Optional[int],
            mute: Optional[bool]) -> Dict:
     """
@@ -258,21 +266,30 @@ class SystemVolume:
 
         return self._ask(work)
 
-    def microphones(self) -> List[Tuple[str, bool]]:
+    def microphones(self) -> List[Tuple[str, Optional[bool]]]:
         """
         Looks at every microphone programs listen to unless they're told otherwise: the default
         one, first, and on Windows the default one for calls where that is another device,
         which programs such as Discord listen to.
 
         Returns:
-            The name of each, and whether it's muted now, by anything.
+            The name of each, and whether it's muted now, by anything - None for one which has
+            no mute to read or set (CantBeMuted), which is there and live all the same.
 
         Raises:
             RuntimeError: There's no volume to change here.
             TimeoutError or OSError: The computer didn't answer, or refused - or there's no microphone.
         """
-        return self._ask(lambda backend: [(microphone.id, bool(microphone.muted()))
-                                          for microphone in backend.microphones()])
+        def work(backend) -> List[Tuple[str, Optional[bool]]]:
+            looked: List[Tuple[str, Optional[bool]]] = []
+            for microphone in backend.microphones():
+                try:
+                    looked.append((microphone.id, bool(microphone.muted())))
+                except CantBeMuted:
+                    looked.append((microphone.id, None))
+            return looked
+
+        return self._ask(work)
 
     def microphone_muted(self) -> bool:
         """

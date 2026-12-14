@@ -45,7 +45,7 @@ from voice_assistant.machine import downloads_folder, machine_kind
 from voice_assistant.microphone import RATE, Microphone
 from voice_assistant.notes import NoteRefused, save_note
 from voice_assistant.orb_drawing import SIZES
-from voice_assistant.pc_volume import SystemVolume
+from voice_assistant.pc_volume import CantBeMuted, SystemVolume
 from voice_assistant.press import PressListener
 from voice_assistant.satellite_link import SILENT_FOR, SatelliteLink
 from voice_assistant.screen_orb import PLACES, OrbStates, ScreenOrb
@@ -150,6 +150,11 @@ RESTART_CODE = 11
 MIC_MUTED_TOO = "A different microphone became the computer's default during Nova's mute, so it's muted too"
 MIC_FOR_CALLS_MUTED_TOO = "The computer's default microphone for calls is another one, so it's muted too"
 MIC_MUTED_AGAIN = "A microphone Nova muted was on when it was next the default, so it's muted again"
+
+# What's logged, once for each microphone in each mute, when one which has become a default
+# during Nova's mute can't be muted. The icon and its menu say the same for as long as it is
+# so, in app_menu.REASONS' "mic_live", which is the sentence for his ear.
+MIC_LIVE = "A microphone which became the computer's default during Nova's mute can't be muted, so it's live"
 
 # Played, and heard to the end, before Windows is muted by voice, which would silence it; the longest
 # the wait for it goes on, in seconds (his ruling, 20 Nov: muting the sound sounds as the mic does).
@@ -602,8 +607,9 @@ class Satellite:
         # turned back on, which the same thread goes on looking for. Under _mic_lock.
         self._mic_devices: List[str] = []
         self._mic_left_open: Optional[str] = None
+        said_live: List[str] = []
         if self.system_volume is not None:
-            self._mic_until, self._mic_devices, left_open = self._load_mic_mute()
+            self._mic_until, self._mic_devices, left_open, said_live = self._load_mic_mute()
             self._mic_left_open = left_open if self._mic_until is not None else None
         # _mic_left_open: the microphone a press's turn had open when the satellite stopped in
         # the middle of it, or None - read with the hour, and acted on before the link starts.
@@ -615,6 +621,12 @@ class Satellite:
         self._mic_looked: List[str] = []
         # Whether muting a microphone which became the default has failed, so it's logged the once.
         self._mic_new_failed = False
+        # The default microphones which were on and couldn't be muted at the last look of the
+        # hour - live, though he asked not to be heard - and those of them he has been told of
+        # in this mute, kept with the hour so each is said once however often Nova restarts.
+        # Both are replaced, never changed, as the tray's thread reads them without the lock.
+        self._mic_live: List[str] = []
+        self._mic_said_live: List[str] = said_live if self.system_volume is not None else []
         self._mic_changed = threading.Event()
         # Whether the stop under way is the user's Quit - the menu's, or macOS ending the app -
         # which ends a mute by Nova as it goes: see quitting().
@@ -626,7 +638,7 @@ class Satellite:
         # of it. Both written under _mic_lock; the tray's thread reads _mic_seen and
         # _mic_held_open without it, as the lock is held while Windows is asked.
         self._mic_seen: Optional[bool] = None
-        self._mic_told: Optional[bool] = None
+        self._mic_told: Optional[Tuple[Optional[bool], bool]] = None
         # Nova's orb on the computer's screen, while it listens, thinks and speaks there -
         # only on a push-to-talk satellite on Windows or a Mac, and only where its window
         # can be made, else None and nothing is shown. On a Mac it's made here, on the
@@ -800,7 +812,7 @@ class Satellite:
             if self.system_volume is not None:
                 with self._mic_lock:
                     self._mic_seen = self._look_at_microphone()
-                    self._mic_told = self._mic_shown()
+                    self._mic_told = (self._mic_shown(), self._mic_live_said())
             make_tray = tray if tray is not None else Tray
             if _on_mac():
                 made = make_tray(self._app_state, self._menu_chosen, self._pressed, self._shortcut_is_taken,
@@ -1870,8 +1882,8 @@ class Satellite:
             # So the menu says "Start at login", and shows the shortcut as macOS does.
             mac=mac,
             # Everything which is wrong, for the one which wins to be shown - see app_menu.REASONS.
-            reason=first_reason([no_brain, "no_page" if self._page is None else None,
-                                 "away" if self._away else None]),
+            reason=first_reason(["mic_live" if self._mic_live_said() else None, no_brain,
+                                 "no_page" if self._page is None else None, "away" if self._away else None]),
         )
 
     def _mic_for_the_tray(self, opening: bool) -> Optional[bool]:
@@ -1894,6 +1906,15 @@ class Satellite:
             self._tray_changed()
         return shown
 
+    def _mic_live_said(self) -> bool:
+        """
+        Whether a microphone he asked to have muted is live and can't be muted, and he has been
+        told so - which the icon and its menu then say for as long as it is. The tray's state
+        calls this without _mic_lock, as it does _mic_shown.
+        """
+        said = self._mic_said_live
+        return any(name in said for name in self._mic_live)
+
     def _mic_shown(self) -> Optional[bool]:
         """
         Whether the tray shows Windows' microphone as muted: when it is, or a press is holding
@@ -1914,7 +1935,7 @@ class Satellite:
             caller tells it once the lock is let go.
         """
         self._mic_seen = muted
-        shown = self._mic_shown()
+        shown = (self._mic_shown(), self._mic_live_said())
         changed = shown != self._mic_told
         self._mic_told = shown
         return changed
@@ -1948,9 +1969,10 @@ class Satellite:
             with self._mic_lock:
                 muted = self._look_at_microphone()
                 self._note_mic(muted)
-                if muted is False and self._mic_until is not None and not self._mic_held_open:
-                    # On during Nova's mute: turned back on by hand, or a microphone which has
-                    # just become the default. The hour's thread looks now, not at its next slice.
+                if muted is not True and self._mic_until is not None and not self._mic_held_open:
+                    # Not muted during Nova's mute: turned back on by hand, or a microphone
+                    # which has just become the default, perhaps one with no mute to look at.
+                    # The hour's thread looks now, not at its next slice.
                     self._mic_changed.set()
             # After a look which failed - Windows' volume thread may be stuck - the next is
             # MIC_LOOK_EVERY away, until one succeeds, so the lock isn't held most of the time.
@@ -2579,6 +2601,8 @@ class Satellite:
             # Said by voice, so a press's recording ending doesn't change it back.
             self._mic_held_open = False
             if muted:
+                # A new mute: a microphone which can't be muted in it is said afresh.
+                self._mic_said_live = []
                 self._keep_mic_mute(time.time() + minutes * MINUTE, _with_mic(self._mic_devices, device))
                 # The look which this wakes mutes the default one for calls too, where it's another.
                 self._mic_looked = [device]
@@ -2594,7 +2618,7 @@ class Satellite:
         logger.info(f"The computer's microphone is {f'muted for {minutes} minutes' if muted else 'on'}")
         return {"said": "Microphone off." if muted else "Microphone on.", "muted": muted}
 
-    def _load_mic_mute(self) -> Tuple[Optional[float], List[str], Optional[str]]:
+    def _load_mic_mute(self) -> Tuple[Optional[float], List[str], Optional[str], List[str]]:
         """
         Reads MIC_MUTE_FILE once.
 
@@ -2602,16 +2626,17 @@ class Satellite:
             When a mute of Windows' microphone by Nova from before a restart ends - or None for
             none; the name of each microphone Nova muted and has still to turn back on - [""],
             the default one whichever it is, for an hour an older Nova kept, which named none;
-            and the name of the microphone a press's turn had open when the satellite stopped,
-            or None if none had.
+            the name of the microphone a press's turn had open when the satellite stopped, or
+            None if none had; and the names of the microphones he has been told, in this mute,
+            are live and can't be muted.
         """
         try:
             kept = storage.load_json(MIC_MUTE_FILE)
         except (OSError, ValueError) as e:
             logger.warning(f"Couldn't read when the computer's microphone comes back on ({type(e).__name__})")
-            return None, [], None
+            return None, [], None, []
         if not isinstance(kept, dict):
-            return None, [], None
+            return None, [], None, []
         until = kept.get("until")
         until = float(until) if isinstance(until, (int, float)) and not isinstance(until, bool) else None
         devices = kept.get("devices")
@@ -2621,7 +2646,12 @@ class Satellite:
             devices = [""] if until is not None else []
         opened = kept.get("opened")
         left_open = (opened if isinstance(opened, str) else "") if kept.get("held_open") is True else None
-        return until, devices, left_open
+        told = kept.get("told")
+        if isinstance(told, list) and until is not None:
+            told = [name for name in told if isinstance(name, str)]
+        else:
+            told = []
+        return until, devices, left_open, told
 
     def _save_mic_mute(self, held: bool = False):
         """
@@ -2641,6 +2671,8 @@ class Satellite:
             kept["devices"] = list(self._mic_devices)
         if held and self._mic_until is not None:
             kept.update(held_open=True, opened=self._mic_opened)
+        if self._mic_said_live and self._mic_until is not None:
+            kept["told"] = list(self._mic_said_live)
         if kept:
             storage.save_json(MIC_MUTE_FILE, kept)
         elif os.path.exists(MIC_MUTE_FILE):
@@ -2688,6 +2720,9 @@ class Satellite:
         """
         self._mic_until = until
         self._mic_devices = devices
+        if until is None:
+            # No mute, so no microphone is live against his asking, and nothing was said of one.
+            self._mic_live, self._mic_said_live = [], []
         try:
             self._save_mic_mute()
         except OSError as e:
@@ -2758,7 +2793,7 @@ class Satellite:
                 # An hour an older Nova kept named no microphone: the default one is it, from now on.
                 self._keep_mic_mute(until, _with_mic(self._mic_devices, device))
             by_hand = [name for name, muted in defaults
-                       if not muted and name in self._mic_devices and name in self._mic_looked]
+                       if muted is False and name in self._mic_devices and name in self._mic_looked]
             if by_hand:
                 self._mic_looked = []
                 self._mic_devices = [other for other in self._mic_devices if other not in by_hand]
@@ -2766,46 +2801,63 @@ class Satellite:
                 self._turn_mics_back_on()
                 ended = True
             else:
-                looked = []
+                looked, live, tell = [], [], []
                 for place, (name, muted) in enumerate(defaults):
-                    if not muted:
+                    # With no mute at all, nothing later will mute it. One whose mute only
+                    # failed is tried again at the next look before he is told anything: one
+                    # slow answer from the computer is not a microphone which can't be muted.
+                    sure = muted is None
+                    if muted is False:
                         mine = name in self._mic_devices
-                        muted = self._mute_default_mic(name)
+                        muted, sure = self._mute_default_mic(name)
                         if muted:
                             self._keep_mic_mute(until, _with_mic(self._mic_devices, name))
                             said.append(MIC_MUTED_AGAIN if mine
                                         else MIC_MUTED_TOO if place == 0 else MIC_FOR_CALLS_MUTED_TOO)
                             if place == 0:
-                                changed = self._note_mic(True) or changed
+                                self._mic_seen = True
                     if muted:
                         looked.append(name)
-                self._mic_looked = looked
+                    else:
+                        live.append(name)
+                        if (sure or name in self._mic_live) and name not in self._mic_said_live:
+                            tell.append(name)
+                self._mic_looked, self._mic_live = looked, live
+                if tell:
+                    self._mic_said_live = self._mic_said_live + tell
+                    said.extend(MIC_LIVE for _ in tell)
+                    self._keep_mic_mute(until, self._mic_devices)
+            # Again, now it's known what is live: the icon and its menu say that too.
+            changed = self._note_mic(self._mic_seen) or changed
         if changed:
             self._tray_changed()
         if ended:
             logger.info("The computer's microphone was turned back on by hand, so Nova's mute of it is over")
         for line in said:
-            logger.info(line)
+            # He asked not to be heard, and is: a warning, where the rest is only what was done.
+            logger.log(logging.WARNING if line == MIC_LIVE else logging.INFO, line)
         return ended
 
-    def _mute_default_mic(self, name: str) -> bool:
+    def _mute_default_mic(self, name: str) -> Tuple[bool, bool]:
         """
         Mutes a default microphone found on during Nova's mute, by its name. Call with _mic_lock held.
 
         Returns:
-            Whether it's muted now. One which couldn't be is logged the once, however often
-            it's tried again.
+            Whether it's muted now; and, if it isn't, whether that is sure to stay so - it has
+            no mute, or the computer answered and left it on - rather than a call which failed
+            and may not the next time. One which couldn't be muted is logged the once, with
+            why, however often it's tried again.
         """
         try:
             _, muted = self.system_volume.mute_microphone(True, device=name)
-            refused = None if muted else "refused"
+            refused, sure = None if muted else "refused", not muted
         except Exception as e:
-            muted, refused = False, type(e).__name__
+            muted, refused, sure = False, type(e).__name__, isinstance(e, CantBeMuted)
         if not muted and not self._mic_new_failed:
             self._mic_new_failed = True
             logger.warning("A different microphone became the computer's default during Nova's mute, "
                            f"and it couldn't be muted ({refused})")
-        return muted
+        return muted, sure
 
     def _turn_mics_back_on(self) -> bool:
         """

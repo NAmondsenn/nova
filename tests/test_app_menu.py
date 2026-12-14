@@ -109,6 +109,19 @@ def test_only_the_first_reason_in_the_order_is_shown():
     assert first_reason([None]) is None and first_reason([]) is None
 
 
+def test_a_live_microphone_he_asked_to_have_muted_is_said_before_anything_else():
+    # A headset which arrived during Nova's mute and has no mute of its own: he is being heard
+    # though he asked not to be, which nothing else that can be wrong outranks.
+    live = ready._replace(mic_muted=None, reason="mic_live")
+    assert hover(live) == "Nova: can't mute the microphone that's just been connected, so it's live"
+    assert items(live)[:2] == [
+        Item("reason", "Can't mute the microphone that's just been connected, so it's live", enabled=False), SEPARATOR]
+    # The icon has no slash, as the microphone isn't muted.
+    assert icon(live) == "ready"
+    assert list(REASONS)[0] == "mic_live"
+    assert first_reason(["password", "mic_live", "away"]) == "mic_live"
+
+
 def test_a_mac_away_from_home_says_so_and_anything_wrong_is_said_instead():
     # Where Nova took the Mac to be showed nowhere, though it decides where its timers ring.
     away = ready._replace(mac=True, reason="away")

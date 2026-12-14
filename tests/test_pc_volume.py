@@ -13,7 +13,7 @@ import types
 import pytest
 
 from voice_assistant import pc_volume, remote
-from voice_assistant.pc_volume import SystemVolume
+from voice_assistant.pc_volume import CantBeMuted, SystemVolume
 
 
 class FakeEndpoint:
@@ -522,6 +522,24 @@ def test_core_audio_reaches_a_named_microphone_through_get_device_and_the_unname
     assert asked == [("GetDevice", "{0.0.1.00000000}.{headset}")]
     asked.clear()
     assert core.microphone_named("").id == "{0.0.1.00000000}.{default}" and asked[0] == (1, 0)
+
+
+def test_a_default_microphone_with_no_mute_is_looked_at_as_neither_muted_nor_on(volume, microphone):
+    # A Mac's input with no volume of its own: it is there, by its name, and can't be muted.
+    headset = with_a_headset(volume)
+
+    def no_mute():
+        raise CantBeMuted("The input has no volume to set")
+
+    headset.muted = no_mute
+    assert volume.microphones() == [("headset", None)]
+    # The tray's own look says it couldn't, as it always has, and the menu's line greys.
+    with pytest.raises(CantBeMuted):
+        volume.microphone()
+    # Any other failure to look is still a failure of the whole look.
+    headset.muted = lambda: (_ for _ in ()).throw(OSError("osascript failed (TimeoutExpired)"))
+    with pytest.raises(OSError):
+        volume.microphones()
 
 
 def test_core_audio_gives_the_default_microphone_for_calls_too_where_it_is_another_device(caplog):
