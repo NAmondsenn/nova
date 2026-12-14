@@ -742,11 +742,13 @@ class Satellite:
         self._mic_silent = False
         # How macOS stands on running each of Nova's LaunchAgents in the background, by its
         # label - "on", "off", "missing", or None where it can't be asked (see
-        # update_install.agent_standing) - and nothing anywhere but a Mac. Looked at with the
-        # microphone's permission, and replaced, never changed, as the tray's thread reads it.
+        # update_install.agent_standing) - and nothing anywhere but a Mac. Replaced, never
+        # changed, as the tray's thread reads it. Nothing until the first look, which is never
+        # made here: it is three calls into macOS with nothing to bound them, and one which
+        # didn't come back would be a Nova which never showed its icon. It is made on the
+        # thread which looks again every ALLOWED_EVERY seconds, as that starts, so the tick
+        # and the line come a moment after the icon - see _watch_what_mac_allows.
         self._background: Dict[str, Optional[str]] = {}
-        if _on_mac():
-            self._note_background()
         if self._mic_permission == "refused":
             logger.warning(MIC_REFUSED)
         elif _on_mac() and self._mic_permission is None:
@@ -2153,13 +2155,18 @@ class Satellite:
 
     def _watch_what_mac_allows(self):
         """
-        Looks every ALLOWED_EVERY seconds at what macOS must allow Nova, until stopped: the
-        microphone (see _look_at_mic_permission) and running in the background.
+        Looks at what macOS must allow Nova - the microphone (see _look_at_mic_permission) and
+        running in the background - as it starts and every ALLOWED_EVERY seconds, until
+        stopped. Its first look at the background is the first there is: nothing waits on
+        this thread, so a call into macOS which never came back would cost the menu's tick and
+        its line, and nothing else.
         """
-        while not self._finished.wait(ALLOWED_EVERY):
+        while True:
             self._look_at_mic_permission()
             if self._note_background():
                 self._tray_changed()
+            if self._finished.wait(ALLOWED_EVERY):
+                return
 
     def _note_background(self) -> bool:
         """

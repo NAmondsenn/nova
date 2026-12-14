@@ -7129,6 +7129,8 @@ def test_a_mac_which_wont_start_nova_at_login_doesnt_tick_it_and_says_where_to_a
     monkeypatch.setattr(satellite.mac_power, "open_pane", opened.append)
     with caplog.at_level(logging.WARNING):
         made = tray_pressable(brain, make)
+        # A moment after the icon appears, not with it: see the test of what making it asks.
+        assert wait_for(lambda: "macOS isn't letting Nova run in the background" in caplog.text)
     state = made._app_state()
     assert state.at_logon is False and state.reason == "background_off"
     assert caplog.text.count("macOS isn't letting Nova run in the background") == 1
@@ -7147,9 +7149,9 @@ def test_the_update_agent_switched_off_is_said_though_nova_still_starts_at_login
     background[UPDATE] = "off"
     with caplog.at_level(logging.WARNING):
         made = tray_pressable(brain, make)
+        assert wait_for(lambda: "what installs its updates" in caplog.text)
     state = made._app_state()
     assert state.at_logon is True and state.reason == "background_off"
-    assert "what installs its updates" in caplog.text
     # His own choice still works as it always has.
     made._menu_chosen("at_logon")
     assert os.path.exists(satellite.NO_LOGON_MARK) and made._app_state().at_logon is False
@@ -7159,9 +7161,10 @@ def test_a_login_agent_macos_cant_find_isnt_ticked_either(brain, make, backgroun
     background[LOGON] = "missing"
     with caplog.at_level(logging.WARNING):
         made = tray_pressable(brain, make)
-    # Nothing to switch on in Login Items: Nova needs installing again, which the log says.
+        # Nothing to switch on in Login Items: Nova needs installing again, which the log says.
+        assert wait_for(lambda: "macOS can't find Nova's LaunchAgent uk.amondsen.nova (what starts it at login)"
+                        in caplog.text)
     assert made._app_state().at_logon is False and made._app_state().reason != "background_off"
-    assert "macOS can't find Nova's LaunchAgent uk.amondsen.nova (what starts it at login)" in caplog.text
 
 
 def test_switching_nova_back_on_in_login_items_mends_the_menu_within_a_look(brain, make, background, monkeypatch,
@@ -7169,7 +7172,7 @@ def test_switching_nova_back_on_in_login_items_mends_the_menu_within_a_look(brai
     monkeypatch.setattr(satellite, "ALLOWED_EVERY", 0.02)
     background[LOGON] = background[UPDATE] = "off"
     made = tray_pressable(brain, make)
-    assert made._app_state().reason == "background_off"
+    assert wait_for(lambda: made._app_state().reason == "background_off")
     before = len(made.tray.changes)
     with caplog.at_level(logging.INFO):
         background[LOGON] = background[UPDATE] = "on"
@@ -7178,16 +7181,69 @@ def test_switching_nova_back_on_in_login_items_mends_the_menu_within_a_look(brai
     assert "macOS is letting all of Nova run in the background again" in caplog.text
 
 
-def test_a_mac_which_cant_be_asked_about_the_background_is_as_it_always_was(brain, make, background, caplog):
-    for label in background:
-        background[label] = None
+def test_a_mac_which_cant_be_asked_about_the_background_is_as_it_always_was(brain, make, background, monkeypatch,
+                                                                            caplog):
+    asked = []
+    monkeypatch.setattr(satellite, "agent_standing", lambda label: asked.append(label))
     with caplog.at_level(logging.WARNING):
         made = tray_pressable(brain, make)
+        assert wait_for(lambda: len(asked) == 3)
     state = made._app_state()
     assert state.at_logon is True and state.reason != "background_off"
     made._menu_chosen("at_logon")
     assert os.path.exists(satellite.NO_LOGON_MARK)
     assert "background" not in caplog.text
+
+
+def test_making_the_satellite_asks_nothing_about_login_items_and_the_first_look_follows_the_icon(brain, make,
+                                                                                               background,
+                                                                                               monkeypatch):
+    # The first look was made before the icon existed: three calls into macOS which no Mac has
+    # ever run, with nothing to bound them, on the way of every start.
+    asked = []
+    background[LOGON] = "off"
+    monkeypatch.setattr(satellite, "agent_standing", lambda label: asked.append(label) or background[label])
+    made = make(start=False, tray=FakeTray, satellite={"trigger": "push_to_talk"})
+    assert asked == [] and made.tray is not None
+    # Its first state is as his own choice has it, with nothing said to be wrong with the background.
+    assert made.tray.first_state.at_logon is True and made._app_state().reason != "background_off"
+    make.begin(made)
+    # Then, on a thread of its own, at once and not a look's wait later (which here is a thousand seconds).
+    assert wait_for(lambda: made._app_state().reason == "background_off" and made._app_state().at_logon is False)
+    assert asked == [LOGON, START, UPDATE]
+    # The icon is told, to draw the tick and the line.
+    assert wait_for(lambda: made.tray.changes)
+
+
+def test_a_look_at_login_items_which_never_comes_back_costs_only_its_own_line(brain, make, background, monkeypatch):
+    # A Mac whose Nova never showed: no icon, no shortcut, no line in the log, and a live
+    # process, so nothing started another.
+    never, entered, satellites = threading.Event(), threading.Event(), []
+
+    def hangs(label):
+        entered.set()
+        never.wait()
+
+    monkeypatch.setattr(satellite, "agent_standing", hangs)
+    # Made on a thread of the test's, so that one which waits on the look fails here, not for good.
+    making = threading.Thread(target=lambda: satellites.append(tray_pressable(brain, make)), daemon=True)
+    making.start()
+    try:
+        making.join(10)
+        assert satellites, "Nova didn't start while macOS was being asked about Login Items"
+        (made,) = satellites
+        assert entered.wait(5)
+        # Everything else is as ever: the icon, a press heard, and Quit.
+        state = made._app_state()
+        assert state.connected is True and state.at_logon is True and state.reason != "background_off"
+        made._pressed()
+        assert wait_for(lambda: brain.recordings())
+        brain.say("stop_listening")
+        made._menu_chosen("quit")
+        assert wait_for(lambda: made.exited == [satellite.QUIT_CODE])
+    finally:
+        never.set()
+        making.join(10)
 
 
 def test_nothing_is_asked_about_the_background_off_a_mac(brain, make, pc, monkeypatch):
