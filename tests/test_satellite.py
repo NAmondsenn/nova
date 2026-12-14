@@ -3401,8 +3401,12 @@ def test_both_lists_are_sent_again_to_a_brain_reached_again(brain, make, pc):
     brain.up = False
     brain.sockets[-1].shutdown(socket.SHUT_RDWR)
     assert wait_for(lambda: not connected(made))
+    # Each comes again on the new connection, however many the first had: a list can be sent twice as a brain
+    # is reached, in the moment after the link says it's connected and before the satellite has counted it.
+    had = {kind: len(sent_lists(brain, kind)) for kind in ("apps", "windows")}
     brain.up = True
-    assert wait_for(lambda: len(sent_lists(brain, "apps")) == 2 and len(sent_lists(brain, "windows")) == 2)
+    # The link waits two seconds before it tries the brain again.
+    assert wait_for(lambda: all(len(sent_lists(brain, kind)) > had[kind] for kind in had), seconds=15)
 
 
 def test_open_unknown_id_refused(brain, make, pc):
