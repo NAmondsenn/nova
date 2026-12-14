@@ -468,6 +468,16 @@ def test_soulsyncs_key_is_saved_and_never_shown(files):
     assert "the-soulsync-key" not in json.dumps(state)
 
 
+def test_ntfy_with_no_alert_topics_is_said_to_be_sending_not_unreached(files):
+    # Nothing is listened to without alert topics, so "listening" never came true, and the tile said
+    # "Not connected" though the phone's notifications went.
+    assert _page(ntfy=Ntfy("http://ntfy.test", phone="phone")).state()["status"]["ntfy"] == "sending"
+    listening = Ntfy("http://ntfy.test", alerts=["homelab"], phone="phone")
+    assert _page(ntfy=listening).state()["status"]["ntfy"] == "not connected"
+    listening.listening = True
+    assert _page(ntfy=listening).state()["status"]["ntfy"] == "listening"
+
+
 @pytest.mark.parametrize("loaded, said", [(True, "ready"), (False, "missing")])
 def test_speech_to_text_is_nemotron_on_the_brain(files, loaded, said):
     # It asked for a backend's reachable, which Nemotron hasn't got - so the tile said

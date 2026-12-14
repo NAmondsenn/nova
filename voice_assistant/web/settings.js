@@ -1102,6 +1102,8 @@ function notifications(ntfy) {
   const about = { icon: "i-bell", label: "Notifications" };
   if (ntfy === null) return { ...about, value: "Off", detail: "ntfy isn't set up" };
   if (ntfy === "listening") return { ...about, value: "Listening", detail: "For alerts on ntfy", mood: "good" };
+  // Set up only to send, with no alert topics to listen to: nothing to be connected for.
+  if (ntfy === "sending") return { ...about, value: "On", detail: "Sends to your phone; no alert topics to read out", mood: "good" };
   return { ...about, value: "Not connected", detail: "Can't reach ntfy", mood: "bad", words: "Can't reach ntfy" };
 }
 

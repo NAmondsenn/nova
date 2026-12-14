@@ -1464,7 +1464,10 @@ class SettingsPage:
             pass
         # Nemotron, on the brain, as Home Assistant's Backend sensor has it.
         speech_to_text = "ready" if getattr(stt, "loaded", False) else "missing"
-        ntfy = None if ntfy is None else ("listening" if ntfy.listening else "not connected")
+        # With no alert topics nothing is listened to, and ntfy only sends - to the phone, say -
+        # which works without a connection of its own, so isn't one that failed.
+        ntfy = (None if ntfy is None else "sending" if not ntfy.alerts
+                else "listening" if ntfy.listening else "not connected")
         return {"started": self.started, "reply_ms": reply["p50"] if reply else None,
                 "replies": reply["count"] if reply else 0, "speech_to_text": speech_to_text, "ntfy": ntfy,
                 "problems": self._problems()}

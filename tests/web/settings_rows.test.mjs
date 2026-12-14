@@ -541,6 +541,17 @@ test("the view's parts come from what each load said: the clock, the problems an
   assert.equal(shown.attention().length, 0);
 });
 
+test("ntfy set up only to send to the phone is on, not a connection it can't make", async () => {
+  // With no alert topics nothing is listened to, which read as "Not connected" in red though every send worked.
+  const shown = page({ state: { ...STATE, status: { ...STATE.status, ntfy: "sending" } } });
+  await shown.context.load();
+  const tile = shown.context.notifications("sending");
+  assert.equal(`${tile.value}|${tile.detail}|${tile.mood}`, "On|Sends to your phone; no alert topics to read out|good");
+  assert.equal(shown.view().tiles.map((one) => `${one.name}:${one.good}`).join(","),
+               "Running:true,Typical reply:true,Speech to text:true,Notifications:true");
+  assert.equal(shown.line("status"), "All well");
+});
+
 test("a battery is low as Nova would warn of it: warnings on, not charging, at or under its highest mark", async () => {
   const shown = page({ batteries: { ...BATTERIES, devices: [
     battery("A", 15), battery("B", 16), battery("C", 10, { charging: true }), battery("D", 10, { enabled: false }),
