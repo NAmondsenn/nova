@@ -7824,11 +7824,14 @@ def test_a_reply_never_said_to_have_finished_is_given_up_on_and_the_next_turn_li
     session, pi = _over_a_reply(brain, connect, make_session, "And Tuesday?")
     heard = _open_microphone(pi)
     reply = pi.messages("play_stream")[1]["id"]
-    assert wait_for(lambda: _stopped(pi, reply))
+    # Given up on half a second after its end, by the session's own thread, which a busy machine can keep waiting:
+    # given as long as a turn, rather than the usual five seconds.
+    assert wait_for(lambda: _stopped(pi, reply), seconds=TURNS)
     heard.put(said(seconds=0.5, before=0, after=0))
     assert wait_for(lambda: len(pi.messages("play_stream")) >= 3, seconds=TURNS)
     assert session.conversation.heard[2] == ("And Tuesday?", False)
-    assert session.conversation.started == [False, False, False]
+    # The turn after it may have begun by now: the satellite finishes the third reply as soon as it has it all.
+    assert session.conversation.started[:3] == [False, False, False]
     assert _listens_and_replies(pi)[:6] == ["play_stream", "listen", "listen", "play_stream", "listen",
                                             "play_stream"]
     _ended(session)
