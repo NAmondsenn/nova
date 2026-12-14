@@ -3076,26 +3076,31 @@ def test_lights_which_cant_be_read_arent_asked_for_again_with_every_request_to_c
     home = make_home({"/api/template": requests.ConnectTimeout("homeassistant.local:8123 timed out")})
     now = [1000.0]
     monkeypatch.setattr(home_assistant.time, "monotonic", lambda: now[0])
+
+    def logged():
+        # Home Assistant's own lines only: caplog catches every thread's, another test's left running included.
+        return [record for record in caplog.records if record.name == home_assistant.logger.name]
+
     with caplog.at_level("INFO", logger="voice_assistant.home_assistant"):
         for _ in range(3):
             assert home.describe_lights(timeout=1.5) == UNREACHABLE
             now[0] += 5
         assert _paths(home) == ["/api/template"]
-        line, = caplog.records
+        line, = logged()
         assert line.levelname == "WARNING" and "ConnectTimeout" in line.getMessage()
         assert "8123" not in line.getMessage()
 
         # Tried again after half a minute - still failing, which isn't said twice.
         now[0] += 20
         assert home.describe_lights(timeout=1.5) == UNREACHABLE
-        assert _paths(home) == ["/api/template"] * 2 and len(caplog.records) == 1
+        assert _paths(home) == ["/api/template"] * 2 and len(logged()) == 1
         # And once it's back, the lights are read each time again, which is said once.
         now[0] += 31
         home._session.answers["/api/template"] = _rendered(LAMP_OFF)
         assert home.describe_lights(timeout=1.5).endswith("Lamp (light.lamp, Bedroom) off")
         assert home.describe_lights(timeout=1.5).endswith("Lamp (light.lamp, Bedroom) off")
     assert _paths(home) == ["/api/template"] * 4
-    assert [record.getMessage() for record in caplog.records[1:]] == ["The lights can be read again"]
+    assert [record.getMessage() for record in logged()[1:]] == ["The lights can be read again"]
 
 
 def test_the_lights_can_be_asked_for_with_less_time_than_usual(make_home):

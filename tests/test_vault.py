@@ -150,7 +150,8 @@ def test_a_brand_new_empty_repository_takes_the_first_plan(tmp_path, caplog):
     # tried: "git failed" every ten minutes, for good.
     empty, vault = _empty(tmp_path)
     assert vault.pull()
-    assert not caplog.records
+    # The vault's own lines only: caplog catches every thread's, another test's left running included.
+    assert not [record for record in caplog.records if record.name == vault_module.logger.name]
 
     write(vault.plans_folder, "2026-12-13-garage.md", "# Garage")
     assert vault.save("2026-12-13-garage.md", "Add plan: Garage")

@@ -166,7 +166,8 @@ def test_no_music_is_logged_once_at_info_however_often_a_satellite_connects(make
             assert make_player(spotify, speaker=None, volume=None) is None
             assert make_player(none, speaker=None, volume=None) is None
 
-    assert [record.levelname for record in caplog.records] == ["INFO", "INFO"]
+    # Music's own lines only: caplog catches every thread's, another test's left running included.
+    assert [record.levelname for record in caplog.records if record.name == "voice_assistant.music"] == ["INFO", "INFO"]
     assert caplog.text.count("Music needs Spotify, which isn't set up.") == 1
     assert caplog.text.count("Choose Navidrome or Spotify under Music.") == 1
 

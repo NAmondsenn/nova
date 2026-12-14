@@ -235,7 +235,8 @@ def test_a_missing_speexdsp_says_what_to_do_on_each_kind_of_machine(make_config,
     monkeypatch.setattr(echo_module.sys, "platform", platform)
     with caplog.at_level(logging.WARNING, logger=echo_module.__name__):
         assert make_echo_canceller(make_config(audio={"echo_cancellation": True}), 48000) is None
-    [record] = caplog.records
+    # Its own logger's lines only: caplog catches every thread's, another test's left running included.
+    [record] = [record for record in caplog.records if record.name == echo_module.__name__]
     assert record.getMessage() == ("No echo cancelling - speexdsp isn't installed (libspeexdsp.so.1: cannot open "
                                    "shared object file). Music the assistant plays will be harder to talk over. "
                                    + told)

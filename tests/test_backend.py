@@ -77,6 +77,11 @@ def test_a_restart_from_the_settings_page_exits_with_the_status_systemd_restarts
     assert "RestartForceExitStatus=75" in open(os.path.join(os.path.dirname(backend.__file__), "nova-backend.service")).read()
 
 
+def _logged(caplog):
+    """The brain's start-up's own lines: caplog catches every logger's, another test's thread's included."""
+    return [record for record in caplog.records if record.name == backend.logger.name]
+
+
 def test_a_mistake_in_the_settings_is_logged_as_its_sentence_and_the_brain_isnt_started(monkeypatch, caplog):
     # It was a traceback in the journal alone, with nothing in backend.log.
     made = []
@@ -94,7 +99,7 @@ def test_a_mistake_in_the_settings_is_logged_as_its_sentence_and_the_brain_isnt_
 
     assert stopped.value.code not in (0, None, backend.RESTART_EXIT_STATUS)
     assert made == []
-    [record] = caplog.records
+    [record] = _logged(caplog)
     assert "'thresholds.silence_treshold' isn't a setting" in record.getMessage()
     assert "Did you mean 'silence_threshold'? Nova hasn't started" in record.getMessage()
     assert record.exc_info is None
@@ -142,7 +147,7 @@ def test_piper_not_installed_is_one_line_in_the_log_saying_how_to_install_it(mon
     with caplog.at_level("ERROR", logger="backend"):
         _start_with(monkeypatch, make_config, no_voice)
 
-    [record] = caplog.records
+    [record] = _logged(caplog)
     assert record.getMessage() == (
         f"Piper, which Nova speaks with, isn't at {tmp_path}/models/piper/piper. Nova hasn't started: "
         "run 'bash setup.sh --brain' as root to install it, then start it again.")
@@ -166,7 +171,7 @@ def test_nemotron_not_installed_is_one_line_in_the_log_too(monkeypatch, make_con
         assert _start_with(monkeypatch, make_config, no_model) == 78
 
     assert given == []
-    [record] = caplog.records
+    [record] = _logged(caplog)
     assert record.getMessage() == (
         f"Nemotron, the speech model Nova hears with, isn't complete: {tmp_path}/nemotron/tokens.txt "
         "isn't there. Nova hasn't started: run 'bash setup.sh --brain' as root to install it, then start "
@@ -191,7 +196,7 @@ def test_a_port_another_program_holds_is_one_line_saying_what_to_do(monkeypatch,
     with caplog.at_level("ERROR", logger="backend"):
         assert _start_with(monkeypatch, make_config, Brain) == 78
 
-    [record] = caplog.records
+    [record] = _logged(caplog)
     assert record.getMessage() == (
         "Port 10400 is already in use by another program, so satellites can't connect. Nova hasn't started: "
         "stop that program, or change backend.port in /home/nova/.config/nova/config.yaml and the port "
@@ -208,7 +213,7 @@ def test_an_error_nobody_expected_is_logged_with_its_traceback_and_systemd_tries
     with caplog.at_level("ERROR", logger="backend"):
         assert _start_with(monkeypatch, make_config, broken) == 1
 
-    [record] = caplog.records
+    [record] = _logged(caplog)
     assert record.exc_info is not None and "something unforeseen" in str(record.exc_info[1])
 
 

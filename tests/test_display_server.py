@@ -558,8 +558,9 @@ def test_a_cover_which_raises_is_answered(served, parts, clocks, caplog):
     with caplog.at_level(logging.ERROR, logger="voice_assistant.display_server"):
         status, _, body = _ask(served, "/display/api/cover?kind=nova&id=al-1", key)
     assert (status, json.loads(body)) == (500, {"message": "Nova hit a problem doing that. Its log says what."})
-    assert [(record.getMessage(), record.exc_info is not None) for record in caplog.records] == [
-        ("Clock display: GET /display/api/cover failed", True)]
+    # Its own logger's lines only: caplog catches every thread's, another test's left running included.
+    assert [(record.getMessage(), record.exc_info is not None) for record in caplog.records
+            if record.name == server_module.logger.name] == [("Clock display: GET /display/api/cover failed", True)]
     assert errors == []
 
 

@@ -2254,6 +2254,11 @@ def test_a_browser_which_hangs_up_before_its_answer_is_no_error(served, caplog):
                for record in caplog.records)
 
 
+def _page_lines(caplog):
+    """The page's own log lines: caplog catches every logger's, another test's thread's included."""
+    return [record for record in caplog.records if record.name == page_module.logger.name]
+
+
 def test_a_change_whose_own_work_breaks_a_pipe_is_still_answered(served, monkeypatch, caplog):
     # A satellite gone mid-change breaks a pipe of its own, which isn't the browser leaving.
     def gone(path, text):
@@ -2264,7 +2269,7 @@ def test_a_change_whose_own_work_breaks_a_pipe_is_still_answered(served, monkeyp
         answer = _ask(served, "/api/settings", {"changes": {"navidrome.url": "http://music.local:4533"}},
                       X_Nova="page")
     assert json.loads(answer[2]) == {"success": False, "message": "Couldn't save that."}
-    assert [record.levelno for record in caplog.records] == [logging.ERROR]
+    assert [record.levelno for record in _page_lines(caplog)] == [logging.ERROR]
 
 
 def test_a_request_which_goes_wrong_inside_nova_is_still_answered(served, caplog):
@@ -2283,7 +2288,7 @@ def test_a_request_which_goes_wrong_inside_nova_is_still_answered(served, caplog
         assert (status, json.loads(body)) == (500, went_wrong)
 
     # Through the log, with its traceback, so it reaches backend.log and the page's problems.
-    said = [(record.getMessage(), record.exc_info is not None) for record in caplog.records]
+    said = [(record.getMessage(), record.exc_info is not None) for record in _page_lines(caplog)]
     assert said == [("Settings page: GET /api/live failed", True), ("Settings page: POST /api/stop failed", True)]
     assert errors == []
 
@@ -2303,7 +2308,7 @@ def test_a_keys_file_which_cant_be_read_still_shows_the_page(files, caplog):
         page.state()
     assert not any(key["set"] for key in keys)
     # Once, not at every look the page takes.
-    assert [record.getMessage() for record in caplog.records] == [
+    assert [record.getMessage() for record in _page_lines(caplog)] == [
         "Couldn't read the keys file, so no key is shown as set: UnicodeDecodeError"]
 
 

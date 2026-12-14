@@ -74,6 +74,11 @@ def _start(monkeypatch, make_satellite, config=None, logs=None):
     return stopped.value.code
 
 
+def _logged(caplog):
+    """The satellite's start-up's own lines: caplog catches every logger's, another test's thread's included."""
+    return [record for record in caplog.records if record.name == satellite.logger.name]
+
+
 def _no_password(config):
     raise ConfigError("A satellite needs its password, as NOVA_BACKEND_TOKEN in /home/pi/.config/nova/.env")
 
@@ -84,7 +89,7 @@ def test_a_pi_which_cant_start_until_something_is_put_right_says_so_in_one_line_
     with caplog.at_level("ERROR", logger=satellite.logger.name):
         assert _start(monkeypatch, _no_password) == 78
 
-    [record] = caplog.records
+    [record] = _logged(caplog)
     assert record.getMessage() == (
         "A satellite needs its password, as NOVA_BACKEND_TOKEN in /home/pi/.config/nova/.env. "
         "Nova hasn't started: put that right in the file, then start it again.")
@@ -110,7 +115,7 @@ def test_a_mistake_in_the_settings_is_one_line_too_and_no_satellite_is_made(monk
         assert _start(monkeypatch, made.append, config=bad_settings) == 78
 
     assert made == []
-    [record] = caplog.records
+    [record] = _logged(caplog)
     assert record.getMessage().endswith("Did you mean 'sample_rate'? Nova hasn't started: put that right in "
                                         "the file, then start it again.")
     assert record.exc_info is None
@@ -125,7 +130,7 @@ def test_an_error_nobody_expected_is_logged_with_its_traceback_and_started_again
     with caplog.at_level("ERROR", logger=satellite.logger.name):
         assert _start(monkeypatch, broken) == 1
 
-    [record] = caplog.records
+    [record] = _logged(caplog)
     assert record.exc_info is not None and "something unforeseen" in str(record.exc_info[1])
 
 
@@ -142,7 +147,7 @@ def test_a_satellite_which_stops_itself_keeps_the_code_it_stopped_with(monkeypat
 
     with caplog.at_level("ERROR", logger=satellite.logger.name):
         assert _start(monkeypatch, Stopped) == 11
-    assert caplog.records == []
+    assert _logged(caplog) == []
 
 
 def test_the_satellites_log_is_satellite_log_and_an_installs_old_log_is_moved_to_it_at_its_first_start(
