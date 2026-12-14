@@ -3371,10 +3371,11 @@ def test_a_press_which_cant_be_heard_is_answered_with_why_and_nothing_is_listene
     (stream,) = pi.messages("play_stream")
     assert stream["kind"] == "reply" and stream["volume"] == 0.4
     assert pi.messages("play_sound") == []
-    # Nothing was listened for or sent to speech-to-text, and nothing is logged as a fault.
+    # Nothing was listened for or sent to speech-to-text, and nothing is logged as a fault: a warning or worse,
+    # as the session's start is an INFO line, which a root logger another test left at INFO lets in.
     assert brain.stt.made == [] and session.conversation.heard == []
-    assert [record.getMessage() for record in caplog.records if record.name.startswith("voice_assistant.session")
-            or record.name.startswith("voice_assistant.rec")] == []
+    assert [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING and (
+        record.name.startswith("voice_assistant.session") or record.name.startswith("voice_assistant.rec"))] == []
     # What was going off is quietened as the press arrives, before the words, and let back after them.
     kinds = [message["type"] for message, _ in pi.received]
     assert pi.messages("silence")[0]["kind"] == "announcement" and pi.messages("allow")[-1]["kind"] == "announcement"
@@ -3395,8 +3396,8 @@ def test_a_press_which_cant_be_heard_for_a_reason_the_brain_doesnt_know_ends_wit
         pi.say("audio_end", reason="cancelled")
         assert wait_for(lambda: pi.messages("allow") and session._idle.is_set())
     assert brain.tts.said == [] and pi.messages("play_sound") == [] and pi.messages("play_stream") == []
-    assert [record.getMessage() for record in caplog.records if record.name.startswith("voice_assistant.session")
-            or record.name.startswith("voice_assistant.rec")] == []
+    assert [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING and (
+        record.name.startswith("voice_assistant.session") or record.name.startswith("voice_assistant.rec"))] == []
     pi.go()
     thread.join(5)
 
