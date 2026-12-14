@@ -135,6 +135,10 @@ body {
   font-size: 16px;
 }
 
+/* A line tall while it's empty, before Nova has said what the satellite waits for, so the
+   masthead doesn't move when it has. */
+.masthead .doing { min-height: 1.5em; }
+
 .now {
   flex: none;
   text-align: right;
@@ -2029,6 +2033,49 @@ input[type="range"].warmth::-moz-range-progress { background: transparent; }
   transform: translate(-50%, 0);
 }
 
+/* Nova out of reach (showReach in settings.js): the sections dimmed, as what they show is only
+   what Nova last said - still there to be read and changed - and a line where the toasts sit,
+   which stays until Nova answers again, the toasts and their Undos moved up above it. Above the
+   save bar too while that's shown. The dimming makes the board the glass's backdrop, so the
+   panels show the sky behind the board only, unblurred, as they fade. */
+.board { transition: opacity 0.3s ease; }
+
+body.offline .board { opacity: 0.5; }
+
+body.offline { --toasts-at: calc(max(24px, env(safe-area-inset-bottom)) + 56px); }
+body.offline.save-bar-shown { --toasts-at: calc(var(--save-bar, 84px) + 68px); }
+
+#unreachable {
+  position: fixed;
+  bottom: max(24px, env(safe-area-inset-bottom));
+  left: 50%;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  margin: 0;
+  padding: 11px 20px 11px 16px;
+  border: 1px solid var(--glass-edge);
+  border-radius: 22px;
+  background: var(--deep) linear-gradient(var(--glass), var(--glass));
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+  font-size: 14px;
+  transform: translateX(-50%);
+}
+
+body.save-bar-shown #unreachable { bottom: calc(var(--save-bar, 84px) + 12px); }
+
+#unreachable::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ember);
+}
+
 /* Logging in through NPM. Until settings.js knows the page may be shown, nothing
    which needs a login is - so a device without one sees only the login form, not an
    empty page behind it. */
@@ -2036,6 +2083,7 @@ input[type="range"].warmth::-moz-range-progress { background: transparent; }
 .locked .save-form,
 .locked #stop,
 .locked .doing,
+.locked #unreachable,
 .locked #undos { display: none !important; }
 
 .login {
@@ -2180,6 +2228,7 @@ p.login { color: var(--moon); }
   .star span::before,
   .star span::after,
   .toast,
+  .board,
   .found,
   input[type="checkbox"],
   input[type="checkbox"]::before {
