@@ -1467,6 +1467,20 @@ def test_a_zone_timedatectl_doesnt_know_is_asked_again_and_never_set(tmp_path):
     assert [call for call in asked if "set-timezone" in call] == ["timedatectl set-timezone America/New_York"]
 
 
+def test_a_zone_early_in_a_long_list_is_taken_every_time(tmp_path):
+    # A real timedatectl lists some 500 zones. Piped into grep -q, which leaves at the first
+    # match, it was cut off part way and, under pipefail, the zone counted as unknown.
+    long_list = (f'timedatectl() {{ echo "timedatectl $*" >> "{tmp_path / "timedatectl.log"}"; case "$1" in '
+                 'show) echo Etc/UTC ;; list-timezones) echo Europe/London; printf "Filler/Zone%d\\n" {1..100000} ;; '
+                 'esac; }; ')
+
+    result, asked = zone_check(tmp_path, typed="Europe/London\n", before=long_list)
+
+    assert result.returncode == 0, result.stderr
+    assert "isn't a time zone" not in result.stderr
+    assert asked[-1] == "timedatectl set-timezone Europe/London"
+
+
 def test_enter_keeps_utc(tmp_path):
     result, asked = zone_check(tmp_path, typed="\n")
 

@@ -376,7 +376,7 @@ sound_cards() {
 # only, as there are no settings yet, and not under --yes - and another is set only once
 # timedatectl has said it knows it. Any other zone is only said, never changed.
 check_time_zone() {
-    local zone answer sudo=""
+    local zone answer zones sudo=""
     [ "$(id -u)" = 0 ] || sudo="sudo "
     zone=$(timedatectl show -p Timezone --value 2> /dev/null) || zone=""
     if [ -z "$zone" ]; then
@@ -392,13 +392,16 @@ check_time_zone() {
         return
     fi
     echo "  This machine's time zone is ${zone}, which every alarm and spoken time uses."
+    # Read whole, once, rather than piped into grep -q: that leaves at the first match, cutting
+    # timedatectl off part way, which pipefail then counts as no match.
+    zones=$(timedatectl list-timezones 2> /dev/null) || zones=""
     while true; do
         answer=$(ask "Your time zone, e.g. Europe/London or America/New_York" "$zone")
         if [ "$answer" = "$zone" ]; then
             done_ "Keeping ${zone}"
             return
         fi
-        if timedatectl list-timezones 2> /dev/null | grep -qxF -- "$answer"; then
+        if grep -qxF -- "$answer" <<< "$zones"; then
             break
         fi
         problem "'${answer}' isn't a time zone this machine knows - one is like Europe/London. Type it again, or press Enter to keep ${zone}."
