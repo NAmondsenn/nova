@@ -227,12 +227,22 @@ export async function settle() {
   for (let turn = 0; turn < 20; turn += 1) await new Promise((done) => setImmediate(done));
 }
 
+// An answer from Nova with a status other than 200, as a 401 for a login which has ended.
+export class Status {
+  constructor(status, body = {}) {
+    this.status = status;
+    this.body = body;
+  }
+}
+
 // The page's scripts over a stand-in page.
 //
 // `answers` is what Nova says to each path the page asks, by the path: what it answers with, or a function
-// of what was asked ({ path, method, body }) which gives that, or null for an ask which fails with a 500.
-// A change (a POST) not answered here is answered { success: true, message: "Done." }. `wired` sets the
-// page up as the browser does at its load (see wire()). `navigator` and `protocol` are the browser's.
+// of what was asked ({ path, method, body }) which gives that, or null for an ask which fails with a 500, or a
+// Status for one answered with another.
+// A change (a POST) not answered here is answered { success: true, message: "Done." }. `wired` leaves the
+// page to be set up by wire(), as the browser does at its load, rather than with its list alone.
+// `navigator` and `protocol` are the browser's, and `passkeys` whether it can make one.
 export function page({ answers = {}, wired = false, navigator = {}, protocol = "https:", passkeys = false } = {}) {
   roots = new Set();
   active = null;
@@ -323,7 +333,7 @@ export function page({ answers = {}, wired = false, navigator = {}, protocol = "
       const said = typeof given[path] === "function" ? given[path]({ path, method, body }) : given[path];
       if (said === null) return reply(500, {});
       // An answer with a status of its own, as a 401 for a login which has ended.
-      if (said && said.status) return reply(said.status, said.body || {});
+      if (said instanceof Status) return reply(said.status, said.body);
       return reply(200, said);
     },
   });
