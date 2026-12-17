@@ -2941,17 +2941,19 @@ def test_save_note_never_logs_the_text(brain, make, downloads, monkeypatch, capl
 
         monkeypatch.setattr(satellite, "save_note", save)
     made = make()
-    assert wait_for(lambda: connected(made))
+    # Each wait as long as a busy machine can need, and each assert saying which it is, so a failure
+    # names itself: only the one about the log is about the note's text.
+    assert wait_for(lambda: connected(made), seconds=15), "the satellite never connected"
 
     with caplog.at_level(logging.DEBUG):
         brain.say("save_note", secret.encode(), id="note-1", title="Pin")
-        assert wait_for(lambda: note_answers(brain))
+        assert wait_for(lambda: note_answers(brain), seconds=15), "the satellite never answered the note"
         # The answer is logged just after it's sent.
         time.sleep(0.1)
 
-    assert secret not in caplog.text
+    assert secret not in caplog.text, "the note's text is in the log"
     if how == "saves":
-        assert "Saved a note as Pin.txt" in caplog.text
+        assert "Saved a note as Pin.txt" in caplog.text, "the saved note's file isn't in the log"
 
 
 def quiet_until_said(brain, made, on):
