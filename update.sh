@@ -133,6 +133,35 @@ check_system_packages() {
 }
 # END system packages
 
+# The brain's own service files change only when root runs install_service, which this does
+# when it restarts Nova, but not for the brain's updater, which asks for no restart and isn't
+# root. So what install_service installs for the brain is compared the same way: the brain's
+# part of the function, and every unit template that part names, with its text - a unit or a
+# drop-in added, a unit renamed or what is enabled changed is seen whatever it's called, by
+# the new code's copy of this. The satellite's unit and raspotify's, beside them at the top
+# of the clone, aren't the brain's, so a change to them isn't counted.
+# BEGIN service files
+brain_units() {
+    local part name
+    part=$(as_user git -C "$PROJECT_DIRECTORY" show "${1}:setup.sh" 2> /dev/null \
+        | awk '/^install_service\(\) \{/,/^\}/' \
+        | awk '/"\$ROLE" = "brain"/ { inside = 1 } inside { print } inside && /^[[:space:]]*return$/ { exit }') || true
+    printf '%s\n' "$part"
+    for name in "${BRAIN_SERVICE_NAME}.service" \
+        $(printf '%s\n' "$part" | grep -o '{PROJECT_DIRECTORY}/[A-Za-z0-9_.@-]*' | sed 's|.*/||'); do
+        echo "${name}:"
+        as_user git -C "$PROJECT_DIRECTORY" show "${1}:${name}" 2> /dev/null || true
+    done
+}
+
+check_brain_units() {
+    [ -n "${NOVA_UPDATED_FROM:-}" ] && [ "$ROLE" = "brain" ] && [ "$NO_RESTART" = true ] || return 0
+    [ "$(brain_units "$NOVA_UPDATED_FROM")" != "$(brain_units HEAD)" ] || return 0
+    needs_you "The update changes the system's own service files, which only root can install. Run this on the brain, as root." \
+        "bash ${PROJECT_DIRECTORY}/update.sh --no-pull"
+}
+# END service files
+
 # The run started again on the new code is watched from here, so even a role file it
 # can't read leaves the code it fetched for nothing. The run before can't be - exec drops
 # traps - and any other run has fetched nothing yet, so is watched from its steps.
@@ -166,6 +195,7 @@ watch_steps
 run_steps save_role
 stage="the system packages"
 check_system_packages
+check_brain_units
 # From here a failure may leave packages installed, which failed_after_pull says.
 packages_started=true
 stage="the Python packages"

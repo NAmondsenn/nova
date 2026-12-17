@@ -589,14 +589,14 @@ def test_a_diverged_clone_needs_you(tmp_path):
     assert git(clone, "rev-parse", "HEAD") == mine
 
 
-def test_a_changed_unit_file_is_ready_and_needs_you_for_root(tmp_path):
+def test_a_changed_unit_file_is_ready_and_left_to_update_sh_to_judge(tmp_path):
+    # This copy of the updater is the code before's, so it judged a release by four unit names it
+    # knew; update.sh is the new code's, and judges by what the new setup.sh installs.
     seed, origin, clone, one = brain_world(tmp_path)
     two = publish(seed, origin, "two", {"nova-update.path": "changed"})
     process, folder, status = run_brain_script(tmp_path, clone)
     assert status["state"] == "ready" and git(clone, "rev-parse", "HEAD") == two
-    assert len(status["needs_you"]) == 1
-    assert [n["command"] for n in status["needs_you"]] == [f"bash {clone}/update.sh --no-pull"]
-    assert status["needs_you"][0]["why"].endswith(ON_THE_BRAIN)
+    assert "needs_you" not in status
     assert (folder / "previous").read_text().strip() == one
 
 
@@ -610,13 +610,13 @@ def test_what_update_sh_notes_for_root_is_on_the_page_once(tmp_path):
     assert not (folder / "notes").exists()
 
 
-def test_both_a_unit_and_the_package_list_changed_needs_you_twice_setup_first(tmp_path):
+def test_the_updater_says_what_update_sh_noted_and_no_more(tmp_path):
     seed, origin, clone, one = brain_world(tmp_path)
     publish(seed, origin, "two", {"nova-takeback.service": "changed",
                                   "setup.sh": SETUP_STUB.replace("python3-venv", "python3-venv sox")})
     process, folder, status = run_brain_script(tmp_path, clone, mode="notes")
     assert status["state"] == "ready"
-    assert [n["command"] for n in status["needs_you"]] == ["bash setup.sh", f"bash {clone}/update.sh --no-pull"]
+    assert [n["command"] for n in status["needs_you"]] == ["bash setup.sh"]
 
 
 def test_the_request_is_removed_even_when_nothing_else_can_run(tmp_path):
@@ -1084,3 +1084,50 @@ def test_a_change_to_another_roles_packages_or_elsewhere_in_setup_needs_nothing(
     process, asked = run_update(tmp_path, clone, before, role=role, notes=True)
     assert process.returncode == 0, process.stdout
     assert notes_of(tmp_path) == [] and "system packages" not in process.stdout
+
+
+BRAIN_NEEDS_UNITS = ("The update changes the system's own service files, which only root can install. "
+                     "Run this on the brain, as root.")
+# install_service's list of the brain's units, with one more: a timer, a name no list knew.
+NEW_UNIT = {"setup.sh": lambda text: text.replace('"${PROJECT_DIRECTORY}/nova-takeback.service"; do',
+                                                  '"${PROJECT_DIRECTORY}/nova-takeback.service" '
+                                                  '"${PROJECT_DIRECTORY}/nova-tidy.timer"; do', 1),
+            "nova-tidy.timer": "[Timer]\n"}
+
+
+@pytest.mark.parametrize("change", [
+    NEW_UNIT,
+    {"nova-update.path": "[Path]\nchanged\n"},
+    {"setup.sh": lambda text: text.replace("        root_do systemctl daemon-reload\n",
+                                           "        root_do systemctl daemon-reload\n"
+                                           "        root_do systemctl enable -q nova-tidy.timer\n", 1)},
+], ids=["a unit it names now", "a unit's template", "how they are installed"])
+def test_a_change_to_what_the_brains_setup_installs_needs_root(tmp_path, change):
+    # Judged by four unit names known by heart, by the copy of the code before: a release which
+    # added a unit, or changed what install_service does, restarted with nothing said.
+    clone, before = update_clone(tmp_path, change)
+    process, asked = run_update(tmp_path, clone, before, notes=True)
+    assert process.returncode == 0, process.stdout
+    assert notes_of(tmp_path) == [f"{BRAIN_NEEDS_UNITS}\tbash {clone}/update.sh --no-pull"]
+
+
+@pytest.mark.parametrize("name", ["nova-satellite.service", "raspotify-restart.timer", "raspotify-restart.service"])
+def test_the_satellites_units_beside_the_brains_need_nothing_of_it(tmp_path, name):
+    clone, before = update_clone(tmp_path, {name: "[Unit]\nchanged\n"})
+    process, asked = run_update(tmp_path, clone, before, notes=True)
+    assert process.returncode == 0, process.stdout
+    assert notes_of(tmp_path) == []
+
+
+def test_a_satellite_needs_nothing_for_the_brains_units(tmp_path):
+    clone, before = update_clone(tmp_path, NEW_UNIT)
+    process, asked = run_update(tmp_path, clone, before, role="satellite", notes=True)
+    assert process.returncode == 0, process.stdout
+    assert notes_of(tmp_path) == []
+
+
+def test_system_packages_are_said_before_the_service_files(tmp_path):
+    clone, before = update_clone(tmp_path, {**NEW_UNIT, "setup.sh": lambda text: brain_package(NEW_UNIT["setup.sh"](text))})
+    process, asked = run_update(tmp_path, clone, before, notes=True)
+    assert [line.split("\t")[1] for line in notes_of(tmp_path)] == [f"bash {clone}/setup.sh",
+                                                                     f"bash {clone}/update.sh --no-pull"]

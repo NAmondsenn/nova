@@ -175,24 +175,14 @@ if [ "$status" != 0 ]; then
 fi
 
 # A commit which changes what only root can install still restarts into the new code, and
-# says what to run: the system packages setup.sh installs, which update.sh noted, or a unit
-# template.
+# says what to run: the system packages setup.sh installs, or the units it installs, which
+# update.sh noted - judged by the new code's copy of it, not by this copy of the code before.
+# Ready is written before the trap goes, so a signal in between takes the code back rather
+# than leaving it moved with no word said.
 notes=()
 while IFS=$'\t' read -r why command; do
     [ -z "$why" ] || notes+=("$why" "$command")
 done < <(cat -- "${folder}/notes" 2> /dev/null)
 rm -f -- "${folder}/notes"
-needs_units=false
-if [ -n "$(git -C "$project" diff --name-only "${from}..HEAD" -- nova-backend.service nova-update.service \
-    nova-update.path nova-takeback.service)" ]; then
-    needs_units=true
-fi
-
-# The units are update.sh's to install. Ready is written before the trap goes, so a signal in
-# between takes the code back rather than leaving it moved with no word said.
-if [ "$needs_units" = true ]; then
-    notes+=("The update changes the system's own service files, which only root can install. ${ON_THE_BRAIN}" \
-        "bash ${project}/update.sh --no-pull")
-fi
 write_status ready "" "${notes[@]}"
 trap - HUP INT TERM
