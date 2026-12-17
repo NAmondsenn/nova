@@ -1009,6 +1009,9 @@ class SettingsPage:
         default = names[0] if names else None
         journeys = self.brain.journeys
         rooms = self.brain.rooms
+        # Home Assistant's address set, as Nova runs: whatever else it lacks, the page's line says.
+        home_assistant = self.running is not None and bool(
+            str(self.running.section("home_assistant").get("url") or "").strip())
         # With Navidrome as the player, or none, Spotify plays nowhere, so none is said. With no
         # settings at all to tell, each is.
         spotify = self.brain.config is None or _chosen(self.brain.config) == "spotify"
@@ -1051,8 +1054,9 @@ class SettingsPage:
                           # Never true without journeys, which is what keeps it.
                           "travels": journeys is not None and journeys.travels(name),
                           "machine": rooms.machine(name), "called": rooms.called(name),
-                          # The room Home Assistant has it in, or None - when the page says what it needs.
-                          "area": rooms.area(name),
+                          # The room Home Assistant has it in, or None - when the page says what it needs. Not sent
+                          # where Home Assistant was never set up, where no satellite has a room to want.
+                          **({"area": rooms.area(name)} if home_assistant else {}),
                           "saves_notes": rooms.saves_notes(name),
                           # A PC or a Mac keeps its switch and names after the brain restarts, before it's heard from.
                           "opens": name in opening or rooms.machine(name) in COMPUTER_MACHINES,
