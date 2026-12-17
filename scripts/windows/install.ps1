@@ -58,12 +58,14 @@ foreach ($folder in @($app, $config, $data)) {
 }
 
 # The code. /MIR drops files which are gone from the source, but not the venv, which
-# isn't in it - left out by its path and by its name, as robocopy matches either. A file
+# isn't in it - left out by its path and by its name, as robocopy matches either. A clone's
+# own .git is left out too: with one in its code folder Nova would say it takes git bundles
+# (voice_assistant/code_version.py), which a PC can't install, and never be updated. A file
 # it can't copy is tried twice, two seconds apart, rather than a million times, 30 s
 # apart, which would hang the deploy. Exit codes below 8 are robocopy's ways of saying
 # it worked.
 Write-Host "Copying the code to $app"
-robocopy $Source $app /MIR /XD $venv venv /R:2 /W:2 /NFL /NDL /NJH /NJS /NP | Out-Null
+robocopy $Source $app /MIR /XD $venv venv (Join-Path $Source '.git') /R:2 /W:2 /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy failed (exit code $LASTEXITCODE)" }
 
 # The environment, made once, from Python 3.13, which every package in requirements-pc.txt was

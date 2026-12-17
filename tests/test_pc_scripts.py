@@ -615,3 +615,12 @@ def test_an_update_never_makes_again_an_environment_which_is_there():
     assert "$ErrorActionPreference = 'Continue'" in look and "2>$null" in look
     assert "import pip, sys" in look and "-eq '3.13'" in look
 
+
+def test_a_clones_git_folder_is_never_copied_into_the_install():
+    """With a .git in its code folder Nova says it takes git bundles, and a PC can only take a zip."""
+    from voice_assistant import code_version
+    copied = [line for line in statements(read(INSTALL)) if line.startswith("robocopy $Source $app ")]
+    assert len(copied) == 1
+    assert "/XD $venv venv (Join-Path $Source '.git') " in copied[0]
+    # Why it matters: any folder with a .git is taken for a checkout.
+    assert 'os.path.isdir(os.path.join(project, ".git"))' in open(code_version.__file__, encoding="utf-8").read()
