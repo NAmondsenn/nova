@@ -1051,3 +1051,49 @@ def test_stopped_part_way_it_says_so_and_leaves_no_copy_of_the_code_behind(tmp_p
     assert said.strip().endswith("Stopped part way: run this again to finish.")
     assert [path.name for path in mac.tmp.iterdir() if path.name.startswith("tmp.")] == []
     assert not mac.app.exists()
+
+
+def git_folder(folder: Path):
+    """A .git in the folder, as a clone has one."""
+    (folder / ".git" / "objects").mkdir(parents=True)
+    (folder / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+
+
+def test_a_git_folder_beside_the_code_never_reaches_the_macs_code_folder(tmp_path):
+    # With a .git in its code folder Nova takes the Mac for a clone, which a Mac can't be
+    # updated as: the settings page then offers it no update, for good. A release's folder
+    # which also holds a .git, and install.sh run by hand on a clone, both copied it there.
+    from voice_assistant import code_version
+
+    mac = Mac(tmp_path)
+    git_folder(mac.repo)
+    done = mac.run(answers=f"\n\n{PASSWORD}\n")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not (mac.app / ".git").exists() and (mac.app / "COMMIT").read_text() == COMMIT + "\n"
+    assert code_version.COMMIT.fullmatch(code_version.running_version(str(mac.app)))
+    # By hand, on a clone, as an update and a deploy run it.
+    clone = Mac(tmp_path / "clone", clone=True)
+    by_hand = subprocess.run(["bash", str(clone.repo / "scripts" / "mac" / "install.sh"), "--source", str(clone.repo)],
+                             env=clone.env(), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
+    assert by_hand.returncode == 0, by_hand.stdout + by_hand.stderr
+    assert (clone.repo / ".git").is_dir() and not (clone.app / ".git").exists()
+    assert (clone.app / "satellite.py").read_text() == "code\n"
+
+
+@pytest.mark.parametrize("told", [[], ["--from-update"]])
+def test_a_git_folder_an_earlier_install_left_in_the_code_folder_is_taken_away_by_the_next(tmp_path, told):
+    # Left out of the copy, it is left out of what the copy deletes too: so it is removed by
+    # name, or a Mac which already has one would stay one Nova can't update.
+    mac = Mac(tmp_path)
+    assert mac.run(answers=f"\n\n{PASSWORD}\n").returncode == 0
+    git_folder(mac.app)
+    (mac.app / "venv" / "kept").write_text("the environment is not touched\n")
+    again = subprocess.run(["bash", str(mac.repo / "scripts" / "mac" / "install.sh"), "--source", str(mac.repo), *told],
+                           env=mac.env(), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert not (mac.app / ".git").exists()
+    assert (mac.app / "venv" / "kept").exists() and (mac.app / "venv" / "bin" / "python3").exists()
+    # The clone the code came from is never touched.
+    script = (MAC / "install.sh").read_text()
+    assert 'rsync -a --delete --exclude venv --exclude .git "$source_folder/" "$app/"' in script
+    assert script.count('rm -rf "$app/.git"') == 1 and "Removing the .git an earlier install copied" in again.stdout

@@ -138,9 +138,17 @@ hash_of() {
 }
 
 # The code. --delete drops files which are gone from the source, but not the venv, which
-# isn't in it (an excluded file isn't deleted).
+# isn't in it (an excluded file isn't deleted). A .git in the source, as a clone has, is left
+# out too: with one in its code folder Nova takes the Mac for a clone, which a Mac can't be
+# updated as, and offers it no update again. Left out of the copy, a .git is left out of what
+# the copy deletes as well, so one an earlier install put there is removed by its name: until
+# it is gone that Mac can't be sent an update at all, so no update is ever running from it.
 echo "Copying the code to $app"
-rsync -a --delete --exclude venv "$source_folder/" "$app/"
+rsync -a --delete --exclude venv --exclude .git "$source_folder/" "$app/"
+if [ -e "$app/.git" ] || [ -L "$app/.git" ]; then
+    echo "Removing the .git an earlier install copied into $app"
+    rm -rf "$app/.git" || echo "Warning: couldn't remove $app/.git, so Nova can't be updated from the settings page until it is gone" >&2
+fi
 
 # The environment, made once.
 if [ ! -x "$venv/bin/python3" ]; then
