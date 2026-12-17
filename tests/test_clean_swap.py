@@ -23,7 +23,7 @@ from voice_assistant.downloads import Wanted, swap_said
 from voice_assistant.listener import ListenError
 from voice_assistant.music_folder import HELD, MusicFolder, MusicFolderError
 from voice_assistant.navidrome import NavidromeError, NavidromeLibrary
-from voice_assistant.soulsync import (ADMIN_REFUSED, KEY_REFUSED, NOT_FORGOTTEN, NOT_FOUND, SongRequest,
+from voice_assistant.soulsync import (ADMIN_REFUSED, KEY_REFUSED, NOT_ANSWERING, NOT_FORGOTTEN, NOT_FOUND, SongRequest,
                                       SoulSyncError)
 
 # Ten swears in the lyrics, so a song is judged by how many of them are heard.
@@ -1092,6 +1092,22 @@ def test_a_request_soulsync_refuses_is_taken_off_the_wishlist_and_the_song_left_
     assert outcome == "left_out" and outcome.reason == KEY_REFUSED
     assert fakes.soulsync.unwished == ["deezer-1"] and _gone(music)
     assert read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
+
+
+@pytest.mark.parametrize("said, listed", [
+    (NOT_ANSWERING, "Nova can't reach SoulSync right now."),
+    (KEY_REFUSED, "SoulSync didn't accept Nova's key. Check it on the settings page, under Keys.")])
+def test_a_reason_which_says_i_aloud_is_listed_on_the_page_as_novas(make_swapper, store, said, listed):
+    # The same reason is said after a download and kept for the page's list, where "I" and "my" have nobody
+    # speaking them.
+    swapper = make_swapper()
+    swapper.fakes.soulsync.request_fails = SoulSyncError(said)
+
+    outcome = swapper.swap(_endless(swapper.fakes.library), ENDLESS_WANTED, None, quiet=True)
+
+    # As it's said aloud, which is what the download's sentence ends with.
+    assert outcome == "left_out" and outcome.reason == said
+    assert store.listed("only_clean")[0]["reason"] == listed
 
 
 SECOND_HELD = f"{HELD}/Gunna/The Last Wun/endless (2).mp3"

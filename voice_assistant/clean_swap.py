@@ -40,7 +40,7 @@ from voice_assistant.listener import DECODE_PREVIEW, ListenError, Listener, deco
 from voice_assistant.music_folder import HELD, MusicFolder, MusicFolderError
 from voice_assistant.navidrome import BRACKETED, NavidromeError, NavidromeLibrary
 from voice_assistant.nemotron import RATE
-from voice_assistant.soulsync import NOT_FORGOTTEN, SoulSync, SoulSyncAdmin, SoulSyncError
+from voice_assistant.soulsync import NOT_FORGOTTEN, SoulSync, SoulSyncAdmin, SoulSyncError, as_shown
 
 logger = logging.getLogger(__name__)
 
@@ -1384,7 +1384,8 @@ class Swapper:
                     extra["tried"] = self._now()
                 elif swap["retry"].get("tried"):
                     extra["tried"] = swap["retry"]["tried"]
-            self._list(swap["name"], swap.get("song_id"), LISTS[kind], listed or reason, **extra)
+            # The outcome keeps the reason as it's said; the page's list has it as it's read.
+            self._list(swap["name"], swap.get("song_id"), LISTS[kind], listed or as_shown(reason), **extra)
         return Outcome(kind, reason)
 
     def _list(self, name: str, song_id: Optional[str], kind: str, reason: str, **extra) -> Outcome:

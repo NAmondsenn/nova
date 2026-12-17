@@ -315,8 +315,11 @@ def test_not_set_up(make):
     assert marks.queries == []
 
 
-@pytest.mark.parametrize("reason, problem", [(NOT_ANSWERING, NOT_ANSWERING), (KEY_REFUSED, KEY_REFUSED),
-                                             (None, SEARCH_FAILED)])
+@pytest.mark.parametrize("reason, problem", [
+    # Shown under the search box and on Home Assistant's card, never said, so neither says "I" or "my".
+    (NOT_ANSWERING, "Nova can't reach SoulSync right now."),
+    (KEY_REFUSED, "SoulSync didn't accept Nova's key. Check it on the settings page, under Keys."),
+    (None, SEARCH_FAILED)])
 def test_soulsync_error_is_the_problem(make, reason, problem):
     found = make(FakeSoulSync(error=SoulSyncError(reason))).find("Song One")
 
@@ -990,7 +993,7 @@ def test_board_status_words(make):
     soulsync.error = SoulSyncError(NOT_ANSWERING)
     board.search("Song")
     _settle()
-    assert board.view().status == NOT_ANSWERING
+    assert board.view().status == "Nova can't reach SoulSync right now."
     assert board.view().slots == [None] * 8
 
     soulsync.error = None

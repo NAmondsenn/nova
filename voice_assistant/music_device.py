@@ -34,6 +34,7 @@ from voice_assistant.ha_device import ASK_PLACEHOLDER, HA_STATUS, OFFLINE, ONLIN
 from voice_assistant.listening import Listening
 from voice_assistant.logging_setup import TRANSCRIPT
 from voice_assistant.music_search import Board, Row
+from voice_assistant.soulsync import as_shown
 
 # Logger setup
 logger = logging.getLogger(__name__)
@@ -472,7 +473,8 @@ class MusicDevice(NovaDevice):
             "disk_bytes": disk.get("total_bytes") if has_disk else None,
             "disk_formats": disk.get("by_format") if has_disk else None,
             "refreshed": None if snapshot.at is None else datetime.fromtimestamp(snapshot.at).astimezone().isoformat(),
-            "problem": snapshot.problem,
+            # Kept as it's said aloud, for an answer; here it is read.
+            "problem": as_shown(snapshot.problem),
         }
         total = health.get("total_tracks")
         state[self._topics["library"]] = UNKNOWN if total is None else str(total)

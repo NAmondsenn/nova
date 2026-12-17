@@ -299,6 +299,13 @@ def test_the_problem_is_shown_beside_the_last_good_stats(started, listening):
     device.publish_state()
     assert _attributes(client, "library")["problem"] == "SoulSync couldn't give your listening stats."
     assert client.latest()[f"{BASE}/plays_7d"] == "120"
+    # A problem which says "I" or "my" when it's said aloud is shown as Nova's.
+    for said, shown in (("I can't reach SoulSync right now.", "Nova can't reach SoulSync right now."),
+                        ("SoulSync didn't accept my key. Check it on the settings page, under Keys.",
+                         "SoulSync didn't accept Nova's key. Check it on the settings page, under Keys.")):
+        listening.current = _replaced(listening.current, problem=said)
+        device.publish_state()
+        assert _attributes(client, "library")["problem"] == shown
 
 
 def test_attributes_under_16kb(started, listening):

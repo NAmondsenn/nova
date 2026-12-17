@@ -35,7 +35,7 @@ from voice_assistant.downloads import NOT_SET_UP, PHONE, Downloads, Wanted
 from voice_assistant.logging_setup import TRANSCRIPT
 from voice_assistant.navidrome import normalise, split_by
 from voice_assistant.soulsync import (SEARCH_MOST, SongRequest, SoulSync, SoulSyncError, _artists, _name_of,
-                                      is_clean_track, pick_track, spoken_title, version_label)
+                                      as_shown, is_clean_track, pick_track, spoken_title, version_label)
 
 # Logger setup
 logger = logging.getLogger(__name__)
@@ -127,8 +127,8 @@ class Found:
 
     Attributes:
         rows: The songs, the best match first; none when there's a problem.
-        problem: Why there are no rows - NOT_SET_UP, NOT_ANSWERING, KEY_REFUSED, another of
-            SoulSync's reasons, SEARCH_FAILED or NOTHING_FOUND - or None.
+        problem: Why there are no rows, as it's shown - NOT_SET_UP, one of SoulSync's reasons (as
+            soulsync.as_shown gives it), SEARCH_FAILED or NOTHING_FOUND - or None.
     """
 
     rows: List[Row]
@@ -236,7 +236,8 @@ class MusicSearch:
         try:
             tracks = soulsync.search_tracks(words, SEARCH_MOST)[:SEARCH_MOST]
         except SoulSyncError as e:
-            return Found([], e.reason or SEARCH_FAILED)
+            # A search's problem is only ever shown, under its box and on Home Assistant's card.
+            return Found([], as_shown(e.reason) or SEARCH_FAILED)
         tracks = self._keep(tracks, marks())
         best = pick_track(tracks, title, artist)
         if best is not None:

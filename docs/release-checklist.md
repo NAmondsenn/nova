@@ -117,7 +117,7 @@ For [decision 0048](decisions/0048-music-search-in-home-assistant.md). Only the 
 246. The same on the desktop and the page. Search and Get on the desktop dashboard, then on Nova's page under Music, in Find music (through NPM, logged in): the same rows, covers, labels and states. A search on the page doesn't change what the dashboards show, but a song Getting in one shows Getting in the other.
 247. A second search while one is Getting. Tap Get, then search for something else before it lands: the new rows appear, and when the first song lands its note still comes. Search for the first song again: it shows Getting while it waits, or In library after.
 248. A voice request for the same song. Say "download" and a song's title, then search for it before it lands: its row shows Getting, and In library when it ends.
-249. Nothing without a tap. Search and page through the rows, tap a row's title, its cover and its label: nothing is requested. A row which Couldn't get shows its reason and no button. With SoulSync stopped, the status says "I can't reach SoulSync right now." and no rows show.
+249. Nothing without a tap. Search and page through the rows, tap a row's title, its cover and its label: nothing is requested. A row which Couldn't get shows its reason and no button. With SoulSync stopped, the status says "Nova can't reach SoulSync right now." and no rows show.
 
 ## Timers, reminders and alarms
 

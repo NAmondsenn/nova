@@ -145,6 +145,24 @@ FILLER_WORDS = ("album", "version", "edit", "edition")
 CLOSE_SPELLING = 0.7
 
 
+# The reasons above which say "I" or "my", as each reads where it is kept or shown and nobody is speaking: a
+# swap's reason on the page's Clean songs lists, the listening stats' problem in Home Assistant, the music
+# search's status. Said aloud they stay as they are, and what compares a reason compares the said one.
+SHOWN = {NOT_ANSWERING: "Nova can't reach SoulSync right now.",
+         KEY_REFUSED: "SoulSync didn't accept Nova's key. Check it on the settings page, under Keys."}
+
+
+def as_shown(reason: Optional[str]) -> Optional[str]:
+    """
+    Args:
+        reason: A reason as it's said aloud - or any other sentence, or None.
+
+    Returns:
+        It as it's shown: SHOWN's form for a reason which says "I" or "my", else as it was given.
+    """
+    return SHOWN.get(reason, reason) if isinstance(reason, str) else reason
+
+
 class SoulSyncError(Exception):
     """SoulSync couldn't be asked, or couldn't do what it was asked."""
 
