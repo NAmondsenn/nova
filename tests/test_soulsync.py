@@ -245,6 +245,75 @@ def test_a_song_still_comes_down_when_the_wishlist_couldnt_be_started(soulsync, 
     assert "SoulSync's wishlist couldn't be started, so the song waits for its next run" in caplog.text
 
 
+def test_the_wishlist_is_started_again_alone(soulsync, http):
+    # A song waiting has the wishlist started again (see downloads): nothing is put on it.
+    soulsync.process_wishlist()
+    assert http.posted == [(PROCESS, {}, {"Authorization": "Bearer the-key"})]
+    assert http.timeouts == [REQUEST_TIMEOUT]
+
+
+def test_a_wishlist_that_cant_be_started_again_raises_and_leaves_the_logging_to_its_caller(soulsync, http,
+                                                                                         caplog):
+    http.answers[PROCESS] = _refusal(500, "WISHLIST_ERROR", "Could not start processing.")
+    with pytest.raises(SoulSyncError):
+        soulsync.process_wishlist()
+    # Asked each minute while a song waits, which logs a failure once itself.
+    assert not [record for record in caplog.records if record.levelno >= logging.WARNING]
+
+
+def test_a_wishlist_already_running_is_started_quietly(soulsync, http, caplog):
+    # SoulSync's answer while a run is going: the run carries on, and nothing is wrong.
+    http.answers[PROCESS] = _refusal(409, "CONFLICT", "Wishlist processing is already running.")
+    soulsync.process_wishlist()
+    assert not [record for record in caplog.records if record.levelno >= logging.WARNING]
+    # Nor, asked for a song, is it said the wishlist couldn't be started.
+    soulsync.request_song(soulsync.find_song("Gooba", "6ix9ine"))
+    assert not [record for record in caplog.records if record.levelno >= logging.WARNING]
+
+
+def _wished(track_id, last_attempted):
+    """A wishlist entry as GET /api/v1/wishlist lists it, with only what's read of it."""
+    return {"id": "108", "track_id": track_id, "spotify_track_id": track_id, "last_attempted": last_attempted,
+            "track_name": "Song One", "artist_name": "Artist One", "retry_count": 1}
+
+
+def _wishlist_page(*tracks, has_next=False):
+    return FakeResponse(200, {"success": True, "data": {"tracks": list(tracks)}, "error": None,
+                              "pagination": {"has_next": has_next}})
+
+
+@pytest.mark.parametrize("stamp", ["2026-12-17 12:08:44", "2026-12-17T12:08:44"])
+def test_when_soulsync_last_tried_a_song_is_read_from_its_wishlist_in_utc(soulsync, http, stamp):
+    # SQLite's CURRENT_TIMESTAMP: UTC, to the second, with no zone.
+    http.pages[WISHLIST] = _wishlist_page(_wished("other", None), _wished("dz-1", stamp))
+    assert soulsync.wishlist_tried("dz-1") == (True, 1797509324.0)
+    assert http.fetched[0][1] == {"page": 1, "limit": 200}
+
+
+def test_a_song_never_tried_or_gone_from_the_wishlist_says_so(soulsync, http):
+    http.pages[WISHLIST] = _wishlist_page(_wished("dz-1", None))
+    assert soulsync.wishlist_tried("dz-1") == (True, None)
+    assert soulsync.wishlist_tried("dz-2") == (False, None)
+
+
+def test_the_wishlist_is_read_page_by_page(soulsync, http):
+    pages = iter([_wishlist_page(_wished("dz-1", None), has_next=True),
+                  _wishlist_page(_wished("dz-2", "2026-12-17 12:08:44"))])
+    http.pages[WISHLIST] = lambda: next(pages)
+    assert soulsync.wishlist_tried("dz-2") == (True, 1797509324.0)
+    assert [params for _, params, _, _ in http.fetched] == [{"page": 1, "limit": 200}, {"page": 2, "limit": 200}]
+
+
+def test_a_wishlist_that_cant_be_read_raises_quietly(soulsync, http, caplog):
+    http.pages[WISHLIST] = FakeResponse(500, {"success": False, "error": {"code": "WISHLIST_ERROR"}})
+    with pytest.raises(SoulSyncError):
+        soulsync.wishlist_tried("dz-1")
+    http.fail = requests.ConnectionError("made-up")
+    with pytest.raises(SoulSyncError):
+        soulsync.wishlist_tried("dz-1")
+    assert not [record for record in caplog.records if record.levelno >= logging.WARNING]
+
+
 @pytest.mark.parametrize("found", [
     _found(), _envelope({"source": "deezer"}),
     # Only a clean version, and only another artist's.
@@ -358,6 +427,10 @@ def test_version_label_without_a_name_or_album():
     # A credit before the version's word keeps the word; a closing "Version" tells nothing apart.
     ("Song One (Made Up ft. Artist Two Remix)", "Song One Made Up Remix"),
     ("Song One (Made Up feat. Artist Two Club Mix)", "Song One Made Up Mix"),
+    # A credit inside a version drops no later version's word, which is put back in its order.
+    ("Song One (Live ft. Artist Two Remix)", "Song One Live Remix"),
+    ("Song One (Live feat. Artist Two Acoustic Version)", "Song One Live Acoustic"),
+    ("Song One (Made Up Remix ft. Artist Two Live)", "Song One Made Up Remix Live"),
     ("Song One (Acoustic Version)", "Song One Acoustic"),
     ("Song One - Demo Version", "Song One Demo"),
     ("Song One (Live Album Version)", "Song One Live"),
@@ -394,6 +467,14 @@ def test_a_credit_inside_a_version_and_a_closing_version_word_leave_the_song_fou
     spoken = spoken_title(title)
     assert Wanted(spoken, "Artist One", "track").key == Wanted.from_query("Song One acoustic by Artist One", None).key
     assert _asked_for({"title": "Song One (Acoustic)", "artist": "Artist One"}, "title", spoken, "Artist One", title)
+
+
+def test_a_credit_inside_a_version_keeps_a_later_version_word():
+    # "(Live ft. Artist Two Remix)" is a live remix: a held "(Live)" isn't it, a copy tagged with the full title is.
+    title = "Song One (Live ft. Artist Two Remix)"
+    spoken = spoken_title(title)
+    assert not _asked_for({"title": "Song One (Live)", "artist": "Artist One"}, "title", spoken, "Artist One", title)
+    assert _asked_for({"title": title, "artist": "Artist One"}, "title", spoken, "Artist One", title)
 
 
 def test_is_clean_track_reads_title_and_album():

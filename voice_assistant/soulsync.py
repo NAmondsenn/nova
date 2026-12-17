@@ -23,6 +23,7 @@ import difflib
 import logging
 import posixpath
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import quote, urlsplit
 
@@ -37,6 +38,11 @@ logger = logging.getLogger(__name__)
 
 # Seconds to wait for SoulSync's REST API, which only notes a request and answers.
 REQUEST_TIMEOUT = 10
+
+# The wishlist is read this many songs a page (SoulSync's most), and no more than this many
+# pages: it held 10 songs on 17 December.
+WISHLIST_PAGE_ROWS = 200
+WISHLIST_PAGES = 10
 
 # Seconds to wait for its search for a song, which asks Deezer, beyond the local
 # network, before it answers - as find_album asks MusicBrainz.
@@ -371,7 +377,8 @@ def spoken_title(title: str) -> str:
     One". A version keeps its own words, as they tell one remix or live take from another:
     "Song One (Made Up Remix) [feat. Artist Two]" is "Song One Made Up Remix", and a copy
     tagged "Song One (Other Remix)" isn't it; "Song One (Made Up ft. Artist Two Remix)" is
-    "Song One Made Up Remix" too, and "Song One (Acoustic Version)" is "Song One Acoustic". Only a version part which also names an edition
+    "Song One Made Up Remix" too, "Song One (Live ft. Artist Two Remix)" is "Song One Live
+    Remix", and "Song One (Acoustic Version)" is "Song One Acoustic". Only a version part which also names an edition
     is cut to its version's word: "Song One - Live at the Arena / 2011 Remaster" is "Song One
     Live". Any other part stays, as it may be what tells two songs apart.
 
@@ -400,10 +407,15 @@ def spoken_title(title: str) -> str:
             # Without a closing "Version" or the like, while what's left still names the version.
             while len(kept) > 1 and normalise(kept[-1]) in FILLER_WORDS and _versions_named(" ".join(kept[:-1])):
                 kept.pop()
-            if not _versions_named(" ".join(kept)):
-                # The credit came before the version's word - "Made Up ft. Artist Two Remix" - so
-                # the word is put back: "Made Up Remix".
-                kept.append(LABELS.get(versions[0]) or said[-1])
+            # A version's word the cut at a credit dropped is put back - "Made Up ft. Artist Two
+            # Remix" is "Made Up Remix", "Live ft. Artist Two Remix" is "Live Remix" - else a
+            # held "(Live)" would count as had. In the order the part has them. A mix (the whole
+            # part, not a word of LABELS) is put back as its last word only when nothing's named.
+            named = _versions_named(" ".join(kept))
+            lost = sorted((version for version in versions
+                           if version not in named and (version in LABELS or not named)),
+                          key=lambda version: normalise(part).find(version))
+            kept.extend(LABELS.get(version) or said[-1] for version in lost)
             words.extend(kept)
         elif not (normalise(part) in ORIGINALS or normalise(part).startswith(CREDITS) or edition):
             words.append(part.strip())
@@ -477,7 +489,7 @@ def pick_track(candidates: List[Dict], title: str, artist: Optional[str]) -> Opt
     return None
 
 
-def _ask(send: Callable, url: str, timeout: float, **request) -> Tuple[int, Any]:
+def _ask(send: Callable, url: str, timeout: float, quiet: bool = False, **request) -> Tuple[int, Any]:
     """
     One request to SoulSync, through a session's post, get, patch or delete.
 
@@ -485,6 +497,8 @@ def _ask(send: Callable, url: str, timeout: float, **request) -> Tuple[int, Any]
         send: The session's method, e.g. session.post.
         url: Where on SoulSync, in full.
         timeout: Seconds to wait for its answer.
+        quiet: Whether a failure is logged only for debugging, for a request asked again
+            and again whose caller logs a failure itself.
         request: What goes with it, e.g. json={...} or params={...}.
 
     Returns:
@@ -502,13 +516,27 @@ def _ask(send: Callable, url: str, timeout: float, **request) -> Tuple[int, Any]
     except requests.RequestException as e:
         # Only the kind of error, never the error itself, which can hold the
         # request - and with it the key or the admin's password.
-        logger.error(f"SoulSync request failed: {type(e).__name__}")
+        logger.log(logging.DEBUG if quiet else logging.ERROR, f"SoulSync request failed: {type(e).__name__}")
         raise SoulSyncError(NOT_ANSWERING if isinstance(e, (requests.ConnectionError, requests.Timeout))
                             else None) from None
     try:
         return response.status_code, response.json()
     except ValueError:
         return response.status_code, None
+
+
+def _utc_seconds(stamp: Any) -> Optional[float]:
+    """
+    A time SoulSync gave - "2026-12-17 12:08:44" or "2026-12-17T12:08:44", UTC when it says
+    no zone - in seconds since the epoch, or None if there isn't one or it can't be read.
+    """
+    if not stamp:
+        return None
+    try:
+        when = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return (when if when.tzinfo else when.replace(tzinfo=timezone.utc)).timestamp()
 
 
 class SoulSync:
@@ -546,7 +574,7 @@ class SoulSync:
 
     # Talking to SoulSync
 
-    def _send(self, path: str, timeout: float, body: Dict) -> Tuple[int, Any]:
+    def _send(self, path: str, timeout: float, body: Dict, quiet: bool = False) -> Tuple[int, Any]:
         """
         One request to SoulSync: a POST of the body, as nearly everything Nova asks of
         it is. The errors, and what is logged, are as _ask has them.
@@ -555,6 +583,7 @@ class SoulSync:
             path: Where on SoulSync, e.g. "/api/v1/wishlist".
             timeout: Seconds to wait for its answer.
             body: The JSON to post.
+            quiet: As for _ask.
 
         Returns:
             The status code, and the JSON SoulSync answered with - None if it wasn't JSON.
@@ -562,9 +591,9 @@ class SoulSync:
         Raises:
             SoulSyncError: If SoulSync couldn't be reached.
         """
-        return _ask(self._session.post, f"{self.url}{path}", timeout, json=body)
+        return _ask(self._session.post, f"{self.url}{path}", timeout, quiet, json=body)
 
-    def _get(self, path: str, timeout: float, params: Dict) -> Tuple[int, Any]:
+    def _get(self, path: str, timeout: float, params: Dict, quiet: bool = False) -> Tuple[int, Any]:
         """
         One read from SoulSync: a GET with query parameters, as its stats are asked for.
         Everything else is as _send has it.
@@ -573,6 +602,7 @@ class SoulSync:
             path: Where on SoulSync, e.g. "/api/stats/cached".
             timeout: Seconds to wait for its answer.
             params: The query, e.g. {"range": "7d"}.
+            quiet: As for _ask.
 
         Returns:
             The status code, and the JSON SoulSync answered with - None if it wasn't JSON.
@@ -580,10 +610,10 @@ class SoulSync:
         Raises:
             SoulSyncError: If SoulSync couldn't be reached.
         """
-        return _ask(self._session.get, f"{self.url}{path}", timeout, params=params)
+        return _ask(self._session.get, f"{self.url}{path}", timeout, quiet, params=params)
 
     @staticmethod
-    def _read(status: int, answer: Any) -> Dict:
+    def _read(status: int, answer: Any, quiet: bool = False) -> Dict:
         """
         What SoulSync answered, if it wasn't an error. However it was asked, an
         error is in "error": a code and a message, from the REST API or JSON-RPC, or
@@ -593,18 +623,20 @@ class SoulSync:
         Args:
             status: The status code it answered with.
             answer: The JSON it answered with, or None.
+            quiet: As for _ask.
 
         Raises:
             SoulSyncError: If it was an error.
         """
+        level = logging.DEBUG if quiet else logging.ERROR
         error = answer.get("error") if isinstance(answer, dict) else None
         code = error.get("code") if isinstance(error, dict) else None
         if status in (401, 403) or code == "AUTH_REQUIRED":
-            logger.error("SoulSync refused its key")
+            logger.log(level, "SoulSync refused its key")
             raise SoulSyncError(KEY_REFUSED)
         if status >= 400 or error or not isinstance(answer, dict) or answer.get("success") is False:
             message = error.get("message") if isinstance(error, dict) else error if isinstance(error, str) else None
-            logger.error(f"SoulSync answered with an error: HTTP {status}" + (f", {code}" if code else ""))
+            logger.log(level, f"SoulSync answered with an error: HTTP {status}" + (f", {code}" if code else ""))
             raise SoulSyncError(_said(message) if message else None)
         return answer
 
@@ -952,10 +984,59 @@ class SoulSync:
             self._read(status, answer)
             logger.info(f"SoulSync is getting {name} ({track.get('id')})")
         try:
-            self._read(*self._send("/api/v1/wishlist/process", REQUEST_TIMEOUT, {}))
-        except SoulSyncError:
+            self.process_wishlist()
+        except SoulSyncError as e:
             # It's on the wishlist either way, so it still comes down - only later.
-            logger.warning("SoulSync's wishlist couldn't be started, so the song waits for its next run")
+            logger.warning("SoulSync's wishlist couldn't be started, so the song waits for its next run"
+                           + (f" ({e.reason})" if e.reason else ""))
+
+    def process_wishlist(self):
+        """
+        Starts SoulSync's wishlist now, rather than at its next run, putting nothing on it.
+        SoulSync counts it as a run started by hand, which tries every track on the wishlist
+        then, those it was leaving for later after failing included. Asked while a run is
+        going, it answers 409 and does nothing: that run took its wishlist as it was when it
+        began (live on 15 December). That's no failure, so it's logged only for debugging.
+        A failure is logged only for debugging too: its callers log it themselves.
+
+        Raises:
+            SoulSyncError: If SoulSync couldn't be asked, or refused.
+        """
+        status, answer = self._send("/api/v1/wishlist/process", REQUEST_TIMEOUT, {}, quiet=True)
+        if status == 409:
+            logger.debug("SoulSync's wishlist is already running")
+            return
+        self._read(status, answer, quiet=True)
+
+    def wishlist_tried(self, track_id: str) -> Tuple[bool, Optional[float]]:
+        """
+        Whether a song is still on SoulSync's wishlist, and when SoulSync last tried to get
+        it. SoulSync stamps a try when it fails, with SQLite's CURRENT_TIMESTAMP (UTC, to the
+        second, "2026-12-17 12:08:44"), and takes a song off once it has it. A failure is
+        logged only for debugging, as for process_wishlist.
+
+        Args:
+            track_id: The id it went on the wishlist with: its track's "id" from the search.
+
+        Returns:
+            Whether it's on the wishlist, and when it was last tried, in seconds since the
+            epoch - None if never, or not since a run started by hand cleared it.
+
+        Raises:
+            SoulSyncError: If the wishlist couldn't be read.
+        """
+        for page in range(1, WISHLIST_PAGES + 1):
+            answer = self._read(*self._get("/api/v1/wishlist", REQUEST_TIMEOUT,
+                                           {"page": page, "limit": WISHLIST_PAGE_ROWS}, quiet=True), quiet=True)
+            data = answer.get("data") if isinstance(answer.get("data"), dict) else {}
+            for track in data.get("tracks") or []:
+                if isinstance(track, dict) and str(track_id) in (str(track.get("track_id")),
+                                                                 str(track.get("spotify_track_id"))):
+                    return True, _utc_seconds(track.get("last_attempted"))
+            pages = answer.get("pagination") if isinstance(answer.get("pagination"), dict) else {}
+            if not pages.get("has_next"):
+                break
+        return False, None
 
     def unwish(self, track_id: str) -> bool:
         """

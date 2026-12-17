@@ -310,8 +310,8 @@ def test_a_click_is_sent_on_the_thread_send_soon_starts():
     ntfy, _ = _ntfy(session=session)
 
     sent = threading.Event()
-    real = ntfy.send
-    ntfy.send = lambda *args, **kwargs: (real(*args, **kwargs), sent.set())
+    real = ntfy._try_send
+    ntfy._try_send = lambda *args, **kwargs: (real(*args, **kwargs), sent.set())[0]
     ntfy.send_soon("clipboard", "Hello", title="Hi", click="https://nova.example.com/wrapped?key=2026")
     assert sent.wait(5)
     assert session.posted[0]["json"]["click"] == "https://nova.example.com/wrapped?key=2026"
@@ -332,7 +332,25 @@ class DroppingSession(FakeSession):
         return FakeResponse(200)
 
 
-def _sent_soon(ntfy, waits):
+class AnsweringSession(FakeSession):
+    """A server which answers each post with the next of `answers`: a status, or an exception raised."""
+
+    def __init__(self, *answers):
+        super().__init__()
+        self.answers = list(answers)
+
+    def post(self, url, json=None, headers=None, timeout=None):
+        self.posted.append({"url": url, "json": json, "headers": headers})
+        answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return FakeResponse(answer)
+
+
+RESET = requests.ConnectionError("('Connection aborted.', ConnectionResetError(104, 'Connection reset by peer'))")
+
+
+def _sent_soon(ntfy, waits=None):
     """send_soon with an approval's click, waited for; gives whether it was sent in the end."""
     result = []
     done = threading.Event()
@@ -343,10 +361,63 @@ def _sent_soon(ntfy, waits):
         done.set()
 
     ntfy._send_trying = trying
+    more = {} if waits is None else {"waits": waits}
     ntfy.send_soon("phone", "Remove 'Dentist'", title="Approve?", priority=4,
-                   click="https://nova.example.ts.net/approve/0123456789abcdef0123456789abcdef", waits=waits)
+                   click="https://nova.example.ts.net/approve/0123456789abcdef0123456789abcdef", **more)
     assert done.wait(5)
     return result[0]
+
+
+def _warnings(caplog):
+    return [record for record in caplog.records if record.levelname in ("WARNING", "ERROR")]
+
+
+@pytest.fixture
+def quick_tries(monkeypatch):
+    """send_soon's own waits between tries, made short."""
+    monkeypatch.setattr(ntfy_module, "RETRY_WAITS", (0.01, 0.01))
+
+
+def test_send_soon_tries_a_reset_again_and_delivers_one_message(quick_tries, caplog):
+    # A download's word dropped by a reset, live on 15 December: tried again, it goes once.
+    session = AnsweringSession(RESET, 200)
+    ntfy, _ = _ntfy(session=session)
+    with caplog.at_level("INFO", logger=ntfy_module.__name__):
+        assert _sent_soon(ntfy) is True
+    assert len(session.posted) == 2
+    assert _warnings(caplog) == []
+
+
+@pytest.mark.parametrize("failure", [RESET, requests.Timeout("made-up"), 503])
+def test_send_soon_tries_three_times_in_all_and_logs_once(quick_tries, caplog, failure):
+    session = AnsweringSession(failure)
+    ntfy, _ = _ntfy(session=session)
+    with caplog.at_level("INFO", logger=ntfy_module.__name__):
+        assert _sent_soon(ntfy) is False
+    assert len(session.posted) == 3
+    assert len(_warnings(caplog)) == 1
+    assert "0123456789abcdef" not in caplog.text
+
+
+def test_send_soon_doesnt_try_a_refusal_again(quick_tries, caplog):
+    session = AnsweringSession(403)
+    ntfy, _ = _ntfy(session=session)
+    assert _sent_soon(ntfy) is False
+    assert len(session.posted) == 1
+    assert len(_warnings(caplog)) == 1
+
+
+def test_a_server_error_is_tried_again(quick_tries):
+    session = AnsweringSession(502, 200)
+    ntfy, _ = _ntfy(session=session)
+    assert _sent_soon(ntfy) is True and len(session.posted) == 2
+
+
+def test_send_itself_tries_once(quick_tries):
+    # Its callers wait on it, so it never waits to try again.
+    session = AnsweringSession(RESET, 200)
+    ntfy, _ = _ntfy(session=session)
+    assert ntfy.send("phone", "Hello") is False and len(session.posted) == 1
 
 
 def test_send_soon_tries_again_after_a_failure(caplog):
@@ -355,8 +426,8 @@ def test_send_soon_tries_again_after_a_failure(caplog):
     with caplog.at_level("INFO", logger=ntfy_module.__name__):
         assert _sent_soon(ntfy, (0.01, 0.01)) is True
     assert len(session.posted) == 2
-    failures = [record for record in caplog.records if record.getMessage().startswith("Couldn't send")]
-    assert len(failures) == 1 and "reset by peer" in failures[0].getMessage()
+    # Sent in the end, so no failure is logged.
+    assert not [record for record in caplog.records if record.getMessage().startswith("Couldn't send")]
     # The approval's address, with its id, is never in the log.
     assert "0123456789abcdef" not in caplog.text
 
@@ -367,8 +438,9 @@ def test_send_soon_gives_up_after_its_last_try(caplog):
     with caplog.at_level("INFO", logger=ntfy_module.__name__):
         assert _sent_soon(ntfy, (0.01, 0.01)) is False
     assert len(session.posted) == 3
-    assert len([record for record in caplog.records if record.getMessage().startswith("Couldn't send")]) == 3
-    assert "Gave up sending to phone after 3 tries" in caplog.text
+    # Logged once, at the end.
+    failures = [record for record in caplog.records if record.getMessage().startswith("Couldn't send")]
+    assert len(failures) == 1 and "after 3 tries" in failures[0].getMessage()
     assert "0123456789abcdef" not in caplog.text
     # With no waits, one try only, as before.
     once = DroppingSession(drops=10)

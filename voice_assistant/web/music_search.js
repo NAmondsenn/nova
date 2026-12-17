@@ -57,6 +57,11 @@
   // Whether there's more than one page, for More results to be offered.
   const hasMore = (count) => count > PAGE_ROWS;
 
+  // What More results says: "Back to the first" on the last page, where it wraps round, so the
+  // wrap isn't a surprise; "More results" before it, and with one page, when it's hidden anyway.
+  const moreLabel = (start, count) => (hasMore(count) && nextStart(start, count) === 0
+    ? "Back to the first" : "More results");
+
   // The rows with the states asked for again laid over them: {id: {state, reason}}. An id
   // which was asked about but is absent is one the brain has forgotten - it restarted, or the
   // song dropped out of what it remembers - so nothing is being got for it, and its row is a
@@ -71,6 +76,7 @@
   const withRow = (rows, changed) => rows.map((row) => (row.id === changed.id ? { ...changed } : row));
 
   globalThis.NovaMusicSearch = {
-    PAGE_ROWS, POLL_EVERY, rowView, needsPolling, gettingIds, pageOf, nextStart, hasMore, withStates, withRow,
+    PAGE_ROWS, POLL_EVERY, rowView, needsPolling, gettingIds, pageOf, nextStart, hasMore, moreLabel,
+    withStates, withRow,
   };
 })();

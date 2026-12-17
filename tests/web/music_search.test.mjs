@@ -115,6 +115,20 @@ test("More results is offered only with more rows than a page", () => {
   assert.equal(Search.hasMore(0), false);
 });
 
+test("More results says Back to the first on the last page, and More results before it", () => {
+  assert.equal(Search.moreLabel(0, 19), "More results");
+  assert.equal(Search.moreLabel(8, 19), "More results");
+  assert.equal(Search.moreLabel(16, 19), "Back to the first");
+  assert.equal(Search.moreLabel(16, 24), "Back to the first");
+  assert.equal(Search.moreLabel(8, 16), "Back to the first");
+});
+
+test("with one page, which hides the button, the label stays More results", () => {
+  assert.equal(Search.moreLabel(0, 8), "More results");
+  assert.equal(Search.moreLabel(0, 3), "More results");
+  assert.equal(Search.moreLabel(0, 0), "More results");
+});
+
 test("states asked for again change only the rows they name", () => {
   const before = [row({ id: "1", state: "getting" }), row({ id: "2", state: "getting" }), row({ id: "3" })];
   const after = plain(Search.withStates(before, {

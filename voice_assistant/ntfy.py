@@ -28,7 +28,7 @@ import threading
 import time
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from typing import Callable, Dict, List, Optional, Sequence
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import requests
 
@@ -40,6 +40,15 @@ logger = logging.getLogger(__name__)
 
 # Seconds to wait for the server to take a message, or to start listening.
 REQUEST_TIMEOUT = 5
+
+# Seconds send_soon waits before each try again, after a try which got no answer (the
+# connection reset or timed out) or a server error: three tries in all. A download's word
+# to the phone was lost to one reset on 15 December. A refusal (4xx) isn't tried again.
+RETRY_WAITS = (2, 5)
+
+# How a try at sending went: taken, no answer (worth trying again), the server's own error
+# (worth trying again) or refused (not).
+SENT, NO_ANSWER, SERVER_ERROR, REFUSED = "sent", "no answer", "server error", "refused"
 
 # The server sends something at least every 45 seconds while it's being listened to,
 # so a connection quiet for longer than this has gone, and is made afresh.
@@ -200,7 +209,8 @@ class Ntfy:
 
     def send(self, topic: str, message: str, title: str = "", priority: int = 0, click: str = "") -> bool:
         """
-        Sends a message to one of the user's topics, tagged as Nova's.
+        Sends a message to one of the user's topics, tagged as Nova's - once: its callers
+        wait on it, so it never waits to try again (send_soon does).
 
         Args:
             topic: e.g. the phone topic.
@@ -214,9 +224,21 @@ class Ntfy:
         """
         if not topic:
             return False
+        how, why = self._try_send(topic, message, title, priority, click)
+        if how != SENT:
+            logger.warning(f"Couldn't send to {topic}: {why}")
+        return how == SENT
+
+    def _try_send(self, topic: str, message: str, title: str, priority: int, click: str) -> Tuple[str, str]:
+        """
+        One try at sending, as send describes it, logging only what was sent.
+
+        Returns:
+            How it went - SENT, NO_ANSWER, SERVER_ERROR or REFUSED - and why, when it wasn't sent.
+        """
         if not network.online():
-            logger.warning(f"No network, so nothing was sent to {topic}")
-            return False
+            # Nothing went out, so trying again can't send it twice.
+            return NO_ANSWER, "no network"
         body = {"topic": topic, "message": message, "tags": [OWN_TAG]}
         if title:
             body["title"] = title
@@ -227,40 +249,54 @@ class Ntfy:
         try:
             response = self._session.post(self.url, json=body, headers=self._headers, timeout=REQUEST_TIMEOUT)
             response.raise_for_status()
+        except (requests.ConnectionError, requests.Timeout) as e:
+            # No answer came back: a reset connection, or none in time.
+            return NO_ANSWER, str(e)
+        except requests.HTTPError as e:
+            status = getattr(e.response, "status_code", None) or getattr(response, "status_code", 0)
+            return (SERVER_ERROR if status >= 500 else REFUSED), str(e)
         except requests.RequestException as e:
-            logger.warning(f"Couldn't send to {topic}: {e}")
-            return False
+            return REFUSED, str(e)
         logger.info(f"Sent to {topic}: '{title or message}'", extra=TRANSCRIPT)
-        return True
+        return SENT, ""
 
     def send_soon(self, topic: str, message: str, title: str = "", priority: int = 0, click: str = "",
-                  waits: Sequence[float] = ()):
+                  waits: Optional[Sequence[float]] = None):
         """
-        Sends a message on a thread of its own, for something which mustn't wait on the server.
+        Sends a message on a thread of its own, for something which mustn't wait on the
+        server, trying again after a try with no answer or a server error.
 
         Args:
             topic, message, title, priority, click: As for send.
-            waits: The seconds to wait before each try again after one which failed, so
-                (1, 3) tries three times in all - for a message which matters, like an
-                approval, as a connection the server has dropped fails the first try
-                (seen 21 November: "Connection reset by peer"). Each failure is logged
-                once, by send; a stop ends the waiting.
+            waits: The seconds to wait before each try again, so (1, 3) tries three times in
+                all; RETRY_WAITS if not given, and () for one try. A connection the server
+                has dropped fails the first try ("Connection reset by peer", 21 November and
+                15 December). A refusal (4xx) isn't tried again. A failure is logged once, at
+                the end; a stop ends the waiting.
         """
+        waits = RETRY_WAITS if waits is None else waits
         threading.Thread(target=self._send_trying, args=(topic, message, title, priority, click, tuple(waits)),
                          name="ntfy-send", daemon=True).start()
 
     def _send_trying(self, topic: str, message: str, title: str, priority: int, click: str,
                      waits: Sequence[float]) -> bool:
-        """send, tried again after each wait in `waits` while it fails. Returns whether it was sent."""
+        """send, tried again after each wait in `waits` while no answer came back or the server erred."""
+        if not topic:
+            return False
+        tries, why = 0, ""
         for wait in (None,) + tuple(waits):
             if wait is not None:
                 if self._stopping.wait(wait):
+                    logger.warning(f"Couldn't send to {topic}: {why}; Nova stopped before trying again")
                     return False
-                logger.info(f"Trying to send to {topic} again")
-            if self.send(topic, message, title, priority, click):
+                logger.debug(f"Trying to send to {topic} again")
+            how, why = self._try_send(topic, message, title, priority, click)
+            tries += 1
+            if how == SENT:
                 return True
-        if waits:
-            logger.warning(f"Gave up sending to {topic} after {len(waits) + 1} tries")
+            if how not in (NO_ANSWER, SERVER_ERROR):
+                break
+        logger.warning(f"Couldn't send to {topic}: {why}" + (f", after {tries} tries" if tries > 1 else ""))
         return False
 
     # Listening
