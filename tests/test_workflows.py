@@ -349,7 +349,24 @@ def test_the_debian_13_brain_starts_from_a_bare_image_with_what_the_readme_gives
     assert checkout["uses"].startswith("actions/checkout@")
     user = step(found, "A user of its own for Nova, and the clone, as the README has them")["run"]
     assert "useradd --create-home --shell /bin/bash nova" in user
-    assert 'runuser -u nova -- git -c safe.directory=\'*\' clone --quiet --no-local "$GITHUB_WORKSPACE" /home/nova/Home-Assistant' in user
+    assert 'runuser -u nova -- git clone --quiet --no-local "$GITHUB_WORKSPACE" /home/nova/Home-Assistant' in user
+
+
+# git serves a clone of a folder another user owns only if that folder is named as safe in a
+# file the serving side reads: a -c on the cloning side never reaches it.
+SAFE = 'git config --system --add safe.directory "$GITHUB_WORKSPACE/.git"'
+
+
+def test_each_bare_brain_job_lets_nova_clone_roots_checkout_and_nothing_wider():
+    readme = "A user of its own for Nova, and the clone, as the README has them"
+    for job_name in ("debian-13-brain", "debian-12-refused", "no-systemd-refused"):
+        user = step(job("bare-brain.yml", job_name), readme)["run"]
+        clone = 'runuser -u nova -- git clone --quiet --no-local "$GITHUB_WORKSPACE" /home/nova/Home-Assistant'
+        assert user.index(SAFE) < user.index(clone), job_name
+    text = (WORKFLOWS / "bare-brain.yml").read_text()
+    # The one checkout's .git, once a job, and no other folder, user or file made safe.
+    assert len(re.findall(r"safe\.directory", text)) == text.count(SAFE) == 3
+    assert "safe.directory '*'" not in text and "safe.directory=" not in text and "--global" not in text
 
 
 SETUP_BRAIN = "bash /home/nova/Home-Assistant/setup.sh --brain --yes --no-service"

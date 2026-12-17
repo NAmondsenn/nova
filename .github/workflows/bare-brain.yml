@@ -68,7 +68,12 @@ jobs:
           useradd --create-home --shell /bin/bash nova
           cd /
           # The README clones from GitHub; this clones the commit being tested, from the checkout.
-          runuser -u nova -- git -c safe.directory='*' clone --quiet --no-local "$GITHUB_WORKSPACE" /home/nova/Home-Assistant
+          # git serves a clone of a folder another user owns only if it is named as safe in a file
+          # the serving side reads, which a -c given to the clone never reaches. The checkout is
+          # root's and the clone nova's, so this one .git is named, in the system's file, as the
+          # container is thrown away when the job ends.
+          git config --system --add safe.directory "$GITHUB_WORKSPACE/.git"
+          runuser -u nova -- git clone --quiet --no-local "$GITHUB_WORKSPACE" /home/nova/Home-Assistant
           runuser -u nova -- git -C /home/nova/Home-Assistant log --oneline -1
 
       - name: Without python3, setup.sh says how to install it, and installs nothing
@@ -190,7 +195,12 @@ jobs:
           useradd --create-home --shell /bin/bash nova
           cd /
           # The README clones from GitHub; this clones the commit being tested, from the checkout.
-          runuser -u nova -- git -c safe.directory='*' clone --quiet --no-local "$GITHUB_WORKSPACE" /home/nova/Home-Assistant
+          # git serves a clone of a folder another user owns only if it is named as safe in a file
+          # the serving side reads, which a -c given to the clone never reaches. The checkout is
+          # root's and the clone nova's, so this one .git is named, in the system's file, as the
+          # container is thrown away when the job ends.
+          git config --system --add safe.directory "$GITHUB_WORKSPACE/.git"
+          runuser -u nova -- git clone --quiet --no-local "$GITHUB_WORKSPACE" /home/nova/Home-Assistant
           runuser -u nova -- git -C /home/nova/Home-Assistant log --oneline -1
 
       # Debian 12's Python is 3.11, and the brain's pinned packages are for 3.13.
@@ -237,7 +247,12 @@ jobs:
           useradd --create-home --shell /bin/bash nova
           cd /
           # The README clones from GitHub; this clones the commit being tested, from the checkout.
-          runuser -u nova -- git -c safe.directory='*' clone --quiet --no-local "$GITHUB_WORKSPACE" /home/nova/Home-Assistant
+          # git serves a clone of a folder another user owns only if it is named as safe in a file
+          # the serving side reads, which a -c given to the clone never reaches. The checkout is
+          # root's and the clone nova's, so this one .git is named, in the system's file, as the
+          # container is thrown away when the job ends.
+          git config --system --add safe.directory "$GITHUB_WORKSPACE/.git"
+          runuser -u nova -- git clone --quiet --no-local "$GITHUB_WORKSPACE" /home/nova/Home-Assistant
           runuser -u nova -- git -C /home/nova/Home-Assistant log --oneline -1
 
       # A container has no systemd, which the brain runs under unless told --no-service.
