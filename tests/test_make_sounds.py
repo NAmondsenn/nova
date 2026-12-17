@@ -3,7 +3,8 @@ Make Sounds Test
 Checks the candidates the script makes for Nova's sounds: that each is in the form the
 speaker plays, as long and as loud as the sound in use which it would replace, never
 clipped, silent at both ends and without a steady offset, and the same every time it is
-made - and that the script makes them from its own sums, reading no file.
+made - that the alarm is as loud at any point as at any other, and silent wherever Nova
+cuts it into bursts - and that the script makes them from its own sums, reading no file.
 
 Nothing here plays a sound: every check is on the numbers.
 """
@@ -42,11 +43,14 @@ make_sounds = load_make_sounds()
 
 # The sounds the script makes candidates of, and the length of the stretch each one's
 # loudness is taken over, in seconds: an eighth of a second, about what the ear takes to
-# judge a short sound by.
-OVER = {"announcement_sound": 0.125, "success_chime": 0.125, "timer_beep": 0.125, "volume_beep": 0.125}
+# judge a short sound by - and for the alarm three seconds, the length of a burst of it.
+BURST = 3.0
+OVER = {"alarm_sound": BURST, "announcement_sound": 0.125, "success_chime": 0.125, "timer_beep": 0.125,
+        "volume_beep": 0.125}
 CANDIDATES = [(name, candidate.letter) for name in OVER for candidate in make_sounds.SOUNDS[name].candidates]
 
 each_candidate = pytest.mark.parametrize("name, letter", CANDIDATES, ids=[f"{name} {letter}" for name, letter in CANDIDATES])
+each_alarm = pytest.mark.parametrize("letter", [letter for name, letter in CANDIDATES if name == "alarm_sound"])
 
 
 @functools.lru_cache(maxsize=None)
@@ -89,6 +93,12 @@ def _levels(samples, over, step):
 def _loudness(samples, over):
     """How loud a sound is: the level of its loudest stretch of that length."""
     return float(_levels(samples, over, over / 50).max())
+
+
+@functools.lru_cache(maxsize=None)
+def _loudness_in_use(name):
+    """How loud the sound of that name in sounds/ is - worked out once, as the alarm's takes a while."""
+    return _loudness(_in_use(name)[1], OVER[name])
 
 
 def _chunks(data):
@@ -139,8 +149,7 @@ def test_a_candidate_is_as_long_as_the_sound_it_replaces(name, letter):
 def test_a_candidate_is_as_loud_as_the_sound_it_replaces(name, letter):
     # To within 1 dB, about the least change in loudness that can be heard, so the volumes
     # already set mean what they did.
-    made = _loudness(_made(name, letter), OVER[name])
-    assert abs(made - _loudness(_in_use(name)[1], OVER[name])) <= 1.0
+    assert abs(_loudness(_made(name, letter), OVER[name]) - _loudness_in_use(name)) <= 1.0
 
 
 @each_candidate
@@ -172,6 +181,35 @@ def test_a_candidate_is_the_same_every_time_it_is_made(name, letter):
     make = make_sounds.candidate.__wrapped__
     first, second = (make(name, letter).tobytes() for _ in range(2))
     assert (len(first), zlib.crc32(first)) == (len(second), zlib.crc32(second))
+
+
+# The alarm is played in bursts of three seconds with a second between them, each cut from
+# the sound where the last stopped, with no fade of the player's, and starting again from
+# the sound's beginning past its end (Ringing._ring_alarm, Speaker._section). Nova makes the
+# bursts louder itself as a cycle goes on.
+
+@each_alarm
+def test_the_alarm_is_silent_wherever_a_burst_is_cut(letter):
+    # A burst of three seconds, or of any number of half seconds, begins and ends on a half
+    # second of the sound, where a note in full flow would click.
+    made = make_sounds.candidate("alarm_sound", letter)
+    # A whole number of half seconds long, so the bursts still land on them once the sound
+    # has started again from its beginning.
+    assert len(made) % (RATE // 2) == 0
+    around = RATE // 1000
+    cuts = range(0, len(made) + 1, RATE // 2)
+    assert max(int(np.abs(made[max(0, cut - around):cut + around]).max()) for cut in cuts) == 0
+
+
+@each_alarm
+def test_any_burst_of_the_alarm_is_as_loud_as_any_other(letter):
+    # Every stretch of three seconds, a quarter of a second apart, the last ones running on
+    # into the beginning: all within 1.5 dB. The first counts most, as each cycle begins with
+    # it, quietly: a sound with a fade-in of its own would give a first burst nobody hears.
+    made = _made("alarm_sound", letter)
+    levels = _levels(np.concatenate([made, made[:int(BURST * RATE)]]), BURST, 0.25)
+    assert len(levels) == len(made) // (RATE // 4) + 1
+    assert float(levels.max() - levels.min()) <= 1.5
 
 
 def test_a_file_says_which_candidate_it_is_and_that_the_script_made_it():

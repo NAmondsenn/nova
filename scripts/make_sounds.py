@@ -1,10 +1,10 @@
 """
 Make Sounds.
 
-Makes candidates for Nova's sounds - the sound before an announcement, the chime which
-stands in for "Okay.", the timer's beep and the volume beep - from sums alone: sine waves,
-their overtones, and the envelopes which shape them. No recording and no other file goes
-into them, so Nova can say exactly how each was made.
+Makes candidates for five of Nova's sounds - what an alarm rings with, the sound before an
+announcement, the chime which stands in for "Okay.", the timer's beep and the volume beep -
+from sums alone: sine waves, their overtones, and the envelopes which shape them. No
+recording and no other file goes into them, so Nova can say exactly how each was made.
 
 There are two or three candidates of each sound, to choose between by ear, each picked by a
 letter: candidate("success_chime", "a") is its samples and wav() the file they make.
@@ -61,6 +61,8 @@ _BAR = ((1, 1.0), (4, 0.25), (10, 0.05))
 # A tone with a sixth of its third overtone, which flattens the top of the wave, so it
 # carries more sound under the same peak: for the beeps which must be loud.
 _FLAT = ((1, 1.0), (3, 1 / 6))
+# The first three overtones of a square wave: the hollow buzz of a digital clock.
+_REED = ((1, 1.0), (3, 1 / 3), (5, 1 / 5))
 
 
 def _track(seconds: float) -> np.ndarray:
@@ -250,6 +252,44 @@ def _announcement_echo() -> np.ndarray:
     return track
 
 
+# What an alarm rings with. Nova plays it in bursts of three seconds with a second between
+# them to say "stop" into, each burst cut from the sound where the last stopped, and from
+# its beginning again past its end (see Ringing._ring_alarm). Nova makes the bursts louder
+# itself as a cycle goes on, from under a third to full. So the sound has no beginning or
+# end of its own: it is the same strength all through, exactly 34 seconds, so that it
+# runs on from its end into its beginning in step, and silent at every half second, where
+# a burst is cut, so no cut clicks. A sleeper is woken more surely by middling pitches with
+# overtones than by one thin high tone (the finding which bedroom smoke alarms' 520 Hz
+# signal rests on), so all three have their notes between 440 and 1,320 Hz.
+
+def _alarm_tune() -> np.ndarray:
+    track = _track(34.0)
+    # Two seconds up and down the chord of C, then two up and down the chord of A minor.
+    bars = ((C5, E5, G5, C6, E6, C6, G5, E5), (A4, C5, E5, A5, C6, A5, E5, C5))
+    for quarter in range(int(34.0 / 0.25)):
+        pitch = bars[quarter // 8 % 2][quarter % 8]
+        _lay(track, 0.25 * quarter + 0.005, _note(pitch, 0.235, _BAR, attack=0.003, ring=0.07, release=0.03))
+    return track
+
+
+def _alarm_chime() -> np.ndarray:
+    track = _track(34.0)
+    # The three rising fifths of Nova's own sounds, a second each, so a burst is all three.
+    pairs = ((A4, E5), (C5, G5), (E5, B5))
+    for half in range(int(34.0 / 0.5)):
+        pitch = pairs[half // 2 % 3][half % 2]
+        _lay(track, 0.5 * half + 0.005, _note(pitch, 0.485, _PLAIN, ring=0.16, release=0.08))
+    return track
+
+
+def _alarm_beeps() -> np.ndarray:
+    track = _track(34.0)
+    for second in range(34):
+        for pip in range(4):
+            _lay(track, second + 0.005 + 0.11 * pip, _note(C6, 0.065, _REED, attack=0.003, release=0.006))
+    return track
+
+
 class Candidate(NamedTuple):
     """One way a sound could be made, to choose between by ear."""
     letter: str
@@ -274,8 +314,29 @@ class Sound(NamedTuple):
 # The lengths and loudnesses are those of the files these replace (sounds/ as it was on
 # 17 December 2026, measured with loudness() below), so each plays for as long and as loud
 # as before at the volumes already set. A short sound's loudness is taken over its loudest
-# eighth of a second, which is about how long the ear takes to judge one.
+# eighth of a second, which is about how long the ear takes to judge one; the alarm's over
+# three seconds, a burst of it. The alarm in use faded in and out: its loudest burst
+# measured -19.4 dB and its middle ones about -20.7, and its candidates are between the
+# two all through.
 SOUNDS: Dict[str, Sound] = {
+    "alarm_sound": Sound(
+        "What an alarm rings with, in bursts of three seconds which grow from quiet to full.",
+        34.0, -20.0, 3.0, (
+            Candidate("a", _alarm_tune,
+                      "A marimba tune: four quick wooden notes a second, running up a chord and back "
+                      "down, then the same on the chord beside it.",
+                      "The lively one, and a tune rather than a signal: brisk and bright enough to "
+                      "wake to, without the bite of beeps."),
+            Candidate("b", _alarm_chime,
+                      "A slow chime: two soft bell notes a second, the second higher, climbing over "
+                      "three seconds through the notes of Nova's ready, microphone and listening sounds.",
+                      "The calm one, and the nearest to Nova's other sounds. Each burst is one whole "
+                      "climb."),
+            Candidate("c", _alarm_beeps,
+                      "A digital alarm clock: four sharp beeps, a pause, four sharp beeps.",
+                      "The stern one. Nobody takes it for anything but an alarm, and it is the "
+                      "hardest of the three to sleep through."),
+        )),
     "announcement_sound": Sound(
         "Played before Nova says a reminder, an alert or a message.",
         4.0, -13.1, 0.125, (
