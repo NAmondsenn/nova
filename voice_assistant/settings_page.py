@@ -440,6 +440,10 @@ OLD_PAGE_ADDRESS = ("wrapped", "link")
 # Said under its row while it's blank, which an empty box alone didn't say it may be.
 NO_PAGE_ADDRESS = ("Left blank, Nova works it out itself once this page is opened at the brain's Tailscale address "
                    "or a passkey is added. Until then, Settings in the computers' menus stays greyed.")
+# Said instead once Nova has worked one out: which, at the Tailscale address; through NPM only that it has,
+# as nothing goes that way which the saved value wouldn't send.
+WORKED_OUT_PAGE_ADDRESS = "Left blank, Nova uses {address}, which it worked out itself."
+WORKED_OUT_PAGE_ADDRESS_UNNAMED = "Left blank, Nova uses the address it worked out itself."
 SERVER_ADDRESSES_ONLY_TAILNET = "Server addresses are changed at the page's Tailscale address."
 # The phone's page, at the address its notification opens.
 APPROVE_PAGE = re.compile(r"/approve/[0-9a-f]{32}")
@@ -1060,7 +1064,7 @@ class SettingsPage:
                           "shortcut_taken": session is not None and session.shortcut_taken})
         return found
 
-    def state(self, satellite: Optional[str] = None) -> Dict:
+    def state(self, satellite: Optional[str] = None, tailnet: bool = False) -> Dict:
         """
         Everything on the page - never a key's value, only whether it's set.
 
@@ -1069,6 +1073,8 @@ class SettingsPage:
                 for the default. Those are empty while it isn't connected. One nobody
                 has is taken for the default, as the page may be looking after one
                 removed on another device - and says which it is showing.
+            tailnet: Whether it's asked for at the Tailscale address, where the page's address
+                Nova worked out is named under its row when none is set.
         """
         names = self._satellite_names()
         if satellite and names is not None and satellite not in names:
@@ -1091,7 +1097,13 @@ class SettingsPage:
             if (section, name) == VOICE_CHECK and self._no_voice_check():
                 setting["note"] = NO_VOICE_CHECK
             if (section, name) == PAGE_ADDRESS and not value:
-                setting["note"] = NO_PAGE_ADDRESS
+                worked_out = self.brain.page_address()
+                if not worked_out:
+                    setting["note"] = NO_PAGE_ADDRESS
+                elif tailnet:
+                    setting["note"] = WORKED_OUT_PAGE_ADDRESS.format(address=worked_out)
+                else:
+                    setting["note"] = WORKED_OUT_PAGE_ADDRESS_UNNAMED
             # One of a few words, which the page offers as a list to pick from.
             if (section, name) in CHOICES:
                 setting["choices"] = list(CHOICES[(section, name)])
@@ -4041,7 +4053,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json({"route": self.server.route, "password_set": page.password.is_set(),
                              "logged_in": self.logged_in, "page": page.page_version})
         elif path == "/api/state":
-            state = page.state(satellite)
+            state = page.state(satellite, tailnet=self.server.route == "tailnet")
             if self.server.route == "npm":
                 state["settings"] = [each for each in state["settings"] if not _guarded_setting(each["key"])]
             self._send_json(state)

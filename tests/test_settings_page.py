@@ -30,7 +30,7 @@ import yaml
 
 from tests.fake_authenticator import ORIGIN as AUTH_ORIGIN, FakeAuthenticator
 from voice_assistant import approvals as approvals_module
-from voice_assistant import logging_setup, paths, storage
+from voice_assistant import logging_setup, page_address, paths, storage
 from voice_assistant.actions import Action, ActionExecutor
 from voice_assistant.approvals import Approvals
 from voice_assistant.batteries import BatteryChoices, BatteryWatcher
@@ -348,6 +348,12 @@ class FakeBrain:
 
     def satellites(self):
         return list(self.known)
+
+    def page_address(self):
+        # The brain's own order, from where the page was opened alone for a test with no settings.
+        if self.config is None:
+            return self.page_seen.address() if self.page_seen is not None else ""
+        return page_address.address(self.config, getattr(self, "passkeys", None), self.page_seen)
 
     def default_satellite(self):
         return self.known[0] if self.known else None
@@ -2561,6 +2567,41 @@ def test_the_pages_address_left_blank_says_nova_works_it_out_and_what_waits_for_
     page, _ = _running(files, "wrapped:\n  link: https://old.example.com\n")
     shown = {setting["key"]: setting for setting in page.state()["settings"]}
     assert "note" not in shown["settings_page.address"]
+
+
+def _address_note(page, ask):
+    """What the page's address row says under it, as the page is asked for its state the way given."""
+    status, _, body = ask(page, "/api/state")
+    assert status == 200
+    (row,) = [setting for setting in json.loads(body)["settings"] if setting["key"] == "settings_page.address"]
+    return row.get("note")
+
+
+def test_the_pages_address_left_blank_names_the_one_nova_worked_out_at_its_tailscale_address_only(
+        files, tmp_path, monkeypatch):
+    # It said the computers' menus stay greyed when Nova had already worked one out and they were live.
+    monkeypatch.setattr(page_module, "STOP_CHECK", 0.02)
+    seen = SeenAt(str(tmp_path / "page_address.json"))
+    seen.note("nova.tail1234.ts.net", "https")
+    page, _ = _running(files, page_seen=seen)
+    npm = _npm_page(files, password=PASSWORD)
+    npm.brain.page_seen = seen
+    token = npm.logins.make()
+    page.start()
+    npm.start()
+    try:
+        assert _address_note(page, _ask) == "Left blank, Nova uses https://nova.tail1234.ts.net, which it worked out itself."
+        # Through NPM nothing is sent that the saved value wouldn't send: the row says one is in use, not which.
+        through_npm = _address_note(npm, lambda page, path: _through_npm(page, path, cookie=token))
+        assert through_npm == "Left blank, Nova uses the address it worked out itself."
+    finally:
+        page.stop()
+        npm.stop()
+
+    # With none worked out, what it said before.
+    page, _ = _running(files)
+    assert {setting["key"]: setting for setting in page.state()["settings"]}["settings_page.address"]["note"] == (
+        page_module.NO_PAGE_ADDRESS)
 
 
 def test_an_address_set_where_it_was_kept_before_can_be_emptied(files):
