@@ -1057,26 +1057,36 @@ def test_uninstall_purges_raspotify_so_its_settings_go_too(tmp_path):
     assert (project / "venv" / "marker").exists()
 
 
-def test_uninstall_deletes_the_saved_data_of_the_user_the_clone_belongs_to(tmp_path):
-    # Under sudo HOME is root's, but the settings are looked for in the home of whoever owns
-    # the clone - and so must be the saved data beside them, not root's empty ones.
+def test_a_satellites_uninstall_run_as_root_changes_nothing_and_says_how_to_run_it(tmp_path):
+    # Under sudo it looked for the unit in root's own home, said "Not installed" and removed the
+    # venv - leaving the satellite enabled and running, to fail at its next start.
     service_home = tmp_path / "service-home"
     data = service_home / ".local" / "share" / "nova"
     data.mkdir(parents=True)
     (data / "timers.json").write_text("{}")
-    roots = tmp_path / "home" / ".local" / "share" / "nova"
-    roots.mkdir(parents=True)
-    (roots / "marker").write_text("")
 
-    # Asked in order: the venv, the models, then the settings and saved data.
-    result, project, log = run_uninstall(tmp_path, "satellite", arguments=(), stdin="n\nn\nyes\n",
-                                         change=("/etc/raspotify/conf", str(tmp_path / "no-raspotify")),
-                                         service_home=service_home)
+    result, project, log = run_uninstall(tmp_path, "satellite", service_home=service_home)
 
-    assert result.returncode == 0, result.stderr
-    assert str(data) in result.stdout
-    assert not data.exists()
-    assert (roots / "marker").exists()
+    assert result.returncode == 1
+    assert "Run it as the satellite's own user, without sudo: it asks for sudo itself where it needs it." in result.stderr
+    assert (project / "venv" / "marker").exists() and (project / "models").is_dir()
+    assert (data / "timers.json").exists() and (tmp_path / "config" / "role").exists()
+    assert (tmp_path / "home" / ".config" / "systemd" / "user" / "voice-assistant.service").exists()
+    assert not log.exists()
+
+
+def test_a_brain_wholly_taken_off_and_run_again_as_root_finds_nothing_rather_than_refusing(tmp_path):
+    # Its role file went with its settings and its units with the first run, so it looks like
+    # a satellite - one with nothing of a satellite's left either.
+    units, home = brain_install(tmp_path)
+    first, project, log = run_uninstall(tmp_path, "brain", arguments=(), stdin="y\ny\nyes\n", service_home=home)
+    assert first.returncode == 0, first.stderr
+
+    again, project, log = run_uninstall(tmp_path, "brain", fresh=False)
+
+    assert again.returncode == 0, again.stderr
+    assert "without sudo" not in again.stderr
+    assert "Kept" not in again.stdout
 
 
 # Who runs setup: the brain as root, or as someone whose sudo works; a satellite as its own

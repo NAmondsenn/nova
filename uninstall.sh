@@ -35,6 +35,17 @@ if [ "$ROLE" = "brain" ] && [ "$(id -u)" != 0 ]; then
     problem "Run this as root: taking the brain off removes its system services."
     exit 1
 fi
+# A satellite is its own user's: its unit is in their home, which under sudo is root's, so
+# it would be "Not installed" and left running while its venv went. Refused as setup.sh
+# refuses it - unless nothing of a satellite is left to find (a brain wholly taken off, run
+# again, which has lost the role file and the units it was known by), when the steps below
+# only say so.
+if [ "$ROLE" = "satellite" ] && [ "$(id -u)" = 0 ] && { [ -f "$ROLE_FILE" ] \
+    || [ -e "${SERVICE_HOME}/.config/systemd/user/${SERVICE_NAME}.service" ] \
+    || [ -e "${SERVICE_HOME}/.config/systemd/user/${OLD_SERVICE_NAME}.service" ]; }; then
+    problem "Run it as the satellite's own user, without sudo: it asks for sudo itself where it needs it."
+    exit 1
+fi
 
 DATA_DIRECTORY="${NOVA_DATA:-${SERVICE_HOME}/.local/share/nova}"
 
