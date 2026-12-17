@@ -500,6 +500,10 @@ write_settings() {
         if [ -n "$login" ]; then
             printf 'settings_page:\n  allow: ["%s"]\n' "$login"
         fi
+        # A new install follows releases. config.yaml's own value is every change, which is what
+        # an install from before releases, with no such line, goes on doing - and this is only
+        # ever written into a settings file which wasn't there (see scripts/update_target.sh).
+        printf 'updates:\n  follow: "releases"\n'
     } > "$SETTINGS_FILE"
     chmod 600 "$SETTINGS_FILE"
     done_ "Saved to ${SETTINGS_FILE}"

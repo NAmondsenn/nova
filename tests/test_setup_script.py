@@ -1359,6 +1359,21 @@ def test_no_login_lets_nobody_in_yet(tmp_path, command, typed):
     assert "settings_page" not in saved_settings(tmp_path)
 
 
+@pytest.mark.parametrize("role", ["brain", "satellite"])
+def test_a_new_install_follows_releases(tmp_path, role):
+    # config.yaml ships every change, which is what an install from before, with no line of its
+    # own, must go on doing; so set-up, which only ever writes a settings file which isn't there
+    # yet, is where a new install is put on releases - a satellite too, for update.sh by hand.
+    from voice_assistant.config import Config
+
+    done = run_setup(tmp_path, WITH_PYTHON + "ASSUME_YES=true; write_settings", role=role)
+
+    assert done.returncode == 0, done.stderr
+    assert saved_settings(tmp_path)["updates"] == {"follow": "releases"}
+    # And Nova starts on what was written.
+    assert Config(path=str(tmp_path / "config" / "config.yaml")).section("updates")["follow"] == "releases"
+
+
 def test_a_settings_file_already_there_isnt_asked_about_or_changed(tmp_path):
     config = tmp_path / "config"
     config.mkdir()
