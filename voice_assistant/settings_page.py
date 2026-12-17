@@ -235,7 +235,6 @@ EDITABLE = [
     ("plans", "key_file", "The brain's key for the vault", "now"),
     ("plans", "folder", "The vault's folder for plans", "now"),
     ("plans", "read_out", "How many plans \"what plans do I have\" reads out", "now"),
-    ("spotify", "pause_while_speaking", "Pause Spotify while Nova talks", "now"),
     ("voice", "speed", "Speaking speed", "now"),
     ("mqtt", "host", "Home Assistant's MQTT host", "restart"),
     ("mqtt", "port", "Its port", "restart"),
@@ -257,6 +256,9 @@ EDITABLE = [
      "now"),
     ("new_music", "playlist", "Playlist for 'find me something new', which Nova makes each morning", "now"),
     ("new_music", "days", "Days of new music it holds", "now"),
+    # After the new music's three, so the tall one of those sits beside a label and box like itself on a wide
+    # screen, rather than beside this switch with a hole above it.
+    ("spotify", "pause_while_speaking", "Pause Spotify while Nova talks", "now"),
     # Read at each approval asked for - see approvals.py. Raising one needs an approval - see save_settings.
     ("approvals", "trust_minutes", "Minutes one approval lasts", "now"),
     ("approvals", "wait_minutes", "Minutes to wait for an answer", "now"),

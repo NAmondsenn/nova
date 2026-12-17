@@ -1763,6 +1763,15 @@ def test_the_safe_settings_are_on_the_page(files):
         assert (settings[key]["label"], settings[key]["used"]) == (label, used)
 
 
+def test_pause_spotify_comes_after_the_new_music_settings_so_the_tall_one_has_a_neighbour_like_itself(files):
+    # Drawn two to a row, the switch sat beside "How many of your top artists ...", a label of two lines, a help
+    # line and a box, and left a hole of about 100 pixels over itself on a wide screen.
+    keys = [setting["key"] for setting in _page().state()["settings"]]
+    new_music = [keys.index(f"new_music.{name}") for name in ("follow_top_artists", "playlist", "days")]
+    assert new_music == list(range(new_music[0], new_music[0] + 3))
+    assert keys.index("spotify.pause_while_speaking") == new_music[-1] + 1
+
+
 def test_mqtt_waits_for_a_restart(files):
     page, running = _running(files)
     result = page.save_settings({"mqtt.host": "192.168.1.20"}, LOGIN)
