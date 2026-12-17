@@ -5,12 +5,12 @@ made for it - replacing only that line of its .env, keeping the file private, an
 never showing the password - that setup sends the user to the page for one, and that
 the brain's second speech model, Parakeet, is downloaded and checked as Nemotron is,
 that a satellite's shared audio is written for what its sound cards take and then tried -
-and that uninstall.sh leaves a brain alone, and takes raspotify's settings away with it.
+and that uninstall.sh takes a satellite or a brain off, asking first and taking only what is
+Nova's, and takes raspotify's settings away with it.
 """
 
 import os
 import pwd
-import shutil
 import stat
 import subprocess
 import sys
@@ -804,7 +804,7 @@ def run_uninstall(tmp_path, role, arguments=("--yes",), stdin="", change=None, s
         (config / "role").write_text(role + "\n")
 
         bin_directory.mkdir()
-        for name in ["systemctl", "apt-get"]:
+        for name in ["systemctl", "apt-get", "tailscale"]:
             stand_in = bin_directory / name
             stand_in.write_text(f'#!/bin/bash\necho "{name} $*" >> "{log}"\n')
             stand_in.chmod(0o755)
@@ -852,16 +852,161 @@ def system_root(tmp_path):
     return root
 
 
-def test_uninstall_leaves_a_brain_alone(tmp_path):
-    # It only knows a satellite: on a brain it would leave nova-backend enabled and look for
-    # the settings in root's home - and, asked for its venv, delete it.
-    result, project, log = run_uninstall(tmp_path, "brain")
+# A brain: uninstall.sh refused one and printed steps which left three of its four units, one of
+# them enabled and watching a folder about to go. It now takes one off, as root.
+
+BRAIN_UNITS = ["nova-update.path", "nova-backend.service", "nova-update.service", "nova-takeback.service"]
+
+
+def brain_install(tmp_path):
+    """
+    The brain's units as setup installs them, in the uninstall's own root, with their boot
+    links and a drop-in, beside units and a drop-in of someone else's; and the service user's
+    home with its settings, its data and a music folder with songs set aside in it.
+
+    Returns:
+        The scratch unit folder, and the service user's home.
+    """
+    units = system_root(tmp_path) / "etc" / "systemd" / "system"
+    (units / "multi-user.target.wants").mkdir(parents=True)
+    for name in BRAIN_UNITS + ["other.service"]:
+        (units / name).write_text("[Unit]\n")
+    for name in ("nova-backend.service", "nova-update.path", "other.service"):
+        (units / "multi-user.target.wants" / name).symlink_to(units / name)
+    for name in ("nova-backend.service.d", "other.service.d"):
+        (units / name).mkdir()
+        (units / name / "override.conf").write_text("[Service]\nReadWritePaths=/srv/music\n")
+    home = tmp_path / "nova-home"
+    (home / ".local" / "share" / "nova").mkdir(parents=True)
+    (home / ".local" / "share" / "nova" / "timers.json").write_text("{}")
+    (home / "music" / ".nova-held").mkdir(parents=True)
+    (home / "music" / ".nova-held" / "song.flac").write_text("a song")
+    return units, home
+
+
+def test_a_brains_uninstall_without_working_sudo_says_to_run_it_as_root_and_touches_nothing(tmp_path):
+    units, home = brain_install(tmp_path)
+
+    result, project, log = run_uninstall(tmp_path, "brain", sudo_works=False)
 
     assert result.returncode == 1
-    assert "This is a brain" in result.stderr
-    assert "nova-backend" in result.stderr
+    assert "Run this as root: taking the brain off removes its system services." in result.stderr
     assert (project / "venv" / "marker").exists() and (project / "models").is_dir()
-    assert not log.exists()
+    assert all((units / name).exists() for name in BRAIN_UNITS)
+    assert not any(line.startswith("systemctl") for line in log.read_text().splitlines())
+
+
+def test_a_brains_uninstall_by_someone_whose_sudo_works_runs_itself_again_through_sudo(tmp_path):
+    units, home = brain_install(tmp_path)
+
+    result, project, log = run_uninstall(tmp_path, "brain")
+
+    assert result.returncode == 0, result.stderr
+    assert f"sudo bash {project}/uninstall.sh --yes" in log.read_text().splitlines()
+    # The stand-in runs no script, so nothing more was done here.
+    assert (project / "venv" / "marker").exists()
+    assert all((units / name).exists() for name in BRAIN_UNITS)
+
+
+def test_a_brains_uninstall_stops_and_removes_its_four_units_and_leaves_others(tmp_path):
+    units, home = brain_install(tmp_path)
+
+    result, project, log = run_uninstall(tmp_path, "brain", service_home=home)
+
+    assert result.returncode == 0, result.stderr
+    asked = log.read_text().splitlines()
+    # The watcher stopped first, so it can't start an update as the rest go.
+    stopped = [line.split()[-1] for line in asked if line.startswith("systemctl disable -q --now")]
+    assert stopped == BRAIN_UNITS
+    assert asked.index("systemctl daemon-reload") > asked.index("systemctl disable -q --now nova-takeback.service")
+    for name in BRAIN_UNITS:
+        assert not (units / name).exists() and not (units / "multi-user.target.wants" / name).is_symlink()
+    assert not (units / "nova-backend.service.d").exists()
+    # Someone else's, beside them.
+    assert (units / "other.service").exists() and (units / "multi-user.target.wants" / "other.service").is_symlink()
+    assert (units / "other.service.d" / "override.conf").exists()
+    assert "Stopped and removed: nova-backend, its updater and its take-back" in result.stdout
+
+
+def test_a_brains_uninstall_says_the_tailscale_lines_and_runs_neither(tmp_path):
+    units, home = brain_install(tmp_path)
+
+    result, project, log = run_uninstall(tmp_path, "brain", service_home=home)
+
+    assert result.returncode == 0, result.stderr
+    assert "tailscale serve --tcp=10400 off" in result.stdout
+    assert "tailscale serve --https=443 off" in result.stdout
+    # Its stand-in notes any call.
+    assert not any("tailscale" in line for line in log.read_text().splitlines())
+
+
+def test_a_brains_uninstall_asks_before_the_packages_and_models_and_wants_yes_typed_for_the_data(tmp_path):
+    units, home = brain_install(tmp_path)
+
+    # The venv and the models kept, and "y" isn't "yes".
+    result, project, log = run_uninstall(tmp_path, "brain", arguments=(), stdin="n\nn\ny\n", service_home=home)
+
+    assert result.returncode == 0, result.stderr
+    assert (project / "venv" / "marker").exists() and (project / "models").is_dir()
+    assert (home / ".local" / "share" / "nova" / "timers.json").exists()
+    assert (tmp_path / "config" / "role").exists()
+
+
+def test_a_brains_uninstall_deletes_the_service_users_data_and_never_the_music(tmp_path):
+    units, home = brain_install(tmp_path)
+    roots = tmp_path / "home" / ".local" / "share" / "nova"
+    roots.mkdir(parents=True)
+    (roots / "marker").write_text("")
+
+    result, project, log = run_uninstall(tmp_path, "brain", arguments=(), stdin="y\ny\nyes\n", service_home=home)
+
+    assert result.returncode == 0, result.stderr
+    assert not (project / "venv").exists() and not (project / "models").exists()
+    assert not (home / ".local" / "share" / "nova").exists() and not (tmp_path / "config").exists()
+    # Root's own, and the songs set aside, which are the user's.
+    assert (roots / "marker").exists()
+    assert (home / "music" / ".nova-held" / "song.flac").read_text() == "a song"
+    assert "Songs Nova set aside are in .nova-held in the music folder. They're your own," in result.stdout
+    # The clone and the user are left, each with the line which removes it.
+    assert project.is_dir()
+    assert f"rm -rf {project}" in result.stdout and "userdel " in result.stdout
+
+
+def test_a_brains_models_folder_which_is_a_link_loses_only_the_link(tmp_path):
+    units, home = brain_install(tmp_path)
+    elsewhere = tmp_path / "big-disk" / "models"
+    elsewhere.mkdir(parents=True)
+    (elsewhere / "nemotron").write_text("model")
+    # A first run makes the install; its models folder is then made a link to somewhere with room.
+    result, project, log = run_uninstall(tmp_path, "brain", arguments=(), stdin="n\nn\nn\n", service_home=home)
+    (project / "models").rmdir()
+    (project / "models").symlink_to(elsewhere)
+
+    again, project, log = run_uninstall(tmp_path, "brain", arguments=(), stdin="n\ny\nn\n", fresh=False)
+
+    assert again.returncode == 0, again.stderr
+    assert not (project / "models").is_symlink()
+    assert (elsewhere / "nemotron").exists()
+    assert f"the models themselves are in {elsewhere}" in again.stdout
+
+
+def test_a_brain_taken_off_half_way_is_finished_by_a_second_run(tmp_path):
+    # As the old printed steps, done by hand, left it: the unit file gone, its boot link, its
+    # drop-in and the other three still there.
+    units, home = brain_install(tmp_path)
+    (units / "nova-backend.service").unlink()
+
+    result, project, log = run_uninstall(tmp_path, "brain", service_home=home)
+    assert result.returncode == 0, result.stderr
+    assert not any((units / name).exists() for name in BRAIN_UNITS)
+    assert not (units / "multi-user.target.wants" / "nova-backend.service").is_symlink()
+    assert not (units / "nova-backend.service.d").exists()
+
+    again, project, log = run_uninstall(tmp_path, "brain", fresh=False)
+
+    assert again.returncode == 0, again.stderr
+    assert "Services\n  – Not there" in again.stdout
+    assert "Kept" not in again.stdout.split("Python packages")[0]
 
 
 def test_uninstall_still_takes_a_satellite_off(tmp_path):
@@ -1868,7 +2013,7 @@ def test_uninstall_leaves_lingering_while_another_service_starts_through_it(tmp_
 
 def test_uninstall_run_twice_finds_nothing_the_second_time(tmp_path):
     etc = audio_files(tmp_path, conf=NOVAS, before=MINE)
-    root = raspotify_files(tmp_path)
+    raspotify_files(tmp_path)
     lingering_note(tmp_path)
     # Everything removed: the venv, the models, the settings, raspotify and Nova's shared audio.
     first, project, log = run_uninstall(tmp_path, "satellite", arguments=(), stdin="y\ny\nyes\ny\ny\n", linger=True)

@@ -1,16 +1,18 @@
 #!/bin/bash
-# Takes a satellite off this machine - the service, and lingering if setup switched it on,
-# then, if you say so, the Python packages, the models, its settings and saved data,
-# raspotify and the shared audio setup. Asks before each, and before anything which can't
-# be got back. It doesn't do a brain, and says so. Run again, it finds what's gone and
-# says so.
+# Takes Nova off this machine. A satellite: the service, and lingering if setup switched it
+# on, then, if you say so, the Python packages, the models, its settings and saved data,
+# raspotify and the shared audio setup. A brain, as root: its service, its updater and the
+# take-back, then, if you say so, the Python packages, the models, and its settings, keys
+# and saved data - never the music folder. Asks before each, and before anything which
+# can't be got back. Run again, it finds what's gone and says so.
 #
 #   bash uninstall.sh          asks as it goes
-#   bash uninstall.sh --yes    removes the service (switching lingering off, if setup
+#   bash uninstall.sh --yes    removes the services (switching lingering off, if setup
 #                              switched it on) and the Python packages, and keeps
 #                              everything else
 #
-# The repository folder itself is left; delete it yourself once this has run.
+# The repository folder itself is left, and on a brain the user it ran as; delete them
+# yourself once this has run.
 
 source "$(dirname "${BASH_SOURCE[0]}")/setup.sh"
 
@@ -21,17 +23,128 @@ for argument in "$@"; do
     esac
 done
 
-# A brain has a system service, a user of its own and its files in that user's home, none
-# of which the steps below look at - they would leave nova-backend enabled and look in
-# root's home, so it's stopped here before anything is touched.
 decide_role
-if [ "$ROLE" = "brain" ]; then
-    problem "This is a brain, and uninstall.sh only takes a satellite off a machine."
-    problem "To take the brain off by hand: systemctl disable --now ${BRAIN_SERVICE_NAME}, delete ${BRAIN_SERVICE_FILE}, then delete the clone and, if you want them gone, ${CONFIG_DIRECTORY} and ${NOVA_DATA:-${SERVICE_HOME}/.local/share/nova}."
+# A brain's services are the system's, so only root can take them away - and run as root,
+# setup.sh's steps find the brain's files in its service user's home, not root's. Someone
+# whose sudo works has this run again through it; anyone else is told so before anything is
+# touched.
+if [ "$ROLE" = "brain" ] && [ "$(id -u)" != 0 ]; then
+    if command -v sudo > /dev/null && { sudo -n true 2> /dev/null || sudo -v; }; then
+        exec sudo bash "${PROJECT_DIRECTORY}/uninstall.sh" "$@"
+    fi
+    problem "Run this as root: taking the brain off removes its system services."
     exit 1
 fi
 
 DATA_DIRECTORY="${NOVA_DATA:-${SERVICE_HOME}/.local/share/nova}"
+
+remove_python_packages() {
+    step "Python packages"
+    if [ ! -d "$VENV_DIRECTORY" ]; then
+        skipped "Not there"
+    elif [ "$(ask "Remove ${VENV_DIRECTORY}? (y/n)" "y")" = "y" ]; then
+        rm -rf "$VENV_DIRECTORY"
+        done_ "Removed"
+    else
+        skipped "Kept"
+    fi
+}
+
+# models/ may be a link to somewhere with more room (see download_models in setup.sh): then
+# only the link goes, as what else is there isn't known.
+remove_models() {
+    step "Models"
+    if [ ! -e "$MODELS_DIRECTORY" ]; then
+        skipped "Not there"
+    elif [ "$(ask "$1" "n")" != "y" ]; then
+        skipped "Kept"
+    elif [ -L "$MODELS_DIRECTORY" ]; then
+        local target
+        target=$(readlink -f "$MODELS_DIRECTORY")
+        rm -f "$MODELS_DIRECTORY"
+        done_ "Removed the link - the models themselves are in ${target}, left as they are"
+    else
+        rm -rf "$MODELS_DIRECTORY"
+        done_ "Removed"
+    fi
+}
+
+# Asked with "yes" typed out, as nothing here can be got back. The lines say what they hold.
+remove_settings() {
+    step "Settings, keys and saved data"
+    if [ ! -d "$CONFIG_DIRECTORY" ] && [ ! -d "$DATA_DIRECTORY" ]; then
+        skipped "Not there"
+        return
+    fi
+    printf '  %s\n' "$@"
+    if [ "$(ask "Delete them? (yes/n)" "n")" = "yes" ]; then
+        rm -rf "$CONFIG_DIRECTORY" "$DATA_DIRECTORY"
+        done_ "Deleted"
+    else
+        skipped "Kept - a reinstall picks them up again"
+    fi
+}
+
+if [ "$ROLE" = "brain" ]; then
+    # Where the brain sets songs aside, read now, while its Python and settings are still here.
+    music_folder=""
+    if [ -x "$PYTHON" ]; then
+        music_folder=$(as_user "$PYTHON" -c 'from voice_assistant.config import Config; print(Config().section("clean_check")["music_folder"])' 2> /dev/null) || music_folder=""
+        [[ "$music_folder" =~ ^/[[:print:]]*$ ]] || music_folder=""
+    fi
+
+    echo "Removing Nova's brain from ${PROJECT_DIRECTORY}"
+
+    step "Services"
+    # The brain's own, and the three that update it and take an update back (see install_service
+    # in setup.sh) - the watcher first, so it can't start an update as the others go. A drop-in
+    # folder, from "systemctl edit", goes with its unit, and a boot link left by a removal by
+    # hand goes too.
+    unit_directory="$(dirname "$BRAIN_SERVICE_FILE")"
+    units=(nova-update.path "${BRAIN_SERVICE_NAME}.service" nova-update.service nova-takeback.service)
+    removed=false
+    for unit in "${units[@]}"; do
+        if [ -e "${unit_directory}/${unit}" ]; then
+            systemctl disable -q --now "$unit" 2> /dev/null || systemctl stop "$unit" 2> /dev/null || true
+        fi
+    done
+    for unit in "${units[@]}"; do
+        for file in "${unit_directory}/${unit}" "${unit_directory}/${unit}.d" "${unit_directory}"/*.wants/"${unit}"; do
+            if [ -e "$file" ] || [ -L "$file" ]; then
+                rm -rf "$file"
+                removed=true
+            fi
+        done
+    done
+    # Also after a run cut short, which removed the files and never got this far.
+    systemctl daemon-reload
+    if [ "$removed" = true ]; then
+        done_ "Stopped and removed: ${BRAIN_SERVICE_NAME}, its updater and its take-back"
+    else
+        skipped "Not there"
+    fi
+
+    step "Tailscale"
+    echo "  Setup left the two lines which let the tailnet reach Nova to you, so they're yours to"
+    echo "  undo, if you ran them:"
+    echo "      tailscale serve --tcp=10400 off"
+    echo "      tailscale serve --https=443 off"
+
+    remove_python_packages
+    remove_models "Remove the models - Piper and its voice, and the speech models? (y/n)"
+    remove_settings "${CONFIG_DIRECTORY} and ${DATA_DIRECTORY} hold Nova's settings and keys," \
+        "the satellites' passwords, timers, alarms, its memory, the Spotify and Google sign-ins" \
+        "and the logs. They can't be got back."
+
+    step "Music"
+    echo "  Songs Nova set aside are in .nova-held in ${music_folder:-the music folder}. They're your own,"
+    echo "  so they're left where they are."
+
+    echo ""
+    echo "Done. The code is still in ${PROJECT_DIRECTORY} - delete it with: rm -rf ${PROJECT_DIRECTORY}"
+    echo "The user Nova ran as, ${SERVICE_USER}, is still there - remove it with: userdel ${SERVICE_USER}"
+    exit 0
+fi
 
 echo "Removing Nova from ${PROJECT_DIRECTORY}"
 
@@ -75,39 +188,10 @@ else
     done_ "Switched off, as Nova's setup switched it on"
 fi
 
-step "Python packages"
-if [ ! -d "$VENV_DIRECTORY" ]; then
-    skipped "Not there"
-elif [ "$(ask "Remove ${VENV_DIRECTORY}? (y/n)" "y")" = "y" ]; then
-    rm -rf "$VENV_DIRECTORY"
-    done_ "Removed"
-else
-    skipped "Kept"
-fi
-
-step "Models"
-if [ ! -d "$MODELS_DIRECTORY" ]; then
-    skipped "Not there"
-elif [ "$(ask "Remove the models, including your wake word model? (y/n)" "n")" = "y" ]; then
-    rm -rf "$MODELS_DIRECTORY"
-    done_ "Removed"
-else
-    skipped "Kept"
-fi
-
-step "Settings, keys and saved data"
-if [ ! -d "$CONFIG_DIRECTORY" ] && [ ! -d "$DATA_DIRECTORY" ]; then
-    skipped "Not there"
-else
-    echo "  ${CONFIG_DIRECTORY} and ${DATA_DIRECTORY} hold your settings and keys, timers,"
-    echo "  alarms, volumes, the Spotify sign-in and the logs. They can't be got back."
-    if [ "$(ask "Delete them? (yes/n)" "n")" = "yes" ]; then
-        rm -rf "$CONFIG_DIRECTORY" "$DATA_DIRECTORY"
-        done_ "Deleted"
-    else
-        skipped "Kept - a reinstall picks them up again"
-    fi
-fi
+remove_python_packages
+remove_models "Remove the models, including your wake word model? (y/n)"
+remove_settings "${CONFIG_DIRECTORY} and ${DATA_DIRECTORY} hold your settings and keys, timers," \
+    "alarms, volumes, the Spotify sign-in and the logs. They can't be got back."
 
 step "Spotify Connect (raspotify)"
 if [ ! -f /etc/raspotify/conf ]; then
