@@ -1897,8 +1897,11 @@ input[type="range"]:focus-visible::-moz-range-thumb {
   justify-self: start;
 }
 
-.chips .button[aria-pressed="true"] {
-  border-color: var(--ember);
+/* The one chosen has an ember edge - drawn as a quiet button's own edge is, as a button has no
+   border for a colour to show on - and keeps it under a pointer. */
+.chips .button[aria-pressed="true"],
+.chips .button[aria-pressed="true"]:hover {
+  box-shadow: inset 0 0 0 1px var(--ember);
 }
 
 .chips .button {
