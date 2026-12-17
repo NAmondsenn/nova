@@ -139,7 +139,10 @@ h1 {
 
 .body p { margin: 0 0 12px; }
 
-.body ul { margin: 0 0 12px; padding: 0 0 0 22px; }
+.body ul, .body ol { margin: 0 0 12px; padding: 0 0 0 22px; }
+
+/* A list inside an item, close under it. */
+.body li > ul, .body li > ol { margin: 4px 0 0; }
 
 .body li { margin: 4px 0; padding-left: 2px; }
 
@@ -181,6 +184,32 @@ h1 {
 }
 
 .body strong { font-weight: 600; }
+
+/* What a note written by hand may have: a rule, a quoted line, and a fenced block - which keeps
+   its lines, and scrolls sideways inside its box rather than widen the page. */
+.body hr {
+  margin: 22px 0;
+  border: 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.body blockquote {
+  margin: 0 0 12px;
+  padding-left: 14px;
+  border-left: 2px solid var(--dusk);
+  color: var(--dusk);
+}
+
+.body blockquote p { margin: 0; }
+
+.body pre {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--field);
+  font: 14px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  overflow-x: auto;
+}
 
 /* Why there's nothing to show: not logged in, no plans yet, Nova out of reach. */
 .message {

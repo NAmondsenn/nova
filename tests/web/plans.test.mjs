@@ -108,6 +108,108 @@ test("a very long line is drawn whole, and escaped", () => {
   assert.equal(bold.length, "<p><strong></strong></p>".length + 100000);
 });
 
+// A note written or edited by hand: the page lists every note in the folder, not only Nova's own.
+
+test("a numbered list is drawn as one, not run together into a paragraph", () => {
+  assert.equal(drawNote("1. first\n2. second\n3. third"), "<ol><li>first</li><li>second</li><li>third</li></ol>");
+  assert.equal(drawNote("1) first\n2) second"), "<ol><li>first</li><li>second</li></ol>");
+});
+
+test("a numbered list keeps the number it starts at", () => {
+  // As when a paragraph comes between two halves of it.
+  assert.equal(drawNote("1. first\n\nThen wait.\n\n2. second\n3. third"),
+    '<ol><li>first</li></ol><p>Then wait.</p><ol start="2"><li>second</li><li>third</li></ol>');
+});
+
+test("star and plus bullets are bullets, as dashes are", () => {
+  assert.equal(drawNote("* one\n* two"), "<ul><li>one</li><li>two</li></ul>");
+  assert.equal(drawNote("+ one\n+ two"), "<ul><li>one</li><li>two</li></ul>");
+  assert.equal(drawNote("* [ ] to do\n+ [x] done"),
+    '<ul><li class="task"><input type="checkbox" disabled> to do</li>'
+    + '<li class="task"><input type="checkbox" disabled checked> done</li></ul>');
+});
+
+test("bullets and then numbers are two lists", () => {
+  assert.equal(drawNote("- one\n1. first"), "<ul><li>one</li></ul><ol><li>first</li></ol>");
+});
+
+test("an indented item is drawn inside the item above it", () => {
+  assert.equal(drawNote("- parent\n  - child\n  - [x] done\n- next"),
+    '<ul><li>parent<ul><li>child</li><li class="task"><input type="checkbox" disabled checked> done</li></ul></li>'
+    + "<li>next</li></ul>");
+  assert.equal(drawNote("1. parent\n\t* child\n2. next"), "<ol><li>parent<ul><li>child</li></ul></li><li>next</li></ol>");
+  assert.equal(drawNote("- parent\n   1. first\n   2. second"), "<ul><li>parent<ol><li>first</li><li>second</li></ol></li></ul>");
+});
+
+test("an item indented further still is kept at the one level drawn", () => {
+  assert.equal(drawNote("- parent\n  - child\n    - deeper"), "<ul><li>parent<ul><li>child</li><li>deeper</li></ul></li></ul>");
+});
+
+test("an indented item with none above it starts a list of its own", () => {
+  assert.equal(drawNote("Words.\n  - item"), "<p>Words.</p><ul><li>item</li></ul>");
+});
+
+test("a heading below the third is drawn as the third", () => {
+  assert.equal(drawNote("#### Four\n##### Five\n###### Six"), "<h3>Four</h3><h3>Five</h3><h3>Six</h3>");
+  // Seven is no heading in Markdown either.
+  assert.equal(drawNote("####### Seven"), "<p>####### Seven</p>");
+});
+
+test("a rule is drawn as a rule", () => {
+  assert.equal(drawNote("Above\n\n---\n\nBelow"), "<p>Above</p><hr><p>Below</p>");
+  for (const rule of ["***", "___", "- - -", "* * *", "-----"]) assert.equal(drawNote(rule), "<hr>", rule);
+  // Not front matter, which is only at the very start and closed, and not a bullet.
+  assert.equal(drawNote("---\nupdated: 2026-11-20\n---\n# T\n\n---"), "<h1>T</h1><hr>");
+  assert.equal(drawNote("- - one"), "<ul><li>- one</li></ul>");
+});
+
+test("emphasis is drawn, by stars or by underscores", () => {
+  assert.equal(drawNote("Some *italic* and _more_ words."), "<p>Some <em>italic</em> and <em>more</em> words.</p>");
+  assert.equal(drawNote("- *one* **two** ***three***"),
+    "<ul><li><em>one</em> <strong>two</strong> <strong><em>three</em></strong></li></ul>");
+  assert.equal(drawNote("*<b>*"), "<p><em>&lt;b&gt;</em></p>");
+});
+
+test("stars and underscores which aren't emphasis are left as written", () => {
+  assert.equal(drawNote("2 * 3 * 4 and a_long_file_name and _ alone _"), "<p>2 * 3 * 4 and a_long_file_name and _ alone _</p>");
+  assert.equal(drawNote("caf\u00e9_au_lait"), "<p>caf\u00e9_au_lait</p>");
+});
+
+test("backticks are dropped, and what was between them is kept as written", () => {
+  assert.equal(drawNote("Run `git pull` then `rm *.tmp` and `a_b_c`."), "<p>Run git pull then rm *.tmp and a_b_c.</p>");
+  assert.equal(drawNote("`*not emphasis*` and `<b>`"), "<p>*not emphasis* and &lt;b&gt;</p>");
+  assert.equal(drawNote("An odd ` one"), "<p>An odd  one</p>");
+});
+
+test("a fenced block is kept line by line, with nothing in it read as Markdown", () => {
+  assert.equal(drawNote("Before\n```\nline one\n  # line **two**\n\n- <b>three</b>\n```\nAfter"),
+    "<p>Before</p><pre>line one\n  # line **two**\n\n- &lt;b&gt;three&lt;/b&gt;</pre><p>After</p>");
+  // The language named after the marks is not text, and tildes fence too.
+  assert.equal(drawNote("```python\nprint(1)\n```"), "<pre>print(1)</pre>");
+  assert.equal(drawNote("~~~\n``` inside\n~~~"), "<pre>``` inside</pre>");
+});
+
+test("a fenced block never closed runs to the end of the note", () => {
+  assert.equal(drawNote("```\none\n# two"), "<pre>one\n# two</pre>");
+});
+
+test("a quoted line is drawn as a quote", () => {
+  assert.equal(drawNote("> A quoted line"), "<blockquote><p>A quoted line</p></blockquote>");
+  assert.equal(drawNote("Said:\n> one **two**\n> three\n\nAfter"),
+    "<p>Said:</p><blockquote><p>one <strong>two</strong> three</p></blockquote><p>After</p>");
+  assert.equal(drawNote("> <i>x</i>"), "<blockquote><p>&lt;i&gt;x&lt;/i&gt;</p></blockquote>");
+});
+
+test("a note written by hand is drawn with none of its marks showing", () => {
+  const html = drawNote(["# By hand", "", "Some *italic* words, some `code`, and a [link](https://example.invalid/).", "",
+    "1. First step", "2. Second step", "", "* A star bullet", "", "- A parent item", "  - A nested item", "",
+    "#### A fourth-level heading", "", "> A quoted line", "", "```", "code line one", "code line two", "```", "", "---"].join("\n"));
+  assert.equal(html, "<h1>By hand</h1><p>Some <em>italic</em> words, some code, and a link.</p>"
+    + "<ol><li>First step</li><li>Second step</li></ol><ul><li>A star bullet</li></ul>"
+    + "<ul><li>A parent item<ul><li>A nested item</li></ul></li></ul><h3>A fourth-level heading</h3>"
+    + "<blockquote><p>A quoted line</p></blockquote><pre>code line one\ncode line two</pre><hr>");
+});
+
 // The page's script over a small stand-in for the page: the nodes it asks for by id, and fetch
 // answering as the test says. What the page then shows is read from those nodes.
 function standIn(fetch, hash = "") {
