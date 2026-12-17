@@ -394,6 +394,44 @@ def test_back_on_the_previous_code_is_taken_for_taken_back(folder):
     assert not (folder / "previous").exists()
 
 
+def test_an_update_stopped_before_it_moved_the_code_isnt_taken_for_a_take_back(folder):
+    # The updater notes where to go back to before it moves the code, so a power cut or a kill
+    # in between leaves previous naming the commit the brain runs, with nothing taken back.
+    (folder / "previous").write_text(OLD + "\n")
+    write_status(folder, "checking", to="")
+    brain = FakeBrain()
+    update = make(brain, folder, version=OLD)
+    update.after_start()
+    outcome = update.outcome()
+    assert outcome["state"] == "failed"
+    assert outcome["reason"] == "The brain's updater was stopped part way, so Nova is still on the code it had."
+    assert not (folder / "previous").exists()
+    update.caught_up("kitchen")
+    time.sleep(0.1)
+    assert brain.said == []
+
+
+def test_a_stale_note_of_where_to_go_back_to_is_removed_without_a_word(folder):
+    # Left by a run that died, and found after a later run said the brain was current.
+    (folder / "previous").write_text(OLD + "\n")
+    write_status(folder, "current", to=OLD)
+    update = make(FakeBrain(), folder, version=OLD)
+    update.after_start()
+    assert update.outcome()["state"] is None
+    assert not (folder / "previous").exists()
+
+
+def test_a_failure_the_brain_kept_for_a_run_that_died_is_left_as_it_was(folder):
+    # The brain heard the updater start and kept that it never finished; a restart later says no more.
+    (folder / "previous").write_text(OLD + "\n")
+    write_status(folder, "checking", to="")
+    update = make(FakeBrain(), folder, version=OLD)
+    update._keep("failed", "The brain's updater didn't finish within 30 minutes.")
+    update.after_start()
+    assert update.outcome()["reason"] == "The brain's updater didn't finish within 30 minutes."
+    assert not (folder / "previous").exists()
+
+
 def test_a_taken_back_outcome_reads_from_the_new_code_to_the_version_it_went_back_to(folder, caplog):
     back_from(folder)
     (folder / "taken_back").write_text(OLD + "\n")

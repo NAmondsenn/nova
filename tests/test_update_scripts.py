@@ -390,6 +390,7 @@ BRAIN_SCRIPT = ROOT / "scripts" / "update_brain.sh"
 # update.sh as the brain's clone has it: notes how it was run, and passes, fails, or hangs.
 BRAIN_STUB = """#!/bin/bash
 echo "$* from=$NOVA_UPDATED_FROM head=$(git -C "$(dirname "$0")" rev-parse HEAD)" >> "$NOVA_DATA/stub.log"
+echo "previous=$(cat "$NOVA_DATA/update/previous" 2> /dev/null)" >> "$NOVA_DATA/stub.log"
 case "$STUB_MODE" in
     fail) echo "first line"; echo "It broke here, at the last step"; exit 3 ;;
     hang) sleep 30 ;;
@@ -475,6 +476,21 @@ def test_a_newer_main_is_fast_forwarded_installed_and_ready(tmp_path):
     assert not list(folder.glob("*.tmp"))
 
 
+def test_where_to_go_back_to_is_noted_before_the_code_moves(tmp_path):
+    # Noted only once the new code's steps were done, a power cut or a kill while they ran left
+    # the brain to reboot onto the new code with nothing for the take-back to go back to.
+    seed, origin, clone, one = brain_world(tmp_path)
+    publish(seed, origin, "two")
+    process, folder, status = run_brain_script(tmp_path, clone)
+    assert status["state"] == "ready"
+    assert f"previous={one}" in (tmp_path / "data" / "stub.log").read_text()
+    # After the refusals, which change nothing and so leave nothing to go back to; before the move.
+    text = BRAIN_SCRIPT.read_text()
+    noted = text.index("\nwrite_previous ")
+    assert text.index('refuse "The brain\'s code has gone its own way') < noted < text.index("\nif ! git -C \"$project\" merge -q --ff-only")
+    assert text.count("write_previous ") == 1
+
+
 def test_a_failed_install_is_reported_and_leaves_the_old_code(tmp_path):
     seed, origin, clone, one = brain_world(tmp_path)
     publish(seed, origin, "two")
@@ -496,6 +512,7 @@ def test_the_brains_local_changes_need_you_and_change_nothing(tmp_path):
     assert status["error"] == status["needs_you"][0]["why"]
     assert git(clone, "rev-parse", "HEAD") == one and (clone / "file").read_text() == "mine"
     assert not (tmp_path / "data" / "stub.log").exists()
+    assert not (folder / "previous").exists()
 
 
 def test_a_branch_other_than_main_needs_you(tmp_path):
@@ -598,6 +615,8 @@ def test_an_update_stopped_part_way_is_taken_back(tmp_path):
     assert status["state"] == "failed"
     assert status["error"] == "The update was stopped part way, so it was taken back."
     assert git(clone, "rev-parse", "HEAD") == one
+    # Noted before the move, and taken away with it.
+    assert not (data / "update" / "previous").exists()
 
 
 def test_a_refused_take_back_needs_you(tmp_path):

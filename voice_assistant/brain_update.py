@@ -56,6 +56,7 @@ PAGE_UPDATED = "Nova is updated."
 # every one is root's, on the brain - without sudo, which a brain set up as root needn't have.
 ON_THE_BRAIN = "Run this on the brain, as root."
 TAKEN_BACK = "The new code didn't start, so it was taken back."
+UPDATER_STOPPED = "The brain's updater was stopped part way, so Nova is still on the code it had."
 NOT_INSTALLED = f"The brain's updater isn't installed yet. {ON_THE_BRAIN}"
 NOT_A_SERVICE = f"Nova isn't running as a service, so it can't restart itself. {ON_THE_BRAIN}"
 RESTART_COMMAND = "systemctl restart nova-backend"
@@ -482,6 +483,9 @@ class BrainUpdate:
                            f"runs {code_version.short(self.version)}")
             self._remove("taken_back")
             taken_back = None
+        if taken_back is None and previous is not None and previous == self.version and status.get("state") != "ready":
+            self._stale(previous, status)
+            return
         asked, said_already = self._asked()
         if taken_back is not None or (previous is not None and previous == self.version):
             # The take-back moved the code back - noted, or not, if its note never came. The
@@ -533,6 +537,22 @@ class BrainUpdate:
                 self._to_say = (asked, said)
         elif asked is None:
             self._remove("asked.json")
+
+    def _stale(self, previous: str, status: Dict) -> None:
+        """
+        Clears a note of where to go back to which names the commit the brain runs, when the
+        updater never said "ready": it notes that before it moves the code, so a power cut or a
+        kill in between leaves it, with nothing taken back. Kept as a failure only when that run
+        is the updater's last word and the brain hasn't already kept one for it - else it is from
+        a run already reported.
+        """
+        logger.warning(f"The brain's updater noted {code_version.short(previous)} to go back to and stopped before "
+                       f"it said the update was ready, so nothing was taken back")
+        self._remove("previous")
+        self._remove("asked.json")
+        if status.get("state") == "checking" and self.outcome()["state"] != "failed":
+            self._keep("failed", UPDATER_STOPPED, source=self.version, target=_commit(status.get("to")),
+                       message=FAILED)
 
     def _rooted(self) -> List[str]:
         """

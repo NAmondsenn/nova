@@ -126,9 +126,16 @@ take_back() {
     exit 1
 }
 
-# From the moment the code moves until "ready" is written, being stopped (the unit
+# From just before the code moves until "ready" is written, being stopped (the unit
 # stopped, a shutdown) takes the code back rather than leaving it moved.
 trap 'take_back "The update was stopped part way, so it was taken back."' HUP INT TERM
+# Where to go back to is noted before the code moves, so a power cut or a kill from here on
+# (which no trap sees) still leaves nova-takeback.service something to go back to if the new
+# code won't start. It only ever moves back along the clone's history, so a note written
+# early is safe; a kill before the move leaves it naming the commit the clone is on, which
+# the brain clears at its next start (see after_start in voice_assistant/brain_update.py).
+# take_back removes it.
+write_previous || take_back "The update couldn't note where to go back to."
 if ! git -C "$project" merge -q --ff-only FETCH_HEAD; then
     take_back "The update couldn't be applied to the brain's code."
 fi
@@ -142,8 +149,6 @@ if [ "$status" != 0 ]; then
     last=$(printf '%s\n' "$output" | grep -v '^[[:space:]]*$' | tail -n 1)
     take_back "The update failed: ${last:0:250}"
 fi
-
-write_previous || take_back "The update couldn't note where to go back to."
 
 # A commit which changes what only root can install still restarts into the new code, and
 # says what to run: a unit template, or the system packages setup.sh installs.
