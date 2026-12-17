@@ -1761,6 +1761,27 @@ def test_by_hand_a_satellite_which_follows_releases_takes_a_release_too(tmp_path
     assert process.stdout.index(FOLLOWS_ITS_BRAIN) < process.stdout.index("Moving to Nova 1.0.1")
 
 
+def test_by_hand_as_root_on_the_brain_it_is_all_done_as_the_clones_owner(tmp_path):
+    # Root's own git is refused in another user's clone, and would leave root's files in it.
+    made = {}
+
+    def releases(origin):
+        made["release"] = released(origin, "1.0.1")
+
+    process, clone, before = by_hand(tmp_path, releases, as_root=True)
+    assert process.returncode == 0, process.stdout
+    assert git(clone, "rev-parse", "HEAD") == made["release"] and "Moving to Nova 1.0.1" in process.stdout
+    # And a command it gives root to paste is run as that owner too.
+    (clone / "file").write_text("mine\n")
+    git(clone, "commit", "-q", "-a", "-m", "mine")
+    released(tmp_path / "clone", "1.0.2")
+    process, _ = run_update(tmp_path, clone, None, args=("--no-restart",), as_root=True)
+    assert process.returncode == 1
+    owner = pwd.getpwuid(clone.stat().st_uid).pw_name
+    assert ("The brain's code has gone its own way, so it wasn't updated. (To put it right, run: "
+            f"runuser -u {owner} -- git -C {clone} log --oneline -3)") in process.stdout
+
+
 def test_a_callers_run_reads_nothing_of_what_is_followed(tmp_path):
     # --no-pull, as both callers pass: the callers from before this know nothing of releases, and
     # the code they start may be from before it too, so neither may need the other's.
