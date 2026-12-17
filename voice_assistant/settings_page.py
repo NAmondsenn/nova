@@ -58,7 +58,7 @@ from urllib.parse import parse_qs, urlsplit
 import requests
 import yaml
 
-from voice_assistant import code_version, paths, plan_notes, satellite_names, shortcut, storage, timeline
+from voice_assistant import code_version, page_address, paths, plan_notes, satellite_names, shortcut, storage, timeline
 from voice_assistant.approvals import CANT_ASK, DIDNT_CHECK, NO_SUCH
 from voice_assistant.batteries import HOME_FAILURES
 from voice_assistant.clean_store import switched_on
@@ -474,6 +474,10 @@ VAULT_ADDRESS = ("plans", "repository")
 # goes from the settings file once it's saved, so it can never come back from under it.
 PAGE_ADDRESS = ("settings_page", "address")
 OLD_PAGE_ADDRESS = ("wrapped", "link")
+# Where Nova's code is published, as the set-up section's lines may name it: https, a host and a path
+# of plain characters, with no login, no query and nothing a terminal would read as anything but part
+# of one word - the line it goes into is copied and pasted into one. See SettingsPage._set_up.
+REPOSITORY = re.compile(r"https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)+")
 # Said under its row while it's blank, which an empty box alone didn't say it may be.
 NO_PAGE_ADDRESS = ("Left blank, Nova works it out itself once this page is opened at the brain's Tailscale address "
                    "or a passkey is added. Until then, Settings in the computers' menus stays greyed.")
@@ -1107,7 +1111,8 @@ class SettingsPage:
                           "shortcut_taken": session is not None and session.shortcut_taken})
         return found
 
-    def state(self, satellite: Optional[str] = None, tailnet: bool = False) -> Dict:
+    def state(self, satellite: Optional[str] = None, tailnet: bool = False, host: Optional[str] = None,
+              proto: Optional[str] = None) -> Dict:
         """
         Everything on the page - never a key's value, only whether it's set.
 
@@ -1117,7 +1122,10 @@ class SettingsPage:
                 has is taken for the default, as the page may be looking after one
                 removed on another device - and says which it is showing.
             tailnet: Whether it's asked for at the Tailscale address, where the page's address
-                Nova worked out is named under its row when none is set.
+                Nova worked out is named under its row when none is set, and where alone the
+                set-up section is told anything - see _set_up.
+            host: The request's Host header, at the Tailscale address.
+            proto: Its X-Forwarded-Proto header.
         """
         names = self._satellite_names()
         if satellite and names is not None and satellite not in names:
@@ -1178,7 +1186,10 @@ class SettingsPage:
                 for name, label in KEYS]
         routines = self.brain.routines
         server = self.brain.display_server
-        return {"status": self._status(),
+        # Only at the Tailscale address: through the proxy the answer has no such part at all.
+        set_up = {"set_up": self._set_up(saved, host, proto)} if tailnet else {}
+        return {**set_up,
+                "status": self._status(),
                 "satellites": self._satellites(names) if names is not None else [],
                 # Said as that, rather than as there being no satellites.
                 "satellites_unreadable": names is None,
@@ -1207,6 +1218,46 @@ class SettingsPage:
                 "updates": self.updates_state(names),
                 "restart_needed": self._restart_needed(saved),
                 "page": self.page_version}
+
+    def _set_up(self, saved, host: Optional[str], proto: Optional[str]) -> Dict:
+        """
+        What the set-up section's lines are made from, and no more. Told only at the Tailscale
+        address, to a login let in: through the proxy state() never calls this.
+
+        Args:
+            saved: The settings as saved now, or None if they can't be read.
+            host: The request's Host header.
+            proto: Its X-Forwarded-Proto header.
+
+        Returns:
+            {"release", "tag", "repository", "brain_address"}, each None where it isn't known:
+            the release the brain's code is, e.g. "1.0.1"; its tag, e.g. "v1.0.1", only where the
+            brain is on exactly that release; where Nova's code is published, only as a plain
+            https address (see REPOSITORY); and where a satellite reaches the brain, which is the
+            name this very request came in at - believed only as page_address.tailnet_address
+            believes one - with the port Nova listens for satellites on. The address is worked out
+            afresh for each request and kept nowhere.
+        """
+        def setting(section: str, name: str):
+            # As Nova is running, which is what a new satellite will meet; before that is known, as saved.
+            for settings in (self.running, saved):
+                if settings is not None:
+                    return settings.section(section).get(name)
+            return self.defaults[section][name]
+
+        updates = self.brain.updates
+        release, tag = updates.brain_release() if updates is not None else (None, None)
+        repository = setting("settings_page", "repository")
+        repository = repository.strip().rstrip("/").removesuffix(".git") if isinstance(repository, str) else ""
+        # ".." is all of a path's characters, and no part of a repository's address.
+        if not REPOSITORY.fullmatch(repository) or ".." in repository:
+            repository = None
+        seen_at = page_address.tailnet_address(host, proto)
+        port = setting("backend", "port")
+        address = None
+        if seen_at is not None and isinstance(port, int) and not isinstance(port, bool) and 0 < port < 65536:
+            address = f"{seen_at.removeprefix('https://')}:{port}"
+        return {"release": release, "tag": tag, "repository": repository, "brain_address": address}
 
     def live(self, satellite: Optional[str] = None) -> Dict:
         """
@@ -4159,7 +4210,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json({"route": self.server.route, "password_set": page.password.is_set(),
                              "logged_in": self.logged_in, "page": page.page_version})
         elif path == "/api/state":
-            state = page.state(satellite, tailnet=self.server.route == "tailnet")
+            tailnet = self.server.route == "tailnet"
+            # What the request says of where it came in is read only at the Tailscale address.
+            state = page.state(satellite, tailnet=tailnet, host=self.headers.get("Host") if tailnet else None,
+                               proto=self.headers.get("X-Forwarded-Proto") if tailnet else None)
             if self.server.route == "npm":
                 state["settings"] = [each for each in state["settings"] if not _guarded_setting(each["key"])]
             self._send_json(state)

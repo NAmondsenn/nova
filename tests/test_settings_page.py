@@ -2706,6 +2706,119 @@ def test_nothing_is_learnt_from_the_page_opened_through_npm(files, tmp_path, mon
     assert page.brain.page_seen.address() == ""
 
 
+# The set-up section's facts
+
+class FakeRelease:
+    """Stands in for what the brain knows of its own release - see Updates.brain_release."""
+
+    def __init__(self, release="1.0.1", tag="v1.0.1"):
+        self.told = (release, tag)
+
+    def brain_release(self):
+        return self.told
+
+    def versions(self, known):
+        return {"brain": {"version": "b" * 40, "short": "bbbbbbb", "date": "2026-11-26", "release": self.told[0]},
+                "satellites": []}
+
+
+def _set_up(page, host="brain.example.ts.net", proto="https"):
+    """What the page is told for its set-up section, asked for as a browser on the tailnet would."""
+    headers = {"Host": host} if proto is None else {"Host": host, "X_Forwarded_Proto": proto}
+    status, _, body = _ask(page, "/api/state", **headers)
+    assert status == 200
+    return json.loads(body)["set_up"]
+
+
+def test_the_set_up_section_is_told_the_release_the_code_and_where_the_brain_is(files, monkeypatch):
+    monkeypatch.setattr(page_module, "STOP_CHECK", 0.02)
+    page = _page(updates=FakeRelease(), update=FakeBrainUpdate())
+    page.start()
+    try:
+        assert _set_up(page) == {"release": "1.0.1", "tag": "v1.0.1",
+                                 "repository": "https://github.com/NAmondsenn/Home-Assistant",
+                                 "brain_address": "brain.example.ts.net:10400"}
+        # The address is the name the page is being viewed at and nothing else: not a name which isn't a
+        # machine's on a tailnet, not one with a port, and not one which didn't come over https.
+        for host, proto in (("brain", "https"), ("evil.example", "https"), ("brain.example.ts.net:8443", "https"),
+                            ("brain.example.ts.net", "http"), ("brain.example.ts.net", None),
+                            ("brain.example.ts.net;rm -rf x", "https")):
+            assert _set_up(page, host, proto)["brain_address"] is None, (host, proto)
+        # As Tailscale may capitalise it, in lower case.
+        assert _set_up(page, "Brain.Example.ts.net")["brain_address"] == "brain.example.ts.net:10400"
+    finally:
+        page.stop()
+
+
+def test_a_brain_between_releases_or_which_cant_tell_says_so_to_the_set_up_section(files):
+    between = _page(updates=FakeRelease(tag=None), update=FakeBrainUpdate())
+    told = between.state(tailnet=True, host="brain.example.ts.net", proto="https")["set_up"]
+    assert (told["release"], told["tag"]) == ("1.0.1", None)
+    unknown = _page(updates=FakeRelease(None, None), update=FakeBrainUpdate())
+    told = unknown.state(tailnet=True, host="brain.example.ts.net", proto="https")["set_up"]
+    assert (told["release"], told["tag"]) == (None, None)
+    # A brain with nothing to say of updates at all still has its lines, for the newest code.
+    told = _page().state(tailnet=True, host="brain.example.ts.net", proto="https")["set_up"]
+    assert (told["release"], told["tag"], told["brain_address"]) == (None, None, "brain.example.ts.net:10400")
+
+
+def test_the_satellites_port_in_the_brains_address_is_the_one_nova_listens_on(files):
+    page, _ = _running(files, "backend:\n  port: 10500\n")
+    told = page.state(tailnet=True, host="brain.example.ts.net", proto="https")["set_up"]
+    assert told["brain_address"] == "brain.example.ts.net:10500"
+
+
+@pytest.mark.parametrize("written, sent", [
+    ("https://github.com/someone/their-fork", "https://github.com/someone/their-fork"),
+    # As git's own address for it, or with a stroke left on the end.
+    ("https://github.com/someone/their-fork.git", "https://github.com/someone/their-fork"),
+    ("https://git.example.org/a/b/nova/", "https://git.example.org/a/b/nova"),
+    # Nothing which isn't a plain https address is put into a line someone will paste into a terminal.
+    ("", None), ("http://github.com/someone/fork", None), ("git@github-alias:someone/fork.git", None),
+    ("https://user:secret@github.com/someone/fork", None), ("https://github.com/someone/fork?x=1", None),
+    ("https://github.com/someone/fork; rm -rf ~", None), ("https://github.com/some one/fork", None),
+    ("https://github.com/someone/$(id)", None), ("https://github.com", None), ("https://github.com/a/../b", None),
+])
+def test_the_repository_in_the_set_up_lines_is_a_plain_https_address_or_none(files, written, sent):
+    page, _ = _running(files, f'settings_page:\n  repository: "{written}"\n')
+    told = page.state(tailnet=True, host="brain.example.ts.net", proto="https")["set_up"]
+    assert told["repository"] == sent
+
+
+def test_nothing_of_the_set_up_section_is_told_through_the_proxy(files, monkeypatch):
+    # Through the proxy anyone may send any header, and the page password is the only proof: nothing
+    # there names the brain's tailnet name, its port for satellites, or where its code comes from.
+    monkeypatch.setattr(page_module, "STOP_CHECK", 0.02)
+    page = _npm_page(files, password=PASSWORD)
+    page.brain.updates, page.brain.update = FakeRelease(), FakeBrainUpdate()
+    token = page.logins.make()
+    page.start()
+    try:
+        status, _, body = _through_npm(page, "/api/state", cookie=token, Host="brain.example.ts.net",
+                                       X_Forwarded_Proto="https", Tailscale_User_Login=LOGIN)
+        assert status == 200
+        state = json.loads(body)
+        assert "set_up" not in state
+        assert b"brain.example.ts.net" not in body and b"10400" not in body and b"github.com" not in body
+        # The same brain at its Tailscale address does say.
+        assert json.loads(_ask(page, "/api/state", Host="brain.example.ts.net",
+                               X_Forwarded_Proto="https")[2])["set_up"]["brain_address"] == "brain.example.ts.net:10400"
+    finally:
+        page.stop()
+
+
+def test_the_pages_files_hold_nothing_of_this_install(files):
+    # They are served before a login through the proxy, so where the code comes from is told only in
+    # the state, and no tailnet name is in them at all.
+    web = os.path.join(os.path.dirname(page_module.__file__), "web")
+    repository = Config(quiet=True).section("settings_page")["repository"]
+    assert repository.startswith("https://github.com/")
+    for name in ("settings.html", "settings.js", "settings_list.js", "settings.css"):
+        with open(os.path.join(web, name), encoding="utf-8") as file:
+            text = file.read()
+        assert repository not in text and ".ts.net" not in text.replace("example-tailnet.ts.net", ""), name
+
+
 def test_the_new_music_settings_are_on_the_page_and_used_straight_away(files):
     page, running = _running(files)
     shown = {setting["key"]: setting for setting in page.state()["settings"]}

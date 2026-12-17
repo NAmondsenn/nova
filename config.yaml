@@ -174,6 +174,11 @@ settings_page:
   # last opened at over Tailscale - see voice_assistant/page_address.py. Changed only at the
   # page's Tailscale address.
   address: ""
+  # Where Nova's code is published, as a plain https address: what the lines under Set-up on
+  # the page fetch a new satellite's code from, and nothing else. Update Nova never reads it:
+  # an update comes from the clone's own origin. Change it only for a fork of your own. Used
+  # once Nova restarts.
+  repository: "https://github.com/NAmondsenn/Home-Assistant"
 
 display:
   # The port the clock displays connect on, e.g. 8767, on every address, as a clock is on

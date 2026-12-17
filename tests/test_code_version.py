@@ -121,3 +121,48 @@ def test_a_version_file_which_is_not_a_plain_release_is_no_release(tmp_path):
     for junk in ("", "1.0\n", "v1.0.0\n", "1.0.0-beta\n", "1.0.0\n2.0.0\n", "hello\n"):
         head = _commit_version(tmp_path, junk)
         assert code_version.release(str(tmp_path), head) is None, junk
+
+
+def _head(folder):
+    return subprocess.run(["git", "-C", str(folder), "rev-parse", "HEAD"], check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+def test_a_commit_which_is_exactly_its_releases_tag_says_the_tag(tmp_path):
+    _repository(tmp_path)
+    release = _commit_version(tmp_path, "1.0.1\n")
+    # No tag yet: the release is known, but nothing says this commit is it.
+    assert code_version.release_tag(str(tmp_path), release) is None
+    # A tag of the clone's own, as a fresh clone of a release has, and an annotated one.
+    _git(tmp_path, "tag", "v1.0.1")
+    assert code_version.release_tag(str(tmp_path), release) == "v1.0.1"
+    _git(tmp_path, "tag", "-d", "v1.0.1")
+    _git(tmp_path, "tag", "-a", "-m", "the release", "v1.0.1")
+    assert code_version.release_tag(str(tmp_path), release) == "v1.0.1"
+    # A commit after the release still says 1.0.1 in its VERSION file, and is not the release.
+    (tmp_path / "file").write_text("y")
+    _git(tmp_path, "commit", "-q", "-a", "-m", "work since")
+    after = _head(tmp_path)
+    assert code_version.release(str(tmp_path), after) == "1.0.1"
+    assert code_version.release_tag(str(tmp_path), after) is None
+    # A commit this clone doesn't have, and none.
+    assert code_version.release_tag(str(tmp_path), COMMIT) is None
+    assert code_version.release_tag(str(tmp_path), None) is None
+
+
+def test_a_tag_origin_had_at_the_last_update_counts_as_the_clones_own_does(tmp_path):
+    _repository(tmp_path)
+    release = _commit_version(tmp_path, "1.0.1\n")
+    # Where Update Nova keeps what origin held (scripts/update_target.sh), with no tag in the clone itself.
+    _git(tmp_path, "update-ref", "refs/nova/update/tags/v1.0.1", release)
+    assert code_version.release_tag(str(tmp_path), release) == "v1.0.1"
+
+
+def test_a_tag_which_names_another_release_or_another_commit_is_not_this_commits(tmp_path):
+    first = _repository(tmp_path)
+    release = _commit_version(tmp_path, "1.0.1\n")
+    # A tag for another number on this commit, and this number's tag on another commit.
+    _git(tmp_path, "tag", "v1.0.2")
+    assert code_version.release_tag(str(tmp_path), release) is None
+    _git(tmp_path, "tag", "v1.0.1", first)
+    assert code_version.release_tag(str(tmp_path), release) is None

@@ -63,6 +63,7 @@ class Updates:
         # Each commit's date, found once: it never changes, and the page asks every few seconds.
         self._dates: Dict[str, Optional[str]] = {}
         self._releases: Dict[str, str] = {}
+        self._tags: Dict[str, str] = {}
         self._zip: Optional[Tuple[str, bytes]] = None
         self._bundles: "collections.OrderedDict[Tuple[str, Optional[str]], bytes]" = collections.OrderedDict()
         # How each satellite's update is going: {"state", "reason", "command"}.
@@ -300,6 +301,28 @@ class Updates:
             with self._lock:
                 self._releases[version] = release
         return release
+
+    def brain_release(self) -> Tuple[Optional[str], Optional[str]]:
+        """
+        The release the brain's own code is, and its tag if the brain is on exactly that release -
+        for the set-up section's lines. See code_version.release_tag.
+
+        Returns:
+            E.g. ("1.0.1", "v1.0.1") on a release, ("1.0.1", None) on a commit since it, and
+            (None, None) where the release can't be told.
+        """
+        release = self._release(self.version)
+        if release is None:
+            return None, None
+        with self._lock:
+            tag = self._tags.get(self.version)
+        if tag is None:
+            tag = code_version.release_tag(self.project, self.version)
+            # Not kept when there is none, as a release's tag may be fetched later.
+            if tag is not None:
+                with self._lock:
+                    self._tags[self.version] = tag
+        return release, tag
 
     def versions(self, known: Iterable[str]) -> Dict:
         """

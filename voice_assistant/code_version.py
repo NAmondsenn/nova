@@ -133,6 +133,38 @@ def release(project: str, version: Optional[str]) -> Optional[str]:
     return text
 
 
+# Where a release's tag may be found in the clone: what origin held at the last press of Update Nova
+# with releases followed (scripts/update_target.sh keeps it there), then the clone's own tags, which a
+# fresh clone has before any update.
+_TAG_PLACES = ("refs/nova/update/tags", "refs/tags")
+
+
+def release_tag(project: str, version: Optional[str]) -> Optional[str]:
+    """
+    The tag of Nova's release at a commit, if the commit is exactly that release - for the lines the
+    settings page gives a new satellite, which fetch the brain's own release by its tag.
+
+    Nothing is asked of GitHub: only the clone is read. It decides what a line says and never what
+    code runs, so a tag made in the clone by hand counts here, which Update Nova would pass over.
+
+    Args:
+        project: The project's folder.
+        version: The commit id, or None.
+
+    Returns:
+        E.g. "v1.0.1" where the VERSION file at the commit says 1.0.1 and a tag of that name points
+        at that very commit. None for a commit after a release, one with no such tag, or one unknown here.
+    """
+    number = release(project, version)
+    if number is None:
+        return None
+    tag = f"v{number}"
+    for place in _TAG_PLACES:
+        if _git(project, "rev-parse", "-q", "--verify", f"{place}/{tag}^{{commit}}") == version:
+            return tag
+    return None
+
+
 def file_at(project: str, version: Optional[str], name: str) -> Optional[str]:
     """
     A file of Nova's code as a commit had it.

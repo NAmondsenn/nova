@@ -385,3 +385,25 @@ def test_each_machine_has_the_release_its_commit_carried_and_it_is_looked_up_onc
     assert first["satellites"][0]["release"] is None
     assert asked.count(released) == 1
     assert asked.count(commits[1]) == 2
+
+
+def test_the_brain_says_whether_it_is_on_a_release_itself_or_on_work_since(repo, tmp_path, monkeypatch):
+    path, commits = repo
+    (path / "VERSION").write_text("1.0.1\n")
+    _git(path, "add", "VERSION")
+    _git(path, "commit", "-q", "-m", "version")
+    released = _git(path, "rev-parse", "HEAD")
+    updates = Updates(str(path), released, lambda name: "secret", str(tmp_path / "update"))
+    # No tag in the clone yet, which is asked again each time, as one may be fetched later.
+    assert updates.brain_release() == ("1.0.1", None)
+    _git(path, "tag", "v1.0.1")
+    asked = []
+    real = code_version.release_tag
+    monkeypatch.setattr("voice_assistant.updates.code_version.release_tag",
+                        lambda project, version: asked.append(version) or real(project, version))
+    assert updates.brain_release() == ("1.0.1", "v1.0.1")
+    assert updates.brain_release() == ("1.0.1", "v1.0.1")
+    assert asked == [released]
+    # A brain on a commit from before releases were numbered, and one which can't tell its commit.
+    assert Updates(str(path), commits[0], lambda name: "secret", str(tmp_path / "update")).brain_release() == (None, None)
+    assert Updates(str(path), None, lambda name: "secret", str(tmp_path / "update")).brain_release() == (None, None)
