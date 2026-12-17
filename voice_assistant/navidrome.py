@@ -1896,7 +1896,7 @@ class NavidromePlayer(NavidromeChooser):
             self._failure_message(e)
             if isinstance(e, requests.RequestException):
                 return "I can't reach Navidrome, so the music has stopped. Ask me to play once it's back."
-            return "Navidrome isn't answering properly, so the music has stopped. Ask me to play once it's back."
+            return "Navidrome had a problem, so the music has stopped. Ask me to play once it's back."
 
     def _open_song(self, song_id: str) -> requests.Response:
         """Starts downloading a song from Navidrome, as an MP3 whatever it's stored as."""

@@ -51,7 +51,7 @@ CACHE_SECONDS = 600
 # or by running this module on the brain (see the bottom). The first when there has never
 # been one, which is Spotify not set up; the second when the one there was has stopped working.
 NOT_SIGNED_IN = "Music needs a Spotify sign-in, which isn't set up. Sign in to Spotify on the settings page, under Music."
-SIGN_IN_AGAIN = "Spotify needs signing in again on the settings page, under Music."
+SIGN_IN_AGAIN = "Spotify needs signing in again. That's done on the settings page, under Music."
 
 # Said when Spotify refuses a command as the account hasn't Premium, which playing on a speaker needs,
 # and when it's asked too often - see _said_for.

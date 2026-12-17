@@ -779,7 +779,7 @@ def test_soulsync_out_of_reach_is_said_plainly_and_the_key_never_logged(soulsync
                 lambda: soulsync.request_album("Rumours", "Fleetwood Mac")):
         with pytest.raises(SoulSyncError) as error:
             ask()
-        assert error.value.reason == "SoulSync isn't answering." and "the-key" not in caplog.text
+        assert error.value.reason == "I can't reach SoulSync right now." and "the-key" not in caplog.text
     assert "ConnectionError" in caplog.text
 
 
@@ -787,7 +787,7 @@ def test_soulsync_too_slow_to_answer_isnt_answering(soulsync, http):
     http.fail = requests.Timeout("Read timed out")
     with pytest.raises(SoulSyncError) as error:
         soulsync.find_song("Gooba", "6ix9ine")
-    assert error.value.reason == "SoulSync isn't answering."
+    assert error.value.reason == "I can't reach SoulSync right now."
 
 
 @pytest.mark.parametrize("answer", [(502, None), (500, {"success": False}), (200, None)])
@@ -816,7 +816,7 @@ def test_with_no_network_soulsync_isnt_asked_at_all(soulsync, http, monkeypatch)
     monkeypatch.setattr(network, "online", lambda: False)
     with pytest.raises(SoulSyncError) as error:
         soulsync.find_song("Gooba", "6ix9ine")
-    assert error.value.reason == "SoulSync isn't answering." and http.timeouts == []
+    assert error.value.reason == "I can't reach SoulSync right now." and http.timeouts == []
 
 
 # Set up or not
@@ -862,7 +862,7 @@ def test_stats_errors_are_read_as_every_other_answer_is(soulsync, http, caplog):
     http.fail = requests.ConnectionError("http://soulsync.local:8008/?secret=the-key")
     with pytest.raises(SoulSyncError) as down:
         soulsync.stats("/api/stats/year")
-    assert down.value.reason == "SoulSync isn't answering."
+    assert down.value.reason == "I can't reach SoulSync right now."
     # The kind of error only, which could hold the request and with it the key.
     assert "ConnectionError" in caplog.text and "the-key" not in caplog.text
 
@@ -871,7 +871,7 @@ def test_stats_without_a_network_is_not_answering(soulsync, http, monkeypatch):
     monkeypatch.setattr(network, "online", lambda: False)
     with pytest.raises(SoulSyncError) as down:
         soulsync.stats("/api/stats/year")
-    assert down.value.reason == "SoulSync isn't answering."
+    assert down.value.reason == "I can't reach SoulSync right now."
     assert http.fetched == []
 
 
@@ -1108,7 +1108,7 @@ def test_soulsync_out_of_reach_for_the_admin_isnt_answering(soulsync, admin, adm
     monkeypatch.setattr(admin_http, "post", unreachable)
     with pytest.raises(SoulSyncError) as error:
         admin.forget(soulsync, "SICKO MODE", "Travis Scott", REL)
-    assert error.value.reason == "SoulSync isn't answering."
+    assert error.value.reason == "I can't reach SoulSync right now."
     assert PASSWORD not in caplog.text and PASSWORD not in str(error.value)
 
 
@@ -1324,4 +1324,4 @@ def test_soulsync_out_of_reach_is_an_error_for_each(soulsync, http, caplog):
     for ask in (soulsync.remade_playlists, soulsync.mirrors, lambda: soulsync.set_append(3)):
         with pytest.raises(SoulSyncError) as error:
             ask()
-        assert error.value.reason == "SoulSync isn't answering." and "the-key" not in caplog.text
+        assert error.value.reason == "I can't reach SoulSync right now." and "the-key" not in caplog.text

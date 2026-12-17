@@ -1229,7 +1229,7 @@ def test_the_first_choice_after_a_restart_reads_googles_list_first(signed_in):
 @pytest.mark.parametrize("answer, said", [
     # Removed in the Google account, or a week on while the client's in Testing.
     (FakeTokenAnswer(400, {"error": "invalid_grant", "error_description": "Bad Request"}),
-     "Nova needs signing in to Google again."),
+     "Google needs signing in again."),
     (FakeTokenAnswer(401, {"error": "invalid_client", "error_description": "Unauthorized"}),
      "Google didn't accept the client ID or secret - check both under Keys."),
 ])
@@ -2411,7 +2411,7 @@ def test_hear_it_is_said_on_the_satellite_looked_after(files, monkeypatch):
 
         page.brain.sessions["kitchen"].busy = True
         assert json.loads(_ask(page, "/api/voice/hear", hear, X_Nova="page")[2]) == {
-            "success": False, "message": "Nova's busy - try again in a moment."}
+            "success": False, "message": "Nova's busy there. Try again in a moment."}
     finally:
         page.stop()
 

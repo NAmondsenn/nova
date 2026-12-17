@@ -194,7 +194,7 @@ def test_refresh_keeps_last_good(listening, http):
     http.fail = requests.ConnectionError("down")
     listening.refresh()
     kept = listening.snapshot()
-    assert kept.problem == "SoulSync isn't answering." == NOT_ANSWERING
+    assert kept.problem == "I can't reach SoulSync right now." == NOT_ANSWERING
     assert kept.windows == good.windows and kept.year == good.year and kept.pictures == good.pictures
     assert kept.at == good.at
     # Still there to answer from, with the problem to say if it's wanted.

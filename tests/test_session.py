@@ -1467,11 +1467,12 @@ def test_a_note_which_the_list_wont_take_says_so(brain, connect, make_session):
 
 def test_a_note_which_the_list_was_slow_to_take_says_nova_is_unsure(brain, connect, make_session):
     # Home Assistant may well have added it, so it isn't said to have failed.
-    reply = {"success": False, "unsure": True, "message": "Home Assistant was slow, so I'm not sure ... Have a look."}
+    reply = {"success": False, "unsure": True, "message": "Home Assistant didn't answer in time, so I can't tell ... Have a look."}
     pi, lists, _ = _pc_asleep(brain, connect, make_session, lists=FakeLists(reply))
     result = _note(pi, where="my PC")
     assert (result.ok, result.say) == (
-        False, "Your PC's off, and Home Assistant was slow, so I'm not sure it went on your notes list. Have a look.")
+        False, "Your PC's off, and Home Assistant didn't answer in time, so I can't tell whether it went on your notes "
+               "list. Have a look.")
     assert len(lists.added) == 1
 
 

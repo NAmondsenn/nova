@@ -176,12 +176,14 @@ HAS_GUESTS = "That has guests. Change it in Google Calendar."
 RULES_UNREADABLE = "Google's answer for that repeating event didn't make sense, so I've left it as it was."
 NO_ANSWER = "Google didn't answer in time"
 LOST = "I lost Google partway through"
-TROUBLE = "Google had trouble"
+TROUBLE = "Google had a problem with that"
+# Said after "..., so I can't tell whether Dentist was added." and its like: where the outcome can be seen.
+HAVE_A_LOOK = "Have a look in Google Calendar."
 # Said with no sign-in to Google at all, which is the calendar not set up - and with one Google has
 # stopped taking.
 NOT_SIGNED_IN = ("The calendar needs a Google sign-in, which isn't set up. "
                  "Sign in to Google on the settings page, under Calendars and lists.")
-NEEDS_SIGN_IN = "I need signing in to Google again. That's done on the settings page, under Calendars and lists."
+NEEDS_SIGN_IN = "Google needs signing in again. That's done on the settings page, under Calendars and lists."
 # Said when Google answers that its Calendar API isn't switched on in the Google Cloud project
 # the client is in: the sign-in works without it, so it's met only at the first read, and
 # asking again never mends it.
@@ -1088,7 +1090,8 @@ class GoogleCalendar:
             event_id = self._insert(chosen["id"], event)
         except _NotSure as e:
             logger.warning(f"Couldn't tell whether Google added an event: {e}")
-            return {"success": False, "message": f"{e.said}, so I can't tell whether {summary} was added."}
+            return {"success": False,
+                    "message": f"{e.said}, so I can't tell whether {summary} was added. {HAVE_A_LOOK}"}
         except READ_FAILURES as e:
             return _not_added(e)
         logger.info("Added an event to Google's calendar")
@@ -1097,7 +1100,8 @@ class GoogleCalendar:
         when = _added_repeating(times[0], repeating, today) if repeating else _added_when(times[0], today)
         return {"success": True, "message": f"Added {summary}{to}, {when}.",
                 "undo": _undo(summary, lambda: self._send_once("DELETE", added),
-                              f"Took {summary} back off your calendar.", f"I can't tell whether {summary} was taken off.")}
+                              f"Took {summary} back off your calendar.",
+                              f"I can't tell whether {summary} was taken off. {HAVE_A_LOOK}")}
 
     def _remove_now(self, search: str, day: Optional[date] = None, at: Optional[str] = None,
                     following: bool = False, calendar: Optional[str] = None, today: Optional[date] = None,
@@ -1185,10 +1189,12 @@ class GoogleCalendar:
                 when = _when_changed(found, today)
                 message = f"Removed {summary}, {when}."
                 undo = _undo(summary, lambda: self._confirm_or_copy(url, found["calendar_id"], _copy(found["event"])),
-                             f"Put {summary} back, {when}.", f"I can't tell whether {summary} was put back.")
+                             f"Put {summary} back, {when}.",
+                             f"I can't tell whether {summary} was put back. {HAVE_A_LOOK}")
         except _NotSure as e:
             logger.warning(f"Couldn't tell whether Google removed an event: {e}")
-            return {"success": False, "message": f"I can't tell whether {summary} was removed."}
+            return {"success": False,
+                    "message": f"{e.said}, so I can't tell whether {summary} was removed. {HAVE_A_LOOK}"}
         except _SeriesUnreadable:
             # Raised before anything is written, so it's still as it was.
             logger.error("Couldn't read a repeating event's rules, so it's left as it was")
@@ -1300,7 +1306,8 @@ class GoogleCalendar:
             def put_back():
                 self._send_once("PATCH", series_url, {"recurrence": rules})
                 return self._delete_again(calendar_id, cancelled, today)
-        undo = _undo(summary, put_back, f"Put {summary} back {on}.", f"I can't tell whether {summary} was put back.")
+        undo = _undo(summary, put_back, f"Put {summary} back {on}.",
+                     f"I can't tell whether {summary} was put back. {HAVE_A_LOOK}")
         return f"Removed {summary} {on}.", undo
 
     def _confirm_or_copy(self, url: str, calendar_id: str, copy: Dict) -> bool:
@@ -1440,7 +1447,7 @@ class GoogleCalendar:
         # One deleted since is gone by the name it has now.
         return {"success": True, "message": message,
                 "undo": _undo(new_name or summary, lambda: self._send_once("PATCH", url, back), undone,
-                              f"I can't tell whether {summary} was put back.")}
+                              f"I can't tell whether {summary} was put back. {HAVE_A_LOOK}")}
 
     def _change_all(self, found: "_Found", first: Union[date, datetime, day_time, None],
                     last: Union[date, datetime, day_time, None], new_name: str, day: Optional[date],
@@ -1551,7 +1558,8 @@ class GoogleCalendar:
                 logger.info("Changed a repeating event on Google's calendar")
                 return {"success": True, "message": message,
                         "undo": _undo(new_name or summary, lambda: self._send_once("PATCH", series_url, back),
-                                      f"Put {summary} back as it was.", f"I can't tell whether {summary} was put back.")}
+                                      f"Put {summary} back as it was.",
+                                      f"I can't tell whether {summary} was put back. {HAVE_A_LOOK}")}
             # The new series is a copy with none of the guests (see COPIED), so cutting the old one would
             # take their future times away - and the Meet link they join by. Left to Google Calendar, which
             # splits a series with its guests and asks them.
@@ -1574,8 +1582,8 @@ class GoogleCalendar:
         except _NotSure as e:
             # Sent, but not said to be done - and never sent again, so it's checked by the user.
             logger.warning(f"Couldn't tell whether Google changed a repeating event: {e}")
-            return {"success": False, "message": f"I can't tell whether {summary} was changed, so check Google "
-                                                 "Calendar."}
+            return {"success": False, "message": f"{e.said}, so I can't tell whether {summary} was changed. "
+                                                 f"{HAVE_A_LOOK}"}
         except _SeriesUnreadable:
             # Raised before anything is written, so it's still as it was.
             logger.error("Couldn't read a repeating event's rules, so it's left as it was")
@@ -1591,8 +1599,8 @@ class GoogleCalendar:
             if self._rules_back(series_url, rules):
                 # The user is told to check Google Calendar anyway, so which of them came back isn't said.
                 self._delete_again(found["calendar_id"], cancelled, today)
-            return {"success": False, "message": f"I can't tell whether the new {summary} was added, so check Google "
-                                                 "Calendar."}
+            return {"success": False, "message": f"{e.said}, so I can't tell whether the new {summary} was added. "
+                                                 f"{HAVE_A_LOOK}"}
         except READ_FAILURES as e:
             status = getattr(getattr(e, "response", None), "status_code", None)
             logger.error(f"Couldn't add a repeating event's new series: {type(e).__name__}{f' {status}' if status else ''}")
@@ -1602,8 +1610,8 @@ class GoogleCalendar:
                     return {"success": False, "message": f"I couldn't change them, and I've put {summary} back, but "
                                                          f"{came_back}."}
                 return {"success": False, "message": f"I couldn't change them, so I've left {summary} as it was."}
-            return {"success": False, "message": f"I couldn't change them, and I can't be sure {summary} is as it was, "
-                                                 "so check Google Calendar."}
+            return {"success": False, "message": f"I couldn't change them, and I can't tell whether {summary} is as "
+                                                 f"it was. {HAVE_A_LOOK}"}
         logger.info("Changed a repeating event on Google's calendar from one of its times on")
         new_url = _event_url(found["calendar_id"], new_id)
 
@@ -1626,7 +1634,7 @@ class GoogleCalendar:
 
         return {"success": True, "message": message,
                 "undo": _undo(summary, put_back, f"Put {summary} back as it was.",
-                              f"I can't be sure {summary} is back as it was, so check Google Calendar.")}
+                              f"I can't tell whether {summary} is back as it was. {HAVE_A_LOOK}")}
 
     def _times_before(self, series_url: str, this: Union[date, datetime]) -> int:
         """
@@ -2420,7 +2428,8 @@ def _change_failed(error: Exception, summary: str) -> Dict:
     """
     if isinstance(error, _NotSure):
         logger.warning(f"Couldn't tell whether Google changed an event: {error}")
-        return {"success": False, "message": f"I can't tell whether {summary} was changed."}
+        return {"success": False,
+                "message": f"{error.said}, so I can't tell whether {summary} was changed. {HAVE_A_LOOK}"}
     if _gone(error):
         logger.info("An event to change was already gone from Google's calendar")
         return {"success": False, "message": f"{summary} was already gone."}

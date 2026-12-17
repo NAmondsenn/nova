@@ -596,7 +596,7 @@ def test_nova_says_google_is_signed_in_to_on_the_settings_page():
     # Never signed in, which is the calendar not set up; and a sign-in Google has stopped taking.
     assert NOT_SIGNED_IN == ("The calendar needs a Google sign-in, which isn't set up. "
                              "Sign in to Google on the settings page, under Calendars and lists.")
-    assert NEEDS_SIGN_IN == "I need signing in to Google again. That's done on the settings page, under Calendars and lists."
+    assert NEEDS_SIGN_IN == "Google needs signing in again. That's done on the settings page, under Calendars and lists."
 
 
 def test_the_command_on_the_brain_is_gone():
@@ -1892,8 +1892,9 @@ def _refused(status, reason="forbidden"):
     return FakeResponse(status, {"error": {"code": status, "errors": [{"domain": "global", "reason": reason}]}})
 
 
-LOST = "I lost Google partway through, so I can't tell whether Dentist was added."
-TROUBLE = "Google had trouble, so I can't tell whether Dentist was added."
+LOOK = "Have a look in Google Calendar."
+LOST = f"I lost Google partway through, so I can't tell whether Dentist was added. {LOOK}"
+TROUBLE = f"Google had a problem with that, so I can't tell whether Dentist was added. {LOOK}"
 
 
 @pytest.mark.parametrize("answer, said, posts", [
@@ -1908,8 +1909,9 @@ TROUBLE = "Google had trouble, so I can't tell whether Dentist was added."
     (_refused(403, "accessNotConfigured"), CALENDAR_API_OFF, 1),
     # Sent, but unanswered - so it may well have been added, and isn't sent again.
     (requests.ReadTimeout("Read timed out."), "Google didn't answer in time, so I can't tell whether Dentist was "
-                                              "added.", 1),
-    (FakeResponse(200, "not an event"), "Google's answer didn't say, so I can't tell whether Dentist was added.", 1),
+                                              f"added. {LOOK}", 1),
+    (FakeResponse(200, "not an event"),
+     f"Google's answer didn't say, so I can't tell whether Dentist was added. {LOOK}", 1),
     # Google's own trouble - a front end that got no answer from behind it, or a backendError,
     # which Google says to retry - may have come after it was added.
     (_refused(500, "backendError"), TROUBLE, 1),
@@ -1964,7 +1966,7 @@ def test_an_event_added_can_be_taken_back_off(for_adding):
     calendar._session.answers[f"DELETE {_event_url('calendar-work', 'made-up-event')}"] = [
         requests.ReadTimeout("Read timed out."), DELETED]
     reply = calendar.add("Shift", "2026-10-31 09:00", calendar="work", today=SATURDAY)
-    assert reply["undo"]() == {"success": False, "message": "I can't tell whether Shift was taken off."}
+    assert reply["undo"]() == {"success": False, "message": f"I can't tell whether Shift was taken off. {LOOK}"}
     assert [(sent["method"], sent["url"]) for sent in calendar._session.sent[2:]] == [
         ("POST", _events_url("calendar-work")), ("DELETE", _event_url("calendar-work", "made-up-event"))]
 
@@ -2633,18 +2635,20 @@ def test_an_event_already_gone_is_said_plainly(for_changing, status):
         ("POST", _events_url("calendar-personal")), ("DELETE", added)]
 
 
-UNCLEAR = "I can't tell whether Dentist was removed."
+UNCLEAR = f"so I can't tell whether Dentist was removed. {LOOK}"
 
 
 @pytest.mark.parametrize("answer, said, sends", [
     # Sent, but whether it was removed can't be told - so it isn't sent again.
-    (requests.ReadTimeout("Read timed out."), UNCLEAR, 1),
-    (_refused(500, "backendError"), UNCLEAR, 1),
-    (FakeResponse(504, "Gateway Timeout"), UNCLEAR, 1),
+    (requests.ReadTimeout("Read timed out."), f"Google didn't answer in time, {UNCLEAR}", 1),
+    (_refused(500, "backendError"), f"Google had a problem with that, {UNCLEAR}", 1),
+    (FakeResponse(504, "Gateway Timeout"), f"Google had a problem with that, {UNCLEAR}", 1),
     (requests.ConnectionError(urllib3.exceptions.ProtocolError(
-        "Connection aborted.", ConnectionResetError(104, "Connection reset by peer"))), UNCLEAR, 1),
-    (requests.exceptions.ChunkedEncodingError("Connection broken: IncompleteRead"), UNCLEAR, 1),
-    (FakeResponse(200, "not an answer"), UNCLEAR, 1),
+        "Connection aborted.", ConnectionResetError(104, "Connection reset by peer"))),
+     f"I lost Google partway through, {UNCLEAR}", 1),
+    (requests.exceptions.ChunkedEncodingError("Connection broken: IncompleteRead"),
+     f"I lost Google partway through, {UNCLEAR}", 1),
+    (FakeResponse(200, "not an answer"), f"Google's answer didn't say, {UNCLEAR}", 1),
     # Never sent, refused, or Google slowing Nova down - so certainly not removed.
     (requests.ConnectTimeout("Connection timed out."), CANT_REACH_GOOGLE, 1),
     (_refused(403), "Google wouldn't change that.", 1),
@@ -2695,7 +2699,7 @@ def test_a_removed_event_google_wont_confirm_is_put_back_as_a_copy(for_changing)
     # Google slowing Nova down, or not saying whether it set it back, is never followed by a copy -
     # it may be back already.
     for answer, said in ((_refused(429, "rateLimitExceeded"), CANT_REACH_GOOGLE),
-                         (requests.ReadTimeout("Read timed out."), "I can't tell whether Dentist was put back.")):
+                         (requests.ReadTimeout("Read timed out."), f"I can't tell whether Dentist was put back. {LOOK}")):
         calendar = for_changing(personal=[full], answers={f"DELETE {dentist}": [DELETED], f"PATCH {dentist}": [answer]})
         assert calendar._remove_now("dentist", today=NOVEMBER_21)["undo"]() == {"success": False, "message": said}
         assert [each["method"] for each in calendar._session.sent] == ["DELETE", "PATCH"]
@@ -3020,9 +3024,12 @@ def test_a_day_gone_isnt_moved_to(for_changing):
 
 @pytest.mark.parametrize("answer, said", [
     # Sent, but whether it changed can't be told - so it isn't sent again.
-    (requests.ReadTimeout("Read timed out."), "I can't tell whether Dentist was changed."),
-    (_refused(500, "backendError"), "I can't tell whether Dentist was changed."),
-    (FakeResponse(200, "not an answer"), "I can't tell whether Dentist was changed."),
+    (requests.ReadTimeout("Read timed out."),
+     f"Google didn't answer in time, so I can't tell whether Dentist was changed. {LOOK}"),
+    (_refused(500, "backendError"),
+     f"Google had a problem with that, so I can't tell whether Dentist was changed. {LOOK}"),
+    (FakeResponse(200, "not an answer"),
+     f"Google's answer didn't say, so I can't tell whether Dentist was changed. {LOOK}"),
     # Deleted on the phone meanwhile.
     (_refused(404, "notFound"), "Dentist was already gone."),
     (_refused(410, "deleted"), "Dentist was already gone."),
@@ -3062,7 +3069,7 @@ def test_a_change_is_undone_to_the_old_times_and_name(for_changing):
                                                                "end": {"dateTime": None, "date": "2026-11-23"}})
 
     # Sent once too: an unclear answer is said as that, and one deleted since as gone, by the name it has now.
-    for answer, said in ((requests.ReadTimeout("Read timed out."), "I can't tell whether Dentist was put back."),
+    for answer, said in ((requests.ReadTimeout("Read timed out."), f"I can't tell whether Dentist was put back. {LOOK}"),
                          (_refused(410, "deleted"), "Dentist check-up was already gone.")):
         calendar = for_changing(personal=[DENTIST_THURSDAY],
                                 answers={f"PATCH {DENTIST_URL}": [CHANGED, answer, CHANGED]})
@@ -3357,16 +3364,17 @@ def test_a_series_with_guests_isnt_split_from_this_one_on(for_changing):
 
 def test_a_split_that_fails_puts_the_old_series_back(for_changing):
     couldnt = "I couldn't change them, so I've left Gym as it was."
-    unsure = "I can't tell whether the new Gym was added, so check Google Calendar."
-    neither = "I couldn't change them, and I can't be sure Gym is as it was, so check Google Calendar."
+    unsure = f"so I can't tell whether the new Gym was added. {LOOK}"
+    slow, unsaid = f"Google didn't answer in time, {unsure}", f"Google's answer didn't say, {unsure}"
+    neither = f"I couldn't change them, and I can't tell whether Gym is as it was. {LOOK}"
     for posted, put_back, said in (
             # Refused, or never sent: the old rules are put back once, so it's never left cut short.
             (_refused(400, "invalid"), CHANGED, couldnt),
             (requests.ConnectTimeout("Connection timed out."), CHANGED, couldnt),
             # Unanswered, the new one may be there - put back all the same, and said to be checked.
-            (requests.ReadTimeout("Read timed out."), CHANGED, unsure),
-            (FakeResponse(200, "not an event"), CHANGED, unsure),
-            (requests.ReadTimeout("Read timed out."), _refused(403), unsure),
+            (requests.ReadTimeout("Read timed out."), CHANGED, slow),
+            (FakeResponse(200, "not an event"), CHANGED, unsaid),
+            (requests.ReadTimeout("Read timed out."), _refused(403), slow),
             # Not put back either - said to be checked, and nothing more sent.
             (_refused(400, "invalid"), _refused(403), neither),
             (_refused(400, "invalid"), requests.ReadTimeout("Read timed out."), neither)):
@@ -3381,14 +3389,14 @@ def test_a_split_that_fails_puts_the_old_series_back(for_changing):
     # The cut itself unanswered, nothing more is sent.
     calendar = for_changing(**_splitting(**{f"PATCH {GYM_URL}": [requests.ReadTimeout("Read timed out."), GYM]}))
     assert calendar.change("gym", start="2026-11-24 19:00", following=True, today=NOVEMBER_21) == {
-        "success": False, "message": "I can't tell whether Gym was changed, so check Google Calendar."}
+        "success": False, "message": f"Google didn't answer in time, so I can't tell whether Gym was changed. {LOOK}"}
     assert [each["method"] for each in calendar._session.sent] == ["PATCH"]
     # As is the series' own change, from its first time on.
     first = _series("Gym", "made-up-gym", "2026-11-24T18:00:00+00:00", "2026-11-24T19:00:00+00:00", *GYM_RULES)
     calendar = for_changing(personal=[GYM_24TH, GYM_1ST], answers={
         GYM_URL: [first], f"PATCH {GYM_URL}": [requests.ReadTimeout("Read timed out."), first]})
     assert calendar.change("gym", summary="Gym class", following=True, today=NOVEMBER_21) == {
-        "success": False, "message": "I can't tell whether Gym was changed, so check Google Calendar."}
+        "success": False, "message": f"Google didn't answer in time, so I can't tell whether Gym was changed. {LOOK}"}
     assert [each["method"] for each in calendar._session.sent] == ["PATCH"]
     # Nor anything at all when the times before it can't be counted.
     calendar = for_changing(**_splitting(**{f"{GYM_URL}/instances": [requests.ConnectionError("Network down")]}))
@@ -3415,7 +3423,7 @@ def test_a_split_is_undone_whole(for_changing):
     for answer in (_refused(403), requests.ReadTimeout("Read timed out.")):
         calendar = for_changing(**_splitting(**{f"PATCH {GYM_URL}": [GYM, answer], f"DELETE {new}": [DELETED]}))
         assert calendar.change("gym", start="2026-11-24 19:00", following=True, today=NOVEMBER_21)["undo"]() == {
-            "success": False, "message": "I can't be sure Gym is back as it was, so check Google Calendar."}
+            "success": False, "message": f"I can't tell whether Gym is back as it was. {LOOK}"}
         assert calendar._session.sent[2:] == put_back
     # The new one not taken off: nothing more is sent.
     calendar = for_changing(**_splitting(**{f"PATCH {GYM_URL}": [GYM, GYM], f"DELETE {new}": [_refused(403)]}))
@@ -3775,7 +3783,8 @@ def test_a_split_that_fails_puts_the_days_deleted_on_their_own_back_to_deleted(f
     unanswered = requests.ReadTimeout("Read timed out.")
     calendar = for_changing(**_splitting(**{**answers, f"POST {PERSONAL_EVENTS}": [unanswered]}))
     assert calendar.change("gym", start="2026-11-24 19:00", following=True, today=NOVEMBER_21) == {
-        "success": False, "message": "I can't tell whether the new Gym was added, so check Google Calendar."}
+        "success": False,
+        "message": f"Google didn't answer in time, so I can't tell whether the new Gym was added. {LOOK}"}
     assert calendar._session.sent[-1] == _write("DELETE", GYM_1ST_DELETED_URL)
 
 
@@ -4028,7 +4037,8 @@ def test_a_write_which_fails_part_way_leaves_the_rest_and_keeps_the_undo(for_cha
     answers[f"DELETE {_event_url('calendar-personal', SESSIONS[1]['id'])}"] = [requests.ReadTimeout("Read timed out.")]
     calendar = for_changing(personal=SESSIONS, answers=answers)
     assert calendar._remove_now("gym", following=True, today=NOVEMBER_21)["message"] == (
-        "Removed 1 of the 5 Gym events. I can't tell whether Gym was removed. I haven't touched the other 3.")
+        "Removed 1 of the 5 Gym events. Google didn't answer in time, so I can't tell whether Gym was removed. "
+        "Have a look in Google Calendar. I haven't touched the other 3.")
 
     # The first failing is just a failure: nothing was done, and there's nothing to undo.
     answers = _answers(SESSIONS, "DELETE", _refused(403))

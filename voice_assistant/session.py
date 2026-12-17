@@ -1861,8 +1861,8 @@ class Session:
         if added.get("unsure"):
             # Home Assistant may well have added it, so "couldn't" would be wrong.
             return {"success": False,
-                    "message": f"{said}, and Home Assistant was slow, so I'm not sure it went on your notes "
-                               f"list. Have a look."}
+                    "message": f"{said}, and Home Assistant didn't answer in time, so I can't tell whether it "
+                               f"went on your notes list. Have a look."}
         if not added.get("success"):
             return {"success": False, "message": f"{said}, and I couldn't put it on your notes list either."}
         # Lists says "Added <item> to your notepad list.", which names the list as it's called in Home Assistant.

@@ -470,8 +470,9 @@ class Lists:
             except requests.Timeout as e:
                 # Sent, but unanswered - so it may well have been ticked off.
                 logger.warning(f"Home Assistant didn't answer in time ticking something off: {e}")
-                return {"success": False, "message": f"{NO_ANSWER}, so I can't tell if {thing['summary']} was "
-                                                     f"ticked off your {_list_said(thing['list']['name'])}."}
+                return {"success": False, "message": f"{NO_ANSWER}, so I can't tell whether {thing['summary']} was "
+                                                     f"ticked off your {_list_said(thing['list']['name'])}. "
+                                                     "Have a look."}
         except (requests.RequestException, ValueError) as e:
             return _failed("tick something off", e)
         return {"success": True,
@@ -491,12 +492,8 @@ def _not_added(added: List[str], left: List[str], where: str, error: Exception) 
     """
     # A ConnectTimeout is a Timeout too, but nothing was sent - so it wasn't added.
     if isinstance(error, requests.Timeout) and not isinstance(error, requests.ConnectTimeout):
-        # Sent, but unanswered - so it may well have been added.
-        unsure = f"{NO_ANSWER}, so I can't tell if {left[0]} was added"
-        if not added:
-            return f"{unsure} to {where}."
-        rest = f", and I didn't add {joined(left[1:])}" if left[1:] else ""
-        return f"Added {joined(added)} to {where}, but {unsure}{rest}."
+        # Sent, but unanswered - so it may well have been added: one case, so one sentence.
+        return _not_sure(added, left, where)
     if not added:
         if getattr(getattr(error, "response", None), "status_code", None) == 401:
             return HomeAssistant.failure_message(error)
@@ -507,15 +504,15 @@ def _not_added(added: List[str], left: List[str], where: str, error: Exception) 
 def _not_sure(added: List[str], left: List[str], where: str) -> str:
     """
     What's said when Home Assistant was slow adding a thing and the list couldn't be looked
-    at either, e.g. "Added eggs to your shopping list, but Home Assistant was slow, so I'm not
-    sure milk went on your shopping list, and I didn't add bread. Have a look.".
+    at either, e.g. "Added eggs to your shopping list, but Home Assistant didn't answer in time, so I
+    can't tell whether milk went on your shopping list, and I didn't add bread. Have a look.".
 
     Args:
         added: The things Home Assistant took before it.
         left: The one which may or may not have gone on, then those not tried.
         where: The list as it's said, e.g. "your shopping list".
     """
-    unsure = f"Home Assistant was slow, so I'm not sure {left[0]} went on {where}"
+    unsure = f"{NO_ANSWER}, so I can't tell whether {left[0]} went on {where}"
     rest = f", and I didn't add {joined(left[1:])}" if left[1:] else ""
     if not added:
         return f"{unsure}{rest}. Have a look."

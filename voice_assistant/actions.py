@@ -3538,7 +3538,7 @@ class ActionExecutor:
             if self.ntfy.send(phone, text, title=title):
                 sent.append("phone")
             else:
-                failed.append("I couldn't reach your notifications.")
+                failed.append("I can't reach ntfy right now.")
         for app_device in others:
             failure = self._send_to(app_device, text, title)
             if failure:

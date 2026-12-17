@@ -523,7 +523,7 @@ def test_a_session_uses_a_sign_in_made_after_it_started(make_controller, monkeyp
 
 
 def test_nova_says_spotify_is_signed_in_to_on_the_settings_page(make_controller):
-    assert spotify_controller.SIGN_IN_AGAIN == "Spotify needs signing in again on the settings page, under Music."
+    assert spotify_controller.SIGN_IN_AGAIN == "Spotify needs signing in again. That's done on the settings page, under Music."
     controller = make_controller(cached=SAVED, refreshed=None)
     with pytest.raises(RuntimeError, match=spotify_controller.SIGN_IN_AGAIN):
         controller.sp.kwargs["auth_manager"].get_access_token(as_dict=False)

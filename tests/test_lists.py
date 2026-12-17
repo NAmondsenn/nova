@@ -190,13 +190,14 @@ def test_no_answer_in_time_says_nova_cant_tell_if_it_was_done(make_lists):
     lists = make_lists(items={"todo.shopping_list": ["milk"]})
     lists.home.add_fails["milk"] = requests.Timeout("slow")
     assert lists.add(["milk"], "shopping") == {"success": False, "message": (
-        "Home Assistant didn't answer in time, so I can't tell if milk was added to your shopping list.")}
+        "Home Assistant didn't answer in time, so I can't tell whether milk went on your shopping list. Have a look.")}
     assert lists.add(["eggs", "milk", "bread"], "shopping") == {"success": False, "message": (
-        "Added eggs to your shopping list, but Home Assistant didn't answer in time, so I can't tell if milk "
-        "was added, and I didn't add bread.")}
+        "Added eggs to your shopping list, but Home Assistant didn't answer in time, so I can't tell whether milk "
+        "went on your shopping list, and I didn't add bread. Have a look.")}
     lists.home.tick_fails = requests.Timeout("slow")
     assert lists.tick_off("milk", "shopping") == {"success": False, "message": (
-        "Home Assistant didn't answer in time, so I can't tell if milk was ticked off your shopping list.")}
+        "Home Assistant didn't answer in time, so I can't tell whether milk was ticked off your shopping list. "
+        "Have a look.")}
     # Reading the lists unanswered changed nothing, so it's said as Home Assistant being down.
     lists.home.failure = requests.Timeout("slow")
     assert lists.tick_off("milk", None) == {"success": False, "message": CANT_REACH}
@@ -255,11 +256,11 @@ def test_a_slow_answer_to_an_add_with_the_thing_not_on_the_list_is_the_failure_i
     lists = make_lists(items={"todo.shopping_list": ["eggs"]})
     lists.home.add_fails["milk"] = requests.ReadTimeout("slow")
     assert lists.add(["milk"], "shopping") == {"success": False, "message": (
-        "Home Assistant didn't answer in time, so I can't tell if milk was added to your shopping list.")}
+        "Home Assistant didn't answer in time, so I can't tell whether milk went on your shopping list. Have a look.")}
     assert lists.home.looks == ["todo.shopping_list"]
     assert lists.add(["eggs", "milk", "bread"], "shopping") == {"success": False, "message": (
-        "Added eggs to your shopping list, but Home Assistant didn't answer in time, so I can't tell if milk "
-        "was added, and I didn't add bread.")}
+        "Added eggs to your shopping list, but Home Assistant didn't answer in time, so I can't tell whether milk "
+        "went on your shopping list, and I didn't add bread. Have a look.")}
 
 
 def test_a_slow_answer_and_a_list_which_cant_be_looked_at_says_nova_is_unsure(make_lists):
@@ -268,11 +269,12 @@ def test_a_slow_answer_and_a_list_which_cant_be_looked_at_says_nova_is_unsure(ma
         lists.home.add_fails["milk"] = requests.ReadTimeout("slow")
         lists.home.look_fails = error
         assert lists.add(["milk"], "shopping") == {"success": False, "unsure": True, "message": (
-            "Home Assistant was slow, so I'm not sure milk went on your shopping list. Have a look.")}
+            "Home Assistant didn't answer in time, so I can't tell whether milk went on your shopping list. "
+            "Have a look.")}
     # What was added before it is said, and what wasn't tried after it.
     lists.home.add_fails["eggs"] = requests.ReadTimeout("slow")
     assert lists.add(["bread", "eggs", "butter"], "shopping") == {"success": False, "unsure": True, "message": (
-        "Added bread to your shopping list, but Home Assistant was slow, so I'm not sure eggs went on your "
+        "Added bread to your shopping list, but Home Assistant didn't answer in time, so I can't tell whether eggs went on your "
         "shopping list, and I didn't add butter. Have a look.")}
 
 

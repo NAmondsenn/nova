@@ -1126,11 +1126,11 @@ def test_an_album_with_nothing_new_by_then_is_scanned_once_before_its_time_is_up
 # When it goes wrong
 
 def test_a_failure_is_said_with_soulsyncs_reason(watching, clock, said):
-    # find_song raises SoulSyncError("SoulSync isn't answering."), so nothing is found or requested.
+    # find_song raises SoulSyncError("I can't reach SoulSync right now."), so nothing is found or requested.
     soulsync = FakeSoulSync(fail=SoulSyncError(NOT_ANSWERING))
     assert (watching(soulsync, FakeLibrary(clock))._watch(GOOBA_WANTED, "kitchen")
-            == "I couldn't download Gooba by 6ix9ine. SoulSync isn't answering.")
-    assert said == [("kitchen", "I couldn't download Gooba by 6ix9ine. SoulSync isn't answering.")]
+            == "I couldn't download Gooba by 6ix9ine. I can't reach SoulSync right now.")
+    assert said == [("kitchen", "I couldn't download Gooba by 6ix9ine. I can't reach SoulSync right now.")]
 
     # And an album SoulSync can't be asked for.
     watching(FakeSoulSync(fail=SoulSyncError(MCP_OFF)), FakeLibrary(clock))._watch(RUMOURS_WANTED, "bedroom")

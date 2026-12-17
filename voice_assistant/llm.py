@@ -1160,14 +1160,14 @@ class LLMHandler:
         """
         # A timeout is a kind of connection error, so it's checked first.
         if isinstance(error, anthropic.APITimeoutError):
-            return "Sorry, that took too long to answer. Try asking again in a moment."
+            return "Sorry, Claude took too long to answer. Try again in a moment."
         if isinstance(error, anthropic.APIConnectionError):
             return OFFLINE_MESSAGE
         # Wrong or revoked (401), or not allowed the model (403).
         if isinstance(error, (anthropic.AuthenticationError, anthropic.PermissionDeniedError)):
             return KEY_NOT_WORKING
         if isinstance(error, anthropic.RateLimitError):
-            return "Sorry, I've had too many requests just now. Try again in a minute."
+            return "Sorry, Claude is asking me to slow down. Try again in a minute."
         if isinstance(error, anthropic.NotFoundError):
             if planning:
                 return ("Sorry, Claude doesn't know the model chosen for planning. Choose another on the settings page, "
@@ -1180,8 +1180,8 @@ class LLMHandler:
                 return "Sorry, my Claude account is out of credit. Top it up at console.anthropic.com."
             if isinstance(status, int) and status < 500:
                 return "Sorry, Claude wouldn't take that request. My log says why."
-            return "Sorry, Claude is having problems at the moment. Try again shortly."
-        return "Sorry, I'm having trouble connecting right now."
+            return "Sorry, Claude had a problem with that. Try again in a moment."
+        return "Sorry, I couldn't get an answer from Claude. Try again in a moment."
 
     def _parse_action(self, user_text: str) -> Optional[Action]:
         """

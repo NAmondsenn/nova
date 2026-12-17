@@ -306,7 +306,7 @@ NO_SPOTIFY = "Signing in needs Spotify, which isn't set up. Choose it under Musi
 # Music and Devices with no satellite at all - a first visit, which isn't something broken.
 NO_SATELLITES = "This needs a satellite, and none has been added. Add one under Satellites."
 # What the page says when Google no longer takes Nova's sign-in, or its client.
-SIGN_IN_AGAIN = "Nova needs signing in to Google again."
+SIGN_IN_AGAIN = "Google needs signing in again."
 CHECK_GOOGLES_KEYS = "Google didn't accept the client ID or secret - check both under Keys."
 GOOGLE_OUT_OF_REACH = "Nova can't reach Google just now."
 
@@ -1717,7 +1717,7 @@ class SettingsPage:
         if session is None:
             return self._not_connected(name)
         if not session.hear_voice(float(speed)):
-            return {"success": False, "message": "Nova's busy - try again in a moment."}
+            return {"success": False, "message": "Nova's busy there. Try again in a moment."}
         logger.info(f"Settings page: {who} heard the speaking speed {speed:g} on the {name} satellite")
         return {"success": True, "message": f"That's being said on {self._said(name)}."}
 

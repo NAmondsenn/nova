@@ -318,12 +318,12 @@ def test_web_searches_are_allowed_longer(llm):
 
 
 @pytest.mark.parametrize("error, spoken", [
-    (anthropic.APITimeoutError, "took too long"),
+    (anthropic.APITimeoutError, "Sorry, Claude took too long to answer. Try again in a moment."),
     (anthropic.APIConnectionError, "can't reach the internet"),
     (anthropic.AuthenticationError, "didn't accept my key"),
-    (anthropic.RateLimitError, "too many requests"),
-    (anthropic.APIStatusError, "having problems"),
-    (ValueError, "trouble connecting"),
+    (anthropic.RateLimitError, "Sorry, Claude is asking me to slow down. Try again in a minute."),
+    (anthropic.APIStatusError, "Sorry, Claude had a problem with that. Try again in a moment."),
+    (ValueError, "Sorry, I couldn't get an answer from Claude. Try again in a moment."),
 ])
 def test_each_kind_of_failure_says_what_went_wrong(llm, error, spoken):
     llm.client = FakeClient(_error(error))
@@ -355,7 +355,7 @@ NO_CREDIT = _refused(anthropic.BadRequestError, 400, "invalid_request_error",
     (_refused(anthropic.BadRequestError, 400, "invalid_request_error", "temperature: not supported"),
      "Sorry, Claude wouldn't take that request. My log says why."),
     (_refused(anthropic.InternalServerError, 529, "overloaded_error", "Overloaded"),
-     "Sorry, Claude is having problems at the moment. Try again shortly."),
+     "Sorry, Claude had a problem with that. Try again in a moment."),
 ])
 def test_a_failure_which_wont_mend_by_itself_says_what_to_do(llm, error, spoken):
     # No credit, a model Anthropic no longer serves and a key without permission were all said

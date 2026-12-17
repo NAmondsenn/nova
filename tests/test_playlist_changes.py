@@ -105,13 +105,13 @@ class FakeSoulSync:
     def remade_playlists(self):
         self.calls.append("remade_playlists")
         if self.down:
-            raise SoulSyncError("SoulSync isn't answering.")
+            raise SoulSyncError("I can't reach SoulSync right now.")
         return list(self.remade)
 
     def mirrors(self):
         self.calls.append("mirrors")
         if self.down:
-            raise SoulSyncError("SoulSync isn't answering.")
+            raise SoulSyncError("I can't reach SoulSync right now.")
         return [dict(mirror) for mirror in self.kept]
 
     def set_append(self, mirror_id):

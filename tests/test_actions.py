@@ -1947,7 +1947,7 @@ def test_theres_nothing_to_send_before_anything_was_said():
 def test_sending_says_when_it_couldnt():
     executor = ActionExecutor(ntfy=FakeNtfy(works=False))
     executor.last_answer = ("asked", "said")
-    assert executor.execute(Action("send_to_phone")).say == "I couldn't reach your notifications."
+    assert executor.execute(Action("send_to_phone")).say == "I can't reach ntfy right now."
     # Nor with nowhere set up to send it.
     assert ActionExecutor(ntfy=FakeNtfy(phone="")).execute(Action("send_to_phone")).ok is False
 
@@ -3332,8 +3332,8 @@ def test_a_result_said_later_is_neither_said_nor_chimed_now():
     timer = ActionResult(True, "Timer set for 10 minutes.")
     assert confirm([later, timer], fallback="Okay.") == ([], ["Timer set for 10 minutes."])
     # A failure is still said.
-    failed = ActionResult.from_reply({"success": False, "message": "SoulSync isn't answering.", "later": True})
-    assert confirm([failed]) == ([], ["SoulSync isn't answering."])
+    failed = ActionResult.from_reply({"success": False, "message": "I can't reach SoulSync right now.", "later": True})
+    assert confirm([failed]) == ([], ["I can't reach SoulSync right now."])
 
 
 def test_tool_listed_only_with_listening():

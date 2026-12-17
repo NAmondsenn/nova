@@ -83,7 +83,7 @@ FIND_ALBUM_LIMIT = 25
 SET_UP = "Add its address on the settings page, under Music, and its key under Keys."
 
 # The reasons said after "I couldn't download X."
-NOT_ANSWERING = "SoulSync isn't answering."
+NOT_ANSWERING = "I can't reach SoulSync right now."
 # An error with no message of SoulSync's own, or an answer that isn't SoulSync's: its REST API switched off, its
 # address pointing at something else, or SoulSync failing.
 ANSWERED_WITH_ERROR = ("SoulSync answered with an error, so its address on the settings page, under Music, "
