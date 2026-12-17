@@ -7,8 +7,10 @@
 # next. Run again on a Mac which has Nova, it is a repair: it installs the code in this folder
 # over what is there, keeps the settings, and asks for no permission a second time.
 #
-# What it does, in order: works out which commit of Nova this folder holds; stops Nova if it is
-# running; runs install.sh, beside it, which does the installing (and is what an update runs,
+# What it does, in order: looks at what Nova needs of this Mac, before anything is written (an
+# Apple silicon Mac, python.org's Python 3.13 and Apple's Command Line Tools: each is named
+# with where to get it, and none is fetched); works out which commit of Nova this folder
+# holds; stops Nova if it is running; runs install.sh, beside it, which does the installing (and is what an update runs,
 # so the two can't drift); notes the commit for the settings page and for updates; and starts
 # Nova. Nothing is downloaded but what install.sh already pins.
 #
@@ -32,6 +34,8 @@ secrets="$config/.env"
 bundle="$HOME/Applications/Nova.app"
 nova="$bundle/Contents/MacOS/Nova"
 uid=$(id -u)
+# python.org's Python 3.13, by its own path, as install.sh has it: the one Nova is built for.
+python=/Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13
 
 # Removed however this ends: the copy of the commit a clone is installed from.
 work=""
@@ -46,6 +50,43 @@ stop_with() {
 
 step() {
     printf '\n== %s\n' "$1"
+}
+
+# What Nova's Mac app needs of this Mac, looked at before anything is written or stopped. The
+# echo canceller's library and the packages are built for Apple silicon alone, so an Intel Mac
+# is refused, and so is a Terminal run as an Intel program, which would install Intel
+# packages on a Mac which could have run Nova. Without the Command Line Tools install.sh
+# can't build Nova.app's own program, and falls back to one macOS names Python, in the
+# microphone's prompt and everywhere else: for an install with the user there, that is a
+# reason to stop and say which line fetches them. An older macOS is only said to be untried.
+check_mac() {
+    local macos major
+    if [ "$uid" = 0 ]; then
+        stop_with "Run this as yourself, without sudo: Nova is installed for the user who runs it. Nothing was installed."
+    fi
+    if [ "$(uname -s)" != Darwin ]; then
+        stop_with "This is the installer for a Mac, and this isn't one. Nothing was installed."
+    fi
+    if [ "$(uname -m)" != arm64 ]; then
+        if [ "$(sysctl -n hw.optional.arm64 2> /dev/null)" = 1 ]; then
+            stop_with "Terminal is running as an Intel program (under Rosetta), and Nova has to be installed without it. Quit Terminal, select it in Finder, choose Get Info, untick Open using Rosetta, then run this again. Nothing was installed."
+        fi
+        stop_with "Nova's Mac app needs a Mac with Apple silicon (an M1 or later), and this one has an Intel processor. Nothing was installed."
+    fi
+    if [ ! -x "$python" ]; then
+        stop_with "Nova needs Python 3.13 from python.org, and this Mac hasn't got it. Download the macOS installer for Python 3.13 (3.13 itself, not a newer one) from https://www.python.org/downloads/macos/ and run it, then run this again. Nothing was installed."
+    fi
+    if ! xcode-select -p > /dev/null 2>&1; then
+        stop_with "Nova needs Apple's Command Line Tools, and this Mac hasn't got them. Nothing was installed. Run this line, wait for its window to finish, then run this installer again: xcode-select --install"
+    fi
+    macos=$(sw_vers -productVersion 2> /dev/null) || macos=""
+    major="${macos%%.*}"
+    case "$major" in
+        "" | *[!0-9]*) major=0 ;;
+    esac
+    if [ "$major" -lt 26 ]; then
+        echo "Nova's Mac app has only been tried on macOS 26. This Mac has macOS ${macos:-(version unknown)}, so some of it may not work here."
+    fi
 }
 
 # Whether this is a commit's id: 40 of 0 to 9 and a to f.
@@ -101,6 +142,8 @@ back_as_it_was() {
         fi
     fi
 }
+
+check_mac
 
 step "Nova's code"
 find_code

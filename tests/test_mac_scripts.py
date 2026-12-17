@@ -1007,3 +1007,14 @@ def test_install_is_bash_3_2(path):
             assert newer not in script
     # Plain ASCII, as each file's header says: the Mac's own bash reads bytes.
     read(path)
+
+
+@pytest.mark.parametrize("name", sorted(name for name in os.listdir(MAC) if name.endswith(".sh")) + ["../deploy_mac.sh"])
+def test_every_mac_script_parses(name):
+    # Read through by bash without running a line: a quote or a bracket left open anywhere
+    # in a script is otherwise found only when a Mac reaches it.
+    parsed = subprocess.run(["bash", "-n", os.path.join(MAC, name)], capture_output=True, text=True)
+    assert parsed.returncode == 0, parsed.stderr
+    # No apostrophe in the words given for an unset variable, which the Mac's bash 3.2 takes
+    # for the start of a quoted string even between double quotes.
+    assert not re.search(r"\$\{\w+:?[-=+?][^}\n]*'", code(os.path.join(MAC, name)))

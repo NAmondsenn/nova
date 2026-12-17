@@ -39,6 +39,7 @@ PYTHON_ORG = "/Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13"
 # makes it, pkill removes it, pgrep finds it.
 STUBS = {
     **SIGNING_STUBS,
+    "id": 'if [ "$1" = -u ]; then echo "${STUB_UID:-$(/usr/bin/id -u)}"; else /usr/bin/id "$@"; fi\n',
     "uname": 'case "$1" in -s) echo "${STUB_SYSTEM:-Darwin}" ;; -m) echo "${STUB_ARCH:-arm64}" ;; esac\n',
     "sysctl": 'echo "${STUB_ARM64:-1}"\n',
     "sw_vers": 'echo "${STUB_MACOS:-26.1}"\n',
@@ -246,7 +247,8 @@ def test_a_folder_which_names_no_commit_installs_nothing(tmp_path):
     assert done.stderr.strip() == ("This folder doesn't say which version of Nova it holds: it is neither a git clone nor a "
                                    "release's download. Get Nova again from its page on GitHub and run this from there. "
                                    "Nothing was installed.")
-    assert not mac.base.exists() and not mac.bundle.exists() and mac.calls() == []
+    assert not mac.base.exists() and not mac.bundle.exists()
+    assert {call.split(" ")[0] for call in mac.calls()} <= {"id", "uname", "xcode-select", "sw_vers"}
 
 
 def test_run_again_it_is_a_repair_which_builds_nothing_and_asks_macos_nothing(tmp_path):
@@ -318,3 +320,59 @@ def test_it_waits_for_an_update_which_is_being_installed(tmp_path):
     assert waited.stderr.strip() == ("Nova is installing an update on this Mac right now. Give it a few minutes, then run "
                                      "this again. Nothing was changed.")
     assert (mac.app / "satellite.py").read_text() == "the update's\n" and mac.calls("pkill") == []
+
+
+NO_PYTHON = ("Nova needs Python 3.13 from python.org, and this Mac hasn't got it. Download the macOS installer for Python "
+             "3.13 (3.13 itself, not a newer one) from https://www.python.org/downloads/macos/ and run it, then run this "
+             "again. Nothing was installed.")
+NO_TOOLS = ("Nova needs Apple's Command Line Tools, and this Mac hasn't got them. Nothing was installed. Run this line, "
+            "wait for its window to finish, then run this installer again: xcode-select --install")
+
+
+@pytest.mark.parametrize("wrong, sentence", [
+    ({"STUB_ARCH": "x86_64", "STUB_ARM64": "0"},
+     "Nova's Mac app needs a Mac with Apple silicon (an M1 or later), and this one has an Intel processor. Nothing was "
+     "installed."),
+    ({"STUB_ARCH": "x86_64", "STUB_ARM64": "1"},
+     "Terminal is running as an Intel program (under Rosetta), and Nova has to be installed without it. Quit Terminal, "
+     "select it in Finder, choose Get Info, untick Open using Rosetta, then run this again. Nothing was installed."),
+    ({"STUB_SYSTEM": "Linux"}, "This is the installer for a Mac, and this isn't one. Nothing was installed."),
+    ({"STUB_UID": "0"},
+     "Run this as yourself, without sudo: Nova is installed for the user who runs it. Nothing was installed."),
+    ({"STUB_NO_TOOLS": "1"}, NO_TOOLS),
+    ("no python", NO_PYTHON)])
+def test_what_the_mac_lacks_is_said_before_anything_is_written(tmp_path, wrong, sentence):
+    # An Intel Mac got as far as an echo canceller it can't load; a Mac without the Command
+    # Line Tools got a Nova.app which macOS calls Python; neither was told.
+    mac = Mac(tmp_path)
+    mac.has_password()
+    if wrong == "no python":
+        (mac.stubs / "python3.13").unlink()
+        wrong = {}
+    before = sorted(str(path) for path in mac.home.rglob("*"))
+    refused = mac.run(**wrong)
+    assert refused.returncode == 1
+    assert refused.stderr.strip() == sentence and refused.stdout == ""
+    assert sorted(str(path) for path in mac.home.rglob("*")) == before
+    # Nothing was run but the looks themselves.
+    assert {call.split(" ")[0] for call in mac.calls()} <= {"id", "uname", "sysctl", "xcode-select"}
+    assert "python3" not in mac.log.read_text() and "git" not in mac.log.read_text()
+
+
+@pytest.mark.parametrize("macos, warned", [("15.6.1", True), ("13.0", True), ("26.0", False), ("27.1", False)])
+def test_an_older_macos_is_warned_as_untried_and_installed_all_the_same(tmp_path, macos, warned):
+    mac = Mac(tmp_path)
+    mac.has_password()
+    done = mac.run(STUB_MACOS=macos)
+    assert done.returncode == 0, done.stdout + done.stderr
+    warning = f"Nova's Mac app has only been tried on macOS 26. This Mac has macOS {macos}, so some of it may not work here."
+    assert (warning in done.stdout) is warned
+    assert mac.running()
+
+
+def test_the_checks_come_before_the_code_is_looked_at_or_anything_is_stopped():
+    script = SETUP.read_text()
+    run = script[script.index("\ncheck_mac\n"):]
+    assert run.index("\ncheck_mac\n") < run.index("\nfind_code\n") < run.index("stop_nova") < run.index("install.sh")
+    # python.org's 3.13 by its own path, as install.sh has it: never whichever python3 is first on the PATH.
+    assert f"python={PYTHON_ORG}\n" in script and f"python={PYTHON_ORG}\n" in (MAC / "install.sh").read_text()
