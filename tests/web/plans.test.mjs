@@ -345,3 +345,35 @@ test("a note is shown without what was said over the list", async () => {
   assert.equal(nodes.notice.hidden, true);
   assert.equal(nodes.note.hidden, false);
 });
+
+// What is said when there's no answer to draw.
+
+test("Nova out of reach is said as the other pages say it", async () => {
+  const page = await drawn(async () => { throw new TypeError("no network"); });
+  assert.equal(page.message, "Couldn't reach Nova. Try again in a moment.");
+  assert.equal(page.link, null);
+  assert.equal(page.rows, null);
+});
+
+test("not logged in through the proxy, the page says to log in first, with the way there", async () => {
+  const page = await drawn(answering({ success: false, message: "Log in first." }, 401));
+  assert.equal(page.message, "Log in first, then open your plans again.");
+  assert.equal(page.link, "Log in");
+  assert.equal(page.linkTo, "/");
+});
+
+test("a Tailscale login which isn't let in is told so, not told to log in", async () => {
+  // There is nothing to log in to at the Tailscale address: the same refusal waits there, in words
+  // which say what to change.
+  const page = await drawn(async () => ({ ok: false, status: 403, json: async () => { throw new SyntaxError("not JSON"); } }));
+  assert.equal(page.message, "This Tailscale login isn't let in. The settings page says what to change.");
+  assert.equal(page.link, "Open the settings page");
+  assert.equal(page.linkTo, "/");
+});
+
+test("a plan which isn't there is said, with the way back to the list", async () => {
+  const page = await drawn(answering({ success: false, message: "There's no plan by that name." }, 404), "#gone.md");
+  assert.equal(page.message, "There's no plan by that name.");
+  assert.equal(page.link, "See your plans");
+  assert.equal(page.linkTo, "#");
+});

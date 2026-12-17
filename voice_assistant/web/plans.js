@@ -9,7 +9,8 @@
 // runs no script, rather than set as a page's HTML.
 //
 // Through NPM, /api/plans needs the settings page's login, which this page hasn't a form
-// for: refused, it says so and links to the settings page to log in there.
+// for: refused, it says so and links to the settings page to log in there. At the Tailscale
+// address there is no login: a Tailscale login not let in is told that instead.
 
 "use strict";
 
@@ -204,14 +205,20 @@
       response = await fetch(address, { cache: "no-store", credentials: "same-origin" });
     } catch {
       if (mine !== current) return null;
-      say("Nova can't be reached just now. Try again in a moment.");
+      say("Couldn't reach Nova. Try again in a moment.");
       return null;
     }
     // A newer view has been asked for since: this answer is out of date, and says nothing.
     if (mine !== current) return null;
-    // 401 through NPM without a login, 403 on the tailnet for a login not let in.
-    if (response.status === 401 || response.status === 403) {
-      say("Log in to Nova's page first, then open your plans again.", "/", "Log in");
+    // Through NPM without a login: the settings page has the form.
+    if (response.status === 401) {
+      say("Log in first, then open your plans again.", "/", "Log in");
+      return null;
+    }
+    // On the tailnet for a login not let in. There's nothing to log in to: the settings page's
+    // address answers that login with what to add, and where.
+    if (response.status === 403) {
+      say("This Tailscale login isn't let in. The settings page says what to change.", "/", "Open the settings page");
       return null;
     }
     if (response.status === 404) {
