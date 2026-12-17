@@ -223,7 +223,13 @@ move_to_newest_release() {
             # somebody trying something, which --no-pull is for.
             branch=$(as_user git -C "$PROJECT_DIRECTORY" rev-parse --abbrev-ref HEAD)
             if [ "$branch" != "main" ] && as_user git -C "$PROJECT_DIRECTORY" symbolic-ref -q HEAD > /dev/null; then
-                needs_you "${whose} code is on ${branch}, not main." "${as_owner}git -C ${PROJECT_DIRECTORY} checkout main"
+                # With no main of its own, "checkout main" would make one at origin's newest commit,
+                # moving the code past the release; "-b" names the commit it is on, and moves nothing.
+                local to_main="checkout -b main"
+                if as_user git -C "$PROJECT_DIRECTORY" show-ref --verify -q refs/heads/main; then
+                    to_main="checkout main"
+                fi
+                needs_you "${whose} code is on ${branch}, not main." "${as_owner}git -C ${PROJECT_DIRECTORY} ${to_main}"
                 exit 1
             fi
             if ! as_user git -C "$PROJECT_DIRECTORY" merge-base --is-ancestor "$from" "$TARGET_COMMIT"; then

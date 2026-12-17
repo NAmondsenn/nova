@@ -1576,13 +1576,86 @@ def test_a_branch_with_a_name_other_than_main_needs_you_whatever_is_followed(tmp
     assert git(clone, "rev-parse", "HEAD") == one
 
 
-def test_following_every_change_a_clone_on_no_branch_needs_you_as_it_did(tmp_path):
+def at_a_tag(tmp_path, origin, tag="v1.0.0"):
+    """A clone made at a release's tag, which is how a release is installed: on no branch, with no main of its own."""
+    clone = tmp_path / "at-tag"
+    subprocess.run(["git", "clone", "-q", "--branch", tag, str(origin), str(clone)], check=True, capture_output=True)
+    assert git(clone, "for-each-ref", "refs/heads") == ""
+    return clone
+
+
+@pytest.mark.parametrize("settings", ["updates:\n  follow: every_change\n", "music:\n  player: navidrome\n"],
+                         ids=["every change said", "every change by having no line"])
+def test_following_every_change_a_clone_made_at_a_releases_tag_moves_to_the_head_of_main(tmp_path, settings):
+    # It was refused as "on HEAD, not main" with "git checkout main" to paste, which on such a
+    # clone makes a main at origin's newest commit: the code moved by hand with nothing installed
+    # for it and nowhere noted to go back to, and the next press said "Already up to date."
     seed, origin, clone, one = brain_world(tmp_path)
-    publish(seed, origin, "two")
+    made = release(seed, origin, "1.0.0")
+    at_tag = at_a_tag(tmp_path, origin)
+    head = publish(seed, origin, "work in progress")
+    follows(tmp_path, at_tag, settings)
+    process, folder, status = run_brain_script(tmp_path, at_tag)
+    assert status["state"] == "ready", process.stderr
+    assert (status["from"], status["to"]) == (made, head) and git(at_tag, "rev-parse", "HEAD") == head
+    # With the release to go back to, the new code's own steps run, and nothing left to paste.
+    assert (folder / "previous").read_text().strip() == made
+    assert f"--no-pull --no-restart from={made} head={head}" in (tmp_path / "data" / "stub.log").read_text()
+    assert "needs_you" not in status
+    # Still on no branch: no main was made behind its back.
+    assert git(at_tag, "for-each-ref", "refs/heads") == ""
+    # And pressed again, it is where the head is.
+    process, folder, status = run_brain_script(tmp_path, at_tag)
+    assert (status["state"], status["from"]) == ("current", head)
+
+
+def test_following_every_change_a_commit_of_main_checked_out_by_hand_is_moved_on_as_any_other(tmp_path):
+    # What "on HEAD, not main" was first written for. A press is the asking, and it is the whole
+    # update, with where it came from noted; the clone's own main is left where it was.
+    seed, origin, clone, one = brain_world(tmp_path)
+    two = publish(seed, origin, "two")
     git(clone, "checkout", "-q", "--detach")
     process, folder, status = run_brain_script(tmp_path, clone)
+    assert status["state"] == "ready", process.stderr
+    assert git(clone, "rev-parse", "HEAD") == two and (folder / "previous").read_text().strip() == one
+    assert git(clone, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD" and git(clone, "rev-parse", "main") == one
+
+
+@pytest.mark.parametrize("releases", [True, False], ids=["following releases", "following every change"])
+def test_on_no_branch_a_commit_which_isnt_on_main_needs_you_and_nothing_moves(tmp_path, releases):
+    # Taking a clone on no branch is safe because of the test which follows it: only code that
+    # leads to where the update goes is moved.
+    seed, origin, clone, one = brain_world(tmp_path)
+    release(seed, origin, "1.0.0")
+    git(clone, "checkout", "-q", "--detach")
+    mine = brain_commit(clone, "mine")
+    if releases:
+        follows(tmp_path, clone)
+    process, folder, status = run_brain_script(tmp_path, clone)
     assert status["state"] == "needs_you"
-    assert status["needs_you"][0]["why"] == "The brain's code is on HEAD, not main." + ON_THE_BRAIN
+    assert status["needs_you"] == [{"why": "The brain's code has gone its own way, so it wasn't updated." + ON_THE_BRAIN,
+                                    "command": as_owner(clone, "log --oneline -3")}]
+    assert git(clone, "rev-parse", "HEAD") == mine and not (folder / "previous").exists()
+
+
+def test_a_named_branch_with_no_main_to_go_to_is_given_a_command_which_moves_nothing(tmp_path):
+    # A branch made in a clone installed at a tag: "git checkout main" there makes a main at
+    # origin's newest commit, as it did for a clone on no branch.
+    seed, origin, clone, one = brain_world(tmp_path)
+    made = release(seed, origin, "1.0.0")
+    at_tag = at_a_tag(tmp_path, origin)
+    git(at_tag, "checkout", "-q", "-b", "work")
+    head = publish(seed, origin, "work in progress")
+    process, folder, status = run_brain_script(tmp_path, at_tag)
+    assert status["needs_you"] == [{"why": "The brain's code is on work, not main." + ON_THE_BRAIN,
+                                    "command": as_owner(at_tag, "checkout -b main")}]
+    # Done, as the clone's owner, the code is where it was, on a main of its own...
+    git(at_tag, "checkout", "-q", "-b", "main")
+    assert git(at_tag, "rev-parse", "HEAD") == made
+    # ...and the next press is a whole update, with the way back noted.
+    process, folder, status = run_brain_script(tmp_path, at_tag)
+    assert (status["state"], status["to"]) == ("ready", head), process.stderr
+    assert (folder / "previous").read_text().strip() == made
 
 
 @pytest.mark.parametrize("settings", ["updates:\n  follow: main\n", "updates: [\n"],
@@ -1780,6 +1853,45 @@ def test_by_hand_as_root_on_the_brain_it_is_all_done_as_the_clones_owner(tmp_pat
     owner = pwd.getpwuid(clone.stat().st_uid).pw_name
     assert ("The brain's code has gone its own way, so it wasn't updated. (To put it right, run: "
             f"runuser -u {owner} -- git -C {clone} log --oneline -3)") in process.stdout
+
+
+def at_a_tag_by_hand(tmp_path):
+    """An install to update by hand which was made at a release's tag: on no branch, with no main of its own."""
+    origin, _ = update_clone(tmp_path, {"VERSION": "1.0.0\n"})
+    git(origin, "tag", "v1.0.0")
+    clone = tmp_path / "installed"
+    subprocess.run(["git", "clone", "-q", "--branch", "v1.0.0", str(origin), str(clone)], check=True,
+                   capture_output=True)
+    python = clone / "venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text(READS_SETTINGS)
+    python.chmod(0o755)
+    (tmp_path / "config").mkdir(exist_ok=True)
+    return origin, clone
+
+
+def test_by_hand_following_every_change_on_no_branch_stops_at_gits_own_word_with_nothing_moved(tmp_path):
+    # The pull is of the branch the clone is on, and it is on none. Safe as it is: nothing moves.
+    origin, clone = at_a_tag_by_hand(tmp_path)
+    unreleased(origin)
+    before = git(clone, "rev-parse", "HEAD")
+    process, _ = run_update(tmp_path, clone, None, args=("--no-restart",))
+    assert process.returncode != 0
+    assert "not currently on a branch" in process.stdout
+    assert git(clone, "rev-parse", "HEAD") == before and git(clone, "for-each-ref", "refs/heads") == ""
+
+
+def test_by_hand_a_named_branch_with_no_main_to_go_to_is_given_a_command_which_moves_nothing(tmp_path):
+    origin, clone = at_a_tag_by_hand(tmp_path)
+    git(clone, "checkout", "-q", "-b", "work")
+    released(origin, "1.0.1")
+    before = git(clone, "rev-parse", "HEAD")
+    (tmp_path / "config" / "config.yaml").write_text("updates:\n  follow: releases\n")
+    process, _ = run_update(tmp_path, clone, None, args=("--no-restart",))
+    assert process.returncode == 1
+    assert ("The brain's code is on work, not main. (To put it right, run: "
+            f"git -C {clone} checkout -b main)") in process.stdout
+    assert git(clone, "rev-parse", "HEAD") == before
 
 
 def test_a_callers_run_reads_nothing_of_what_is_followed(tmp_path):

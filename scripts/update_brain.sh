@@ -163,13 +163,20 @@ else
 fi
 
 branch=$(git -C "$project" rev-parse --abbrev-ref HEAD)
-# A clone made at a release's tag is on no branch, which is how a release is installed, so one
-# following releases is moved along as it is. On a branch with a name, somebody is trying
-# something, whatever is followed.
-on_no_branch=false
-git -C "$project" symbolic-ref -q HEAD > /dev/null || on_no_branch=true
-if [ "$branch" != "main" ] && ! { [ "$follow" = "releases" ] && [ "$on_no_branch" = true ]; }; then
-    refuse "The brain's code is on ${branch}, not main." "$(git_command checkout main)"
+# A clone made at a release's tag is on no branch, which is how a release is installed, and
+# so is a commit checked out by hand. Either is moved along as it is, whatever is followed:
+# the test below this only lets code through which leads to where the update goes, and the
+# move is the whole update, with where it came from noted. It is never refused with a command
+# to paste, as "checkout main" on a clone with no main of its own makes one at origin's newest
+# commit: the code moved by hand, with nothing installed for it and nowhere to go back to.
+# On a branch with a name, somebody is trying something, whatever is followed.
+if [ "$branch" != "main" ] && git -C "$project" symbolic-ref -q HEAD > /dev/null; then
+    if git -C "$project" show-ref --verify -q refs/heads/main; then
+        refuse "The brain's code is on ${branch}, not main." "$(git_command checkout main)"
+    fi
+    # With no main to go to, for the same reason: this names the commit it is on as main, and
+    # moves nothing, for the next press to update as any other.
+    refuse "The brain's code is on ${branch}, not main." "$(git_command checkout -b main)"
 fi
 if [ -n "$(git -C "$project" status --porcelain --untracked-files=no)" ]; then
     refuse "The brain's code has local changes, so it wasn't updated." "$(git_command status)"
