@@ -1575,7 +1575,7 @@ const MUSIC_IN = [
     music_in: "nova", music_in_offered: true, music_in_missing: false },
 ];
 const musicIn = (row) => row.querySelectorAll("label").find((one) => one.textContent.startsWith("Play music in"));
-const NEEDS = "Feishin needs its remote control turned on and its password in Nova's .env on this computer.";
+const NEEDS = "Feishin needs its remote control turned on and its password in Nova's .env on that computer.";
 
 test("a computer which can play in Feishin has the choice, as the brain says it is", async () => {
   const shown = page({ state: { ...STATE, satellites: MUSIC_IN, satellite: null } });

@@ -1502,7 +1502,7 @@ function showSatellites(state) {
     }
     if (satellite.music_in_missing) {
       actions.append(element("span",
-        "Feishin needs its remote control turned on and its password in Nova's .env on this computer.", "detail"));
+        "Feishin needs its remote control turned on and its password in Nova's .env on that computer.", "detail"));
     }
     // The keys a push-to-talk computer listens on, typed as "Ctrl+Alt+N" and sent as it's left, as the
     // names are: the brain says why if it isn't one, and the rows are drawn again whatever it says. An
