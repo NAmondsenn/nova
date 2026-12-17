@@ -2884,7 +2884,7 @@ def test_the_conversation_settings_are_on_the_page_used_straight_away(files):
             "conversation.dip_level": ("How far a reply turns down when you talk", 0.3),
             "conversation.bigger_model": ("Model for planning", "claude-sonnet-5-5"),
             "conversation.switch_itself": ("Nova may move up by itself", True),
-            "conversation.history_exchanges": ("Most exchanges remembered", 100)}
+            "conversation.history_exchanges": ("Most turns a conversation remembers", 100)}
     page, running = _running(files)
     shown = {setting["key"]: setting for setting in page.state()["settings"]}
     for key, (label, value) in rows.items():

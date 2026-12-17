@@ -228,7 +228,7 @@ EDITABLE = [
     ("conversation", "dip_level", "How far a reply turns down when you talk", "now"),
     ("conversation", "bigger_model", "Model for planning", "now"),
     ("conversation", "switch_itself", "Nova may move up by itself", "now"),
-    ("conversation", "history_exchanges", "Most exchanges remembered", "now"),
+    ("conversation", "history_exchanges", "Most turns a conversation remembers", "now"),
     # Read as a plan is written or saved, so a save is used at once.
     ("plans", "enabled", "Write up plans from conversations when you ask", "now"),
     ("plans", "repository", "The vault's git address", "now"),
