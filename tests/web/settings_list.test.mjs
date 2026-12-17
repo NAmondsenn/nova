@@ -629,8 +629,9 @@ test("the updates line says how many machines are behind, or what needs him", ()
   assert.equal(said("updates", machines("behind", "behind", "updating")), "2 behind, 1 updating");
   assert.deepEqual(line("updates", machines("current", "failed")), { text: "The m1 needs you for its update", warn: true });
   // One which takes no update is counted, a Mac among them: it once had a state of its own, counted as nothing to do.
-  assert.equal(said("updates", machines("current", "old")), "1 to update by hand");
-  assert.equal(said("updates", machines("behind", "old", "old")), "1 behind, 2 to update by hand");
+  // In the row's own words for it, "set it up again once".
+  assert.equal(said("updates", machines("current", "old")), "1 to set up again");
+  assert.equal(said("updates", machines("behind", "old", "old")), "1 behind, 2 to set up again");
 });
 
 test("a machine whose update failed or needs him is flagged, the brain as well as a satellite", () => {
