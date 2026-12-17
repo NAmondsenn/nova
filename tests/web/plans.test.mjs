@@ -108,6 +108,14 @@ test("a very long line is drawn whole, and escaped", () => {
   assert.equal(bold.length, "<p><strong></strong></p>".length + 100000);
 });
 
+test("the settings page's Plans section opens the plans, and the plans page's Nova leads back", () => {
+  const web = (name) => readFileSync(new URL(`../../voice_assistant/web/${name}`, import.meta.url), "utf8");
+  const settings = web("settings.html");
+  const section = settings.slice(settings.indexOf('id="section-plans"'), settings.indexOf('id="section-notifications"'));
+  assert.ok(section.includes('<a class="button quiet" href="/plans">Open your plans</a>'));
+  assert.ok(web("plans.html").includes('<a href="/">Nova</a>'));
+});
+
 // A note written or edited by hand: the page lists every note in the folder, not only Nova's own.
 
 test("a numbered list is drawn as one, not run together into a paragraph", () => {

@@ -60,6 +60,14 @@ header { margin-bottom: 22px; }
   text-transform: uppercase;
 }
 
+/* "Nova" leads back to the settings page, and looks as it did before it led anywhere. */
+.kicker a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.kicker a:hover, .kicker a:focus-visible { text-decoration: underline; }
+
 h1 {
   margin: 2px 0 0;
   font-size: 34px;
