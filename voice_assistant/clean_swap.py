@@ -98,13 +98,14 @@ NO_ADMIN_ASKED = NO_ADMIN
 NO_NAVIDROME = "Navidrome isn't set up"
 STILL_LISTED = "Navidrome still lists it"
 NOT_IN_TIME = "SoulSync didn't bring another copy in time"
-STOPPED_WAITING = "the check was stopped before another copy came"
+STOPPED_WAITING = "the library check was stopped before another copy came"
 NOT_SAVED = "Nova couldn't save the swap's progress"
 NAVIDROME_UNASKED = "Navidrome couldn't be asked"
 ALREADY_SWAPPING = "Nova is already swapping it"
 WENT_WRONG = "something went wrong part way, so Nova carries it on later"
 # A restart came between moving the copy and saving where it went: never guessed at.
-WHERE_NOT_SAVED = f"set aside, but where wasn't saved - look in {HELD}"
+# The page's name for the folder, with its own, as this is where it has to be found.
+WHERE_NOT_SAVED = f"set aside, but where wasn't saved - look in the holding folder ({HELD})"
 
 # The steps of a swap, saved as each starts, so a restart carries it on from there: moving the
 # copy into .nova-held, waiting for Navidrome to stop listing it, having SoulSync forget it,
@@ -1344,7 +1345,7 @@ class Swapper:
                 try:
                     self.store.discard("unsure", copy_id)
                 except (OSError, ValueError) as e:
-                    logger.error(f"Couldn't take {swap['name']} off the unsure list: {type(e).__name__}")
+                    logger.error(f"Couldn't take {swap['name']} off the Unsure list: {type(e).__name__}")
             if kind == "swapped" and swap.get("fetch") is False:
                 # Taken out, whether or not it was noted for the check to take out.
                 for saved in swap.get("held") or ():
@@ -1363,13 +1364,13 @@ class Swapper:
                 try:
                     self.store.discard("couldnt", swap["song_id"])
                 except (OSError, ValueError) as e:
-                    logger.error(f"Couldn't take {swap['name']} off the couldn't swap list: {type(e).__name__}")
+                    logger.error(f"Couldn't take {swap['name']} off the Couldn't swap list: {type(e).__name__}")
             if swap.get("song_id"):
                 # Ears listed an unsure song as it was heard; swapped or left out, it mustn't stay there.
                 try:
                     self.store.discard("unsure", swap["song_id"])
                 except (OSError, ValueError) as e:
-                    logger.error(f"Couldn't take {swap['name']} off the unsure list: {type(e).__name__}")
+                    logger.error(f"Couldn't take {swap['name']} off the Unsure list: {type(e).__name__}")
             if kind == "swapped" and (swap.get("retry") or swap.get("fetch") is False) and swap.get("held"):
                 # The copies stay held, and listed - it's the only record of where they are.
                 extra.setdefault("held", deepcopy(swap["held"]))
@@ -1393,7 +1394,7 @@ class Swapper:
             try:
                 self.store.discard("unsure", song_id)
             except (OSError, ValueError) as e:
-                logger.error(f"Couldn't take {name} off the unsure list: {type(e).__name__}")
+                logger.error(f"Couldn't take {name} off the Unsure list: {type(e).__name__}")
         try:
             self.store.add(kind, name, reason, song_id=song_id, **extra)
         except (OSError, TypeError, ValueError) as e:

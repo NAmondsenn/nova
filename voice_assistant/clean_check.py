@@ -79,10 +79,10 @@ NO_NAVIDROME = ("Checking the library needs Navidrome, which isn't set up. "
                 "Add its address and user under Music, and its password under Keys.")
 SWITCHED_OFF = ("Keeping clean songs out is switched off. Switch on \"Keep clean songs out of the library\" "
                 "under Music, to check the library.")
-WENT_WRONG = "Something went wrong part way through the check, so it stopped."
-PAUSED = "Navidrome couldn't be reached, so the check stopped here and carries on next time."
+WENT_WRONG = "Something went wrong part way through the library check, so it stopped."
+PAUSED = "Navidrome couldn't be reached, so the library check stopped here and carries on next time."
 # Songs in a row couldn't be heard, so every song after would fail the same way (see Ears.listening_broken).
-LISTENING_BROKEN = "Listening isn't working ({reason}), so the check stopped here and carries on next time."
+LISTENING_BROKEN = "Listening isn't working ({reason}), so the library check stopped here and carries on next time."
 
 
 def out_of_reach(error: Exception) -> bool:
@@ -252,7 +252,7 @@ class CleanCheck:
                                   "queue": None, "error": None}
                 self._save()
                 logger.info("The paused library check was dropped")
-                return {"success": True, "message": "The paused check is dropped."}
+                return {"success": True, "message": "The paused library check is dropped."}
             if self._thread is None:
                 return {"success": False, "message": "The library check isn't running."}
             self._stop_asked.set()
@@ -411,7 +411,7 @@ class CleanCheck:
             # is 0, so the weekly note doesn't count it as a swap.
             if tries:
                 self._store.add("swapped", name, "put back on your word; the copies its tries brought are in "
-                                ".nova-held", song_id=entry["song_id"], held=tries, at=0)
+                                "the holding folder", song_id=entry["song_id"], held=tries, at=0)
             else:
                 self._store.add("swapped", name, "put back on your word", song_id=entry["song_id"], at=0)
             self._store.discard("only_clean", entry["song_id"])
@@ -589,7 +589,7 @@ class CleanCheck:
         try:
             # Listed before the Left out entry goes, so a list which can't be saved loses no held copy. Its time is
             # 0, so the weekly note doesn't count it as Nova's swap.
-            self._store.add("swapped", name, "an explicit copy is already in the library", song_id=entry["song_id"],
+            self._store.add("swapped", name, "the explicit version is already in the library", song_id=entry["song_id"],
                             held=entry["held"], at=0)
             self._store.discard("only_clean", entry["song_id"])
         except OSError as e:
@@ -620,8 +620,8 @@ class CleanCheck:
                     self._ended()
                     return None
                 self._pause(PAUSED if out_of_reach(e) else
-                            f"Navidrome couldn't list the songs ({why}), so the check stopped here and "
-                            f"carries on next time.")
+                            f"Navidrome couldn't list the songs ({why}), so the library check stopped "
+                            f"here and carries on next time.")
                 return None
             if queue is None:
                 self._ended()

@@ -677,7 +677,7 @@ def test_a_swap_stopped_as_nova_stops_leaves_its_song_to_be_heard_again(make_che
 # Failures
 
 UNREACHABLE = Verdict("not_judged", 0, 0, "couldn't reach Navidrome (ConnectionError)")
-PAUSED = "Navidrome couldn't be reached, so the check stopped here and carries on next time."
+PAUSED = "Navidrome couldn't be reached, so the library check stopped here and carries on next time."
 
 
 def test_a_library_out_of_reach_is_listed_again_each_minute_then_carried_on_next_time(make_check, store):
@@ -759,7 +759,7 @@ def test_a_library_which_answers_with_an_error_isnt_listed_again_till_next_time(
 
     assert check.fakes.waits == [] and state["paused"] is True
     assert state["error"] == ("Navidrome couldn't list the songs (Wrong username or password), "
-                              "so the check stopped here and carries on next time.")
+                              "so the library check stopped here and carries on next time.")
 
 
 def test_a_song_heard_while_navidrome_is_out_of_reach_is_heard_again_each_minute(make_check):
@@ -808,8 +808,8 @@ def test_a_check_whose_listening_isnt_working_pauses_with_its_queue_and_says_why
 
     assert ears.heard == ["a1", "b1"]
     assert state["paused"] is True and state["done"] == 2
-    assert state["error"] == ("Listening isn't working (the listening stopped part way through), so the check "
-                              "stopped here and carries on next time.")
+    assert state["error"] == ("Listening isn't working (the listening stopped part way through), so the "
+                              "library check stopped here and carries on next time.")
     assert [song["id"] for song in store.check()["queue"]] == ["c1", "d1", "e1"]
 
 
@@ -831,7 +831,7 @@ def test_stop_drops_a_paused_check_so_the_next_starts_afresh(make_check, store):
                       "queue": [SICKO, ENDLESS], "last_finished": 1763000000.0, "error": PAUSED})
     check = make_check()
 
-    assert check.stop() == {"success": True, "message": "The paused check is dropped."}
+    assert check.stop() == {"success": True, "message": "The paused library check is dropped."}
 
     state = check.state()
     assert state["paused"] is False and state["error"] is None and state["last_finished"] == 1763000000.0
@@ -900,7 +900,7 @@ def test_a_surprise_part_way_ends_the_check_with_a_sentence(make_check):
     check.fakes.library.on_album = odd
     check.start()
 
-    assert finished(check)["error"] == "Something went wrong part way through the check, so it stopped."
+    assert finished(check)["error"] == "Something went wrong part way through the library check, so it stopped."
 
 
 def test_one_songs_surprise_doesnt_end_the_check(make_check):
@@ -1043,7 +1043,7 @@ def test_put_back_keeps_the_try_copies_listed_as_held_and_out_of_the_weeks_count
     # counts what went on the lists that week, doesn't count a put back as a swap.
     [entry] = store.listed("swapped")
     assert entry["song_id"] == "e1" and entry["at"] == 0
-    assert entry["reason"].startswith("put back on your word")
+    assert entry["reason"] == "put back on your word; the copies its tries brought are in the holding folder"
     assert [saved["held"] for saved in entry["held"]] == ["Artist/One/try.mp3"]
     assert os.path.exists(os.path.join(music, HELD, "Artist/One/try.mp3"))
 
@@ -1255,7 +1255,7 @@ def test_a_left_out_song_with_an_explicit_copy_in_the_library_now_isnt_asked_for
     assert check.fakes.swapper.retries == []
     assert store.listed("only_clean") == []
     [entry] = store.listed("swapped")
-    assert (entry["name"], entry["reason"]) == ("A - Song", "an explicit copy is already in the library")
+    assert (entry["name"], entry["reason"]) == ("A - Song", "the explicit version is already in the library")
     # Its copies stay held, and listed: the only record of where they are. Not counted as this week's swap.
     assert entry["held"][0]["held"] == "A/l1.mp3" and entry["at"] == 0
 

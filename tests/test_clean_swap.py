@@ -1451,7 +1451,7 @@ def test_a_restart_between_moving_a_rejected_copy_and_saving_where_leaves_the_or
     assert _gone(music) and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
     assert read(music, other) == b"unsure b" and store.swaps() == []
     [entry] = store.listed("only_clean")
-    assert entry["reason"] == f"set aside, but where wasn't saved - look in {HELD}"
+    assert entry["reason"] == f"set aside, but where wasn't saved - look in the holding folder ({HELD})"
     assert entry["kept"] == []
 
 
@@ -1549,8 +1549,8 @@ def test_a_swap_saved_as_putting_the_original_back_by_an_earlier_nova_leaves_eve
     assert _gone(music) and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
     assert read(music, SECOND_HELD) == b"unsure a" and store.swaps() == []
     assert store.listed("only_clean")[0]["reason"] == "couldn't check the copy SoulSync brought: listening took too long"
-    assert swapper.said == [("kitchen", "endless by Gunna isn't plainly explicit, so I've left it out. I couldn't get an "
-                                        "explicit copy: listening took too long.")]
+    assert swapper.said == [("kitchen", "endless by Gunna isn't plainly explicit, so I've left it out. I couldn't get the "
+                                        "explicit version: listening took too long.")]
     assert "has been downloaded" not in swapper.said[0][1]
 
 
@@ -1721,8 +1721,8 @@ def test_a_restart_past_the_limit_leaves_the_song_out(make_swapper, music, store
     assert swapper.fakes.soulsync.unwished == ["deezer-1"]
     assert _gone(music) and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
     assert store.swaps() == [] and store.listed("only_clean")[0]["reason"] == "SoulSync didn't bring another copy in time"
-    assert swapper.said == [("kitchen", "endless by Gunna isn't plainly explicit, so I've left it out. I couldn't get an "
-                                        "explicit copy: SoulSync didn't bring another copy in time.")]
+    assert swapper.said == [("kitchen", "endless by Gunna isn't plainly explicit, so I've left it out. I couldn't get the "
+                                        "explicit version: SoulSync didn't bring another copy in time.")]
 
 
 def test_each_swap_carried_on_is_told_of_as_it_begins_and_ends(make_swapper, music, store):
@@ -1820,7 +1820,7 @@ def test_a_restart_between_moving_and_saving_where_says_where_to_look(make_swapp
     swapper.resume()
 
     assert store.swaps() == []
-    assert store.listed("couldnt")[0]["reason"] == f"set aside, but where wasn't saved - look in {HELD}"
+    assert store.listed("couldnt")[0]["reason"] == f"set aside, but where wasn't saved - look in the holding folder ({HELD})"
     # Never guessed at: nothing is moved.
     assert read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
     assert not os.path.exists(os.path.join(music, ENDLESS_REL))
@@ -1990,9 +1990,10 @@ def test_a_restart_between_moving_a_later_copy_and_saving_it_leaves_everything_h
     assert _gone(music) and read(music, f"{HELD}/{ENDLESS_REL}") == b"clean endless"
     assert read(music, f"{HELD}/Gunna/The Last Wun/endless (2).mp3") == b"clean try 1"
     assert store.swaps() == []
-    assert store.listed("only_clean")[0]["reason"] == f"set aside, but where wasn't saved - look in {HELD}"
-    assert swapper.said == [("kitchen", f"endless by Gunna isn't plainly explicit, so I've left it out. I couldn't get an "
-                                        f"explicit copy: set aside, but where wasn't saved - look in {HELD}.")]
+    assert store.listed("only_clean")[0]["reason"] == f"set aside, but where wasn't saved - look in the holding folder ({HELD})"
+    assert swapper.said == [("kitchen", f"endless by Gunna isn't plainly explicit, so I've left it out. I couldn't get the "
+                                        f"explicit version: set aside, but where wasn't saved - look in the holding "
+                                        f"folder ({HELD}).")]
 
 
 # What's said of a download's swap
@@ -2001,7 +2002,7 @@ def test_a_restart_between_moving_a_later_copy_and_saving_it_leaves_everything_h
     (Outcome("swapped"), "endless by Gunna has been downloaded."),
     (Outcome("only_clean"), "endless by Gunna only came down clean, so I've left it out."),
     (Outcome("left_out", "Navidrome still lists it"),
-     "endless by Gunna isn't plainly explicit, so I've left it out. I couldn't get an explicit copy: Navidrome still "
+     "endless by Gunna isn't plainly explicit, so I've left it out. I couldn't get the explicit version: Navidrome still "
      "lists it."),
     # Unsure is no more known to be clean than explicit, so neither is said.
     (Outcome("couldnt", "Navidrome still lists it"),
@@ -2012,7 +2013,7 @@ def test_a_restart_between_moving_a_later_copy_and_saving_it_leaves_everything_h
      "find it."),
     # Said once, and with its "the".
     (Outcome("left_out", clean_swap.NO_ADMIN_ASKED),
-     "endless by Gunna isn't plainly explicit, so I've left it out. I couldn't get an explicit copy: the SoulSync "
+     "endless by Gunna isn't plainly explicit, so I've left it out. I couldn't get the explicit version: the SoulSync "
      "admin profile isn't set up."),
     (Outcome("couldnt", clean_swap.NO_ADMIN),
      "endless by Gunna has been downloaded, but it isn't plainly explicit, and I couldn't swap it: the SoulSync "

@@ -407,7 +407,7 @@ def test_a_song_which_lands_unsure_is_swapped_like_a_clean_one(watching, clock, 
      "admin profile isn't set up."),
     # Nothing explicit came: the clean copy is left out, and nothing is said to have been downloaded.
     (Outcome("left_out", "listening took too long"),
-     "Gooba by 6ix9ine isn't plainly explicit, so I've left it out. I couldn't get an explicit copy: listening took too "
+     "Gooba by 6ix9ine isn't plainly explicit, so I've left it out. I couldn't get the explicit version: listening took too "
      "long."),
 ])
 def test_a_song_heard_clean_is_swapped_before_anything_is_said(watching, clock, said, ears, swapper, swapped,
@@ -672,7 +672,7 @@ def test_a_song_had_only_clean_by_the_title_asked_for_and_soulsyncs_artist_is_re
      "I couldn't download endless by Gunna, so you still have the clean version: Navidrome still lists it."),
     # Heard again first, in case its file changed since: never swapped unless it's still clean.
     ("clean", Outcome("left_out", "listening took too long"),
-     "endless by Gunna isn't plainly explicit, so I've left it out. I couldn't get an explicit copy: listening took too "
+     "endless by Gunna isn't plainly explicit, so I've left it out. I couldn't get the explicit version: listening took too "
      "long."),
     ("explicit", None, "You already have endless by Gunna."),
     ("unsure", Outcome("swapped"), "endless by Gunna has been downloaded."),
@@ -1649,7 +1649,7 @@ def test_an_album_had_only_clean_with_none_queued_isnt_said_to_be_got(watching, 
      "profile isn't set up. 2 of its songs are clean, and I couldn't swap them."),
     ({"r5": "clean", "r6": "clean"}, {"r5": Outcome("only_clean", "3 copies came down clean"),
                                       "r6": Outcome("only_clean", "3 copies came down clean")},
-     "I couldn't get an explicit Rumours by Fleetwood Mac. 2 of its songs only came down clean, so I've left "
+     "I couldn't get the explicit version of Rumours by Fleetwood Mac. 2 of its songs only came down clean, so I've left "
      "them out."),
     ({"r5": "unsure", "r6": "unsure"}, {},
      "Rumours by Fleetwood Mac has been downloaded. 2 of its songs are clean, so I swapped them for the "
@@ -1657,7 +1657,7 @@ def test_an_album_had_only_clean_with_none_queued_isnt_said_to_be_got(watching, 
     # Some left out and some which stayed: never "you still have the clean version" as the lead.
     ({"r5": "clean", "r6": "clean"}, {"r5": Outcome("left_out", "Navidrome still lists it"),
                                       "r6": Outcome("couldnt", "Navidrome still lists it")},
-     "I couldn't get an explicit Rumours by Fleetwood Mac. One of its songs isn't plainly explicit, and I couldn't "
+     "I couldn't get the explicit version of Rumours by Fleetwood Mac. One of its songs isn't plainly explicit, and I couldn't "
      "swap it, so I've left it out. One of its songs is clean, and I couldn't swap it."),
     ({"r5": "clean", "r6": "clean"}, {"r6": Outcome("couldnt", "Navidrome still lists it")},
      "Rumours by Fleetwood Mac has been downloaded. One of its songs is clean, so I swapped it for the "

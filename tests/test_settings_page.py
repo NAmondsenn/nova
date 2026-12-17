@@ -4564,7 +4564,7 @@ def test_the_nightly_check_and_weekly_note_are_under_music_and_used_straight_awa
     shown = {setting["key"]: setting for setting in page.state()["settings"]}
     names = ("nightly", "nightly_time", "weekly_note", "weekly_day", "weekly_time")
     assert {name: shown[f"clean_check.{name}"]["label"] for name in names} == {
-        "nightly": "Check new songs every night", "nightly_time": "Nightly check at",
+        "nightly": "Check the library every night", "nightly_time": "Nightly library check at",
         "weekly_note": "Send a weekly note", "weekly_day": "Weekly note on", "weekly_time": "Weekly note at"}
     assert all(shown[f"clean_check.{name}"]["used"] == NOW for name in names)
     assert {name: shown[f"clean_check.{name}"]["value"] for name in names} == {

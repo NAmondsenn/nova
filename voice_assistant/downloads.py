@@ -147,7 +147,7 @@ def swap_said(name: str, outcome: str, reason: Optional[str] = None) -> str:
     # The reason may be SoulSync's own sentence, with its full stop.
     reason = (reason or getattr(outcome, "reason", "") or "").strip().rstrip(".")
     if outcome == "left_out":
-        return (f"{name} isn't plainly explicit, so I've left it out. I couldn't get an explicit copy"
+        return (f"{name} isn't plainly explicit, so I've left it out. I couldn't get the explicit version"
                 + (f": {reason}." if reason else "."))
     # Not "the clean version": a copy judged unsure isn't known to be clean.
     return (f"{name} has been downloaded, but it isn't plainly explicit, and I couldn't swap it"
@@ -1253,7 +1253,7 @@ class Downloads:
         elif outcomes["only_clean"] or outcomes["left_out"]:
             # Nothing explicit came, so what was clean is out of the library - and "still got the clean
             # version" would be wrong, though some other track may have stayed.
-            lead = f"I couldn't get an explicit {wanted.name}."
+            lead = f"I couldn't get the explicit version of {wanted.name}."
         elif outcomes["couldnt"]:
             lead = (f"I couldn't download {wanted.name}, so you still have the clean version: "
                     f"{reasons[0]}.")
