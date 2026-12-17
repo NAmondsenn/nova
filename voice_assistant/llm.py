@@ -1179,7 +1179,8 @@ class LLMHandler:
             if status == 400 and "credit" in str(error).lower():
                 return "My Claude account is out of credit. Top it up at console.anthropic.com."
             if isinstance(status, int) and status < 500:
-                return "Claude wouldn't take that request. My log says why."
+                return ("Claude wouldn't take that request. Recent problems, on the settings page, under Status, "
+                        "says why.")
             return "Sorry, Claude had a problem with that. Try again in a moment."
         return "Sorry, I couldn't get an answer from Claude. Try again in a moment."
 

@@ -6,6 +6,7 @@ responses in place of the API, so no request is ever made.
 
 import gc
 import json
+import logging
 import threading
 import weakref
 from datetime import datetime
@@ -353,7 +354,7 @@ NO_CREDIT = _refused(anthropic.BadRequestError, 400, "invalid_request_error",
     (_refused(anthropic.AuthenticationError, 401, "authentication_error", "invalid x-api-key"),
      "Claude didn't accept my key. Check it on the settings page, under Keys."),
     (_refused(anthropic.BadRequestError, 400, "invalid_request_error", "temperature: not supported"),
-     "Claude wouldn't take that request. My log says why."),
+     "Claude wouldn't take that request. Recent problems, on the settings page, under Status, says why."),
     (_refused(anthropic.InternalServerError, 529, "overloaded_error", "Overloaded"),
      "Sorry, Claude had a problem with that. Try again in a moment."),
 ])
@@ -362,6 +363,17 @@ def test_a_failure_which_wont_mend_by_itself_says_what_to_do(llm, error, spoken)
     # as Claude having problems, and waiting for one of them to mend by itself would be forever.
     llm.client = FakeClient(error)
     assert llm.process_query("what's the capital of France")["response"] == spoken
+
+
+def test_a_request_claude_wouldnt_take_is_logged_where_recent_problems_shows_it(llm, caplog):
+    # The sentence sends the user to Recent problems, which lists the log's warnings and errors: so it must be one.
+    llm.client = FakeClient(_refused(anthropic.BadRequestError, 400, "invalid_request_error",
+                                     "temperature: not supported"))
+    with caplog.at_level(logging.WARNING):
+        said = llm.process_query("what's the capital of France")["response"]
+    assert said.endswith("Recent problems, on the settings page, under Status, says why.")
+    assert any(record.levelno >= logging.ERROR and "400 invalid_request_error" in record.getMessage()
+               for record in caplog.records)
 
 
 def test_the_model_for_planning_not_being_known_points_at_the_settings_page(make_config, clock):
