@@ -244,7 +244,8 @@
     const plans = Array.isArray(found.plans) ? found.plans : [];
     const why = wrong(found, plans.length > 0);
     if (!plans.length) {
-      // Saying "write that up" writes nothing while something is wrong, so that is said instead.
+      // While something is wrong "No plans yet" may not be so, and saying "write that up" may
+      // write nothing: what is wrong is said instead.
       if (why) say(why, SETTINGS, "Open the settings page");
       else say("No plans yet. Say 'write that up' in a conversation.");
       return;

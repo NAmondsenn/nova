@@ -300,7 +300,8 @@ body {
   overflow-x: auto;
 }
 
-/* Why there's nothing to show: not logged in, no plans yet, Nova out of reach. */
+/* Why there's nothing to show: not logged in, no plans yet, Nova out of reach. And, over the
+   list, what is wrong with plans while there are some to show. */
 .message {
   margin: 0 0 16px;
   padding: 22px 20px;
