@@ -89,7 +89,7 @@ def cocoa(monkeypatch):
     return make
 
 
-NOVA = (NOVA_PID, "Python", "uk.amondsen.nova")
+NOVA = (NOVA_PID, "Python", mac_windows.OWN_BUNDLE)
 FINDER = (200, "Finder", "com.apple.finder")
 SAFARI = (300, "Safari", "com.apple.Safari")
 CODE = (400, "Code", "com.microsoft.VSCode")

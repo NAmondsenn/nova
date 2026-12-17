@@ -24,7 +24,7 @@ import sys
 import time
 from typing import Dict, FrozenSet, List, NamedTuple, Optional, Set, Tuple
 
-from voice_assistant import pc_windows
+from voice_assistant import mac_identity, pc_windows
 from voice_assistant.computers import plain
 
 logger = logging.getLogger(__name__)
@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 FINDER = "com.apple.finder"
 
 # Nova's own bundle id, as mac_apps has it: never closed, even when it's run some other way.
-OWN_BUNDLE = "uk.amondsen.nova"
+OWN_BUNDLE = mac_identity.id_in_use()
 
 # How long something just opened has to show a window to be brought to the front, and
 # how often it's looked for meanwhile, in seconds - as on the PC.

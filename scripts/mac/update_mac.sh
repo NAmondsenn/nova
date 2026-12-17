@@ -1,7 +1,7 @@
 #!/bin/bash
 # Installs the update its brain sent, on this Mac, and takes it back if the new code doesn't
-# reconnect. Run by the LaunchAgent uk.amondsen.nova.update (which voice_assistant/
-# update_install.py starts), with no arguments, from the update folder,
+# reconnect. Run by the update LaunchAgent, <id>.update for the id this Mac's Nova goes by
+# (which voice_assistant/update_install.py starts), with no arguments, from the update folder,
 # ~/Library/Application Support/Nova/data/update, where it sits beside:
 #
 #   job.json      {version, previous, source}: the commit to install, the one running now,
@@ -14,7 +14,7 @@
 # stops Nova, snapshots what it is about to replace (previous/app, Nova.app whole, the two
 # marks which say how the venv and Nova.app were built, and the whole venv only if the
 # packages are about to change), runs the new code's install.sh --from-update, notes the
-# commit, starts uk.amondsen.nova.start and waits up to 3 minutes, awake, for the file
+# commit, starts the deploy's LaunchAgent (<id>.start) and waits up to 3 minutes, awake, for the file
 # `confirmed` to hold the version: the new code writes it itself once it has reconnected to the brain
 # (voice_assistant/update_state.py). Nothing is written to result.json when it goes well, as
 # the new code writes that too. When install.sh rebuilt Nova.app ad hoc, a line in `notes`

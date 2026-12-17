@@ -7165,7 +7165,7 @@ def test_nothing_is_asked_about_the_microphone_off_a_mac(brain, make, pc, monkey
     brain.say("stop_listening")
 
 
-LOGON, START, UPDATE = "uk.amondsen.nova", "uk.amondsen.nova.start", "uk.amondsen.nova.update"
+LOGON, START, UPDATE = satellite.LOGON_AGENT, satellite.START_AGENT, satellite.UPDATE_AGENT
 
 
 @pytest.fixture
@@ -7222,7 +7222,7 @@ def test_a_login_agent_macos_cant_find_isnt_ticked_either(brain, make, backgroun
     with caplog.at_level(logging.WARNING):
         made = tray_pressable(brain, make)
         # Nothing to switch on in Login Items: Nova needs installing again, which the log says.
-        assert wait_for(lambda: "macOS can't find Nova's LaunchAgent uk.amondsen.nova (what starts it at login)"
+        assert wait_for(lambda: f"macOS can't find Nova's LaunchAgent {LOGON} (what starts it at login)"
                         in caplog.text)
     assert made._app_state().at_logon is False and made._app_state().reason != "background_off"
 

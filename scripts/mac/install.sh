@@ -25,6 +25,10 @@
 # before in place, so the update is taken back rather than costing the grants unattended.
 # When it builds Nova.app it says so, as "Nova.app rebuilt, signed: certificate" or "...: adhoc".
 #
+# Nova.app's bundle id, which the three LaunchAgents are named after, is the one the Nova.app
+# already on this Mac carries, whatever this code would give a new install: see "The id this
+# Mac's Nova goes by" below.
+#
 # Plain ASCII, and nothing newer than the bash 3.2 macOS ships. The only Python it uses is
 # python.org's 3.13, a framework in /Library/Frameworks; Apple's own is left alone.
 
@@ -41,6 +45,13 @@ while [ $# -gt 0 ]; do
 done
 if [ -z "$source_folder" ] || [ ! -f "$source_folder/satellite.py" ]; then
     echo "Give --source <folder>, the folder holding Nova's code (it has satellite.py)" >&2
+    exit 2
+fi
+
+# nova_id, the id a new install is given, and id_of_app, which reads the id an installed
+# Nova.app carries: the scripts' one place for both. Nothing is stopped or started here.
+if ! . "$source_folder/scripts/mac/stop_nova.sh"; then
+    echo "There's no scripts/mac/stop_nova.sh in $source_folder, so nothing was installed" >&2
     exit 2
 fi
 
@@ -61,6 +72,37 @@ nova="$bundle/Contents/MacOS/Nova"
 launcher="$mac/launcher.py"
 agents="$HOME/Library/LaunchAgents"
 uid=$(id -u)
+
+# The id this Mac's Nova goes by: Nova.app's bundle id, which the three LaunchAgents are named
+# after and macOS keeps the microphone, Accessibility and Automation grants under. It is a fact
+# about this Mac, not about the code being installed: whatever the Nova.app here says is kept,
+# so no update ever moves a Mac from one id to another, which would cost it every grant with
+# nobody there to give them again, and leave the code which is running starting agents which
+# are gone. With no Nova.app to read, it is the id of a logon agent of Nova's left here, whose
+# file is named after it; and only a Mac with neither is given the id new installs get. An
+# update which finds neither installs nothing, rather than choose an id with nobody there.
+id_of_logon_agent() {
+    local file label
+    for file in "$agents"/*.plist; do
+        [ -f "$file" ] || continue
+        if grep -F "<string>$launcher</string>" "$file" > /dev/null && grep -F "<string>--logon</string>" "$file" > /dev/null; then
+            label=$(basename "$file" .plist)
+            case "$label" in
+                "" | *[!A-Za-z0-9.-]*) continue ;;
+            esac
+            printf '%s' "$label"
+            return 0
+        fi
+    done
+    return 1
+}
+found_id=$(id_of_app "$bundle" || true)
+if [ -z "$found_id" ]; then found_id=$(id_of_logon_agent || true); fi
+if [ -z "$found_id" ] && [ "$from_update" = yes ]; then
+    echo "Neither Nova.app nor a LaunchAgent on this Mac says which id its Nova goes by, so nothing was installed: run Nova's installer again on that Mac." >&2
+    exit 1
+fi
+bundle_id="${found_id:-$nova_id}"
 
 mkdir -p "$app" "$config" "$data" "$data/update" "$HOME/Applications" "$agents"
 
@@ -309,7 +351,15 @@ choose_identity
 # names the process Python.
 app_mark="$venv/nova-app.sha256"
 iconset="$mac/icons/Nova.iconset"
-sources_hash=$( (hash_of "$mac/nova_launcher.swift"; hash_of "$mac/Info.plist"
+
+# Info.plist as Nova.app carries it: the code's, with the id this Mac's Nova goes by filled in
+# where the code's has a placeholder. The mark is taken over this, not over the code's file, so
+# a Mac whose Nova.app was built before the placeholder, from a file which named its id, finds
+# the very same bytes here and builds nothing again.
+filled_plist() {
+    sed "s/@NOVA_BUNDLE_ID@/$bundle_id/" "$mac/Info.plist"
+}
+sources_hash=$( (hash_of "$mac/nova_launcher.swift"; filled_plist | shasum -a 256 | cut -d ' ' -f 1
                  for icon in "$iconset"/*.png; do hash_of "$icon"; done) | shasum -a 256 | cut -d ' ' -f 1)
 
 # The SHA-1 of Nova's certificate, from its keychain (reading a certificate needs no
@@ -367,7 +417,7 @@ sign_bundle() {
 make_bundle() {
     local executable="$1"
     mkdir -p "$build/Nova.app/Contents/MacOS" "$build/Nova.app/Contents/Resources" || return 1
-    cp "$mac/Info.plist" "$build/Nova.app/Contents/Info.plist" || return 1
+    filled_plist > "$build/Nova.app/Contents/Info.plist" || return 1
     iconutil -c icns -o "$build/Nova.app/Contents/Resources/Nova.icns" "$iconset" || return 1
     "$executable" "$build/Nova.app/Contents/MacOS/Nova" || return 1
     sign_bundle || return $?
@@ -448,13 +498,13 @@ if [ "$sign_failed" = yes ]; then
 fi
 
 # The three LaunchAgents, run in his own login session (Aqua), so Nova has his microphone,
-# speakers and menu bar, as an interactive process, so macOS doesn't hold it back. The first two
-# run the launcher through Nova.app. uk.amondsen.nova starts it at login, with --logon so the
-# launcher can tell that start from the others, and launchd starts it again if it ends with
-# anything but 0 (Quit, "Start at login" off and a stop all end it with 0).
-# uk.amondsen.nova.start is there for a deploy to start: it has neither RunAtLoad nor KeepAlive,
-# as KeepAlive's SuccessfulExit implies RunAtLoad, which would start it at every login too,
-# whatever "Start at login" says. uk.amondsen.nova.update is there for the satellite to start
+# speakers and menu bar, as an interactive process, so macOS doesn't hold it back. Each is
+# named after the id this Mac's Nova goes by. The first two run the launcher through Nova.app.
+# <id> starts it at login, with --logon so the launcher can tell that start from the others,
+# and launchd starts it again if it ends with anything but 0 (Quit, "Start at login" off and a
+# stop all end it with 0). <id>.start is there for a deploy to start: it has neither RunAtLoad
+# nor KeepAlive, as KeepAlive's SuccessfulExit implies RunAtLoad, which would start it at every
+# login too, whatever "Start at login" says. <id>.update is there for the satellite to start
 # when the brain sends an update: it runs update_mac.sh from the update folder, the copy the
 # satellite put there, so replacing the app can't change it mid-run, logging beside it. It has
 # neither RunAtLoad nor KeepAlive either, and AbandonProcessGroup, so the Nova it starts again
@@ -483,7 +533,7 @@ write_logon_plist() {
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>uk.amondsen.nova</string>
+	<string>$bundle_id</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>$nova</string>
@@ -513,7 +563,7 @@ write_start_plist() {
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>uk.amondsen.nova.start</string>
+	<string>$bundle_id.start</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>$nova</string>
@@ -535,7 +585,7 @@ write_update_plist() {
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>uk.amondsen.nova.update</string>
+	<string>$bundle_id.update</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>$nova</string>
@@ -592,13 +642,13 @@ load_agent() {
     fi
 }
 
-label=uk.amondsen.nova
+label="$bundle_id"
 if [ "$(write_agent "$label" write_logon_plist)" = changed ]; then
     echo "Wrote $agents/$label.plist, which launchd loads at the next login"
 fi
-label=uk.amondsen.nova.start
+label="$bundle_id.start"
 load_agent "$label" "$(write_agent "$label" write_start_plist)"
-label=uk.amondsen.nova.update
+label="$bundle_id.update"
 load_agent "$label" "$(write_agent "$label" write_update_plist)"
 
 if [ ! -f "$config/.env" ]; then

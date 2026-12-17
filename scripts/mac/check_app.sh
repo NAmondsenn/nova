@@ -1,6 +1,7 @@
 #!/bin/bash
 # Says how Nova stands on this Mac, and changes nothing: each Nova process (its pid and what
-# it runs), the three LaunchAgents as launchd has them, Nova.app's bundle id and signature,
+# it runs), the three LaunchAgents of the id Nova.app goes by as launchd has them, any other
+# LaunchAgent file which runs Nova.app (one left by an earlier id), Nova.app's bundle id and signature,
 # whether "Start at login" is off (data/no_logon_start), the venv's Python and the commit
 # installed.
 # Run from CT 109, with what it prints shown only through the mask, as it names his folders:
@@ -27,15 +28,37 @@ else
     done
 fi
 
-for label in uk.amondsen.nova uk.amondsen.nova.start uk.amondsen.nova.update; do
-    echo "== LaunchAgent $label"
-    if [ -f "$HOME/Library/LaunchAgents/$label.plist" ]; then echo "file: there"; else echo "file: missing"; fi
-    if launchctl print "gui/$uid/$label" 2>/dev/null | grep -E '^[[:space:]]*(state|pid|last exit code|runs) = '; then
-        :
-    else
-        echo "not loaded"
+# The agents are named after the id the Nova.app here carries, which is the id in use.
+id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$bundle/Contents/Info.plist" 2>/dev/null || true)
+if [ -z "$id" ]; then
+    echo "== LaunchAgents"
+    echo "Nova.app gives no bundle id, so its agents can't be named"
+else
+    for label in "$id" "$id.start" "$id.update"; do
+        echo "== LaunchAgent $label"
+        if [ -f "$HOME/Library/LaunchAgents/$label.plist" ]; then echo "file: there"; else echo "file: missing"; fi
+        if launchctl print "gui/$uid/$label" 2>/dev/null | grep -E '^[[:space:]]*(state|pid|last exit code|runs) = '; then
+            :
+        else
+            echo "not loaded"
+        fi
+    done
+fi
+
+echo "== Other LaunchAgents which run Nova.app"
+others=""
+for file in "$HOME/Library/LaunchAgents"/*.plist; do
+    [ -f "$file" ] || continue
+    case "$(basename "$file" .plist)" in
+        "$id" | "$id.start" | "$id.update") continue ;;
+    esac
+    # Nova.app's program as an agent's file names it: its path, then the end of the string.
+    if grep -F "$nova<" "$file" >/dev/null; then
+        echo "$file"
+        others=yes
     fi
 done
+if [ -z "$others" ]; then echo "none"; fi
 
 echo "== Nova.app"
 if [ -d "$bundle" ]; then

@@ -19,6 +19,7 @@ import os
 import plistlib
 from typing import Dict, Iterator, List, Optional, Sequence
 
+from voice_assistant import mac_identity
 from voice_assistant.computers import plain
 from voice_assistant.pc_apps import UNINSTALL
 
@@ -29,8 +30,9 @@ logger = logging.getLogger(__name__)
 FOLDERS = ("/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities",
            "~/Applications")
 
-# Nova's own bundle id: never offered, as opening it would start a second Nova.
-OWN_BUNDLE = "uk.amondsen.nova"
+# Nova's own bundle id, the one the Nova.app installed on this Mac goes by: never offered, as
+# opening it would start a second Nova.
+OWN_BUNDLE = mac_identity.id_in_use()
 
 # An app bundle's ending.
 APP = ".app"

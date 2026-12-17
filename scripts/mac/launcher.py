@@ -12,14 +12,15 @@ the venv's python3 if Nova.app isn't there. Everything is under ~/Library/Applic
 Support/Nova (app, config and data), as install.sh lays it out.
 
 It is started in three ways, each through Nova.app's executable:
-  --logon  by the LaunchAgent uk.amondsen.nova, at login. If the user turned "Start at
-           login" off in the menu, the satellite leaves the file no_logon_start in the data
-           folder, and this ends at once, with 0, before it touches anything.
+  --logon  by the logon LaunchAgent, named after Nova.app's bundle id, at login. If the
+           user turned "Start at login" off in the menu, the satellite leaves the file
+           no_logon_start in the data folder, and this ends at once, with 0, before it
+           touches anything.
   --open   by opening Nova.app, which runs this with --open when given no arguments. If a
            launcher is already running, this asks the running satellite to open its
            settings page and ends.
-  nothing  by the LaunchAgent uk.amondsen.nova.start, which a deploy starts, wanting the
-           satellite running whatever the user chose.
+  nothing  by the LaunchAgent of that name with .start added, which a deploy starts,
+           wanting the satellite running whatever the user chose.
 Anything else is ignored with a line in the log: a launcher which refuses to start is worse
 than one which ignores a typo.
 

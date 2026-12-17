@@ -36,6 +36,20 @@ needs_rsync = pytest.mark.skipif(shutil.which("rsync") is None, reason="needs rs
 OLD = "a" * 40
 NEW = "b" * 40
 
+# The id the Nova.app on this Mac goes by: not the one new installs get, as a Mac installed
+# under an earlier id keeps it, and its agents' names with it.
+ID = "org.example.nova"
+INFO_PLIST = f"""<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>Nova</string>
+	<key>CFBundleIdentifier</key>
+	<string>{ID}</string>
+</dict>
+</plist>
+"""
+
 # Stand-ins for macOS's tools, each writing its command line to $STUB_LOG. Nova "runs" while
 # the file $STUB_DIR/running is there: a kickstart or open makes it, pkill removes it, and
 # pgrep finds it, or always finds Nova if STUB_NEVER_STOPS is set. A kickstart confirms the
@@ -49,7 +63,7 @@ STUBS = {
     "launchctl": r'''
 if [ "$1" = print ]; then
     if [ -n "${STUB_SPAWN_FAILS:-}" ]; then
-        echo "uk.amondsen.nova.start = {"
+        echo "${2##*/} = {"
         echo "	state = not running"
         echo "	last exit reason = OS_REASON_CODESIGNING"
         echo "}"
@@ -159,6 +173,7 @@ class Mac:
         (self.venv / "requirements-mac.sha256").write_text(sha256(self.app / "requirements-mac.txt") + "\n")
         (self.venv / "nova-app.sha256").write_text("old mark\n")
         self.nova.write_text("old")
+        (self.bundle / "Contents" / "Info.plist").write_text(INFO_PLIST)
         # The new code, with the same packages unless a test says otherwise.
         (self.new / "satellite.py").write_text("new\n")
         # Written in the same second as the old, with the same size, so only the contents tell
@@ -223,7 +238,8 @@ def test_an_install_that_confirms_writes_no_result(tmp_path):
     assert not (mac.app / "gone.py").exists()
     assert mac.nova.read_text() == "new\n"
     kicks = mac.calls("launchctl")
-    assert kicks == [f"launchctl kickstart gui/{os.getuid()}/uk.amondsen.nova.start"]
+    # The agent of the id the Nova.app here goes by, whichever id the new code would give a new install.
+    assert kicks == [f"launchctl kickstart gui/{os.getuid()}/{ID}.start"]
     assert mac.calls("open") == []
     # Run with the new code as its source, from an update, reading nothing.
     assert (tmp_path / "install.log").read_text() == f"--source {mac.new} --from-update\n"
@@ -543,8 +559,9 @@ def test_a_failed_take_back_says_what_to_run(tmp_path):
     why = "The new code couldn't be taken back."
     assert mac.result() == {"version": NEW, "ok": False, "error": why,
                             "needs_you": [{"why": why, "command": "bash scripts/deploy_mac.sh"}]}
-    # Whatever is there is started.
-    assert len(mac.calls("launchctl")) == 2 and mac.running.exists()
+    # Whatever is there is started: with Nova.app gone no agent can be named from it, so it is opened.
+    assert len(mac.calls("launchctl")) == 1 and mac.calls("open") == [f"open {mac.bundle}"]
+    assert mac.running.exists()
 
 
 @needs_rsync
@@ -597,6 +614,45 @@ def test_a_nova_that_never_starts_returns_1(tmp_path):
                              text=True, stdin=subprocess.DEVNULL, timeout=60)
     assert process.returncode == 1
     assert "Nova didn't start" in process.stdout
+
+
+def start_by_hand(mac, **env):
+    """Runs stop_nova.sh's start, as a deploy, an update and the installer do, with Nova stopped."""
+    mac.running.unlink()
+    script = f'. "{STOP}"; start_nova_checked "{mac.bundle}"'
+    return subprocess.run(["/bin/bash", "-c", script], env=mac.env(**env), capture_output=True, text=True,
+                          stdin=subprocess.DEVNULL, timeout=60)
+
+
+def test_nova_is_started_by_the_agent_of_the_id_its_own_app_goes_by(tmp_path):
+    # The label was written into the script, so a Mac whose Nova.app goes by another id had
+    # an agent nothing would ever start.
+    mac = Mac(tmp_path)
+    process = start_by_hand(mac)
+    assert process.returncode == 0, process.stdout + process.stderr
+    assert mac.calls("launchctl") == [f"launchctl kickstart gui/{os.getuid()}/{ID}.start"]
+    # Whichever id that is: the one new installs get is only ever started on a Mac which has it.
+    named = re.findall(r'^nova_id="([^"]+)"$', STOP.read_text(), re.MULTILINE)
+    assert len(named) == 1 and named[0] != ID
+    other = Mac(tmp_path / "new")
+    (other.bundle / "Contents" / "Info.plist").write_text(INFO_PLIST.replace(ID, named[0]))
+    assert start_by_hand(other).returncode == 0
+    assert other.calls("launchctl") == [f"launchctl kickstart gui/{os.getuid()}/{named[0]}.start"]
+
+
+@pytest.mark.parametrize("plist", [None, INFO_PLIST.replace(ID, "@NOVA_BUNDLE_ID@"), INFO_PLIST.replace(ID, "two words"),
+                                   "bplist00 not text at all"])
+def test_a_nova_app_which_gives_no_id_is_opened_instead(tmp_path, plist):
+    # No agent can be named from it, and none is guessed: opening Nova.app starts Nova too.
+    mac = Mac(tmp_path)
+    if plist is None:
+        (mac.bundle / "Contents" / "Info.plist").unlink()
+    else:
+        (mac.bundle / "Contents" / "Info.plist").write_text(plist)
+    process = start_by_hand(mac)
+    assert process.returncode == 0, process.stdout + process.stderr
+    assert mac.calls("launchctl") == [] and mac.calls("open") == [f"open {mac.bundle}"]
+    assert "Nova.app is opened instead" in process.stdout
 
 
 def test_a_job_without_its_version_starts_and_stops_nothing(tmp_path):

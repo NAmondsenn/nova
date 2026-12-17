@@ -13,8 +13,8 @@ and scripts/windows/update_pc.ps1, run by the scheduled task "Nova update", does
 It is a task of its own because installing stops "Nova start" and the launcher, and a child
 of either would be stopped with them.
 
-The Mac gets a zip too, and scripts/mac/update_mac.sh is run by the LaunchAgent
-uk.amondsen.nova.update, for the same reason: it stops what runs Nova.
+The Mac gets a zip too, and scripts/mac/update_mac.sh is run by a LaunchAgent of its own,
+UPDATE_AGENT, for the same reason: it stops what runs Nova.
 
 macOS lists that agent, and the two which start Nova, under System Settings, General, Login
 Items, "Allow in the Background", where each can be switched off - and launchd then starts
@@ -33,6 +33,7 @@ import subprocess
 import sys
 from typing import Any, Callable, Dict, Optional
 
+from voice_assistant import mac_identity
 from voice_assistant.update_archive import ArchiveError, unpack_zip, zip_commit
 
 logger = logging.getLogger(__name__)
@@ -51,12 +52,14 @@ MAC_SCRIPTS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__fil
                            "scripts", "mac")
 MAC_HELPER_FILES = ("update_mac.sh", "stop_nova.sh")
 
-# The LaunchAgent which runs the Mac's helper.
-UPDATE_AGENT = "uk.amondsen.nova.update"
-
 # The three LaunchAgents scripts/mac/install.sh writes, as macOS lists them in Login Items: what
 # starts Nova at login, what a deploy and an update start it with, and what installs an update.
-NOVA_AGENTS = ("uk.amondsen.nova", "uk.amondsen.nova.start", UPDATE_AGENT)
+# Each is named after the id the Nova.app installed on this Mac goes by, read as this loads:
+# never after an id the code would rather have, as the agents which are there are that id's.
+NOVA_AGENTS = mac_identity.agents(mac_identity.id_in_use())
+
+# The LaunchAgent which runs the Mac's helper.
+UPDATE_AGENT = NOVA_AGENTS[2]
 
 # macOS's answers on a LaunchAgent's file (SMAppServiceStatus), as Nova says them: allowed to
 # run, waiting on his approval - switched off in Login Items, or never allowed - and no such
@@ -271,7 +274,7 @@ def install_mac_zip(project: str, folder: str, version: str, previous: Optional[
     Checks a received zip and starts the Mac's update agent to install it.
 
     The same steps as install_zip, with the Mac's helper files, and the LaunchAgent
-    uk.amondsen.nova.update started with `launchctl kickstart`.
+    UPDATE_AGENT started with `launchctl kickstart`.
 
     Args:
         project: The code Nova runs from (unused on the Mac, kept as install_bundle's is).

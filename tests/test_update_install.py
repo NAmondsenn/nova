@@ -284,7 +284,7 @@ def test_a_mac_zip_of_the_right_commit_is_unpacked_and_the_agent_kicked(tmp_path
         assert (folder / name).read_bytes() == (mac_scripts / name).read_bytes()
     assert json.loads((folder / "job.json").read_text()) == {
         "version": version, "previous": "b" * 40, "source": str(folder / "new")}
-    assert run.calls == [["launchctl", "kickstart", "gui/501/uk.amondsen.nova.update"]]
+    assert run.calls == [["launchctl", "kickstart", f"gui/501/{update_install.UPDATE_AGENT}"]]
     assert not [n for n in os.listdir(folder) if n.endswith(".tmp")]
 
 
@@ -330,33 +330,35 @@ class FakeBackgroundItems:
 def test_macos_says_how_each_of_novas_agents_stands_in_the_background(tmp_path):
     # Switched off under Login Items, Allow in the Background, launchd starts none of them, and
     # nothing looked: 1 is allowed, 2 needs his approval, 3 is no agent macOS can find.
-    items = FakeBackgroundItems({"uk.amondsen.nova.plist": 1, "uk.amondsen.nova.start.plist": 2,
-                                 "uk.amondsen.nova.update.plist": 3})
+    logon, start, update = update_install.NOVA_AGENTS
+    items = FakeBackgroundItems({f"{logon}.plist": 1, f"{start}.plist": 2, f"{update}.plist": 3})
     home = str(tmp_path)
     assert [update_install.agent_standing(label, items=items, home=home) for label in update_install.NOVA_AGENTS] == [
         "on", "off", "missing"]
     # Asked by the file install.sh writes, in his own LaunchAgents.
-    assert items.asked[0] == os.path.join(home, "Library", "LaunchAgents", "uk.amondsen.nova.plist")
-    assert update_install.NOVA_AGENTS == ("uk.amondsen.nova", "uk.amondsen.nova.start", "uk.amondsen.nova.update")
-    assert update_install.NOVA_AGENTS[2] == update_install.UPDATE_AGENT
+    assert items.asked[0] == os.path.join(home, "Library", "LaunchAgents", f"{logon}.plist")
+    # Named after the one id, as install.sh names the files it writes.
+    assert (start, update) == (f"{logon}.start", f"{logon}.update")
+    assert update == update_install.UPDATE_AGENT
 
 
 def test_an_agent_macos_says_it_cant_find_is_only_missing_once_its_file_has_gone(tmp_path):
     # "Not found" for a file which is plainly there is no answer Nova can act on: told as missing,
     # the menu would lose its tick and the log say to install Nova again, with nothing wrong.
-    items = FakeBackgroundItems({"uk.amondsen.nova.plist": 3})
+    logon = update_install.NOVA_AGENTS[0]
+    items = FakeBackgroundItems({f"{logon}.plist": 3})
     agents = tmp_path / "Library" / "LaunchAgents"
     agents.mkdir(parents=True)
-    (agents / "uk.amondsen.nova.plist").write_text("<plist/>")
-    assert update_install.agent_standing("uk.amondsen.nova", items=items, home=str(tmp_path)) is None
-    (agents / "uk.amondsen.nova.plist").unlink()
-    assert update_install.agent_standing("uk.amondsen.nova", items=items, home=str(tmp_path)) == "missing"
+    (agents / f"{logon}.plist").write_text("<plist/>")
+    assert update_install.agent_standing(logon, items=items, home=str(tmp_path)) is None
+    (agents / f"{logon}.plist").unlink()
+    assert update_install.agent_standing(logon, items=items, home=str(tmp_path)) == "missing"
 
 
 @pytest.mark.parametrize("answer", [0, 4, -1, RuntimeError("no such class SMAppService")])
 def test_an_answer_macos_cant_give_or_nova_doesnt_know_is_none_which_is_as_before(tmp_path, answer):
     # "Not registered" (0) is not an answer about a LaunchAgent's file, so it isn't taken for one.
-    items = FakeBackgroundItems({"uk.amondsen.nova.update.plist": answer})
+    items = FakeBackgroundItems({f"{update_install.UPDATE_AGENT}.plist": answer})
     assert update_install.agent_standing(update_install.UPDATE_AGENT, items=items, home=str(tmp_path)) is None
 
 
@@ -399,7 +401,7 @@ def test_an_agent_which_wont_start_says_whether_it_is_switched_off_or_not_instal
                                        run=AgentRuns(code=113), uid=501)
     assert refused.value.reason == "The update agent couldn't be started."
     assert refused.value.needs_you == {"why": why, "command": command}
-    assert asked == ["uk.amondsen.nova.update"]
+    assert asked == [update_install.UPDATE_AGENT]
     assert not (folder / "new").exists() and not (folder / "job.json").exists()
 
 
@@ -409,7 +411,7 @@ def test_an_agent_which_starts_is_never_asked_about(tmp_path, mac_scripts, monke
     version = "a" * 40
     run = AgentRuns()
     update_install.install_mac_zip("p", str(tmp_path / "update"), version, None, make_zip(version), run=run, uid=501)
-    assert run.calls == [["launchctl", "kickstart", "gui/501/uk.amondsen.nova.update"]]
+    assert run.calls == [["launchctl", "kickstart", f"gui/501/{update_install.UPDATE_AGENT}"]]
 
 
 @pytest.mark.parametrize("out, code, expected", [("\tstate = running\n", 0, True),
@@ -419,7 +421,7 @@ def test_an_agent_which_starts_is_never_asked_about(tmp_path, mac_scripts, monke
 def test_the_mac_installer_runs_while_its_agent_is_running(out, code, expected):
     run = Answers(code=code, out=out)
     assert update_install.installer_running("zip", VERSION_ID, run=run, system="darwin") is expected
-    assert run.calls == [["launchctl", "print", f"gui/{os.getuid()}/uk.amondsen.nova.update"]]
+    assert run.calls == [["launchctl", "print", f"gui/{os.getuid()}/{update_install.UPDATE_AGENT}"]]
     assert run.kwargs[0]["timeout"] == 10
 
 

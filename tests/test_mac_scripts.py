@@ -13,6 +13,7 @@ own launcher, when Python can't be run at all, says so in one alert and the laun
 unless the launcher is there to. The real proof is the first deploy on the Mac.
 """
 
+import hashlib
 import importlib.machinery
 import importlib.util
 import os
@@ -24,6 +25,8 @@ import sys
 
 import pytest
 
+from voice_assistant import mac_identity
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MAC = os.path.join(ROOT, "scripts", "mac")
 INSTALL = os.path.join(MAC, "install.sh")
@@ -32,6 +35,10 @@ DEPLOY = os.path.join(ROOT, "scripts", "deploy_mac.sh")
 UPDATE = os.path.join(MAC, "update_mac.sh")
 STOP = os.path.join(MAC, "stop_nova.sh")
 REQUIREMENTS = os.path.join(ROOT, "requirements-mac.txt")
+
+# The id a new install's Nova.app is given, and one which isn't it: a Mac installed under another.
+NEW_ID = mac_identity.NOVA_ID
+OTHER_ID = "org.example.nova"
 
 
 def load_launcher():
@@ -64,7 +71,7 @@ def deploy_remote() -> str:
 
 
 def agent(label: str) -> str:
-    """The LaunchAgent plist install.sh writes for this label, between its marks."""
+    """The LaunchAgent plist install.sh writes for this label, as the script spells it, between its marks."""
     found = re.findall(r"<<PLIST\n(.*?)\nPLIST\n", read(INSTALL), re.DOTALL)
     found = [text for text in found if f"<string>{label}</string>" in text]
     assert len(found) == 1
@@ -302,6 +309,8 @@ class Mac:
         self.nova = self.home / "Applications" / "Nova.app" / "Contents" / "MacOS" / "Nova"
         self.data = base / "data"
         self.agents = self.home / "Library" / "LaunchAgents"
+        # The id install.sh found this Mac's Nova to go by, for the parts which come after that.
+        self.bundle_id = NEW_ID
 
     def has_signing(self):
         """A keychain and its password, as a deploy made them."""
@@ -310,14 +319,27 @@ class Mac:
         self.password.parent.mkdir(parents=True, exist_ok=True)
         self.password.write_text(PASSWORD)
 
-    def has_nova(self):
-        """An earlier Nova.app."""
+    def has_nova(self, bundle_id=None):
+        """An earlier Nova.app, which says it goes by this id if one is given."""
         self.nova.parent.mkdir(parents=True, exist_ok=True)
         self.nova.write_text("old")
         self.nova.chmod(0o755)
+        if bundle_id is not None:
+            (self.nova.parent.parent / "Info.plist").write_text(info_plist(bundle_id))
+
+    def has_agents(self, bundle_id):
+        """The three LaunchAgents of this id, as an install wrote them."""
+        self.agents.mkdir(parents=True, exist_ok=True)
+        launcher = self.data.parent / "app" / "scripts" / "mac" / "launcher.py"
+        for label, arguments in ((bundle_id, f"<string>{launcher}</string>\n<string>--logon</string>"),
+                                 (bundle_id + ".start", f"<string>{launcher}</string>"),
+                                 (bundle_id + ".update", "<string>-c</string>")):
+            (self.agents / f"{label}.plist").write_text(
+                f"<plist><string>{label}</string>\n<string>{self.nova}</string>\n{arguments}\n</plist>\n")
 
     def run(self, part: str, from_update: str = "no", **env) -> subprocess.CompletedProcess:
-        script = PRELUDE + f"from_update={from_update}\n" + f"hash_of() {{\n{function(read(INSTALL), 'hash_of')}\n}}\n"
+        script = PRELUDE + f"from_update={from_update}\nbundle_id={self.bundle_id}\n"
+        script += f"hash_of() {{\n{function(read(INSTALL), 'hash_of')}\n}}\n"
         script += part.replace("openssl=/usr/bin/openssl", f"openssl={self.stubs}/openssl")
         self.log.write_text("")
         return subprocess.run(["bash", "-c", script], capture_output=True, text=True,
@@ -331,6 +353,95 @@ class Mac:
 
     def calls(self) -> list:
         return self.log.read_text().splitlines()
+
+
+def info_plist(bundle_id: str) -> str:
+    """The tree's Info.plist as install.sh fills it in for a Mac whose Nova goes by this id."""
+    filled = subprocess.run(["bash", "-c", f'mac="$1"; bundle_id="$2"\n{function(read(INSTALL), "filled_plist")}', "bash",
+                             MAC, bundle_id], capture_output=True, text=True, check=True).stdout
+    assert plistlib.loads(filled.encode())["CFBundleIdentifier"] == bundle_id
+    return filled
+
+
+def found_id(mac, from_update: str = "no") -> subprocess.CompletedProcess:
+    """Runs install.sh's choice of the id this Mac's Nova goes by, and says the id it chose."""
+    part = install_part("# The id this Mac's Nova goes by", 'mkdir -p "$app" "$config"')
+    return mac.run(f'. "{STOP}"\n{part}echo "id=$bundle_id"\n', from_update)
+
+
+@pytest.mark.parametrize("from_update", ["no", "yes"])
+def test_an_install_keeps_the_id_the_nova_app_on_the_mac_goes_by(tmp_path, from_update):
+    # The id was written into the code, so the code's id changing would have had the next
+    # update build an app macOS had never seen, with nobody there to give it its permissions,
+    # under agents the running code no longer started. Whatever the Nova.app here says is kept,
+    # by an update and by an install alike.
+    mac = Mac(tmp_path)
+    mac.has_nova(OTHER_ID)
+    mac.has_agents(OTHER_ID)
+    chose = found_id(mac, from_update)
+    assert chose.returncode == 0, chose.stderr
+    assert chose.stdout.splitlines() == [f"id={OTHER_ID}"]
+    # And the agents it then writes are that id's own, as they were: none of the code's.
+    mac.bundle_id = OTHER_ID
+    wrote = mac.run(install_part("# The three LaunchAgents", 'if [ ! -f "$config/.env" ]'), from_update,
+                    LAUNCHCTL_STATE="not running")
+    assert wrote.returncode == 0, wrote.stderr
+    assert sorted(os.listdir(mac.agents)) == [f"{OTHER_ID}.plist", f"{OTHER_ID}.start.plist", f"{OTHER_ID}.update.plist"]
+    for label in (OTHER_ID, OTHER_ID + ".start", OTHER_ID + ".update"):
+        assert plistlib.loads((mac.agents / f"{label}.plist").read_bytes())["Label"] == label
+    assert NEW_ID not in mac.log.read_text()
+
+
+def test_a_mac_whose_nova_app_has_gone_keeps_the_id_of_the_logon_agent_left_there(tmp_path):
+    mac = Mac(tmp_path)
+    mac.has_agents(OTHER_ID)
+    for from_update in ("no", "yes"):
+        assert found_id(mac, from_update).stdout.splitlines() == [f"id={OTHER_ID}"]
+    # A Nova.app which gives no id is as good as none.
+    mac.has_nova("not an id")
+    assert found_id(mac).stdout.splitlines() == [f"id={OTHER_ID}"]
+
+
+def test_only_a_mac_with_no_nova_at_all_is_given_the_id_new_installs_get(tmp_path):
+    mac = Mac(tmp_path)
+    # Somebody else's agent, which runs nothing of Nova's, says nothing of Nova's id.
+    mac.agents.mkdir(parents=True)
+    (mac.agents / "com.example.other.plist").write_text("<plist><string>/usr/bin/true</string><string>--logon</string></plist>")
+    chose = found_id(mac)
+    assert chose.returncode == 0, chose.stderr
+    assert chose.stdout.splitlines() == [f"id={NEW_ID}"]
+    # An update never chooses one: with nothing to say which, it installs nothing.
+    refused = found_id(mac, from_update="yes")
+    assert refused.returncode == 1 and refused.stdout == ""
+    assert refused.stderr.strip().endswith("so nothing was installed: run Nova's installer again on that Mac.")
+
+
+def test_a_mac_installed_before_the_id_was_filled_in_builds_nothing_again(tmp_path):
+    # Nova.app is built again whenever what it is built from changes, and Info.plist is part
+    # of that: filled in with the id every install before 1.0.0 was given, it has to be, byte
+    # for byte, the file those were built from, or each would be rebuilt by its next update.
+    before = "uk.amondsen.nova"
+    as_it_was = "7c29d255e85619afa063f6d0251348e59df7d02da68e2580f407a5621789e726"
+    assert hashlib.sha256(info_plist(before).encode()).hexdigest() == as_it_was
+    # The mark is taken over the file as filled in, so it differs between two ids and not
+    # between two builds for one.
+    script = code(INSTALL)
+    assert "filled_plist | shasum -a 256" in script and 'hash_of "$mac/Info.plist"' not in script
+    assert 'filled_plist > "$build/Nova.app/Contents/Info.plist"' in function(script, "make_bundle")
+    mac = Mac(tmp_path)
+    mac.has_signing()
+
+    def sign(bundle_id):
+        mac.bundle_id = bundle_id
+        # After the prelude's own stand-in for the file.
+        part = f'cat "{os.path.join(MAC, "Info.plist")}" > "$mac/Info.plist"\n'
+        return mac.run(part + install_part("# Nova's signing certificate", "# The three LaunchAgents")).stdout
+
+    assert "Nova.app rebuilt, signed: certificate" in sign(OTHER_ID)
+    assert plistlib.loads((mac.nova.parent.parent / "Info.plist").read_bytes())["CFBundleIdentifier"] == OTHER_ID
+    assert "is as" in sign(OTHER_ID)
+    assert "Nova.app rebuilt, signed: certificate" in sign(NEW_ID)
+    assert plistlib.loads((mac.nova.parent.parent / "Info.plist").read_bytes())["CFBundleIdentifier"] == NEW_ID
 
 
 def test_the_certificate_is_made_only_without_from_update(tmp_path):
@@ -574,9 +685,9 @@ def test_install_closes_the_folders_and_the_password_file_to_other_accounts(tmp_
 
 
 def test_the_update_agent_is_written_and_loaded(tmp_path):
-    update = plistlib.loads(agent("uk.amondsen.nova.update").replace("$data", "D").replace("$nova", "N")
+    update = plistlib.loads(agent("$bundle_id.update").replace("$data", "D").replace("$nova", "N")
                             .replace("$update_program", "P").encode())
-    assert update["Label"] == "uk.amondsen.nova.update"
+    assert update["Label"] == "$bundle_id.update"
     assert update["ProgramArguments"] == ["N", "-P", "-c", "P", "D/update/update_mac.sh"]
     assert update["AbandonProcessGroup"] is True
     assert "RunAtLoad" not in update and "KeepAlive" not in update
@@ -589,13 +700,14 @@ def test_the_update_agent_is_written_and_loaded(tmp_path):
     agents = install_part("# The three LaunchAgents", 'if [ ! -f "$config/.env" ]')
     loaded = mac.run(agents)
     assert loaded.returncode == 0, loaded.stderr
-    written = plistlib.loads((mac.agents / "uk.amondsen.nova.update.plist").read_bytes())
+    written = plistlib.loads((mac.agents / f"{NEW_ID}.update.plist").read_bytes())
+    assert written["Label"] == f"{NEW_ID}.update"
     assert written["ProgramArguments"][0] == str(mac.nova)
     assert written["ProgramArguments"][-1] == f"{mac.data}/update/update_mac.sh"
-    for label in ("uk.amondsen.nova.start", "uk.amondsen.nova.update"):
+    for label in (f"{NEW_ID}.start", f"{NEW_ID}.update"):
         assert f"launchctl bootstrap gui/501 {mac.agents}/{label}.plist" in mac.calls()
     # The logon agent is left for the next login.
-    assert not any("uk.amondsen.nova.plist" in call for call in mac.calls())
+    assert not any(f"{NEW_ID}.plist" in call for call in mac.calls())
 
 
 def written_agents(tmp_path, **env):
@@ -610,8 +722,8 @@ def test_the_update_agent_runs_through_nova_apps_own_program_and_hands_over_to_t
     # macOS names a LaunchAgent in Login Items by its program: beside two lines called Nova
     # the update agent was "bash", from an unidentified developer, which a stranger switches off.
     mac, _ = written_agents(tmp_path)
-    program = plistlib.loads((mac.agents / "uk.amondsen.nova.update.plist").read_bytes())["ProgramArguments"]
-    start = plistlib.loads((mac.agents / "uk.amondsen.nova.start.plist").read_bytes())["ProgramArguments"]
+    program = plistlib.loads((mac.agents / f"{NEW_ID}.update.plist").read_bytes())["ProgramArguments"]
+    start = plistlib.loads((mac.agents / f"{NEW_ID}.start.plist").read_bytes())["ProgramArguments"]
     assert program[0] == start[0] == str(mac.nova)
     # Nothing of the installed code is named, which an update taken back would put back as it
     # was before this: only Nova.app's program, a line of Python for it, and the helper.
@@ -649,29 +761,29 @@ exit 7
 
 
 @pytest.mark.parametrize("state, said, reloaded", [
-    ("running", "Something runs from uk.amondsen.nova.update, so its new file is loaded at the next login", False),
-    ("not running", "Reloading uk.amondsen.nova.update", True)])
+    ("running", f"Something runs from {NEW_ID}.update, so its new file is loaded at the next login", False),
+    ("not running", f"Reloading {NEW_ID}.update", True)])
 def test_a_changed_agent_is_loaded_again_only_while_nothing_runs_from_it(tmp_path, state, said, reloaded):
     # An update is run by the update agent itself: taking it away from under itself would end the update.
     mac = Mac(tmp_path)
     mac.agents.mkdir(parents=True)
-    old = mac.agents / "uk.amondsen.nova.update.plist"
+    old = mac.agents / f"{NEW_ID}.update.plist"
     old.write_text("the agent as an earlier install wrote it, run by /bin/bash")
     wrote = mac.run(install_part("# The three LaunchAgents", 'if [ ! -f "$config/.env" ]'), LAUNCHCTL_STATE=state)
     assert wrote.returncode == 0, wrote.stderr
     # The new file is written either way.
     assert plistlib.loads(old.read_bytes())["ProgramArguments"][0] == str(mac.nova)
     assert said in wrote.stdout.splitlines()
-    out = [call for call in mac.calls() if call == "launchctl bootout gui/501/uk.amondsen.nova.update"]
+    out = [call for call in mac.calls() if call == f"launchctl bootout gui/501/{NEW_ID}.update"]
     back = [call for call in mac.calls() if call == f"launchctl bootstrap gui/501 {old}"]
     assert (len(out), len(back)) == ((1, 1) if reloaded else (0, 0))
 
 
 def test_both_agents_and_logon_only_on_the_first():
-    logon = plistlib.loads(agent("uk.amondsen.nova").replace("$launcher", "L").replace("$nova", "N").encode())
-    start = plistlib.loads(agent("uk.amondsen.nova.start").replace("$launcher", "L").replace("$nova", "N").encode())
-    assert logon["Label"] == "uk.amondsen.nova"
-    assert start["Label"] == "uk.amondsen.nova.start"
+    logon = plistlib.loads(agent("$bundle_id").replace("$launcher", "L").replace("$nova", "N").encode())
+    start = plistlib.loads(agent("$bundle_id.start").replace("$launcher", "L").replace("$nova", "N").encode())
+    assert logon["Label"] == "$bundle_id"
+    assert start["Label"] == "$bundle_id.start"
     assert logon["ProgramArguments"] == ["N", "L", "--logon"]
     assert start["ProgramArguments"] == ["N", "L"]
     assert logon["RunAtLoad"] is True
@@ -825,14 +937,22 @@ def test_check_app_only_looks():
     assert not re.search(r">\s*(?!&|/dev/null)", script.replace("2>&1", ""))
 
 
-def test_check_app_shows_all_three_agents():
-    assert "for label in uk.amondsen.nova uk.amondsen.nova.start uk.amondsen.nova.update; do" in code(CHECK_APP)
+def test_check_app_shows_the_three_agents_of_the_id_nova_app_goes_by_and_any_other_which_runs_it():
+    script = code(CHECK_APP)
+    read_at = script.index("id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' \"$bundle/Contents/Info.plist\"")
+    assert read_at < script.index('for label in "$id" "$id.start" "$id.update"; do')
+    # One left by an earlier id would start a second launcher at login: it is shown, by what it runs.
+    others = script[script.index('echo "== Other LaunchAgents which run Nova.app"'):]
+    assert 'grep -F "$nova<" "$file" >/dev/null' in others
+    assert '"$id" | "$id.start" | "$id.update") continue ;;' in others
 
 
 def test_the_plist_names_nova_and_asks_for_the_microphone():
     with open(os.path.join(MAC, "Info.plist"), "rb") as file:
         plist = plistlib.load(file)
-    assert plist["CFBundleIdentifier"] == "uk.amondsen.nova"
+    # The id is filled in by install.sh, with the one the Mac's own Nova goes by.
+    assert plist["CFBundleIdentifier"] == mac_identity.PLACEHOLDER == "@NOVA_BUNDLE_ID@"
+    assert plistlib.loads(info_plist(NEW_ID).encode()) == {**plist, "CFBundleIdentifier": NEW_ID}
     assert plist["CFBundleName"] == plist["CFBundleExecutable"] == "Nova"
     assert plist["CFBundleIconFile"] == "Nova"
     assert plist["LSUIElement"] is True
