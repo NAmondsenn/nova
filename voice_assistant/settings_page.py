@@ -35,8 +35,10 @@ a player, such as a server's address, wait for a restart, as one swapped half wa
 where things go wrong, and the page says which each setting is.
 """
 
+import base64
 import hashlib
 import hmac
+import html
 import json
 import logging
 import math
@@ -425,6 +427,22 @@ APPROVE_SCRIPT = "/approve.js"
 SATELLITE_KEYS = ("/api/satellites/add", "/api/satellites/password", "/api/satellites/remove")
 ONLY_TAILNET = "Approvals are only at the page's Tailscale address."
 SATELLITES_ONLY_TAILNET = "Satellites are added, removed and given passwords only at the page's Tailscale address."
+# A refusal, for a browser opening a page it can't have here - the approval page through NPM, or any
+# page for a login not let in: the sentence alone, on a black page in Nova's colours, which loads
+# nothing at all. Its style is let in by its hash, and nothing else is.
+SENTENCE_STYLE = ("body{margin:0;min-height:100vh;display:grid;place-items:center;background:#000;color:#ececec;"
+                  "font:16px/1.5 system-ui,sans-serif}"
+                  "main{max-width:440px;margin:20px;padding:18px 20px 20px;border-radius:18px;"
+                  "background:rgba(20,20,22,.6);box-shadow:inset 0 0 0 1px rgba(255,255,255,.07)}"
+                  "h1{margin:0 0 8px;font-weight:300;font-size:22px}p{margin:0;overflow-wrap:anywhere}")
+SENTENCE_PAGE = ('<!doctype html>\n<html lang="en-GB">\n<head>\n<meta charset="utf-8">\n'
+                 '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+                 '<meta name="theme-color" content="#000000">\n<title>Nova</title>\n'
+                 f"<style>{SENTENCE_STYLE}</style>\n</head>\n"
+                 "<body><main><h1>Nova</h1><p>{said}</p></main></body>\n</html>\n")
+SENTENCE_POLICY = ("default-src 'none'; style-src 'sha256-"
+                   + base64.b64encode(hashlib.sha256(SENTENCE_STYLE.encode()).digest()).decode()
+                   + "'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 
 # The addresses Nova sends a saved key to, each with whose it is and the keys it's sent - so a
 # server's address is part of its key. Through NPM, where the page's password is the only
@@ -455,8 +473,10 @@ NO_PAGE_ADDRESS = ("Left blank, Nova works it out itself once this page is opene
 WORKED_OUT_PAGE_ADDRESS = "Left blank, Nova uses {address}, which it worked out itself."
 WORKED_OUT_PAGE_ADDRESS_UNNAMED = "Left blank, Nova uses the address it worked out itself."
 SERVER_ADDRESSES_ONLY_TAILNET = "Server addresses are changed at the page's Tailscale address."
-# The phone's page, at the address its notification opens.
-APPROVE_PAGE = re.compile(r"/approve/[0-9a-f]{32}")
+# The phone's page, at the address its notification opens: /approve/ and the request's id. Any other
+# address under it gets the page as well, whose script says there's no such request, so a link which
+# lost a character is told so on Nova's page rather than in a line of JSON.
+APPROVE_PAGE = "/approve/"
 REQUEST_ID = re.compile(r"[0-9a-f]{32}")
 NO_APPROVALS = "Approvals aren't set up."
 NEEDS_OK = "That needs your OK first, so nothing was changed."
@@ -4105,7 +4125,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json(page.calendars_state())
         elif path == "/api/home-choices":
             self._send_json(page.home_choices_state())
-        elif APPROVE_PAGE.fullmatch(path):
+        elif path.startswith(APPROVE_PAGE):
             self._send_file("approve.html", "text/html; charset=utf-8")
         elif path == "/api/approvals":
             self._send_json(page.approvals_state())
@@ -4219,8 +4239,35 @@ class _Handler(BaseHTTPRequestHandler):
         if not bare.startswith(APPROVAL_PATHS) and bare != APPROVE_SCRIPT and bare not in SATELLITE_KEYS:
             return False
         said = SATELLITES_ONLY_TAILNET if bare in SATELLITE_KEYS else ONLY_TAILNET
-        self._send_json({"success": False, "message": said}, 403)
+        if self._wants_a_page():
+            self._send_sentence(said)
+        else:
+            self._send_json({"success": False, "message": said}, 403)
         return True
+
+    def _wants_a_page(self) -> bool:
+        """Whether this is a browser opening a page, rather than the page's script asking for something."""
+        return self.command == "GET" and "text/html" in (self.headers.get("Accept") or "")
+
+    def _send_sentence(self, said: str):
+        """
+        Refuses a browser opening a page with one sentence, on a small page of its own in Nova's
+        colours. It loads nothing - no script, stylesheet, font or picture - so whoever is refused is
+        sent nothing more than the sentence, and its policy lets in its own style and nothing else.
+        """
+        body = SENTENCE_PAGE.replace("{said}", html.escape(said)).encode()
+        self.answered = True
+        self.send_response(403)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        for name, value in {**SAFETY_HEADERS, "Content-Security-Policy": SENTENCE_POLICY}.items():
+            self.send_header(name, value)
+        try:
+            self.end_headers()
+            self.wfile.write(body)
+        except HUNG_UP as e:
+            self.close_connection = True
+            logger.debug(f"Settings page: the browser left before its refusal ({type(e).__name__})")
 
     def _let_in(self, page: SettingsPage, path: Optional[str]) -> bool:
         """
@@ -4247,7 +4294,10 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             said = ("This request didn't come through Tailscale. Open the page at the brain's https address "
                     "on your tailnet (tailscale status shows its name).")
-        self._send(403, said.encode(), "text/plain; charset=utf-8")
+        if self._wants_a_page():
+            self._send_sentence(said)
+        else:
+            self._send(403, said.encode(), "text/plain; charset=utf-8")
         return False
 
     def _let_in_through_npm(self, page: SettingsPage, path: Optional[str]) -> bool:

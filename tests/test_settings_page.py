@@ -6,6 +6,8 @@ from the page itself: over a real server on this machine, with stand-ins for the
 rest of Nova, and its files in a folder of the test's own.
 """
 
+import base64
+import hashlib
 import http.client
 import json
 import logging
@@ -6376,16 +6378,52 @@ def approving(files, tmp_path, monkeypatch):
 def test_the_approve_page_is_served_for_a_request_id(approving):
     status, headers, body = _ask(approving.page, f"/approve/{REQUEST_ID}")
     with open(os.path.join(page_module.WEB_FOLDER, "approve.html"), "rb") as file:
-        assert (status, body) == (200, file.read())
+        file_body = file.read()
+    assert (status, body == file_body) == (200, True)
     assert headers["Content-Type"] == "text/html; charset=utf-8"
     for name, value in page_module.SAFETY_HEADERS.items():
         assert headers[name] == value
     assert _ask(approving.page, "/approve.js")[0] == 200
+    # A link which lost a character, or any other address under /approve/, gets the page too, whose
+    # script says there's no such request, rather than a line of JSON.
     for path in ("/approve/xyz", f"/approve/{REQUEST_ID}0", f"/approve/{REQUEST_ID.upper()}", "/approve/"):
-        assert _ask(approving.page, path)[0] == 404, path
+        status, headers, body = _ask(approving.page, path)
+        assert (status, headers["Content-Type"], body == file_body) == (200, "text/html; charset=utf-8", True), path
     # Only for the logins allowed.
     assert _ask(approving.page, f"/approve/{REQUEST_ID}", login="someone@else.com")[0] == 403
     assert {"approve.html", "approve.js"} <= set(page_module.PAGE_FILES)
+
+
+def _sentence_page(status, headers, body):
+    """The sentence on a small page of its own, checked to load nothing at all; gives the sentence."""
+    assert status == 403 and headers["Content-Type"] == "text/html; charset=utf-8"
+    text = body.decode()
+    style = text.split("<style>")[1].split("</style>")[0]
+    allowed = "'sha256-" + base64.b64encode(hashlib.sha256(style.encode()).digest()).decode() + "'"
+    assert headers["Content-Security-Policy"] == (f"default-src 'none'; style-src {allowed}; frame-ancestors 'none'; "
+                                                  "base-uri 'none'; form-action 'none'")
+    assert headers.get_all("Content-Security-Policy") == [headers["Content-Security-Policy"]]
+    assert headers["Cache-Control"] == "no-store" and headers["X-Content-Type-Options"] == "nosniff"
+    for loads in ("<link", "<script", "src=", "href=", "url("):
+        assert loads not in text, loads
+    return text.split("<p>")[1].split("</p>")[0]
+
+
+def test_a_login_not_let_in_is_told_on_a_small_page_of_its_own_and_sent_nothing_else(served):
+    page = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+    for path in ("/", f"/approve/{REQUEST_ID}"):
+        said = _sentence_page(*_ask(served, path, login="Someone@github", Accept=page))
+        assert said == ("Tailscale says you are someone@github, and that login isn&#x27;t let in. Add it to "
+                        "settings_page.allow in ~/.config/nova/config.yaml on the brain, then restart Nova."), path
+    said = _sentence_page(*_ask(served, "/", login=None, Accept=page))
+    assert said.startswith("This request didn&#x27;t come through Tailscale.")
+    # Its login is only ever text there.
+    assert "&lt;b&gt;" in _sentence_page(*_ask(served, "/", login="<b>x</b>@github", Accept=page))
+    # Anything but a page is answered as before, and no file is sent with any of it.
+    for path in ("/settings.css", "/api/state", "/Outfit.woff2"):
+        status, headers, body = _ask(served, path, login="Someone@github", Accept="*/*")
+        assert (status, headers["Content-Type"], body.startswith(b"Tailscale says")) == (
+            403, "text/plain; charset=utf-8", True), path
 
 
 def test_an_open_request_is_described_with_its_challenge(approving):
@@ -6871,6 +6909,16 @@ def test_approvals_are_refused_through_npm(files, tmp_path, monkeypatch):
         for path in gets:
             status, _, body = _through_npm(page, path, cookie=token)
             assert (status, json.loads(body)) == (403, {"success": False, "message": ONLY_TAILNET}), path
+        # A browser opening the page there is told so on a small page of its own, logged in or not, with
+        # nothing of the request in it; the script and the API stay JSON, whatever is asked for.
+        browser = "text/html,application/xhtml+xml,*/*;q=0.8"
+        for cookie in (token, None):
+            said = _sentence_page(*_through_npm(page, f"/approve/{request.id}?go=1", cookie=cookie, Accept=browser))
+            assert said == "Approvals are only at the page&#x27;s Tailscale address."
+        status, _, body = _through_npm(page, "/approve.js", cookie=token, Accept="*/*")
+        assert (status, json.loads(body)) == (403, {"success": False, "message": ONLY_TAILNET})
+        status, _, body = _through_npm(page, f"/api/approvals/request?id={request.id}", cookie=token, Accept="*/*")
+        assert (status, json.loads(body)) == (403, {"success": False, "message": ONLY_TAILNET})
         for path, body in posts:
             status, _, said = _through_npm(page, path, body, cookie=token, X_Nova="page")
             assert (status, json.loads(said)) == (403, {"success": False, "message": ONLY_TAILNET}), path
