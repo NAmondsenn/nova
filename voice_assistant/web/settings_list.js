@@ -253,6 +253,8 @@
       if (plans.waiting > 0) {
         return { text: `${plans.waiting} waiting to reach the vault${plans.error ? `: ${plans.error}` : ""}`, warn: true };
       }
+      // As the plans page says it. No reason: the last error is kept after the vault is reached again.
+      if (plans.fetchFailed) return { text: "Can't fetch the vault", warn: true };
       return { text: isNumber(plans.lastOk) ? `Working, last sent ${clockAt(plans.lastOk)}` : "Working" };
     },
     notifications: (view) => {

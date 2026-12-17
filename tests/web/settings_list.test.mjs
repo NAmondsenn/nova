@@ -322,6 +322,10 @@ test("the Plans line says whether plans reach the vault", () => {
   assert.equal(line("plans", plans({ waiting: 1 })).warn, true);
   assert.equal(line("plans", plans()).warn, false);
   assert.equal(said("plans", { plans: null }), "");
+  // Every fetch of the vault failing, as the plans page says it too; nothing failing, as before.
+  assert.equal(said("plans", plans({ fetchFailed: true })), "Can't fetch the vault");
+  assert.equal(line("plans", plans({ fetchFailed: true })).warn, true);
+  assert.equal(said("plans", plans({ fetchFailed: false })), "Working, last sent 09:05");
 });
 
 test("the Conversation line says whether conversations are on and what cuts in", () => {
