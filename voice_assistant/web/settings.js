@@ -281,6 +281,15 @@ let musicAt = 0;
 let unreachableSince = null;
 let allPlaylists = false;
 
+// Find music: the rows of the latest search, as /api/music/search gave them; where the page of
+// them shown starts; which search is the latest, so an answer to one since replaced is dropped;
+// and the wait before states are asked for again, and whether they're being asked now.
+let foundSongs = [];
+let songsStart = 0;
+let songsSearch = 0;
+let songsTimer = null;
+let songsAsking = false;
+
 // The recent problems, newest first, as /api/state last said - and whether all of them are
 // shown, whole.
 let recentProblems = [];
@@ -2054,6 +2063,7 @@ function showMusic() {
   missing.hidden = music.available;
   missing.textContent = music.why || NO_PLAYER;
   if (!music.available) return;
+  resumeSongPolling();
   const now = music.now;
   document.getElementById("track").textContent = now ? now.track : "Nothing playing";
   document.getElementById("artist").textContent = now ? now.artist : "Ask Nova, or pick something below.";
@@ -2118,6 +2128,220 @@ function showPlaylists(playlists) {
     chips.push(more);
   }
   document.getElementById("playlists").replaceChildren(...chips);
+}
+
+// Find music (docs/decisions/0048)
+//
+// What the brain says of each song SoulSync found, drawn as text only - its titles and names are
+// SoulSync's. Where each stands is the brain's: the page draws the row a Get answers with, and
+// while one is Getting asks again every few seconds, only while Music is open and in view.
+
+// Whether Find music is on show: Music open, the page in view and the music not hidden.
+function songsInView() {
+  return !locked && !document.hidden && openSectionId() === "music" && !document.getElementById("music").hidden;
+}
+
+// Searches for the words typed, or with none clears what was found.
+async function findSongs(words) {
+  const search = ++songsSearch;
+  stopSongPolling();
+  foundSongs = [];
+  songsStart = 0;
+  const query = words.trim();
+  saySongs(query ? "Searching…" : "");
+  drawSongs();
+  if (!query) return;
+  let found;
+  try {
+    const response = answered(await fetchWithin(`/api/music/search?q=${encodeURIComponent(query)}`));
+    if (!response.ok) throw new Error(String(response.status));
+    found = await response.json();
+  } catch (error) {
+    found = { rows: [], problem: "Couldn't reach Nova." };
+  }
+  if (search !== songsSearch) return;
+  foundSongs = Array.isArray(found.rows) ? found.rows : [];
+  saySongs(found.problem || "");
+  drawSongs();
+  pollSongsLater();
+}
+
+// The line under the box: "Searching…" or why nothing was found, with the hint in its place when
+// there's neither.
+function saySongs(words) {
+  document.getElementById("find-songs-said").textContent = words;
+  document.getElementById("find-songs-hint").hidden = Boolean(words);
+}
+
+// Draws the page of rows on show. Rows already drawn for the same songs are changed in place,
+// so their covers aren't asked for again each time a state comes back.
+function drawSongs() {
+  const list = document.getElementById("found-songs");
+  const shown = NovaMusicSearch.pageOf(foundSongs, songsStart);
+  const drawn = [...list.children];
+  if (drawn.length === shown.length && drawn.every((item, at) => item.dataset.id === shown[at].id)) {
+    shown.forEach((row, at) => fillSongRow(drawn[at], row));
+  } else {
+    list.replaceChildren(...shown.map(songRow));
+  }
+  list.hidden = !shown.length;
+  document.getElementById("more-songs").hidden = !NovaMusicSearch.hasMore(foundSongs.length);
+}
+
+// A song's row: its cover, or a note of music until there is one, its title with any chips,
+// the line under it, and what can be done with it.
+function songRow(row) {
+  const item = element("li", undefined, "song");
+  item.dataset.id = row.id;
+  const cover = element("div", undefined, "cover");
+  cover.append(icon("i-music"));
+  if (row.cover) {
+    const image = element("img");
+    image.alt = "";
+    image.hidden = true;
+    image.addEventListener("load", () => (image.hidden = false));
+    image.addEventListener("error", () => image.remove());
+    image.src = `/api/music/search/cover?id=${encodeURIComponent(row.id)}`;
+    cover.append(image);
+  }
+  const about = element("div", undefined, "about");
+  const heading = element("p", undefined, "heading-line");
+  heading.append(element("span", undefined, "title"));
+  about.append(heading, element("p", undefined, "sub"));
+  item.append(cover, about, element("div", undefined, "action"));
+  fillSongRow(item, row);
+  return item;
+}
+
+// Puts a row's words and action into its drawn row - the action only once it's changed, so a
+// Get button isn't made afresh under a finger.
+function fillSongRow(item, row) {
+  const view = NovaMusicSearch.rowView(row);
+  const heading = item.querySelector(".heading-line");
+  const title = heading.querySelector(".title");
+  title.textContent = view.title;
+  title.title = view.title;
+  const chips = [];
+  if (view.best) chips.push(element("span", "Best match", "tag best"));
+  if (view.label) chips.push(element("span", view.label, "tag"));
+  heading.replaceChildren(title, ...chips);
+  const sub = item.querySelector(".sub");
+  sub.textContent = view.sub;
+  sub.classList.toggle("why", view.action === "failed" && Boolean(row.reason));
+  const action = item.querySelector(".action");
+  if (action.dataset.action === view.action) return;
+  action.dataset.action = view.action;
+  if (view.action === "get") {
+    const button = element("button", "Get", "get");
+    button.type = "button";
+    const artists = Array.isArray(row.artists) && row.artists.length ? ` by ${row.artists.join(", ")}` : "";
+    button.setAttribute("aria-label", `Get ${view.title}${artists}`);
+    button.addEventListener("click", () => getSong(row.id, button));
+    action.replaceChildren(button);
+  } else if (view.action === "getting") {
+    const spinner = icon("i-arc");
+    spinner.setAttribute("class", "icon spinner");
+    action.replaceChildren(spinner, element("span", "Getting"));
+  } else if (view.action === "in_library") {
+    action.replaceChildren(icon("i-tick"), element("span", "In library"));
+  } else {
+    action.replaceChildren(element("span", "Couldn't get"));
+  }
+}
+
+// Asks the brain for a song, then draws the row it answers with - Getting, as a rule.
+async function getSong(id, button) {
+  button.disabled = true;
+  let result;
+  try {
+    result = await send("/api/music/get", { id });
+  } catch (error) {
+    result = { success: false, message: "Couldn't reach Nova." };
+  }
+  if (!result.success || !result.row) {
+    button.disabled = false;
+    toast(result.message || "That didn't work.", false);
+    return;
+  }
+  // Let go of first, as a row answered still as Get keeps its button.
+  button.disabled = false;
+  foundSongs = NovaMusicSearch.withRow(foundSongs, result.row);
+  drawSongs();
+  pollSongsLater();
+}
+
+// Asks how the Getting rows are going in a few seconds, while any is and Find music is on show -
+// unless that's already in hand.
+function pollSongsLater() {
+  if (songsTimer || songsAsking || !foundSongs.length) return;
+  if (!NovaMusicSearch.needsPolling(foundSongs) || !songsInView()) return;
+  songsTimer = setTimeout(pollSongs, NovaMusicSearch.POLL_EVERY);
+}
+
+function stopSongPolling() {
+  clearTimeout(songsTimer);
+  songsTimer = null;
+}
+
+// Asks at once, as Music comes back into view with a row Getting, rather than a few seconds on.
+function resumeSongPolling() {
+  if (songsTimer || songsAsking || !foundSongs.length) return;
+  if (NovaMusicSearch.needsPolling(foundSongs) && songsInView()) pollSongs();
+}
+
+async function pollSongs() {
+  songsTimer = null;
+  if (!songsInView()) return;
+  const search = songsSearch;
+  const ids = NovaMusicSearch.gettingIds(foundSongs);
+  if (!ids.length) return;
+  songsAsking = true;
+  let states = null;
+  try {
+    const response = answered(await fetchWithin(`/api/music/search/state?ids=${encodeURIComponent(ids.join(","))}`));
+    if (response.ok) states = (await response.json()).states;
+  } catch (error) {
+    // Asked again next time.
+  } finally {
+    songsAsking = false;
+  }
+  if (search !== songsSearch) return;
+  if (states) {
+    foundSongs = NovaMusicSearch.withStates(foundSongs, states, ids);
+    drawSongs();
+  }
+  pollSongsLater();
+}
+
+function setUpFindSongs() {
+  const form = document.getElementById("find-songs");
+  const query = document.getElementById("find-songs-query");
+  const clear = document.getElementById("find-songs-clear");
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    // Put away a phone's keyboard, which would cover the songs.
+    query.blur();
+    findSongs(query.value);
+  });
+  query.addEventListener("input", () => {
+    clear.hidden = !query.value;
+    // Emptied, by hand or by the browser's own clear: what was found goes with the words.
+    if (!query.value) findSongs("");
+  });
+  clear.addEventListener("click", () => {
+    query.value = "";
+    clear.hidden = true;
+    findSongs("");
+    query.focus();
+  });
+  document.getElementById("more-songs").addEventListener("click", () => {
+    songsStart = NovaMusicSearch.nextStart(songsStart, foundSongs.length);
+    drawSongs();
+    // The next songs start above, which may be scrolled out of sight.
+    const list = document.getElementById("found-songs");
+    if (list.getBoundingClientRect().top < 0) list.scrollIntoView({ block: "start" });
+  });
+  document.addEventListener("visibilitychange", resumeSongPolling);
 }
 
 // Signing in to Spotify
@@ -4258,6 +4482,8 @@ function showOnly(id) {
   // it would say there are no problems. With nothing open Status is in view on a wide screen.
   const statusShown = id ? id === "status" : window.matchMedia(WIDE).matches;
   if (statusShown && statusDrawn) showProblems();
+  // Find music's Gets are only followed while Music is open.
+  if (id === "music") resumeSongPolling();
 }
 
 // Marks the row of the section on show: the open one's, or Status's while none is open, which is
@@ -4602,6 +4828,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
+  setUpFindSongs();
   setUpUpdates();
   every(stateEvery, load);
   every(LIVE_EVERY, live);

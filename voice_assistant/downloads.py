@@ -102,6 +102,11 @@ ALBUM_MINUTES = 30
 # that wasn't JSON.
 NAVIDROME_ERRORS = (requests.RequestException, NavidromeError, ValueError)
 
+# Where a download's messages go when a tap on Get in Home Assistant or on Nova's page asked for it:
+# the phone, through ntfy, never a speaker. A satellite's name can't start with "@", so it's never
+# one's.
+PHONE = "@phone"
+
 # What's said of a song which landed and couldn't be checked - see decision 0022, section 3, and
 # 0044, which swaps what can't be told from clean as it swaps clean. A clean copy is never called
 # downloaded.
@@ -441,6 +446,8 @@ class Downloads:
         self._names: Dict[str, str] = {}
         # When each album was started, on the same clock, to tell when albums add up to a large download.
         self._album_starts: List[float] = []
+        # Told each watch's end - see add_watch_ended.
+        self._watch_ended: List[Callable[[str, Optional[str]], None]] = []
 
     def _own_library(self) -> Optional[NavidromeLibrary]:
         """A NavidromeLibrary from the settings as they are now, or None if they're incomplete."""
@@ -704,16 +711,23 @@ class Downloads:
         logger.info(f"Navidrome already has {had}, so {wanted.name} isn't requested")
         return {"success": True, "message": f"You've already got {had}."}
 
-    def start(self, wanted: Wanted, satellite: Optional[str], unless_large: bool = False) -> Optional[bool]:
+    def start(self, wanted: Wanted, satellite: Optional[str], unless_large: bool = False,
+              chosen: Optional[SongRequest] = None, done: Optional[Callable[[str], None]] = None) -> Optional[bool]:
         """
         Starts watching a request, on a thread of its own.
 
         Args:
             wanted: What was asked for.
-            satellite: The satellite that asked, which is told how it went - or None.
+            satellite: The satellite that asked, which is told how it went - or None, or
+                PHONE, for the phone through ntfy.
             unless_large: Whether an album which would make a large download is left
                 unstarted. The count and the start are one step under the lock, so two
                 albums asked at once can't both slip in below the limit.
+            chosen: For a song, the track already picked from a search, which is used as it
+                is - SoulSync isn't asked to find one.
+            done: Told the last message said of it, once the watch is over - "" if Nova
+                stopped first. Called once for each watch started, on its thread; if it
+                raises, that's logged and nothing else is affected.
 
         Returns:
             False if the same request is already waiting, so nothing was started;
@@ -729,10 +743,65 @@ class Downloads:
             self._asked_at[wanted.key] = self._now()
             if wanted.kind == "album":
                 self._album_starts.append(self._now())
-        threading.Thread(target=self._watch, args=(wanted, satellite), daemon=True, name="download").start()
+        threading.Thread(target=self._watch, args=(wanted, satellite, chosen, done), daemon=True,
+                         name="download").start()
         # Anything left for later - the music folder away, say - is tried again now.
         self.resume_swaps()
         return True
+
+    def add_watch_ended(self, listener: Callable[[str, Optional[str]], None]):
+        """
+        Has a listener told whenever any watch ends - a voice request's or a Get's - so a song
+        shown as being got by another request stops showing it.
+
+        Args:
+            listener: Told the ended request's title and artist (or None), on the watch's thread,
+                after it's no longer waiting and after its own done. If it raises, that's logged
+                and nothing else is affected.
+        """
+        with self._lock:
+            self._watch_ended.append(listener)
+
+    def is_waiting_for(self, title: str, artist: Optional[str]) -> bool:
+        """
+        Whether a song is being waited for, however it was spelt or cased when it was asked for.
+
+        Args:
+            title: The song's title.
+            artist: Its artist, or None.
+
+        Returns:
+            Whether a watch for that song is running.
+        """
+        key = Wanted(title, artist, "track").key
+        with self._lock:
+            return key in self._waiting
+
+    def already_have(self, title: str, artist: Optional[str]) -> bool:
+        """
+        Whether Navidrome has a song other than clean - which a download would only say
+        "You've already got" - as a request is looked for there. Never raises.
+
+        Args:
+            title: The song's title.
+            artist: Its artist, or None.
+
+        Returns:
+            True if Navidrome has a copy not heard clean; False if it has none, or only
+            clean ones, or isn't set up or can't be asked.
+        """
+        wanted = Wanted(title, artist, "track")
+        try:
+            library = self._library()
+            if library is None:
+                return False
+            return _as_had(wanted, self._had(library, wanted), self._heard_clean) is not None
+        except NAVIDROME_ERRORS:
+            logger.warning("Couldn't ask Navidrome whether a song is already there")
+            return False
+        except Exception:
+            logger.exception("Asking whether a song is already in the library failed")
+            return False
 
     def waiting(self) -> List[str]:
         """The names of the requests waiting, in the order they were asked for."""
@@ -804,13 +873,23 @@ class Downloads:
             self._resumed[swap.get("key")] = wanted
 
     def _swap_over(self, swap: Dict):
-        """No longer counts a download's swap carried on as waiting, once it's over."""
+        """
+        No longer counts a download's swap carried on as waiting, once it's over, and tells
+        the watch-ended listeners, as a watch's end does - so a song shown Getting because of
+        it stops showing it.
+        """
         with self._lock:
             wanted = self._resumed.pop(swap.get("key"), None)
             if wanted is not None and self._waiting.get(wanted.key) is wanted:
                 del self._waiting[wanted.key]
                 del self._asked_at[wanted.key]
                 self._names.pop(wanted.key, None)
+            listeners = list(self._watch_ended) if wanted is not None else []
+        for listener in listeners:
+            try:
+                listener(wanted.title, wanted.artist)
+            except Exception:
+                logger.exception(f"Telling that the swap for {wanted.name} is over failed (watch ended)")
 
     def stop(self):
         """
@@ -831,7 +910,8 @@ class Downloads:
             logger.warning(f"Forgot {len(forgotten)} download{'' if len(forgotten) == 1 else 's'} still waiting, "
                            f"as Nova is stopping: {', '.join(forgotten)}")
 
-    def _watch(self, wanted: Wanted, satellite: Optional[str]) -> str:
+    def _watch(self, wanted: Wanted, satellite: Optional[str], chosen: Optional[SongRequest] = None,
+               done: Optional[Callable[[str], None]] = None) -> str:
         """
         The whole of one request: asks SoulSync for it, says it's requested, then
         asks Navidrome every POLL_EVERY seconds until it has landed or run out of
@@ -840,6 +920,8 @@ class Downloads:
         Args:
             wanted: What was asked for.
             satellite: The satellite that asked, or None.
+            chosen: The track already picked, for a song - see start.
+            done: Told the last message said once it's over - see start.
 
         Returns:
             The last message said, or "" if Nova stopped first.
@@ -847,21 +929,38 @@ class Downloads:
         # How it's named in what's said - the song SoulSync found, once it has - so
         # even the answer to something unforeseen names what was requested.
         named = [wanted]
+        last = ""
         try:
-            return self._follow(wanted, satellite, named)
+            last = self._follow(wanted, satellite, named, chosen)
+            return last
         except Exception:
             # Anything unforeseen still ends in an answer, so nobody waits for one
             # which never comes.
             logger.exception(f"Watching the download of {named[0].name} failed")
-            return self._tell(satellite, _couldnt(named[0], None))
+            last = self._tell(satellite, _couldnt(named[0], None))
+            return last
         finally:
             with self._lock:
                 if self._waiting.get(wanted.key) is wanted:
                     del self._waiting[wanted.key]
                     del self._asked_at[wanted.key]
                     self._names.pop(wanted.key, None)
+            # After it's no longer waiting, so done may start the same song again.
+            if done is not None:
+                try:
+                    done(last)
+                except Exception:
+                    logger.exception(f"Telling that the download of {named[0].name} is over failed (done)")
+            with self._lock:
+                listeners = list(self._watch_ended)
+            for listener in listeners:
+                try:
+                    listener(wanted.title, wanted.artist)
+                except Exception:
+                    logger.exception(f"Telling that the download of {named[0].name} is over failed (watch ended)")
 
-    def _follow(self, wanted: Wanted, satellite: Optional[str], named: List[Wanted]) -> str:
+    def _follow(self, wanted: Wanted, satellite: Optional[str], named: List[Wanted],
+                chosen: Optional[SongRequest] = None) -> str:
         """
         The watch itself, as _watch describes it - which answers even when this goes
         wrong.
@@ -877,6 +976,8 @@ class Downloads:
             satellite: The satellite that asked, or None.
             named: Holds how it's named, for _watch - set to the song SoulSync found
                 once it has.
+            chosen: For a song, the track already picked from a search, which stands in for
+                the one SoulSync would have found - everything after is the same.
         """
         soulsync, library = self._soulsync(), self._library()
         if soulsync is None or library is None:
@@ -895,7 +996,7 @@ class Downloads:
                     return self._swap_album_had(wanted, had, satellite)
                 request = soulsync.request_album(wanted.title, wanted.artist)
             else:
-                request = soulsync.find_song(wanted.title, wanted.artist)
+                request = chosen if chosen is not None else soulsync.find_song(wanted.title, wanted.artist)
                 sought = Wanted(wanted.title, request.artist, "track", request.title)
                 found = named[0] = Wanted(request.title, request.artist, "track")
                 self._name_as_found(wanted, found)
@@ -970,7 +1071,8 @@ class Downloads:
         """
         if self._stopping.is_set():
             return ""
-        logger.info(f"For {f'the {satellite} satellite' if satellite else 'no satellite'}: {message}")
+        where = "the phone" if satellite == PHONE else f"the {satellite} satellite" if satellite else "no satellite"
+        logger.info(f"For {where}: {message}")
         self._say(satellite, message)
         return message
 

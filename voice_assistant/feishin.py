@@ -49,7 +49,7 @@ SONGS_WAIT = 90
 # What to say for each reason the satellite gives for Feishin not doing something, and for no answer.
 PROBLEMS = {
     "closed": "I couldn't open Feishin.",
-    "remote_off": "Feishin's remote control is off. Turn it on in Feishin's settings, under General.",
+    "remote_off": "Feishin's remote control is off. Turn it on in Feishin's settings, under Window.",
     "refused": "Feishin turned me down. Check the remote control's user and password in Nova's .env on this computer.",
     "signed_out": "Feishin isn't signed in to Navidrome.",
     "failed": "Feishin didn't answer.",

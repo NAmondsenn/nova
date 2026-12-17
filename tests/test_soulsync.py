@@ -12,9 +12,12 @@ import pytest
 import requests
 
 from voice_assistant import network
+from voice_assistant.downloads import Wanted
+from voice_assistant.navidrome import _asked_for
 from voice_assistant.soulsync import (ADMIN_REFUSED, KEY_REFUSED, MCP_TIMEOUT, PICTURE_MOST, REQUEST_TIMEOUT,
-                                      SEARCH_TIMEOUT, AlbumRequest, SongRequest, SoulSync, SoulSyncAdmin, SoulSyncError,
-                                      pick_album, pick_track)
+                                      SEARCH_MOST, SEARCH_TIMEOUT, AlbumRequest, SongRequest, SoulSync,
+                                      SoulSyncAdmin, SoulSyncError, is_clean_track, pick_album, pick_track,
+                                      spoken_title, version_label)
 
 URL = "http://soulsync.local:8008"
 RECORDED_TRACK_COUNT = 11
@@ -278,6 +281,126 @@ def test_a_song_on_no_album_named_is_still_found_on_another(soulsync, http):
     single = _track("SICKO MODE", "Travis Scott", "SICKO MODE")
     http.answers[SEARCH] = _found(_track("SICKO MODE (Clean)", "Travis Scott", "ASTROWORLD"), single)
     assert soulsync.find_song("SICKO MODE", "Travis Scott", "Astroworld").track == single
+
+
+# A plain search, and a song's version
+
+def test_search_tracks_sends_the_words_and_limit(soulsync, http):
+    http.answers[SEARCH] = _found(_track("Song One", "Artist One"), _track("Song Two", "Artist One"))
+    assert SEARCH_MOST == 24
+    assert [track["name"] for track in soulsync.search_tracks("Song One", 24)] == ["Song One", "Song Two"]
+    assert http.posted[0][1] == {"query": "Song One", "limit": 24}
+    assert http.timeouts == [SEARCH_TIMEOUT]
+
+
+def test_search_tracks_drops_non_dicts(soulsync, http):
+    track = _track("Song One", "Artist One")
+    http.answers[SEARCH] = _envelope({"source": "deezer", "tracks": [track, "junk", None]})
+    assert soulsync.search_tracks("Song One", 24) == [track]
+    # No list of tracks at all is no tracks.
+    http.answers[SEARCH] = _envelope({"source": "deezer"})
+    assert soulsync.search_tracks("Song One", 24) == []
+
+
+def test_search_tracks_raises_on_refusal(soulsync, http):
+    http.rest_answer = NO_KEY
+    with pytest.raises(SoulSyncError) as error:
+        soulsync.search_tracks("Song One", 24)
+    assert error.value.reason == KEY_REFUSED
+
+
+@pytest.mark.parametrize("name,album,label", [
+    ("Song One (Live)", "Album One", "Live"),
+    ("Song One", "Album One (Live at Somewhere)", "Live"),
+    ("Song One - Made Up Remix", "Album One", "Remix"),
+    ("Song One (Extended Mix)", "Album One", "Extended Mix"),
+    ("Song One (Original Mix)", "Album One", None),
+    ("Song One (feat. Live Artist)", "Album One", None),
+    ("Song One (Sped Up)", "Album One", "Sped up"),
+    ("Song One (Acoustic)", "Album One", "Acoustic"),
+    ("Song One (Instrumental)", "Album One", "Instrumental"),
+    ("Song One (Demo Version)", "Album One", "Demo"),
+    ("Song One (Unplugged)", "Album One", "Unplugged"),
+    ("Song One (Live Acoustic)", "Album One", "Live"),
+    ("Song One", "Album One", None),
+])
+def test_version_label(name, album, label):
+    assert version_label({"name": name, "album": {"name": album}}) == label
+    # Deezer's album is a plain string.
+    assert version_label({"name": name, "album": album}) == label
+
+
+def test_version_label_without_a_name_or_album():
+    assert version_label({}) is None
+    assert version_label({"name": "Song One (Live)"}) == "Live"
+
+
+@pytest.mark.parametrize("title,spoken", [
+    ("Song One (feat. Artist Two)", "Song One"),
+    ("Song One [ft. Artist Two]", "Song One"),
+    ("Song One (with Artist Two)", "Song One"),
+    ("Song One feat. Artist Two", "Song One"),
+    ("Song One - 2011 Remaster", "Song One"),
+    ("Song One (Remastered 2009)", "Song One"),
+    ("Song One - Remastered", "Song One"),
+    ("Song One [Deluxe Edition]", "Song One"),
+    ("Song One (Bonus Track)", "Song One"),
+    ("Song One (Original Mix)", "Song One"),
+    ("Song One (feat. Artist Two) - 2011 Remaster", "Song One"),
+    # A version keeps its own words, which tell one remix or live take from another.
+    ("Song One (Live)", "Song One Live"),
+    ("Song One (Live) [feat. Artist Two]", "Song One Live"),
+    ("Song One (Live at the Arena)", "Song One Live at the Arena"),
+    ("Song One - Sped Up", "Song One Sped Up"),
+    ("Song One (Made Up Remix)", "Song One Made Up Remix"),
+    ("Song One (Made Up Remix feat. Artist Two)", "Song One Made Up Remix"),
+    ("Song One (Extended Mix)", "Song One Extended Mix"),
+    # A credit before the version's word keeps the word; a closing "Version" tells nothing apart.
+    ("Song One (Made Up ft. Artist Two Remix)", "Song One Made Up Remix"),
+    ("Song One (Made Up feat. Artist Two Club Mix)", "Song One Made Up Mix"),
+    ("Song One (Acoustic Version)", "Song One Acoustic"),
+    ("Song One - Demo Version", "Song One Demo"),
+    ("Song One (Live Album Version)", "Song One Live"),
+    ("Song One (Made Up Remix Edit)", "Song One Made Up Remix"),
+    # Tangled with an edition's words, only the version's word is kept.
+    ("Song One - Live at the Arena / 2011 Remaster", "Song One Live"),
+    # Any other part stays, as it may be what tells two songs apart; "with" unbracketed is a title's.
+    ("Song One (Part Two)", "Song One Part Two"),
+    ("Song One With Artist Two", "Song One With Artist Two"),
+    ("Song One", "Song One"),
+    # Nothing of its own left: the title as it was.
+    ("(feat. Artist Two)", "(feat. Artist Two)"),
+])
+def test_spoken_title(title, spoken):
+    assert spoken_title(title) == spoken
+
+
+def test_two_remixes_or_live_takes_stay_apart():
+    # Asked for by their spoken titles, neither is the other, but a copy tagged as its own part is it.
+    for mine, other in (("Song One (Made Up Remix)", "Song One (Other Remix)"),
+                        ("Song One (Live at the Arena)", "Song One (Live at the Hall)")):
+        spoken = spoken_title(mine)
+        assert spoken != spoken_title(other)
+        assert not _asked_for({"title": other, "artist": "Artist One"}, "title", spoken, "Artist One", mine)
+        assert _asked_for({"title": mine, "artist": "Artist One"}, "title", spoken, "Artist One", mine)
+
+
+def test_a_credit_inside_a_version_and_a_closing_version_word_leave_the_song_found():
+    # A copy tagged with the very title is it, though a credit came before the version's word.
+    title = "Song One (Made Up ft. Artist Two Remix)"
+    assert _asked_for({"title": title, "artist": "Artist One"}, "title", spoken_title(title), "Artist One", title)
+    # "(Acoustic Version)" is asked for as voice says it, and a copy tagged "(Acoustic)" is it.
+    title = "Song One (Acoustic Version)"
+    spoken = spoken_title(title)
+    assert Wanted(spoken, "Artist One", "track").key == Wanted.from_query("Song One acoustic by Artist One", None).key
+    assert _asked_for({"title": "Song One (Acoustic)", "artist": "Artist One"}, "title", spoken, "Artist One", title)
+
+
+def test_is_clean_track_reads_title_and_album():
+    assert is_clean_track({"name": "Song One (Clean)", "album": "Album One"})
+    assert is_clean_track({"name": "Song One", "album": {"name": "Album One (Edited)"}})
+    assert not is_clean_track({"name": "Song One (feat. Clean Artist)", "album": "Album One"})
+    assert not is_clean_track({"name": "Song One", "album": "Album One"})
 
 
 def test_a_misheard_artist_spelt_like_the_one_found_is_taken_for_exactly_the_title():

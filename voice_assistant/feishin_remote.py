@@ -7,7 +7,7 @@ Feishin, the brain asks the satellite to play songs, pause, skip and so on, and 
 satellite does it here; what Feishin is doing comes back the same way, reduced to what
 the brain needs.
 
-Feishin's remote (1.16 and later: Settings, General, Remote control) is a WebSocket,
+Feishin's remote (1.16 and later: Settings, Window, Remote) is a WebSocket,
 here only ever reached at 127.0.0.1. Nothing is answered until a client has sent
 {"event": "authenticate", "header": "Basic <base64 of user:password>"}; a wrong password
 is closed with code 4004. Once in, Feishin pushes its state, the whole queue and each
