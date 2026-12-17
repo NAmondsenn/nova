@@ -75,6 +75,20 @@ test("a switch Nova couldn't change is put back as Home Assistant has it, and sa
   assert.equal(shown.node("toast").classes.has("bad"), true);
 });
 
+// A fault found by these tests, left for the fix round: the switch is put back, but the row stays lit (its "on"
+// class, which the stylesheet draws it by) until the next look at Home Assistant, 0.7 seconds on - or for good
+// while Nova can't be reached, as that look fails too.
+test("a switch Nova couldn't change leaves its row unlit at once, as the switch is", {
+  todo: "the row keeps its on look until the next look at Home Assistant",
+}, async () => {
+  const shown = await withLights(light("light.lamp", "Lamp"));
+  shown.down = true;
+  const lamp = rowOf(shown, "Lamp");
+  await shown.change(lamp.toggle, true);
+  assert.equal(lamp.toggle.checked, false);
+  assert.equal(lamp.row.classes.has("on"), false);
+});
+
 test("a light which dims shows how bright it is while it's on, and nothing of it while it's off", async () => {
   const shown = await withLights(light("light.lamp", "Lamp", { on: true, dimmable: true, brightness: 40,
                                                               colour_modes: ["brightness"] }));
