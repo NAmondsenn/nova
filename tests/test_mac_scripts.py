@@ -1073,3 +1073,12 @@ def test_every_mac_script_parses(name):
     # Nor a quoted pattern inside a quoted expansion, "${name#"$other"}", whose inner quotes
     # the two read differently: it is taken apart into a line of its own instead.
     assert not re.search(r'"\$\{\w+[#%]{1,2}"', code(os.path.join(MAC, name)))
+
+
+def test_nothing_a_mac_script_says_speaks_of_the_user_as_he():
+    # The lines were only ever read by their author; through the installer anyone reads them.
+    for name in sorted(os.listdir(MAC)):
+        if name.endswith(".sh"):
+            said = [line for line in code(os.path.join(MAC, name)).splitlines() if "echo" in line or "stop_with" in line]
+            assert not [line for line in said if re.search(r"\b(he|his|him)\b", line)], name
+    assert "Warning: couldn't load $label (are you logged in at the Mac?); it loads at the next login" in code(INSTALL)

@@ -1097,3 +1097,11 @@ def test_a_git_folder_an_earlier_install_left_in_the_code_folder_is_taken_away_b
     script = (MAC / "install.sh").read_text()
     assert 'rsync -a --delete --exclude venv --exclude .git "$source_folder/" "$app/"' in script
     assert script.count('rm -rf "$app/.git"') == 1 and "Removing the .git an earlier install copied" in again.stdout
+
+
+def test_an_agent_launchd_wont_load_is_a_warning_which_asks_the_one_reading_it(tmp_path):
+    mac = Mac(tmp_path)
+    done = mac.run(answers=f"\n\n{PASSWORD}\n", STUB_BOOTSTRAP_FAILS="1")
+    for label in (NEW_ID + ".start", NEW_ID + ".update"):
+        assert f"Warning: couldn't load {label} (are you logged in at the Mac?); it loads at the next login" in done.stderr
+    assert "is he" not in done.stdout + done.stderr

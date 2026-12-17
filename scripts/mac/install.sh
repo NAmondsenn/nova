@@ -690,7 +690,7 @@ load_agent() {
     if ! launchctl print "gui/$uid/$label" > /dev/null 2>&1; then
         echo "Loading $label"
         launchctl bootstrap "gui/$uid" "$agents/$label.plist" \
-            || echo "Warning: couldn't load $label (is he logged in at the Mac?); it loads at the next login" >&2
+            || echo "Warning: couldn't load $label (are you logged in at the Mac?); it loads at the next login" >&2
     elif [ "$changed" = changed ]; then
         if launchctl print "gui/$uid/$label" 2>/dev/null | grep 'state = running' > /dev/null; then
             echo "Something runs from $label, so its new file is loaded at the next login"
