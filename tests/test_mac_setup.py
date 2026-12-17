@@ -1005,3 +1005,24 @@ def test_the_uninstaller_removes_only_what_it_names():
     # Nothing is run as another user, and nothing of Python's or Apple's is touched.
     for never in ("sudo ", "/Library/Frameworks", "CommandLineTools", "xcode-select", "pip "):
         assert never not in script
+
+
+@pytest.mark.parametrize("script", ["setup.sh", "uninstall.sh"])
+@pytest.mark.parametrize("given", [["--password", PASSWORD], [PASSWORD], ["--yes"]])
+def test_neither_takes_an_argument_so_a_password_can_never_be_given_on_a_command_line(tmp_path, script, given):
+    # Anything typed after the command stays in the shell's history and shows in ps while it runs.
+    mac = Mac(tmp_path)
+    mac.has_password("the-one-it-has-0123456789")
+    before = sorted(str(path) for path in mac.home.rglob("*"))
+    refused = subprocess.run(["bash", str(mac.repo / "scripts" / "mac" / script), *given], cwd=str(mac.tmp), env=mac.env(),
+                             input=f"y\ny\n{PASSWORD}\n", capture_output=True, text=True, timeout=120)
+    assert refused.returncode == 1 and refused.stdout == ""
+    assert refused.stderr.strip() == (f"This takes no arguments: run it as bash scripts/mac/{script}, and it asks for what it "
+                                      "needs. Nothing was changed.")
+    assert sorted(str(path) for path in mac.home.rglob("*")) == before
+    assert {call.split(" ")[0] for call in mac.calls()} <= {"id"}
+    assert (mac.config / ".env").read_text() == "NOVA_BACKEND_TOKEN=the-one-it-has-0123456789\n"
+    # install.sh, which the installer runs, takes a folder and two words, and neither asks for
+    # the password nor writes it.
+    install = (MAC / "install.sh").read_text()
+    assert "NOVA_BACKEND_TOKEN=$" not in install and "read -" not in install

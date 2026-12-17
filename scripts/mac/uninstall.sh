@@ -120,6 +120,9 @@ remove() {
 main() {
     local id ids="" found file label one name beside everything=no muted_left=no waited entry
     left=""
+    if [ $# -gt 0 ]; then
+        stop_with "This takes no arguments: run it as bash scripts/mac/uninstall.sh, and it asks for what it needs. Nothing was changed."
+    fi
     if [ "$uid" = 0 ]; then
         stop_with "Run this as yourself, without sudo: it removes Nova for the user who runs it. Nothing was removed."
     fi

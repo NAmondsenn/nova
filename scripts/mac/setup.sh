@@ -467,6 +467,12 @@ back_as_it_was() {
     fi
 }
 
+# No arguments, and above all no password as one: whatever is typed after a command stays in
+# the shell's history and shows in ps while it runs.
+if [ $# -gt 0 ]; then
+    stop_with "This takes no arguments: run it as bash scripts/mac/setup.sh, and it asks for what it needs. Nothing was changed."
+fi
+
 check_mac
 
 step "Nova's code"
