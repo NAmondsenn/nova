@@ -51,6 +51,11 @@ const QUICKEST = 1000;
 // How long the volume shows after a button's pressed, in milliseconds.
 const VOLUME_SHOWN = 1500;
 
+// How long a Nova in reach must have named a newer page, without a break, before the page
+// reloads for it, in milliseconds - so a brain which stops again in its first minute on new
+// code, as a crash or an update taken back would, never takes the page down with it.
+const STEADY = 60000;
+
 // How long the line saying why a touch did nothing stays, in milliseconds.
 const WHY_SHOWN = 2000;
 
@@ -147,6 +152,10 @@ let brightness = null;
 let pageVersion = null;
 let outOfDate = false;
 let reloading = false;
+
+// When a Nova in reach first named the newer page, in performance.now() milliseconds - null
+// while it names the page's own, and from the moment Nova's lost.
+let outOfDateSince = null;
 
 // The finger on the screen, if any: where it's been, whether it's become a hold, and
 // whether a second finger made it nothing at all.
@@ -300,6 +309,7 @@ function showMessage(text, more = "") {
 }
 
 function setOnline(now) {
+  if (now === false) outOfDateSince = null;
   if (online === now) return;
   online = now;
   drawOverlays();
@@ -335,21 +345,39 @@ function show(next) {
 function noticePage(version) {
   if (typeof version !== "string" || !version) return;
   pageVersion = pageVersion || version;
-  if (version !== pageVersion) outOfDate = true;
+  outOfDate = version !== pageVersion;
+  if (!outOfDate) outOfDateSince = null;
+  else if (outOfDateSince === null) outOfDateSince = performance.now();
   reloadIfUpdated();
 }
 
 // Reloads a page Nova's been updated since, so a clock left on for weeks has the page that
 // came with the update - once, and only with nothing on it under way: Nova idle on it, no
 // finger down, no light's change waiting on its answer, no message or line showing. Asked
-// with each state and each second, so one put off happens as soon as all that's over. The
-// key is kept in localStorage, so the page loads again with it.
+// with each state and each second, so one put off happens as soon as all that's over.
+//
+// Never at a Nova out of reach, whose address would load the browser's own error page,
+// where nothing of the clock's runs to bring it back - so only once a Nova in reach has
+// named the newer page for STEADY without a break. And never unless the password is kept
+// in localStorage to load with: a kiosk app keeping nothing keeps the page it has.
 function reloadIfUpdated() {
-  if (!outOfDate || reloading) return;
+  if (!outOfDate || reloading || online !== true || outOfDateSince === null) return;
+  if (performance.now() - outOfDateSince < STEADY) return;
   if (novaShown !== "idle" || touch || holdSent || lightSending.some(Boolean)) return;
   if (!$("message").hidden || !$("why").hidden) return;
+  if (!passwordKept()) return;
   reloading = true;
   location.reload();
+}
+
+// Whether the password this page has is the one localStorage keeps - false for storage
+// switched off, which throws.
+function passwordKept() {
+  try {
+    return localStorage.getItem(KEY_STORE) === key;
+  } catch (error) {
+    return false;
+  }
 }
 
 // Nova's time now, in milliseconds since 1970 - the clock's own, set right by Nova's

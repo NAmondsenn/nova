@@ -77,8 +77,10 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 // `answer(path, body)` is what Nova says to anything the page sends - {status, data}, or
 // an Error for Nova out of reach.
 //
-// `key` is the one kept from last time, or null for none; `refused` has Nova turn it down.
-async function clock({ first = nova(), answer = () => ({ status: 200, data: {} }), key = KEY, refused = false } = {}) {
+// `key` is the one kept from last time, or null for none; `refused` has Nova turn it down;
+// `hash` is the address's, and `storage` stands in for localStorage.
+async function clock({ first = nova(), answer = () => ({ status: 200, data: {} }), key = KEY, refused = false,
+  hash = "", storage = { getItem: () => key, setItem() {} } } = {}) {
   const nodes = new Map();
   const listeners = {};
   const sent = [];
@@ -86,6 +88,8 @@ async function clock({ first = nova(), answer = () => ({ status: 200, data: {} }
   let timerId = 0;
   let now = 0;
   let version = first ? first.version : 1;
+  // The state Nova has now, which a page asking afresh - back after Nova was lost - is given.
+  let latest = first;
   let reloads = 0;
   // The long poll Nova is holding, if the page has asked.
   let poll = null;
@@ -110,8 +114,9 @@ async function clock({ first = nova(), answer = () => ({ status: 200, data: {} }
   const fetch = async (path, options) => {
     if (refused) return { ok: false, status: 401, json: async () => null };
     if (path === "/display/api/state") {
-      if (!first) return new Promise(() => {});
-      return { ok: true, status: 200, json: async () => first };
+      if (!latest) return new Promise(() => {});
+      const given = latest;
+      return { ok: true, status: 200, json: async () => given };
     }
     if (path.startsWith("/display/api/state?")) {
       return new Promise((resolve, reject) => {
@@ -127,9 +132,9 @@ async function clock({ first = nova(), answer = () => ({ status: 200, data: {} }
   const context = vm.createContext({
     document,
     addEventListener() {},
-    location: { hash: "", pathname: "/display", search: "", reload: () => { reloads += 1; } },
+    location: { hash, pathname: "/display", search: "", reload: () => { reloads += 1; } },
     history: { replaceState() {} },
-    localStorage: { getItem: () => key, setItem() {} },
+    localStorage: storage,
     performance: { now: () => now },
     fetch,
     AbortController,
@@ -189,7 +194,9 @@ async function clock({ first = nova(), answer = () => ({ status: 200, data: {} }
     // Nova answering the long poll with a new state, or dropping it.
     async push(changes) {
       version += 1;
-      poll.resolve({ ok: true, status: 200, json: async () => nova({ ...changes, version }) });
+      latest = nova({ ...changes, version });
+      const given = latest;
+      poll.resolve({ ok: true, status: 200, json: async () => given });
       await settle();
     },
     async drop() {
@@ -339,6 +346,10 @@ test("a page Nova's been updated since reloads itself, once", async () => {
   await page.push({});
   assert.equal(page.reloads(), 0);
   await page.push({ page: "ba9876543210" });
+  // Not until the newer page has been named for a minute.
+  page.later(30000);
+  assert.equal(page.reloads(), 0);
+  page.later(31000);
   assert.equal(page.reloads(), 1);
   await page.push({ page: "ba9876543210", heard: "again" });
   page.later(1100);
@@ -352,7 +363,7 @@ test("it never reloads mid-hold, and does once the finger lifts", async () => {
   await settle();
   assert.deepEqual(page.sent.map((each) => each.action), ["start"]);
   await page.push({ page: "ba9876543210" });
-  page.later(1100);
+  page.later(61000);
   assert.equal(page.reloads(), 0);
   page.up();
   await settle();
@@ -370,7 +381,7 @@ test("it never reloads with a finger on a light, nor before the light's answer",
   assert.equal(page.reloads(), 0);
   page.later(80);
   page.up(page.node("light-0"));
-  page.later(1100);
+  page.later(61000);
   assert.deepEqual(page.sent.map((each) => each.on), [true]);
   assert.equal(page.reloads(), 0);
   answered({ status: 200, data: { on: true, brightness: null } });
@@ -382,7 +393,7 @@ test("it never reloads with a finger on a light, nor before the light's answer",
 test("it never reloads while Nova's on it, or a line says why", async () => {
   const page = await clock({ first: nova({ nova: "speaking" }) });
   await page.push({ nova: "speaking", page: "ba9876543210" });
-  page.later(1100);
+  page.later(61000);
   assert.equal(page.reloads(), 0);
   await page.push({ page: "ba9876543210" });
   assert.equal(page.reloads(), 1);
@@ -391,7 +402,7 @@ test("it never reloads while Nova's on it, or a line says why", async () => {
   await settle();
   await refused.push({ page: "ba9876543210" });
   assert.equal(refused.reloads(), 0);
-  refused.later(2000);
+  refused.later(61000);
   refused.later(1100);
   assert.equal(refused.reloads(), 1);
 });
@@ -401,6 +412,49 @@ test("a brain which doesn't say its page's hash never reloads it", async () => {
   delete before.page;
   const page = await clock({ first: before });
   await page.push({ page: undefined });
+  page.later(61000);
+  assert.equal(page.reloads(), 0);
+});
+
+test("Nova lost while its blob is up never reloads the page until it's been back a minute", async () => {
+  const page = await clock({ first: nova({ nova: "speaking" }) });
+  await page.push({ nova: "speaking", page: "ba9876543210" });
+  page.later(61000);
+  assert.equal(page.reloads(), 0);
+  // Nova goes: the blob is drawn away, but the page doesn't reload at a brain that's down.
+  await page.drop();
   page.later(1100);
+  assert.equal(page.reloads(), 0);
+  // Asked again after the first wait, and answered as Nova has it now.
+  page.later(1000);
+  await settle();
+  await page.push({ page: "ba9876543210" });
+  page.later(30000);
+  assert.equal(page.reloads(), 0);
+  page.later(31000);
+  assert.equal(page.reloads(), 1);
+});
+
+test("a newer page named once, then the page's own again, never reloads it", async () => {
+  const page = await clock();
+  await page.push({ page: "ba9876543210" });
+  page.later(30000);
+  await page.push({ page: "0123456789ab" });
+  page.later(61000);
+  assert.equal(page.reloads(), 0);
+  // Named again, the minute starts afresh.
+  await page.push({ page: "ba9876543210" });
+  page.later(30000);
+  assert.equal(page.reloads(), 0);
+});
+
+test("a clock whose storage throws keeps the page, as a reload would lose its password", async () => {
+  const refuses = () => {
+    throw new Error("storage is off");
+  };
+  const page = await clock({ hash: `#key=${KEY}`, storage: { getItem: refuses, setItem: refuses } });
+  // The password from the address works for as long as the page runs.
+  await page.push({ page: "ba9876543210" });
+  page.later(61000);
   assert.equal(page.reloads(), 0);
 });
