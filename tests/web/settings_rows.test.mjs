@@ -1244,17 +1244,32 @@ test("before Nova has said anything the masthead says nothing, rather than a wak
 test("with no satellite added the masthead, the mute row and Sound and voice say there's none yet", async () => {
   const shown = page();
   await shown.context.load();
-  assert.equal(shown.node("doing").textContent, "No satellite yet: add one under Satellites");
+  // Where the list's own row for it leads: it said "add one under Satellites" over a row which said "set one up".
+  assert.equal(shown.node("doing").textContent, "No satellite yet: set one up under Set-up");
   assert.equal(shown.node("mute-detail").textContent, "No satellite to mute yet");
   assert.equal(shown.node("mute").disabled, true);
   assert.equal(shown.node("volumes-missing").hidden, false);
-  assert.equal(shown.node("volumes-missing").textContent, "No satellite yet: add one under Satellites.");
+  assert.equal(shown.node("volumes-missing").textContent, "No satellite yet: set one up under Set-up.");
   // With no sliders there's nothing to drag.
   assert.equal(shown.node("volumes-hint").hidden, true);
 });
 
+test("while those added have never connected the masthead says so and where to set one up, not that one is away", async () => {
+  // It said "Garage isn't connected" over a row which said "No satellite has connected yet: set one up".
+  const garage = { name: "garage", spoken: "garage", connected: false, default: true, travels: false, machine: null };
+  const shown = page({ state: { ...STATE, satellites: [garage], satellite: "garage" } });
+  await shown.context.load();
+  assert.equal(shown.node("doing").textContent, "No satellite has connected yet: set one up under Set-up");
+  // With another which has been heard from, the one looked after is away as any is.
+  shown.given.state = { ...STATE, satellites: [garage, { ...garage, name: "pc", spoken: "the PC", default: false, machine: "pc" }],
+                        satellite: "garage" };
+  await shown.context.load();
+  assert.equal(shown.node("doing").textContent, "Garage isn't connected");
+});
+
 test("the looked-after satellite not connected is named as that in the masthead and the mute row", async () => {
-  const bedroom = { name: "bedroom", spoken: "bedroom", connected: false, default: true, travels: false };
+  // One the brain has heard from before, which is what its knowing the kind of machine means.
+  const bedroom = { name: "bedroom", spoken: "bedroom", connected: false, default: true, travels: false, machine: "pi" };
   const shown = page({ state: { ...STATE, satellites: [bedroom], satellite: "bedroom" } });
   await shown.context.load();
   assert.equal(shown.node("doing").textContent, "Bedroom isn't connected");

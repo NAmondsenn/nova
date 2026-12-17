@@ -189,8 +189,10 @@ const DOING = { listening: "Listening", thinking: "Thinking", speaking: "Speakin
 // it - and the masthead too, for the one looked after.
 const NOT_CONNECTED = "Not connected";
 const KEY_PRESS = "Waiting for a press";
-// What the masthead and Sound and voice say before any satellite has been added.
-const NO_SATELLITE = "No satellite yet: add one under Satellites";
+// What the masthead and Sound and voice say before any satellite has been added, and what the masthead says
+// while those added have never connected: where the list's own row for it leads, in the same words.
+const NO_SATELLITE = "No satellite yet: set one up under Set-up";
+const NONE_HEARD_FROM = "No satellite has connected yet: set one up under Set-up";
 // Sound and voice's note for a satellite not connected, which has no volumes to show.
 const NO_VOLUMES = "This satellite isn't connected, so its volumes can't be changed.";
 
@@ -1307,6 +1309,8 @@ function notConnected(satellite) {
 function waitingFor() {
   if (!satelliteSaid) return "";
   if (lookedAfter === null) return NO_SATELLITE;
+  // One never heard from is not yet a satellite which is away: its set-up is still to run.
+  if (lookedAfter && satellites.every(neverHeardFrom)) return NONE_HEARD_FROM;
   if (lookedAfter && !lookedAfter.connected) return notConnected(lookedAfter);
   if (lookedAfter && lookedAfter.push_to_talk) return KEY_PRESS;
   return muted ? "Microphone muted" : `Waiting for “${wakeWord}”`;
