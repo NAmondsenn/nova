@@ -501,6 +501,9 @@ test("Memory says how many of Nova's limit are used, and once it's full, what to
   assert.equal(rows.length, 101);
   assert.equal(rows[100].textContent,
     "Nova's memory is full, at 100 things, so it remembers nothing new. Forget something here to make room.");
+  // Marked as needing him, as the phone's missing topic is under Approvals; the count before it isn't.
+  assert.equal(rows[100].children[0].className, "dot warning");
+  assert.equal(some.node("memories").children[2].children.length, 1);
 });
 
 test("with nothing open the Status row is the one showing, and the open section's row once one is", async () => {

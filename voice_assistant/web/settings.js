@@ -3735,7 +3735,8 @@ function showMemories(memories, most) {
   });
   if (rows.length && Number.isInteger(most)) {
     rows.push(memories.length >= most
-      ? emptyRow(`Nova's memory is full, at ${most} things, so it remembers nothing new. Forget something here to make room.`)
+      ? emptyRow(`Nova's memory is full, at ${most} things, so it remembers nothing new. Forget something here to make room.`,
+                 "warning")
       : emptyRow(`${memories.length} of the ${most} things Nova can remember.`));
   }
   document.getElementById("memories").replaceChildren(
