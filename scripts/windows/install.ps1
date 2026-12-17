@@ -416,6 +416,9 @@ if (-not $FromUpdate) {
     foreach ($name in @('update_pc.ps1', 'stop_nova.ps1')) {
         Copy-Item -LiteralPath (Join-Path $windows $name) -Destination (Join-Path $updateFolder $name) -Force
     }
+    # The mark of an update whose helper never finished (see update_pc.ps1) goes too: what it
+    # would have the launcher put back is from before this install.
+    Remove-Item -LiteralPath (Join-Path $updateFolder 'began.json') -Force -ErrorAction SilentlyContinue
     $updateAction = New-ScheduledTaskAction -Execute 'powershell.exe' -WorkingDirectory $updateFolder `
         -Argument ('-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + (Join-Path $updateFolder 'update_pc.ps1') + '"')
 

@@ -21,6 +21,12 @@
 # started, with a result which says what to run. Every write is to a temporary name moved into
 # place, so nothing is read half written.
 #
+# A helper killed with the PC - a shutdown, a restart, a log-off - takes nothing back. So that
+# the launcher can at its next start (launcher.pyw), the helper holds helper.lock open, shared
+# with nobody, for as long as it runs, which Windows lets go the moment it dies; and from the
+# moment its snapshot is whole until it has finished one way or the other it leaves began.json,
+# {version, previous}. A mark with no helper holding the lock is an update which never ended.
+#
 # It needs no administrator rights, and nothing here may come to need them. Every file it runs
 # (this one, stop_nova.ps1, the new code's install.ps1, the venv's Python) is the user's to
 # write, so whatever rights it had, every program running as the user would have too. It
@@ -50,6 +56,10 @@ $snapshot = Join-Path $folder 'previous'
 $confirmedFile = Join-Path $folder 'confirmed'
 # Kept by the satellite while it is busy - a reply, a ringing alarm - so it isn't stopped part way through.
 $holdFile = Join-Path $folder 'hold'
+# The mark which says the code is being replaced, and the file this holds open while it runs.
+$beganFile = Join-Path $folder 'began.json'
+$lockFile = Join-Path $folder 'helper.lock'
+$lock = $null
 
 $version = ''
 $previous = ''
@@ -134,6 +144,9 @@ function Test-Confirmed {
 
 try {
     try { Start-Transcript -Path (Join-Path $folder 'update_pc.log') -Force | Out-Null } catch { }
+    # Without it the update goes on as before there was one, and leaves no mark: a mark with
+    # no lock would tell the launcher a helper which is only waiting had died.
+    try { $lock = [System.IO.File]::Open($lockFile, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None) } catch { }
     try {
         $job = Get-Content -LiteralPath (Join-Path $folder 'job.json') -Raw | ConvertFrom-Json
         $version = [string]$job.version
@@ -146,7 +159,10 @@ try {
         while ((Test-Path -LiteralPath $holdFile) -and $waited -lt $holdMost) { Start-Sleep -Seconds 2; $waited += 2 }
         if (Test-Path -LiteralPath $holdFile) { Write-Host "Nova was still busy after $holdMost seconds, so it is stopped anyway." }
         Stop-Nova
+        # A mark left by a run which never ended names the snapshot about to be replaced.
+        Remove-Item -LiteralPath $beganFile -Force -ErrorAction SilentlyContinue
         Save-Snapshot
+        if ($lock) { Write-Atomic 'began.json' (ConvertTo-Json -Compress -InputObject @{ version = $version; previous = $previous }) }
         # From here the code on the PC is being replaced, so a failure restores it.
         $touched = $true
         Write-Host "Installing $version"
@@ -175,6 +191,10 @@ try {
         if (-not (Test-Confirmed)) {
             $failure = "The new code didn't reconnect to the brain within 3 minutes, so it was taken back."
         }
+        else {
+            # Ended well, so there is nothing for the launcher to put right.
+            Remove-Item -LiteralPath $beganFile -Force -ErrorAction SilentlyContinue
+        }
     }
     catch {
         $message = "$($_.Exception.Message)"
@@ -188,6 +208,8 @@ try {
                 Stop-Nova
                 Restore-Snapshot
                 if ($previous) { Set-Content -LiteralPath (Join-Path $app 'COMMIT') -Value $previous -Encoding ASCII }
+                # Taken back whole. Where it wasn't, the mark stays, and the launcher tries once more.
+                Remove-Item -LiteralPath $beganFile -Force -ErrorAction SilentlyContinue
             }
             catch {
                 Write-Host "Couldn't take the new code back: $($_.Exception.Message)"
@@ -214,4 +236,5 @@ finally {
     # The unpacked code is only wanted until it is installed.
     Remove-Item -LiteralPath (Join-Path $folder 'new') -Recurse -Force -ErrorAction SilentlyContinue
     try { Stop-Transcript | Out-Null } catch { }
+    if ($lock) { try { $lock.Close() } catch { } }
 }

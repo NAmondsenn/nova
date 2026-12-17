@@ -30,6 +30,12 @@ Only one launcher runs in the user's session: the Start-menu shortcut "Nova", wh
 names Nova's music in Windows' media controls (docs/decisions/0031), points here too,
 and opening it would otherwise start a second satellite beside the first.
 
+An update's helper (update_pc.ps1) dies with the PC if it is shut down while the helper is
+replacing the code, and the code folder is then part old and part new. The helper leaves a
+mark while it does that, so before its first start the launcher puts the helper's snapshot
+back, as the helper's own take-back would have, and leaves the result for the old code to tell
+the brain - see take_back_unfinished_update.
+
 A satellite which can't start until something is put right shows its grey icon saying so,
 and stays. Where no icon can be shown - it exits with code 78 for that, or fails fast three
 times in a row, as with a broken install - the launcher says so itself, in one message box in
@@ -37,11 +43,13 @@ its whole run: the last line the satellite wrote, where its log is, and that it 
 """
 
 import ctypes
+import filecmp
 import http.client
 import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -49,7 +57,7 @@ import time
 import urllib.error
 import urllib.request
 from logging.handlers import RotatingFileHandler
-from typing import Callable, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 logger = logging.getLogger("launcher")
 
@@ -97,6 +105,25 @@ ERROR_ALREADY_EXISTS = 183
 # The mutex's handle, kept for as long as the launcher runs - Windows lets it go as the
 # process ends, and the next launcher can run.
 _mutex = None
+
+# In the update folder, what an update's helper (update_pc.ps1) leaves for the launcher: the
+# mark which says the code is being replaced and its snapshot is whole, {version, previous},
+# and the file the helper holds open, shared with nobody, for as long as it runs.
+BEGAN_MARK = "began.json"
+HELPER_LOCK = "helper.lock"
+# The files in the venv which a snapshot keeps even when it keeps no more of the venv - the
+# helper's own $venvFiles, each as the parts of its path (a test holds the two together).
+VENV_FILES = (("Scripts", "Nova.exe"), ("requirements-pc.sha256",), ("nova-exe.sha256",))
+# What the brain is told of an update which was stopped part way and taken back: the Pi's own
+# words for the same thing (scripts/update_satellite.sh).
+STOPPED_PART_WAY = "The update was stopped part way, so it was taken back."
+# And of one which couldn't be: the helper's own words, with what the user has to do.
+COULDNT_TAKE_BACK = "The new code couldn't be taken back."
+INSTALL_AGAIN = {"why": "The new code couldn't be taken back, so run Nova's installer again on that PC, from the "
+                        "folder Nova's code was unpacked into.",
+                 "command": "powershell -ExecutionPolicy Bypass -File scripts\\windows\\setup.ps1"}
+# A commit's id, as the COMMIT file and an update's version hold it.
+COMMIT_ID = re.compile(r"[0-9a-f]{40}")
 
 
 class Backoff:
@@ -350,6 +377,210 @@ def ask_to_open(data: str) -> bool:
     return True
 
 
+def helper_running(update: str) -> bool:
+    """
+    Whether an update's helper is still running. It holds HELPER_LOCK open, shared with
+    nobody, from its start to its end, so Windows refuses anyone else the file meanwhile, and
+    lets it go the moment the helper ends, however it ends.
+
+    Args:
+        update: The update folder.
+
+    Returns:
+        False if the file can be opened, or isn't there; True if it can't be, whatever the
+        reason - a helper taken for running is left alone, which is always safe.
+    """
+    try:
+        with open(os.path.join(update, HELPER_LOCK), "r+b"):
+            return False
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
+def _same(one: str, other: str) -> bool:
+    """
+    Whether two files are the same by their size and their time, as robocopy judges it. The
+    time to the last digit: the helper's snapshot keeps each file's own, and whatever an
+    update has written since has a newer one, even a file of the same size with other words.
+    """
+    try:
+        first, second = os.stat(one), os.stat(other)
+    except OSError:
+        return False
+    return first.st_size == second.st_size and first.st_mtime_ns == second.st_mtime_ns
+
+
+def _copy_over(source: str, target: str) -> None:
+    """
+    Copies a file over another, with its time. Where Windows won't have the other written - it
+    is the program this launcher is itself running from - it is moved aside first, which
+    Windows does allow, and left there as <name>.old.
+    """
+    try:
+        shutil.copy2(source, target)
+    except PermissionError:
+        os.replace(target, target + ".old")
+        shutil.copy2(source, target)
+
+
+def _mirror(source: str, target: str, leave: Tuple[str, ...] = ()) -> None:
+    """
+    Makes one folder hold exactly what another holds, as the helper's robocopy /MIR does: a
+    file which is already the same by size and time is not touched, any other is copied over,
+    and what the source doesn't have is removed.
+
+    Args:
+        source: The folder to copy from. If it isn't there nothing is changed.
+        target: The folder to make the same; made if it isn't there.
+        leave: Names directly in either folder which are left out, as the venv is.
+
+    Raises:
+        OSError: Something couldn't be read, written or removed.
+    """
+    entries = list(os.scandir(source))
+    os.makedirs(target, exist_ok=True)
+    wanted = set()
+    for entry in entries:
+        if entry.name in leave:
+            continue
+        wanted.add(entry.name)
+        there = os.path.join(target, entry.name)
+        if entry.is_dir(follow_symlinks=False):
+            if os.path.isfile(there) or os.path.islink(there):
+                os.remove(there)
+            _mirror(entry.path, there)
+        else:
+            if os.path.isdir(there) and not os.path.islink(there):
+                shutil.rmtree(there)
+            if not _same(entry.path, there):
+                _copy_over(entry.path, there)
+    for entry in list(os.scandir(target)):
+        if entry.name in leave or entry.name in wanted:
+            continue
+        if entry.is_dir(follow_symlinks=False):
+            shutil.rmtree(entry.path)
+        else:
+            os.remove(entry.path)
+
+
+def _put_back(app: str, snapshot: str) -> None:
+    """
+    Puts an update's snapshot back over the code, as the helper's Restore-Snapshot does: the
+    code without the venv, the whole venv if the helper kept it (it does when the packages
+    were about to change), and the venv's three files it always keeps.
+
+    Raises:
+        OSError: It couldn't all be put back.
+    """
+    _mirror(os.path.join(snapshot, "app"), app, leave=("venv",))
+    venv = os.path.join(app, "venv")
+    whole = os.path.join(snapshot, "venv")
+    if os.path.isdir(whole):
+        _mirror(whole, venv)
+    for parts in VENV_FILES:
+        kept = os.path.join(snapshot, "venv-files", parts[-1])
+        there = os.path.join(venv, *parts)
+        if not os.path.exists(kept):
+            continue
+        # Judged by what they hold, not by size and time: the two marks are the same size
+        # whatever they say. And one which holds the same is never written, as Nova.exe, if
+        # the update didn't build it again, is the program this launcher is running from.
+        if os.path.exists(there) and filecmp.cmp(kept, there, shallow=False):
+            continue
+        os.makedirs(os.path.dirname(there), exist_ok=True)
+        _copy_over(kept, there)
+
+
+def _write_whole(path: str, text: str) -> None:
+    """Writes a file through a temporary name moved into place, so it is never read half written."""
+    with open(path + ".tmp", "w", encoding="utf-8") as file:
+        file.write(text)
+    os.replace(path + ".tmp", path)
+
+
+def take_back_unfinished_update(base: str, running: Callable[[str], bool] = helper_running) -> Optional[bool]:
+    """
+    Puts the code back as it was before an update whose helper never finished: the PC was shut
+    down or restarted under it, so nothing took the half-installed code back, and the launcher
+    would otherwise start whatever mix of old and new is there.
+
+    The helper's mark says the code was being replaced and its snapshot is whole. If the
+    helper is still running it is left to it: it starts this launcher itself and then waits
+    to see the new code reconnect. If the new code already said it had, the update ended well
+    and only the mark is taken away. Otherwise the snapshot is put back, the COMMIT file says
+    the version from before, and the failure is left where the helper leaves one - result.json
+    for the old code to tell the brain as it starts, failed.json so the version isn't offered
+    again unasked. One try: the mark goes whether or not it worked, and where it didn't, the
+    result says to run the installer again.
+
+    Args:
+        base: The install's folder, %LOCALAPPDATA%\\nova.
+        running: Says whether the helper is still running, given the update folder.
+
+    Returns:
+        None if there was nothing to take back; True if the snapshot was put back; False if it
+        couldn't be.
+    """
+    update = os.path.join(base, "data", "update")
+    mark = os.path.join(update, BEGAN_MARK)
+    try:
+        # A PowerShell which wrote it may have put a byte-order mark first.
+        with open(mark, encoding="utf-8-sig") as file:
+            began = json.load(file)
+        version, previous = began["version"], began.get("previous")
+        if not isinstance(version, str) or not COMMIT_ID.fullmatch(version):
+            raise ValueError("no version")
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        logger.warning(f"Couldn't read the mark an update's helper left ({error!r}), so it is taken away")
+        _forget(mark)
+        return None
+    if running(update):
+        logger.info("An update's helper is still running, so the code is left to it")
+        return None
+    try:
+        with open(os.path.join(update, "confirmed"), encoding="utf-8-sig") as file:
+            confirmed = file.read().strip()
+    except OSError:
+        confirmed = ""
+    if confirmed == version:
+        logger.info("The last update ended well, though its helper never finished: nothing to take back")
+        _forget(mark)
+        return None
+    logger.warning(f"An update to {version[:7]} was stopped part way, so the code from before it is put back")
+    result: Dict = {"version": version, "ok": False, "error": STOPPED_PART_WAY}
+    taken = True
+    try:
+        app = os.path.join(base, "app")
+        _put_back(app, os.path.join(update, "previous"))
+        if isinstance(previous, str) and COMMIT_ID.fullmatch(previous):
+            _write_whole(os.path.join(app, "COMMIT"), previous + "\n")
+    except OSError as error:
+        logger.error(f"Couldn't put the code back: {error!r}")
+        result = {"version": version, "ok": False, "error": COULDNT_TAKE_BACK, "needs_you": [INSTALL_AGAIN]}
+        taken = False
+    try:
+        for name in ("failed.json", "result.json"):
+            _write_whole(os.path.join(update, name), json.dumps(result))
+    except OSError as error:
+        logger.error(f"Couldn't leave the update's result for the brain: {error!r}")
+    _forget(mark)
+    return taken
+
+
+def _forget(path: str) -> None:
+    """Removes a file, which may already be gone; a failure is only a line in the log."""
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        logger.warning(f"Couldn't remove {path}: {error}")
+
+
 def main(argv: Optional[List[str]] = None):
     """
     Args:
@@ -386,6 +617,12 @@ def main(argv: Optional[List[str]] = None):
         if "--open" in argv:
             ask_to_open(data)
         return
+
+    # Before the satellite is first started, and never in the way of starting it.
+    try:
+        take_back_unfinished_update(base)
+    except Exception as error:
+        logger.error(f"Couldn't look for an update which was stopped part way: {error!r}")
 
     # paths.py reads these two to find the install's settings, keys and saved data.
     environment = dict(os.environ, NOVA_CONFIG=os.path.join(base, "config"), NOVA_DATA=data)

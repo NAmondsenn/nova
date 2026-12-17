@@ -1263,3 +1263,53 @@ def test_setup_tries_the_address_and_the_password_with_the_one_command_and_asks_
     assert "if ($tried -ne 'no password') {\n    for ($try = 0; $try -lt 60" in code
     # Said before the try: an older brain puts its own release on the PC.
     before(code, "update the brain first (Update Nova, on the settings page)", "$answer = Test-Pairing")
+
+
+# A PC shut down while the helper replaces the code: the helper's half (the launcher's is in test_launcher.py).
+
+def test_the_helper_marks_when_the_code_is_being_replaced_and_holds_a_lock_while_it_runs():
+    """Killed with the PC, the helper left no word that the code folder was part old and part new."""
+    code = helper_code()
+    assert "$beganFile = Join-Path $folder 'began.json'" in code and "$lockFile = Join-Path $folder 'helper.lock'" in code
+    # The lock: open, shared with nobody, from before the job is read to the very end.
+    opened = ("$lock = [System.IO.File]::Open($lockFile, [System.IO.FileMode]::OpenOrCreate, "
+              "[System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)")
+    before(code, opened, "$job = Get-Content")
+    assert "if ($lock) { try { $lock.Close() } catch { } }" in code[code.index("finally {"):]
+    # The mark: an old one goes before the snapshot is remade, and the new one is written only once the
+    # snapshot is whole - and only by a helper which holds the lock, as without it nothing tells a
+    # helper which is waiting from one which died.
+    gone = "Remove-Item -LiteralPath $beganFile -Force -ErrorAction SilentlyContinue"
+    written = "if ($lock) { Write-Atomic 'began.json' (ConvertTo-Json -Compress -InputObject @{ version = $version; previous = $previous }) }"
+    before(code, "        Stop-Nova\n", "        " + gone + "\n        Save-Snapshot\n")
+    before(code, "        Save-Snapshot\n", written)
+    before(code, written, "$touched = $true")
+    # It goes when the new code confirmed, and when the helper's own take-back ended well - not when that failed.
+    assert code.count(gone) == 3
+    confirmed = code[code.index("if (-not (Test-Confirmed)) {\n            $failure"):code.index("    catch {\n        $message")]
+    assert "else {" in confirmed and gone in confirmed
+    back = code[code.index("                Restore-Snapshot"):code.index("Couldn't take the new code back")]
+    assert gone in back and "catch {" in back
+    assert gone not in code[code.index("Couldn't take the new code back"):]
+
+
+def test_the_launcher_and_the_helper_agree_on_the_marks_and_on_what_a_snapshot_holds():
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader("launcher_for_scripts", os.path.join(WINDOWS, "launcher.pyw"))
+    launcher = importlib.util.module_from_spec(importlib.util.spec_from_loader("launcher_for_scripts", loader))
+    loader.exec_module(launcher)
+    code = helper_code()
+    assert f"'{launcher.BEGAN_MARK}'" in code and f"'{launcher.HELPER_LOCK}'" in code
+    kept = re.search(r"\$venvFiles = @\(([^)]*)\)", code).group(1)
+    assert [tuple(name.split("\\")) for name in re.findall(r"'([^']+)'", kept)] == list(launcher.VENV_FILES)
+    for folder in ("'previous'", "'app'", "'venv'", "'venv-files'", "'confirmed'"):
+        assert folder in code
+    # The same words for a take-back which couldn't be made, and the same thing to run.
+    assert f'"{launcher.COULDNT_TAKE_BACK}"' in code
+
+
+def test_an_install_clears_the_mark_of_an_update_which_never_ended():
+    """A mark from long ago would have the launcher put an old snapshot over the code just installed."""
+    block = task_block()
+    assert "Remove-Item -LiteralPath (Join-Path $updateFolder 'began.json') -Force -ErrorAction SilentlyContinue" in block

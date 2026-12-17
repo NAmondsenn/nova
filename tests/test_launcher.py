@@ -759,3 +759,250 @@ def test_program_is_decided_by_the_file_alone(tmp_path):
     launcher = load_launcher()
     # Neither there (a fresh install's first start): pythonw, which is what install.ps1 puts in.
     assert launcher.program(str(tmp_path)) == os.path.join(str(tmp_path), "venv", "Scripts", "pythonw.exe")
+
+
+# A PC shut down while an update's helper was replacing the code: the launcher puts the code back.
+
+OLD, NEW = "a" * 40, "b" * 40
+
+
+@pytest.fixture
+def part_way(tmp_path):
+    """
+    An install as an update's helper left it when the PC was shut down under it: the mark which
+    says the code was being replaced, the snapshot of what was there before, and a code folder
+    which is part old and part new. Returns the launcher, the base folder and the update folder.
+    """
+    base = tmp_path / "nova"
+    app, update = base / "app", base / "data" / "update"
+    before = update / "previous" / "app"
+    for folder in (before / "voice_assistant", update / "previous" / "venv-files", app / "voice_assistant",
+                   app / "venv" / "Scripts", app / "venv" / "Lib"):
+        folder.mkdir(parents=True)
+    # What was there before the update, as the helper kept it.
+    (before / "satellite.py").write_text("old satellite")
+    (before / "voice_assistant" / "kept.py").write_text("old and unchanged")
+    (before / "voice_assistant" / "gone.py").write_text("the update removed this")
+    (before / "COMMIT").write_text(OLD + "\n")
+    for name in ("Nova.exe", "requirements-pc.sha256", "nova-exe.sha256"):
+        (update / "previous" / "venv-files" / name).write_text("old " + name)
+    # The snapshot keeps each file's own time, which is from the install before.
+    for path in (update / "previous").rglob("*"):
+        if path.is_file():
+            os.utime(path, (path.stat().st_atime - 1000, path.stat().st_mtime - 1000))
+    # What the helper had got to: one file replaced, one added, one removed, one not reached.
+    (app / "satellite.py").write_text("new satellite, longer")
+    (app / "voice_assistant" / "kept.py").write_text("old and unchanged")
+    (app / "voice_assistant" / "added.py").write_text("the update added this")
+    (app / "COMMIT").write_text(OLD + "\n")
+    (app / "venv" / "Scripts" / "Nova.exe").write_text("new Nova.exe, rebuilt")
+    (app / "venv" / "requirements-pc.sha256").write_text("new requirements-pc.sha256")
+    (app / "venv" / "Lib" / "package.py").write_text("a package the update installed")
+    (update / "began.json").write_text(json.dumps({"version": NEW, "previous": OLD}))
+    (update / "helper.lock").write_bytes(b"")
+    yield load_launcher(), base, update
+    for handler in list(logging.getLogger("launcher").handlers):
+        logging.getLogger("launcher").removeHandler(handler)
+        handler.close()
+
+
+def tree(folder):
+    """Every file under a folder, by its path from it, with what it holds."""
+    found = {}
+    for path in sorted(folder.rglob("*")):
+        if path.is_file():
+            found[path.relative_to(folder).as_posix()] = path.read_text()
+    return found
+
+
+def test_an_update_stopped_part_way_is_taken_back_before_nova_starts(part_way):
+    """The helper died with the PC, and the launcher then started whatever mix of old and new code was left."""
+    launcher, base, update = part_way
+    assert launcher.take_back_unfinished_update(str(base), running=lambda folder: False) is True
+    app = base / "app"
+    # The code is the snapshot's again: what was replaced or removed is back, and what was added has gone.
+    assert tree(app / "voice_assistant") == {"kept.py": "old and unchanged", "gone.py": "the update removed this"}
+    assert (app / "satellite.py").read_text() == "old satellite"
+    assert (app / "COMMIT").read_text().strip() == OLD
+    # The venv is left but for the three files a snapshot always keeps.
+    assert tree(app / "venv") == {"Scripts/Nova.exe": "old Nova.exe", "requirements-pc.sha256": "old requirements-pc.sha256",
+                                  "nova-exe.sha256": "old nova-exe.sha256", "Lib/package.py": "a package the update installed"}
+    # Nothing is left to put right at the next start.
+    assert not (update / "began.json").exists()
+
+
+def test_the_brain_is_told_of_it_as_of_any_update_taken_back(part_way):
+    from voice_assistant.update_state import UpdateState
+    launcher, base, update = part_way
+    launcher.take_back_unfinished_update(str(base), running=lambda folder: False)
+    expected = {"version": NEW, "ok": False, "error": "The update was stopped part way, so it was taken back."}
+    # Both files the helper writes for a failure, read as the old code reads them when it starts.
+    state = UpdateState(str(update))
+    assert state.result_to_send() == expected and state.failed_result(NEW) == expected
+    assert not [name for name in os.listdir(update) if name.endswith(".tmp")]
+    # In the Pi's own words for an update stopped part way, so it isn't taken for one worth trying again unasked.
+    with open(os.path.join(os.path.dirname(SCRIPTS), "update_satellite.sh"), encoding="utf-8") as file:
+        assert expected["error"] in file.read()
+    assert state.may_try_again(NEW) is False
+
+
+def test_a_whole_venv_the_helper_kept_is_put_back_too(part_way):
+    launcher, base, update = part_way
+    kept = update / "previous" / "venv"
+    (kept / "Lib").mkdir(parents=True)
+    (kept / "Lib" / "package.py").write_text("the package from before")
+    (kept / "Scripts").mkdir()
+    (kept / "Scripts" / "Nova.exe").write_text("old Nova.exe")
+    assert launcher.take_back_unfinished_update(str(base), running=lambda folder: False) is True
+    assert tree(base / "app" / "venv") == {"Scripts/Nova.exe": "old Nova.exe", "Lib/package.py": "the package from before",
+                                           "requirements-pc.sha256": "old requirements-pc.sha256",
+                                           "nova-exe.sha256": "old nova-exe.sha256"}
+
+
+def test_a_helper_which_is_still_running_is_left_to_it(part_way):
+    # The ordinary case: the helper has just started Nova, and is waiting to see the new code reconnect.
+    launcher, base, update = part_way
+    before = tree(base)
+    seen = []
+    assert launcher.take_back_unfinished_update(str(base), running=lambda folder: seen.append(folder) or True) is None
+    assert seen == [str(update)] and tree(base) == before
+
+
+def test_an_update_which_ended_well_only_loses_its_mark(part_way):
+    # The new code said it had reconnected, and only the helper's last step was lost with the PC.
+    launcher, base, update = part_way
+    (update / "confirmed").write_text(NEW)
+    before = tree(base / "app")
+    assert launcher.take_back_unfinished_update(str(base), running=lambda folder: False) is None
+    assert tree(base / "app") == before
+    assert not (update / "began.json").exists() and not (update / "result.json").exists()
+
+
+def test_an_older_updates_say_so_doesnt_pass_for_this_ones(part_way):
+    launcher, base, update = part_way
+    (update / "confirmed").write_text(OLD)
+    assert launcher.take_back_unfinished_update(str(base), running=lambda folder: False) is True
+
+
+def test_with_no_update_begun_nothing_is_touched(part_way):
+    launcher, base, update = part_way
+    (update / "began.json").unlink()
+    before = tree(base)
+    assert launcher.take_back_unfinished_update(str(base), running=lambda folder: 1 / 0) is None
+    assert tree(base) == before
+
+
+def test_a_mark_which_cant_be_read_is_taken_away_and_nothing_else(part_way, caplog):
+    launcher, base, update = part_way
+    for written in ("{", "[]", json.dumps({"previous": OLD}), json.dumps({"version": "not a commit"})):
+        (update / "began.json").write_text(written)
+        before = tree(base / "app")
+        assert launcher.take_back_unfinished_update(str(base), running=lambda folder: False) is None
+        assert tree(base / "app") == before and not (update / "began.json").exists()
+
+
+def test_code_which_cant_be_put_back_is_left_as_it_is_and_says_to_run_the_installer(part_way):
+    """With no snapshot to put back, nothing is removed, and the user is told the one thing which mends it."""
+    from voice_assistant.update_state import UpdateState
+    launcher, base, update = part_way
+    for path in sorted((update / "previous" / "app").rglob("*"), reverse=True):
+        path.unlink() if path.is_file() else path.rmdir()
+    (update / "previous" / "app").rmdir()
+    before = tree(base / "app")
+    assert launcher.take_back_unfinished_update(str(base), running=lambda folder: False) is False
+    assert tree(base / "app") == before
+    result = UpdateState(str(update)).result_to_send()
+    assert result["ok"] is False and result["error"] == "The new code couldn't be taken back."
+    assert result["needs_you"] == [launcher.INSTALL_AGAIN]
+    assert launcher.INSTALL_AGAIN["command"] == "powershell -ExecutionPolicy Bypass -File scripts\\windows\\setup.ps1"
+    assert "run Nova's installer again on that PC" in launcher.INSTALL_AGAIN["why"]
+    # One try only: the helper's own take-back, where it failed, was the other.
+    assert not (update / "began.json").exists()
+
+
+def test_the_program_the_launcher_is_running_from_is_moved_aside_to_be_replaced(part_way, monkeypatch):
+    # Windows lets a running program's file be renamed but not written over.
+    launcher, base, update = part_way
+    running = str(base / "app" / "venv" / "Scripts" / "Nova.exe")
+    real = launcher.shutil.copy2
+
+    def copy2(source, target):
+        if target == running and os.path.exists(target):
+            raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+        return real(source, target)
+
+    monkeypatch.setattr(launcher.shutil, "copy2", copy2)
+    assert launcher.take_back_unfinished_update(str(base), running=lambda folder: False) is True
+    assert open(running).read() == "old Nova.exe" and open(running + ".old").read() == "new Nova.exe, rebuilt"
+
+
+def test_a_file_which_is_already_the_snapshots_is_never_written(part_way, monkeypatch):
+    # As robocopy leaves it: by its size and its time. The launcher's own program is such a file, and can't be written.
+    launcher, base, update = part_way
+    same = base / "app" / "voice_assistant" / "kept.py"
+    kept = update / "previous" / "app" / "voice_assistant" / "kept.py"
+    os.utime(same, ns=(kept.stat().st_atime_ns, kept.stat().st_mtime_ns))
+    copied = []
+    real = launcher.shutil.copy2
+    monkeypatch.setattr(launcher.shutil, "copy2", lambda source, target: copied.append(os.path.basename(target)) or real(source, target))
+    launcher.take_back_unfinished_update(str(base), running=lambda folder: False)
+    assert "kept.py" not in copied and "satellite.py" in copied
+
+
+@pytest.mark.parametrize("error,running", [(None, False), (FileNotFoundError(2, "No such file"), False),
+                                            (PermissionError(13, "used by another process"), True),
+                                            (OSError(5, "Input/output error"), True)])
+def test_the_helper_is_taken_for_running_while_its_lock_cant_be_opened(tmp_path, monkeypatch, error, running):
+    # It holds the file open, shared with nobody, for as long as it runs, and Windows lets it go when it dies.
+    launcher = load_launcher()
+    (tmp_path / "helper.lock").write_bytes(b"")
+    opened = []
+
+    def fake_open(path, mode):
+        opened.append((path, mode))
+        if error is not None:
+            raise error
+        return io.BytesIO()
+
+    monkeypatch.setattr(launcher, "open", fake_open, raising=False)
+    assert launcher.helper_running(str(tmp_path)) is running
+    assert opened == [(os.path.join(str(tmp_path), "helper.lock"), "r+b")]
+
+
+def test_the_launcher_puts_the_code_back_before_it_first_starts_the_satellite(launched, tmp_path):
+    run, data = launched
+    app, update = tmp_path / "nova" / "app", data / "update"
+    (update / "previous" / "app").mkdir(parents=True)
+    (update / "previous" / "app" / "satellite.py").write_text("old satellite")
+    app.mkdir()
+    (app / "satellite.py").write_text("half of the new satellite")
+    (update / "began.json").write_text(json.dumps({"version": NEW, "previous": OLD}))
+    found = []
+    stand_in = run.launcher.subprocess.Popen
+
+    class Looking(stand_in):
+        def __init__(self, *args, **kwargs):
+            found.append((app / "satellite.py").read_text())
+            super().__init__(*args, **kwargs)
+
+    run.launcher.subprocess.Popen = Looking
+    run()
+    assert found[0] == "old satellite"
+    assert (app / "COMMIT").read_text().strip() == OLD and not (update / "began.json").exists()
+
+
+def test_at_a_logon_it_stays_out_of_nothing_is_put_back(launched, tmp_path):
+    # "Start with Windows" off: the launcher ends before it touches anything, as before.
+    run, data = launched
+    update = data / "update"
+    (update / "previous" / "app").mkdir(parents=True)
+    (update / "began.json").write_text(json.dumps({"version": NEW, "previous": OLD}))
+    (data / "no_logon_start").write_text("")
+    run.launcher.main(["--logon"])
+    assert (update / "began.json").exists() and run.starts == []
+
+
+def test_a_take_back_which_fails_in_a_way_nobody_foresaw_still_starts_nova(launched, monkeypatch, caplog):
+    run, data = launched
+    monkeypatch.setattr(run.launcher, "take_back_unfinished_update", lambda base: 1 / 0)
+    assert len(run()) == 2
