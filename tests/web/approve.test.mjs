@@ -326,6 +326,16 @@ test("the heading is drawn good for a yes, bad for a refusal or a failure, and p
   assert.match(rule('.approval .heading[data-mood="bad"] .icon'), /var\(--ember\)/);
 });
 
+test("on a wide screen the masthead sits in the panel's own column, as the plans page's does", () => {
+  // From 720px up only: at a phone's width both already fill the page.
+  const wide = STYLE.split("@media (min-width: 720px) {\n  body.approving .masthead {")[1];
+  assert.notEqual(wide, undefined);
+  const rule = wide.split("}")[0];
+  assert.match(rule, /max-width: 440px/);
+  assert.match(rule, /margin-left: auto/);
+  assert.match(rule, /margin-right: auto/);
+});
+
 test("an open request missing its description or challenge says so plainly, with no buttons", async () => {
   for (const missing of [{ description: "" }, { description: undefined }, { challenge: undefined }, { challenge: 7 }]) {
     const shown = await page({ request: { ...OPEN, ...missing } });

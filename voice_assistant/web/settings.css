@@ -2463,6 +2463,16 @@ p.login { color: var(--moon); }
 .approval .heading[data-mood="bad"],
 .approval .heading[data-mood="bad"] .icon { color: var(--ember); }
 
+/* On a wide screen Nova's masthead sits over the panel, in its column, as the plans page's sits
+   over its list, rather than at the far left with the panel alone in the middle. */
+@media (min-width: 720px) {
+  body.approving .masthead {
+    max-width: 440px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+}
+
 /* The page password sits under the other keys, and needs its current one beside the
    new one through NPM - on a line of its own, as two fields and Save don't fit a
    phone's width. */
