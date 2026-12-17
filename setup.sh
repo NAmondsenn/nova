@@ -253,6 +253,11 @@ check_system() {
         problem "This needs Raspberry Pi OS or Debian (apt)."
         exit 1
     fi
+    # A bare container may have no Python at all, which everything after this needs.
+    if ! command -v python3 > /dev/null; then
+        problem "python3 isn't installed. Install it with '$([ "$(id -u)" = 0 ] || echo "sudo ")apt install python3', then run this again."
+        exit 1
+    fi
     if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
         problem "Python 3.11 or newer is needed; this has $(python3 --version)."
         exit 1

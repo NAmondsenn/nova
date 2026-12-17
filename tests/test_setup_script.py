@@ -29,7 +29,7 @@ INSTALLERS = ["sudo", "apt-get", "pip", "pip3", "curl", "wget"]
 
 
 def run_setup(tmp_path, command, stdin="", role="satellite", restart_fails=False, as_root=False,
-              script=SETUP):
+              script=SETUP, path=None):
     """
     Runs one of setup.sh's steps, sourced so its main flow doesn't run, against a
     scratch config folder and home, with a systemctl which only notes what it was
@@ -45,6 +45,7 @@ def run_setup(tmp_path, command, stdin="", role="satellite", restart_fails=False
         restart_fails: Whether the stand-in systemctl fails, as a restart can.
         as_root: Whether a stand-in id says the user is root.
         script: The setup.sh to source, which a test may swap for a broken copy.
+        path: Where the machine's own programs are, after the stand-ins - see without.
 
     Returns:
         The finished process, with its output as text.
@@ -69,7 +70,7 @@ def run_setup(tmp_path, command, stdin="", role="satellite", restart_fails=False
         stand_in = bin_directory / "id"
         stand_in.write_text('#!/bin/bash\n[ "$1" = -u ] && echo 0 || exec /usr/bin/id "$@"\n')
         stand_in.chmod(0o755)
-    env = dict(os.environ, PATH=f"{bin_directory}:{os.environ['PATH']}", HOME=str(tmp_path),
+    env = dict(os.environ, PATH=f"{bin_directory}:{path or os.environ['PATH']}", HOME=str(tmp_path),
                NOVA_CONFIG=str(tmp_path / "config"), NOVA_SETUP_ROLE=role)
     return subprocess.run(["bash", "-c", f'source "{script}"; {command}'], input=stdin, env=env,
                           capture_output=True, text=True)
@@ -945,6 +946,31 @@ def test_an_update_of_the_brain_by_its_service_user_without_sudo_gets_past_who_r
     # And the checks of who runs it are in no step update.sh or uninstall.sh runs.
     for name in ("update.sh", "uninstall.sh"):
         assert "check_system" not in (SETUP.parent / name).read_text()
+
+
+# What a bare machine is missing, said at the first check.
+
+def without(tmp_path, *names):
+    """
+    A folder of links to the machine's own programs, all but those whose names start with
+    one of names - to stand for PATH on a machine which hasn't them.
+    """
+    folder = tmp_path / "system"
+    folder.mkdir()
+    for entry in os.scandir("/usr/bin"):
+        if not entry.name.startswith(names):
+            (folder / entry.name).symlink_to(entry.path)
+    return str(folder)
+
+
+@pytest.mark.parametrize("role, as_root, command", [("brain", True, "'apt install python3'"),
+                                                    ("satellite", False, "'sudo apt install python3'")])
+def test_with_no_python_the_first_check_says_how_to_install_it(tmp_path, role, as_root, command):
+    # It said "Python 3.11 or newer is needed; this has ." - python3 --version failing too.
+    result = run_setup(tmp_path, "check_system", role=role, as_root=as_root, path=without(tmp_path, "python"))
+
+    assert result.returncode == 1
+    assert f"python3 isn't installed. Install it with {command}, then run this again." in result.stderr
 
 
 def test_the_brains_install_puts_the_updater_in_place(tmp_path):
