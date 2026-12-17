@@ -5,11 +5,14 @@
 #
 #   bash scripts/update_brain.sh
 #
-# It fast-forwards the clone to GitHub's main, runs update.sh --no-pull --no-restart (the
-# packages, models and settings check, with the take-back when a step fails), and writes
+# It fast-forwards the clone to what this install follows - the newest release on GitHub's
+# main, or main's head (scripts/update_target.sh has the rule, which update.sh shares for an
+# update by hand) - runs update.sh --no-pull --no-restart (the packages, models and settings
+# check, with the take-back when a step fails), and writes
 # update/brain.json for the brain to read once it is back up: {state, from, to, error?,
-# needs_you?: [{why, command}], at}. State is "checking", then "current", "needs_you",
-# "failed" or "ready". It never restarts the brain - the brain restarts itself, by
+# needs_you?: [{why, command}], at, follow?, newest?}. State is "checking", then "current",
+# "needs_you", "failed" or "ready"; follow is "releases" for an install which follows them,
+# with newest the newest release's number if there is one. It never restarts the brain - the brain restarts itself, by
 # exiting, once it sees "ready" - and it leaves update/previous holding the commit it
 # moved from, which nova-takeback.service moves the code back to if the new code won't
 # start. The clone is never left moved without "ready" (and previous) or a take-back.
@@ -35,13 +38,18 @@ if [ -n "$project" ]; then
     from=$(git -C "$project" rev-parse HEAD) || exit 1
 fi
 to=""
+# Said in brain.json once known: "releases" if this install follows them, and the newest
+# release's number - see below.
+following=""
+newest=""
 
 # Writes brain.json atomically (a temporary file moved into place), so the brain never
 # reads it half written. The texts are arguments to python, never put in its code, so no
 # quote in one can change what runs. Arguments: the state, then optionally an error, then
-# any number of a why and a command for something he must do.
+# any number of a why and a command for something he must do. What it follows and the newest
+# release go through the environment, so the arguments stay as the brain's code before knew them.
 write_status() {
-    "$python" -I -c '
+    NOVA_FOLLOWING="$following" NOVA_NEWEST="$newest" "$python" -I -c '
 import datetime, json, os, sys
 folder, state, source, target, error = sys.argv[1:6]
 result = {"state": state, "from": source, "to": target,
@@ -52,6 +60,9 @@ rest = sys.argv[6:]
 if rest:
     result["needs_you"] = [{"why": why[:200], "command": command[:300]}
                            for why, command in zip(rest[0::2], rest[1::2])]
+for key, name in (("follow", "NOVA_FOLLOWING"), ("newest", "NOVA_NEWEST")):
+    if os.environ.get(name):
+        result[key] = os.environ[name]
 path = os.path.join(folder, "brain.json")
 with open(path + ".tmp", "w") as file:
     json.dump(result, file)
@@ -104,21 +115,60 @@ if [ -z "$project" ]; then
     exit 1
 fi
 
+# The rule for which code to move to, shared with update.sh. This copy is the clone's own, read
+# whole before the code moves.
+source "$(dirname "${BASH_SOURCE[0]}")/update_target.sh"
+TARGET_GIT=(git -C "$project")
+TARGET_PYTHON=("$python")
+
 write_status checking
 
-if ! git -C "$project" fetch -q origin refs/heads/main; then
-    write_status failed "Couldn't fetch the update from GitHub."
+# Releases or every change, as this install's own settings say. Settings which can't be read
+# stop the update here: taking either for granted could bring code nobody chose.
+if ! follow=$(update_follow "${NOVA_CONFIG:-${HOME}/.config/nova}/config.yaml"); then
+    write_status failed "$CANT_READ_FOLLOW"
     exit 1
 fi
-to=$(git -C "$project" rev-parse FETCH_HEAD)
 
-if [ "$to" = "$from" ]; then
-    write_status current
-    exit 0
+if [ "$follow" = "releases" ]; then
+    following="releases"
+    if ! clone_is_whole; then
+        refuse "$(said_shallow "The brain's")" "$(git_command fetch --unshallow)"
+    fi
+    if ! fetch_releases || ! release_target "$from"; then
+        write_status failed "Couldn't fetch the update from GitHub."
+        exit 1
+    fi
+    newest="$TARGET_NUMBER"
+    if [ "$TARGET_STATE" != "newer" ]; then
+        # No release yet - which the brain says, from there being no newest - or the brain is on
+        # the newest, or past it with work not yet released: there is nothing to move to.
+        to="$from"
+        write_status current
+        exit 0
+    fi
+    to="$TARGET_COMMIT"
+else
+    # Every change: the head of main, by these lines as they were before releases.
+    if ! git -C "$project" fetch -q origin refs/heads/main; then
+        write_status failed "Couldn't fetch the update from GitHub."
+        exit 1
+    fi
+    to=$(git -C "$project" rev-parse FETCH_HEAD)
+
+    if [ "$to" = "$from" ]; then
+        write_status current
+        exit 0
+    fi
 fi
 
 branch=$(git -C "$project" rev-parse --abbrev-ref HEAD)
-if [ "$branch" != "main" ]; then
+# A clone made at a release's tag is on no branch, which is how a release is installed, so one
+# following releases is moved along as it is. On a branch with a name, somebody is trying
+# something, whatever is followed.
+on_no_branch=false
+git -C "$project" symbolic-ref -q HEAD > /dev/null || on_no_branch=true
+if [ "$branch" != "main" ] && ! { [ "$follow" = "releases" ] && [ "$on_no_branch" = true ]; }; then
     refuse "The brain's code is on ${branch}, not main." "$(git_command checkout main)"
 fi
 if [ -n "$(git -C "$project" status --porcelain --untracked-files=no)" ]; then
@@ -155,7 +205,7 @@ trap 'take_back "The update was stopped part way, so it was taken back."' HUP IN
 # the brain clears at its next start (see after_start in voice_assistant/brain_update.py).
 # take_back removes it.
 write_previous || take_back "The update couldn't note where to go back to."
-if ! git -C "$project" merge -q --ff-only FETCH_HEAD; then
+if ! git -C "$project" merge -q --ff-only "$to"; then
     take_back "The update couldn't be applied to the brain's code."
 fi
 

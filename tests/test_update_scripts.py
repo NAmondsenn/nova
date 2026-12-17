@@ -13,6 +13,7 @@ import pwd
 import signal
 import subprocess
 import shlex
+import sys
 import time
 from pathlib import Path
 
@@ -496,7 +497,10 @@ def run_brain_script(tmp_path, clone, mode="", signal_after=None):
     data = tmp_path / "data"
     (data / "update").mkdir(parents=True, exist_ok=True)
     (data / "update" / "request").write_text("")
-    env = dict(os.environ, NOVA_DATA=str(data), HOME=str(tmp_path), STUB_MODE=mode)
+    # Its settings are where follows_releases writes them: no file there unless a test makes one,
+    # whatever settings folder the tests themselves were started with.
+    env = dict(os.environ, NOVA_DATA=str(data), NOVA_CONFIG=str(tmp_path / "config"), HOME=str(tmp_path),
+               STUB_MODE=mode)
     process = subprocess.run(["bash", str(BRAIN_SCRIPT)], cwd=clone, env=env, capture_output=True,
                              text=True, stdin=subprocess.DEVNULL)
     status_file = data / "update" / "brain.json"
@@ -1401,7 +1405,6 @@ def test_a_shallow_clone_is_known_for_one(tmp_path):
          "an empty section", "an empty file", "a word which is neither", "left empty", "not a section",
          "not YAML", "not sections"])
 def test_what_an_install_follows_is_read_from_its_settings_or_not_guessed(tmp_path, settings, follows):
-    import sys
     file = tmp_path / "config.yaml"
     file.write_text(settings)
     done = target_script(tmp_path, 'update_follow "$2/config.yaml"', sys.executable)
@@ -1421,3 +1424,200 @@ def test_what_no_line_means_to_the_scripts_is_what_config_yaml_ships():
     import yaml
     shipped = yaml.safe_load((ROOT / "config.yaml").read_text())["updates"]["follow"]
     assert f'\nFOLLOW_DEFAULT="{shipped}"\n' in TARGET.read_text()
+
+
+# The brain's updater, following releases
+
+def real_python(clone):
+    """Gives a scratch clone a venv Python which reads YAML, as an install's own does: the one running these tests."""
+    python = clone / "venv" / "bin" / "python"
+    python.parent.mkdir(parents=True, exist_ok=True)
+    python.write_text(f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')
+    python.chmod(0o755)
+
+
+def follows(tmp_path, clone, settings="updates:\n  follow: releases\n"):
+    """Writes the settings file of the install a scratch clone is: following releases, unless given others."""
+    config = tmp_path / "config"
+    config.mkdir(exist_ok=True)
+    (config / "config.yaml").write_text(settings)
+    real_python(clone)
+
+
+@pytest.mark.parametrize("settings", [None, "music:\n  player: navidrome\n", "updates:\n  idle_wait_minutes: 5\n"],
+                         ids=["no settings file", "no updates section", "no follow line"])
+def test_an_install_from_before_releases_still_moves_to_the_head_of_main(tmp_path, settings):
+    # Nothing is written into an install from before, so no line is what it has, for good or
+    # until it is switched: it goes past a release to the newest code, exactly as it did.
+    seed, origin, clone, one = brain_world(tmp_path)
+    release(seed, origin, "1.0.0")
+    head = publish(seed, origin, "work in progress")
+    if settings:
+        follows(tmp_path, clone, settings)
+    process, folder, status = run_brain_script(tmp_path, clone)
+    assert status["state"] == "ready", process.stderr
+    assert (status["from"], status["to"]) == (one, head) and git(clone, "rev-parse", "HEAD") == head
+    assert "follow" not in status and "newest" not in status
+    # Nor does it fetch anything it didn't before: no release is looked for.
+    assert git(clone, "for-each-ref", "refs/nova") == ""
+
+
+def test_following_releases_the_brain_moves_to_the_newest_release_not_the_head_of_main(tmp_path):
+    seed, origin, clone, one = brain_world(tmp_path)
+    release(seed, origin, "1.0.0")
+    newest = release(seed, origin, "1.0.1")
+    publish(seed, origin, "work in progress")
+    follows(tmp_path, clone)
+    process, folder, status = run_brain_script(tmp_path, clone)
+    assert status["state"] == "ready", process.stderr
+    assert (status["from"], status["to"]) == (one, newest) and git(clone, "rev-parse", "HEAD") == newest
+    assert (status["follow"], status["newest"]) == ("releases", "1.0.1")
+    assert (folder / "previous").read_text().strip() == one
+    assert f"--no-pull --no-restart from={one} head={newest}" in (tmp_path / "data" / "stub.log").read_text()
+
+
+def test_following_releases_with_none_yet_nothing_moves_and_none_is_named(tmp_path):
+    seed, origin, clone, one = brain_world(tmp_path)
+    publish(seed, origin, "work in progress")
+    follows(tmp_path, clone)
+    process, folder, status = run_brain_script(tmp_path, clone)
+    assert status["state"] == "current", process.stderr
+    assert (status["from"], status["to"]) == (one, one) and git(clone, "rev-parse", "HEAD") == one
+    assert status["follow"] == "releases" and "newest" not in status
+    assert not (folder / "previous").exists()
+
+
+@pytest.mark.parametrize("stands", ["on the newest release", "past it"])
+def test_following_releases_a_brain_on_the_newest_or_past_it_is_current(tmp_path, stands):
+    seed, origin, clone, one = brain_world(tmp_path)
+    made = release(seed, origin, "1.0.0")
+    unreleased = publish(seed, origin, "work in progress")
+    git(clone, "fetch", "-q", "origin")
+    here = made if stands == "on the newest release" else unreleased
+    git(clone, "reset", "-q", "--hard", here)
+    follows(tmp_path, clone)
+    process, folder, status = run_brain_script(tmp_path, clone)
+    assert status["state"] == "current", process.stderr
+    assert (status["from"], status["to"]) == (here, here) and git(clone, "rev-parse", "HEAD") == here
+    assert (status["follow"], status["newest"]) == ("releases", "1.0.0")
+
+
+def test_following_releases_a_brain_gone_its_own_way_needs_you_as_ever(tmp_path):
+    seed, origin, clone, one = brain_world(tmp_path)
+    release(seed, origin, "1.0.0")
+    mine = brain_commit(clone, "mine")
+    follows(tmp_path, clone)
+    process, folder, status = run_brain_script(tmp_path, clone)
+    assert status["state"] == "needs_you"
+    assert status["needs_you"] == [{"why": "The brain's code has gone its own way, so it wasn't updated." + ON_THE_BRAIN,
+                                    "command": as_owner(clone, "log --oneline -3")}]
+    assert git(clone, "rev-parse", "HEAD") == mine and not (folder / "previous").exists()
+
+
+def test_following_releases_a_shallow_clone_is_refused_with_the_command_that_makes_it_whole(tmp_path):
+    # It can't say what is on main or what came before what, so it would find no release where
+    # the truth is that it is past the newest.
+    seed, origin, clone, one = brain_world(tmp_path)
+    release(seed, origin, "1.0.0")
+    shallow = tmp_path / "shallow"
+    subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{origin}", str(shallow)], check=True)
+    release(seed, origin, "1.0.1")
+    before = git(shallow, "rev-parse", "HEAD")
+    follows(tmp_path, shallow)
+    process, folder, status = run_brain_script(tmp_path, shallow)
+    assert status["state"] == "needs_you"
+    assert status["needs_you"] == [{
+        "why": "The brain's code is a shallow clone, so Nova can't tell which release is newest." + ON_THE_BRAIN,
+        "command": as_owner(shallow, "fetch --unshallow")}]
+    assert git(shallow, "rev-parse", "HEAD") == before
+    # Made whole by that command, it updates.
+    git(shallow, "fetch", "-q", "--unshallow")
+    process, folder, status = run_brain_script(tmp_path, shallow)
+    assert (status["state"], status["newest"]) == ("ready", "1.0.1"), process.stderr
+
+
+def test_following_every_change_a_shallow_clone_updates_as_it_did(tmp_path):
+    seed, origin, clone, one = brain_world(tmp_path)
+    shallow = tmp_path / "shallow"
+    subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{origin}", str(shallow)], check=True)
+    two = publish(seed, origin, "two")
+    process, folder, status = run_brain_script(tmp_path, shallow)
+    assert (status["state"], status["to"]) == ("ready", two), process.stderr
+
+
+def test_following_releases_a_clone_made_at_a_releases_tag_moves_to_the_next(tmp_path):
+    # git clone --branch v1.0.0 leaves the clone on no branch: how a release is installed.
+    seed, origin, clone, one = brain_world(tmp_path)
+    release(seed, origin, "1.0.0")
+    at_tag = tmp_path / "at-tag"
+    subprocess.run(["git", "clone", "-q", "--branch", "v1.0.0", str(origin), str(at_tag)], check=True,
+                   capture_output=True)
+    newest = release(seed, origin, "1.0.1")
+    follows(tmp_path, at_tag)
+    process, folder, status = run_brain_script(tmp_path, at_tag)
+    assert status["state"] == "ready", process.stderr
+    assert git(at_tag, "rev-parse", "HEAD") == newest
+    assert git(at_tag, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD"
+
+
+@pytest.mark.parametrize("releases", [True, False], ids=["following releases", "following every change"])
+def test_a_branch_with_a_name_other_than_main_needs_you_whatever_is_followed(tmp_path, releases):
+    seed, origin, clone, one = brain_world(tmp_path)
+    release(seed, origin, "1.0.0")
+    git(clone, "checkout", "-q", "-b", "work")
+    if releases:
+        follows(tmp_path, clone)
+    process, folder, status = run_brain_script(tmp_path, clone)
+    assert status["state"] == "needs_you"
+    assert status["needs_you"][0]["why"] == "The brain's code is on work, not main." + ON_THE_BRAIN
+    assert git(clone, "rev-parse", "HEAD") == one
+
+
+def test_following_every_change_a_clone_on_no_branch_needs_you_as_it_did(tmp_path):
+    seed, origin, clone, one = brain_world(tmp_path)
+    publish(seed, origin, "two")
+    git(clone, "checkout", "-q", "--detach")
+    process, folder, status = run_brain_script(tmp_path, clone)
+    assert status["state"] == "needs_you"
+    assert status["needs_you"][0]["why"] == "The brain's code is on HEAD, not main." + ON_THE_BRAIN
+
+
+@pytest.mark.parametrize("settings", ["updates:\n  follow: main\n", "updates: [\n"],
+                         ids=["a word which is neither", "not YAML"])
+def test_settings_which_cant_say_what_is_followed_stop_the_update_before_it_fetches(tmp_path, settings):
+    seed, origin, clone, one = brain_world(tmp_path)
+    publish(seed, origin, "two")
+    follows(tmp_path, clone, settings)
+    process, folder, status = run_brain_script(tmp_path, clone)
+    assert process.returncode == 1
+    assert (status["state"], status["error"]) == ("failed", "Nova couldn't read its settings to see which updates "
+                                                            "to follow.")
+    assert git(clone, "rev-parse", "HEAD") == one and "needs_you" not in status
+    assert git(clone, "for-each-ref", "refs/nova") == "" and not (clone / ".git" / "FETCH_HEAD").exists()
+
+
+@pytest.mark.parametrize("releases", [True, False], ids=["following releases", "following every change"])
+def test_a_tag_called_main_on_origin_isnt_taken_for_the_branch_whatever_is_followed(tmp_path, releases):
+    seed, origin, clone, one = brain_world(tmp_path)
+    # Made on origin alone: in the seed too, its own push of main couldn't tell the two apart.
+    git(origin, "tag", "main", one)
+    made = release(seed, origin, "1.0.0")
+    if releases:
+        follows(tmp_path, clone)
+    process, folder, status = run_brain_script(tmp_path, clone)
+    assert (status["state"], status["to"]) == ("ready", made), process.stderr
+
+
+def test_a_release_which_fails_a_step_is_taken_back_and_tried_again_at_the_next_press(tmp_path):
+    seed, origin, clone, one = brain_world(tmp_path)
+    made = release(seed, origin, "1.0.0")
+    follows(tmp_path, clone)
+    process, folder, status = run_brain_script(tmp_path, clone, mode="fail")
+    assert (status["state"], status["error"]) == ("failed", "The update failed at the Python packages.")
+    assert git(clone, "rev-parse", "HEAD") == one and not (folder / "previous").exists()
+    # Nothing is kept of the failure: a press is the asking.
+    process, folder, status = run_brain_script(tmp_path, clone)
+    assert (status["state"], status["to"]) == ("ready", made), process.stderr
+    # And pressed again once there, it is current.
+    process, folder, status = run_brain_script(tmp_path, clone)
+    assert (status["state"], status["newest"]) == ("current", "1.0.0")
