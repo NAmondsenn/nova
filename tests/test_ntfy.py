@@ -508,6 +508,52 @@ def test_whoever_counts_on_a_message_is_told_once_every_try_has_failed():
     assert told == []
 
 
+
+def _told(ntfy, topic, waits):
+    """send_soon with a `failed` which notes the thread it was called on; waited for."""
+    told = []
+    done = threading.Event()
+    real = ntfy._send_trying
+
+    def trying(*args):
+        real(*args)
+        done.set()
+
+    ntfy._send_trying = trying
+    ntfy.send_soon(topic, "Remove 'Dentist'", title="Approve?", waits=waits,
+                   failed=lambda: told.append(threading.current_thread().name))
+    assert done.wait(5)
+    return told
+
+
+def test_whoever_counts_on_a_message_is_told_at_once_when_the_server_refuses_it():
+    # A refusal (a 4xx) is never tried again, so there is no reason to wait to say so.
+    session = AnsweringSession(403)
+    ntfy, _ = _ntfy(session=session)
+    assert _told(ntfy, "phone", (5, 5)) == ["ntfy-send"]
+    assert len(session.posted) == 1
+
+
+def test_whoever_counts_on_a_message_with_no_topic_to_go_to_is_told_and_nothing_is_sent():
+    session = FakeSession()
+    ntfy, _ = _ntfy(session=session)
+    assert _told(ntfy, "", (5, 5)) == ["ntfy-send"]
+    assert session.posted == []
+
+
+def test_a_stop_while_waiting_to_try_again_tells_nobody():
+    # The first try dropped, then Nova stops during the wait before the second.
+    session = DroppingSession(drops=10)
+    ntfy, _ = _ntfy(session=session)
+    told = []
+    ntfy.send_soon("phone", "Remove 'Dentist'", waits=(5, 5), failed=lambda: told.append(True))
+    deadline = time.monotonic() + 5
+    while not session.posted and time.monotonic() < deadline:
+        time.sleep(0.01)
+    ntfy.stop()
+    time.sleep(0.2)
+    assert len(session.posted) == 1 and told == []
+
 def test_sending_says_when_it_didnt_work():
     ntfy, _ = _ntfy(session=FakeSession(posted_status=403))
     assert not ntfy.send("clipboard", "Hello")
