@@ -298,7 +298,8 @@ check_system() {
         exit 1
     fi
     local version machine
-    version=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')
+    # Blank if it won't run, which both checks below then stop at.
+    version=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])') || version=""
     machine=$(uname -m)
     if [ "$ROLE" = "brain" ]; then
         # The brain installs requirements-backend.txt's exact versions, which are for Python

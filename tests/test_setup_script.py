@@ -1007,6 +1007,18 @@ def bare_brain(tmp_path, python="3.13.5", machine="x86_64", systemd=True, system
     return f'SYSTEMD_RUNNING="{machine_files / "systemd"}"; OS_RELEASE="{machine_files / "os-release"}"; ' + clock
 
 
+@pytest.mark.parametrize("role, said", [("brain", "The brain needs Python 3.13"),
+                                        ("satellite", "Python 3.11 or newer is needed")])
+def test_a_python3_which_wont_run_is_said_rather_than_stopping_without_a_word(tmp_path, role, said):
+    prefix = bare_brain(tmp_path)
+    (tmp_path / "bin" / "python3").write_text("#!/bin/bash\nexit 1\n")
+
+    result = run_setup(tmp_path, prefix + "check_system", role=role, as_root=role == "brain")
+
+    assert result.returncode == 1
+    assert said in result.stderr
+
+
 def test_the_brains_first_check_stops_on_a_python_older_than_debian_13s(tmp_path):
     # 3.11 went through, and then pip failed on SciPy, which needs 3.12 - with the packages in.
     prefix = bare_brain(tmp_path, python="3.11.2")
