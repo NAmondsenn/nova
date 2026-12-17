@@ -21,6 +21,13 @@
   const LIST = "/api/plans";
   const NOTE = "/api/plans/note";
 
+  // The settings page, at its Plans section: where what plans need is set.
+  const SETTINGS = "/#plans";
+
+  // Why no plan will be written, as the voice says each (actions.UNAVAILABLE and PLANS_OFF).
+  const NOT_SET_UP = "Plans need your notes vault, which isn't set up. Add its git address and Nova's key for it on the settings page, under Plans.";
+  const SWITCHED_OFF = "Writing up plans is switched off on the settings page, under Plans.";
+
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
   // Text safe to put between tags or inside a quoted attribute.
@@ -89,9 +96,18 @@
     return Number(found[1]) === new Date().getFullYear() ? said : `${said} ${found[1]}`;
   }
 
+  // What is wrong with plans as a whole, from the list's answer, in the order the voice says it:
+  // the vault not set up, then plans switched off. Null when nothing is - which an answer
+  // without these, as an older Nova's, is read as.
+  function wrong(found) {
+    if (found.set_up === false) return NOT_SET_UP;
+    if (found.enabled === false) return SWITCHED_OFF;
+    return null;
+  }
+
   // Says why there's nothing to show, with a link onwards if there's somewhere to go.
   function say(text, link, linkText) {
-    for (const id of ["list", "note"]) document.getElementById(id).hidden = true;
+    for (const id of ["list", "note", "notice"]) document.getElementById(id).hidden = true;
     const message = document.getElementById("message");
     message.textContent = text;
     message.hidden = false;
@@ -141,8 +157,11 @@
     const found = await asked(LIST, mine);
     if (!found) return;
     const plans = Array.isArray(found.plans) ? found.plans : [];
+    const why = wrong(found);
     if (!plans.length) {
-      say("No plans yet. Say 'write that up' in a conversation.");
+      // Saying "write that up" writes nothing while something is wrong, so that is said instead.
+      if (why) say(why, SETTINGS, "Open the settings page");
+      else say("No plans yet. Say 'write that up' in a conversation.");
       return;
     }
     const list = document.getElementById("list");
@@ -161,6 +180,10 @@
       item.append(link);
       list.append(item);
     }
+    // The plans already written are still his to read: what is wrong goes over them.
+    const notice = document.getElementById("notice");
+    notice.textContent = why || "";
+    notice.hidden = !why;
     document.getElementById("message").hidden = true;
     document.getElementById("message-link").hidden = true;
     document.getElementById("note").hidden = true;
@@ -173,9 +196,7 @@
     const body = document.getElementById("body");
     const parsed = new DOMParser().parseFromString(drawNote(String(found.text)), "text/html");
     body.replaceChildren(...Array.from(parsed.body.childNodes, (node) => document.importNode(node, true)));
-    document.getElementById("message").hidden = true;
-    document.getElementById("message-link").hidden = true;
-    document.getElementById("list").hidden = true;
+    for (const id of ["message", "message-link", "notice", "list"]) document.getElementById(id).hidden = true;
     document.getElementById("note").hidden = false;
     window.scrollTo(0, 0);
   }

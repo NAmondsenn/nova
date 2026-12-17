@@ -575,13 +575,16 @@ def test_only_the_marked_conversations_turns_and_end_are_taken(rig):
 def test_status_and_folders(rig):
     plans = started(rig)
     assert plans.folders() == [rig.vault.plans_folder, rig.waiting]
-    assert plans.status() == {"set_up": True, "last_ok": None, "last_error": "",
+    assert plans.status() == {"set_up": True, "enabled": True, "last_ok": None, "last_error": "",
                               "waiting": []}
     plans.mark("kitchen", 1)
     plans.answered(turns(1), 1)
     plans.ended(turns(1), 1)
     assert plans.wait_idle(WAIT)
     assert plans.status()["last_ok"] == "2026-11-28T15:00:00"
+    # Switched off on the settings page, with the vault still set up: the plans page says which.
+    rig.config["enabled"] = False
+    assert (plans.status()["set_up"], plans.status()["enabled"]) == (True, False)
 
 
 def test_failure_logged_when_error_changes(rig, caplog):

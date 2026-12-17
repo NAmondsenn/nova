@@ -1402,19 +1402,22 @@ class SettingsPage:
             wrapped = {name: value for name, value in wrapped.items() if name != "told"}
         return {"keys": keys, "wrapped": wrapped}
 
-    def plans_list(self) -> List[Dict]:
+    def plans_list(self) -> Dict:
         """
-        The plans, for the plans page.
+        The plans, for the plans page, and what it needs to say why there are none.
 
         Returns:
-            Each plan's "name" (its file), "title" and "day" (YYYY-MM-DD), newest first; none
-            if plans aren't set up.
+            "plans": each plan's "name" (its file), "title" and "day" (YYYY-MM-DD), newest first.
+            "set_up": whether the vault is, and "enabled": whether writing plans up is switched on -
+            without either none will be written, whatever is said in a conversation.
         """
         plans = getattr(self.brain, "plans", None)
         if plans is None:
-            return []
-        return [{"name": each.name, "title": each.title, "day": each.day.isoformat()}
-                for each in plan_notes.list_plans(plans.folders())]
+            return {"plans": [], "set_up": False, "enabled": False}
+        status = plans.status()
+        return {"plans": [{"name": each.name, "title": each.title, "day": each.day.isoformat()}
+                          for each in plan_notes.list_plans(plans.folders())],
+                "set_up": bool(status["set_up"]), "enabled": bool(status["enabled"])}
 
     def plan_text(self, name: Optional[str]) -> Optional[str]:
         """
@@ -4149,7 +4152,7 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 self._send_json(found)
         elif path == "/api/plans":
-            self._send_json({"plans": page.plans_list()})
+            self._send_json(page.plans_list())
         elif path == "/api/plans/note":
             name = (parse_qs(url.query).get("name") or [None])[0]
             text = page.plan_text(name)

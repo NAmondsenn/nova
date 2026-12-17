@@ -108,30 +108,111 @@ test("a very long line is drawn whole, and escaped", () => {
   assert.equal(bold.length, "<p><strong></strong></p>".length + 100000);
 });
 
-// The page's script over a small stand-in for the page, to see what a slow answer does.
-test("a slow answer to an earlier view doesn't draw over a newer one", async () => {
+// The page's script over a small stand-in for the page: the nodes it asks for by id, and fetch
+// answering as the test says. What the page then shows is read from those nodes.
+function standIn(fetch, hash = "") {
   const nodes = {};
-  const node = () => ({ hidden: true, textContent: "", children: [], replaceChildren(...c) { this.children = c; }, append(...c) { this.children.push(...c); } });
-  for (const id of ["list", "note", "body", "message", "message-link"]) nodes[id] = node();
-  const waiting = [];
-  const location = { hash: "#a.md" };
+  const node = () => ({ hidden: true, textContent: "", href: "", children: [], replaceChildren(...c) { this.children = c; }, append(...c) { this.children.push(...c); } });
+  for (const id of ["list", "note", "body", "notice", "message", "message-link"]) nodes[id] = node();
+  const location = { hash };
   const sandbox = {
     document: { getElementById: (id) => nodes[id], createElement: node, importNode: (n) => n },
     window: { addEventListener() {}, scrollTo() {}, location },
     DOMParser: class { parseFromString(html) { return { body: { childNodes: [{ html }] } }; } },
-    fetch: (address) => new Promise((resolve) => waiting.push({ address, resolve })),
+    fetch,
     encodeURIComponent, decodeURIComponent, Array, String, Date, Promise,
   };
   sandbox.globalThis = sandbox;
   vm.runInNewContext(SCRIPT, sandbox);
+  return { nodes, location, page: sandbox.NovaPlans };
+}
+
+// Nova's answer to every request, as fetch gives it.
+const answering = (body, status = 200) => async () => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+
+// The page once its first answer is drawn: what each part says, or null for a part not shown.
+async function drawn(fetch, hash = "") {
+  const { nodes, page } = standIn(fetch, hash);
+  await page.ready;
+  const said = (id) => (nodes[id].hidden ? null : nodes[id].textContent);
+  return { message: said("message"), link: said("message-link"), linkTo: nodes["message-link"].href,
+           notice: said("notice"), rows: nodes.list.hidden ? null : nodes.list.children.length };
+}
+
+const PLAN = { name: "2026-11-20-garage-shelving.md", title: "Garage shelving", day: "2026-11-20" };
+const NOT_SET_UP = "Plans need your notes vault, which isn't set up. Add its git address and Nova's key for it on the settings page, under Plans.";
+const SWITCHED_OFF = "Writing up plans is switched off on the settings page, under Plans.";
+
+test("a slow answer to an earlier view doesn't draw over a newer one", async () => {
+  const waiting = [];
+  const { nodes, location, page } = standIn((address) => new Promise((resolve) => waiting.push({ address, resolve })), "#a.md");
   const reply = (index, body) => waiting[index].resolve({ ok: true, status: 200, json: async () => body });
   assert.ok(waiting[0].address.includes("name=a.md"));
   location.hash = "#b.md";
-  sandbox.NovaPlans.show();
+  page.show();
   reply(1, { name: "b.md", text: "# B" });
   await new Promise((resolve) => setTimeout(resolve, 20));
   reply(0, { name: "a.md", text: "# A" });
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(nodes.body.children.length, 1);
   assert.equal(nodes.body.children[0].html, "<h1>B</h1>");
+});
+
+test("the plans are listed, with nothing said over them while all is well", async () => {
+  const page = await drawn(answering({ plans: [PLAN, PLAN], set_up: true, enabled: true }));
+  assert.equal(page.rows, 2);
+  assert.equal(page.message, null);
+  assert.equal(page.link, null);
+  assert.equal(page.notice, null);
+});
+
+test("with no plans yet and nothing wrong the page says how one is made", async () => {
+  const page = await drawn(answering({ plans: [], set_up: true, enabled: true }));
+  assert.equal(page.message, "No plans yet. Say 'write that up' in a conversation.");
+  assert.equal(page.link, null);
+});
+
+test("an answer which doesn't say whether plans are set up is read as all well", async () => {
+  // An older Nova's answer: the list alone.
+  assert.equal((await drawn(answering({ plans: [] }))).message, "No plans yet. Say 'write that up' in a conversation.");
+  assert.equal((await drawn(answering({ plans: [PLAN] }))).notice, null);
+});
+
+test("with the vault not set up the page says what plans need, never to say 'write that up'", async () => {
+  // What every new install shows: nothing said in a conversation would write a plan.
+  const page = await drawn(answering({ plans: [], set_up: false, enabled: true }));
+  assert.equal(page.message, NOT_SET_UP);
+  assert.equal(page.link, "Open the settings page");
+  assert.equal(page.linkTo, "/#plans");
+  assert.equal(page.rows, null);
+});
+
+test("with plans switched off the page says so, and where", async () => {
+  const page = await drawn(answering({ plans: [], set_up: true, enabled: false }));
+  assert.equal(page.message, SWITCHED_OFF);
+  assert.equal(page.link, "Open the settings page");
+  assert.equal(page.linkTo, "/#plans");
+});
+
+test("the vault not set up is said before plans switched off, as the voice says it", async () => {
+  assert.equal((await drawn(answering({ plans: [], set_up: false, enabled: false }))).message, NOT_SET_UP);
+});
+
+test("plans already written are still listed, with what is wrong over them", async () => {
+  const off = await drawn(answering({ plans: [PLAN], set_up: true, enabled: false }));
+  assert.equal(off.rows, 1);
+  assert.equal(off.notice, SWITCHED_OFF);
+  assert.equal(off.message, null);
+  assert.equal(off.link, null);
+  assert.equal((await drawn(answering({ plans: [PLAN], set_up: false, enabled: true }))).notice, NOT_SET_UP);
+});
+
+test("a note is shown without what was said over the list", async () => {
+  const { nodes, location, page } = standIn(answering({ plans: [PLAN], set_up: true, enabled: false, name: "a.md", text: "# A" }));
+  await page.ready;
+  assert.equal(nodes.notice.hidden, false);
+  location.hash = "#a.md";
+  await page.show();
+  assert.equal(nodes.notice.hidden, true);
+  assert.equal(nodes.note.hidden, false);
 });

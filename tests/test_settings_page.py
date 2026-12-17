@@ -318,14 +318,15 @@ class FakeRooms:
 class FakePlans:
     """Stands in for the brain's Plans: how saving is going, and the folders its plans are in."""
 
-    def __init__(self, folders=()):
+    def __init__(self, folders=(), set_up=False, enabled=True):
         self._folders = list(folders)
+        self._set_up, self._enabled = set_up, enabled
 
     def folders(self):
         return list(self._folders)
 
     def status(self):
-        return {"set_up": False, "last_ok": None, "last_error": "", "waiting": []}
+        return {"set_up": self._set_up, "enabled": self._enabled, "last_ok": None, "last_error": "", "waiting": []}
 
 
 class FakeBrain:
@@ -2890,7 +2891,7 @@ def test_the_plans_settings_are_on_the_page_used_straight_away(files):
     assert (shown["plans.read_out"]["min"], shown["plans.read_out"]["max"]) == (1, 10)
     assert shown["plans.key_file"]["form"] == "path"
     # How saving is going, for the Plans section's line.
-    assert set(state["plans"]) == {"set_up", "last_ok", "last_error", "waiting"}
+    assert set(state["plans"]) == {"set_up", "enabled", "last_ok", "last_error", "waiting"}
     result = page.save_settings({"plans.read_out": 5, "plans.enabled": False}, LOGIN)
     assert result == {"success": True, "message": "Saved. It's used straight away.", "restart_needed": False}
     assert (running.section("plans")["read_out"], running.section("plans")["enabled"]) == (5, False)
@@ -6173,7 +6174,7 @@ def _plans_folder(files):
 @pytest.fixture
 def plans_served(files, monkeypatch):
     monkeypatch.setattr(page_module, "STOP_CHECK", 0.02)
-    page = _page(plans=FakePlans([str(_plans_folder(files))]))
+    page = _page(plans=FakePlans([str(_plans_folder(files))], set_up=True))
     page.start()
     yield page
     page.stop()
@@ -6184,7 +6185,15 @@ def test_plans_api_lists_newest_first(plans_served):
     assert status == 200 and headers["Content-Type"] == "application/json"
     assert json.loads(body) == {"plans": [
         {"name": "2026-11-25-revision-timetable.md", "title": "Revision timetable", "day": "2026-11-25"},
-        {"name": "2026-11-20-garage-shelving.md", "title": "Garage shelving", "day": "2026-11-20"}]}
+        {"name": "2026-11-20-garage-shelving.md", "title": "Garage shelving", "day": "2026-11-20"}],
+        "set_up": True, "enabled": True}
+
+
+def test_plans_api_says_whether_plans_are_set_up_and_switched_on(served):
+    # So the plans page can say why there are none, where "write that up" would write nothing.
+    for set_up, enabled in ((False, True), (True, False), (True, True)):
+        served.brain.plans = FakePlans(set_up=set_up, enabled=enabled)
+        assert json.loads(_ask(served, "/api/plans")[2]) == {"plans": [], "set_up": set_up, "enabled": enabled}
 
 
 def test_plans_api_does_not_follow_a_link_out(plans_served, files):
@@ -6196,7 +6205,7 @@ def test_plans_api_does_not_follow_a_link_out(plans_served, files):
 
 def test_plans_api_with_none_set_up(served):
     served.brain.plans = None
-    assert json.loads(_ask(served, "/api/plans")[2]) == {"plans": []}
+    assert json.loads(_ask(served, "/api/plans")[2]) == {"plans": [], "set_up": False, "enabled": False}
     assert _ask(served, "/api/plans/note?name=a.md")[0] == 404
 
 

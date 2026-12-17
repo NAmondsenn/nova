@@ -246,8 +246,8 @@ class Plans:
         How saving is going, for the settings page.
 
         Returns:
-            "set_up", "last_ok" (iso time or None), "last_error" and "waiting": the names of
-            plans not yet in the vault.
+            "set_up", "enabled" (whether writing plans up is switched on), "last_ok" (iso time or
+            None), "last_error" and "waiting": the names of plans not yet in the vault.
         """
         last_ok = self._vault.last_ok
         with self._cond:
@@ -256,7 +256,7 @@ class Plans:
             names.update(name for name in os.listdir(self._waiting) if name.endswith(".md"))
         except OSError:
             pass
-        return {"set_up": self._vault.set_up,
+        return {"set_up": self._vault.set_up, "enabled": bool(self._settings().get("enabled")),
                 "last_ok": last_ok.isoformat() if last_ok else None,
                 "last_error": self._vault.last_error, "waiting": sorted(names)}
 
