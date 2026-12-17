@@ -1332,11 +1332,11 @@ def test_the_page_says_what_the_satellite_looked_after_is_waiting_to_hear(files)
 
 
 def test_a_push_to_talk_computer_muted_is_told_so_with_no_wake_word_named(files):
-    # It has none to stop hearing: a press of its key is heard whatever the mute.
+    # It has none to stop hearing: a press of its shortcut is heard whatever the mute.
     sessions = {"pc": FakeSession(push_to_talk=True)}
     page = _page(sessions=sessions, known=["pc"])
     said = page.set_muted(True, LOGIN, "pc")
-    assert said["success"] and said["message"] == "Muted, but it still listens when its key is pressed."
+    assert said["success"] and said["message"] == "Muted, but it still listens when its shortcut is pressed."
     assert page.set_muted(False, LOGIN, "pc")["message"] == "Unmuted."
 
 

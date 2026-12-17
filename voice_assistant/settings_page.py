@@ -1736,7 +1736,7 @@ class SettingsPage:
         logger.info(f"Settings page: {who} {'muted' if muted else 'unmuted'} the {name} satellite's microphone")
         # A push-to-talk computer has no wake word to stop hearing, and a press is heard whatever the mute.
         if muted and session.satellite.push_to_talk:
-            return {"success": True, "message": "Muted, but it still listens when its key is pressed."}
+            return {"success": True, "message": "Muted, but it still listens when its shortcut is pressed."}
         if muted:
             return {"success": True,
                     "message": f"Muted. Nova won't hear \"{self._wake_word(session)}\" until it's unmuted."}
