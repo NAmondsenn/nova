@@ -54,7 +54,9 @@ const bytes = (...values) => Uint8Array.from(values).buffer;
 // The script over a stand-in page at `path`, with Nova saying `request` of it and the phone's
 // passkey prompt doing `prompt` (a function of the options it was given). What Nova says of the
 // request can be changed as it goes, through the `nova` handed back.
-async function page({ path = `/approve/${ID}`, search = "", request = null, prompt = null, down = false } = {}) {
+// `protocol` is the page's, and `passkeys` false is a browser with no passkeys at all.
+async function page({ path = `/approve/${ID}`, search = "", request = null, prompt = null, down = false,
+                      protocol = "https:", passkeys = true } = {}) {
   const nodes = new Map();
   const document = {
     getElementById(id) {
@@ -72,13 +74,15 @@ async function page({ path = `/approve/${ID}`, search = "", request = null, prom
   const prompts = [];
   const context = vm.createContext({
     document,
-    location: { pathname: path, search },
+    location: { pathname: path, search, protocol },
+    isSecureContext: protocol === "https:",
+    ...(passkeys ? { PublicKeyCredential: class PublicKeyCredential {} } : {}),
     console,
     atob,
     btoa,
     setTimeout,
     clearTimeout,
-    navigator: {
+    navigator: !passkeys ? {} : {
       credentials: {
         async get(options) {
           prompts.push(options);
@@ -314,6 +318,57 @@ test("a cancelled passkey prompt keeps the buttons", async () => {
   shown.answers["/api/approvals/answer"] = { success: false, message: "That didn't check out." };
   await shown.node("approve").click();
   assert.equal(shown.shows(), "Remove 'Dentist', Tue 25 Nov 10:00 | buttons | That didn't check out.");
+});
+
+// A prompt which fails with this DOMException name, as WebAuthn names them.
+const failing = (name) => () => {
+  const error = new Error(`The prompt failed: ${name}.`);
+  error.name = name;
+  throw error;
+};
+
+test("a cancel, a prompt run out or no passkey here are said together, as a phone can't tell them apart", async () => {
+  for (const name of ["NotAllowedError", "AbortError", "UnknownError"]) {
+    const shown = await page({ request: OPEN, prompt: failing(name) });
+    await shown.node("approve").click();
+    assert.equal(shown.heading(), "Not approved yet", name);
+    assert.equal(shown.shows(), "Remove 'Dentist', Tue 25 Nov 10:00 | buttons | Try again, or Refuse. "
+                 + "If no passkey was offered, open the notification on the phone your passkey is on.", name);
+    assert.equal(shown.node("approve").hidden, false, name);
+  }
+});
+
+// Approve gone for good, Refuse left, under "Can't approve here" and why.
+const cantApprove = (shown, why) => {
+  assert.equal(shown.heading(), "Can't approve here");
+  assert.equal(shown.shows(), `Remove 'Dentist', Tue 25 Nov 10:00 | buttons | ${why}`);
+  assert.equal(shown.node("approve").hidden, true);
+  assert.equal(shown.node("refuse").hidden, false);
+};
+
+test("a page not at https, or a browser with no passkeys, says so before asking, leaving only Refuse", async () => {
+  const http = await page({ search: "?go=1", request: OPEN, prompt: SIGNED, protocol: "http:" });
+  assert.equal(http.prompts.length, 0);
+  cantApprove(http, "Passkeys only work at the page's https address. Open the notification again to get there.");
+  const none = await page({ search: "?go=1", request: OPEN, passkeys: false });
+  cantApprove(none, "This browser can't use a passkey here. Open the notification on the phone your passkey is on.");
+  // Refuse still works there.
+  await none.node("refuse").click();
+  assert.equal(none.heading(), "Refused");
+});
+
+test("a passkey added at another address is told from a cancel, and never asked for again", async () => {
+  const wrong = "Your passkey was added at another address, so it can't approve here. "
+    + "Open the notification again to reach the right one.";
+  const shown = await page({ search: "?go=1", request: OPEN, prompt: failing("SecurityError") });
+  assert.equal(shown.prompts.length, 1);
+  cantApprove(shown, wrong);
+  await shown.node("approve").click();
+  assert.equal(shown.prompts.length, 1);
+  // A browser which turns out not to do passkeys, the same way.
+  const unsupported = await page({ request: OPEN, prompt: failing("NotSupportedError") });
+  await unsupported.node("approve").click();
+  cantApprove(unsupported, "This browser can't use a passkey here. Open the notification on the phone your passkey is on.");
 });
 
 test("the page has each id the script asks for, exactly once, and loads its look from the settings page", () => {

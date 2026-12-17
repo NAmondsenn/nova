@@ -35,6 +35,16 @@
                  refused: "Nova won't do it. You can close this page." };
   // An address which is no request's, or a request Nova doesn't know.
   const NO_SUCH = ["No such request", "The link may be broken, or the request ended over an hour ago or before Nova restarted."];
+  // Why Approve can never work on this page, said under "Can't approve here" with Refuse alone left:
+  // a page not at https, or a browser with no passkeys, is told before anything is asked; an address
+  // which isn't the passkey's is told by the prompt's SecurityError, as WebAuthn names it.
+  const NOT_HTTPS = "Passkeys only work at the page's https address. Open the notification again to get there.";
+  const NO_PASSKEYS = "This browser can't use a passkey here. Open the notification on the phone your passkey is on.";
+  const WRONG_ADDRESS = "Your passkey was added at another address, so it can't approve here. "
+    + "Open the notification again to reach the right one.";
+  // Said after any other failed prompt. A cancel, the prompt running out and no passkey for Nova on
+  // this phone are all a NotAllowedError on Android's Chrome, so they can't be told apart: both are said.
+  const TRY_AGAIN = "Try again, or Refuse. If no passkey was offered, open the notification on the phone your passkey is on.";
   // How long the phone's passkey prompt may wait for him, in milliseconds.
   const PROMPT_WAIT = 120000;
 
@@ -79,10 +89,16 @@
 
     // What Nova last said of the request.
     let request = null;
+    // Why Approve can never work here, once that's known, else "".
+    let cannot = "";
+    if (globalThis.isSecureContext === false || location.protocol === "http:") cannot = NOT_HTTPS;
+    else if (!globalThis.PublicKeyCredential || !navigator.credentials || typeof navigator.credentials.get !== "function") {
+      cannot = NO_PASSKEYS;
+    }
 
     // Shows a heading and the line under it, with the request's description if `described`,
-    // whichever buttons are asked for, and the heading's mood: "good" for a yes, "bad" for a
-    // refusal or a failure, none while it only asks.
+    // whichever buttons are asked for (never Approve once it can't work here), and the heading's
+    // mood: "good" for a yes, "bad" for a refusal or a failure, none while it only asks.
     const show = (words, line, { described = false, buttons: shown = false, mood = "bad" } = {}) => {
       title.textContent = words;
       if (mood) heading.dataset.mood = mood;
@@ -92,6 +108,7 @@
       description.textContent = text;
       description.hidden = !text;
       buttons.hidden = !shown;
+      approve.hidden = Boolean(cannot);
       approve.disabled = refuse.disabled = false;
       said.textContent = line || "";
       said.hidden = !line;
@@ -119,7 +136,8 @@
         show("Not approved yet", "Nova didn't send this request properly. Open the notification again.");
         return;
       }
-      again("Approve?", "", null);
+      if (cannot) again("Can't approve here", cannot);
+      else again("Approve?", "", null);
     };
 
     // What Nova says of the request now, or null if it can't be reached.
@@ -164,6 +182,7 @@
     // Asks the phone for his passkey and sends Nova what it signed. By itself (`automatic`, as
     // the page opens) a browser may refuse without a tap of his, so a failure then asks for one.
     const approveNow = async (automatic) => {
+      if (cannot) return;
       approve.disabled = refuse.disabled = true;
       said.hidden = true;
       let credential;
@@ -180,9 +199,19 @@
         credential = await navigator.credentials.get({ publicKey });
         if (!credential) throw new Error("no passkey");
       } catch (error) {
-        // Cancelled, or timed out, or refused without a tap: the buttons stay, to try again or to refuse.
-        if (automatic) again("Approve?", "Tap Approve to continue.", null);
-        else again("Not approved yet", "Try again, or Refuse.");
+        const name = error && error.name;
+        // At an address which isn't the passkey's, or in a browser which can't do it: trying again
+        // can never work, so only Refuse is left, and ?go=1 never asks again.
+        if (name === "SecurityError" || name === "NotSupportedError") {
+          cannot = name === "SecurityError" ? WRONG_ADDRESS : NO_PASSKEYS;
+          again("Can't approve here", cannot);
+        } else if (automatic) {
+          // Refused without a tap of his, most likely: the buttons stay, to tap.
+          again("Approve?", "Tap Approve to continue.", null);
+        } else {
+          // Cancelled, timed out, or no passkey here: the buttons stay, to try again or to refuse.
+          again("Not approved yet", TRY_AGAIN);
+        }
         return;
       }
       let result;
@@ -215,7 +244,7 @@
     });
 
     // Opened from the notification: Approve, once, with no second tap. Refuse stays a button.
-    if (!buttons.hidden && goFrom(location.search)) await approveNow(true);
+    if (!buttons.hidden && !cannot && goFrom(location.search)) await approveNow(true);
   };
 
   // Only in a browser's page - the tests also run this with no page at all.
