@@ -828,3 +828,98 @@ def test_no_sentence_runs_a_variable_into_a_colon(name):
             if found.start() > 0 and line[found.start() - 1] == "`":
                 continue
             assert found.group(1) in scopes, line.strip()
+
+
+def unclosed(script: str):
+    """
+    Reads a PowerShell script far enough to say whether every string, comment and bracket in
+    it closes: single- and double-quoted strings with their doubled quotes and backticks,
+    here-strings, `$( )` inside a double-quoted string, and comments. Nothing here can run
+    PowerShell, and an apostrophe inside a single-quoted sentence, or a brace too few, is a
+    script which doesn't start at all.
+
+    Args:
+        script: The script's text.
+
+    Returns:
+        None if everything closes, else what was left open and the line it was opened on.
+    """
+    closes = {"(": ")", "{": "}", "[": "]"}
+    # Each bracket open in code: what closes it, its line, and whether a double-quoted string
+    # carries on once it has closed, as after the `$(` inside one.
+    opened = []
+    at, line, end = 0, 1, len(script)
+    mode, since = "code", 1
+    while at < end:
+        char, two = script[at], script[at:at + 2]
+        if char == "\n":
+            line += 1
+        if mode == "comment":
+            if char == "\n":
+                mode = "code"
+        elif mode == "block comment":
+            if two == "#>":
+                mode, at = "code", at + 1
+        elif mode == "single":
+            if two == "''":
+                at += 1
+            elif char == "'":
+                mode = "code"
+        elif mode in ("single here", "double here"):
+            if script.startswith("\n'@" if mode == "single here" else '\n"@', at):
+                mode, at, line = "code", at + 2, line + 1
+        elif mode == "double":
+            if char == "`" or two == '""':
+                at += 1
+            elif two == "$(":
+                opened.append((")", line, True))
+                mode, at = "code", at + 1
+            elif char == '"':
+                mode = "code"
+        elif char == "`":
+            at += 1
+            if script[at:at + 1] == "\n":
+                line += 1
+        elif two == "<#":
+            mode, since, at = "block comment", line, at + 1
+        elif char == "#" and (at == 0 or script[at - 1] in " \t\n({;"):
+            mode = "comment"
+        elif two in ("@'", '@"') and script[at + 2:].split("\n", 1)[0].strip() == "":
+            mode, since, at = ("single here" if two == "@'" else "double here"), line, at + 1
+        elif char == "'":
+            mode, since = "single", line
+        elif char == '"':
+            mode, since = "double", line
+        elif char in closes:
+            opened.append((closes[char], line, False))
+        elif char in ")}]":
+            if not opened or opened[-1][0] != char:
+                return f"a {char} on line {line} which closes nothing"
+            if opened.pop()[2]:
+                mode = "double"
+        at += 1
+    if mode not in ("code", "comment"):
+        return f"a {mode} string or comment opened on line {since}"
+    if opened:
+        return f"a bracket opened on line {opened[-1][1]}, to be closed by {opened[-1][0]}"
+    return None
+
+
+def test_the_look_for_what_is_left_open_finds_each_kind():
+    assert unclosed("Write-Host 'Nova is here'\nif ($a) { \"$(Join-Path $b 'c') it's\" }  # it's fine\n") is None
+    assert unclosed("$text = @'\nit's \"all\" { text\n'@\n$x = 'a''b'\n") is None
+    assert unclosed("$pattern = '[^\"''#]*'\nWrite-Host \"a `\"quoted`\" word and a `$(\"\n") is None
+    assert unclosed("Write-Host 'Nova's here'\n") == "a single string or comment opened on line 1"
+    assert unclosed("if ($a) {\n    Write-Host \"x\"\n") == "a bracket opened on line 1, to be closed by }"
+    assert unclosed("Write-Host \"in $(Join-Path $a 'b'\"\n") == "a double string or comment opened on line 1"
+    assert unclosed("function A {\n}\n}\n") == "a } on line 3 which closes nothing"
+    assert unclosed("$text = @'\nnever ended\n") == "a single here string or comment opened on line 1"
+
+
+@pytest.mark.parametrize("name", sorted(name for name in os.listdir(WINDOWS) if name.endswith(".ps1")))
+def test_every_string_and_bracket_of_a_script_closes(name):
+    assert unclosed(read(os.path.join(WINDOWS, name))) is None
+
+
+def test_the_deploys_own_powershell_closes_too():
+    assert unclosed(deploy_powershell()) is None
