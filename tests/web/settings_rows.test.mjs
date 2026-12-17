@@ -1822,6 +1822,14 @@ const team = (id, name) => ({ id, name, stale: false,
                               switches: { starting: true, goals: true, half_time: true, second_half: true, full_time: true } });
 const TEAMS = { available: true, teams: [team("364", "Liverpool"), team("359", "Arsenal")], unknown: ["Stevnage"], trimmed: false };
 
+test("a team Home Assistant can't read right now says so under its name", async () => {
+  const shown = page({ football: { ...TEAMS, teams: [{ ...team("364", "Liverpool"), stale: true }, team("359", "Arsenal")] } });
+  await shown.loadAll();
+  const [stale, fresh] = shown.node("football").children;
+  assert.equal(stale.textContent.includes("LiverpoolCan't be read right now"), true);
+  assert.equal(fresh.textContent.includes("Can't be read"), false);
+});
+
 test("Remove under a team is answered with an Undo, which puts it back and draws the teams again", async () => {
   // It unfollowed at once with no way back but typing the team again, which Home Assistant can take a minute over.
   const shown = page({ football: TEAMS });

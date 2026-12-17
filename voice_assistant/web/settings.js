@@ -3389,7 +3389,7 @@ function footballRow(team) {
   const what = element("span", undefined, "what");
   what.append(element("span", team.name, "name"));
   // Under the name, as what Home Assistant shows of the team is an old copy.
-  if (team.stale) what.append(element("span", "Can't be read just now", "sub"));
+  if (team.stale) what.append(element("span", "Can't be read right now", "sub"));
   top.append(icon("i-football"), what);
   row.append(top);
 
