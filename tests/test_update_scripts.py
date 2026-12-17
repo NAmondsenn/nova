@@ -31,6 +31,7 @@ case "$STUB_MODE" in
     dirty) echo mine > "$(dirname "$0")/file" ;;
     fail) echo "first line"; echo "It broke here, at the last step"; echo "Failed at: the Python packages"; exit 3 ;;
     unmarked) echo "first line"; echo "Somebody said what's the time"; exit 3 ;;
+    needs) printf 'The update needs system packages installed.\tbash setup.sh\n' >> "$NOVA_UPDATE_NOTES" ;;
 esac
 """
 
@@ -246,6 +247,24 @@ def test_a_marked_line_with_nothing_to_go_back_to_doesnt_claim_a_take_back(tmp_p
     assert result["error"] == "The update failed at the Python packages."
 
 
+def test_what_update_sh_noted_for_him_is_in_the_result_of_new_code_taken_back(tmp_path):
+    # A release which needs a system package doesn't reconnect without it, and the note saying
+    # to run setup went with the code taken back.
+    brain, pi, one, two = setup_world(tmp_path)
+    process, folder, result = run_script(tmp_path, pi, two, bundle_of(brain, tmp_path), mode="needs")
+    assert result["error"] == "The new code didn't reconnect to the brain within 3 minutes, so it was taken back."
+    assert result["needs_you"] == [{"why": "The update needs system packages installed.", "command": "bash setup.sh"}]
+
+
+def test_a_note_left_by_an_earlier_update_isnt_taken_for_this_ones(tmp_path):
+    brain, pi, one, two = setup_world(tmp_path)
+    folder = tmp_path / "updates"
+    folder.mkdir()
+    (folder / "notes").write_text("From a run before.\tbash old.sh\n")
+    process, folder, result = run_script(tmp_path, pi, two, bundle_of(brain, tmp_path), mode="silent")
+    assert "needs_you" not in result
+
+
 def test_no_confirmation_takes_the_code_back_and_restarts(tmp_path):
     brain, pi, one, two = setup_world(tmp_path)
     bundle = bundle_of(brain, tmp_path)
@@ -414,6 +433,7 @@ echo "previous=$(cat "$NOVA_DATA/update/previous" 2> /dev/null)" >> "$NOVA_DATA/
 case "$STUB_MODE" in
     fail) echo "first line"; echo "It broke here, at the last step"; echo "Failed at: the Python packages"; exit 3 ;;
     unmarked) echo "first line"; echo "  ✗ Python packages it installed stay installed"; exit 3 ;;
+    notes) printf 'The update needs system packages installed.\tbash setup.sh\n' >> "${NOVA_UPDATE_NOTES:-/dev/null}" ;;
     hang) sleep 30 ;;
 esac
 """
@@ -580,24 +600,23 @@ def test_a_changed_unit_file_is_ready_and_needs_you_for_root(tmp_path):
     assert (folder / "previous").read_text().strip() == one
 
 
-def test_a_changed_system_package_list_needs_you_for_root(tmp_path):
+def test_what_update_sh_notes_for_root_is_on_the_page_once(tmp_path):
+    # update.sh compares the system packages itself now, so the updater doing it too said it twice.
     seed, origin, clone, one = brain_world(tmp_path)
     publish(seed, origin, "two", {"setup.sh": SETUP_STUB.replace("python3-venv", "python3-venv sox")})
-    process, folder, status = run_brain_script(tmp_path, clone)
+    process, folder, status = run_brain_script(tmp_path, clone, mode="notes")
     assert status["state"] == "ready"
-    # update.sh never installs system packages; setup.sh does.
-    assert [n["command"] for n in status["needs_you"]] == [f"bash {clone}/setup.sh"]
-    assert "system packages" in status["needs_you"][0]["why"] and status["needs_you"][0]["why"].endswith(ON_THE_BRAIN)
+    assert status["needs_you"] == [{"why": "The update needs system packages installed.", "command": "bash setup.sh"}]
+    assert not (folder / "notes").exists()
 
 
 def test_both_a_unit_and_the_package_list_changed_needs_you_twice_setup_first(tmp_path):
     seed, origin, clone, one = brain_world(tmp_path)
     publish(seed, origin, "two", {"nova-takeback.service": "changed",
                                   "setup.sh": SETUP_STUB.replace("python3-venv", "python3-venv sox")})
-    process, folder, status = run_brain_script(tmp_path, clone)
+    process, folder, status = run_brain_script(tmp_path, clone, mode="notes")
     assert status["state"] == "ready"
-    assert [n["command"] for n in status["needs_you"]] == [f"bash {clone}/setup.sh",
-                                                           f"bash {clone}/update.sh --no-pull"]
+    assert [n["command"] for n in status["needs_you"]] == ["bash setup.sh", f"bash {clone}/update.sh --no-pull"]
 
 
 def test_the_request_is_removed_even_when_nothing_else_can_run(tmp_path):
@@ -994,3 +1013,74 @@ def test_an_update_which_goes_through_marks_nothing(tmp_path):
     assert process.returncode == 0, process.stdout
     assert "Failed at" not in process.stdout
     assert git(clone, "rev-parse", "HEAD") != before
+
+
+# setup.sh's system packages with one more, for the brain or for the satellite.
+def brain_package(text):
+    return text.replace("libsndfile1 ffmpeg bzip2", "libsndfile1 ffmpeg sox bzip2", 1)
+
+
+def satellite_package(text):
+    return text.replace("alsa-utils curl tar git", "alsa-utils sox curl tar git", 1)
+
+
+BRAIN_NEEDS_PACKAGES = "The update needs system packages installed, which only root can do. Run this on the brain, as root."
+SATELLITE_NEEDS_PACKAGES = ("The update needs system packages installed, which setup does. Run this on the satellite, "
+                            "as its own user.")
+
+
+def notes_of(tmp_path):
+    notes = tmp_path / "notes"
+    return notes.read_text().splitlines() if notes.exists() else []
+
+
+def test_a_new_system_package_on_a_satellite_needs_its_setup_run(tmp_path):
+    # Nothing an update ran installed it, so a release which needs one arrived without it, and
+    # its new code was taken back as not reconnecting, with nothing said.
+    clone, before = update_clone(tmp_path, {"setup.sh": satellite_package})
+    process, asked = run_update(tmp_path, clone, before, role="satellite", notes=True)
+    assert process.returncode == 0, process.stdout
+    assert notes_of(tmp_path) == [f"{SATELLITE_NEEDS_PACKAGES}\tbash {clone}/setup.sh"]
+    assert not [call for call in asked if call.startswith(("sudo", "apt-get"))]
+
+
+def test_a_new_system_package_on_the_brain_updated_by_its_updater_needs_root(tmp_path):
+    clone, before = update_clone(tmp_path, {"setup.sh": brain_package})
+    process, asked = run_update(tmp_path, clone, before, notes=True)
+    assert process.returncode == 0, process.stdout
+    assert notes_of(tmp_path) == [f"{BRAIN_NEEDS_PACKAGES}\tbash {clone}/setup.sh"]
+    assert not [call for call in asked if call.startswith(("sudo", "apt-get"))]
+
+
+def test_a_new_system_package_on_the_brain_is_installed_when_root_runs_the_update(tmp_path):
+    clone, before = update_clone(tmp_path, {"setup.sh": brain_package})
+    process, asked = run_update(tmp_path, clone, before, as_root=True, notes=True)
+    assert process.returncode == 0, process.stdout
+    installs = [call for call in asked if call.startswith("apt-get install")]
+    assert len(installs) == 1 and " sox " in installs[0]
+    assert notes_of(tmp_path) == []
+    # Noted as done for this commit, so the brain takes any such note off its page.
+    head = git(clone, "rev-parse", "HEAD")
+    assert (tmp_path / "data" / "update" / "rooted").read_text() == f"{head} packages\n"
+
+
+def test_the_brains_updater_from_before_still_gets_through_and_says_it_once_itself(tmp_path):
+    # It gives update.sh no notes file and compares the packages itself, so update.sh only says it.
+    clone, before = update_clone(tmp_path, {"setup.sh": brain_package})
+    process, asked = run_update(tmp_path, clone, before)
+    assert process.returncode == 0, process.stdout
+    assert BRAIN_NEEDS_PACKAGES in process.stdout
+    assert not (tmp_path / "notes").exists()
+    assert not [call for call in asked if call.startswith(("sudo", "apt-get"))]
+
+
+@pytest.mark.parametrize("role, change", [("satellite", brain_package), ("brain", satellite_package),
+                                          ("brain", lambda text: text.replace("step \"Python packages\"",
+                                                                              "step \"Python's packages\"", 1))],
+                         ids=["the brains", "the satellites", "elsewhere"])
+def test_a_change_to_another_roles_packages_or_elsewhere_in_setup_needs_nothing(tmp_path, role, change):
+    clone, before = update_clone(tmp_path, {"setup.sh": change})
+    assert git(clone, "diff", "--stat", before, "HEAD", "--", "setup.sh")
+    process, asked = run_update(tmp_path, clone, before, role=role, notes=True)
+    assert process.returncode == 0, process.stdout
+    assert notes_of(tmp_path) == [] and "system packages" not in process.stdout

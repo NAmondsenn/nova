@@ -89,7 +89,15 @@ fail_back() {
             exit 1
         fi
     fi
-    write_failure "$error"
+    # With the first thing update.sh noted for him (see needs_you in setup.sh), which can be why
+    # the new code didn't reconnect - a system package only setup installs, say.
+    local why="" command=""
+    IFS=$'\t' read -r why command 2> /dev/null < "${folder}/notes"
+    if [ -n "$why" ]; then
+        write_failure "$error" "$why" "$command"
+    else
+        write_failure "$error"
+    fi
     restart_satellite
     exit 1
 }
@@ -131,8 +139,8 @@ if [ "$previous" != "$version" ]; then
 fi
 
 # An old one - from an update before this, which holds this very version, say - would
-# be taken for the new code's own say-so.
-rm -f -- "${folder}/confirmed"
+# be taken for the new code's own say-so; old notes, for this update's.
+rm -f -- "${folder}/confirmed" "${folder}/notes"
 # From /dev/null, so a step that wants a password gets none rather than waiting for one
 # nobody can type, and fails - which update.sh takes the code back from itself.
 # NOVA_UPDATE_HOLD is where the satellite says it is busy, which update.sh waits on before

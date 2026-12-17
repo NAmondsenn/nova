@@ -140,7 +140,7 @@ take_back() {
         write_status needs_you "$why" "$why" "$(git_command reset --keep "$from")"
         exit 1
     fi
-    rm -f -- "${folder}/previous"
+    rm -f -- "${folder}/previous" "${folder}/notes"
     write_status failed "$1"
     exit 1
 }
@@ -160,8 +160,11 @@ if ! git -C "$project" merge -q --ff-only FETCH_HEAD; then
 fi
 
 # From /dev/null, so a step that wants a password gets none rather than waiting for one.
-# update.sh takes the code back by itself when a step fails.
-output=$(NOVA_UPDATED_FROM="$from" bash "${project}/update.sh" --no-pull --no-restart 2>&1 < /dev/null)
+# update.sh takes the code back by itself when a step fails, and notes in the notes file what
+# only root can do (see needs_you in setup.sh), as "why TAB command" a line.
+rm -f -- "${folder}/notes"
+output=$(NOVA_UPDATED_FROM="$from" NOVA_UPDATE_NOTES="${folder}/notes" \
+    bash "${project}/update.sh" --no-pull --no-restart 2>&1 < /dev/null)
 status=$?
 printf '%s\n' "$output"
 if [ "$status" != 0 ]; then
@@ -172,28 +175,21 @@ if [ "$status" != 0 ]; then
 fi
 
 # A commit which changes what only root can install still restarts into the new code, and
-# says what to run: a unit template, or the system packages setup.sh installs.
+# says what to run: the system packages setup.sh installs, which update.sh noted, or a unit
+# template.
+notes=()
+while IFS=$'\t' read -r why command; do
+    [ -z "$why" ] || notes+=("$why" "$command")
+done < <(cat -- "${folder}/notes" 2> /dev/null)
+rm -f -- "${folder}/notes"
 needs_units=false
 if [ -n "$(git -C "$project" diff --name-only "${from}..HEAD" -- nova-backend.service nova-update.service \
     nova-update.path nova-takeback.service)" ]; then
     needs_units=true
 fi
-packages() {
-    git -C "$project" show "${1}:setup.sh" 2> /dev/null | awk '/^install_system_packages\(\) \{/,/^\}/'
-}
-needs_packages=false
-if [ "$(packages "$from")" != "$(packages HEAD)" ]; then
-    needs_packages=true
-fi
 
-# update.sh never installs system packages, so they are setup.sh's; the units are
-# update.sh's. Ready is written before the trap goes, so a signal in between takes the
-# code back rather than leaving it moved with no word said.
-notes=()
-if [ "$needs_packages" = true ]; then
-    notes+=("The update needs system packages installed, which only root can do. ${ON_THE_BRAIN}" \
-        "bash ${project}/setup.sh")
-fi
+# The units are update.sh's to install. Ready is written before the trap goes, so a signal in
+# between takes the code back rather than leaving it moved with no word said.
 if [ "$needs_units" = true ]; then
     notes+=("The update changes the system's own service files, which only root can install. ${ON_THE_BRAIN}" \
         "bash ${project}/update.sh --no-pull")

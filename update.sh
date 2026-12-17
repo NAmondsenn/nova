@@ -99,6 +99,40 @@ failed_after_pull() {
 }
 # END take back
 
+# A release can need a system package the code before didn't: setup.sh's
+# install_system_packages lists them, and none of this script's own steps installs them. So
+# that function is compared at the commit updated from and the one checked out (from git, so
+# a tree changed by hand doesn't count), on every update that moved the code. Root on the
+# brain installs them here; anyone else is told to run setup, through needs_you, which an
+# update's caller puts on the settings page. Only this role's packages count: the brain's
+# would otherwise send every satellite to run setup, and the satellite's the brain.
+# BEGIN system packages
+system_packages() {
+    as_user git -C "$PROJECT_DIRECTORY" show "${1}:setup.sh" 2> /dev/null | awk -v role="$ROLE" '
+        /^install_system_packages\(\) \{/ { inside = 1 }
+        inside && /^    if \[ "\$ROLE" = "brain" \]; then$/ { branch = "brain"; print; next }
+        inside && branch && /^    else$/ { branch = "satellite"; print; next }
+        inside && branch && /^    fi$/ { branch = "" }
+        inside && (branch == "" || branch == role) { print }
+        inside && /^\}/ { inside = 0 }' || true
+}
+
+check_system_packages() {
+    [ -n "${NOVA_UPDATED_FROM:-}" ] || return 0
+    [ "$(system_packages "$NOVA_UPDATED_FROM")" != "$(system_packages HEAD)" ] || return 0
+    if [ "$ROLE" = "brain" ] && [ "$(id -u)" = 0 ]; then
+        install_system_packages
+        note_rooted packages
+    elif [ "$ROLE" = "brain" ]; then
+        needs_you "The update needs system packages installed, which only root can do. Run this on the brain, as root." \
+            "bash ${PROJECT_DIRECTORY}/setup.sh"
+    else
+        needs_you "The update needs system packages installed, which setup does. Run this on the satellite, as its own user." \
+            "bash ${PROJECT_DIRECTORY}/setup.sh"
+    fi
+}
+# END system packages
+
 # The run started again on the new code is watched from here, so even a role file it
 # can't read leaves the code it fetched for nothing. The run before can't be - exec drops
 # traps - and any other run has fetched nothing yet, so is watched from its steps.
@@ -130,6 +164,8 @@ watch_steps
 
 # An install from before roles has none saved yet, so what decide_role worked out is.
 run_steps save_role
+stage="the system packages"
+check_system_packages
 # From here a failure may leave packages installed, which failed_after_pull says.
 packages_started=true
 stage="the Python packages"
