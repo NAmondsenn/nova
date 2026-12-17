@@ -688,6 +688,22 @@ body:not([data-open]) .board > #section-status { display: block; }
   font-size: 15px;
 }
 
+/* On a phone an alarm's name has no room beside the day it next rings ("7:00 AM alarm, every
+   weekday" took two lines), so the day goes under the name, as a detail does under any other
+   name, and the name has the line up to its button, which sits against the two. A timer's time
+   left stays beside its name. */
+@media (max-width: 719px) {
+  #clock li:not(.empty) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    gap: 0 12px;
+  }
+
+  #clock .when:not(.counting) { grid-area: 2 / 2; }
+
+  #clock .when:not(.counting) + .icon-button { grid-area: 1 / 3 / span 2 / span 2; }
+}
+
 .list .empty {
   padding-right: 16px;
   color: var(--dusk);
