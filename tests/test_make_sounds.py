@@ -43,7 +43,7 @@ make_sounds = load_make_sounds()
 # The sounds the script makes candidates of, and the length of the stretch each one's
 # loudness is taken over, in seconds: an eighth of a second, about what the ear takes to
 # judge a short sound by.
-OVER = {"success_chime": 0.125, "volume_beep": 0.125}
+OVER = {"announcement_sound": 0.125, "success_chime": 0.125, "timer_beep": 0.125, "volume_beep": 0.125}
 CANDIDATES = [(name, candidate.letter) for name in OVER for candidate in make_sounds.SOUNDS[name].candidates]
 
 each_candidate = pytest.mark.parametrize("name, letter", CANDIDATES, ids=[f"{name} {letter}" for name, letter in CANDIDATES])

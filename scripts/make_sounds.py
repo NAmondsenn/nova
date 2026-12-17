@@ -1,9 +1,10 @@
 """
 Make Sounds.
 
-Makes candidates for Nova's sounds - the chime which stands in for "Okay." and the volume
-beep - from sums alone: sine waves, their overtones, and the envelopes which shape them. No
-recording and no other file goes into them, so Nova can say exactly how each was made.
+Makes candidates for Nova's sounds - the sound before an announcement, the chime which
+stands in for "Okay.", the timer's beep and the volume beep - from sums alone: sine waves,
+their overtones, and the envelopes which shape them. No recording and no other file goes
+into them, so Nova can say exactly how each was made.
 
 There are two or three candidates of each sound, to choose between by ear, each picked by a
 letter: candidate("success_chime", "a") is its samples and wav() the file they make.
@@ -57,6 +58,9 @@ _PLAIN = ((1, 1.0), (2, 0.12))
 # two octaves over the note. In a ringing note the overtones die sooner than the note
 # (see _note), which leaves the knock of the mallet at its start and a plain tone after.
 _BAR = ((1, 1.0), (4, 0.25), (10, 0.05))
+# A tone with a sixth of its third overtone, which flattens the top of the wave, so it
+# carries more sound under the same peak: for the beeps which must be loud.
+_FLAT = ((1, 1.0), (3, 1 / 6))
 
 
 def _track(seconds: float) -> np.ndarray:
@@ -183,6 +187,69 @@ def _volume_bar() -> np.ndarray:
     return track
 
 
+# The timer's beep, for a timer with no name: something to act on at once, so it is the
+# loudest of Nova's sounds by far, and high (1,050 to 1,570 Hz), where it carries to the
+# next room. Nova says which timer it is straight after it, then plays it again.
+
+def _timer_pips() -> np.ndarray:
+    track = _track(3.48)
+    for group in range(4):
+        for pip in range(4):
+            _lay(track, 0.02 + 0.87 * group + 0.15 * pip, _note(E6, 0.09, _FLAT, release=0.008))
+    return track
+
+
+def _timer_call() -> np.ndarray:
+    track = _track(3.48)
+    for run in range(3):
+        start = 0.02 + 1.3 * run
+        _lay(track, start, _note(C6, 0.14, _FLAT, attack=0.006, release=0.012))
+        _lay(track, start + 0.15, _note(E6, 0.14, _FLAT, attack=0.006, release=0.012))
+        _lay(track, start + 0.30, _note(G6, 0.30, _FLAT, attack=0.006, release=0.03))
+    return track
+
+
+def _timer_warble() -> np.ndarray:
+    track = _track(3.48)
+    # The pitch goes from E6 to G6 and back eleven times a second, sliding from one to the
+    # other rather than jumping, as an electronic bell's does.
+    time = np.arange(int(round(0.9 * RATE))) / RATE
+    swing = np.clip(4 * np.sin(2 * np.pi * 11 * time), -1, 1)
+    frequencies = E6 + (G6 - E6) * (0.5 + 0.5 * swing)
+    ring = _swept(frequencies, attack=0.008, ring=None, release=0.03)
+    for at in (0.02, 1.2, 2.38):
+        _lay(track, at, ring)
+    return track
+
+
+# The sound before an announcement - a reminder, an alert, a message: it says words are
+# coming, and is in no hurry, unlike the timer's. Its four seconds are a sound which rings
+# or fades out into the words, not one which stops short of them.
+
+def _announcement_climb() -> np.ndarray:
+    track = _track(4.0)
+    for step, pitch in enumerate((C5, E5, G5, C6)):
+        at = 0.02 + 0.4 * step
+        _lay(track, at, _note(pitch, 3.9 - at, _BAR, ring=0.5, release=0.4))
+    return track
+
+
+def _announcement_swell() -> np.ndarray:
+    track = _track(4.0)
+    for step, pitch in enumerate((A4, E5, B5)):
+        at = 0.02 + 0.3 * step
+        _lay(track, at, _note(pitch, 3.8 - at, _PLAIN, attack=0.6, release=1.6))
+    return track
+
+
+def _announcement_echo() -> np.ndarray:
+    track = _track(4.0)
+    for echo in range(6):
+        at = 0.02 + 0.5 * echo
+        _lay(track, at, _note(G5, min(1.6, 3.9 - at), _BAR, ring=0.3, release=0.3), share=0.5 ** echo)
+    return track
+
+
 class Candidate(NamedTuple):
     """One way a sound could be made, to choose between by ear."""
     letter: str
@@ -209,6 +276,22 @@ class Sound(NamedTuple):
 # as before at the volumes already set. A short sound's loudness is taken over its loudest
 # eighth of a second, which is about how long the ear takes to judge one.
 SOUNDS: Dict[str, Sound] = {
+    "announcement_sound": Sound(
+        "Played before Nova says a reminder, an alert or a message.",
+        4.0, -13.1, 0.125, (
+            Candidate("a", _announcement_climb,
+                      "Four bell notes climbing a chord, each ringing on under the next.",
+                      "The sound a station plays before an announcement: it says words are coming."),
+            Candidate("b", _announcement_swell,
+                      "A chord which swells up out of nothing and fades, with no strike at all.",
+                      "The gentlest, for a sound heard many times a day. Its notes are the three "
+                      "which Nova's ready and listening sounds are made of. With no sharp start, it "
+                      "is the easiest to miss from across a room."),
+            Candidate("c", _announcement_echo,
+                      "One bell note and its echoes, each softer than the last.",
+                      "One note, so it can't be taken for the timer's beep or the alarm, and the "
+                      "echoes dying away lead into the words."),
+        )),
     "success_chime": Sound(
         'Stands in for "Okay." when something was done.',
         0.53, -17.5, 0.125, (
@@ -222,6 +305,20 @@ SOUNDS: Dict[str, Sound] = {
             Candidate("c", _success_drop,
                       "A drop of water: one short blip which slides upwards, with no ring.",
                       "The shortest and driest, over in a tenth of a second."),
+        )),
+    "timer_beep": Sound(
+        "What a timer with no name rings with, before Nova says which timer it is.",
+        3.48, -4.5, 0.125, (
+            Candidate("a", _timer_pips,
+                      "A kitchen timer: four quick high pips, four times.",
+                      "The plainest way to say a timer has ended."),
+            Candidate("b", _timer_call,
+                      "Three notes running up a chord, three times, like a microwave's tune when it "
+                      "has finished.",
+                      "A call to come and do something, with a tune to tell it from an alarm."),
+            Candidate("c", _timer_warble,
+                      "An electronic bell: a fast warble between two notes, three rings of it.",
+                      "A warble is the hardest of the three to ignore from another room."),
         )),
     "volume_beep": Sound(
         "Played at the volume just set, to show how loud that is.",
