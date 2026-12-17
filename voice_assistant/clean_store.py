@@ -31,8 +31,10 @@ logger = logging.getLogger(__name__)
 KINDS = ("swapped", "only_clean", "unsure", "couldnt")
 # What a verdict's reason starts with when it was given by hand and not by Nova's own checks: the hand
 # checks of 20 Nov 2026 ("checked by hand 20 Nov 2026: matches an explicit copy") and a Put back on his
-# word. No check judges such a verdict again (decision 0044, sections 6 and 7).
-GIVEN_BY_HAND = ("checked by hand", "marked explicit on his word")
+# word. No check judges such a verdict again (decision 0044, sections 6 and 7). A Put back's reason said
+# "his word" until it was written for whoever reads the page, and the file keeps each as it was given, so
+# both are read.
+GIVEN_BY_HAND = ("checked by hand", "marked explicit on his word", "marked explicit on your word")
 # The version of how songs are judged, kept with each verdict. 0044 made it 2: a verdict kept before it has no
 # number, and is judged again once (see rejudge_due) - a number on each rather than one for the whole store, so a
 # check stopped or a restart part way through goes on with those still to do.
@@ -183,7 +185,7 @@ class CleanStore:
         Returns:
             True if the song's verdict was made before decision 0044's method and is to be judged again once
             (section 7): every one which isn't explicit, and every one which was heard, whether explicit or not.
-            One given by hand ("checked by hand", "marked explicit on his word") stands, and so does one which
+            One given by hand ("checked by hand", "marked explicit on your word") stands, and so does one which
             only counts failed tries, which is tried again anyway.
         """
         record = self.verdict(song_id)
@@ -216,8 +218,8 @@ class CleanStore:
             song_id: Navidrome's id for the song.
 
         Returns:
-            True if its stored verdict was given by hand ("checked by hand ...", "marked explicit on his
-            word ..."), which no check judges again.
+            True if its stored verdict was given by hand ("checked by hand ...", "marked explicit on your
+            word ...", or "his word" as one kept earlier says), which no check judges again.
         """
         record = self.verdict(song_id) or {}
         reason = (record.get("verdict") or {}).get("reason")

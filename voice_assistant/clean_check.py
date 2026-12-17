@@ -379,7 +379,7 @@ class CleanCheck:
                                                  f"so there is nothing to put back."}
         if result != PUT_BACK:
             return {"success": False, "message": f"Couldn't put {name} back: {result}."}
-        logger.info(f"{name} was put back on his word that it is explicit")
+        logger.info(f"{name} was put back on the user's word that it is explicit")
         return {"success": True, "message": self._word_kept(folder, held, entry, name)}
 
     def _word_kept(self, folder: MusicFolder, held: Held, entry: Dict, name: str) -> str:
@@ -396,7 +396,7 @@ class CleanCheck:
             # scan - its id may be new and its updatedAt moves on with every scan.
             self._store.give_word(held.original, os.path.getsize(os.path.join(folder.root, held.original)), name)
         except OSError as e:
-            logger.error(f"Couldn't keep that {name} is explicit on his word: {type(e).__name__}")
+            logger.error(f"Couldn't keep that {name} is explicit on the user's word: {type(e).__name__}")
             notes.append("Nova couldn't save that it's explicit, so a check may judge it again")
         try:
             # The clean verdict kept for its id would take it out again if the scan gave the file that id.

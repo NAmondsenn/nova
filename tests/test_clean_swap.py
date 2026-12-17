@@ -194,7 +194,8 @@ def test_a_file_he_put_back_on_his_word_is_explicit_and_neither_compared_nor_hea
 
     verdict = ears.hear(ENDLESS)
 
-    assert verdict.kind == "explicit" and verdict.reason.startswith("marked explicit on his word")
+    assert verdict.kind == "explicit"
+    assert verdict.reason == "marked explicit on your word: you put it back from the Left out list"
     assert (deezer_says.asked, decoded, ears.fakes[1].timeouts) == ([], [], [])
     assert store.known("e1", 4096, "2026-11-16T10:00:00Z") and store.given_by_hand("e1")
     # The file changed - another size - so his word no longer holds, and it's heard as any other.

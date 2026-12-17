@@ -709,6 +709,29 @@ def test_a_verdict_given_by_hand_is_told_from_one_nova_made(tmp_path):
     assert [store.given_by_hand(song) for song in "abcd"] == [True, True, False, False]
 
 
+def _kept_with(path, reason):
+    """Writes a clean songs file which holds one song's verdict, explicit for this reason, as the file keeps it."""
+    storage.save_json(path, {"verdicts": {"e1": {
+        "size": 4096, "updated": UPDATED, "name": "Gunna - Endless", "how": "word", "detail": "", "method": 2,
+        "verdict": {"kind": "explicit", "expected": 0, "heard": 0, "reason": reason}}}})
+
+
+def test_a_put_back_kept_in_the_words_of_before_still_counts_as_given_by_hand(tmp_path):
+    # Every song put back before the reason said "your" is kept in these words. Read any other way,
+    # each would stop counting as judged by hand.
+    path = str(tmp_path / "clean_songs.json")
+    _kept_with(path, "marked explicit on his word: he put it back from the Left out list")
+
+    assert CleanStore(path).given_by_hand("e1")
+
+
+def test_a_put_back_kept_in_the_words_of_now_counts_as_given_by_hand(tmp_path):
+    path = str(tmp_path / "clean_songs.json")
+    _kept_with(path, "marked explicit on your word: you put it back from the Left out list")
+
+    assert CleanStore(path).given_by_hand("e1")
+
+
 def test_a_verdict_is_due_to_be_judged_again_once_unless_explicit_by_comparison_or_given_by_hand(tmp_path):
     store = CleanStore(str(tmp_path / "clean_songs.json"))
     cases = {"heard_explicit": Verdict("explicit", 10, 9), "too_few": Verdict("too_few", 1, 0),

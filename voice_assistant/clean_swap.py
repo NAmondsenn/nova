@@ -72,7 +72,7 @@ FAILED_IN_A_ROW = 3
 
 # The reason of the verdict a file put back from Left out is given: his word, which no check judges
 # again until the file changes (decision 0044, section 6). It starts with one of clean_store.GIVEN_BY_HAND.
-ON_HIS_WORD = "marked explicit on his word: he put it back from the Left out list"
+ON_HIS_WORD = "marked explicit on your word: you put it back from the Left out list"
 
 # A song of more than this many seconds isn't compared with Deezer's releases: its decoded samples
 # alone would be 60 MB a minute, and a mix that long is no single release anyway.
