@@ -29,7 +29,8 @@ echo "$* from=$NOVA_UPDATED_FROM head=$(git -C "$(dirname "$0")" rev-parse HEAD)
 case "$STUB_MODE" in
     confirm) git -C "$(dirname "$0")" rev-parse HEAD > "$folder/confirmed" ;;
     dirty) echo mine > "$(dirname "$0")/file" ;;
-    fail) echo "first line"; echo "It broke here, at the last step"; exit 3 ;;
+    fail) echo "first line"; echo "It broke here, at the last step"; echo "Failed at: the Python packages"; exit 3 ;;
+    unmarked) echo "first line"; echo "Somebody said what's the time"; exit 3 ;;
 esac
 """
 
@@ -215,15 +216,34 @@ def test_a_bundle_of_another_commit_changes_nothing(tmp_path):
     assert not bundle.exists()
 
 
-def test_a_failed_update_sh_is_reported_with_its_last_line(tmp_path):
+def test_a_failed_update_sh_is_reported_by_the_step_it_marked(tmp_path):
+    # It said update.sh's last line, which could be a general warning with its glyph, or a line
+    # of the satellite's own journal - something somebody said.
     brain, pi, one, two = setup_world(tmp_path)
     bundle = bundle_of(brain, tmp_path)
     process, folder, result = run_script(tmp_path, pi, two, bundle, mode="fail")
     assert result["ok"] is False and result["version"] == two
-    assert result["error"].endswith("It broke here, at the last step")
+    assert result["error"] == "The update failed at the Python packages, and was taken back."
+    # The rest stays in the job's own log.
+    assert "It broke here, at the last step" in process.stdout
     # HEAD was still the new version after the failure, so the script took it back.
     assert git(pi, "rev-parse", "HEAD") == one
     assert "--user restart nova-satellite" in calls(tmp_path)
+
+
+def test_an_update_sh_which_marked_no_step_puts_none_of_its_lines_on_the_page(tmp_path):
+    # update.sh from before the marked line, as a take-back to older code runs it.
+    brain, pi, one, two = setup_world(tmp_path)
+    process, folder, result = run_script(tmp_path, pi, two, bundle_of(brain, tmp_path), mode="unmarked")
+    assert result["error"] == "The update failed and was taken back."
+    assert git(pi, "rev-parse", "HEAD") == one
+
+
+def test_a_marked_line_with_nothing_to_go_back_to_doesnt_claim_a_take_back(tmp_path):
+    brain, pi, one, two = setup_world(tmp_path)
+    git(pi, "pull", "-q")
+    process, folder, result = run_script(tmp_path, pi, two, bundle_of(brain, tmp_path), mode="fail")
+    assert result["error"] == "The update failed at the Python packages."
 
 
 def test_no_confirmation_takes_the_code_back_and_restarts(tmp_path):
@@ -392,7 +412,8 @@ BRAIN_STUB = """#!/bin/bash
 echo "$* from=$NOVA_UPDATED_FROM head=$(git -C "$(dirname "$0")" rev-parse HEAD)" >> "$NOVA_DATA/stub.log"
 echo "previous=$(cat "$NOVA_DATA/update/previous" 2> /dev/null)" >> "$NOVA_DATA/stub.log"
 case "$STUB_MODE" in
-    fail) echo "first line"; echo "It broke here, at the last step"; exit 3 ;;
+    fail) echo "first line"; echo "It broke here, at the last step"; echo "Failed at: the Python packages"; exit 3 ;;
+    unmarked) echo "first line"; echo "  ✗ Python packages it installed stay installed"; exit 3 ;;
     hang) sleep 30 ;;
 esac
 """
@@ -496,9 +517,20 @@ def test_a_failed_install_is_reported_and_leaves_the_old_code(tmp_path):
     publish(seed, origin, "two")
     process, folder, status = run_brain_script(tmp_path, clone, mode="fail")
     assert status["state"] == "failed" and status["from"] == one
-    assert "It broke here, at the last step" in status["error"]
+    # The step update.sh marked, and nothing else it printed, which stays in the updater's log.
+    assert status["error"] == "The update failed at the Python packages."
+    assert "It broke here, at the last step" in process.stdout
     assert git(clone, "rev-parse", "HEAD") == one
     assert not (folder / "previous").exists()
+
+
+def test_a_failure_update_sh_marked_no_step_for_says_no_more_than_that(tmp_path):
+    # It said "The update failed:   ✗ Python packages it installed stay installed, ...".
+    seed, origin, clone, one = brain_world(tmp_path)
+    publish(seed, origin, "two")
+    process, folder, status = run_brain_script(tmp_path, clone, mode="unmarked")
+    assert status["state"] == "failed" and status["error"] == "The update failed."
+    assert git(clone, "rev-parse", "HEAD") == one
 
 
 def test_the_brains_local_changes_need_you_and_change_nothing(tmp_path):
@@ -809,3 +841,156 @@ def test_the_take_back_only_moves_along_the_clones_own_history(tmp_path):
     again = subprocess.run(["/bin/sh", "-c", done.args[2]], capture_output=True, text=True, cwd=tmp_path)
     assert again.returncode == 0 and git(clone, "rev-parse", "HEAD") == two
     assert not (data / "taken_back").exists() and (data / "previous").exists()
+
+
+# ---------------------------------------------------------------------------------------
+# update.sh itself, run as its callers run it
+# ---------------------------------------------------------------------------------------
+
+UPDATE = ROOT / "update.sh"
+# Added to setup.sh in the scratch clone, as the models would be downloaded for real.
+SETUP_TAIL = '\n# Stood in for by the tests.\ndownload_models() { step "Models"; done_ "Stood in for"; }\n'
+# The brain's units and the satellite's, and raspotify's, as the top of the repository has them.
+UNIT_FILES = ("nova-backend.service", "nova-update.service", "nova-update.path", "nova-takeback.service",
+              "nova-satellite.service", "raspotify-restart.service", "raspotify-restart.timer")
+
+# Nova's venv Python, stood in for: pip notes each list it's given, one line a list, and fails on
+# one holding STUB_PIP_FAILS; the satellite's check for Python 3.13 passes unless STUB_NOT_313
+# says otherwise; the settings check passes unless STUB_SETTINGS says otherwise.
+STAND_IN_PYTHON = """#!/bin/bash
+if [ "$1" = -m ] && [ "$2" = pip ]; then
+    while [ $# -gt 0 ]; do [ "$1" = -r ] && list="$2"; shift; done
+    pinned=$(cat "$list")
+    echo "pip" $pinned >> "$STUB_LOG"
+    if [ -n "${STUB_PIP_FAILS:-}" ] && [[ "$pinned" == *"$STUB_PIP_FAILS"* ]]; then
+        echo "ERROR: No matching distribution found for $STUB_PIP_FAILS"
+        exit 1
+    fi
+    exit 0
+fi
+case "$2" in
+    *version_info*) exit "${STUB_NOT_313:-0}" ;;
+esac
+exit "${STUB_SETTINGS:-0}"
+"""
+
+# A line of the satellite's own journal, which can hold what somebody said.
+OWN_LOG_LINE = "Heard: what's the time"
+
+
+def update_clone(tmp_path, change=None):
+    """
+    A clone holding this tree's update.sh and setup.sh at two commits, on the second, as an update
+    leaves it: the commit before is returned, to be given as NOVA_UPDATED_FROM.
+
+    Args:
+        change: The second commit's files: each a text, or a function of the first's text.
+    """
+    clone = tmp_path / "clone"
+    clone.mkdir()
+    git(clone, "init", "-q", "-b", "main")
+    files = {"update.sh": UPDATE.read_text(), "setup.sh": SETUP.read_text() + SETUP_TAIL,
+             "requirements-backend.txt": "brain==1\n", "requirements.lock": "satellite==1\n",
+             "requirements.txt": "satellite\n", "file": "before\n"}
+    files.update({name: "[Unit]\n" for name in UNIT_FILES})
+    for name, text in files.items():
+        (clone / name).write_text(text)
+    git(clone, "add", "-A")
+    git(clone, "commit", "-q", "-m", "before")
+    before = git(clone, "rev-parse", "HEAD")
+    for name, text in {"file": "after\n", **(change or {})}.items():
+        path = clone / name
+        path.write_text(text(path.read_text()) if callable(text) else text)
+    git(clone, "add", "-A")
+    git(clone, "commit", "-q", "-m", "after")
+    python = clone / "venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text(STAND_IN_PYTHON)
+    python.chmod(0o755)
+    return clone, before
+
+
+def run_update(tmp_path, clone, before, role="brain", args=("--no-pull", "--no-restart"), as_root=False,
+               notes=False, **stubs):
+    """
+    Runs the clone's update.sh as its callers do: scripts/update_brain.sh with --no-pull
+    --no-restart, the Pi's update_satellite.sh with --no-pull, each with NOVA_UPDATED_FROM the
+    commit before and nothing to read - the copies from before this tree as much as these, as an
+    update runs the caller of the code it starts from. With notes, NOVA_UPDATE_NOTES is given, as
+    the Pi's caller and this tree's brain caller give it. Stand-ins note what sudo, apt-get,
+    systemctl and journalctl are asked; systemd never says the satellite is active, journalctl
+    prints a line of the satellite's own, and sleep returns at once. With as_root, id says root
+    and runuser runs what follows its "--".
+
+    Returns:
+        The finished run, its output and errors together as the callers read them, and what the
+        stand-ins were asked, a line a call.
+    """
+    bin_directory = tmp_path / "bin"
+    bin_directory.mkdir(exist_ok=True)
+    log = tmp_path / "asked.log"
+    stand_ins = {"sudo": "", "apt-get": "",
+                 "systemctl": '[[ "$*" == *is-active* ]] && exit 3\n',
+                 "journalctl": f'echo "{OWN_LOG_LINE}"\n',
+                 "loginctl": 'echo "Linger=yes"\n', "sleep": ""}
+    if as_root:
+        stand_ins["id"] = '[ "$1" = -u ] && echo 0 && exit 0\nexec /usr/bin/id "$@"\n'
+        stand_ins["runuser"] = 'while [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n'
+    for name, body in stand_ins.items():
+        noted = "" if name in ("id", "runuser", "sleep") else f'echo "{name} $*" >> "{log}"\n'
+        (bin_directory / name).write_text("#!/bin/bash\n" + noted + body + ("exit 0\n" if noted else ""))
+        (bin_directory / name).chmod(0o755)
+    config = tmp_path / "config"
+    config.mkdir(exist_ok=True)
+    (config / "role").write_text(role + "\n")
+    env = dict(os.environ, PATH=f"{bin_directory}:{os.environ['PATH']}", HOME=str(tmp_path), NOVA_CONFIG=str(config),
+               NOVA_DATA=str(tmp_path / "data"), NOVA_UPDATED_FROM=before, STUB_LOG=str(log), **stubs)
+    for name in ("NOVA_UPDATE_NOTES", "NOVA_UPDATE_HOLD", "NOVA_SETUP_ROLE"):
+        env.pop(name, None)
+    if notes:
+        env["NOVA_UPDATE_NOTES"] = str(tmp_path / "notes")
+    process = subprocess.run(["bash", str(clone / "update.sh"), *args], env=env, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    return process, (log.read_text().splitlines() if log.exists() else [])
+
+
+def last_line(output):
+    """The last line with anything on it: what the callers from before this tree put on the page."""
+    return [line for line in output.splitlines() if line.strip()][-1]
+
+
+def test_a_failed_package_install_ends_with_the_step_marked_for_its_caller(tmp_path):
+    # Its last line was the general warning, glyph and indent included, which the page showed.
+    clone, before = update_clone(tmp_path, {"requirements-backend.txt": "brain==2\n"})
+    process, asked = run_update(tmp_path, clone, before, STUB_PIP_FAILS="brain==2")
+    assert process.returncode != 0
+    assert last_line(process.stdout) == "Failed at: the Python packages"
+    assert git(clone, "rev-parse", "HEAD") == before
+
+
+def test_a_satellite_which_doesnt_start_ends_with_the_step_marked_not_its_own_log(tmp_path):
+    # Its last line was the satellite's own journal, which the page then showed.
+    clone, before = update_clone(tmp_path)
+    process, asked = run_update(tmp_path, clone, before, role="satellite", args=("--no-pull",))
+    assert process.returncode != 0
+    assert OWN_LOG_LINE in process.stdout
+    assert last_line(process.stdout) == "Failed at: starting Nova"
+    assert "systemctl --user start nova-satellite" in asked
+
+
+@pytest.mark.parametrize("status, said", [(1, "Nova's settings won't start the new code"),
+                                          (2, "the new code won't start on this machine")])
+def test_settings_the_new_code_refuses_end_with_the_step_marked(tmp_path, status, said):
+    clone, before = update_clone(tmp_path)
+    process, asked = run_update(tmp_path, clone, before, STUB_SETTINGS=str(status))
+    assert process.returncode == 1
+    assert last_line(process.stdout) == f"Failed at: the settings check, as {said}"
+    assert git(clone, "rev-parse", "HEAD") == before
+
+
+def test_an_update_which_goes_through_marks_nothing(tmp_path):
+    clone, before = update_clone(tmp_path)
+    process, asked = run_update(tmp_path, clone, before)
+    assert process.returncode == 0, process.stdout
+    assert "Failed at" not in process.stdout
+    assert git(clone, "rev-parse", "HEAD") != before

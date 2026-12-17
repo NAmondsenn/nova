@@ -140,11 +140,19 @@ rm -f -- "${folder}/confirmed"
 output=$(NOVA_UPDATED_FROM="$previous" NOVA_UPDATE_NOTES="${folder}/notes" NOVA_UPDATE_HOLD="${folder}/hold" \
     bash "${project}/update.sh" --no-pull 2>&1 < /dev/null)
 status=$?
+# Kept in this job's own log, and only here: it can end with the satellite's own journal.
+printf '%s\n' "$output"
 if [ "$status" != 0 ]; then
+    # update.sh says which step failed in a line it marks and prints last, and only that goes on
+    # the page. It takes the code back by itself when a step fails; fail_back only moves it if
+    # that didn't get as far.
     last=$(printf '%s\n' "$output" | grep -v '^[[:space:]]*$' | tail -n 1)
-    # update.sh takes the code back by itself when a step fails; fail_back only moves it
-    # if that didn't get as far.
-    fail_back "The update failed and was taken back: ${last:0:200}" "The update failed: ${last:0:200}"
+    case "$last" in
+        "Failed at: "*)
+            what="${last#Failed at: }"
+            fail_back "The update failed at ${what:0:200}, and was taken back." "The update failed at ${what:0:200}." ;;
+        *) fail_back "The update failed and was taken back." "The update failed." ;;
+    esac
 fi
 
 confirmed() { [ "$(cat "${folder}/confirmed" 2> /dev/null)" = "$version" ]; }

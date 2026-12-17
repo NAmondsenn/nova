@@ -34,6 +34,17 @@ done
 # install failing, or the phone's session dropping mid-step - is taken back out, and a
 # reboot starts what's running now.
 # BEGIN take back
+# The step the update is at, for the line which says where it failed.
+stage="the start"
+
+# Says which step failed, in one plain line marked for whoever ran this: scripts/update_brain.sh
+# and scripts/update_satellite.sh put what follows "Failed at: " on the settings page, and
+# nothing else this printed, which can end with a warning or the satellite's own log. Said
+# last of all, so the callers from before, which put the last line there, show it too.
+failed_at() {
+    echo "Failed at: $1" >&2
+}
+
 take_back() {
     local why="$1"
     # The reset comes before any message, so a session that's gone loses only that.
@@ -83,6 +94,7 @@ failed_after_pull() {
     else
         take_back "A step of the update failed - put right what failed, then run this again."
     fi
+    failed_at "$stage"
     exit $(( status == 0 ? 1 : status ))
 }
 # END take back
@@ -120,7 +132,10 @@ watch_steps
 run_steps save_role
 # From here a failure may leave packages installed, which failed_after_pull says.
 packages_started=true
-run_steps install_python_packages download_models
+stage="the Python packages"
+run_steps install_python_packages
+stage="the models"
+run_steps download_models
 
 # /etc/asound.conf is only ever written by setup.sh, so one written before the
 # shorter audio bursts is pointed out rather than changed behind the user's back. Only
@@ -175,8 +190,10 @@ except Exception as e:
     fi
     if [ "$status" = 1 ]; then
         why="Nova's settings won't start the new code - put them right, then run this again."
+        stage="the settings check, as Nova's settings won't start the new code"
     else
         why="The new code won't start on this machine, whatever the settings - fix that, then run this again."
+        stage="the settings check, as the new code won't start on this machine"
     fi
     # This takes the code back and says so itself, so the watch over the steps stands
     # down first rather than doing both a second time - with a hangup or Ctrl+C ignored,
@@ -188,11 +205,14 @@ except Exception as e:
     trap - EXIT
     take_back "$why"
     echo "$output" | tail -n 5 >&2
+    failed_at "$stage"
     return 1
 }
 # END settings check
 settings_check || exit 1
 steps_finished
+# Stopping, installing the service and starting Nova end with the same line when they fail.
+trap '[ $? = 0 ] || failed_at "$stage"' EXIT
 
 # Nothing after this is the code's to take back: it is in place and checked, and whoever
 # asked for no restart (the brain restarts itself, by exiting) starts it from here.
@@ -220,9 +240,12 @@ wait_for_hold() {
 # END update hold
 
 step "Restarting"
+stage="stopping Nova"
 wait_for_hold
 stop_service
+stage="installing Nova's service"
 install_service
+stage="starting Nova"
 start_service
 # It says it's ready once its models are loaded (see voice_assistant/watchdog.py), so
 # "active" means it really has started.

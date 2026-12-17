@@ -82,6 +82,15 @@ git_command() {
     echo "runuser -u $(stat -c %U "$project") -- git -C ${project} $*"
 }
 
+# The step update.sh says failed: its last line, when that is marked "Failed at: ", else nothing.
+marked_step() {
+    local last
+    last=$(printf '%s\n' "$1" | grep -v '^[[:space:]]*$' | tail -n 1)
+    case "$last" in
+        "Failed at: "*) echo "${last#Failed at: }" ;;
+    esac
+}
+
 # Ends a run that changed nothing, because something is for him to put right. Arguments:
 # why, then the command.
 refuse() {
@@ -156,8 +165,10 @@ output=$(NOVA_UPDATED_FROM="$from" bash "${project}/update.sh" --no-pull --no-re
 status=$?
 printf '%s\n' "$output"
 if [ "$status" != 0 ]; then
-    last=$(printf '%s\n' "$output" | grep -v '^[[:space:]]*$' | tail -n 1)
-    take_back "The update failed: ${last:0:250}"
+    # update.sh says which step failed in a line it marks and prints last, and only that goes on
+    # the page: the rest of what it printed stays in this updater's own log.
+    what=$(marked_step "$output")
+    take_back "The update failed${what:+ at ${what:0:250}}."
 fi
 
 # A commit which changes what only root can install still restarts into the new code, and
