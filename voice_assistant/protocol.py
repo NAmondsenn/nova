@@ -417,7 +417,7 @@ def greet(stream: BinaryIO, name: str, hostname: str, password: str, sample_rate
           version: Optional[str] = None, update_format: Optional[str] = None,
           fresh: bool = False, feishin: bool = False, slept: bool = False,
           wake_word: Optional[str] = None, wake_stand_in: bool = False,
-          checks_voice: Optional[bool] = None) -> Tuple[str, str]:
+          checks_voice: Optional[bool] = None, prove: bool = True) -> Tuple[str, str]:
     """
     The satellite's side of the handshake.
 
@@ -461,6 +461,10 @@ def greet(stream: BinaryIO, name: str, hostname: str, password: str, sample_rate
         checks_voice: Whether it has a trained voice check, so a wake word counts only in the
             user's voice - said as true or false, and left out of the hello if None, as
             for a satellite pressed to talk.
+        prove: Whether to go on, once the brain has proved it knows the password, to prove
+            it back and be let in. False stops there, for a check of the password which
+            mustn't become a connected satellite - see pairing.py - and leaves the brain
+            waiting for a proof which never comes.
 
     Returns:
         The satellite's nonce and the brain's, in that order: this connection's, which an
@@ -526,6 +530,8 @@ def greet(stream: BinaryIO, name: str, hostname: str, password: str, sample_rate
     expected = proof(password, "brain", nonce, challenge["nonce"])
     if not hmac.compare_digest(expected, challenge["proof"]):
         raise WrongPassword(WRONG_PASSWORD)
+    if not prove:
+        return nonce, challenge["nonce"]
     send(stream, "proof", proof=proof(password, "satellite", challenge["nonce"], nonce))
     _expect(stream, "ready", refused=lambda: WrongPassword(WRONG_PASSWORD))
     return nonce, challenge["nonce"]

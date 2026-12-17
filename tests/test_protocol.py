@@ -733,6 +733,25 @@ def test_a_brain_which_refuses_the_satellites_proof_is_a_wrong_password_too():
             closing.close()
 
 
+def test_a_handshake_told_not_to_prove_stops_once_the_brain_has_proved_the_password():
+    # A check of the password at set-up: knowing the brain has the same one is the answer, and
+    # going on would make the check a connected satellite, in place of one already there.
+    outcome, sent = _handshake(PASSWORD, {"bedroom": PASSWORD}, prove=False)
+
+    assert len(outcome["satellite"]) == 2
+    # The brain was given no proof, so let nothing in.
+    assert not isinstance(outcome["brain"], dict)
+    assert sent == ["challenge"]
+
+
+def test_a_handshake_told_not_to_prove_still_tells_a_wrong_password_from_an_unknown_name():
+    outcome, _ = _handshake("some-other-password-entirely", {"bedroom": PASSWORD}, prove=False)
+    assert isinstance(outcome["satellite"], protocol.WrongPassword)
+
+    outcome, _ = _handshake(PASSWORD, {"bedroom": PASSWORD}, name="kitchen", prove=False)
+    assert isinstance(outcome["satellite"], protocol.UnknownSatellite)
+
+
 def test_a_proof_depends_on_who_gives_it():
     assert protocol.proof(PASSWORD, "brain", "a", "b") != protocol.proof(PASSWORD, "satellite", "a", "b")
     assert protocol.proof(PASSWORD, "brain", "a", "b") != protocol.proof(PASSWORD, "brain", "b", "a")
