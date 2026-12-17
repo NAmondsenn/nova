@@ -1694,6 +1694,48 @@ input[type="range"]:focus-visible::-moz-range-thumb {
   .satellites .actions .button { flex: 1 1 auto; }
 }
 
+/* With more room than a phone's, the actions are a form under the name: a pair a line, each label
+   in a column one width for every satellite, so every box, switch and list on the section starts
+   at one place, and the buttons together on the last line, starting there too. The dot stays by
+   the name's first line, and the form's left edge is the name's, 20px in from the dot's. */
+@media (min-width: 720px) {
+  .satellites li > .dot {
+    align-self: flex-start;
+    margin-top: 8px;
+  }
+
+  .satellites .actions {
+    flex-basis: calc(100% - 20px);
+    justify-content: flex-start;
+    gap: 6px 8px;
+    margin-left: 20px;
+  }
+
+  .satellites .choice {
+    flex: 1 1 100%;
+    gap: 16px;
+  }
+
+  /* As wide as the longest label, "Which PC in Home Assistant". */
+  .satellites .choice > span:first-child {
+    flex: none;
+    width: 200px;
+  }
+
+  .satellites .choice .select {
+    flex: 0 1 220px;
+    min-width: 0;
+  }
+
+  /* What is said of a control, and the buttons, start where the controls do: the labels' column
+     and the gap after it. */
+  .satellites .actions .detail { padding-left: 216px; }
+
+  .satellites .actions > .button { margin-top: 6px; }
+
+  .satellites .actions > .choice + .button { margin-left: 216px; }
+}
+
 /* The Approvals section: each passkey with Remove, each satellite which can approve with its
    switch, and the recent approvals - each a name over its quieter details, as a satellite's is. */
 .passkeys .what,
