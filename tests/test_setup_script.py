@@ -973,10 +973,17 @@ def test_with_no_python_the_first_check_says_how_to_install_it(tmp_path, role, a
     assert f"python3 isn't installed. Install it with {command}, then run this again." in result.stderr
 
 
-def bare_brain(tmp_path, python="3.13.5", machine="x86_64"):
+DEBIAN_13 = 'PRETTY_NAME="Debian GNU/Linux 13 (trixie)"\nVERSION_ID="13"\nID=debian\n'
+
+
+def bare_brain(tmp_path, python="3.13.5", machine="x86_64", systemd=True, system=DEBIAN_13):
     """
     Stand-ins for what the first check asks of the machine - python3's version and uname -m -
-    on PATH ahead of the machine's own, as run_setup puts its folder.
+    on PATH ahead of the machine's own, as run_setup puts its folder; and a scratch
+    /etc/os-release, and systemd's folder if it runs the machine.
+
+    Returns:
+        What to put before a step, so it reads the scratch files rather than the machine's.
     """
     bin_directory = tmp_path / "bin"
     bin_directory.mkdir(exist_ok=True)
@@ -986,13 +993,19 @@ def bare_brain(tmp_path, python="3.13.5", machine="x86_64"):
     for name, text in stand_ins.items():
         (bin_directory / name).write_text("#!/bin/bash\n" + text)
         (bin_directory / name).chmod(0o755)
+    machine_files = tmp_path / "machine"
+    machine_files.mkdir(exist_ok=True)
+    (machine_files / "os-release").write_text(system)
+    if systemd:
+        (machine_files / "systemd").mkdir(exist_ok=True)
+    return f'SYSTEMD_RUNNING="{machine_files / "systemd"}"; OS_RELEASE="{machine_files / "os-release"}"; '
 
 
 def test_the_brains_first_check_stops_on_a_python_older_than_debian_13s(tmp_path):
     # 3.11 went through, and then pip failed on SciPy, which needs 3.12 - with the packages in.
-    bare_brain(tmp_path, python="3.11.2")
+    prefix = bare_brain(tmp_path, python="3.11.2")
 
-    result = run_setup(tmp_path, "check_system", role="brain", as_root=True)
+    result = run_setup(tmp_path, prefix + "check_system", role="brain", as_root=True)
 
     assert result.returncode == 1
     assert "The brain needs Python 3.13, which Debian 13 has; this has Python 3.11.2." in result.stderr
@@ -1010,31 +1023,62 @@ def test_a_satellite_still_takes_python_3_11_or_newer(tmp_path, python, stops):
 
 def test_a_brain_on_a_machine_with_no_ready_made_piper_stops_at_the_first_check(tmp_path):
     # It stopped much later, at download_voice, after the packages and the Python packages.
-    bare_brain(tmp_path, machine="armv7l")
+    prefix = bare_brain(tmp_path, machine="armv7l")
 
-    result = run_setup(tmp_path, "check_system", role="brain", as_root=True)
+    result = run_setup(tmp_path, prefix + "check_system", role="brain", as_root=True)
 
     assert result.returncode == 1
     assert "The brain needs an x86-64 machine, and this is armv7l." in result.stderr
 
 
 def test_a_brain_on_aarch64_is_told_it_is_untried_and_carries_on(tmp_path):
-    bare_brain(tmp_path, machine="aarch64")
+    prefix = bare_brain(tmp_path, machine="aarch64")
 
-    result = run_setup(tmp_path, "check_system", role="brain", as_root=True)
+    result = run_setup(tmp_path, prefix + "check_system", role="brain", as_root=True)
 
     assert result.returncode == 0, result.stderr
     assert "untried" in result.stderr
 
 
 def test_the_promised_brain_passes_the_first_check(tmp_path):
-    bare_brain(tmp_path)
+    prefix = bare_brain(tmp_path)
 
-    result = run_setup(tmp_path, "check_system", role="brain", as_root=True)
+    result = run_setup(tmp_path, prefix + "check_system", role="brain", as_root=True)
 
     assert result.returncode == 0, result.stderr
     assert "✓ Python 3.13.5, x86_64, as a brain" in result.stdout
     assert "✗" not in result.stderr
+
+
+def test_a_brain_where_systemd_isnt_running_the_machine_stops_at_the_first_check(tmp_path):
+    # In Docker it installed the packages and downloaded 0.7GB of models, then failed at
+    # systemctl daemon-reload with systemd's own error.
+    prefix = bare_brain(tmp_path, systemd=False)
+
+    result = run_setup(tmp_path, prefix + "check_system", role="brain", as_root=True)
+
+    assert result.returncode == 1
+    assert "systemd isn't running this machine" in result.stderr
+    assert "--no-service" in result.stderr
+
+
+def test_with_no_service_a_brain_without_systemd_still_goes_on(tmp_path):
+    prefix = bare_brain(tmp_path, systemd=False)
+
+    result = run_setup(tmp_path, prefix + "WITH_SERVICE=false; check_system", role="brain", as_root=True)
+
+    assert result.returncode == 0, result.stderr
+    assert "✗" not in result.stderr
+
+
+@pytest.mark.parametrize("system", ['ID=ubuntu\nVERSION_ID="25.04"\n', 'ID=debian\nVERSION_ID="12"\n', ""])
+def test_a_brain_on_anything_but_debian_13_is_warned_and_carries_on(tmp_path, system):
+    prefix = bare_brain(tmp_path, system=system)
+
+    result = run_setup(tmp_path, prefix + "check_system", role="brain", as_root=True)
+
+    assert result.returncode == 0, result.stderr
+    assert "This isn't Debian 13" in result.stderr
 
 
 def test_the_brains_install_puts_the_updater_in_place(tmp_path):

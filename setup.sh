@@ -103,6 +103,11 @@ NEMOTRON_SHA256="78e2b79fcf7271553a74402a76b771b09ea40117a39566a79f52235b23db635
 PARAKEET_SHA256="f628312e9fdf8686374cb01a69425c41732529d540860311f16f37cbc32cfe9b"
 RASPOTIFY_KEY_SHA256="36dd5aadd073950d55c404f0e0c6c2e0555259bf38bd8b6448c35591a3cc9cfd"
 
+# What the brain's first check reads of the machine: systemd's own folder, there only while
+# systemd runs it, and which system it is.
+SYSTEMD_RUNNING="/run/systemd/system"
+OS_RELEASE="/etc/os-release"
+
 # These can come from the environment, as steps run as another user (see run_steps) are
 # given what was chosen on the command line that way - see ROLE.
 ASSUME_YES="${NOVA_SETUP_ASSUME_YES:-false}"
@@ -275,6 +280,15 @@ check_system() {
             aarch64) problem "The brain is tried on x86-64 machines only, so on aarch64 it's untried - carrying on." ;;
             *) problem "The brain needs an x86-64 machine, and this is ${machine}."; exit 1 ;;
         esac
+        # Without systemd - a Docker container - everything would be installed and downloaded
+        # before the service's step failed. Run by hand (--no-service), it needs none.
+        if [ "$WITH_SERVICE" = true ] && [ ! -d "$SYSTEMD_RUNNING" ]; then
+            problem "The brain runs as a systemd service, and systemd isn't running this machine - a Docker container never has it. Use a Debian 13 virtual machine or LXC container, or run this with --no-service and start Nova yourself."
+            exit 1
+        fi
+        if ! grep -qx "ID=debian" "$OS_RELEASE" 2> /dev/null || ! grep -qxE 'VERSION_ID="?13"?' "$OS_RELEASE"; then
+            problem "This isn't Debian 13, which the brain is tried on - carrying on, but a step may fail."
+        fi
     elif [ "${version%%.*}" != 3 ] || [ "${version#*.}" -lt 11 ]; then
         problem "Python 3.11 or newer is needed; this has $(python3 --version)."
         exit 1
