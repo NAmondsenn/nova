@@ -93,7 +93,7 @@ class TextToSpeech:
 
         # Reads the assistant's name from the "assistant" section in config.yaml.
         assistant_config = self.config.section("assistant")
-        self.name = assistant_config.get("name", "Assistant")
+        self.name = assistant_config.get("name", "Nova")
 
         # Verify Piper is installed, raising error if not - see backend.main for what's said.
         if not os.path.exists(self.piper_path):

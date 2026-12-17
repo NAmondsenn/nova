@@ -599,6 +599,13 @@ def test_whats_playing_reaches_claude_with_the_message(llm):
     assert "Playing" not in second
 
 
+def test_with_no_name_set_claude_is_told_it_is_nova(llm, make_config):
+    # An install's own settings file can have an assistant section with no name in it.
+    assert llm.assistant_name == "Nova" and llm._system_prompt(False).startswith("You are Nova, ")
+    named = LLMHandler(config=make_config(assistant={"name": "Jarvis"}), api_key=None)
+    assert named._system_prompt(False).startswith("You are Jarvis, ")
+
+
 def test_claude_is_always_told_about_not_for_me_so_the_cache_holds(llm):
     # Told only while something plays, the instructions and tools would change as a film
     # starts and stops, and be read through again in full.

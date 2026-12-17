@@ -323,7 +323,7 @@ class Brain:
             config: Configs loaded from config.yaml.
         """
         self.config = config
-        self.name = config.section("assistant").get("name", "Assistant")
+        self.name = config.section("assistant").get("name", "Nova")
         # Where it listens. 0 is any free port, which this becomes once serve() is listening.
         self.port = config.section("backend").get("port", 10400)
         # The satellites it lets in, the default first - see default_satellite.

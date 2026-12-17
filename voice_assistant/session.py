@@ -372,7 +372,7 @@ class Session:
         self.config = config = brain.config
 
         assistant_config = config.section("assistant")
-        self.assistant_name = assistant_config.get("name", "Assistant")
+        self.assistant_name = assistant_config.get("name", "Nova")
         # What wakes the satellite, which the recording sometimes catches the end of -
         # see strip_wake_word. Each satellite says what it listens for, which is its own:
         # one Pi's may be "Hey Nova" and another's a stock wake word. For one which doesn't

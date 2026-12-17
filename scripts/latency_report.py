@@ -27,7 +27,7 @@ from voice_assistant.timeline import load, summarise
 def main():
     path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(paths.LOGS_DIR, "latency.jsonl")
     if not os.path.exists(path):
-        print(f"No latency log at {path} yet - use the assistant for a while first.")
+        print(f"No latency log at {path} yet - use Nova for a while first.")
         return
 
     # The file is started afresh as it grows, with the last one kept beside it - see timeline.py.

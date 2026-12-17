@@ -2369,8 +2369,8 @@ class Satellite:
             "microphone_pane": lambda: self._open_pane("microphone"),
             "login_items_pane": lambda: self._open_pane("login_items"),
             "at_logon": self._menu_at_logon,
-            "restart": lambda: self._leave(RESTART_CODE, "Restarting, as he chose in the tray's menu"),
-            "quit": lambda: self._leave(QUIT_CODE, "Quitting, as he chose in the tray's menu"),
+            "restart": lambda: self._leave(RESTART_CODE, "Restarting, as the user chose in the menu"),
+            "quit": lambda: self._leave(QUIT_CODE, "Quitting, as the user chose in the menu"),
         }
         action = actions.get(choice) if isinstance(choice, str) else None
         if action is None:
@@ -2425,11 +2425,11 @@ class Satellite:
         try:
             if os.path.exists(NO_LOGON_MARK):
                 os.remove(NO_LOGON_MARK)
-                logger.info("Nova will start when he signs in")
+                logger.info("Nova will start when the user signs in")
             else:
                 with open(NO_LOGON_MARK, "w"):
                     pass
-                logger.info("Nova won't start when he signs in")
+                logger.info("Nova won't start when the user signs in")
         except OSError as e:
             logger.warning(f"Couldn't change whether Nova starts at sign-in ({type(e).__name__})")
         self._tray_changed()

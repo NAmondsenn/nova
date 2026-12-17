@@ -635,7 +635,7 @@ def make_echo_canceller(config, speaker_rate: int, engaged: bool = True) -> Opti
             fix = "install Nova again, which puts it back"
         else:
             fix = f"run {package}, then restart Nova"
-        logger.warning(f"No echo cancelling - speexdsp {what} ({e}). Music the assistant plays will be harder to "
+        logger.warning(f"No echo cancelling - speexdsp {what} ({e}). Music Nova plays will be harder to "
                        f"talk over. To put it right, {fix}.")
         return None
     logger.info("Echo cancelling on")

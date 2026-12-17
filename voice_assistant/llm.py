@@ -208,7 +208,7 @@ class LLMHandler:
         # Kept to read the settings at each use, so a change saved on the settings page
         # is used by the next request, not only after a restart.
         self.config = config
-        self.assistant_name = assistant_name or assistant_config.get("name", "Assistant")
+        self.assistant_name = assistant_name or assistant_config.get("name", "Nova")
         # The tools the model is offered, in the API's format - see ActionExecutor.tool_schemas.
         self.tools = list(tools or [])
         self.read_tools = set(read_tools)

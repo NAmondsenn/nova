@@ -214,7 +214,7 @@ def summarise(rows: List[Dict], brain: bool = False) -> List[str]:
     """
     running = [row for row in rows if row.get("pid")]
     if not running:
-        return ["The assistant wasn't running for any of the readings."]
+        return ["Nova wasn't running for any of the readings."]
 
     first, last = running[0], running[-1]
     hours = (datetime.fromisoformat(last["time"]) - datetime.fromisoformat(first["time"])).total_seconds() / 3600
@@ -254,7 +254,7 @@ def summarise(rows: List[Dict], brain: bool = False) -> List[str]:
     if restarts and restarts[-1] > restarts[0]:
         warnings.append(f"The service restarted {restarts[-1] - restarts[0]} time(s) - check the journal.")
     elif len({row["pid"] for row in running}) > 1:
-        warnings.append("The assistant's process changed during the run, so it stopped at least once.")
+        warnings.append("Nova's process changed during the run, so it stopped at least once.")
 
     if not running == rows:
         warnings.append(f"It wasn't running for {len(rows) - len(running)} of the readings.")
@@ -263,7 +263,7 @@ def summarise(rows: List[Dict], brain: bool = False) -> List[str]:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Keeps an eye on the assistant while it runs for days.")
+    parser = argparse.ArgumentParser(description="Keeps an eye on Nova while it runs for days.")
     parser.add_argument("--hours", type=float, default=72, help="how long to watch for (default 72)")
     parser.add_argument("--minutes", type=float, default=10, help="time between readings (default 10)")
     parser.add_argument("--out", default=os.path.join(LOGS_DIRECTORY, "soak.csv"), help="where to write the readings")

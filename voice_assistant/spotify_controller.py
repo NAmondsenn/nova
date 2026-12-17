@@ -412,7 +412,7 @@ class SpotifyController:
         to matters, since that carries the authorisation code.
         """
         sign_in = SpotifySignIn(self.sp_oauth)
-        print("\nVisit this URL to authorise the assistant with Spotify:")
+        print("\nVisit this URL to authorise Nova with Spotify:")
         print(f"{sign_in.start()}\n")
         print("The page will likely say 'This site can't be reached' - that's expected.")
         print("Copy the FULL URL from your browser's address bar and paste it here:\n")
