@@ -330,12 +330,52 @@ check_system() {
     done_ "$(python3 --version), ${machine}, as a ${ROLE}"
     # The brain has no speaker or microphone of its own.
     if [ "$ROLE" = "brain" ]; then
+        check_time_zone
         return
     fi
     if aplay -l 2> /dev/null | grep -q "^card" && arecord -l 2> /dev/null | grep -q "^card"; then
         done_ "Found a speaker and a microphone"
     else
         problem "No speaker or microphone found yet - plug them in before starting Nova (aplay -l, arecord -l)."
+    fi
+}
+
+# Says the brain's time zone, which every alarm, reminder and spoken time is in. A fresh
+# container is often on UTC, so on UTC it's asked whether that's right - on a first install
+# only, as there are no settings yet, and not under --yes - and another is set only once
+# timedatectl has said it knows it. Any other zone is only said, never changed.
+check_time_zone() {
+    local zone answer sudo=""
+    [ "$(id -u)" = 0 ] || sudo="sudo "
+    zone=$(timedatectl show -p Timezone --value 2> /dev/null) || zone=""
+    if [ -z "$zone" ]; then
+        problem "Couldn't tell this machine's time zone, which every alarm and spoken time uses - check it's yours with 'timedatectl'."
+        return
+    fi
+    if [ "$zone" != "UTC" ] && [ "$zone" != "Etc/UTC" ]; then
+        done_ "Time zone ${zone}, which every alarm and spoken time uses"
+        return
+    fi
+    if [ "$ASSUME_YES" = true ] || [ -f "$SETTINGS_FILE" ]; then
+        problem "This machine's time zone is ${zone}, which every alarm and spoken time uses. If you're elsewhere, set yours with '${sudo}timedatectl set-timezone Europe/London', with your own zone in place of London's."
+        return
+    fi
+    echo "  This machine's time zone is ${zone}, which every alarm and spoken time uses."
+    while true; do
+        answer=$(ask "Your time zone, e.g. Europe/London or America/New_York - Enter keeps ${zone}" "$zone")
+        if [ "$answer" = "$zone" ]; then
+            done_ "Keeping ${zone}"
+            return
+        fi
+        if timedatectl list-timezones 2> /dev/null | grep -qxF -- "$answer"; then
+            break
+        fi
+        problem "'${answer}' isn't a time zone this machine knows - one is like Europe/London. Type it again, or press Enter to keep ${zone}."
+    done
+    if root_do timedatectl set-timezone "$answer"; then
+        done_ "Time zone ${answer}, which every alarm and spoken time uses"
+    else
+        problem "Couldn't set the time zone - run '${sudo}timedatectl set-timezone ${answer}' yourself."
     fi
 }
 

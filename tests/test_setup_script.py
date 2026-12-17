@@ -25,7 +25,7 @@ PASSWORD = "Abc_def-0123456789xyz"
 # Programs which would change the machine the tests run on, or ask it what it is. run_setup
 # shadows each, so a step which reaches one - as main would, if --new-password stopped being
 # caught - runs a stand-in which notes the call and fails, rather than a real install.
-INSTALLERS = ["sudo", "apt-get", "pip", "pip3", "curl", "wget", "tailscale"]
+INSTALLERS = ["sudo", "apt-get", "pip", "pip3", "curl", "wget", "tailscale", "timedatectl"]
 
 
 def run_setup(tmp_path, command, stdin="", role="satellite", restart_fails=False, as_root=False,
@@ -917,8 +917,9 @@ def test_a_brains_setup_by_someone_whose_sudo_doesnt_work_says_to_run_it_as_root
 
 def test_a_brains_setup_by_a_user_whose_sudo_works_still_goes_on(tmp_path):
     # Asked once, at the start - with a password, if sudo wants one - rather than refused.
-    result = run_setup(tmp_path, f'sudo() {{ echo "sudo $*" >> "{tmp_path / "sudo.log"}"; [ "$1" = -v ]; }}; '
-                                 'check_system', role="brain")
+    prefix = bare_brain(tmp_path)
+    result = run_setup(tmp_path, prefix + f'sudo() {{ echo "sudo $*" >> "{tmp_path / "sudo.log"}"; [ "$1" = -v ]; }}; '
+                                          'check_system', role="brain")
 
     assert "Run this as root" not in result.stderr
     assert (tmp_path / "sudo.log").read_text().splitlines()[-1] == "sudo -v"
@@ -976,14 +977,16 @@ def test_with_no_python_the_first_check_says_how_to_install_it(tmp_path, role, a
 DEBIAN_13 = 'PRETTY_NAME="Debian GNU/Linux 13 (trixie)"\nVERSION_ID="13"\nID=debian\n'
 
 
-def bare_brain(tmp_path, python="3.13.5", machine="x86_64", systemd=True, system=DEBIAN_13):
+def bare_brain(tmp_path, python="3.13.5", machine="x86_64", systemd=True, system=DEBIAN_13, zone="Europe/London"):
     """
     Stand-ins for what the first check asks of the machine - python3's version and uname -m -
-    on PATH ahead of the machine's own, as run_setup puts its folder; and a scratch
-    /etc/os-release, and systemd's folder if it runs the machine.
+    on PATH ahead of the machine's own, as run_setup puts its folder; a scratch
+    /etc/os-release, and systemd's folder if it runs the machine; and a timedatectl on the
+    zone, which knows three and notes each call in timedatectl.log.
 
     Returns:
-        What to put before a step, so it reads the scratch files rather than the machine's.
+        What to put before a step, so it reads the scratch files and asks the stand-in
+        timedatectl rather than the machine's.
     """
     bin_directory = tmp_path / "bin"
     bin_directory.mkdir(exist_ok=True)
@@ -998,7 +1001,10 @@ def bare_brain(tmp_path, python="3.13.5", machine="x86_64", systemd=True, system
     (machine_files / "os-release").write_text(system)
     if systemd:
         (machine_files / "systemd").mkdir(exist_ok=True)
-    return f'SYSTEMD_RUNNING="{machine_files / "systemd"}"; OS_RELEASE="{machine_files / "os-release"}"; '
+    clock = (f'timedatectl() {{ echo "timedatectl $*" >> "{tmp_path / "timedatectl.log"}"; case "$1" in '
+             f'show) echo "{zone}" ;; list-timezones) printf "America/New_York\\nEtc/UTC\\nEurope/London\\n" ;; '
+             f'esac; }}; ')
+    return f'SYSTEMD_RUNNING="{machine_files / "systemd"}"; OS_RELEASE="{machine_files / "os-release"}"; ' + clock
 
 
 def test_the_brains_first_check_stops_on_a_python_older_than_debian_13s(tmp_path):
@@ -1210,6 +1216,61 @@ def test_the_closing_lines_say_how_to_let_a_login_in_when_none_is(tmp_path, allo
 
     assert closing.returncode == 0, closing.stderr
     assert ("No Tailscale login is let in to the settings page yet" in closing.stderr) is crossed
+
+
+# The brain's time zone, which every alarm, reminder and spoken time is in. A fresh container
+# is often on UTC.
+
+def zone_check(tmp_path, zone="Etc/UTC", typed="", before=""):
+    """The brain's first check on a machine in the zone, as root; returns it and what timedatectl was asked."""
+    prefix = bare_brain(tmp_path, zone=zone)
+    result = run_setup(tmp_path, prefix + before + "check_system", typed, role="brain", as_root=True)
+    log = tmp_path / "timedatectl.log"
+    return result, log.read_text().splitlines() if log.exists() else []
+
+
+def test_a_brain_on_utc_is_asked_its_time_zone_and_it_is_set(tmp_path):
+    # Nothing said it: "wake me at 7" rang at 8 in a British summer.
+    result, asked = zone_check(tmp_path, typed="Europe/London\n")
+
+    assert result.returncode == 0, result.stderr
+    assert "This machine's time zone is Etc/UTC" in result.stdout
+    assert asked[-1] == "timedatectl set-timezone Europe/London"
+    assert "✓ Time zone Europe/London" in result.stdout
+
+
+def test_a_zone_timedatectl_doesnt_know_is_asked_again_and_never_set(tmp_path):
+    result, asked = zone_check(tmp_path, typed="Mars/Olympus\nAmerica/New_York\n")
+
+    assert result.returncode == 0, result.stderr
+    assert "'Mars/Olympus' isn't a time zone" in result.stderr
+    assert [call for call in asked if "set-timezone" in call] == ["timedatectl set-timezone America/New_York"]
+
+
+def test_enter_keeps_utc(tmp_path):
+    result, asked = zone_check(tmp_path, typed="\n")
+
+    assert result.returncode == 0, result.stderr
+    assert not any("set-timezone" in call for call in asked)
+    assert "Keeping Etc/UTC" in result.stdout
+
+
+@pytest.mark.parametrize("before", ["ASSUME_YES=true; ", "mkdir -p \"$NOVA_CONFIG\"; touch \"$NOVA_CONFIG/config.yaml\"; "])
+def test_under_yes_or_once_set_up_utc_is_only_said_with_how_to_change_it(tmp_path, before):
+    # Under --yes nothing is asked; run again, setup asks nothing it asked the first time.
+    result, asked = zone_check(tmp_path, typed="Europe/London\n", before=before)
+
+    assert result.returncode == 0, result.stderr
+    assert "timedatectl set-timezone Europe/London', with your own zone" in result.stderr
+    assert not any("set-timezone" in call for call in asked)
+
+
+def test_a_zone_other_than_utc_is_only_said(tmp_path):
+    result, asked = zone_check(tmp_path, zone="Europe/Paris", typed="America/New_York\n")
+
+    assert result.returncode == 0, result.stderr
+    assert "✓ Time zone Europe/Paris" in result.stdout
+    assert not any("set-timezone" in call for call in asked)
 
 
 def test_the_brains_install_puts_the_updater_in_place(tmp_path):
