@@ -116,6 +116,15 @@ test("the settings page's Plans section opens the plans, and the plans page's No
   assert.ok(web("plans.html").includes('<a href="/">Nova</a>'));
 });
 
+test("a plan's row keeps the page's ring round it when the keyboard is on it", () => {
+  // Read from the stylesheet, as no test here draws a page: no rule may take the ring off anything,
+  // and the row's sits inside it, where the list's rounded corners don't cut it off.
+  const style = readFileSync(new URL("../../voice_assistant/web/plans.css", import.meta.url), "utf8");
+  assert.ok(/(^|\n):focus-visible \{\s*outline: 2px solid var\(--starlight\);/.test(style));
+  assert.equal(/outline:\s*(none|0)\b/.test(style), false);
+  assert.ok(/\.list a:focus-visible \{[^}]*outline-offset: -2px;/.test(style));
+});
+
 // A note written or edited by hand: the page lists every note in the folder, not only Nova's own.
 
 test("a numbered list is drawn as one, not run together into a paragraph", () => {

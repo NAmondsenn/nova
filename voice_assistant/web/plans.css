@@ -179,7 +179,10 @@ body {
   text-decoration: none;
 }
 
-.list a:hover, .list a:focus-visible { background: var(--field); outline: none; }
+.list a:hover, .list a:focus-visible { background: var(--field); }
+
+/* The page's ring, inside the row: the list cuts off what is outside its rounded corners. */
+.list a:focus-visible { outline-offset: -2px; }
 
 .list .title { font-weight: 500; overflow-wrap: anywhere; }
 
