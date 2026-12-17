@@ -791,7 +791,9 @@ body:not([data-open]) .board > #section-status { display: block; }
   color: var(--moon);
 }
 
-/* One which takes something away turns ember. */
+/* One which takes something away is ember before it's touched, as a Remove button is. */
+.icon-button.danger { color: var(--ember); }
+
 .icon-button.danger:hover {
   background: rgba(255, 144, 119, 0.12);
   color: var(--ember);
@@ -2047,7 +2049,7 @@ input[type="range"].warmth::-moz-range-progress { background: transparent; }
   gap: 8px;
 }
 
-/* Delete stands apart from the rest, on the far side. */
+/* Remove stands apart from the rest, on the far side. */
 .editor-buttons .danger { margin-right: auto; }
 
 /* One which takes something away is ember before it's touched, as a phone has no hover to say so. */
