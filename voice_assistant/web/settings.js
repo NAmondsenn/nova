@@ -623,8 +623,9 @@ async function send(path, body, within = CHANGE_WITHIN) {
 }
 
 // Sends a change, says how it went, and shows the page as it is now - or, as reload,
-// the part of it which changed. `within` is as send's.
-async function change(path, body, reload = load, within = CHANGE_WITHIN) {
+// the part of it which changed. `within` is as send's. `toasted` says whether the answer is said in a
+// toast, given the result: not where the caller says it in a place which stays, as the save bar does.
+async function change(path, body, reload = load, within = CHANGE_WITHIN, toasted = () => true) {
   let result;
   try {
     result = await send(path, body, within);
@@ -633,7 +634,7 @@ async function change(path, body, reload = load, within = CHANGE_WITHIN) {
   }
   const message = result.message || (result.success ? "Done." : "That didn't work.");
   if (result.undo) undoToast(message, result.undo, reload);
-  else toast(message, result.success);
+  else if (toasted(result)) toast(message, result.success);
   await reload();
   return result;
 }
@@ -4743,8 +4744,11 @@ function setUpSettings() {
     // Raising an approval setting, or changing where the phone's approvals go, needs his OK, which the save waits for.
     const raised = changed.some((input) => (input.name.startsWith("approvals.") && Number(input.value) > Number(input.dataset.saved))
       || input.name === "ntfy.phone" || input.name === "ntfy.url");
+    // Said once: in the bar, which stays beside Restart Nova, or with what's still unsaved after a failure;
+    // in a toast only when the bar goes, everything used straight away.
     const result = await whileAsking(document.getElementById("unsaved"), raised ? checkWords() : null,
-      () => change("/api/settings", { changes }, load, raised ? approvalWithin() : CHANGE_WITHIN), countChanges);
+      () => change("/api/settings", { changes }, load, raised ? approvalWithin() : CHANGE_WITHIN,
+                   (answer) => answer.success && !answer.restart_needed), countChanges);
     if (result.success) {
       for (const input of changed) input.dataset.saved = valueOf(input);
       offerRestart = Boolean(result.restart_needed);
@@ -4759,7 +4763,7 @@ function setUpSettings() {
         document.getElementById(open ? `${open}-title` : "find").focus({ preventScroll: true });
       }
     } else {
-      // In the save bar too, where it's still in view once the toast has gone.
+      // In the save bar, which stays while the changes are still unsaved.
       const unsaved = document.getElementById("unsaved");
       unsaved.textContent = result.message || "That didn't work.";
       unsaved.classList.add("bad");

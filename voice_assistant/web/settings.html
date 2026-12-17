@@ -531,10 +531,11 @@
 
   <!-- The one save bar, for the settings in every section: each setting's input is part of this form
        by its form attribute, wherever settings.js draws it. Fixed to the bottom of the screen, and
-       shown by settings.js while anything is changed and unsaved or a restart is offered. -->
+       shown by settings.js while anything is changed and unsaved or a restart is offered. Its line is
+       read out as it changes, as it is where a save which leaves the bar up is answered. -->
   <form class="save-form" id="settings" novalidate hidden>
     <div class="save-bar">
-      <p id="unsaved">Nothing's changed yet.</p>
+      <p id="unsaved" aria-live="polite">Nothing's changed yet.</p>
       <button type="submit" class="button" id="save-settings" disabled>Save settings</button>
       <button type="button" class="button" id="restart-now" hidden>Restart Nova</button>
     </div>

@@ -575,6 +575,31 @@ test("a save which fails says so in the bar, which stays", async () => {
   assert.equal(shown.node("unsaved").classes.has("bad"), true);
 });
 
+test("a save's sentence is said once: in the bar while the bar stays, else in a toast", async () => {
+  // It was said in both at once, 60 pixels apart.
+  const waits = page({ saved: { success: true, message: "Saved. Some of it waits.", restart_needed: true } });
+  await arrived(waits);
+  waits.typed("football.kickoff_minutes", "20");
+  await waits.submit();
+  assert.equal(waits.said(), "Saved. Some of it waits.");
+  assert.equal(waits.node("toast").textContent, "");
+
+  const refused = page({ saved: { success: false, message: "Nova said no." } });
+  await arrived(refused);
+  refused.typed("football.kickoff_minutes", "20");
+  await refused.submit();
+  assert.equal(refused.said(), "Nova said no.");
+  assert.equal(refused.node("toast").textContent, "");
+
+  // Used straight away, the bar goes, so the toast says it.
+  const used = page({ saved: { success: true, message: "Saved. It's used straight away.", restart_needed: false } });
+  await arrived(used);
+  used.typed("football.kickoff_minutes", "20");
+  await used.submit();
+  assert.equal(used.node("settings").hidden, true);
+  assert.equal(used.node("toast").textContent, "Saved. It's used straight away.");
+});
+
 test("the quiet hours are in Notifications, with their ids, and say so when the two are the same", async () => {
   const quiet = [timeOf("ntfy.quiet_from", "23:00"), timeOf("ntfy.quiet_until", "07:00")];
   const shown = page({ state: { ...STATE, settings: quiet } });
