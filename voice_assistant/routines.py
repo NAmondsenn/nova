@@ -396,5 +396,5 @@ class Routines:
                 logger.error(f"Couldn't save the routines: {e}")
                 return {"success": False, "message": "Couldn't remove that. Recent problems, under Status, says why."}
             self._routines = routines
-        logger.info(f"Deleted the {gone['name']} routine", extra=TRANSCRIPT)
+        logger.info(f"Removed the {gone['name']} routine", extra=TRANSCRIPT)
         return {"success": True, "message": f"Removed {gone['name']}."}
