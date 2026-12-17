@@ -142,8 +142,8 @@ def test_forgetting_which_cant_be_saved_says_so_and_forgets_nothing(memory, monk
         raise OSError("No space left on device")
 
     monkeypatch.setattr(memory, "_save", full)
-    assert memory.forget("that I work at tesco") == {"success": False, "message": "Sorry, I couldn't forget that."}
-    assert memory.forget_everything() == {"success": False, "message": "Sorry, I couldn't forget that."}
+    assert memory.forget("that I work at tesco") == {"success": False, "message": "I couldn't forget that."}
+    assert memory.forget_everything() == {"success": False, "message": "I couldn't forget that."}
     assert memory.facts() == ["You work at Tesco."]
 
 
@@ -224,7 +224,7 @@ def test_a_full_memory_is_said_after_the_answer_not_in_its_place(memory, monkeyp
     monkeypatch.setattr(memory, "_save", no_room)
     unsaved = ActionExecutor(memory=memory).execute(Action("remember", {"fact": "You're vegetarian."}))
     assert confirm([unsaved], fallback="How about a risotto?") == (
-        [], ["How about a risotto?", "Sorry, I couldn't save that."])
+        [], ["How about a risotto?", "I couldn't save that."])
 
 
 def test_a_full_memory_isnt_offered_remember_and_claude_is_told_why(memory, monkeypatch):

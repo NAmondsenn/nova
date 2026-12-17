@@ -932,12 +932,12 @@ class ActionExecutor:
             # The model can ask for any tool by name, offered or not, so one it made up
             # is refused here.
             logger.warning(f"Unknown tool: {action.tool}")
-            return ActionResult(False, "Sorry, I don't know how to do that yet.")
+            return ActionResult(False, "I don't know how to do that yet.")
         if action.from_model and not method.tool["for_model"]:
             # Nor can it run one it wasn't offered: control_home passes free text on to
             # Assist, and only the local commands and the offline fallback may use it.
             logger.warning(f"Refused {action.tool}, which the model isn't offered")
-            return ActionResult(False, "Sorry, I can't do that.")
+            return ActionResult(False, "I can't do that.")
         if not self._available(method):
             needs = method.tool["needs"]
             return ActionResult(False, self._unavailable(needs if isinstance(needs, str) else needs[0]))

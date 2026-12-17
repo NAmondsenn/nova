@@ -383,7 +383,7 @@ def test_volume_is_feishins(make_player):
     satellite.push(state(volume=12))
     assert player.get_volume() == 12
     assert player.set_volume(150)["message"] == "Music volume 100 percent."
-    assert player.set_volume("loud") == {"success": False, "message": "Sorry, I didn't catch what to set it to."}
+    assert player.set_volume("loud") == {"success": False, "message": "I didn't catch what to set it to."}
 
 
 # Reading what plays

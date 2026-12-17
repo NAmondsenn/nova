@@ -3106,7 +3106,7 @@ def test_claude_cant_press_the_pcs_button_itself():
     executor = ActionExecutor(pc=pc)
     assert "press_pc_button" not in {schema["name"] for schema in executor.tool_schemas()}
     result = executor.execute(Action("press_pc_button", {"action": "off"}, from_model=True))
-    assert (result.ok, result.say) == (False, "Sorry, I can't do that.")
+    assert (result.ok, result.say) == (False, "I can't do that.")
     assert pc.asked == []
     # The yes, which only the conversation gives - at the PC pressed once the chime has played. Nothing else.
     assert executor.execute(Action("press_pc_button", {"action": "off"})).confirm == "chime"
@@ -3274,7 +3274,7 @@ def test_only_the_users_yes_can_request_without_checking(make_executor, download
     assert "download_music" in names_offered and "request_download" not in names_offered
 
     result = executor.execute(Action("request_download", {"query": "Gooba"}, from_model=True))
-    assert (result.ok, result.say) == (False, "Sorry, I can't do that.")
+    assert (result.ok, result.say) == (False, "I can't do that.")
     assert downloads.started == []
 
     # The yes, which only the conversation gives.
@@ -4209,7 +4209,7 @@ def test_mac_power_is_not_offered_to_claude():
     executor = ActionExecutor(computer=computer, satellite="mac", conversation=conversation)
     assert "mac_power" not in {schema["name"] for schema in executor.tool_schemas()}
     result = executor.execute(Action("mac_power", {"action": "off"}, from_model=True))
-    assert (result.ok, result.say) == (False, "Sorry, I can't do that.") and powered == []
+    assert (result.ok, result.say) == (False, "I can't do that.") and powered == []
     # The local rules' and the yes to its question - asking first only in a conversation at the Mac.
     assert executor.execute(Action("mac_power", {"action": "lock"})).confirm == "chime"
     conversation.start("mac")

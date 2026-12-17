@@ -518,7 +518,7 @@ def test_speech_with_no_words_heard_in_it_is_said_so(brain, connect, make_sessio
     feed.end()
 
     assert session._handle_interaction(feed, timeline=timeline) is None
-    assert brain.tts.said == ["Sorry, I didn't catch that."]
+    assert brain.tts.said == ["I didn't catch that."]
     assert timeline.notes["outcome"] == "nothing_transcribed"
     assert [message["name"] for message in pi.messages("play_sound")] == ["listening.wav"]
     # Told how the recording ended, so it can hear the words again without the
@@ -541,7 +541,7 @@ def test_only_the_wake_word_heard_is_said_so_rather_than_asked_of_claude(brain, 
 
     assert session._handle_interaction(feed, timeline=FakeTimeline()) is None
     assert session.conversation.heard == []
-    assert brain.tts.said == ["Sorry, I didn't catch that."]
+    assert brain.tts.said == ["I didn't catch that."]
 
 
 def test_speech_to_text_failing_is_said_to_have_gone_wrong(brain, connect, make_session):
@@ -4538,7 +4538,7 @@ def test_not_for_me_with_nothing_playing_here_is_said_to_be_not_caught(brain, co
     session, _, run, held = _film_heard(brain, connect, make_session, monkeypatch,
                                         [("media_player.radio", "Radio", "Kitchen", "devradio", None)])
     assert "Playing" not in session.llm.client.requests[0]["messages"][-1]["content"]
-    assert run == [] and brain.tts.said == ["Sorry, I didn't catch that."]
+    assert run == [] and brain.tts.said == ["I didn't catch that."]
     assert held == ["hold", "release"]
 
 
@@ -5842,7 +5842,7 @@ def test_a_noise_between_turns_is_asked_of_the_second_model_but_not_heard_again(
     # request the wake word began is.
     assert turn(open_turn=True, follow_up=True) == 3
     assert turn(open_turn=True, pressed=True) == 5
-    assert turn() == 7 and brain.tts.said == ["Sorry, I didn't catch that."]
+    assert turn() == 7 and brain.tts.said == ["I didn't catch that."]
 
 
 def test_a_command_mid_conversation_runs_locally(brain, connect, make_session, monkeypatch):
@@ -6075,7 +6075,7 @@ def test_a_turn_of_a_word_before_nova_or_over_is_heard_whole(brain, connect, mak
 
 def test_an_answer_and_a_press_have_no_wake_word_misheard_in_front_either(brain, connect, make_session):
     # Only a recording the wake word began can hold the end of it: "No, Nova." in answer to a question was
-    # dropped, with "Sorry, I didn't catch that." after it had been heard three more times.
+    # dropped, with "I didn't catch that." after it had been heard three more times.
     satellite, pi = connect()
     session = make_session(satellite)
     session.conversation = ScriptedConversation(Reply(say="Shall I?", listen_again=True), Reply(say="Okay."),

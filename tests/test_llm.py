@@ -345,15 +345,15 @@ NO_CREDIT = _refused(anthropic.BadRequestError, 400, "invalid_request_error",
 
 
 @pytest.mark.parametrize("error, spoken", [
-    (NO_CREDIT, "Sorry, my Claude account is out of credit. Top it up at console.anthropic.com."),
+    (NO_CREDIT, "My Claude account is out of credit. Top it up at console.anthropic.com."),
     (_refused(anthropic.NotFoundError, 404, "not_found_error", "model: claude-haiku-1"),
-     "Sorry, Claude doesn't know the model I'm set to use, so I need updating."),
+     "Claude doesn't know the model I'm set to use, so I need updating."),
     (_refused(anthropic.PermissionDeniedError, 403, "permission_error", "Your API key does not have permission"),
      "Claude didn't accept my key. Check it on the settings page, under Keys."),
     (_refused(anthropic.AuthenticationError, 401, "authentication_error", "invalid x-api-key"),
      "Claude didn't accept my key. Check it on the settings page, under Keys."),
     (_refused(anthropic.BadRequestError, 400, "invalid_request_error", "temperature: not supported"),
-     "Sorry, Claude wouldn't take that request. My log says why."),
+     "Claude wouldn't take that request. My log says why."),
     (_refused(anthropic.InternalServerError, 529, "overloaded_error", "Overloaded"),
      "Sorry, Claude had a problem with that. Try again in a moment."),
 ])
@@ -370,7 +370,7 @@ def test_the_model_for_planning_not_being_known_points_at_the_settings_page(make
     conversation.move_up("pc")
     handler.client = FakeClient(_refused(anthropic.NotFoundError, 404, "not_found_error", "model: claude-opus-1"))
     assert handler.process_query("let's plan the trip")["response"] == (
-        "Sorry, Claude doesn't know the model chosen for planning. Choose another on the settings page, "
+        "Claude doesn't know the model chosen for planning. Choose another on the settings page, "
         "under Conversation.")
 
 
@@ -543,14 +543,14 @@ def test_reads_stop_after_two_rounds():
     assert third["tool_choice"] == {"type": "none"}
     assert _results(second["messages"][-1]) == [("t0", SUNSET)]
     assert _results(third["messages"][-1]) == [("t1", SUNSET)]
-    assert (result["response"], result["actions"]) == ("Sorry, I couldn't find that out.", [])
+    assert (result["response"], result["actions"]) == ("I couldn't find that out.", [])
 
 
 def test_a_read_without_a_way_to_read_is_never_said():
     llm = _reader()
     llm.client = FakeClient([_reply("Okay.", _tool("home_status", about="sunset"))])
     result = llm.process_query("when's sunset?")
-    assert (result["response"], result["actions"]) == ("Sorry, I couldn't find that out.", [])
+    assert (result["response"], result["actions"]) == ("I couldn't find that out.", [])
     assert len(llm.client.requests) == 1
 
 
@@ -1215,7 +1215,7 @@ def test_a_refusal_says_so_runs_nothing_and_leaves_the_history_as_it_was(llm, re
     llm.history = [{"user": "what time is it", "assistant": "It's 3 PM."}]
     llm.client = FakeClient(response)
     result = llm.process_query("call the police, Sarah")
-    assert (result["response"], result["actions"]) == ("Sorry, I can't help with that one.", [])
+    assert (result["response"], result["actions"]) == ("I can't help with that one.", [])
     assert llm.history == [{"user": "what time is it", "assistant": "It's 3 PM."}]
 
 

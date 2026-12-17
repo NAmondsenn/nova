@@ -140,7 +140,7 @@ class VolumeControl:
         try:
             percent = float(percent)
         except (TypeError, ValueError):
-            return {"success": False, "message": "Sorry, I didn't catch what to set it to."}
+            return {"success": False, "message": "I didn't catch what to set it to."}
 
         self._levels[category] = self._clamp(percent / 100.0)
         self._save()
@@ -171,7 +171,7 @@ class VolumeControl:
         try:
             change_percent = float(change_percent)
         except (TypeError, ValueError):
-            return {"success": False, "message": "Sorry, I didn't catch how much by."}
+            return {"success": False, "message": "I didn't catch how much by."}
 
         return self.set(category, self.percent(category) + change_percent)
 

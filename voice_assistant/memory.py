@@ -106,7 +106,7 @@ class Memory:
                 self._save(facts)
             except OSError as e:
                 logger.error(f"Couldn't save what I remember: {e}")
-                return {"success": False, "message": "Sorry, I couldn't save that."}
+                return {"success": False, "message": "I couldn't save that."}
             self._facts = facts
         logger.info(f"Remembered: {fact}", extra=TRANSCRIPT)
         return {"success": True, "message": "I'll remember that.", "note": True}
@@ -137,7 +137,7 @@ class Memory:
                 self._save(facts)
             except OSError as e:
                 logger.error(f"Couldn't save what I remember: {e}")
-                return {"success": False, "message": "Sorry, I couldn't forget that."}
+                return {"success": False, "message": "I couldn't forget that."}
             self._facts = facts
         logger.info(f"Forgot: {forgotten}", extra=TRANSCRIPT)
         return {
@@ -171,7 +171,7 @@ class Memory:
                 self._save(facts)
             except OSError as e:
                 logger.error(f"Couldn't save what I remember: {e}")
-                return {"success": False, "message": "Sorry, I couldn't put it back."}
+                return {"success": False, "message": "I couldn't put it back."}
             self._facts = facts
         logger.info(f"Put back: {fact}", extra=TRANSCRIPT)
         return {"success": True, "message": "Put it back."}
@@ -192,7 +192,7 @@ class Memory:
                 self._save([])
             except OSError as e:
                 logger.error(f"Couldn't save what I remember: {e}")
-                return {"success": False, "message": "Sorry, I couldn't forget that."}
+                return {"success": False, "message": "I couldn't forget that."}
             count, self._facts = len(self._facts), []
             for copy in copies:
                 try:

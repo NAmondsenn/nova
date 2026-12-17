@@ -60,14 +60,14 @@ class ClockRequests:
             try:
                 duration_seconds = seconds_until(at)
             except ValueError:
-                return {"success": False, "message": "Sorry, I didn't catch what time for."}
+                return {"success": False, "message": "I didn't catch what time for."}
             if duration_seconds <= 0:
                 return {"success": False, "message": "That time has already passed."}
 
         try:
             duration_seconds = int(duration_seconds)
         except (TypeError, ValueError):
-            return {"success": False, "message": "Sorry, I didn't catch how long for."}
+            return {"success": False, "message": "I didn't catch how long for."}
 
         if duration_seconds <= 0:
             return {"success": False, "message": "That timer needs to be longer than nothing."}
@@ -171,7 +171,7 @@ class ClockRequests:
 
         remaining = pending["due_at"] - time.time()
         if remaining <= 0:
-            return {"success": False, "message": "Sorry, that reminder's time has already passed."}
+            return {"success": False, "message": "That reminder's time has already passed."}
 
         return self.set_timer(remaining, label, is_reminder=True, satellite=pending["satellite"])
 
@@ -370,7 +370,7 @@ class ClockRequests:
         try:
             hour, minute = int(hour), int(minute)
         except (TypeError, ValueError):
-            return {"success": False, "message": "Sorry, I didn't catch what time for."}
+            return {"success": False, "message": "I didn't catch what time for."}
 
         if not (0 <= hour <= 23 and 0 <= minute <= 59):
             return {"success": False, "message": "That's not a real time."}
@@ -382,7 +382,7 @@ class ClockRequests:
             repeat = parse_repeat(repeat)
         except ValueError:
             logger.info(f"Couldn't read the repeat pattern {repeat!r}, asking")
-            return {"success": False, "message": "Sorry, which days should that alarm repeat on?"}
+            return {"success": False, "message": "Which days should that alarm repeat on?"}
 
         due_at = self._next_occurrence(hour, minute, repeat)
 

@@ -60,13 +60,13 @@ STOPPED_SHORT = ("max_tokens", "refusal")
 # Said for a refusal, whatever it held. Asking again would only send the same words to the
 # same refusal, so it doesn't say to - and the exchange isn't kept, or the refused words would
 # go with every request after it.
-REFUSED = "Sorry, I can't help with that one."
+REFUSED = "I can't help with that one."
 
 # Said when Claude read something but said nothing of it - what was read is never said
 # itself, as entity ids read out are no answer. Also when a read was asked for but dropped,
 # with nothing else said or done - though not from a response that stopped short, which
 # says DIDNT_WORK unless something was read before it.
-COULDNT_FIND_OUT = "Sorry, I couldn't find that out."
+COULDNT_FIND_OUT = "I couldn't find that out."
 
 # Said when a response stopped short or was empty and nothing was read. What was asked
 # may well have been a command ("set a timer for 20 minutes"), so it says to ask again
@@ -1170,16 +1170,16 @@ class LLMHandler:
             return "Sorry, Claude is asking me to slow down. Try again in a minute."
         if isinstance(error, anthropic.NotFoundError):
             if planning:
-                return ("Sorry, Claude doesn't know the model chosen for planning. Choose another on the settings page, "
+                return ("Claude doesn't know the model chosen for planning. Choose another on the settings page, "
                         "under Conversation.")
-            return "Sorry, Claude doesn't know the model I'm set to use, so I need updating."
+            return "Claude doesn't know the model I'm set to use, so I need updating."
         if isinstance(error, anthropic.APIStatusError):
             status = getattr(error, "status_code", None)
             # An empty balance is a 400 like any other, told apart only by what it says.
             if status == 400 and "credit" in str(error).lower():
-                return "Sorry, my Claude account is out of credit. Top it up at console.anthropic.com."
+                return "My Claude account is out of credit. Top it up at console.anthropic.com."
             if isinstance(status, int) and status < 500:
-                return "Sorry, Claude wouldn't take that request. My log says why."
+                return "Claude wouldn't take that request. My log says why."
             return "Sorry, Claude had a problem with that. Try again in a moment."
         return "Sorry, I couldn't get an answer from Claude. Try again in a moment."
 

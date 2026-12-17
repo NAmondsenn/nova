@@ -50,7 +50,7 @@ LIGHTS_TIMEOUT = 1.5
 
 # Said when Claude takes what it heard for speech from what's playing, while it was told
 # nothing plays - as when nothing was caught at all.
-NOT_CAUGHT = "Sorry, I didn't catch that."
+NOT_CAUGHT = "I didn't catch that."
 
 # Said for a routine's step which would shut down or restart a computer - one rule, however the step is worded
 # and whether or not it would have asked first, as a routine may run by itself with nobody there.
@@ -62,7 +62,7 @@ POWER_TOOLS = ("pc_power", "press_pc_button", "mac_power", "offer_pc_power")
 OFFER_NOT_IN_A_ROUTINE = "A routine can't stop to ask, so the PC was left as it was."
 
 # Said for an action which raised - see Conversation._execute.
-COULDNT_DO = "Sorry, I couldn't do that."
+COULDNT_DO = "I couldn't do that."
 
 # A routine's steps by their place, as said when one of them fails - routines.MOST_STEPS of them.
 STEP_PLACES = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth")

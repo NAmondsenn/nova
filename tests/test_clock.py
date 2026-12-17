@@ -138,7 +138,7 @@ def test_a_reminder_can_be_set_for_a_clock_time(make_clock):
 
 
 @pytest.mark.parametrize("at, message", [
-    ("teatime", "Sorry, I didn't catch what time for."),
+    ("teatime", "I didn't catch what time for."),
     ("2020-01-01 09:00", "That time has already passed."),
 ])
 def test_a_time_which_cant_be_used_is_refused(make_clock, at, message):

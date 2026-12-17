@@ -369,7 +369,7 @@ class FeishinPlayer(NavidromeChooser):
         except (TypeError, ValueError):
             wanted = math.nan
         if not math.isfinite(wanted):
-            return {"success": False, "message": "Sorry, I didn't catch what to set it to."}
+            return {"success": False, "message": "I didn't catch what to set it to."}
         wanted = round(max(0.0, min(100.0, wanted)))
         problem = self._settable()
         if problem:

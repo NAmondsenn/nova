@@ -968,7 +968,7 @@ def test_a_pressed_conversation_is_never_taken_for_speech_from_whats_playing():
     conversation = _conversation(llm=llm, playing=playing)
     conversation.start(pressed=True)
     assert conversation.handle("turn the lights off").listen_again
-    assert conversation.handle("the bedroom", follow_up=True).say == "Sorry, I didn't catch that."
+    assert conversation.handle("the bedroom", follow_up=True).say == "I didn't catch that."
     assert llm.playing == [[], []] and playing.asked == 0
 
     # The next conversation, begun by the wake word, is as before.
@@ -981,12 +981,12 @@ def test_not_for_me_with_nothing_playing_is_taken_as_not_caught():
     llm = FakeLLM(NOT_FOR_ME)
     actions = FakeActions()
     reply = _conversation(llm=llm, actions=actions, playing=FakePlaying([])).handle("turn the lights off")
-    assert (reply.say, reply.sounds, reply.listen_again) == ("Sorry, I didn't catch that.", [], False)
+    assert (reply.say, reply.sounds, reply.listen_again) == ("I didn't catch that.", [], False)
     assert actions.run == [] and llm.remembered == [] and llm.recorded == []
 
 
 def test_not_for_me_without_anything_to_say_whats_playing_is_taken_as_not_caught():
-    assert _conversation(llm=FakeLLM(NOT_FOR_ME)).handle("turn the lights off").say == "Sorry, I didn't catch that."
+    assert _conversation(llm=FakeLLM(NOT_FOR_ME)).handle("turn the lights off").say == "I didn't catch that."
 
 
 def test_an_unfounded_not_for_me_is_noted_on_the_timeline():
@@ -1049,7 +1049,7 @@ def test_a_routines_steps_are_never_taken_for_whats_playing():
     evening = FakeRoutines({"name": "Evening", "phrases": ["evening"], "steps": ["is it sunny"]})
     llm = FakeLLM(NOT_FOR_ME)
     reply = _conversation(llm=llm, routines=evening, playing=FakePlaying(["Bedroom TV"])).handle("evening")
-    assert llm.playing == [[]] and reply.say == "Sorry, I didn't catch that."
+    assert llm.playing == [[]] and reply.say == "I didn't catch that."
 
 
 def test_a_routine_step_taken_for_whats_playing_leaves_the_turn_noted_as_the_routine():
@@ -1127,7 +1127,7 @@ def test_a_tool_which_raises_is_said_not_done_and_the_rest_of_the_turn_still_run
     with caplog.at_level(logging.ERROR):
         reply = _conversation(llm=llm, actions=actions).handle("set a timer, turn it up and pause")
     assert actions.run == ["set_timer", "set_volume", "control_playback"]
-    assert reply.say == "Timer set for 10 minutes. Sorry, I couldn't do that. Paused."
+    assert reply.say == "Timer set for 10 minutes. I couldn't do that. Paused."
     assert "set_volume" in caplog.text
 
 

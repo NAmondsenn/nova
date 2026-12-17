@@ -675,12 +675,12 @@ def test_a_refused_command_says_what_spotify_said_was_wrong(make_controller, err
 def test_anything_else_spotify_refuses_says_the_commands_own_sentence(make_controller):
     controller = make_controller(cached=SAVED)
     controller.sp = Refusing(SpotifyRefusal(500))
-    assert controller.play("Halo")["message"] == "Sorry, I couldn't start the music."
-    assert controller.play()["message"] == "Sorry, I couldn't find anything to play."
-    assert controller.pause()["message"] == "Sorry, I couldn't pause the music."
+    assert controller.play("Halo")["message"] == "I couldn't start the music."
+    assert controller.play()["message"] == "I couldn't find anything to play."
+    assert controller.pause()["message"] == "I couldn't pause the music."
     # A refusal for no Premium of something else is no sign of the account's.
     controller.sp = Refusing(SpotifyRefusal(403, "UNKNOWN"))
-    assert controller.skip()["message"] == "Sorry, I couldn't skip the song."
+    assert controller.skip()["message"] == "I couldn't skip the song."
 
 
 def test_playing_twice_doesnt_look_the_speaker_up_twice(make_controller):
