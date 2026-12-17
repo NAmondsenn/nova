@@ -108,6 +108,11 @@ RASPOTIFY_KEY_SHA256="36dd5aadd073950d55c404f0e0c6c2e0555259bf38bd8b6448c35591a3
 SYSTEMD_RUNNING="/run/systemd/system"
 OS_RELEASE="/etc/os-release"
 
+# The satellite's shared audio, which setup writes, and where the kernel says what each sound
+# card takes.
+ASOUND_CONF="/etc/asound.conf"
+ASOUND_PROC="/proc/asound"
+
 # These can come from the environment, as steps run as another user (see run_steps) are
 # given what was chosen on the command line that way - see ROLE.
 ASSUME_YES="${NOVA_SETUP_ASSUME_YES:-false}"
@@ -799,6 +804,93 @@ EOF
     done_ "openWakeWord models are in place"
 }
 
+# What a USB sound card takes for playing or recording, as the kernel lists it in the card's
+# stream0: "RATE FORMAT CHANNELS", e.g. "48000 S16_LE 2". ALSA's dmix and dsnoop, which the
+# shared audio is, open the card with exactly the channels written, so a microphone which only
+# offers stereo can't be opened as mono, nor a mono speaker as stereo. Of the settings the card
+# offers, the one with the channels wanted (2 to play, 1 to record) comes first, then one with
+# 48 kHz, then 16 bits; with no 48 kHz, its highest rate. Nothing, and a failure, where there's
+# no stream0 - a card which isn't USB - or nothing in it the shared audio can take.
+#
+#   card_offer CARD Playback|Capture CHANNELS_WANTED
+card_offer() {
+    awk -v section="$2:" -v wanted="$3" '
+        $0 == section { inside = 1; next }
+        /^[A-Za-z].*:$/ { inside = 0 }
+        !inside { next }
+        $1 == "Altset" && $2 ~ /^[0-9]+$/ { n++ }
+        n && $1 == "Format:" { formats[n] = $0 " " }
+        n && $1 == "Channels:" { channels[n] = $2 }
+        n && $1 == "Rates:" { rates[n] = $0 }
+        END {
+            split("S16_LE S24_3LE S32_LE S24_LE", known, " ")
+            for (i = 1; i <= n; i++) {
+                format = ""
+                for (k = 1; k <= 4; k++) {
+                    if (index(formats[i], " " known[k] " ")) { format = known[k]; break }
+                }
+                if (format == "" || channels[i] !~ /^[0-9]+$/ || channels[i] < 1) continue
+                line = rates[i]
+                sub(/^[^:]*:[ \t]*/, "", line)
+                rate = 0
+                if (line ~ /continuous/) {
+                    split(line, ends, /[^0-9]+/)
+                    rate = (ends[1] + 0 <= 48000 && ends[2] + 0 >= 48000) ? 48000 : ends[2] + 0
+                } else {
+                    count = split(line, listed, /[^0-9]+/)
+                    for (r = 1; r <= count; r++) {
+                        if (listed[r] + 0 == 48000) { rate = 48000; break }
+                        if (listed[r] + 0 > rate) rate = listed[r] + 0
+                    }
+                }
+                if (rate == 0) continue
+                score = (channels[i] == wanted) * 4 + (rate == 48000) * 2 + (format == "S16_LE")
+                if (!found || score > best || (score == best && channels[i] + 0 < chosen_channels + 0)) {
+                    found = 1; best = score
+                    chosen_rate = rate; chosen_format = format; chosen_channels = channels[i]
+                }
+            }
+            if (!found) exit 1
+            print chosen_rate, chosen_format, chosen_channels
+        }' "${ASOUND_PROC}/${1}/stream0" 2> /dev/null
+}
+
+# How a card's settings are said: "stereo, 48 kHz" for 2 channels at 48000.
+sound_words() {
+    local channels="$2 channels"
+    [ "$2" != 1 ] || channels="mono"
+    [ "$2" != 2 ] || channels="stereo"
+    awk -v channels="$channels" -v rate="$1" 'BEGIN { printf "%s, %g kHz\n", channels, rate / 1000 }'
+}
+
+# Opens the speaker and the microphone for a second each, through the shared audio just
+# written - silence out, and what's heard to nowhere - so a card which won't take what was
+# written is said now, rather than found when Nova can't speak or hear. Nova's satellite, if
+# it's running, holds both open with the settings from before, which the try would only join,
+# so it's stopped for that second and started again.
+try_shared_audio() {
+    local playback="$1" capture="$2" service running=false speaker=true microphone=true
+    service=$(satellite_service)
+    if systemctl --user is-active -q "$service" 2> /dev/null; then
+        running=true
+        systemctl --user stop "$service" || true
+    fi
+    timeout 10 aplay -q -D plug:shared_out -t raw -f S16_LE -r 48000 -c 2 -d 1 /dev/zero 2> /dev/null || speaker=false
+    timeout 10 arecord -q -D plug:shared_in -t raw -f S16_LE -r 16000 -c 1 -d 1 /dev/null 2> /dev/null || microphone=false
+    if [ "$running" = true ]; then
+        systemctl --user start "$service" || true
+    fi
+    if [ "$speaker" = true ] && [ "$microphone" = true ]; then
+        done_ "Both opened, so Nova can use them"
+    fi
+    if [ "$speaker" = false ]; then
+        problem "The speaker, ${playback}, wouldn't open, so Nova can't be heard. Check it's plugged in ('aplay -l' lists it), then run this again - if it still won't, try another speaker."
+    fi
+    if [ "$microphone" = false ]; then
+        problem "The microphone, ${capture}, wouldn't open, so Nova can't hear you. Check it's plugged in ('arecord -l' lists it), then run this again - if it still won't, try another microphone."
+    fi
+}
+
 # Lets the assistant and Spotify share the speaker and microphone. Without it, whichever
 # opens the sound card first locks the others out - and ALSA's own default output is
 # usually HDMI rather than the speaker.
@@ -816,10 +908,10 @@ write_asound_conf() {
         problem "Couldn't find a USB speaker and microphone - plug them in and run this again."
         return
     fi
-    if [ -f /etc/asound.conf ] && grep -q "pcm.shared_out" /etc/asound.conf; then
+    if [ -f "$ASOUND_CONF" ] && grep -q "pcm.shared_out" "$ASOUND_CONF"; then
         # One written before the shorter bursts is worth writing again.
         local again="n" question="/etc/asound.conf is already set up. Write it again? (y/n)"
-        if ! grep -q "period_size" /etc/asound.conf; then
+        if ! grep -q "period_size" "$ASOUND_CONF"; then
             again="y"
             question="/etc/asound.conf is from before Nova's shorter audio bursts. Write it again? (y/n)"
         fi
@@ -830,20 +922,35 @@ write_asound_conf() {
     fi
     playback=$(ask "Speaker card" "$playback")
     capture=$(ask "Microphone card" "$capture")
-    if [ -f /etc/asound.conf ]; then
-        sudo cp /etc/asound.conf "/etc/asound.conf.backup.$(date +%Y%m%d%H%M%S)"
+    local speaker microphone out_rate out_format out_channels in_rate in_format in_channels
+    if ! speaker=$(card_offer "$playback" Playback 2); then
+        speaker="48000 S16_LE 2"
+        echo "  Couldn't read what ${playback} takes, so it's set up for 48 kHz stereo, as most speakers take."
     fi
-    sudo tee /etc/asound.conf > /dev/null <<EOF
+    if ! microphone=$(card_offer "$capture" Capture 1); then
+        microphone="48000 S16_LE 1"
+        echo "  Couldn't read what ${capture} takes, so it's set up for 48 kHz mono, as most microphones take."
+    fi
+    read -r out_rate out_format out_channels <<< "$speaker"
+    read -r in_rate in_format in_channels <<< "$microphone"
+    if [ -f "$ASOUND_CONF" ]; then
+        sudo cp "$ASOUND_CONF" "${ASOUND_CONF}.backup.$(date +%Y%m%d%H%M%S)"
+    fi
+    sudo tee "$ASOUND_CONF" > /dev/null <<EOF
 # Lets several programs - Spotify playing music, the assistant speaking - share the
 # speaker and microphone at once, rather than whoever opens one first locking the
 # others out. ipc_perm 0666 lets the root-owned raspotify service share them too.
 #
-# Both work in 1024-frame (21ms) bursts. ALSA's own choice was 6000 (125ms), which
-# was how late the microphone's audio reached the wake word, and how long a sound
+# Both work in 1024-frame bursts (21ms at 48 kHz). ALSA's own choice was 6000 (125ms),
+# which was how late the microphone's audio reached the wake word, and how long a sound
 # Nova had stopped carried on playing - measured on the Pi, 130ms and 240ms
 # typically, against 50ms and under 200ms with these. The 8192-frame buffer behind
 # them is only slack, and adds no delay of its own. Changes here take effect once
 # everything using the speaker and microphone - Nova and raspotify - has restarted.
+#
+# The rate, format and channels of each are what its card said it takes, in
+# /proc/asound/<card>/stream0, when setup wrote this: dmix and dsnoop open a card
+# with exactly these channels.
 pcm.!default {
     type asym
     playback.pcm "plug:shared_out"
@@ -856,9 +963,9 @@ pcm.shared_out {
     ipc_perm 0666
     slave {
         pcm "hw:CARD=${playback},DEV=0"
-        rate 48000
-        format S16_LE
-        channels 2
+        rate ${out_rate}
+        format ${out_format}
+        channels ${out_channels}
         period_size 1024
         buffer_size 8192
     }
@@ -870,9 +977,9 @@ pcm.shared_in {
     ipc_perm 0666
     slave {
         pcm "hw:CARD=${capture},DEV=0"
-        rate 48000
-        format S16_LE
-        channels 1
+        rate ${in_rate}
+        format ${in_format}
+        channels ${in_channels}
         period_size 1024
         buffer_size 8192
     }
@@ -883,10 +990,12 @@ ctl.!default {
     card ${playback}
 }
 EOF
-    done_ "Speaker ${playback}, microphone ${capture} (the old one is kept as /etc/asound.conf.backup.*)"
+    done_ "Speaker ${playback} ($(sound_words "$out_rate" "$out_channels")), microphone ${capture} ($(sound_words "$in_rate" "$in_channels")) - the old file is kept as /etc/asound.conf.backup.*"
+    # Restarted before the try, so it opens the cards afresh too when it next plays.
     if systemctl is-active -q raspotify 2> /dev/null; then
         sudo systemctl restart raspotify
     fi
+    try_shared_audio "$playback" "$capture"
 }
 
 # Sets (or replaces) a key in /etc/raspotify/conf, whether it's currently missing,

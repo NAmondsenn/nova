@@ -3,7 +3,8 @@ Setup Script Test
 Checks setup.sh --new-password gives a set-up satellite the password the settings page
 made for it - replacing only that line of its .env, keeping the file private, and
 never showing the password - that setup sends the user to the page for one, and that
-the brain's second speech model, Parakeet, is downloaded and checked as Nemotron is -
+the brain's second speech model, Parakeet, is downloaded and checked as Nemotron is,
+that a satellite's shared audio is written for what its sound cards take and then tried -
 and that uninstall.sh leaves a brain alone, and takes raspotify's settings away with it.
 """
 
@@ -26,6 +27,10 @@ PASSWORD = "Abc_def-0123456789xyz"
 # shadows each, so a step which reaches one - as main would, if --new-password stopped being
 # caught - runs a stand-in which notes the call and fails, rather than a real install.
 INSTALLERS = ["sudo", "apt-get", "pip", "pip3", "curl", "wget", "tailscale", "timedatectl"]
+# Programs which would open a sound card - so play or record in the room the tests run in - or
+# change what the machine's sound or lingering is. Shadowed the same way, unless a test has put
+# a stand-in of its own there first.
+SOUND = ["aplay", "arecord", "speaker-test", "amixer", "alsactl", "loginctl"]
 
 
 def run_setup(tmp_path, command, stdin="", role="satellite", restart_fails=False, as_root=False,
@@ -65,6 +70,11 @@ def run_setup(tmp_path, command, stdin="", role="satellite", restart_fails=False
         stand_in = bin_directory / name
         stand_in.write_text(f'#!/bin/bash\necho "{name} $*" >> "{tmp_path / "installers.log"}"\nexit 1\n')
         stand_in.chmod(0o755)
+    for name in SOUND:
+        stand_in = bin_directory / name
+        if not stand_in.exists():
+            stand_in.write_text(f'#!/bin/bash\necho "{name} $*" >> "{tmp_path / "sound.log"}"\nexit 1\n')
+            stand_in.chmod(0o755)
     if as_root:
         # id is a program rather than a builtin, so one earlier on PATH is the one used.
         stand_in = bin_directory / "id"
@@ -1325,3 +1335,169 @@ def test_the_brains_install_puts_the_updater_in_place(tmp_path):
     assert "enable -q nova-backend" in calls and "enable -q --now nova-update.path" in calls
     assert calls.index("daemon-reload") < calls.index("enable -q --now nova-update.path")
     assert (data / "update").is_dir()
+
+
+# The Pi's shared audio: /etc/asound.conf, written for what the speaker and the microphone each
+# take, as their own /proc/asound/<card>/stream0 says - sample copies of which are in
+# tests/fixtures/asound - and then each opened for a second. No test here opens a sound card:
+# aplay and arecord are always stand-ins.
+
+CARDS = Path(__file__).parent / "fixtures" / "asound"
+HDMI = "card 0: vc4hdmi0 [vc4-hdmi-0], device 0: MAI PCM i2s-hifi-0 [MAI PCM i2s-hifi-0]\n"
+
+
+def card_line(number, card):
+    """A line of aplay -l or arecord -l for a USB card."""
+    return f"card {number}: {card} [{card}], device 0: USB Audio [USB Audio]\n"
+
+
+@pytest.mark.parametrize("card, direction, wanted, offer", [
+    # The owner's own kind: a stereo speaker and a mono microphone, both at 48 kHz.
+    ("Speaker", "Playback", 2, "48000 S16_LE 2"),
+    ("Mic", "Capture", 1, "48000 S16_LE 1"),
+    # What ALSA's dmix and dsnoop can't open with the settings written before: a microphone
+    # which only offers stereo, and a speaker which only offers mono.
+    ("StereoMic", "Capture", 1, "48000 S16_LE 2"),
+    ("MonoSpeaker", "Playback", 2, "48000 S16_LE 1"),
+    # A speakerphone whose microphone only offers 16 kHz.
+    ("Speakerphone", "Capture", 1, "16000 S16_LE 1"),
+    ("Speakerphone", "Playback", 2, "48000 S16_LE 2"),
+    # Two settings offered: the one in 16 bits, as before.
+    ("Interface", "Playback", 2, "48000 S16_LE 2"),
+    # A range of rates, which 48 kHz is in, and no 16-bit setting.
+    ("Interface", "Capture", 1, "48000 S24_3LE 2"),
+    # No 48 kHz at all.
+    ("HiFi", "Playback", 2, "44100 S32_LE 2"),
+])
+def test_the_shared_audio_is_chosen_from_what_each_card_offers(tmp_path, card, direction, wanted, offer):
+    result = run_setup(tmp_path, f'ASOUND_PROC="{CARDS}"; card_offer {card} {direction} {wanted}')
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == offer
+
+
+@pytest.mark.parametrize("card, direction", [("Broken", "Playback"), ("NoSuchCard", "Playback"), ("Speaker", "Capture")])
+def test_a_card_whose_offer_cant_be_read_gives_none(tmp_path, card, direction):
+    # A format the shared audio can't take, a card with no stream0 (one which isn't USB), and
+    # a direction the card hasn't.
+    result = run_setup(tmp_path, f'ASOUND_PROC="{CARDS}"; card_offer {card} {direction} 2')
+
+    assert result.returncode != 0
+    assert result.stdout.strip() == ""
+
+
+def safe_sudo(tmp_path):
+    """
+    A sudo, as a shell function, which runs what it's given - but only when every path in it is
+    in the test's own folder (or /dev/null), so a step which still names the real /etc is
+    refused and fails, rather than reaching the machine's own files.
+    """
+    return (f'sudo() {{ local word; for word in "$@"; do case "$word" in "{tmp_path}"/*|/dev/null) ;; '
+            f'/*) echo "refused: sudo $*" >> "{tmp_path / "refused.log"}"; return 1 ;; esac; done; "$@"; }}; ')
+
+
+def sound_step(tmp_path, playback, capture, speaker_opens=True, microphone_opens=True, nova_running=False,
+               before=None, stdin="", assume_yes=True):
+    """
+    Runs write_asound_conf against stand-ins: aplay -l and arecord -l list the cards given
+    (with the Pi's HDMI), /proc/asound is the sample cards, /etc/asound.conf a scratch file
+    (written with `before` first, if given), sudo runs what it's given, and aplay, arecord and
+    systemctl note each call in sound.log - aplay and arecord succeeding or failing as asked.
+
+    Returns:
+        The finished process, the scratch asound.conf, and what was asked of the stand-ins.
+    """
+    bin_directory = tmp_path / "bin"
+    bin_directory.mkdir(exist_ok=True)
+    log = tmp_path / "sound.log"
+    for name, cards, opens in (("aplay", playback, speaker_opens), ("arecord", capture, microphone_opens)):
+        listed = HDMI if name == "aplay" else ""
+        listed += "".join(card_line(number, card) for number, card in enumerate(cards, 1))
+        stand_in = bin_directory / name
+        stand_in.write_text(f'#!/bin/bash\nif [ "$1" = -l ]; then printf "%s" "{listed}"; exit 0; fi\n'
+                            f'echo "{name} $*" >> "{log}"\nexit {0 if opens else 1}\n')
+        stand_in.chmod(0o755)
+    conf = tmp_path / "etc" / "asound.conf"
+    conf.parent.mkdir(exist_ok=True)
+    if before is not None:
+        conf.write_text(before)
+    running = 0 if nova_running else 1
+    result = run_setup(tmp_path, f'ASOUND_CONF="{conf}"; ASOUND_PROC="{CARDS}"; ASSUME_YES={str(assume_yes).lower()}; '
+                                 + safe_sudo(tmp_path) +
+                                 f'systemctl() {{ echo "systemctl $*" >> "{log}"; case "$*" in '
+                                 f'*is-active*raspotify*) return 1 ;; *is-active*) return {running} ;; esac; }}; '
+                                 'write_asound_conf', stdin)
+    return result, conf, (log.read_text().splitlines() if log.exists() else [])
+
+
+def slave(conf, name):
+    """The slave block of one of the shared devices in an asound.conf, as {setting: value}."""
+    text = conf.read_text()
+    block = text[text.index(f"pcm.{name} {{"):]
+    block = block[block.index("slave {") + len("slave {"):block.index("}")]
+    return dict(line.split(None, 1) for line in block.strip().splitlines())
+
+
+def test_the_shared_audio_is_written_for_a_mono_speaker_and_a_stereo_only_microphone(tmp_path):
+    # Written for a stereo speaker and a mono microphone whatever the cards took, so neither of
+    # these could be opened - and setup gave both a tick.
+    result, conf, asked = sound_step(tmp_path, ["MonoSpeaker"], ["StereoMic"])
+
+    assert result.returncode == 0, result.stderr
+    speaker, microphone = slave(conf, "shared_out"), slave(conf, "shared_in")
+    assert speaker["pcm"] == '"hw:CARD=MonoSpeaker,DEV=0"' and microphone["pcm"] == '"hw:CARD=StereoMic,DEV=0"'
+    assert (speaker["channels"], speaker["rate"], speaker["format"]) == ("1", "48000", "S16_LE")
+    assert (microphone["channels"], microphone["rate"], microphone["format"]) == ("2", "48000", "S16_LE")
+    assert "Speaker MonoSpeaker (mono, 48 kHz), microphone StereoMic (stereo, 48 kHz)" in result.stdout
+    # update.sh's own check for a file from before the shorter bursts still finds it Nova's, and new.
+    assert "pcm.shared_out" in conf.read_text() and "period_size" in conf.read_text()
+
+
+def test_the_owners_own_kind_of_cards_get_what_they_had(tmp_path):
+    result, conf, asked = sound_step(tmp_path, ["Speaker"], ["Mic"])
+
+    assert result.returncode == 0, result.stderr
+    assert slave(conf, "shared_out")["channels"] == "2" and slave(conf, "shared_in")["channels"] == "1"
+    assert slave(conf, "shared_out")["rate"] == "48000" and slave(conf, "shared_in")["rate"] == "48000"
+
+
+def test_a_card_whose_offer_cant_be_read_gets_the_usual_settings_and_a_line_saying_so(tmp_path):
+    result, conf, asked = sound_step(tmp_path, ["Broken"], ["Mic"])
+
+    assert result.returncode == 0, result.stderr
+    assert (slave(conf, "shared_out")["channels"], slave(conf, "shared_out")["rate"]) == ("2", "48000")
+    assert "Couldn't read what Broken takes, so it's set up for 48 kHz stereo, as most speakers take." in result.stdout
+    assert "Couldn't read what Mic" not in result.stdout
+
+
+@pytest.mark.parametrize("speaker_opens, microphone_opens", [(True, True), (False, True), (True, False), (False, False)])
+def test_both_are_opened_for_a_second_and_one_which_wont_is_named(tmp_path, speaker_opens, microphone_opens):
+    # It gave a tick without opening either.
+    result, conf, asked = sound_step(tmp_path, ["Speaker"], ["Mic"], speaker_opens, microphone_opens)
+
+    assert result.returncode == 0, result.stderr
+    # Through the shared devices just written, a second each: silence out, and what's heard to nowhere.
+    played = [line for line in asked if line.startswith("aplay")]
+    recorded = [line for line in asked if line.startswith("arecord")]
+    assert len(played) == 1 and "-D plug:shared_out" in played[0] and "-d 1" in played[0] and "/dev/zero" in played[0]
+    assert len(recorded) == 1 and "-D plug:shared_in" in recorded[0] and "-d 1" in recorded[0] and "/dev/null" in recorded[0]
+    assert ("Both opened, so Nova can use them" in result.stdout) is (speaker_opens and microphone_opens)
+    assert ("The speaker, Speaker, wouldn't open" in result.stderr) is not speaker_opens
+    assert ("The microphone, Mic, wouldn't open" in result.stderr) is not microphone_opens
+
+
+def test_nova_running_is_stopped_for_the_try_and_started_again(tmp_path):
+    # Running, it holds both open with the settings from before, which the try would only join.
+    result, conf, asked = sound_step(tmp_path, ["Speaker"], ["Mic"], nova_running=True)
+
+    assert result.returncode == 0, result.stderr
+    order = [line.split()[0] if not line.startswith("systemctl") else line for line in asked
+             if not line.startswith("systemctl --user is-active") and "raspotify" not in line]
+    assert order == ["systemctl --user stop nova-satellite", "aplay", "arecord", "systemctl --user start nova-satellite"]
+
+
+def test_nova_not_running_is_left_so(tmp_path):
+    result, conf, asked = sound_step(tmp_path, ["Speaker"], ["Mic"])
+
+    assert result.returncode == 0, result.stderr
+    assert not any(" stop " in line or " start " in line for line in asked)

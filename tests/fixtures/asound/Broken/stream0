@@ -1,0 +1,9 @@
+Something at usb-xhci-hcd.1-3, full speed : USB Audio
+
+Playback:
+  Status: Stop
+  Interface 1
+    Altset 1
+    Format: SPECIAL_DSD
+    Channels: 2
+    Rates: 48000

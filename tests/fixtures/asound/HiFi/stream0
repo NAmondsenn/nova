@@ -1,0 +1,13 @@
+HiFi DAC at usb-xhci-hcd.1-2, high speed : USB Audio
+
+Playback:
+  Status: Stop
+  Interface 1
+    Altset 1
+    Format: S32_LE
+    Channels: 2
+    Endpoint: 0x01 (1 OUT) (ASYNC)
+    Rates: 44100
+    Data packet interval: 125 us
+    Bits: 32
+    Channel map: FL FR
