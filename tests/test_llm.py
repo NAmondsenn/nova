@@ -613,6 +613,23 @@ def test_claude_isnt_told_it_runs_locally_which_its_answers_dont(llm):
     assert "locally" not in prompt and "the assistant" not in prompt
 
 
+def test_claude_is_told_distances_in_the_unit_the_settings_page_has(llm, make_config):
+    # It was told miles "only", whatever "Distances said in" was set to.
+    assert "miles for distance and road speeds" in llm._system_prompt(False)
+    config = make_config(journeys={"distance_unit": "miles"})
+    set_up = LLMHandler(config=config, api_key=None)
+    assert "miles for distance and road speeds" in set_up._system_prompt(False)
+    # Read at each request, as a journey reads it, so a save on the page is used by the next one.
+    config.apply({("journeys", "distance_unit"): "km"})
+    told = set_up._system_prompt(False)
+    assert "kilometres for distance and road speeds" in told and "miles" not in told
+    # Everything else stays British.
+    assert "degrees Celsius" in told and "pounds sterling for money" in told and "Use British spelling." in told
+    # Anything else it holds is read as miles, as a journey reads it.
+    config.apply({("journeys", "distance_unit"): "furlongs"})
+    assert "miles for distance and road speeds" in set_up._system_prompt(False)
+
+
 def test_claude_is_always_told_about_not_for_me_so_the_cache_holds(llm):
     # Told only while something plays, the instructions and tools would change as a film
     # starts and stops, and be read through again in full.

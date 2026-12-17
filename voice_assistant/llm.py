@@ -553,6 +553,16 @@ class LLMHandler:
         return any(re.search(rf"\b{re.escape(trigger)}\b", lowered)
                    for trigger in self.WEB_SEARCH_TRIGGERS)
 
+    def _distances_in(self) -> str:
+        """
+        Returns:
+            The unit Claude is told to say a distance in: "kilometres" where the settings page's "Distances
+            said in" is km, else "miles" - read at each request, as a journey reads it. It is the one unit
+            with a setting: the rest of what the prompt says of units is British for every install.
+        """
+        unit = self.config.section("journeys").get("distance_unit") if self.config else None
+        return "kilometres" if unit == "km" else "miles"
+
     def _system_prompt(self, use_web_search: bool) -> str:
         """
         What the model is told about itself and how to answer. Nothing in it changes
@@ -603,7 +613,7 @@ class LLMHandler:
             "part they asked for - the time alone for 'what time is it', the date alone for 'what "
             "day is it'. Say dates the way they're spoken, such as 'Tuesday the 4th of August 2026'. "
             "Use UK units and conventions only: degrees Celsius for temperature, "
-            "miles for distance and road speeds, stones and pounds for body weight, kilograms and grams "
+            f"{self._distances_in()} for distance and road speeds, stones and pounds for body weight, kilograms and grams "
             "for other weights, litres and pints, and pounds sterling for money. Give dates as day then "
             "month, and use the 12-hour clock with AM / PM. Use British spelling. "
         )
