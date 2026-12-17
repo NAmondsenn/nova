@@ -75,7 +75,14 @@ if [ -n "${STUB_LOCKS_APPLICATIONS:-}" ]; then chmod 555 "$HOME/Applications"; f
 if [ -n "${STUB_TCCUTIL_FAILS:-}" ]; then exit 1; fi
 ''',
     "defaults": "",
-    "osascript": "",
+    # Asked to quit as macOS asks an app to, Nova turns a microphone it muted back on as it
+    # goes, and takes away the two files which say it had: with STUB_QUIT_WORKS, so does this.
+    "osascript": r'''
+if [ -n "${STUB_QUIT_WORKS:-}" ]; then
+    rm -f "$STUB_STATE/nova" "$HOME/Library/Application Support/Nova/data/mic_muted_until.json" \
+        "$HOME/Library/Application Support/Nova/data/mic_level_before_mute.json"
+fi
+''',
     # python.org's Python, which only ever makes the environment: its python3 is VENV_PYTHON.
     "python3.13": r'''
 if [ "$1" = -m ] && [ "$2" = venv ]; then
@@ -812,3 +819,189 @@ def test_a_repair_which_had_to_rebuild_nova_app_says_whether_its_permissions_sur
             "certificate, so macOS takes it for an app it hasn't met. Allow the microphone when it asks. Under System "
             "Settings, Privacy and Security, Accessibility, remove Nova with the minus button and add it again with +, "
             f"or run this: tccutil reset Accessibility {NEW_ID}") in adhoc.stdout
+
+
+REMOVE_SAID = "The brain still lets this Mac in: press Remove beside {} on the settings page, under Satellites."
+STAYS = "Python 3.13 and Apple's Command Line Tools, which Nova needed and didn't install, are left as they are."
+
+
+def installed(tmp_path, **made) -> Mac:
+    """A Mac with Nova installed by the installer and running, called study-mac by its brain."""
+    mac = Mac(tmp_path, **made)
+    done = mac.run(answers=f"\nstudy-mac\n{PASSWORD}\n")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert mac.running()
+    (mac.data / "logs").mkdir(parents=True, exist_ok=True)
+    (mac.data / "logs" / "satellite.log").write_text("a log\n")
+    (mac.data / "satellite_state.json").write_text("{}")
+    return mac
+
+
+def novas_files(mac) -> list:
+    """Everything of Nova's under the home folder."""
+    return sorted(str(path.relative_to(mac.home)) for path in mac.home.rglob("*")
+                  if "Nova" in str(path.relative_to(mac.home)) or path.parent == mac.agents)
+
+
+def test_with_no_nova_there_is_nothing_to_remove(tmp_path):
+    mac = Mac(tmp_path)
+    done = mac.run("uninstall.sh", answers="y\ny\n")
+    assert done.returncode == 0
+    assert done.stdout.strip() == "Nova isn't installed for this user, so there is nothing to remove."
+    assert {call.split(" ")[0] for call in mac.calls()} <= {"id"}
+
+
+@pytest.mark.parametrize("answers", ["", "\n", "n\n", "no\ny\n"])
+def test_nothing_is_removed_or_stopped_unless_yes_is_typed(tmp_path, answers):
+    mac = installed(tmp_path)
+    before = novas_files(mac)
+    done = mac.run("uninstall.sh", answers=answers)
+    assert done.returncode == 0
+    assert done.stdout.strip().endswith("Nothing was removed.")
+    assert novas_files(mac) == before and mac.running()
+    assert mac.calls("pkill") == [] and mac.calls("tccutil") == []
+    assert mac.loaded() == [NEW_ID + ".start", NEW_ID + ".update"]
+
+
+def test_nova_is_removed_and_its_settings_password_certificate_and_logs_kept_unless_asked_for(tmp_path):
+    # The README's removal by hand left macOS's own records of Nova behind: its permissions,
+    # which a later install would inherit, granted or refused, and its preferences.
+    mac = installed(tmp_path)
+    kept = {path: path.read_bytes() for path in (mac.config / "config.yaml", mac.config / ".env",
+                                                 mac.config / "signing-password",
+                                                 mac.data / "signing" / "nova-signing.keychain-db",
+                                                 mac.data / "logs" / "satellite.log")}
+    done = mac.run("uninstall.sh", answers="y\n\n")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not mac.running() and mac.loaded() == [] and mac.agent_files() == []
+    assert not mac.bundle.exists() and not mac.app.exists()
+    for path, was in kept.items():
+        assert path.read_bytes() == was
+    # Nothing else of Nova's is left: not what it saved, nor the update folder, nor the library it fetched.
+    assert sorted(path.name for path in mac.data.iterdir()) == ["logs", "signing"]
+    assert sorted(path.name for path in mac.base.iterdir()) == ["config", "data"]
+    # macOS is told to forget Nova's permissions and preferences, while Nova.app is still there to be found.
+    assert mac.calls("tccutil") == [f"tccutil reset All {NEW_ID}"] and mac.calls("defaults") == [f"defaults delete {NEW_ID}"]
+    assert NEW_ID in (mac.state / "tccutil-saw").read_text()
+    uid = os.getuid()
+    calls = mac.calls()
+    order = [next(index for index, call in enumerate(calls) if call.startswith(start)) for start in (
+        "pkill", f"launchctl bootout gui/{uid}/{NEW_ID}", f"tccutil reset All {NEW_ID}")]
+    assert order == sorted(order)
+    assert sorted(call for call in calls if " bootout " in call) == sorted(
+        f"launchctl bootout gui/{uid}/{label}" for label in labels(NEW_ID))
+    said = done.stdout.splitlines()
+    assert said[-3:] == ["Nova is removed from this Mac.", STAYS, REMOVE_SAID.format("study-mac")]
+    assert mac.calls("security") == [] and mac.calls("osascript") == []
+
+
+def test_asked_for_everything_goes_and_nothing_of_nova_is_left_under_the_home_folder(tmp_path):
+    mac = installed(tmp_path)
+    keychain = mac.data / "signing" / "nova-signing.keychain-db"
+    done = mac.run("uninstall.sh", answers="yes\nYES\n")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert novas_files(mac) == []
+    assert not mac.base.exists() and not mac.bundle.exists()
+    assert mac.calls("security") == [f"security delete-keychain {keychain}"]
+    assert done.stdout.splitlines()[-3:] == ["Nova is removed from this Mac.", STAYS, REMOVE_SAID.format("study-mac")]
+    # Somebody else's folders are where they were.
+    assert (mac.home / "Applications").is_dir() and mac.agents.is_dir()
+
+
+def test_run_from_the_copy_an_install_keeps_it_removes_itself_and_finishes(tmp_path):
+    mac = installed(tmp_path)
+    copy = mac.app / "scripts" / "mac" / "uninstall.sh"
+    assert copy.exists()
+    done = subprocess.run(["bash", str(copy)], cwd=str(mac.tmp), env=mac.env(), input="y\ny\n", capture_output=True,
+                          text=True, timeout=120)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert novas_files(mac) == [] and done.stdout.splitlines()[-1] == REMOVE_SAID.format("study-mac")
+
+
+MUTE_SAID = ("Nova had this Mac's microphone muted and couldn't turn it back on as it went: open System Settings, Sound, "
+             "Input, and move Input volume up.")
+
+
+def test_a_microphone_nova_muted_is_turned_back_on_by_asking_nova_to_quit_as_macos_does(tmp_path):
+    # Stopped as an update stops it, Nova keeps the mute for the next Nova, and there is none:
+    # the Mac's input volume stayed at 0 for every app, with the level it had been at removed.
+    mac = installed(tmp_path)
+    (mac.data / "mic_muted_until.json").write_text("{}")
+    (mac.data / "mic_level_before_mute.json").write_text("{}")
+    done = mac.run("uninstall.sh", answers="y\n\n", STUB_QUIT_WORKS="1")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert mac.calls("osascript") == [f'osascript -e tell application id "{NEW_ID}" to quit']
+    # Before anything else stops it, and with nothing left for the plain stop to do.
+    assert mac.calls("pkill") == []
+    assert MUTE_SAID not in done.stdout
+    assert "If macOS asks whether Terminal may control Nova, allow it." in done.stdout
+
+
+def test_a_microphone_still_muted_at_the_end_is_said_with_where_to_turn_it_up(tmp_path):
+    mac = installed(tmp_path)
+    (mac.data / "mic_muted_until.json").write_text("{}")
+    # Nova didn't quit when asked (macOS wasn't allowed to pass it on): it is stopped the plain way.
+    done = mac.run("uninstall.sh", answers="y\n\n")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert len(mac.calls("osascript")) == 1 and len(mac.calls("pkill")) >= 1 and not mac.running()
+    assert MUTE_SAID in done.stdout.splitlines()
+    # And one which wasn't running to be asked.
+    other = installed(tmp_path / "stopped")
+    (other.state / "nova").unlink()
+    (other.data / "mic_level_before_mute.json").write_text("{}")
+    done = other.run("uninstall.sh", answers="y\n\n")
+    assert done.returncode == 0 and other.calls("osascript") == []
+    assert MUTE_SAID in done.stdout.splitlines()
+
+
+def test_a_mac_under_an_earlier_id_is_removed_by_the_id_it_has(tmp_path):
+    mac = installed(tmp_path, nova_id=OTHER_ID)
+    mac.code_gives(NEW_ID)
+    done = mac.run("uninstall.sh", answers="y\ny\n")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert novas_files(mac) == [] and mac.loaded() == []
+    assert mac.calls("tccutil") == [f"tccutil reset All {OTHER_ID}"]
+    assert NEW_ID not in mac.log.read_text()
+
+
+def test_agents_of_another_id_which_run_nova_go_too_and_nobody_elses_does(tmp_path):
+    mac = installed(tmp_path)
+    nova = mac.bundle / "Contents" / "MacOS" / "Nova"
+    for label in labels(OTHER_ID):
+        (mac.agents / f"{label}.plist").write_text(f"<plist><string>{label}</string><string>{nova}</string></plist>\n")
+    (mac.agents / "com.example.other.plist").write_text("<plist><string>/usr/bin/true</string></plist>\n")
+    done = mac.run("uninstall.sh", answers="y\n\n")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert mac.agent_files() == ["com.example.other.plist"]
+    # macOS is told to forget both ids it could know this Nova by.
+    assert sorted(mac.calls("tccutil")) == sorted([f"tccutil reset All {NEW_ID}", f"tccutil reset All {OTHER_ID}"])
+
+
+def test_nothing_is_removed_while_an_update_is_being_installed_or_nova_wont_stop(tmp_path):
+    mac = installed(tmp_path)
+    before = novas_files(mac)
+    (mac.state / "running" / f"{NEW_ID}.update").write_text("")
+    busy = mac.run("uninstall.sh", answers="y\ny\n")
+    assert busy.returncode == 1
+    assert busy.stderr.strip() == ("Nova is installing an update on this Mac right now. Give it a few minutes, then run "
+                                   "this again. Nothing was removed.")
+    (mac.state / "running" / f"{NEW_ID}.update").unlink()
+    stuck = mac.run("uninstall.sh", answers="y\ny\n", STUB_NEVER_STOPS="1")
+    assert stuck.returncode == 1
+    assert stuck.stderr.strip() == ("Nova is still running and wouldn't stop. Choose Quit Nova from its menu-bar icon, then "
+                                    "run this again. Nothing was removed.")
+    assert novas_files(mac) == before and mac.loaded() == [NEW_ID + ".start", NEW_ID + ".update"]
+    assert mac.calls("tccutil") == []
+
+
+def test_the_uninstaller_removes_only_what_it_names():
+    script = "\n".join(line for line in (MAC / "uninstall.sh").read_text().splitlines() if not line.lstrip().startswith("#"))
+    # Every removal goes through one function, or is one of the two loops over Nova's own folders.
+    removals = [line.strip() for line in script.splitlines() if "rm -" in line]
+    assert removals == ['if rm -rf "$path"; then', 'if ! rm -rf "$entry"; then']
+    named = [line.strip().split('" ', 1)[1] for line in script.splitlines() if line.strip().startswith('remove "')]
+    assert named == ['"$file"', '"$bundle"', '"$bundle.old"', '"$app"', '"$entry"', '"$base"', "/tmp/nova-deploy",
+                     "/tmp/nova-deploy.tar"]
+    # Nothing is run as another user, and nothing of Python's or Apple's is touched.
+    for never in ("sudo ", "/Library/Frameworks", "CommandLineTools", "xcode-select", "pip "):
+        assert never not in script

@@ -35,6 +35,7 @@ DEPLOY = os.path.join(ROOT, "scripts", "deploy_mac.sh")
 UPDATE = os.path.join(MAC, "update_mac.sh")
 STOP = os.path.join(MAC, "stop_nova.sh")
 SETUP = os.path.join(MAC, "setup.sh")
+UNINSTALL = os.path.join(MAC, "uninstall.sh")
 REQUIREMENTS = os.path.join(ROOT, "requirements-mac.txt")
 
 # The id a new install's Nova.app is given, and one which isn't it: a Mac installed under another.
@@ -193,7 +194,7 @@ def test_the_swift_launcher_tells_the_user_when_python_cant_be_run_at_all():
 
 def test_no_grep_q_under_pipefail():
     # grep -q ends at its first match, which can kill what writes to it with SIGPIPE.
-    for path in (INSTALL, DEPLOY, CHECK_APP, UPDATE, STOP, SETUP):
+    for path in (INSTALL, DEPLOY, CHECK_APP, UPDATE, STOP, SETUP, UNINSTALL):
         assert "grep -q" not in code(path)
 
 
@@ -1043,7 +1044,7 @@ def test_the_mac_requirements_are_pinned():
         assert pins[name] == pc[name]
 
 
-@pytest.mark.parametrize("path", [INSTALL, DEPLOY, CHECK_APP, UPDATE, STOP, SETUP])
+@pytest.mark.parametrize("path", [INSTALL, DEPLOY, CHECK_APP, UPDATE, STOP, SETUP, UNINSTALL])
 def test_install_is_bash_3_2(path):
     # The Mac's own bash is 3.2, which has none of these.
     script = code(path)
