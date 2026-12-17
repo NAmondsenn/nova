@@ -2819,6 +2819,22 @@ def test_the_pages_files_hold_nothing_of_this_install(files):
         assert repository not in text and ".ts.net" not in text.replace("example-tailnet.ts.net", ""), name
 
 
+def test_the_set_up_sections_lines_are_what_the_installers_are_called():
+    # The page's own words for each machine's set-up, held to what the brain itself calls the PC's and the
+    # Mac's when one needs running again, and to files which are in the tree.
+    from voice_assistant import update_install
+    web = os.path.join(os.path.dirname(page_module.__file__), "web")
+    with open(os.path.join(web, "settings.js"), encoding="utf-8") as file:
+        script = file.read()
+    doubled = update_install.PC_INSTALLER.replace("\\", "\\\\")
+    assert f'const PC_INSTALLER = "{doubled}";' in script
+    assert f'const MAC_INSTALLER = "{update_install.MAC_INSTALLER}";' in script
+    assert 'const PI_SET_UP = "bash setup.sh";' in script
+    tree = os.path.dirname(os.path.dirname(page_module.__file__))
+    for installer in ("setup.sh", "scripts/windows/setup.ps1", "scripts/mac/setup.sh"):
+        assert os.path.isfile(os.path.join(tree, installer)), installer
+
+
 def test_the_new_music_settings_are_on_the_page_and_used_straight_away(files):
     page, running = _running(files)
     shown = {setting["key"]: setting for setting in page.state()["settings"]}

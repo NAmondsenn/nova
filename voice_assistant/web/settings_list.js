@@ -33,6 +33,7 @@
     { id: "calendars", name: "Calendars and lists", group: "daily", icon: "i-calendar", starts: [] },
     { id: "routines", name: "Routines", group: "daily", icon: "i-routine", starts: [] },
     { id: "satellites", name: "Satellites", group: "nova", icon: "i-microphone", starts: ["computer."] },
+    { id: "setup", name: "Set-up", group: "nova", icon: "i-star", starts: [] },
     { id: "approvals", name: "Approvals", group: "nova", icon: "i-key", starts: ["approvals."] },
     { id: "updates", name: "Updates", group: "nova", icon: "i-server", starts: ["updates."] },
     { id: "sound", name: "Sound and voice", group: "nova", icon: "i-sound", starts: ["voice.", "sounds.", "thresholds."] },
@@ -196,6 +197,18 @@
       if (!satellites) return { text: "" };
       if (!satellites.length) return { text: "None added" };
       return { text: `${satellites.filter((satellite) => satellite.connected).length} of ${satellites.length} connected` };
+    },
+    // Whether a satellite is still to be set up: none added, or some added and never yet heard from, by name
+    // if it is the only one. Through the proxy none can be added, as the section itself says there.
+    setup: (view) => {
+      if (view.setUp && view.setUp.npm) return { text: "Only at the page's Tailscale address" };
+      const satellites = view.satellites;
+      if (!satellites) return { text: "" };
+      if (!satellites.length) return { text: "No satellite yet" };
+      const waiting = satellites.filter((satellite) => satellite.unheard);
+      if (waiting.length === 1) return { text: `${named(waiting[0])} hasn't connected yet` };
+      if (waiting.length) return { text: `${waiting.length} haven't connected yet` };
+      return { text: "For adding a satellite" };
     },
     // His passkeys and the satellites which can approve, as "1 passkey, the PC" - a warning
     // while there's no way to approve at all, as every big action is then refused. A passkey

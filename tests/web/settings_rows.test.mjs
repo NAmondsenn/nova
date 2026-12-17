@@ -20,7 +20,7 @@ const STYLE = web("settings.css");
 
 const BLOCKS = [...HTML.matchAll(/<div class="settings-of" data-settings="([a-z]+)"/g)].map((one) => one[1]);
 const SECTION_IDS = ["status", "music", "clock", "devices", "batteries", "displays", "journeys", "football",
-                     "calendars", "routines", "satellites", "approvals", "updates", "sound", "claude", "conversation", "plans", "notifications", "memory", "keys",
+                     "calendars", "routines", "satellites", "setup", "approvals", "updates", "sound", "claude", "conversation", "plans", "notifications", "memory", "keys",
                      "else"];
 
 // What has the focus, and the top-level nodes of the page now being tested - which is what a node

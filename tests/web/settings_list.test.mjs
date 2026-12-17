@@ -63,7 +63,7 @@ test("the groups and sections are in the contract's order", () => {
   assert.equal(List.GROUPS.map((group) => `${group.id}:${group.name}`).join(" "), "now:Now home:Home daily:Daily nova:Nova");
   assert.equal(
     List.SECTIONS.map((section) => section.id).join(" "),
-    "status music clock devices batteries displays journeys football calendars routines satellites approvals updates sound claude conversation plans notifications memory keys else",
+    "status music clock devices batteries displays journeys football calendars routines satellites setup approvals updates sound claude conversation plans notifications memory keys else",
   );
   const section = (id) => List.SECTIONS.find((one) => one.id === id);
   assert.equal(section("status").name, "Status");
@@ -291,6 +291,25 @@ test("the routines line counts them", () => {
   assert.equal(said("routines", { routines: null }), "");
 });
 
+test("Set-up is listed after Satellites, and its line says whether a satellite is still to be set up", () => {
+  const section = List.SECTIONS.find((one) => one.id === "setup");
+  assert.equal(`${section.name}|${section.group}|${section.icon}`, "Set-up|nova|i-star");
+  assert.equal(List.SECTIONS[List.SECTIONS.indexOf(section) - 1].id, "satellites");
+  assert.equal(said("setup", { satellites: [] }), "No satellite yet");
+  const heard = { name: "pc", spoken: "the PC", connected: true, isDefault: true, unheard: false };
+  const garage = { name: "garage", spoken: "garage", connected: false, isDefault: false, unheard: true };
+  assert.equal(said("setup", { satellites: [heard, garage] }), "Garage hasn't connected yet");
+  assert.equal(said("setup", { satellites: [garage, { ...garage, name: "study", spoken: "study" }] }), "2 haven't connected yet");
+  // One heard from before which isn't connected now has been set up.
+  assert.equal(said("setup", { satellites: [heard, { ...heard, name: "mac", connected: false }] }), "For adding a satellite");
+  assert.equal(said("setup", { satellites: null }), "");
+  // None of it is a warning: a satellite still to be set up is not something gone wrong.
+  assert.equal(line("setup", { satellites: [] }).warn, false);
+  // Through the proxy a satellite can't be added, whatever there is.
+  assert.equal(said("setup", { satellites: [], setUp: { npm: true } }), "Only at the page's Tailscale address");
+  assert.equal(said("setup", { satellites: null, setUp: { npm: true } }), "Only at the page's Tailscale address");
+});
+
 test("the satellites line counts those connected", () => {
   const two = [{ name: "bedroom", connected: true, isDefault: true }, { name: "lounge", connected: true, isDefault: false }];
   assert.equal(said("satellites", { satellites: two }), "2 of 2 connected");
@@ -368,9 +387,9 @@ test("the keys line counts those set", () => {
   assert.equal(said("keys", { keys: null }), "");
 });
 
-test("the approvals section is listed after satellites", () => {
+test("the approvals section is listed after satellites and their set-up", () => {
   const ids = List.SECTIONS.map((section) => section.id);
-  assert.equal(ids.indexOf("approvals"), ids.indexOf("satellites") + 1);
+  assert.equal(ids.indexOf("approvals"), ids.indexOf("satellites") + 2);
   const section = List.SECTIONS.find((one) => one.id === "approvals");
   assert.equal(`${section.name} ${section.group} ${section.icon}`, "Approvals nova i-key");
 });

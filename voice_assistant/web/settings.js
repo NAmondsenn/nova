@@ -159,6 +159,7 @@ const AWAITED = {
   state: [
     { note: "status-awaiting", hides: ["problems-title", "problems"] },
     { list: "satellites", hides: ["add-satellite", "mute-list"] },
+    { note: "setup-awaiting", hides: ["setup-body"] },
     { note: "sound-awaiting", hides: ["volumes-hint"] },
     { list: "clock", hides: ["add-alarm"] },
     { list: "displays", hides: ["add-display"] },
@@ -719,6 +720,7 @@ async function load() {
   showActivity();
   showStatus(state.status);
   showSatellites(state);
+  showSetUp(state);
   showMuted();
   showVolumes(state.volumes, state.satellite);
   drawIfChanged("clock", state.clock, showClock);
@@ -1813,6 +1815,324 @@ function showPassword(name, password, added, machine) {
 function closePassword() {
   document.getElementById("password-text").textContent = "";
   document.getElementById("password-panel").hidden = true;
+}
+
+// Set-up
+
+// The Set-up section: for a new satellite, in the order it is done - the kind of machine, what it needs
+// first, the lines which fetch Nova and run that machine's own set-up, what the set-up then asks, and
+// the satellite showing as connected. Drawn from what /api/state says for it (`set_up`: the brain's
+// release, its tag where the brain is on exactly that release, where Nova's code is published, and the
+// address a satellite reaches the brain at), which the brain says at its Tailscale address only, and
+// from the satellites the page already has. Nothing here is kept beyond the visit or sent anywhere: not
+// the kind chosen, not which satellites it has watched connect.
+
+// The kinds of machine, in the order of their chips, each with its chip's words - MACHINES' own.
+const SET_UP_KINDS = [["pi", "Raspberry Pi"], ["pc", "PC"], ["mac", "Mac"]];
+
+// The kind whose steps are shown, or null until the section is first drawn. The page's own, for this
+// visit: the brain is never told, and nothing remembers it.
+let setUpKind = null;
+
+// The satellites seen here while they had never been heard from, by name: each is listed under "See it
+// connect" until the page is closed, so it is still there to be seen once it has connected.
+const setUpWatched = new Set();
+
+// The set-up's own line on each kind of machine, run from the folder Nova's code is in. A test holds the
+// PC's and the Mac's equal to what the brain itself calls them (update_install.py), and all three to files
+// which are there.
+const PI_SET_UP = "bash setup.sh";
+const PC_INSTALLER = "powershell -ExecutionPolicy Bypass -File scripts\\windows\\setup.ps1";
+const MAC_INSTALLER = "bash scripts/mac/setup.sh";
+
+const SAME_TAILNET = "On the same tailnet as the brain";
+
+// What each kind needs before its set-up is run, a row each: what, a small line on it, and for some a
+// line to run (`command`) or somewhere to fetch it from (`link`: its words and its address).
+const SET_UP_NEEDS = {
+  pi: [
+    { what: "A Raspberry Pi with Raspberry Pi OS (64-bit)",
+      detail: "With a USB speaker and a USB microphone, or one USB speakerphone. Not the Pi's own HDMI or headphone output." },
+    { what: "Tailscale on the Pi, signed in", detail: SAME_TAILNET },
+    { what: "git", detail: "Raspberry Pi OS has it. On Raspberry Pi OS Lite, install it with this line.",
+      command: "sudo apt install git" },
+  ],
+  pc: [
+    { what: "A PC with Windows 11",
+      detail: "Nova installs for the Windows account you're logged in to, and needs no administrator" },
+    { what: "Tailscale on the PC, signed in", detail: SAME_TAILNET },
+    { what: "Python 3.13 (64-bit)",
+      detail: "From python.org, or with this line in PowerShell. A newer Python beside it is fine.",
+      command: "winget install -e --id Python.Python.3.13" },
+  ],
+  mac: [
+    { what: "A Mac with Apple silicon (an M1 or later)", detail: "Tried on macOS 26 only" },
+    { what: "Tailscale on the Mac, signed in", detail: SAME_TAILNET },
+    { what: "Python 3.13 from python.org", detail: "3.13 itself, not a newer one",
+      link: ["python.org's downloads for a Mac", "https://www.python.org/downloads/macos/"] },
+    { what: "Apple's Command Line Tools", detail: "This line in Terminal opens their installer. Wait for it to finish.",
+      command: "xcode-select --install" },
+  ],
+};
+
+// What step 2 opens with: what its lines fetch, and - only where they may fetch something newer than the
+// brain has - that the brain is updated first, as a newer satellite is otherwise moved back to the brain's.
+const UPDATE_FIRST = "Press Update Nova first, under Updates, so the brain isn't behind it.";
+const FETCHES_NEWEST = `This brain is between releases, so these fetch Nova's newest code. ${UPDATE_FIRST}`;
+const RELEASE_UNKNOWN = `Nova can't tell which release this brain is on, so these fetch Nova's newest code. ${UPDATE_FIRST}`;
+const NO_REPOSITORY = "This Nova has no address for its code. Fetch it from where the brain's came from, then run this in its folder.";
+// git's own paragraph after a clone at a tag, which reads as something gone wrong.
+const DETACHED = "git says “You are in 'detached HEAD' state”, which is how fetching a release looks: nothing is wrong.";
+
+// Where the wake-word guide is, under the repository's address at the release the lines fetch.
+const WAKE_WORD_GUIDE = "#the-wake-word-model";
+
+// How step 3 says what to call each kind, while the page doesn't know the name itself.
+const A_FREE_NAME = "A name no other machine of yours has, in lower-case letters, digits and hyphens.";
+const SET_UP_NAMES = {
+  pi: "A Pi goes by its own machine name. Its set-up says the name when it asks for the password: add it by exactly that.",
+  pc: `${A_FREE_NAME} The installer offers the PC's own name.`,
+  mac: `${A_FREE_NAME} The installer offers mac.`,
+};
+
+// How to try one which has just connected, by the kind of machine it turned out to be.
+const SET_UP_TRY = {
+  pi: "Say its wake word and ask it the time.",
+  pc: "Press Ctrl+Alt+N and speak. Nova's icon is in the system tray, behind the arrow by the clock.",
+  mac: "Press Control+Option+N and speak. Nova's icon is in the menu bar.",
+};
+
+// Whether the brain has never heard from a satellite: it isn't connected, and the brain doesn't know what
+// kind of machine it is, which it learns from a satellite's first hello and keeps.
+function neverHeardFrom(satellite) {
+  return !satellite.connected && !satellite.machine;
+}
+
+// The kind first shown: the kind of computer this page is open on, which is most likely the one being
+// set up, and a Raspberry Pi anywhere else - a phone, say. An iPhone says "like Mac OS X", and is no Mac.
+function firstSetUpKind() {
+  const agent = String((typeof navigator === "object" && navigator && navigator.userAgent) || "");
+  if (/Windows/.test(agent)) return "pc";
+  return /Macintosh/.test(agent) ? "mac" : "pi";
+}
+
+// What the brain said for the section, each thing kept only if it is the shape of what it should be: the
+// lines made from them are pasted into a terminal, so anything else is left out rather than shown. The
+// brain checks the same before it sends them.
+function setUpFacts(told) {
+  const said = told && typeof told === "object" ? told : {};
+  const shaped = (value, shape) => (typeof value === "string" && shape.test(value) ? value : null);
+  const release = shaped(said.release, /^\d+\.\d+\.\d+$/);
+  return {
+    release,
+    // Only this release's own tag: the lines which name it say they fetch this release.
+    tag: release && said.tag === `v${release}` ? said.tag : null,
+    repository: shaped(said.repository, /^https:\/\/[A-Za-z0-9.-]+(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)+$/),
+    address: shaped(said.brain_address, /^[a-z0-9.-]+:\d{1,5}$/),
+  };
+}
+
+// Step 2 for a kind of machine, from the facts, as plain words: what it opens with (`first`), a download
+// (`download`: its words and address) and what to do with it (`unpack`), where the lines are run
+// (`where`), the lines (`commands`) and the small print under them (`small`: each a sentence, or the
+// pieces of one, a piece being words or a link's words and address).
+function setUpLines(kind, facts) {
+  const { release, tag, repository } = facts;
+  // GitHub alone is known to give a zip of a tag or a branch at an address made from its name.
+  const github = Boolean(repository) && repository.startsWith("https://github.com/");
+  const fetched = kind === "pc" ? github : Boolean(repository);
+  const first = !fetched ? NO_REPOSITORY
+    : tag ? `These fetch Nova ${release}, the release this brain is on.` : release ? FETCHES_NEWEST : RELEASE_UNKNOWN;
+  const folder = fetched ? repository.slice(repository.lastIndexOf("/") + 1) : null;
+  const clone = fetched ? `git clone ${tag ? `--branch ${tag} ` : ""}${repository}.git` : null;
+  const detached = fetched && tag ? [DETACHED] : [];
+  if (kind === "pc") {
+    return {
+      first,
+      download: fetched ? [tag ? `Download Nova ${release}` : "Download Nova's newest code",
+                           `${repository}/archive/refs/${tag ? `tags/${tag}` : "heads/main"}.zip`] : null,
+      unpack: fetched ? "Unpack all of it (right-click the zip, Extract All), open the folder that has satellite.py in it, "
+        + "right-click an empty part of it and choose Open in Terminal." : null,
+      where: fetched ? "Then, in that window:" : null,
+      commands: [PC_INSTALLER],
+      small: ["Your browser may ask whether to keep the zip: keep it. -ExecutionPolicy Bypass lets Windows run this one "
+        + "script, this once. Use an ordinary window, not one run as administrator."],
+    };
+  }
+  if (kind === "mac") {
+    return {
+      first, download: null, unpack: null, where: "In Terminal:",
+      commands: fetched ? [clone, `cd ${folder} && ${MAC_INSTALLER}`] : [MAC_INSTALLER],
+      small: [...detached, "macOS then asks whether Nova may use the microphone: allow it. It also says “Background Items "
+        + "Added”: leave Nova's switched on."],
+    };
+  }
+  const guide = github ? [["The wake-word guide", `${repository}/tree/${tag || "main"}${WAKE_WORD_GUIDE}`], " says how to make one."]
+    : ["The wake-word guide says how to make one."];
+  return {
+    first, download: null, unpack: null, where: "On the Pi, as its own user (not root):",
+    commands: fetched ? [clone, `cd ${folder} && ${PI_SET_UP}`] : [PI_SET_UP],
+    small: ["Set-up asks for sudo itself where it needs it.", ...detached,
+            ["It asks which wake word this Pi listens for: a stock one, such as “Hey Jarvis”, or a model of your own. ", ...guide]],
+  };
+}
+
+// A link out of the page, as one of its buttons: in a new tab, and telling the other site nothing of
+// where it was opened from. The page itself fetches nothing from anywhere but Nova.
+function linkOut(words, address, className = "button quiet") {
+  const link = element("a", words, className);
+  link.setAttribute("href", address);
+  link.setAttribute("target", "_blank");
+  link.setAttribute("rel", "noopener noreferrer");
+  return link;
+}
+
+// What a row of the section's lists says: what, and under it each small line, line to run or link given.
+function setUpWhat(what, ...under) {
+  const held = element("span", undefined, "what");
+  held.append(what, ...under);
+  return held;
+}
+
+// A row of the section's lists, with a dot before it if one is given.
+function setUpRow(what, under, before) {
+  const row = element("li");
+  row.append(...(before ? [before] : []), setUpWhat(what, ...under));
+  return row;
+}
+
+// Names as a sentence lists them: "Garage", "Garage and Study", "Garage, Study and Hall".
+function listed(names) {
+  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+// The note over the steps: what a satellite is, before there is one; then which were added and haven't
+// connected, by the name each was added by, which is what its set-up is given. Nothing once all have.
+function setUpNote(waiting, none) {
+  if (none) {
+    return "Nova hears and speaks through its satellites: a Raspberry Pi with a speaker and a microphone, or a PC or a "
+      + "Mac running Nova's app. Set the first one up here.";
+  }
+  if (waiting.length === 1) {
+    return `${nameOf(waiting[0])} was added and hasn't connected yet. Run its set-up as below, and give it the name ${waiting[0].name}.`;
+  }
+  if (waiting.length) {
+    return `${listed(waiting.map(nameOf))} were added and haven't connected yet. Run each one's set-up as below, under the `
+      + "name it was added by.";
+  }
+  return "";
+}
+
+// Chooses the kind whose steps are shown, and draws them.
+function chooseSetUpKind(kind) {
+  setUpKind = kind;
+  if (stateSaid) showSetUp(stateSaid);
+}
+
+// Draws the section from what Nova last said. Through the proxy it is one sentence: a satellite can't be
+// added there, and the brain says nothing for the section there either.
+function showSetUp(state) {
+  const npm = Boolean(loginState && loginState.route === "npm");
+  document.getElementById("setup-npm").hidden = !npm;
+  document.getElementById("setup-body").hidden = npm;
+  if (npm) return;
+  if (!setUpKind) setUpKind = firstSetUpKind();
+  const kind = setUpKind;
+  const facts = setUpFacts(state.set_up);
+  // With the satellites' file unreadable nothing is known of them, which Satellites says.
+  const known = state.satellites_unreadable ? [] : satellites;
+  const waiting = known.filter(neverHeardFrom);
+  for (const satellite of waiting) setUpWatched.add(satellite.name);
+  for (const name of [...setUpWatched]) if (!known.some((one) => one.name === name)) setUpWatched.delete(name);
+  const watched = known.filter((one) => setUpWatched.has(one.name));
+  // The one name the page can be sure is meant: the only satellite still to connect.
+  const only = waiting.length === 1 ? waiting[0] : null;
+
+  drawIfChanged("setup-note", [waiting.map((one) => [one.name, spokenOf(one)]), known.length, state.satellites_unreadable], () => {
+    const note = document.getElementById("setup-note");
+    const said = setUpNote(waiting, !known.length && !state.satellites_unreadable);
+    note.hidden = !said;
+    note.textContent = said;
+  });
+
+  drawIfChanged("setup-kind", kind, () => {
+    // The chips are made once and kept, so the one pressed keeps the focus as the steps change under it.
+    const chips = document.getElementById("setup-kind");
+    if (!chips.children.length) {
+      chips.replaceChildren(...SET_UP_KINDS.map(([id, words]) => {
+        const chip = element("button", words, "button quiet");
+        chip.type = "button";
+        chip.addEventListener("click", () => chooseSetUpKind(id));
+        return chip;
+      }));
+    }
+    SET_UP_KINDS.forEach(([id], at) => chips.children[at].setAttribute("aria-pressed", String(id === kind)));
+    document.getElementById("setup-needs").replaceChildren(...SET_UP_NEEDS[kind].map((need) => setUpRow(need.what, [
+      element("span", need.detail, "detail"),
+      ...(need.command ? [commandLine(need.command)] : []), ...(need.link ? [linkOut(...need.link)] : [])])));
+    // Only a PC's installer and a Mac's try what they were given: a Pi's set-up doesn't.
+    document.getElementById("setup-tries").hidden = kind === "pi";
+  });
+
+  drawIfChanged("setup-lines", [kind, facts], () => {
+    const lines = setUpLines(kind, facts);
+    // A link in a sentence is a link, not a button.
+    const small = (pieces) => {
+      const line = element("p", undefined, "how");
+      line.append(...[].concat(pieces).map((piece) => (Array.isArray(piece) ? linkOut(piece[0], piece[1], "") : piece)));
+      return line;
+    };
+    document.getElementById("setup-lines").replaceChildren(
+      element("p", lines.first, "about"),
+      ...(lines.download ? [linkOut(...lines.download)] : []),
+      ...(lines.unpack ? [small(lines.unpack)] : []),
+      ...(lines.where ? [small(lines.where)] : []),
+      ...lines.commands.map(commandLine),
+      ...lines.small.map(small));
+  });
+
+  drawIfChanged("setup-address", facts.address, () => {
+    document.getElementById("setup-address").replaceChildren(setUpWhat("The brain's address", facts.address
+      ? commandLine(facts.address)
+      : element("span", "The brain's name in Tailscale and its port, like nova:10400. Open this page at the brain's own "
+        + "Tailscale name and it is shown here.", "detail")));
+  });
+
+  drawIfChanged("setup-called", [kind, only && only.name], () => {
+    document.getElementById("setup-called").replaceChildren(setUpWhat("Its name", ...(only
+      ? [commandLine(only.name), element("span", "Added already under this name.", "detail")]
+      : [element("span", SET_UP_NAMES[kind], "detail")])));
+  });
+
+  // Its password is never here: it is shown once, where the satellite is added, under Satellites.
+  drawIfChanged("setup-secret", only && [only.name, spokenOf(only)], () => {
+    document.getElementById("setup-secret-how").textContent = only
+      ? `${nameOf(only)} has one already, shown when it was added. If it has gone, New password, beside ${nameOf(only)} `
+        + "under Satellites, gives another."
+      : "Shown once, when the satellite is added under Satellites by that name. Paste it in: nothing shows as it's typed.";
+    document.getElementById("setup-to-satellites").textContent = only ? "Open Satellites" : "Add a satellite";
+  });
+
+  drawIfChanged("setup-waiting", watched.map((one) => [one.name, spokenOf(one), neverHeardFrom(one), one.machine]), () => {
+    const rows = watched.map((satellite) => {
+      const heard = !neverHeardFrom(satellite);
+      return setUpRow(nameOf(satellite), [
+        element("span", heard ? "Connected. Its settings are under Satellites." : "Added, not connected yet", "detail"),
+        ...(heard && SET_UP_TRY[satellite.machine] ? [element("span", SET_UP_TRY[satellite.machine], "detail")] : [])],
+        dot(heard ? "good" : "off"));
+    });
+    document.getElementById("setup-waiting").replaceChildren(...(rows.length ? rows
+      : [emptyRow("A satellite is listed here from when it's added until it connects.")]));
+  });
+  document.getElementById("setup-stuck").hidden = !waiting.length;
+}
+
+// Step 3's way to the password: Satellites, where a satellite is added and its password shown once - with
+// the cursor in the name box, unless the one meant is added already.
+function setUpToSatellites() {
+  const adding = document.getElementById("setup-to-satellites").textContent !== "Open Satellites";
+  openSection("satellites");
+  if (adding) document.getElementById("satellite-name").focus();
 }
 
 // The clock displays
@@ -4374,7 +4694,9 @@ function currentView() {
     updates: state && state.updates ? { machines: updateMachines(state.updates) } : null,
     satellites: readable ? state.satellites.map((one) => ({ name: one.name, spoken: spokenOf(one),
                                                             connected: Boolean(one.connected),
-                                                            isDefault: Boolean(one.default) })) : null,
+                                                            isDefault: Boolean(one.default),
+                                                            unheard: neverHeardFrom(one) })) : null,
+    setUp: { npm: Boolean(loginState && loginState.route === "npm") },
     voice: Number.isFinite(volume) ? Math.round(volume) : null,
     webSearch: typeof searching === "boolean" ? searching : null,
     conversation: typeof talking === "boolean" ? { on: talking, talkOver: typeof cutsIn === "string" ? cutsIn : null } : null,
@@ -4834,6 +5156,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
   document.getElementById("password-close").addEventListener("click", closePassword);
+  document.getElementById("setup-to-satellites").addEventListener("click", setUpToSatellites);
 
   document.getElementById("add-display").addEventListener("submit", async (event) => {
     event.preventDefault();

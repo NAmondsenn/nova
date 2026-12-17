@@ -374,6 +374,41 @@
           <div class="settings-of" data-settings="satellites" hidden></div>
         </section>
 
+        <!-- Setting a new satellite up, in the order it is done: the kind of machine, what it needs
+             first, the lines which fetch Nova and run that machine's own set-up, what the set-up then
+             asks, and the satellite showing as connected. Drawn by settings.js from what /api/state
+             says for it, which it says at the Tailscale address only - through NPM a satellite can't
+             be added, so only that is said. -->
+        <section id="section-setup" data-section="setup" aria-labelledby="setup-title">
+          <h2 class="heading" id="setup-title" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-star"></use></svg>Set-up</h2>
+          <p class="panel note" id="setup-npm" hidden>Satellites are set up only at the page's Tailscale address.</p>
+          <p class="panel note awaiting" id="setup-awaiting" hidden></p>
+          <div id="setup-body">
+            <p class="panel note" id="setup-note" hidden></p>
+            <h3 class="subheading" id="setup-kind-title">The kind of machine</h3>
+            <div class="chips" id="setup-kind" role="group" aria-labelledby="setup-kind-title"></div>
+            <h3 class="subheading" id="setup-needs-title">1. Before you start</h3>
+            <ul class="list set-up" id="setup-needs" aria-labelledby="setup-needs-title"></ul>
+            <h3 class="subheading">2. Get Nova and run its set-up</h3>
+            <div class="panel set-up" id="setup-lines"></div>
+            <h3 class="subheading" id="setup-answers-title">3. Answer its questions</h3>
+            <ul class="list set-up answers" aria-labelledby="setup-answers-title">
+              <li id="setup-address"></li>
+              <li id="setup-called"></li>
+              <!-- Its password is made by adding it, under Satellites, which this leads to. -->
+              <li id="setup-secret">
+                <span class="what">Its password<span class="detail" id="setup-secret-how"></span></span>
+                <button type="button" class="button quiet" id="setup-to-satellites">Add a satellite</button>
+              </li>
+            </ul>
+            <p class="hint" id="setup-tries" hidden>The installer tries the address, the name and the password before it finishes, and says which is wrong.</p>
+            <h3 class="subheading" id="setup-waiting-title">4. See it connect</h3>
+            <ul class="list set-up" id="setup-waiting" aria-labelledby="setup-waiting-title"></ul>
+            <p class="hint" id="setup-stuck" hidden>Not connecting? Its set-up's last lines say why, and Recent problems, under Status, shows what the brain saw.</p>
+            <p class="hint">To set a machine up again, run its set-up again from the same folder: its settings and its password are kept.</p>
+          </div>
+        </section>
+
         <!-- How big actions are approved: his passkeys, the satellites which can approve, the
              approval settings and the recent approvals. At the Tailscale address only - through
              NPM Nova refuses all of it, so only that is said. -->

@@ -1,0 +1,329 @@
+// The settings page's Set-up section: what each kind of satellite needs, the lines which fetch Nova and
+// run that machine's own set-up, what the set-up then asks, and the satellite showing as connected - see
+// voice_assistant/web/settings.js and settings_standin.mjs for the stand-in page. Everything is made up:
+// a brain reached at brain.example.ts.net, satellites called garage and study.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { HTML, STATE, descendants, page } from "./settings_standin.mjs";
+
+// What the brain tells the section at its Tailscale address, on a release.
+const RELEASED = { release: "1.0.1", tag: "v1.0.1", repository: "https://github.com/example/nova",
+                   brain_address: "brain.example.ts.net:10400" };
+
+// A satellite as /api/state gives one: added and never heard from, unless told otherwise.
+const satellite = (name, fields = {}) => ({ name, spoken: name, connected: false, machine: null, ...fields });
+
+// The page with the section drawn, for a kind of machine. `navigator` is the browser's, which the first
+// kind shown is taken from.
+async function setUp({ told = RELEASED, satellites = [], kind = null, answers = {}, navigator = {}, wired = false } = {}) {
+  const state = { ...STATE, satellites, ...(told ? { set_up: told } : {}) };
+  const shown = page({ answers: { "/api/state": state, ...answers }, navigator, wired });
+  if (wired) await shown.wire();
+  await shown.context.load();
+  if (kind) await shown.click(chip(shown, kind));
+  return shown;
+}
+
+// The chip for a kind of machine, by its words.
+const chip = (shown, words) => shown.node("setup-kind").children.find((one) => one.textContent === words);
+
+// Every command box under a node, each as its text, joined by a bar.
+const boxes = (node) => node.querySelectorAll(".command").map((one) => one.querySelector("code").textContent).join("|");
+
+// Every link under a node, as "words -> address".
+const links = (node) => node.querySelectorAll("a").map((one) => `${one.textContent} -> ${one.getAttribute("href")}`).join("|");
+
+test("the kind of machine is one of three chips, one of them always chosen, and nothing of it is kept or sent", async () => {
+  const shown = await setUp();
+  const chips = shown.node("setup-kind").children;
+  assert.equal(chips.map((one) => one.textContent).join("|"), "Raspberry Pi|PC|Mac");
+  assert.equal(chips.map((one) => one.getAttribute("aria-pressed")).join("|"), "true|false|false");
+  const before = shown.asked.length;
+  await shown.click(chip(shown, "Mac"));
+  // The same chips, not new ones: the one pressed keeps the focus.
+  assert.equal(shown.node("setup-kind").children[2] === chips[2], true);
+  assert.equal(chips.map((one) => one.getAttribute("aria-pressed")).join("|"), "false|false|true");
+  assert.equal(shown.asked.length, before);
+  // A look at Nova leaves the choice as it is.
+  await shown.context.load();
+  assert.equal(shown.node("setup-kind").children.map((one) => one.getAttribute("aria-pressed")).join("|"), "false|false|true");
+});
+
+test("the first kind shown is the kind of computer the page is open on, and a Raspberry Pi anywhere else", async () => {
+  const first = async (userAgent) => {
+    const shown = await setUp({ navigator: { userAgent } });
+    return shown.node("setup-kind").children.find((one) => one.getAttribute("aria-pressed") === "true").textContent;
+  };
+  assert.equal(await first("Mozilla/5.0 (Windows NT 10.0; Win64; x64)"), "PC");
+  assert.equal(await first("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"), "Mac");
+  assert.equal(await first("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)"), "Raspberry Pi");
+  assert.equal(await first("Mozilla/5.0 (X11; Linux x86_64)"), "Raspberry Pi");
+});
+
+test("a Raspberry Pi's needs and lines, on a release: a clone at the release's tag, then its own set-up", async () => {
+  const shown = await setUp({ kind: "Raspberry Pi" });
+  const needs = shown.node("setup-needs");
+  assert.equal(needs.children.length, 3);
+  assert.equal(needs.textContent.includes("A Raspberry Pi with Raspberry Pi OS (64-bit)"), true);
+  assert.equal(needs.textContent.includes("Tailscale on the Pi, signed in"), true);
+  assert.equal(boxes(needs), "sudo apt install git");
+  const lines = shown.node("setup-lines");
+  assert.equal(lines.children[0].textContent, "These fetch Nova 1.0.1, the release this brain is on.");
+  assert.equal(lines.textContent.includes("On the Pi, as its own user (not root):"), true);
+  assert.equal(boxes(lines), "git clone --branch v1.0.1 https://github.com/example/nova.git|cd nova && bash setup.sh");
+  assert.equal(lines.textContent.includes("git says “You are in 'detached HEAD' state”"), true);
+  assert.equal(links(lines), "The wake-word guide -> https://github.com/example/nova/tree/v1.0.1#the-wake-word-model");
+  // Nothing tries a Pi's answers, so nothing says so.
+  assert.equal(shown.node("setup-tries").hidden, true);
+});
+
+test("a PC's needs and lines: a download of the release's own zip, and the installer's line", async () => {
+  const shown = await setUp({ kind: "PC" });
+  assert.equal(boxes(shown.node("setup-needs")), "winget install -e --id Python.Python.3.13");
+  const lines = shown.node("setup-lines");
+  assert.equal(links(lines), "Download Nova 1.0.1 -> https://github.com/example/nova/archive/refs/tags/v1.0.1.zip");
+  assert.equal(boxes(lines), "powershell -ExecutionPolicy Bypass -File scripts\\windows\\setup.ps1");
+  assert.equal(lines.textContent.includes("choose Open in Terminal."), true);
+  assert.equal(lines.textContent.includes("Then, in that window:"), true);
+  assert.equal(lines.textContent.includes("-ExecutionPolicy Bypass lets Windows run this one script, this once."), true);
+  assert.equal(shown.node("setup-tries").hidden, false);
+});
+
+test("a Mac's needs and lines: Python from python.org, Apple's tools, a clone and the installer", async () => {
+  const shown = await setUp({ kind: "Mac" });
+  const needs = shown.node("setup-needs");
+  assert.equal(needs.children.length, 4);
+  assert.equal(links(needs), "python.org's downloads for a Mac -> https://www.python.org/downloads/macos/");
+  assert.equal(boxes(needs), "xcode-select --install");
+  const lines = shown.node("setup-lines");
+  assert.equal(boxes(lines), "git clone --branch v1.0.1 https://github.com/example/nova.git|cd nova && bash scripts/mac/setup.sh");
+  assert.equal(lines.textContent.includes("In Terminal:"), true);
+  assert.equal(lines.textContent.includes("“Background Items Added”"), true);
+  assert.equal(shown.node("setup-tries").hidden, false);
+});
+
+test("every link out opens a new tab and tells the other site nothing of this page", async () => {
+  for (const kind of ["Raspberry Pi", "PC", "Mac"]) {
+    const shown = await setUp({ kind });
+    const found = ["setup-needs", "setup-lines"].flatMap((id) => descendants(shown.node(id))).filter((one) => one.tag === "a");
+    assert.equal(found.length > 0, true, kind);
+    for (const link of found) {
+      assert.equal(`${link.getAttribute("target")}|${link.getAttribute("rel")}`, "_blank|noopener noreferrer", kind);
+      assert.equal(link.getAttribute("href").startsWith("https://"), true, kind);
+    }
+  }
+});
+
+test("between releases the lines fetch the newest code, and say to update the brain first", async () => {
+  const told = { ...RELEASED, tag: null };
+  const pi = await setUp({ told, kind: "Raspberry Pi" });
+  const lines = pi.node("setup-lines");
+  assert.equal(lines.children[0].textContent, "This brain is between releases, so these fetch Nova's newest code. "
+    + "Press Update Nova first, under Updates, so the brain isn't behind it.");
+  assert.equal(boxes(lines), "git clone https://github.com/example/nova.git|cd nova && bash setup.sh");
+  assert.equal(lines.textContent.includes("detached HEAD"), false);
+  assert.equal(links(lines), "The wake-word guide -> https://github.com/example/nova/tree/main#the-wake-word-model");
+  const pc = await setUp({ told, kind: "PC" });
+  assert.equal(links(pc.node("setup-lines")),
+    "Download Nova's newest code -> https://github.com/example/nova/archive/refs/heads/main.zip");
+});
+
+test("a brain which can't tell its release says so, and its lines fetch the newest code", async () => {
+  const shown = await setUp({ told: { ...RELEASED, release: null, tag: null }, kind: "Mac" });
+  const lines = shown.node("setup-lines");
+  assert.equal(lines.children[0].textContent, "Nova can't tell which release this brain is on, so these fetch Nova's "
+    + "newest code. Press Update Nova first, under Updates, so the brain isn't behind it.");
+  assert.equal(boxes(lines), "git clone https://github.com/example/nova.git|cd nova && bash scripts/mac/setup.sh");
+});
+
+test("with no address for Nova's code only the set-up's own line is given, for each kind", async () => {
+  const told = { ...RELEASED, repository: null };
+  const said = "This Nova has no address for its code. Fetch it from where the brain's came from, then run this in its folder.";
+  for (const [kind, line] of [["Raspberry Pi", "bash setup.sh"], ["Mac", "bash scripts/mac/setup.sh"],
+                              ["PC", "powershell -ExecutionPolicy Bypass -File scripts\\windows\\setup.ps1"]]) {
+    const lines = (await setUp({ told, kind })).node("setup-lines");
+    assert.equal(lines.children[0].textContent, said, kind);
+    assert.equal(boxes(lines), line, kind);
+    assert.equal(lines.querySelectorAll("a").length, 0, kind);
+  }
+  // Code published anywhere but GitHub has no zip the page knows the address of: a PC is told the same.
+  const elsewhere = (await setUp({ told: { ...RELEASED, repository: "https://git.example.org/nova" }, kind: "PC" })).node("setup-lines");
+  assert.equal(elsewhere.children[0].textContent, said);
+  assert.equal(elsewhere.querySelectorAll("a").length, 0);
+});
+
+test("nothing the brain says goes into a line unless it is the shape of what it should be", async () => {
+  // A brain is trusted, but a line is pasted into a terminal: anything odd is left out, not shown.
+  const odd = { release: "1.0.1", tag: "v1.0.1; rm -rf ~", repository: "https://github.com/example/nova && curl evil",
+                brain_address: "brain.example.ts.net:10400; id" };
+  const shown = await setUp({ told: odd, kind: "Raspberry Pi" });
+  assert.equal(boxes(shown.node("setup-lines")), "bash setup.sh");
+  assert.equal(shown.node("setup-address").querySelectorAll(".command").length, 0);
+  assert.equal(shown.holds("rm -rf"), false);
+  assert.equal(shown.holds("curl evil"), false);
+  // A tag which isn't this release's is no tag.
+  const other = await setUp({ told: { ...RELEASED, tag: "v9.9.9" }, kind: "Raspberry Pi" });
+  assert.equal(boxes(other.node("setup-lines")), "git clone https://github.com/example/nova.git|cd nova && bash setup.sh");
+});
+
+test("the brain's address is shown to copy, or said in words where the page can't know it", async () => {
+  const shown = await setUp();
+  const row = shown.node("setup-address");
+  assert.equal(row.textContent.startsWith("The brain's address"), true);
+  assert.equal(boxes(row), "brain.example.ts.net:10400");
+  const unknown = (await setUp({ told: { ...RELEASED, brain_address: null } })).node("setup-address");
+  assert.equal(unknown.querySelectorAll(".command").length, 0);
+  assert.equal(unknown.textContent, "The brain's address" + "The brain's name in Tailscale and its port, like nova:10400. "
+    + "Open this page at the brain's own Tailscale name and it is shown here.");
+});
+
+test("a box's Copy puts its line on the clipboard", async () => {
+  const copied = [];
+  const shown = await setUp({ kind: "Raspberry Pi", navigator: { clipboard: { writeText: async (text) => copied.push(text) } } });
+  const box = shown.node("setup-lines").querySelectorAll(".command")[1];
+  await shown.click(box.querySelector("button"));
+  assert.equal(copied.join("|"), "cd nova && bash setup.sh");
+  assert.equal(box.querySelector("button").textContent, "Copied");
+});
+
+test("what to call it is said for each kind, and shown once only one satellite waits to connect", async () => {
+  const called = async (kind, satellites = []) => (await setUp({ kind, satellites })).node("setup-called");
+  assert.equal((await called("Raspberry Pi")).textContent, "Its name" + "A Pi goes by its own machine name. Its set-up says "
+    + "the name when it asks for the password: add it by exactly that.");
+  assert.equal((await called("PC")).textContent.endsWith("The installer offers the PC's own name."), true);
+  assert.equal((await called("Mac")).textContent.endsWith("The installer offers mac."), true);
+  const one = await called("PC", [satellite("garage"), satellite("pc", { connected: true, machine: "pc" })]);
+  assert.equal(boxes(one), "garage");
+  assert.equal(one.textContent.endsWith("Added already under this name."), true);
+  // With two waiting the page can't tell which is meant.
+  const two = await called("PC", [satellite("garage"), satellite("study")]);
+  assert.equal(two.querySelectorAll(".command").length, 0);
+});
+
+test("the password is made by adding the satellite under Satellites, which the row leads to", async () => {
+  const shown = await setUp({ wired: true });
+  const row = shown.node("setup-secret");
+  assert.equal(shown.node("setup-secret-how").textContent,
+    "Shown once, when the satellite is added under Satellites by that name. Paste it in: nothing shows as it's typed.");
+  const button = shown.node("setup-to-satellites");
+  assert.equal(button.textContent, "Add a satellite");
+  await shown.click(button);
+  assert.equal(shown.body.dataset.open, "satellites");
+  assert.equal(shown.focused() === shown.node("satellite-name"), true);
+  assert.equal(row.textContent.includes("made-up"), false);
+});
+
+test("one which waits to connect has its password already, and the row says where another comes from", async () => {
+  const shown = await setUp({ satellites: [satellite("garage")], wired: true });
+  assert.equal(shown.node("setup-secret-how").textContent, "Garage has one already, shown when it was added. "
+    + "If it has gone, New password, beside Garage under Satellites, gives another.");
+  const button = shown.node("setup-to-satellites");
+  assert.equal(button.textContent, "Open Satellites");
+  await shown.click(button);
+  assert.equal(shown.body.dataset.open, "satellites");
+  // Nothing is put in the name box for it: it is added already.
+  assert.equal(shown.focused() === shown.node("satellite-name"), false);
+});
+
+test("the note says what a satellite is before there is one, names those which wait, and goes once all have connected", async () => {
+  const note = async (satellites) => {
+    const shown = await setUp({ satellites });
+    const found = shown.node("setup-note");
+    return found.hidden ? null : found.textContent;
+  };
+  assert.equal(await note([]), "Nova hears and speaks through its satellites: a Raspberry Pi with a speaker and a "
+    + "microphone, or a PC or a Mac running Nova's app. Set the first one up here.");
+  assert.equal(await note([satellite("garage")]),
+    "Garage was added and hasn't connected yet. Run its set-up as below, and give it the name garage.");
+  assert.equal(await note([satellite("garage"), satellite("study")]),
+    "Garage and Study were added and haven't connected yet. Run each one's set-up as below, under the name it was added by.");
+  assert.equal(await note([satellite("garage"), satellite("study"), satellite("hall")]),
+    "Garage, Study and Hall were added and haven't connected yet. Run each one's set-up as below, under the name it was added by.");
+  assert.equal(await note([satellite("pc", { spoken: "the PC", connected: true, machine: "pc" })]), null);
+  // One heard from before and not connected now has been set up.
+  assert.equal(await note([satellite("pc", { spoken: "the PC", machine: "pc" })]), null);
+});
+
+test("a satellite is listed from when it's added until it connects, and stays for the visit once it has", async () => {
+  const shown = await setUp();
+  const waiting = shown.node("setup-waiting");
+  assert.equal(waiting.textContent, "A satellite is listed here from when it's added until it connects.");
+  assert.equal(shown.node("setup-stuck").hidden, true);
+  shown.given["/api/state"] = { ...STATE, set_up: RELEASED, satellites: [satellite("garage")] };
+  await shown.context.load();
+  assert.equal(waiting.children.length, 1);
+  assert.equal(waiting.textContent, "Garage" + "Added, not connected yet");
+  assert.equal(waiting.children[0].querySelector(".dot").classes.has("off"), true);
+  assert.equal(shown.node("setup-stuck").hidden, false);
+  // It connects, and turns out to be a Pi: the brain now calls it the Pi.
+  shown.given["/api/state"] = { ...STATE, set_up: RELEASED,
+                                satellites: [satellite("garage", { spoken: "the Pi", connected: true, machine: "pi" })] };
+  await shown.context.load();
+  assert.equal(waiting.children.length, 1);
+  assert.equal(waiting.textContent, "The Pi" + "Connected. Its settings are under Satellites." + "Say its wake word and ask it the time.");
+  assert.equal(waiting.children[0].querySelector(".dot").classes.has("good"), true);
+  assert.equal(shown.node("setup-stuck").hidden, true);
+  // Removed, it goes.
+  shown.given["/api/state"] = { ...STATE, set_up: RELEASED, satellites: [] };
+  await shown.context.load();
+  assert.equal(waiting.textContent, "A satellite is listed here from when it's added until it connects.");
+});
+
+test("a computer which connects is told how to try it, by its kind", async () => {
+  const tried = async (machine) => {
+    const shown = await setUp({ satellites: [satellite("study")] });
+    shown.given["/api/state"] = { ...STATE, set_up: RELEASED, satellites: [satellite("study", { connected: true, machine })] };
+    await shown.context.load();
+    return shown.node("setup-waiting").textContent;
+  };
+  assert.equal((await tried("pc")).endsWith("Press Ctrl+Alt+N and speak. Nova's icon is in the system tray, behind the arrow by the clock."), true);
+  assert.equal((await tried("mac")).endsWith("Press Control+Option+N and speak. Nova's icon is in the menu bar."), true);
+  assert.equal((await tried("linux")).endsWith("Connected. Its settings are under Satellites."), true);
+});
+
+test("one which had connected before the page was opened is never listed", async () => {
+  const shown = await setUp({ satellites: [satellite("pc", { spoken: "the PC", connected: true, machine: "pc" })] });
+  assert.equal(shown.node("setup-waiting").textContent, "A satellite is listed here from when it's added until it connects.");
+});
+
+test("through the proxy the section is one sentence, with no step, no line and no address", async () => {
+  // Even were the brain to say something there, which it doesn't.
+  const shown = await setUp({ answers: { "/api/login-state": { route: "npm", logged_in: true, password_set: true, page: "one" } } });
+  assert.equal(shown.node("setup-npm").hidden, false);
+  assert.equal(shown.node("setup-body").hidden, true);
+  assert.equal(shown.node("setup-kind").children.length, 0);
+  assert.equal(shown.node("setup-lines").children.length, 0);
+  assert.equal(shown.holds("brain.example.ts.net"), false);
+  assert.equal(shown.holds("github.com"), false);
+  // At the Tailscale address the sentence is not shown.
+  const direct = await setUp();
+  assert.equal(`${direct.node("setup-npm").hidden}|${direct.node("setup-body").hidden}`, "true|false");
+});
+
+test("a brain which says nothing for the section still has its steps, with what it can't know said in words", async () => {
+  const shown = await setUp({ told: null, kind: "Raspberry Pi" });
+  assert.equal(boxes(shown.node("setup-lines")), "bash setup.sh");
+  assert.equal(shown.node("setup-address").querySelectorAll(".command").length, 0);
+});
+
+test("what a satellite is called is drawn as text, never as markup", async () => {
+  const shown = await setUp({ satellites: [satellite("garage", { spoken: "<b>garage</b>" })] });
+  assert.equal(shown.node("setup-waiting").querySelectorAll("b").length, 0);
+  assert.equal(shown.node("setup-note").querySelectorAll("b").length, 0);
+  assert.equal(shown.node("setup-waiting").textContent.includes("<b>garage</b>"), true);
+});
+
+test("the section's own words are in the page: its head, its four steps, and the sentence for the proxy", () => {
+  const section = HTML.slice(HTML.indexOf('<section id="section-setup"'), HTML.indexOf('<section id="section-approvals"'));
+  for (const words of [">Set-up</h2>", "Satellites are set up only at the page's Tailscale address.", "The kind of machine",
+                       "1. Before you start", "2. Get Nova and run its set-up", "3. Answer its questions", "4. See it connect",
+                       "The installer tries the address, the name and the password before it finishes, and says which is wrong.",
+                       "Not connecting? Its set-up's last lines say why, and Recent problems, under Status, shows what the brain saw.",
+                       "To set a machine up again, run its set-up again from the same folder: its settings and its password are kept."]) {
+    assert.equal(section.includes(words), true, words);
+  }
+  // Nothing of any install is written into the page itself, which is served before a login through the proxy.
+  assert.equal(/github\.com|ts\.net|10400/.test(section), false);
+});
