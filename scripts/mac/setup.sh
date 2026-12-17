@@ -513,6 +513,9 @@ if nova_running; then
         stop_with "Nova is still running and wouldn't stop. Choose Quit Nova from its menu-bar icon, then run this again. Nothing was installed."
     fi
 fi
+# Which Nova.app is in place, by the number macOS's files go by: install.sh puts a new one in
+# place only when it built one, so a number which changed says it did.
+app_before=$(ls -di "$bundle" 2> /dev/null || true)
 # --move-id, always: this installer leaves a Mac under the id new installs get. It changes
 # nothing on a Mac which has that id or no Nova yet.
 if ! bash "$source/scripts/mac/install.sh" --source "$source" --move-id; then
@@ -557,6 +560,13 @@ if [ "$first_install" = yes ] || [ "$moved" = yes ]; then
     echo "  - It asks whether Nova may use the microphone. Allow it: Nova hears nothing until you do."
     echo "  - It says \"Background Items Added\" for Nova. Leave Nova's lines switched on under System Settings, General, Login Items, Allow in the Background: they start Nova when you log in and install its updates."
     echo "  - The first time you ask Nova to close a window it asks for Accessibility, and the first time you ask it to shut down or restart the Mac, for Automation. Both are allowed under System Settings, Privacy and Security."
-else
+elif [ "$(ls -di "$bundle" 2> /dev/null || true)" = "$app_before" ]; then
     echo "Nova is installed and running again. Its settings and its permissions are as they were."
+elif [ ! -f "$base/data/signing/adhoc" ]; then
+    # macOS keeps its grants for an app signed with the same certificate under the same id.
+    echo "Nova is installed and running again. Nova.app was rebuilt and signed with this Mac's own certificate, so its settings and its permissions are as they were."
+else
+    # Signed ad hoc, as install.sh marks it: a stranger to macOS, whose Accessibility entry
+    # from before stays switched on and is no longer honoured until it is removed and added again.
+    echo "Nova is installed and running again, but Nova.app was rebuilt and couldn't be signed with this Mac's own certificate, so macOS takes it for an app it hasn't met. Allow the microphone when it asks. Under System Settings, Privacy and Security, Accessibility, remove Nova with the minus button and add it again with +, or run this: tccutil reset Accessibility $(id_of_app "$bundle" || echo "$nova_id")"
 fi

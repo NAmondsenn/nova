@@ -18,7 +18,7 @@
 # `confirmed` to hold the version: the new code writes it itself once it has reconnected to the brain
 # (voice_assistant/update_state.py). Nothing is written to result.json when it goes well, as
 # the new code writes that too. When install.sh rebuilt Nova.app ad hoc, a line in `notes`
-# tells him the Mac needs its permissions again.
+# tells him the Mac needs its permissions again, and how to give Accessibility again.
 #
 # Whatever goes wrong, Nova is left running, though never started over one still running: a
 # failure restores the snapshot, writes the failed result (result.json for the brain,
@@ -53,7 +53,12 @@ hold_file="$folder/hold"
 
 # The marks in the venv which say how the packages and Nova.app were built.
 marks="requirements-mac.sha256 nova-app.sha256"
-adhoc_note="Nova.app was rebuilt, so the Mac needs its permissions again: open Nova on the Mac, allow the microphone, and turn Nova off and on again under Accessibility and Automation in System Settings."
+# What he has to do after a rebuild signed ad hoc. The Accessibility entry from before stays
+# switched on in System Settings while macOS no longer honours it, and switching it off and on
+# doesn't mend it: removing it and adding Nova again does (decision 0043 met this on the real
+# Mac), which the command beside the note does for him. Under 200 characters, the most the
+# page is given of a why.
+adhoc_note="Nova.app was rebuilt, so the Mac needs its permissions again. Open Nova there and allow the microphone. Under Accessibility, remove Nova with the minus button and add it with +, or run this there."
 deploy="bash scripts/deploy_mac.sh"
 # The line install.sh says when it couldn't sign with the certificate in an update, the one
 # time it means its exit 3: any other command under its set -e could end it with 3 as well.
@@ -258,7 +263,11 @@ if printf '%s\n' "$output" | grep -x -F "Nova.app rebuilt, signed: adhoc" > /dev
     # A copy of notes as it was, for a take-back to put back.
     rm -f "$folder/notes.before"
     if [ -f "$folder/notes" ]; then cp "$folder/notes" "$folder/notes.before"; fi
-    printf '%s\t\n' "$adhoc_note" >> "$folder/notes" && noted=yes
+    # The command names the id the Nova.app here goes by, read from it: this helper is the
+    # running code's copy, and the id is the Mac's own, whatever any code would give a new one.
+    adhoc_command=""
+    if adhoc_id=$(id_of_app "$bundle"); then adhoc_command="tccutil reset Accessibility $adhoc_id"; fi
+    printf '%s\t%s\n' "$adhoc_note" "$adhoc_command" >> "$folder/notes" && noted=yes
 fi
 printf '%s\n' "$version" > "$app/COMMIT" || fail "The install failed: COMMIT couldn't be written"
 # An old one would be taken for the new code's own say-so.

@@ -135,8 +135,10 @@ echo "Installed"
 '''
 
 SIGNING = "Nova couldn't sign itself on the Mac, so the update was taken back."
-ADHOC = ("Nova.app was rebuilt, so the Mac needs its permissions again: open Nova on the Mac, allow the "
-         "microphone, and turn Nova off and on again under Accessibility and Automation in System Settings.")
+ADHOC = ("Nova.app was rebuilt, so the Mac needs its permissions again. Open Nova there and allow the microphone. "
+         "Under Accessibility, remove Nova with the minus button and add it with +, or run this there.")
+# What clears the Accessibility entry macOS no longer honours, for the id the Nova.app on this Mac goes by.
+ADHOC_COMMAND = f"tccutil reset Accessibility {ID}"
 NO_CONFIRM = "The new code didn't reconnect to the brain within 3 minutes, so it was taken back."
 
 
@@ -314,9 +316,27 @@ def test_an_ad_hoc_rebuild_leaves_its_note(tmp_path):
     mac = Mac(tmp_path)
     process = mac.run(STUB_INSTALL="adhoc", STUB_CONFIRMS="1")
     assert process.returncode == 0, process.stdout + process.stderr
-    assert (mac.folder / "notes").read_text() == ADHOC + "\t\n"
-    # The satellite reads it as something he must do, with no command.
-    assert UpdateState(str(mac.folder))._needs_you() == [{"why": ADHOC, "command": ""}]
+    assert (mac.folder / "notes").read_text() == f"{ADHOC}\t{ADHOC_COMMAND}\n"
+    # The satellite reads it as something he must do, whole (a why is cut at 200 characters),
+    # with the command which does it. Switching Nova off and on under Accessibility, which the
+    # note used to ask for, is what decision 0043 found doesn't mend it.
+    assert UpdateState(str(mac.folder))._needs_you() == [{"why": ADHOC, "command": ADHOC_COMMAND}]
+    assert len(ADHOC) <= 200 and "off and on" not in ADHOC
+
+
+@needs_rsync
+def test_the_notes_command_names_the_id_of_the_nova_app_installed_and_none_if_it_gives_none(tmp_path):
+    # The id is the Mac's own, never one written into the helper: the helper which runs is the
+    # running code's copy, and a Mac may go by an earlier id than the code would give.
+    mac = Mac(tmp_path)
+    (mac.bundle / "Contents" / "Info.plist").write_text(INFO_PLIST.replace(ID, "org.example.another"))
+    mac.run(STUB_INSTALL="adhoc", STUB_CONFIRMS="1")
+    assert (mac.folder / "notes").read_text() == f"{ADHOC}\ttccutil reset Accessibility org.example.another\n"
+    assert "tccutil reset Accessibility $" in SCRIPT.read_text() and "nova_id" not in SCRIPT.read_text()
+    other = Mac(tmp_path / "none")
+    (other.bundle / "Contents" / "Info.plist").unlink()
+    other.run(STUB_INSTALL="adhoc", STUB_CONFIRMS="1")
+    assert (other.folder / "notes").read_text() == ADHOC + "\t\n"
 
 
 @needs_rsync
@@ -330,7 +350,7 @@ def test_a_certificate_rebuild_leaves_no_note(tmp_path):
 def test_an_ad_hoc_rebuild_taken_back_takes_its_note_back(tmp_path):
     mac = Mac(tmp_path)
     # Notes from before this run, the same note among them, from an earlier rebuild.
-    before = "Something else\tdo this\n" + ADHOC + "\t\n"
+    before = f"Something else\tdo this\n{ADHOC}\t{ADHOC_COMMAND}\n"
     (mac.folder / "notes").write_text(before)
     mac.run(STUB_INSTALL="adhoc")
     # The old Nova.app, which macOS knows, is back, so the notes are as they were.

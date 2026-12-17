@@ -790,3 +790,25 @@ def test_agents_left_by_another_id_are_cleared_by_the_next_run_of_the_installer(
     assert mac.agent_files() == [label + ".plist" for label in labels(NEW_ID)]
     assert mac.loaded() == [NEW_ID + ".start", NEW_ID + ".update"]
     assert mac.app_id() == NEW_ID and mac.calls("codesign") == []
+
+
+def test_a_repair_which_had_to_rebuild_nova_app_says_whether_its_permissions_survived(tmp_path):
+    # "Its permissions are as they were" is only true of the same Nova.app, or of one signed
+    # with the same certificate. Signed ad hoc, macOS takes the new one for a stranger, and
+    # the Accessibility entry from before stays switched on while no longer honoured.
+    mac = Mac(tmp_path)
+    assert mac.run(answers=f"\n\n{PASSWORD}\n").returncode == 0
+    swift = mac.repo / "scripts" / "mac" / "nova_launcher.swift"
+    swift.write_text(swift.read_text() + "// changed\n")
+    again = mac.run(answers="\n\n")
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert ("Nova is installed and running again. Nova.app was rebuilt and signed with this Mac's own certificate, so "
+            "its settings and its permissions are as they were.") in again.stdout
+    swift.write_text(swift.read_text() + "// and again\n")
+    adhoc = mac.run(answers="\n\n", CODESIGN_FAILS="1")
+    assert adhoc.returncode == 0, adhoc.stdout + adhoc.stderr
+    assert "as they were" not in adhoc.stdout
+    assert ("Nova is installed and running again, but Nova.app was rebuilt and couldn't be signed with this Mac's own "
+            "certificate, so macOS takes it for an app it hasn't met. Allow the microphone when it asks. Under System "
+            "Settings, Privacy and Security, Accessibility, remove Nova with the minus button and add it again with +, "
+            f"or run this: tccutil reset Accessibility {NEW_ID}") in adhoc.stdout
