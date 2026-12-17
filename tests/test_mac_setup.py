@@ -1026,3 +1026,28 @@ def test_neither_takes_an_argument_so_a_password_can_never_be_given_on_a_command
     # the password nor writes it.
     install = (MAC / "install.sh").read_text()
     assert "NOVA_BACKEND_TOKEN=$" not in install and "read -" not in install
+
+
+def test_stopped_part_way_it_says_so_and_leaves_no_copy_of_the_code_behind(tmp_path):
+    import signal
+    import time
+
+    mac = Mac(tmp_path, clone=True)
+    # Waiting at its first question, with the commit already copied out of the clone.
+    process = subprocess.Popen(["bash", str(mac.repo / "scripts" / "mac" / "setup.sh")], cwd=str(mac.tmp), env=mac.env(),
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and not [path for path in mac.tmp.iterdir() if path.name.startswith("tmp.")]:
+            time.sleep(0.05)
+        assert [path for path in mac.tmp.iterdir() if path.name.startswith("tmp.")]
+        time.sleep(0.5)
+        process.send_signal(signal.SIGTERM)
+        # bash acts on it once the read it is waiting in ends.
+        _, said = process.communicate(input="\n", timeout=30)
+    finally:
+        process.kill()
+    assert process.returncode == 1
+    assert said.strip().endswith("Stopped part way: run this again to finish.")
+    assert [path.name for path in mac.tmp.iterdir() if path.name.startswith("tmp.")] == []
+    assert not mac.app.exists()

@@ -51,10 +51,12 @@ uid=$(id -u)
 python=/Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13
 settings="$config/config.yaml"
 
-# Removed however this ends: the copy of the commit a clone is installed from.
+# Removed however this ends: the copy of the commit a clone is installed from. Stopped part
+# way (Control+C, the window closed), it says so, having put back the Terminal's showing of
+# what is typed in case the password's question was the one stopped at.
 work=""
 trap 'if [ -n "$work" ]; then rm -rf "$work"; fi' EXIT
-trap 'exit 1' HUP INT TERM
+trap 'stty echo 2> /dev/null; printf "\nStopped part way: run this again to finish.\n" >&2; exit 1' HUP INT TERM
 
 # Ends the install, with the one sentence which says why and what to do.
 stop_with() {
