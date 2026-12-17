@@ -47,6 +47,7 @@ $venvPythonw = Join-Path $venv 'Scripts\pythonw.exe'
 $novaExe = Join-Path $app 'venv\Scripts\Nova.exe'
 $windows = Join-Path $app 'scripts\windows'
 $launcher = Join-Path $windows 'launcher.pyw'
+$uninstallFolder = Join-Path $base 'uninstall'
 $icon = Join-Path $windows 'icons\nova.ico'
 
 if (-not (Test-Path (Join-Path $Source 'satellite.py'))) {
@@ -67,6 +68,22 @@ foreach ($folder in @($app, $config, $data)) {
 Write-Host "Copying the code to $app"
 robocopy $Source $app /MIR /XD $venv venv (Join-Path $Source '.git') /R:2 /W:2 /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy failed (exit code $LASTEXITCODE)" }
+
+# The uninstaller and the stop it uses, copied beside each other at every install and every
+# update, so they are the ones for the code which is installed - and outside the code folder,
+# which an update mirrors: an update from a brain whose code is from before there was an
+# uninstaller would otherwise take it away, and leave the entry under Installed apps running
+# nothing. Where they are can never move in a later release either, as that entry names it.
+# Not having them is a warning, never a failed install or update.
+try {
+    New-Item -ItemType Directory -Force -Path $uninstallFolder | Out-Null
+    foreach ($name in @('uninstall.ps1', 'stop_nova.ps1')) {
+        Copy-Item -LiteralPath (Join-Path $windows $name) -Destination (Join-Path $uninstallFolder $name) -Force
+    }
+}
+catch {
+    Write-Warning "Couldn't put Nova's uninstaller in its folder, $uninstallFolder, so Nova is removed by running scripts\windows\uninstall.ps1 from its code instead: $($_.Exception.Message)"
+}
 
 # The environment, made once, from Python 3.13, which every package in requirements-pc.txt was
 # chosen for: the newest Python on the PC may have no ready-made build of one of them. Only the
@@ -467,6 +484,28 @@ if (-not $FromUpdate) {
         if (-not (Test-Path -LiteralPath $runKey)) { New-Item -Path $runKey -Force | Out-Null }
         New-ItemProperty -LiteralPath $runKey -Name 'Nova satellite' -Value $logonCommand -PropertyType String -Force | Out-Null
         Write-Host "Windows didn't let a task start Nova at logon ($refused), so Nova starts when $user logs on from this account's own Run entry in the registry instead"
+    }
+
+    # An entry under Windows' Installed apps, in the user's own part of the registry, whose
+    # Uninstall runs the uninstaller's copy in a window which stays open to be read (-Pause).
+    # It names no release: an update never comes here, so a number written now would be wrong
+    # after the first one, and the settings page is where the release is shown. Not being
+    # listed is a warning, never a failed install: Nova is then removed by running
+    # uninstall.ps1 by hand.
+    $installedKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Nova.Satellite'
+    $uninstallCommand = '"' + (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') + '" -NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $uninstallFolder 'uninstall.ps1') + '" -Pause'
+    try {
+        if (-not (Test-Path -LiteralPath $installedKey)) { New-Item -Path $installedKey -Force | Out-Null }
+        New-ItemProperty -LiteralPath $installedKey -Name 'DisplayName' -Value 'Nova' -PropertyType String -Force | Out-Null
+        New-ItemProperty -LiteralPath $installedKey -Name 'UninstallString' -Value $uninstallCommand -PropertyType String -Force | Out-Null
+        New-ItemProperty -LiteralPath $installedKey -Name 'DisplayIcon' -Value $icon -PropertyType String -Force | Out-Null
+        New-ItemProperty -LiteralPath $installedKey -Name 'InstallLocation' -Value $base -PropertyType String -Force | Out-Null
+        New-ItemProperty -LiteralPath $installedKey -Name 'NoModify' -Value 1 -PropertyType DWord -Force | Out-Null
+        New-ItemProperty -LiteralPath $installedKey -Name 'NoRepair' -Value 1 -PropertyType DWord -Force | Out-Null
+        Write-Host "Nova is listed under Windows' Installed apps, where Uninstall removes it"
+    }
+    catch {
+        Write-Warning "Couldn't list Nova under Windows' Installed apps, so it is removed by running $(Join-Path $uninstallFolder 'uninstall.ps1') instead: $($_.Exception.Message)"
     }
 }
 else {

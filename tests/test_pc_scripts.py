@@ -25,6 +25,7 @@ CHECK_APP = os.path.join(WINDOWS, "check_app.ps1")
 DEPLOY = os.path.join(ROOT, "scripts", "deploy_pc.sh")
 HELPER = os.path.join(WINDOWS, "update_pc.ps1")
 STOP = os.path.join(WINDOWS, "stop_nova.ps1")
+UNINSTALL = os.path.join(WINDOWS, "uninstall.ps1")
 
 # cmd.exe's longest command line, which Windows' ssh server runs a command through by default.
 CMD_LONGEST = 8191
@@ -550,7 +551,7 @@ def test_the_key_the_stop_reads_is_the_one_the_satellite_writes():
     assert "$mark.quit_key" in read(STOP) and "$mark.press_port" in read(STOP)
 
 
-@pytest.mark.parametrize("path", [HELPER, STOP])
+@pytest.mark.parametrize("path", [HELPER, STOP, UNINSTALL])
 def test_the_new_scripts_are_plain_ascii(path):
     with open(path, "rb") as file:
         assert all(byte < 128 for byte in file.read())
@@ -679,3 +680,151 @@ def test_the_logon_start_is_the_task_where_windows_allows_one_and_the_users_own_
     assert "HKLM" not in "\n".join(statements(read(INSTALL)))
     # An update's install never comes here, so what was written names files no release may move.
     assert "can never move in a later release" in read(INSTALL)
+
+
+# Removing Nova from a PC: uninstall.ps1, and the entry under Windows' Installed apps which runs it.
+
+def uninstall_code() -> str:
+    """uninstall.ps1 without its comments, one statement per line."""
+    return "\n".join(statements(read(UNINSTALL)))
+
+
+def test_the_uninstaller_removes_everything_the_install_makes_each_by_its_name():
+    """What an install wrote and the removal didn't name stayed on the PC: before this, one task of the three."""
+    install = "\n".join(statements(read(INSTALL)))
+    code = uninstall_code()
+    # The tasks, taken from the install's own registrations.
+    tasks = re.findall(r"Register-ScheduledTask -TaskName '([^']+)'", install)
+    assert sorted(tasks) == ["Nova satellite", "Nova start", "Nova update"]
+    assert "$tasks = @('Nova satellite', 'Nova start', 'Nova update')" in code
+    assert "Unregister-ScheduledTask -TaskName $task -Confirm:$false" in code
+    # The logon entry: the same key and the same name.
+    key = re.search(r"^\s*\$runKey = ('HKCU:[^']+')$", install, re.MULTILINE).group(1)
+    assert f"$runKey = {key}" in code
+    name = re.search(r"New-ItemProperty -LiteralPath \$runKey -Name ('[^']+') ", install).group(1)
+    assert f"Remove-ItemProperty -LiteralPath $runKey -Name {name}" in code
+    # The entry under Installed apps: the same key.
+    listed = re.search(r"^\s*\$installedKey = ('HKCU:[^']+')$", install, re.MULTILINE).group(1)
+    assert f"$installedKey = {listed}" in code and "Remove-Whole $installedKey" in code
+    # The shortcut, found as the install finds it.
+    found = "$shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Nova.lnk'"
+    assert found in install and found in code and "Remove-Whole $shortcut" in code
+    # The folders: the same base, and each folder the install makes under it.
+    assert "$base = Join-Path $env:LOCALAPPDATA 'nova'" in install and "$base = Join-Path $env:LOCALAPPDATA 'nova'" in code
+    for folder in ("app", "config", "data", "uninstall"):
+        made = f"= Join-Path $base '{folder}'"
+        assert made in install and made in code, folder
+    assert "$going = @($app, $uninstallFolder)" in code and "if ($everything) { $going += @($config, $data) }" in code
+    # And what a run which was cut short leaves in the Temp folder, the deploy's among it.
+    for leftover in ("nova-speexdsp", "nova-exe-build"):
+        assert f"'Temp\\{leftover}'" in install
+    assert "nova-deploy.zip" in read(DEPLOY) and "'nova-deploy'" in read(DEPLOY)
+    assert "$leftovers = @('nova-speexdsp', 'nova-exe-build', 'nova-deploy', 'nova-deploy.zip')" in code
+
+
+def test_the_uninstaller_removes_only_what_is_this_installs():
+    code = uninstall_code()
+    # A shortcut or a Run entry of the same name which runs something else is left, and said.
+    assert "\"$target\".StartsWith($base + '\\', [StringComparison]::OrdinalIgnoreCase)" in code
+    assert ".IndexOf($base + '\\', [StringComparison]::OrdinalIgnoreCase) -ge 0" in code
+    assert code.count("so it is left") == 2
+    # Nothing is found by a pattern: no wildcard goes to anything which removes.
+    for line in code.splitlines():
+        if re.search(r"\b(Remove-Item|Remove-ItemProperty|Unregister-ScheduledTask|Remove-Whole)\b", line):
+            assert "*" not in line, line
+    # Nothing of the machine's own, and no administrator asked for.
+    assert "HKLM" not in code and "-Verb" not in code and "runas" not in code.lower()
+    # Never from inside the folder which is going.
+    before(code, "[Environment]::CurrentDirectory = $env:USERPROFILE", "Unregister-ScheduledTask")
+    before(code, "[Environment]::CurrentDirectory = $env:USERPROFILE", "if (Remove-Whole $path)")
+
+
+def test_the_uninstaller_asks_before_the_settings_the_password_and_the_logs_go():
+    code = uninstall_code()
+    asked = re.findall(r"\$answer = Read-Host '([^']*)'", code)
+    assert len(asked) == 2
+    assert asked[0].startswith("Remove Nova from this PC?")
+    assert asked[1].startswith("Remove the settings, the password and the logs too?")
+    # Only a yes removes anything: Enter alone leaves Nova, and then keeps the settings.
+    assert "if ($answer -notmatch '^\\s*y(es)?\\s*$') {" in code
+    assert "$everything = $answer -match '^\\s*y(es)?\\s*$'" in code
+    before(code, asked[0], "Stop-Nova")
+    before(code, asked[1], "Stop-Nova")
+    # Kept, the logs stay in the data folder and everything else in it goes.
+    assert "Where-Object { $_.Name -ne 'logs' }" in code
+    # It takes nothing which could carry a password, or anything else typed: one switch.
+    assert re.search(r"param\(\s*\[switch\]\$Pause\s*\)", code)
+
+
+def test_the_uninstaller_asks_nova_to_end_for_good_and_says_when_the_microphone_is_still_muted():
+    """Ended as an update ends it, Nova keeps its mute of the microphone for a next Nova which will never come."""
+    code = uninstall_code()
+    # The stop every install uses, from beside the uninstaller wherever that is.
+    before(code, "$stop = Join-Path $PSScriptRoot 'stop_nova.ps1'", ". $stop")
+    before(code, ". $stop", "if (Request-NovaEnd -ForGood) {")
+    # Longer than an update gives it, then the stop which ends by force and stops the removal if it can't.
+    asked = code[code.index("if (Request-NovaEnd -ForGood) {"):]
+    assert "for ($try = 0; $try -lt 30 -and @(Find-Running).Count -gt 0; $try++) { Start-Sleep -Milliseconds 500 }" in asked
+    before(asked, "try { Stop-Nova }", "Nothing was removed.")
+    before(asked, "Nothing was removed.", "Unregister-ScheduledTask")
+    # The file Nova keeps while a microphone it muted is still to be turned back on, as satellite.py names it.
+    with open(os.path.join(ROOT, "satellite.py"), encoding="utf-8") as file:
+        assert 'MIC_MUTE_FILE = os.path.join(paths.DATA_DIR, "mic_muted_until.json")' in file.read()
+    looked = "$micLeftMuted = Test-Path -LiteralPath (Join-Path $data 'mic_muted_until.json')"
+    before(asked, "try { Stop-Nova }", looked)
+    before(asked, looked, "Remove-Whole $path")
+    said = re.search(r'if \(\$micLeftMuted\) \{\s*Write-Host "([^"]*)"', code)
+    assert said and "Turn it back on yourself" in said.group(1)
+
+
+def test_the_uninstaller_ends_by_saying_what_is_left_and_to_press_remove_on_the_settings_page():
+    code = uninstall_code()
+    last = code[code.index("Write-Host \"Python is left as it is"):]
+    # A task an administrator's session registered gets the one line for an administrator's PowerShell.
+    assert "catch { $refusedTasks += $task }" in code
+    line = re.search(r'if \(\$refusedTasks\.Count -gt 0\) \{.*?Write-Host "([^"]*)"', last, re.DOTALL).group(1)
+    assert line.endswith("Run this line in an administrator's PowerShell: Unregister-ScheduledTask -TaskName $named "
+                         "-Confirm:`$false")
+    # The brain still lets the PC in, which only the page's Remove ends.
+    ending = 'Write-Host "The brain still lets this PC in: press Remove beside $beside on the settings page, under Satellites."'
+    assert ending in last
+    assert last.index("$refusedTasks.Count -gt 0") < last.index(ending)
+    # By the name the brain knows it by, read from the settings before they go.
+    before(code, "'^\\s+satellite:\\s*\"?([a-z0-9-]+)\"?\\s*$'", "Stop-Nova")
+    # And the window Installed apps opened stays until Enter, so it can be read.
+    assert "if ($Pause) { Read-Host 'Press Enter to close this window' | Out-Null }" in function_body(read(UNINSTALL), "Finish")
+    assert code.rstrip().endswith("Finish 1\n}")
+
+
+def test_the_install_lists_nova_under_installed_apps_with_an_uninstaller_no_update_takes_away():
+    """An update mirrors the code folder, so an uninstaller kept there goes with any update from an older brain."""
+    lines = statements(read(INSTALL))
+    code = "\n".join(lines)
+    # The uninstaller and the stop it needs are copied beside each other, outside the code folder, at every run.
+    copied = code[code.index("$uninstallFolder = Join-Path $base 'uninstall'"):code.index("if (-not $FromUpdate) {")]
+    assert "foreach ($name in @('uninstall.ps1', 'stop_nova.ps1')) {" in copied
+    assert "Copy-Item -LiteralPath (Join-Path $windows $name) -Destination (Join-Path $uninstallFolder $name) -Force" in copied
+    assert os.path.exists(UNINSTALL)
+    # The entry is the user's own, an install's alone, and runs that copy in a window which stays to be read.
+    block = task_block()
+    assert "$installedKey = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Nova.Satellite'" in block
+    command = assigned("$uninstallCommand")
+    assert "-NoProfile -ExecutionPolicy Bypass -File" in command and "(Join-Path $uninstallFolder 'uninstall.ps1')" in command
+    assert command.rstrip().endswith("+ '\" -Pause'")
+    for name, value in (("DisplayName", "'Nova'"), ("UninstallString", "$uninstallCommand"), ("NoModify", "1"),
+                        ("NoRepair", "1")):
+        assert re.search(r"New-ItemProperty -LiteralPath \$installedKey -Name '" + name + r"' -Value "
+                         + re.escape(value) + r" ", block), name
+    assert "installedKey" not in code.replace(block, "")
+
+
+@pytest.mark.parametrize("name", sorted(name for name in os.listdir(WINDOWS) if name.endswith(".ps1")))
+def test_no_sentence_runs_a_variable_into_a_colon(name):
+    """PowerShell reads "$folder: gone" as a variable called `folder:`, of a drive or a scope, and says nothing where the folder's name should be."""
+    scopes = ("env", "global", "script", "local", "private", "using")
+    for line in statements(read(os.path.join(WINDOWS, name))):
+        for found in re.finditer(r"\$([A-Za-z_]\w*):(?!:)", line):
+            # A backtick before the dollar makes it words, not a variable.
+            if found.start() > 0 and line[found.start() - 1] == "`":
+                continue
+            assert found.group(1) in scopes, line.strip()
