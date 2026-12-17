@@ -388,9 +388,11 @@ def test_renewed_key_is_refused_and_the_new_one_taken(served, clocks):
 def test_wrong_keys_are_slowed(served, parts, clocks):
     _, key = clocks.add("Desk", "pi")
     for _ in range(TRIES_EACH):
-        assert _ask(served, "/display/api/state?since=6", "a guess")[0] == 401
-    status, headers, _ = _ask(served, "/display/api/state?since=6", "another guess")
+        refused = _ask(served, "/display/api/state?since=6", "a guess")
+        assert refused[0] == 401 and _json(refused)["message"] == "That isn't a clock's password."
+    status, headers, answer = _ask(served, "/display/api/state?since=6", "another guess")
     assert status == 429 and headers["Retry-After"] == "60"
+    assert json.loads(answer)["message"] == "Too many wrong passwords. Try again in a minute."
     # Waiting is for the address, so even the right key is turned away until it's over -
     # unchecked, as a guess would be.
     assert _ask(served, "/display/api/state?since=6", key)[0] == 429

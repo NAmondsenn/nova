@@ -75,7 +75,9 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 // The page over a stand-in, Nova's first state being `first` - or never coming, for null.
 // `answer(path, body)` is what Nova says to anything the page sends - {status, data}, or
 // an Error for Nova out of reach.
-async function clock({ first = nova(), answer = () => ({ status: 200, data: {} }) } = {}) {
+//
+// `key` is the one kept from last time, or null for none; `refused` has Nova turn it down.
+async function clock({ first = nova(), answer = () => ({ status: 200, data: {} }), key = KEY, refused = false } = {}) {
   const nodes = new Map();
   const listeners = {};
   const sent = [];
@@ -99,6 +101,7 @@ async function clock({ first = nova(), answer = () => ({ status: 200, data: {} }
     },
   };
   const fetch = async (path, options) => {
+    if (refused) return { ok: false, status: 401, json: async () => null };
     if (path === "/display/api/state") {
       if (!first) return new Promise(() => {});
       return { ok: true, status: 200, json: async () => first };
@@ -119,7 +122,7 @@ async function clock({ first = nova(), answer = () => ({ status: 200, data: {} }
     addEventListener() {},
     location: { hash: "", pathname: "/display", search: "", reload: () => { reloads += 1; } },
     history: { replaceState() {} },
-    localStorage: { getItem: () => KEY, setItem() {} },
+    localStorage: { getItem: () => key, setItem() {} },
     performance: { now: () => now },
     fetch,
     AbortController,
@@ -298,4 +301,24 @@ test("why is never said over Nova's blob, and goes when the blob comes", async (
   assert.equal(page.says("why"), "The satellite isn't connected.");
   await page.push({ nova: "listening" });
   assert.equal(page.says("why"), null);
+});
+
+// What the clock calls things
+
+test("a clock with no password says where it's made", async () => {
+  const page = await clock({ key: null });
+  assert.equal(page.says("message-text"), "This clock has no password");
+  assert.equal(page.says("message-more"), "Add the clock on Nova's settings page, under Clock displays, then open "
+    + "the address it gives in the clock's kiosk app.");
+});
+
+test("a password Nova turns down says what to do", async () => {
+  const page = await clock({ refused: true });
+  assert.equal(page.says("message-text"), "Nova didn't accept this clock's password");
+  assert.equal(page.says("message-more"), "Give it a new password on Nova's settings page, under Clock displays, then "
+    + "open the new address in the clock's kiosk app.");
+});
+
+test("Nova out of reach is said as the settings page says it", () => {
+  assert.match(HTML, /<span id="offline"[^>]*>Can't reach Nova<\/span>/);
 });

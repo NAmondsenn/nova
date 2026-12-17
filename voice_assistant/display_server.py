@@ -680,13 +680,13 @@ class _Handler(BaseHTTPRequestHandler):
         if result == "right":
             return key, found[0]
         if result == "waiting":
-            self._send_json({"message": "Too many wrong keys - try again in a minute."}, 429,
+            self._send_json({"message": "Too many wrong passwords. Try again in a minute."}, 429,
                             {"Retry-After": str(WAIT)})
             return None
         held = server.refusals.note(address)
         if held is not None:
             logger.warning(f"Clock display: refused a wrong key from {address}{_held_back(held)}")
-        self._send_json({"message": "That isn't a clock's key."}, 401, {"WWW-Authenticate": "Bearer"})
+        self._send_json({"message": "That isn't a clock's password."}, 401, {"WWW-Authenticate": "Bearer"})
         return None
 
     def _answer_state(self, server: DisplayServer, key: str, display: Dict, query: Dict):
@@ -703,7 +703,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json({"message": "Nova couldn't build the clock's state."}, 500)
             return
         if state is None:
-            self._send_json({"message": "That isn't a clock's key."}, 401, {"WWW-Authenticate": "Bearer"})
+            self._send_json({"message": "That isn't a clock's password."}, 401, {"WWW-Authenticate": "Bearer"})
         else:
             self._send_json(state)
 

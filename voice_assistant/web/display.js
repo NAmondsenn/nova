@@ -108,7 +108,7 @@ let key = null;
 let state = null;
 
 // Whether Nova answered the last time it was asked - null until it's first asked, so
-// "Offline" isn't flashed up while the page is still connecting.
+// "Can't reach Nova" isn't flashed up while the page is still connecting.
 let online = null;
 
 // Nova's clock less this one's, in milliseconds, and Nova's distance from UTC in minutes,
@@ -257,7 +257,8 @@ async function follow() {
       version = null;
       let wait = REFUSED_WAIT;
       if (answer.status === 401) {
-        showMessage("Nova didn't accept this clock's key", "Trying again every minute.");
+        showMessage("Nova didn't accept this clock's password", "Give it a new password on Nova's settings page, "
+          + "under Clock displays, then open the new address in the clock's kiosk app.");
       } else if (answer.status !== 429) {
         failures += 1;
         wait = BACKOFF[Math.min(failures, BACKOFF.length) - 1];
@@ -1107,8 +1108,8 @@ function start() {
   showPage(HOME);
   tick();
   if (!key) {
-    showMessage("This clock has no key - add it on Nova's settings page",
-      "Then open the address it gives in the clock's kiosk app.");
+    showMessage("This clock has no password", "Add the clock on Nova's settings page, under Clock displays, "
+      + "then open the address it gives in the clock's kiosk app.");
     return;
   }
   follow();
