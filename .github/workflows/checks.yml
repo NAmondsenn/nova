@@ -19,6 +19,9 @@ on:
   pull_request:
   schedule:
     - cron: "0 7 * * 1"
+  # Called by release.yml, so a release is made only of a commit these checks pass for. Called,
+  # it runs every job here, with the caller's token, which can only read.
+  workflow_call:
 
 # It only reads the code, so its token can do no more than that.
 permissions:

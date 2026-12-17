@@ -416,3 +416,11 @@ def test_on_debian_12_the_brains_setup_stops_with_its_python_sentence():
 def test_without_systemd_the_brains_setup_stops_with_its_sentence_unless_told_no_service():
     _refusal("no-systemd-refused", "debian:13", "bash /home/nova/Home-Assistant/setup.sh --brain --yes",
              "The brain runs as a systemd service, and systemd isn't running this machine")
+
+
+# The release.
+
+def test_checks_yml_can_be_called_by_another_workflow_and_is_otherwise_started_as_before():
+    triggers = load("checks.yml")["on"]
+    assert set(triggers) == {"push", "pull_request", "schedule", "workflow_call"}
+    assert triggers["workflow_call"] is None and triggers["push"] is None and triggers["pull_request"] is None
