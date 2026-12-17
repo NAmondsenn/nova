@@ -259,9 +259,14 @@
       if (quiet == null) return { text: "" };
       return { text: quiet ? `Quiet from ${quiet.from} to ${quiet.until}` : "No quiet hours" };
     },
+    // Counted against the most Nova keeps, which it sends.
     memory: (view) => {
       if (view.memories == null) return { text: "" };
-      return { text: view.memories ? `${count(view.memories, "thing", "things")} remembered` : "Nothing remembered" };
+      if (!view.memories) return { text: "Nothing remembered" };
+      const most = view.memoryLimit;
+      if (!isNumber(most)) return { text: `${count(view.memories, "thing", "things")} remembered` };
+      if (view.memories >= most) return { text: `Full, ${view.memories} of ${most} remembered` };
+      return { text: `${view.memories} of ${most} remembered` };
     },
     keys: (view) => {
       const keys = view.keys;

@@ -67,6 +67,7 @@ from voice_assistant.devices import AppDevice
 from voice_assistant.football import FootballUnavailable
 from voice_assistant.google_calendar import READ_FAILURES, ClientRefused, GoogleSignInError, SignInNeeded
 from voice_assistant.logging_setup import TRANSCRIPT
+from voice_assistant.memory import MOST_FACTS
 from voice_assistant.music import _chosen, why_no_player
 from voice_assistant.navidrome import CLIP_BITRATE, NavidromeError
 from voice_assistant.ntfy import RETOPIC
@@ -1139,6 +1140,8 @@ class SettingsPage:
                 "volumes": volume_levels(session.volume, session.music_player) if session is not None else {},
                 "clock": self.brain.clock.overview(satellite=chosen),
                 "memories": self.brain.memory.facts(),
+                # The most it keeps, for the page to count them against: at it, nothing new is remembered.
+                "memory_limit": MOST_FACTS,
                 "routines": routines.all() if routines is not None else [],
                 # Never a clock's key, which only adding one or a new key answers with.
                 # The port is the one the brain is serving them on, 0 while it isn't -

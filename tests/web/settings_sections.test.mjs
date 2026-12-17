@@ -489,6 +489,20 @@ test("a look at Nova while a section is open neither closes it, scrolls, nor mov
   assert.equal(shown.node("restart").hidden, false);
 });
 
+test("Memory says how many of Nova's limit are used, and once it's full, what to do", async () => {
+  const some = page({ state: { ...STATE, memories: ["likes tea", "has a cat"], memory_limit: 100 } });
+  await arrived(some);
+  assert.equal(some.node("memories").textContent, "likes teahas a cat2 of the 100 things Nova can remember.");
+
+  const facts = Array.from({ length: 100 }, (_, number) => `fact ${number}`);
+  const full = page({ state: { ...STATE, memories: facts, memory_limit: 100 } });
+  await arrived(full);
+  const rows = full.node("memories").children;
+  assert.equal(rows.length, 101);
+  assert.equal(rows[100].textContent,
+    "Nova's memory is full, at 100 things, so it remembers nothing new. Forget something here to make room.");
+});
+
 test("with nothing open the Status row is the one showing, and the open section's row once one is", async () => {
   const shown = page();
   await arrived(shown);

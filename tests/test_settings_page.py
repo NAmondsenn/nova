@@ -35,6 +35,7 @@ from voice_assistant.actions import Action, ActionExecutor
 from voice_assistant.approvals import Approvals
 from voice_assistant.batteries import BatteryChoices, BatteryWatcher
 from voice_assistant import clock as clock_module
+from voice_assistant import memory as memory_module
 from voice_assistant import satellite_rooms as satellite_rooms_module
 from voice_assistant import settings_page as page_module
 from voice_assistant import google_calendar, spotify_controller
@@ -443,6 +444,11 @@ def test_the_page_shows_whats_set_and_never_a_key(files):
     # What can only be one of a few words comes with them, to pick from.
     player = next(setting for setting in state["settings"] if setting["key"] == "music.player")
     assert player["choices"] == ["navidrome", "spotify"]
+
+
+def test_the_page_is_told_the_most_nova_remembers_to_count_against(files):
+    # At the limit Nova stops remembering, with nothing on the page saying why.
+    assert _page().state()["memory_limit"] == memory_module.MOST_FACTS == 100
 
 
 def test_the_download_settings_are_under_music_and_used_straight_away(files):

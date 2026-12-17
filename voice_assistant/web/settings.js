@@ -720,7 +720,7 @@ async function load() {
   showMuted();
   showVolumes(state.volumes, state.satellite);
   drawIfChanged("clock", state.clock, showClock);
-  drawIfChanged("memories", state.memories, showMemories);
+  drawIfChanged("memories", [state.memories, state.memory_limit], () => showMemories(state.memories, state.memory_limit));
   drawIfChanged("own-routines", state.routines, showOwnRoutines);
   displaysPort = state.displays.port;
   // Drawn again as satellites come and go, or are given a name, too, for each clock's "Hears through".
@@ -3725,12 +3725,19 @@ function showClock(clock) {
     ...(rows.length ? rows : [emptyRow("No timers or alarms set. Ask Nova for one, or add an alarm here.")]));
 }
 
-function showMemories(memories) {
+// What Nova remembers, each with Forget, then how many of the most it keeps (`most`, which Nova sends) are used -
+// and once that's all of them, that nothing new is remembered and what to do.
+function showMemories(memories, most) {
   const rows = memories.map((fact) => {
     const row = element("li");
     row.append(element("span", fact, "what"), removeButton(`Forget “${fact}”`, () => change("/api/forget", { fact })));
     return row;
   });
+  if (rows.length && Number.isInteger(most)) {
+    rows.push(memories.length >= most
+      ? emptyRow(`Nova's memory is full, at ${most} things, so it remembers nothing new. Forget something here to make room.`)
+      : emptyRow(`${memories.length} of the ${most} things Nova can remember.`));
+  }
   document.getElementById("memories").replaceChildren(
     ...(rows.length ? rows : [emptyRow("Nothing yet. Tell Nova something about yourself and it'll remember.")]));
 }
@@ -4354,6 +4361,7 @@ function currentView() {
     quiet: from && until && typeof from === "string" && typeof until === "string"
       ? (from === until ? false : { from, until }) : null,
     memories: state ? state.memories.length : null,
+    memoryLimit: state && Number.isInteger(state.memory_limit) ? state.memory_limit : null,
     keys: state && state.keys.length ? { set: state.keys.filter((one) => one.set).length, total: state.keys.length } : null,
     approvals: loginState && loginState.route === "npm" ? { npm: true }
       : had("approvals") && approvals ? { passkeys: approvals.passkeys.length, phone: approvals.phone_topic !== false,

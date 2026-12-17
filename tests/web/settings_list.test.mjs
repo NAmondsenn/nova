@@ -342,6 +342,13 @@ test("the memory line counts what is remembered", () => {
   assert.equal(said("memory", { memories: null }), "");
 });
 
+test("the memory line counts what is remembered against Nova's limit", () => {
+  assert.equal(said("memory", { memories: 12, memoryLimit: 100 }), "12 of 100 remembered");
+  assert.equal(said("memory", { memories: 0, memoryLimit: 100 }), "Nothing remembered");
+  const full = line("memory", { memories: 100, memoryLimit: 100 });
+  assert.equal(full.text, "Full, 100 of 100 remembered");
+});
+
 test("the keys line counts those set", () => {
   assert.equal(said("keys"), "6 of 11 set");
   assert.equal(said("keys", { keys: null }), "");
