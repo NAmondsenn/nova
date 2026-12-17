@@ -868,7 +868,8 @@ def test_the_take_back_only_moves_along_the_clones_own_history(tmp_path):
 
 UPDATE = ROOT / "update.sh"
 # Added to setup.sh in the scratch clone, as the models would be downloaded for real.
-SETUP_TAIL = '\n# Stood in for by the tests.\ndownload_models() { step "Models"; done_ "Stood in for"; }\n'
+SETUP_TAIL = ('\n# Stood in for by the tests.\n'
+              'download_models() { step "Models"; [ "${STUB_MODELS:-}" != fail ] || return 1; done_ "Stood in for"; }\n')
 # The brain's units and the satellite's, and raspotify's, as the top of the repository has them.
 UNIT_FILES = ("nova-backend.service", "nova-update.service", "nova-update.path", "nova-takeback.service",
               "nova-satellite.service", "raspotify-restart.service", "raspotify-restart.timer")
@@ -1131,3 +1132,63 @@ def test_system_packages_are_said_before_the_service_files(tmp_path):
     process, asked = run_update(tmp_path, clone, before, notes=True)
     assert [line.split("\t")[1] for line in notes_of(tmp_path)] == [f"bash {clone}/setup.sh",
                                                                      f"bash {clone}/update.sh --no-pull"]
+
+
+PACKAGES_STAY = "Python packages it installed stay installed"
+NOT_PUT_BACK = (", and the Python packages from before couldn't be put back - update again soon, as the code "
+                "before may not start with the new ones")
+
+
+def pip_lists(asked):
+    return [call for call in asked if call.startswith("pip ")]
+
+
+@pytest.mark.parametrize("stubs, stage", [({"STUB_PIP_FAILS": "brain==2"}, "the Python packages"),
+                                          ({"STUB_MODELS": "fail"}, "the models"),
+                                          ({"STUB_SETTINGS": "1"},
+                                           "the settings check, as Nova's settings won't start the new code")],
+                         ids=["packages", "models", "settings"])
+def test_a_brain_update_taken_back_puts_back_the_packages_the_code_before_pinned(tmp_path, stubs, stage):
+    # The new packages stayed, so the old code might not start with them at its next restart:
+    # on the brain, a crash loop the take-back can't end.
+    clone, before = update_clone(tmp_path, {"requirements-backend.txt": "brain==2\n"})
+    process, asked = run_update(tmp_path, clone, before, **stubs)
+    assert process.returncode != 0
+    assert git(clone, "rev-parse", "HEAD") == before
+    assert pip_lists(asked) == ["pip brain==2", "pip brain==1"]
+    assert "Put back the Python packages from before" in process.stdout and PACKAGES_STAY not in process.stdout
+    assert last_line(process.stdout) == f"Failed at: {stage}"
+
+
+def test_a_satellite_on_python_3_13_puts_back_its_locked_packages(tmp_path):
+    clone, before = update_clone(tmp_path, {"requirements.lock": "satellite==2\n"})
+    process, asked = run_update(tmp_path, clone, before, role="satellite", args=("--no-pull",),
+                                STUB_PIP_FAILS="satellite==2")
+    assert pip_lists(asked) == ["pip satellite==2", "pip satellite==1"]
+    assert last_line(process.stdout) == "Failed at: the Python packages"
+
+
+def test_a_satellite_on_another_python_has_no_pinned_list_to_put_back(tmp_path):
+    clone, before = update_clone(tmp_path, {"requirements.txt": "satellite>=2\n"})
+    process, asked = run_update(tmp_path, clone, before, role="satellite", args=("--no-pull",), STUB_NOT_313="1",
+                                STUB_PIP_FAILS="satellite>=2")
+    assert pip_lists(asked) == ["pip satellite>=2"]
+    assert PACKAGES_STAY in process.stdout
+    assert last_line(process.stdout) == "Failed at: the Python packages"
+
+
+def test_packages_which_cant_be_put_back_leave_the_old_sentence_and_say_so_in_the_marked_line(tmp_path):
+    clone, before = update_clone(tmp_path, {"requirements-backend.txt": "brain==2\n"})
+    process, asked = run_update(tmp_path, clone, before, STUB_PIP_FAILS="brain==")
+    assert pip_lists(asked) == ["pip brain==2", "pip brain==1"]
+    assert PACKAGES_STAY in process.stdout
+    assert last_line(process.stdout) == "Failed at: the Python packages" + NOT_PUT_BACK
+    assert git(clone, "rev-parse", "HEAD") == before
+
+
+def test_the_packages_put_back_are_read_from_git_at_the_commit_before_never_the_tree():
+    text = UPDATE.read_text()
+    put_back = text[text.index("\nput_back_packages() {"):]
+    put_back = put_back[:put_back.index("\n}\n")]
+    assert '"${NOVA_UPDATED_FROM}:${list}"' in put_back and "show" in put_back
+    assert "${PROJECT_DIRECTORY}/requirements" not in put_back

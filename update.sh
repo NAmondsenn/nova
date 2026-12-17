@@ -59,6 +59,37 @@ take_back() {
     fi
 }
 
+# After a take-back, puts back the Python packages the code before pinned, so it isn't left to
+# start with the new ones - on the brain, a crash loop the take-back couldn't end. Only the
+# pinned lists, the brain's and a satellite's on Python 3.13 (on another Python a satellite
+# takes the newest which fit, so there is nothing to go back to), read from git at that
+# commit, and only once the code is back there. Not after a hangup, a Ctrl+C or the updater's
+# unit stopping it, which leave no time for it. Says how it went; a list which couldn't be put
+# back is added to the step said to have failed. Argument: how the update ended.
+put_back_packages() {
+    local list=""
+    if [ "${ROLE:-}" = "brain" ]; then
+        list="requirements-backend.txt"
+    elif [ "${ROLE:-}" = "satellite" ] \
+        && as_user "$PYTHON" -c 'import sys; sys.exit(sys.version_info[:2] != (3, 13))' 2> /dev/null; then
+        list="requirements.lock"
+    fi
+    case "$1" in
+        129|130|143) list="" ;;
+    esac
+    if [ -n "$list" ] && [ "$(as_user git -C "$PROJECT_DIRECTORY" rev-parse HEAD 2> /dev/null)" = "$NOVA_UPDATED_FROM" ]; then
+        if as_user bash -c 'pinned=$(mktemp) && trap "rm -f -- \"\$pinned\"" EXIT \
+            && git -C "$1" show "$2" > "$pinned" && "$3" -m pip install -q --no-deps -r "$pinned"' \
+            _ "$PROJECT_DIRECTORY" "${NOVA_UPDATED_FROM}:${list}" "$PYTHON"; then
+            done_ "Put back the Python packages from before, so the old code starts as it did."
+            # Said, as a bare return in a trap gives back the status from before it.
+            return 0
+        fi
+        stage="${stage}, and the Python packages from before couldn't be put back - update again soon, as the code before may not start with the new ones"
+    fi
+    problem "Python packages it installed stay installed, so put right what failed and run this again soon - until then the old code may not start with them."
+}
+
 watch_steps() {
     steps_done=false
     packages_started=false
@@ -89,7 +120,7 @@ failed_after_pull() {
         # Only once they have started: a failure before that, such as a role file that can't
         # be read, has installed nothing.
         if [ "$packages_started" = true ]; then
-            problem "Python packages it installed stay installed, so put right what failed and run this again soon - until then the old code may not start with them."
+            put_back_packages "$status"
         fi
     else
         take_back "A step of the update failed - put right what failed, then run this again."
@@ -271,6 +302,10 @@ except Exception as e:
     trap - EXIT
     take_back "$why"
     echo "$output" | tail -n 5 >&2
+    # The packages are in by now, unless this is a run of the check alone.
+    if [ "${packages_started:-false}" = true ] && [ -n "${NOVA_UPDATED_FROM:-}" ]; then
+        put_back_packages 1
+    fi
     failed_at "$stage"
     return 1
 }
