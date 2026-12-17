@@ -167,14 +167,15 @@ test("each state of a satellite is said in words", () => {
   assert.doesNotMatch(said(row({ state: "failed", reason: "It wouldn't start" })), /Failed:/);
   // The reason on a line beneath the state, not run on after it.
   assert.deepEqual(details(row({ state: "failed", reason: "It wouldn't start" })).slice(-2), ["Failed", "It wouldn't start"]);
-  // In words which say what to do, and what it means: they were "Old: update by hand once" and "Updated by
-  // its own deploy".
+  // In words which say what to do, and what it means: it was "Old: update by hand once".
   assert.equal(details(row({ state: "old" })).at(-1), "Too old to update itself: set it up again once");
-  // A Mac whose app takes no update: nothing out of date, and Update Nova passes it by.
-  const mac = row({ state: "own_deploy" });
-  assert.equal(details(mac).at(-1), "Updated by hand, not by Update Nova");
-  assert.doesNotMatch(said(mac), /old|Unknown|deploy/);
+  // A Mac whose app takes no update is the same, now it has an installer to be set up again with: it had
+  // a state of its own, "Updated by hand, not by Update Nova", which the brain no longer says.
+  const mac = row({ name: "mac", state: "old" });
+  assert.equal(details(mac).at(-1), "Too old to update itself: set it up again once");
+  assert.doesNotMatch(said(mac), /Unknown|deploy/);
   assert.deepEqual(commands(mac), []);
+  assert.equal(SCRIPT.includes("own_deploy"), false);
   const needs = row({ state: "needs_you", reason: "A package is missing", command: "pip install thing" });
   assert.match(said(needs), /Needs you/);
   assert.match(said(needs), /A package is missing/);

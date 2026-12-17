@@ -27,12 +27,9 @@ logger = logging.getLogger(__name__)
 BUNDLES_KEPT = 4
 
 # Said of a satellite whose hello didn't say it takes updates, as it never will until
-# its code is replaced by hand once.
+# its code is replaced by hand once. Whatever kind of machine it is: every kind has a set-up of
+# its own to run again, a Mac too, which was once updated only by a deploy of its own.
 OLD_REASON = "Update by hand once"
-
-# The kinds of machine updated only by a deploy of their own (deploy_mac.sh) until they have an
-# installer: one which takes no update is then as it should be, not old.
-OWN_DEPLOY = ("mac",)
 
 # How long after a transfer to a satellite failed it isn't offered the update again as it
 # connects, in seconds. A link too slow for even the brain's slices of a chunk (remote.
@@ -334,8 +331,8 @@ class Updates:
         Returns:
             {"brain": {"version", "short", "date", "release"}, "satellites": [{"name",
             "version", "short", "date", "release", "connected", "state", "reason", "command"}]}. State is
-            "current", "behind", "updating", "failed", "needs_you", "old", or "own_deploy" for
-            a Mac, which its own deploy updates until it has an installer.
+            "current", "behind", "updating", "failed", "needs_you", or "old" for one which
+            takes no update.
         """
         with self._lock:
             known_entries = {name: dict(entry) for name, entry in self._known.items()}
@@ -346,9 +343,7 @@ class Updates:
             version = entry.get("version")
             reason = command = None
             kept = states.get(name)
-            if entry.get("updates") is False and entry.get("machine") in OWN_DEPLOY:
-                state = "own_deploy"
-            elif entry.get("updates") is False:
+            if entry.get("updates") is False:
                 state, reason = "old", OLD_REASON
             elif kept is not None and not (
                     (kept["state"] == "failed" or kept.get("refused")) and version == self.version):

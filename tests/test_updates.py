@@ -92,23 +92,28 @@ def test_a_satellite_with_a_version_but_no_format_is_listed_with_its_short_commi
     only, = updates.versions(["mac"])["satellites"]
     assert only["version"] == commits[1] and only["short"] == code_version.short(commits[1])
     assert only["date"] is not None
-    assert only["state"] == "own_deploy"
+    assert only["state"] == "old"
 
 
-def test_a_mac_which_takes_no_update_is_updated_by_its_own_deploy(repo, tmp_path):
+def test_a_mac_which_takes_no_update_is_too_old_to_update_itself_as_any_machine_is(repo, tmp_path):
     updates, commits = make(repo, tmp_path)
     mac = FakeSatellite(name="mac", version=None, updates=False, format=None, machine="mac")
     updates.seen(mac)
     assert updates.offer(mac) is False
     assert mac.sent == []
-    # Not "old": its deploy is how it is updated until it has an installer, so nothing is out of date.
+    # It was a state of its own, "updated by its own deploy", while a Mac had no installer: nothing was
+    # then out of date. It has one now, so a Mac which takes no update is old, as a Pi or a PC is, and
+    # is mended the same way: set up again once.
     only, = updates.versions(["mac"])["satellites"]
-    assert (only["state"], only["reason"], only["command"]) == ("own_deploy", None, None)
+    assert (only["state"], only["reason"], only["command"]) == ("old", "Update by hand once", None)
     # Update Nova passes it by.
     assert updates.behind() == []
     # Kept across a restart of the brain, as the page lists a Mac which is away.
     again = Updates(str(repo[0]), commits[2], lambda name: "secret", str(tmp_path / "update"))
-    assert again.versions(["mac"])["satellites"][0]["state"] == "own_deploy"
+    assert again.versions(["mac"])["satellites"][0]["state"] == "old"
+    # No state is a kind of machine's own any more.
+    states = {again.versions([name])["satellites"][0]["state"] for name in ("mac", "nobody")}
+    assert "own_deploy" not in states
 
 
 def test_a_commits_date_is_looked_up_once_however_often_the_page_asks(repo, tmp_path, monkeypatch):
@@ -307,7 +312,7 @@ def test_a_needs_you_without_a_command_shows_its_why(repo, tmp_path):
     assert not mac["command"]
 
 
-def test_a_mac_on_new_code_is_not_own_deploy(repo, tmp_path):
+def test_a_mac_on_new_code_is_not_old(repo, tmp_path):
     updates, commits = make(repo, tmp_path)
     for version, state in ((commits[0], "behind"), (commits[2], "current")):
         updates.seen(FakeSatellite(name="mac", version=version, updates=True, format="zip", machine="mac"))

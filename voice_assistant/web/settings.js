@@ -773,10 +773,9 @@ const UPDATE_STATES = {
   updating: ["Updating", "warning"],
   failed: ["Failed", "bad"],
   needs_you: ["Needs you", "bad"],
-  // One whose code is from before satellites could update themselves, until it is set up again.
+  // One whose code takes no update - from before satellites could update themselves, or a Mac's run from a
+  // checkout - until it is set up again. Update Nova passes it by.
   old: ["Too old to update itself: set it up again once", "off"],
-  // A Mac whose app takes no update - from before it could, or run from a checkout - so Update Nova passes it by.
-  own_deploy: ["Updated by hand, not by Update Nova", "off"],
   // The brain's last update, which never began as Nova was busy.
   busy: ["Didn't start", "warning"],
 };
