@@ -108,7 +108,8 @@ def test_install_registers_both_tasks():
     for action in (logon_action, start_action):
         assert "-Execute $program" in assigned(action)
         assert "$launcher" in assigned(action)
-    assert "\n".join(statements(read(INSTALL))).count("--logon") == 1
+    # --logon is said twice: by the logon task, and by the Run entry which stands in for it.
+    assert "\n".join(statements(read(INSTALL))).count("--logon") == 2
 
 
 def test_the_shortcut_opens():
@@ -624,3 +625,53 @@ def test_a_clones_git_folder_is_never_copied_into_the_install():
     assert "/XD $venv venv (Join-Path $Source '.git') " in copied[0]
     # Why it matters: any folder with a .git is taken for a checkout.
     assert 'os.path.isdir(os.path.join(project, ".git"))' in open(code_version.__file__, encoding="utf-8").read()
+
+
+def test_the_tasks_with_no_trigger_come_first_and_a_refusal_gives_the_one_line_for_an_administrator():
+    """Tasks an administrator's session registered can't be replaced from an ordinary one, and Windows' own words said nothing to do."""
+    block = task_block()
+    start = block.index("Register-ScheduledTask -TaskName 'Nova start'")
+    update = block.index("Register-ScheduledTask -TaskName 'Nova update'")
+    logon = block.index("Register-ScheduledTask -TaskName 'Nova satellite'")
+    assert start < update < logon
+    # Whether there were tasks before is looked at first, as that is what a refusal then means.
+    before(block, "$startBefore = Get-ScheduledTask -TaskName 'Nova start'", "Register-ScheduledTask -TaskName 'Nova start'")
+    refused = block[update:block.index("$after = Get-ScheduledTask -TaskName 'Nova update'")]
+    thrown = re.findall(r'throw "([^"]*)"', refused)
+    assert len(thrown) == 2
+    earlier, never = thrown
+    assert "if ($before -or $startBefore) {" in refused
+    assert earlier.endswith("then run Nova's installer again: Unregister-ScheduledTask -TaskName 'Nova satellite', "
+                            "'Nova start', 'Nova update' -Confirm:`$false")
+    assert "administrator's PowerShell" in earlier and "($why)" in earlier and "($why)" in never
+    # An install never asks for administrator rights itself.
+    code = "\n".join(statements(read(INSTALL)))
+    assert "-Verb" not in code and "runas" not in code.lower()
+
+
+def test_the_logon_start_is_the_task_where_windows_allows_one_and_the_users_own_run_entry_where_not():
+    """An ordinary session may be refused a task with a logon trigger, and an install must never need an administrator."""
+    block = task_block()
+    # Tried, never trusted: a refusal is kept, not thrown, and the task is read back.
+    tried = re.search(r"\n    try \{\n(.*?)\n    \}\n    catch \{ \$refused = ", block, re.DOTALL)
+    assert tried
+    assert "$trigger = New-ScheduledTaskTrigger -AtLogOn -User $user" in tried.group(1)
+    assert "Register-ScheduledTask -TaskName 'Nova satellite'" in tried.group(1)
+    before(block, "catch { $refused = ", "$logonTask = Get-ScheduledTask -TaskName 'Nova satellite'")
+    chosen = "if (-not $refused -and $logonTask -and @($logonTask.Triggers).Count -gt 0) {"
+    before(block, "$logonTask = Get-ScheduledTask -TaskName 'Nova satellite'", chosen)
+    by_task, by_entry = block[block.index(chosen):].split("\n    else {\n", 1)
+    # The entry is the user's own, runs what the task would have, and is told from other starts the same way.
+    assert "$runKey = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'" in block
+    assert assigned("$logonCommand").strip() == "$logonCommand = '\"' + $program + '\" \"' + $launcher + '\" --logon'"
+    written = "New-ItemProperty -LiteralPath $runKey -Name 'Nova satellite' -Value $logonCommand -PropertyType String -Force"
+    assert written in by_entry and written not in by_task
+    # One or the other: the task's way takes an earlier entry away, the entry's way a task which is there.
+    assert "Remove-ItemProperty -LiteralPath $runKey -Name 'Nova satellite'" in by_task
+    assert "Unregister-ScheduledTask -TaskName 'Nova satellite' -Confirm:$false" in by_entry
+    # And which was done is said.
+    assert "Write-Host" in by_task and "Write-Host" in by_entry
+    # Nothing of the machine's own is written, which would need an administrator.
+    assert "HKLM" not in "\n".join(statements(read(INSTALL)))
+    # An update's install never comes here, so what was written names files no release may move.
+    assert "can never move in a later release" in read(INSTALL)

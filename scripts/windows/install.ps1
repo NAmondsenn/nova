@@ -361,30 +361,34 @@ if (Test-Path -LiteralPath $novaExe) { $program = $novaExe }
 # first to build Nova.exe, the shortcut below moves to it at once and the tasks at the next
 # install.
 #
+# So what the tasks, the Run entry and the shortcut name can never move in a later release:
+# $program (venv\Scripts\Nova.exe, or venv\Scripts\pythonw.exe where Nova.exe couldn't be
+# built) and $launcher (app\scripts\windows\launcher.pyw). A release which moved either would
+# leave every PC installed before it starting nothing, at logon or after an update.
+#
 # Started in his own session, so it has his microphone and speakers; the launcher runs
 # the satellite and starts it again whenever it exits. "Nova satellite" starts it at his
 # logon, with --logon so the launcher can tell that start from the others; "Nova start"
 # has no trigger and is there for a deploy to start, so a deploy's start is never taken
 # for a logon. One copy only, no time limit, and at normal priority (5) rather than the
 # below-normal 7 a task is given, so a game doesn't break up its sound.
+#
+# None of it needs an administrator, and an install never asks for one. An ordinary session
+# may register tasks of its own which run as its user at the ordinary level; it may be refused
+# one with a logon trigger, and then Nova is started at logon from the user's own Run key in
+# the registry instead, with the same --logon.
 if (-not $FromUpdate) {
     # The account as Windows knows it. Over ssh USERDOMAIN reads WORKGROUP, which names no
     # account, so it's taken from the process's own identity rather than the environment.
     $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
     $logonAction = New-ScheduledTaskAction -Execute $program -Argument ('"' + $launcher + '" --logon') -WorkingDirectory $app
     $startAction = New-ScheduledTaskAction -Execute $program -Argument ('"' + $launcher + '"') -WorkingDirectory $app
-    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
     # The one principal all three tasks are given: the user, at the ordinary level.
     $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
     $taskSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
         -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -Priority 5
-    Write-Host "Registering the tasks 'Nova satellite' and 'Nova start' for $user, running $program"
-    Register-ScheduledTask -TaskName 'Nova satellite' -Action $logonAction -Trigger $trigger -Principal $principal `
-        -Settings $taskSettings -Description "Nova's satellite, started at logon" -Force | Out-Null
-    Register-ScheduledTask -TaskName 'Nova start' -Action $startAction -Principal $principal `
-        -Settings $taskSettings -Description "Nova's satellite, started by a deploy" -Force | Out-Null
 
-    # The task "Nova update", which runs the helper from the update folder, where voice_assistant/
+    # The task "Nova update" runs the helper from the update folder, where voice_assistant/
     # update_install.py puts it for each update. It has no trigger, and the same settings and
     # principal as "Nova start": it is only ever started by the satellite, on his word, and
     # nothing the helper does needs more than the ordinary level (see update_pc.ps1). The
@@ -396,22 +400,73 @@ if (-not $FromUpdate) {
     }
     $updateAction = New-ScheduledTaskAction -Execute 'powershell.exe' -WorkingDirectory $updateFolder `
         -Argument ('-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + (Join-Path $updateFolder 'update_pc.ps1') + '"')
-    # An earlier install registered this task with highest privileges. Registering it again
-    # with -Force replaces it whole, which only an administrator's session can do, so this is
-    # where such a task is put right. The level is read back rather than taken on trust, and
+
+    # The two tasks with no trigger come first, as an ordinary session may always register
+    # those - unless tasks of these names are there already from an administrator's session,
+    # which an earlier install's were. Windows then refuses, and its own words say nothing of
+    # what to do, so the refusal is said with the one line which removes them. Whether there
+    # were any is looked at first, as that is what tells the two refusals apart.
+    #
+    # An earlier install also registered "Nova update" with highest privileges. Registering it
+    # again with -Force replaces it whole, which only an administrator's session can do, so this
+    # is where such a task is put right. The level is read back rather than taken on trust, and
     # an install which leaves the task any higher fails. ('0' is Limited read as a number.)
     $ordinary = @('Limited', '0')
+    $startBefore = Get-ScheduledTask -TaskName 'Nova start' -ErrorAction SilentlyContinue
     $before = Get-ScheduledTask -TaskName 'Nova update' -ErrorAction SilentlyContinue
     $wasHigher = $before -and ("$($before.Principal.RunLevel)" -notin $ordinary)
-    Write-Host "Registering the task 'Nova update' for $user"
-    Register-ScheduledTask -TaskName 'Nova update' -Action $updateAction -Principal $principal `
-        -Settings $taskSettings -Description "Installs the update Nova's brain sent" -Force | Out-Null
+    Write-Host "Registering the tasks 'Nova start' and 'Nova update' for $user, running $program"
+    try {
+        Register-ScheduledTask -TaskName 'Nova start' -Action $startAction -Principal $principal `
+            -Settings $taskSettings -Description "Nova's satellite, started by a deploy" -Force | Out-Null
+        Register-ScheduledTask -TaskName 'Nova update' -Action $updateAction -Principal $principal `
+            -Settings $taskSettings -Description "Installs the update Nova's brain sent" -Force | Out-Null
+    }
+    catch {
+        $why = "$($_.Exception.Message)".Trim().TrimEnd('.')
+        if ($before -or $startBefore) {
+            throw "Windows didn't let this PowerShell replace Nova's tasks ($why). An earlier install registered them from an administrator's PowerShell, and only one can remove them. Run this line in an administrator's PowerShell, then run Nova's installer again: Unregister-ScheduledTask -TaskName 'Nova satellite', 'Nova start', 'Nova update' -Confirm:`$false"
+        }
+        throw "Windows didn't let this account register a scheduled task ($why), and Nova is started and updated through two of them. Nova can't be installed for this account until Windows allows it one."
+    }
     $after = Get-ScheduledTask -TaskName 'Nova update' -ErrorAction SilentlyContinue
     if ("$($after.Principal.RunLevel)" -notin $ordinary) {
         throw "The task 'Nova update' is registered at the level '$($after.Principal.RunLevel)', not Limited, so any program on this PC could run as administrator through it. Remove it in an administrator's PowerShell, then install again: Unregister-ScheduledTask 'Nova update' -Confirm:`$false"
     }
     if ($wasHigher) {
         Write-Host "The task 'Nova update' ran with highest privileges, from an earlier install: it is replaced by one at the ordinary level"
+    }
+
+    # Starting at logon. The task is tried, and never trusted: Windows may refuse an ordinary
+    # session a task with a logon trigger, so a refusal is kept rather than thrown, and the
+    # task is read back - it is the logon start only if it is there with its trigger.
+    # Otherwise the user's own Run key starts the launcher at logon, the same way. One or the
+    # other, and which is said: the task's way takes away an entry an earlier install wrote,
+    # and the entry's way a task which is there. (Were both ever there, the launcher lets
+    # only one of itself run.) "Start with Windows" in the tray's menu works either way, as
+    # it is the launcher's own look at --logon and the user's choice, not the task's.
+    $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    $logonCommand = '"' + $program + '" "' + $launcher + '" --logon'
+    $refused = ''
+    try {
+        $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+        Register-ScheduledTask -TaskName 'Nova satellite' -Action $logonAction -Trigger $trigger -Principal $principal `
+            -Settings $taskSettings -Description "Nova's satellite, started at logon" -Force | Out-Null
+    }
+    catch { $refused = "$($_.Exception.Message)".Trim().TrimEnd('.') }
+    $logonTask = Get-ScheduledTask -TaskName 'Nova satellite' -ErrorAction SilentlyContinue
+    if (-not $refused -and $logonTask -and @($logonTask.Triggers).Count -gt 0) {
+        Remove-ItemProperty -LiteralPath $runKey -Name 'Nova satellite' -ErrorAction SilentlyContinue
+        Write-Host "Nova starts when $user logs on, from the task 'Nova satellite'"
+    }
+    else {
+        if (-not $refused) { $refused = 'the task was not there afterwards' }
+        if ($logonTask) {
+            try { Unregister-ScheduledTask -TaskName 'Nova satellite' -Confirm:$false } catch { }
+        }
+        if (-not (Test-Path -LiteralPath $runKey)) { New-Item -Path $runKey -Force | Out-Null }
+        New-ItemProperty -LiteralPath $runKey -Name 'Nova satellite' -Value $logonCommand -PropertyType String -Force | Out-Null
+        Write-Host "Windows didn't let a task start Nova at logon ($refused), so Nova starts when $user logs on from this account's own Run entry in the registry instead"
     }
 }
 else {
