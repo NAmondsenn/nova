@@ -52,7 +52,7 @@
          X-Nova, and emptied as it's sent. -->
     <form class="panel login" id="login" method="post" hidden>
       <h2 class="heading"><svg class="icon" aria-hidden="true"><use href="#i-key"></use></svg>Log in</h2>
-      <label class="how" for="login-password">Nova's page password</label>
+      <label class="how" for="login-password">Page password</label>
       <div class="entry">
         <input type="password" id="login-password" name="password" autocomplete="current-password" required>
         <button type="submit" class="button">Log in</button>
@@ -68,7 +68,7 @@
       <nav id="list" aria-label="Nova's sections">
         <!-- What needs attention, a row each, drawn by settings.js: empty, and so hidden, when nothing does. -->
         <div id="attention" class="list"></div>
-        <input type="search" id="find" placeholder="Search Nova's page" aria-label="Search Nova's page"
+        <input type="search" id="find" placeholder="Search this page" aria-label="Search this page"
                autocomplete="off" autocapitalize="none" spellcheck="false">
         <!-- What a search found, said to a screen reader as the results change: kept in the page, as
              a place to be read out from has to be there before what it says. -->
@@ -107,7 +107,7 @@
                   <img id="cover" alt="" hidden>
                 </div>
                 <div class="about">
-                  <p class="title" id="track">Nothing playing</p>
+                  <p class="title" id="track">Nothing's playing</p>
                   <p class="artist" id="artist"></p>
                   <p class="album" id="album"></p>
                 </div>
@@ -178,7 +178,7 @@
           <div class="panel clean" id="clean" hidden>
             <div class="entry">
               <p class="about" id="clean-progress"></p>
-              <button type="button" class="button quiet" id="clean-start">Check library</button>
+              <button type="button" class="button quiet" id="clean-start">Check the library</button>
               <button type="button" class="button quiet" id="clean-stop" hidden>Stop</button>
             </div>
             <p class="how" id="clean-error" hidden></p>
@@ -536,7 +536,7 @@
     <div class="save-bar">
       <p id="unsaved">Nothing's changed yet.</p>
       <button type="submit" class="button" id="save-settings" disabled>Save settings</button>
-      <button type="button" class="button" id="restart-now" hidden>Restart now</button>
+      <button type="button" class="button" id="restart-now" hidden>Restart Nova</button>
     </div>
   </form>
 

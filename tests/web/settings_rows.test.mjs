@@ -475,7 +475,7 @@ test("a row being pressed is not redrawn, and is at the next load", async () => 
 test("a load which fails leaves its row's line empty, and takes what hung on it from the attention", async () => {
   const shown = page({ music: { ...MUSIC, spotify: { signed_in: false } }, batteries: { ...BATTERIES, devices: [battery("Tablet", 14)] } });
   await shown.loadAll();
-  assert.equal(shown.line("music"), "Nothing playing");
+  assert.equal(shown.line("music"), "Nothing's playing");
   assert.equal(shown.attention().join("|"), "batteries: Tablet is at 14%|music: Sign in to Spotify");
   shown.given.music = null;
   await shown.context.loadMusic();
@@ -509,7 +509,7 @@ test("a state which can't be read says nothing, not All well, and then the old s
   }
   assert.equal(shown.view().loaded, false);
   // The other loads' lines stay, as theirs worked.
-  assert.equal(shown.line("music"), "Nothing playing");
+  assert.equal(shown.line("music"), "Nothing's playing");
 });
 
 test("the view's parts come from what each load said: the clock, the problems and the status tiles", async () => {
@@ -663,7 +663,7 @@ test("the default satellite being away needs attention, and the volume, journeys
   assert.equal(shown.attention().join("|"), "satellites: Bedroom isn't connected");
   assert.equal(shown.line("satellites"), "0 of 1 connected");
   assert.equal(shown.line("keys"), "2 of 3 set");
-  assert.equal(shown.line("journeys"), "21 of 3,000 asks used this month");
+  assert.equal(shown.line("journeys"), "21 of 3,000 journeys asked this month");
   shown.set("stateSaid", { ...STATE, volumes: { general: 60.4 } });
   assert.equal(shown.view().voice, 60);
   shown.set("stateSaid", { ...STATE, volumes: {} });
@@ -681,11 +681,11 @@ test("a music volume not known yet shows no number, and its slider still sets on
   assert.equal(general.querySelector("output").textContent, "60%");
 });
 
-test("Journeys says its count of asks above its settings, and where its places come from under them", async () => {
+test("Journeys says how many journeys were asked of Google above its settings, and where its places come from under them", async () => {
   const shown = page({ state: { ...STATE, journeys: { requests: 21, cap: 3000 },
                                 settings: [number("journeys.buffer_minutes", 10)] } });
   await shown.context.load();
-  assert.equal(shown.node("journeys-used").textContent, "21 of 3,000 asks of Google used this month");
+  assert.equal(shown.node("journeys-used").textContent, "21 of 3,000 journeys asked of Google this month");
   assert.equal(shown.node("journeys-used").hidden, false);
   const parts = shown.block("journeys").children;
   assert.equal(parts[parts.length - 1].textContent, "Places are your zones in Home Assistant.");
@@ -696,7 +696,7 @@ test("Journeys says its count of asks above its settings, and where its places c
   assert.equal(shown.node("journeys-used").hidden, true);
   shown.given.state = { ...STATE, journeys: { requests: 3, cap: 10 } };
   await shown.context.load();
-  assert.equal(shown.node("journeys-used").textContent, "3 of 10 asks of Google used this month");
+  assert.equal(shown.node("journeys-used").textContent, "3 of 10 journeys asked of Google this month");
   shown.given.state = null;
   await shown.context.load();
   assert.equal(shown.node("journeys-used").hidden, true);
@@ -788,12 +788,12 @@ test("a search with no match says so, and one of pattern characters throws nothi
   assert.equal(shown.rows().length, 0);
   const none = shown.node("rows").children[0];
   assert.equal(none.tag, "p");
-  assert.equal(none.textContent, "Nothing on Nova's page matches that.");
+  assert.equal(none.textContent, "Nothing on this page matches that.");
   assert.equal(none.classes.has("note"), true);
   shown.type(".*(");
-  assert.equal(shown.node("rows").children[0].textContent, "Nothing on Nova's page matches that.");
+  assert.equal(shown.node("rows").children[0].textContent, "Nothing on this page matches that.");
   shown.type("[a-");
-  assert.equal(shown.node("rows").children[0].textContent, "Nothing on Nova's page matches that.");
+  assert.equal(shown.node("rows").children[0].textContent, "Nothing on this page matches that.");
   shown.type("");
   assert.equal(shown.rows().length, SECTION_IDS.length);
 });
@@ -926,7 +926,7 @@ test("how many sections a search found is said to a screen reader, and nothing o
   shown.type("a");
   assert.equal(said(), `${shown.rows().length} sections found`);
   shown.type("zzz");
-  assert.equal(said(), "Nothing on Nova's page matches that.");
+  assert.equal(said(), "Nothing on this page matches that.");
   shown.type("");
   assert.equal(said(), "");
 });
@@ -1181,7 +1181,7 @@ test("a satellite's row says the wake word it listens for, and a stand-in says w
   assert.equal(first("kitchen"), "Listening for “Hey Jarvis”");
   assert.equal(first("study"), "Listening for “Alexa”");
   assert.equal(first("older"), "Listening for its wake word");
-  assert.equal(first("pc"), "Waiting for a key press");
+  assert.equal(first("pc"), "Waiting for a press");
   const standIn = (name) => detailsOf(satelliteRow(shown, name)).filter((line) => /standing in/.test(line)).join("|");
   assert.equal(standIn("kitchen"), "“Hey Jarvis” is standing in, as this satellite has no model for the wake word it was "
     + "set up with. Add its model or choose a stock wake word: the README's “The wake word model” says how.");
@@ -1236,16 +1236,16 @@ test("the looked-after satellite not connected is named as that in the masthead 
   assert.equal(shown.node("doing").textContent, "The PC isn't connected");
 });
 
-test("a push-to-talk computer looked after waits for a key press, and its mute switch is off as muting does nothing there", async () => {
+test("a push-to-talk computer looked after waits for a press, and its mute switch is off as muting does nothing there", async () => {
   const pc = { name: "pc", spoken: "the PC", connected: true, default: true, travels: false, push_to_talk: true, machine: "pc" };
   const shown = page({ state: { ...STATE, satellites: [pc], satellite: "pc", volumes: { general: 50 } } });
   await shown.context.load();
-  assert.equal(shown.node("doing").textContent, "Waiting for a key press");
-  assert.equal(shown.node("mute-detail").textContent, "The PC only listens when its key is pressed, so there's nothing to mute");
+  assert.equal(shown.node("doing").textContent, "Waiting for a press");
+  assert.equal(shown.node("mute-detail").textContent, "The PC only listens when its shortcut is pressed, so there's nothing to mute");
   assert.equal(shown.node("mute").disabled, true);
   assert.equal(shown.node("volumes-hint").hidden, false);
   // The same words as its own row says.
-  assert.equal(detailsOf(satelliteRow(shown, "pc"))[0], "Waiting for a key press");
+  assert.equal(detailsOf(satelliteRow(shown, "pc"))[0], "Waiting for a press");
   // What it's doing still comes first.
   shown.set("activity", "listening");
   shown.context.showActivity();
@@ -1710,6 +1710,21 @@ test("the page says its public address and spells Nginx Proxy Manager out once, 
   // No word a person reads in the script has it either: only its notes do.
   const read = SCRIPT.split("\n").filter((line) => !line.trim().startsWith("//")).join("\n");
   assert.equal(/NPM|Nginx/.test(read), false);
+});
+
+test("one thing has one name on the page: the restart's two buttons, the library check, and the page never names itself", () => {
+  // The save bar's button said "Restart now" where Status's, the same press, says "Restart Nova".
+  const button = (id) => new RegExp(`<button[^>]*id="${id}"[^>]*>([^<]*)</button>`).exec(HTML)[1];
+  assert.equal(`${button("restart-button")}|${button("restart-now")}`, "Restart Nova|Restart Nova");
+  assert.equal(button("clean-start"), "Check the library");
+  // "Search Nova's page" and "Nova's page password" named the page on the page itself.
+  assert.equal(HTML.includes(`placeholder="Search this page" aria-label="Search this page"`), true);
+  assert.equal(HTML.includes(`<label class="how" for="login-password">Page password</label>`), true);
+  const words = `${HTML.replace(/<!--[\s\S]*?-->/g, "")}\n${SCRIPT.split("\n").filter((line) => !line.trim().startsWith("//")).join("\n")}`;
+  assert.equal(/Nova's page|Nova's settings page/.test(words), false);
+  // The player with nothing on says it as its row in the list does, and as Nova says it aloud.
+  assert.equal(HTML.includes(`<p class="title" id="track">Nothing's playing</p>`), true);
+  assert.equal(/Nothing playing/.test(`${words}\n${LIST}`), false);
 });
 
 test("a clock's secret is its password on the page, as a satellite's is, while the address it opens still carries key", async () => {

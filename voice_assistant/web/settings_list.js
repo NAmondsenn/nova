@@ -140,7 +140,7 @@
     music: (view) => {
       const music = view.music;
       if (!music) return { text: "" };
-      if (!music.playing) return { text: "Nothing playing" };
+      if (!music.playing) return { text: "Nothing's playing" };
       if (!music.title) return { text: music.artist || "Playing" };
       return { text: music.artist ? `${music.title}, ${music.artist}` : music.title };
     },
@@ -174,7 +174,7 @@
     journeys: (view) => {
       const journeys = view.journeys;
       if (!journeys) return { text: "" };
-      return { text: `${withCommas(journeys.requests)} of ${withCommas(journeys.cap)} asks used this month` };
+      return { text: `${withCommas(journeys.requests)} of ${withCommas(journeys.cap)} journeys asked this month` };
     },
     football: (view) => {
       const football = view.football;
@@ -233,12 +233,13 @@
       if (view.webSearch == null) return { text: "" };
       return { text: view.webSearch ? "Web search on" : "Web search off" };
     },
-    // Whether conversations can be started and, if they can, what cuts in on a reply.
+    // Whether conversations can be started and, if they can, what cuts in on a reply, in the words the choice
+    // itself is shown in on the page ("Your voice, with headphones").
     conversation: (view) => {
       const conversation = view.conversation;
       if (!conversation) return { text: "" };
       if (!conversation.on) return { text: "Conversations off" };
-      if (conversation.talkOver === "voice_at_computers") return { text: "Conversations on, your voice cuts in at a computer with headphones" };
+      if (conversation.talkOver === "voice_at_computers") return { text: "Conversations on, your voice cuts in with headphones" };
       if (conversation.talkOver === "voice") return { text: "Conversations on, your voice cuts in anywhere" };
       if (conversation.talkOver === "wake_word_or_press") return { text: "Conversations on, the wake word or a press cuts in" };
       return { text: "Conversations on" };

@@ -525,7 +525,7 @@ test("a save which hides the bar puts the focus on the open section's heading, o
   assert.equal(active === field, true);
 });
 
-test("a save which needs a restart keeps the bar, offering Restart now, until Nova has restarted", async () => {
+test("a save which needs a restart keeps the bar, offering Restart Nova, until Nova has restarted", async () => {
   const shown = page({ saved: { success: true, message: "Saved. Some of it waits.", restart_needed: true } });
   await arrived(shown);
   shown.typed("football.kickoff_minutes", "20");

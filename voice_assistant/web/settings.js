@@ -187,7 +187,7 @@ const DOING = { listening: "Listening", thinking: "Thinking", speaking: "Speakin
 // A satellite which isn't connected, and a push-to-talk computer waiting, as its row in Satellites says
 // it - and the masthead too, for the one looked after.
 const NOT_CONNECTED = "Not connected";
-const KEY_PRESS = "Waiting for a key press";
+const KEY_PRESS = "Waiting for a press";
 // What the masthead and Sound and voice say before any satellite has been added.
 const NO_SATELLITE = "No satellite yet: add one under Satellites";
 // Sound and voice's note for a satellite not connected, which has no volumes to show.
@@ -1233,7 +1233,7 @@ function notConnected(satellite) {
 }
 
 // What the looked-after satellite waits for, for the masthead while it does nothing else: nothing
-// before Nova has said, as a satellite not yet known may hear nothing at all; a key press at a
+// before Nova has said, as a satellite not yet known may hear nothing at all; a press at a
 // push-to-talk computer; its wake word, or its being muted, at one which listens for one. Nova says
 // "idle" for no satellite and for one not connected too, which are said as that.
 function waitingFor() {
@@ -1966,7 +1966,7 @@ function cantMute() {
   if (lookedAfter === null) return "No satellite to mute yet";
   if (lookedAfter && !lookedAfter.connected) return notConnected(lookedAfter);
   if (lookedAfter && lookedAfter.push_to_talk) {
-    return `${nameOf(lookedAfter)} only listens when its key is pressed, so there's nothing to mute`;
+    return `${nameOf(lookedAfter)} only listens when its shortcut is pressed, so there's nothing to mute`;
   }
   return null;
 }
@@ -2144,7 +2144,7 @@ function showMusic() {
   if (!music.available) return;
   resumeSongPolling();
   const now = music.now;
-  document.getElementById("track").textContent = now ? now.track : "Nothing playing";
+  document.getElementById("track").textContent = now ? now.track : "Nothing's playing";
   document.getElementById("artist").textContent = now ? now.artist : "Ask Nova, or pick something below.";
   document.getElementById("album").textContent = now ? now.album : "";
 
@@ -3223,7 +3223,7 @@ function cleanEvery() {
   return cleanSongs && cleanSongs.running ? CLEAN_RUNNING_EVERY : CLEAN_EVERY;
 }
 
-// Check library and Stop. Stop drops a paused check, which can't be had back, so that's
+// Check the library and Stop. Stop drops a paused check, which can't be had back, so that's
 // asked first.
 function setUpClean() {
   document.getElementById("clean-start").addEventListener("click", () => change("/api/clean/check", {}, loadClean));
@@ -3240,7 +3240,7 @@ function showClean(state) {
   document.getElementById("clean-progress").textContent = cleanProgress(state);
   // A paused check is carried on from where it stopped, rather than started again.
   const start = document.getElementById("clean-start");
-  start.textContent = state.paused ? "Carry on" : "Check library";
+  start.textContent = state.paused ? "Carry on" : "Check the library";
   start.disabled = state.running;
   document.getElementById("clean-stop").hidden = !(state.running || state.paused);
   // Why a check ended early, as a paused one already says why in its progress.
@@ -4331,11 +4331,11 @@ function noted(part, ok) {
   drawList();
 }
 
-// Journeys' count of asks, above its settings, hidden without one.
+// How many journeys Nova has asked Google for this month, above Journeys' settings, hidden without a count.
 function drawJourneys(journeys) {
   const used = document.getElementById("journeys-used");
   const text = journeys
-    ? `${thousands(journeys.requests)} of ${thousands(journeys.cap)} asks of Google used this month` : "";
+    ? `${thousands(journeys.requests)} of ${thousands(journeys.cap)} journeys asked of Google this month` : "";
   used.hidden = !journeys;
   if (used.textContent !== text) used.textContent = text;
 }
@@ -4541,7 +4541,7 @@ function showFound(query) {
       rows.replaceChildren(group);
       said = `${counted(found.length, "section", "sections")} found`;
     } else {
-      said = "Nothing on Nova's page matches that.";
+      said = "Nothing on this page matches that.";
       rows.replaceChildren(element("p", said, "panel note"));
     }
     useRows(buttons);

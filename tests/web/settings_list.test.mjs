@@ -203,8 +203,8 @@ test("the music line is the song and artist while playing", () => {
   assert.equal(said("music"), "Song, Artist");
   assert.equal(said("music", { music: { title: "Song", artist: "", playing: true } }), "Song");
   assert.equal(said("music", { music: { title: "Song", artist: null, playing: true } }), "Song");
-  assert.equal(said("music", { music: { title: "Song", artist: "Artist", playing: false } }), "Nothing playing");
-  assert.equal(said("music", { music: { title: "", artist: "Artist", playing: false } }), "Nothing playing");
+  assert.equal(said("music", { music: { title: "Song", artist: "Artist", playing: false } }), "Nothing's playing");
+  assert.equal(said("music", { music: { title: "", artist: "Artist", playing: false } }), "Nothing's playing");
   assert.equal(said("music", { music: null }), "");
 });
 
@@ -258,9 +258,9 @@ test("the displays line says how many there are, and nothing of whether they are
 });
 
 test("the journeys line puts commas in the cap whatever the machine's locale", () => {
-  assert.equal(said("journeys"), "21 of 3,000 asks used this month");
-  assert.equal(said("journeys", { journeys: { requests: 0, cap: 999 } }), "0 of 999 asks used this month");
-  assert.equal(said("journeys", { journeys: { requests: 1234, cap: 1000000 } }), "1,234 of 1,000,000 asks used this month");
+  assert.equal(said("journeys"), "21 of 3,000 journeys asked this month");
+  assert.equal(said("journeys", { journeys: { requests: 0, cap: 999 } }), "0 of 999 journeys asked this month");
+  assert.equal(said("journeys", { journeys: { requests: 1234, cap: 1000000 } }), "1,234 of 1,000,000 journeys asked this month");
   assert.equal(said("journeys", { journeys: null }), "");
 });
 
@@ -319,7 +319,7 @@ test("the Plans line says whether plans reach the vault", () => {
 });
 
 test("the Conversation line says whether conversations are on and what cuts in", () => {
-  assert.equal(said("conversation"), "Conversations on, your voice cuts in at a computer with headphones");
+  assert.equal(said("conversation"), "Conversations on, your voice cuts in with headphones");
   assert.equal(said("conversation", { conversation: { on: true, talkOver: "voice" } }),
     "Conversations on, your voice cuts in anywhere");
   assert.equal(said("conversation", { conversation: { on: true, talkOver: "wake_word_or_press" } }),

@@ -140,7 +140,7 @@ test("with no check running it says when the last finished, or never", async () 
   await never.context.loadClean();
   assert.equal(never.node("clean-progress").textContent, "Last check: never");
   assert.equal(never.node("clean-stop").hidden, true);
-  assert.equal(never.node("clean-start").textContent, "Check library");
+  assert.equal(never.node("clean-start").textContent, "Check the library");
 
   const finished = new Date();
   const today = page({ ...idle, last_finished: finished.getTime() / 1000 });
@@ -190,7 +190,7 @@ test("the holding folder's count is shown once there's something in it", async (
   assert.equal(three.node("clean-held").textContent, "Holding folder: 3 files waiting for you to empty");
 });
 
-test("Check library and Stop send the check and the stop, then look again", async () => {
+test("Check the library and Stop send the check and the stop, then look again", async () => {
   const shown = page({ ...CHECKING, running: false, phase: null });
   shown.context.setUpClean();
   await shown.node("clean-start").click();
