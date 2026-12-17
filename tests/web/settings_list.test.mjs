@@ -145,6 +145,12 @@ test("the status line is the first tile which isn't good", () => {
   assert.equal(said("status", { tiles }), "Claude can't be reached");
 });
 
+test("the status line is a warning while a tile isn't good, and not when all are", () => {
+  const tiles = [{ name: "Speech to text", good: false, words: "Speech to text is missing" }];
+  assert.equal(line("status", { tiles }).warn, true);
+  assert.equal(line("status").warn, false);
+});
+
 test("the status line names the newest problem of the last hour, in local time", () => {
   const problems = [{ at: NOW - 60, level: "warning" }, { at: NOW - 600, level: "problem" }, { at: NOW - 900, level: "problem" }];
   assert.equal(said("status", { problems }), `A problem at 19:28`);

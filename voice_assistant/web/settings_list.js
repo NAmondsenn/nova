@@ -130,8 +130,9 @@
     status: (view, now) => {
       if (!view.loaded) return { text: "" };
       const bad = (view.tiles || []).find((tile) => !tile.good);
-      // A tile which has gone wrong with nothing to say is named, so the line is never blank.
-      if (bad) return { text: bad.words || (bad.name ? `${bad.name} isn't right` : "") };
+      // A tile which has gone wrong with nothing to say is named, so the line is never blank. A warning, as it
+      // needs him.
+      if (bad) return { text: bad.words || (bad.name ? `${bad.name} isn't right` : ""), warn: true };
       // Not knowing the tiles or the problems isn't the same as nothing being wrong.
       if (view.tiles == null || view.problems == null) return { text: "" };
       const problem = recentProblem(view, now);
