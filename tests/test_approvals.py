@@ -500,6 +500,16 @@ def test_a_replayed_assertion_settles_nothing_more(tmp_path, made):
     assert second.outcome is None
 
 
+def test_a_request_made_as_nova_shuts_down_says_so_and_not_that_it_was_approved(tmp_path, made):
+    # Nothing was asked, so "You approved it, but it didn't work." would be untrue.
+    world = World(tmp_path, made)
+    do = Doing()
+    world.service.stop()
+    assert world.service.gate("Remove 'Gym'", do, "kitchen") == {
+        "success": False, "message": "I'm shutting down, so I haven't."}
+    assert do.runs == 0 and world.said == []
+
+
 def test_stopping_refuses_everything_waiting(tmp_path, made):
     world = World(tmp_path, made)
     do = Doing()
@@ -556,7 +566,7 @@ def test_what_do_raises_is_said_not_thrown(tmp_path, made, caplog):
     with caplog.at_level(logging.INFO):
         assert world.approve(world.service.lookup(world.last_id()))["message"] == "Approved."
         _until(lambda: world.said)
-    assert world.said == [("kitchen", "That didn't work.")]
+    assert world.said == [("kitchen", "You approved it, but it didn't work.")]
     assert any("RuntimeError" in record.getMessage() for record in caplog.records)
     assert not any("secret name" in record.getMessage() for record in caplog.records)
 

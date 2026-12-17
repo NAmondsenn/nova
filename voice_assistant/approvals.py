@@ -56,7 +56,10 @@ TIMED_OUT_SAID = "No answer, so I haven't."
 # Said when the phone was the only way asked and its notification never went: nothing could
 # answer, so the request ends at once, not done, rather than waiting out the minutes.
 UNREACHED_SAID = "I couldn't reach your phone to ask, so I haven't."
-FAILED_SAID = "That didn't work."
+# Said after his approval, when what he approved then failed: it says so, as he gave his OK.
+FAILED_SAID = "You approved it, but it didn't work."
+# Said of a request made as Nova shuts down, which is never asked.
+STOPPED_SAID = "I'm shutting down, so I haven't."
 ALREADY = "Already answered."
 RUN_OUT = "This has run out."
 NO_SUCH = "There's no such request."
@@ -440,7 +443,7 @@ class Approvals:
         if request.outcome == "no_way":
             return {"success": False, "message": self._no_way_said()}
         if request.outcome == "stopped":
-            return {"success": False, "message": FAILED_SAID}
+            return {"success": False, "message": STOPPED_SAID}
         threading.Thread(target=self._carry_out, args=(request, do, satellite, done, ended), name="approval-wait",
                          daemon=True).start()
         return {"success": True, "message": pending_said(request.asked)}

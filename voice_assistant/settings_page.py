@@ -309,6 +309,10 @@ NO_SATELLITES = "This needs a satellite, and none has been added. Add one under 
 SIGN_IN_AGAIN = "Google needs signing in again."
 CHECK_GOOGLES_KEYS = "Google didn't accept the client ID or secret - check both under Keys."
 GOOGLE_OUT_OF_REACH = "Nova can't reach Google just now."
+# What a change is answered with when it couldn't be written - a file, most often - with where the page shows
+# why: each is logged as an error, which Recent problems lists.
+SAYS_WHY = "Recent problems, under Status, says why."
+COULDNT_SAVE = f"Couldn't save that. {SAYS_WHY}"
 
 # The most a request may send, in bytes.
 MOST_BODY = 64 * 1024
@@ -1945,7 +1949,7 @@ class SettingsPage:
                 # E.g. a keys file which isn't text: refused, as its keys can't be taken out.
                 logger.error(f"Settings page: couldn't read the keys file to forget a server's keys: "
                              f"{type(e).__name__}")
-                return {"success": False, "message": "Couldn't save that."}
+                return {"success": False, "message": COULDNT_SAVE}
 
             if os.path.exists(path):
                 shutil.copyfile(path, path + ".bak")
@@ -2327,7 +2331,7 @@ class SettingsPage:
                 return {"success": False, "message": str(e)}
             except OSError as e:
                 logger.error(f"Settings page: couldn't save a calendar change: {e}")
-                return {"success": False, "message": "Couldn't save that."}
+                return {"success": False, "message": COULDNT_SAVE}
         logger.info(logged)
         return {"success": True, "message": "Saved. It's used straight away."}
 
@@ -2428,7 +2432,7 @@ class SettingsPage:
                 return {"success": False, "message": str(e)}
             except OSError as e:
                 logger.error(f"Settings page: couldn't save a choice: {e}")
-                return {"success": False, "message": "Couldn't save that."}
+                return {"success": False, "message": COULDNT_SAVE}
         logger.info(logged)
         return {"success": True, "message": said or "Saved. It's used straight away."}
 
@@ -2498,7 +2502,7 @@ class SettingsPage:
                 return {"success": False, "message": str(e)}
             except OSError as e:
                 logger.error(f"Settings page: couldn't save a battery change: {e}")
-                return {"success": False, "message": "Couldn't save that."}
+                return {"success": False, "message": COULDNT_SAVE}
         logger.info(f"Settings page: {who} changed the warnings for {battery.id}")
         return {"success": True, "message": f"Saved. It's used straight away for {battery.name}."}
 
@@ -2514,7 +2518,7 @@ class SettingsPage:
                 watcher.choices.set_also_send_when_said(on)
             except OSError as e:
                 logger.error(f"Settings page: couldn't save a battery change: {e}")
-                return {"success": False, "message": "Couldn't save that."}
+                return {"success": False, "message": COULDNT_SAVE}
         logger.info(f"Settings page: {who} {'switched on' if on else 'switched off'} sending what Nova says about batteries")
         return {"success": True, "message": "Saved. It's used straight away."}
 
@@ -2553,7 +2557,7 @@ class SettingsPage:
                 return {"success": False, "message": str(e)}
             except OSError as e:
                 logger.error(f"Settings page: couldn't save a football change: {e}")
-                return {"success": False, "message": "Couldn't save that."}
+                return {"success": False, "message": COULDNT_SAVE}
         logger.info(f"Settings page: {who} switched the {kind} announcements {'on' if on else 'off'} "
                     f"for {team.name} ({team.id})")
         return {"success": True, "message": f"Saved. It's used straight away for {team.name}."}
@@ -2992,7 +2996,7 @@ class SettingsPage:
             journeys.set_travels(name, on)
         except OSError as e:
             logger.error(f"Settings page: couldn't save that {name} travels with the user: {e}")
-            return {"success": False, "message": "That couldn't be saved."}
+            return {"success": False, "message": COULDNT_SAVE}
         logger.info(f"Settings page: {who} {'made' if on else 'stopped making'} the {name} satellite "
                     f"travel with the user")
         named = self._named(name)
@@ -3060,7 +3064,7 @@ class SettingsPage:
             rooms.set_called(name, given)
         except OSError as e:
             logger.error(f"Settings page: couldn't save the other names of the {name} satellite: {e}")
-            return {"success": False, "message": "That couldn't be saved."}
+            return {"success": False, "message": COULDNT_SAVE}
         if not given:
             logger.info(f"Settings page: {who} cleared the other names of the {name} satellite")
             return {"success": True, "message": f"{named} has no other names now."}
@@ -3091,7 +3095,7 @@ class SettingsPage:
             self.brain.rooms.set_opens_things(name, on)
         except OSError as e:
             logger.error(f"Settings page: couldn't save whether the {name} satellite opens things: {e}")
-            return {"success": False, "message": "That couldn't be saved."}
+            return {"success": False, "message": COULDNT_SAVE}
         logger.info(f"Settings page: {who} {'let' if on else 'stopped'} the {name} satellite "
                     f"{'open' if on else 'opening'} things")
         named = self._named(name)
@@ -3121,7 +3125,7 @@ class SettingsPage:
             self.brain.rooms.set_ready_sound(name, on)
         except OSError as e:
             logger.error(f"Settings page: couldn't save whether the {name} satellite plays a sound when it's ready: {e}")
-            return {"success": False, "message": "That couldn't be saved."}
+            return {"success": False, "message": COULDNT_SAVE}
         logger.info(f"Settings page: {who} switched {'on' if on else 'off'} the sound when the {name} satellite is ready")
         named = self._named(name)
         return {"success": True,
@@ -3161,7 +3165,7 @@ class SettingsPage:
             rooms.set_music_in(name, value)
         except OSError as e:
             logger.error(f"Settings page: couldn't save where the {name} satellite plays music: {e}")
-            return {"success": False, "message": "That couldn't be saved."}
+            return {"success": False, "message": COULDNT_SAVE}
         # Only the one it's for, and only if it's connected: one which isn't is sent it as it connects.
         session = self.brain.session_for(name)
         if session is not None:
@@ -3200,7 +3204,7 @@ class SettingsPage:
             self.brain.rooms.set_shortcut(name, written)
         except OSError as e:
             logger.error(f"Settings page: couldn't save the shortcut of the {name} satellite: {e}")
-            return {"success": False, "message": "That couldn't be saved."}
+            return {"success": False, "message": COULDNT_SAVE}
         # Only the one it's for, and only if it's connected: one which isn't is sent it as it connects.
         session = self.brain.session_for(name)
         if session is not None:
@@ -3258,7 +3262,7 @@ class SettingsPage:
             self.brain.rooms.set_app_names(name, given)
         except OSError as e:
             logger.error(f"Settings page: couldn't save the app names of the {name} satellite: {e}")
-            return {"success": False, "message": "That couldn't be saved."}
+            return {"success": False, "message": COULDNT_SAVE}
         if not given:
             logger.info(f"Settings page: {who} cleared the app names of the {name} satellite")
             return {"success": True, "message": f"{self._named(name)} has no other names for apps now."}
@@ -3299,7 +3303,7 @@ class SettingsPage:
             self.brain.rooms.set_pc_device(name, device)
         except OSError as e:
             logger.error(f"Settings page: couldn't save which PC the {name} satellite is: {e}")
-            return {"success": False, "message": "That couldn't be saved."}
+            return {"success": False, "message": COULDNT_SAVE}
         logger.info(f"Settings page: {who} chose which PC the {name} satellite is")
         return {"success": True, "message": f"{self._named(name)} is the {chosen['name']} PC now."}
 
@@ -3334,7 +3338,7 @@ class SettingsPage:
     def _displays_unsaved(e: OSError) -> Dict:
         """Logs why the clocks couldn't be saved - the file, say - and says so to the page."""
         logger.error(f"Settings page: couldn't save the clocks: {e}")
-        return {"success": False, "message": "Couldn't save the clocks - the brain's log says why."}
+        return {"success": False, "message": f"Couldn't save the clocks. {SAYS_WHY}"}
 
     @staticmethod
     def _with_key(message: str, display: Optional[Dict], key: str) -> Dict:
@@ -3739,7 +3743,7 @@ class SettingsPage:
             rooms.set_can_approve(name, on)
         except OSError as e:
             logger.error(f"Settings page: couldn't save whether the {name} satellite approves: {e}")
-            return {"success": False, "message": "That couldn't be saved."}
+            return {"success": False, "message": COULDNT_SAVE}
         logger.info(f"Settings page: {who} {'let' if on else 'stopped'} the {name} satellite approve")
         named = self._named(name)
         return {"success": True, "message": f"{named} can approve now." if on else f"{named} won't be asked to approve now."}
@@ -4142,7 +4146,7 @@ class _Handler(BaseHTTPRequestHandler):
             result = {"success": False, "message": "That didn't make sense."}
         except OSError as e:
             logger.error(f"Settings page: couldn't save a change: {e}")
-            result = {"success": False, "message": "Couldn't save that."}
+            result = {"success": False, "message": COULDNT_SAVE}
             self.cookie = None
         self._send_json(result, cookie=self.cookie)
 

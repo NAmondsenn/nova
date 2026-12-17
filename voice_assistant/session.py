@@ -3152,7 +3152,7 @@ class Session:
     def _apologise(self):
         """Says something went wrong, without letting that fail in turn."""
         try:
-            self._say("Sorry, something went wrong there.")
+            self._say("Sorry, something went wrong there. Try again.")
         except Exception as e:
             logger.error(f"Couldn't even say so: {e}")
 

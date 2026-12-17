@@ -560,7 +560,7 @@ def test_speech_to_text_failing_is_said_to_have_gone_wrong(brain, connect, make_
 
     assert session._handle_interaction(feed, timeline=timeline) is None
     assert session.conversation.heard == []
-    assert brain.tts.said == ["Sorry, something went wrong there."]
+    assert brain.tts.said == ["Sorry, something went wrong there. Try again."]
     assert timeline.notes["outcome"] == "nothing_transcribed"
 
 
@@ -791,7 +791,7 @@ def test_what_the_satellite_never_says_has_finished_is_given_up_on(brain, connec
     def wait_on_each():
         session._play_sound("listening.wav")
         done.append(session._say("It's sunny.", listen=True))
-        session._say("Sorry, something went wrong there.")
+        session._say("Sorry, something went wrong there. Try again.")
         session._play_announcement(session.speaker.play_file(str(brain.sounds_folder / "announcement_sound.wav"),
                                                              kind="announcement"))
         done.append("all")
@@ -6291,7 +6291,7 @@ def test_a_turn_which_goes_wrong_ends_the_conversation_and_says_so(brain, connec
 
     pi.wake(said())
     assert wait_for(lambda: len(brain.tts.said) >= 3 and session._idle.is_set(), seconds=TURNS)
-    assert brain.tts.said == ["Okay.", "Sorry, something went wrong there.", "I'll leave it there."]
+    assert brain.tts.said == ["Okay.", "Sorry, something went wrong there. Try again.", "I'll leave it there."]
     assert [message["on"] for message in pi.messages("conversation")] == [True, False]
     assert _sounds(pi)[-1] == "not_heard.wav" and brain.open_conversation.satellite is None
 

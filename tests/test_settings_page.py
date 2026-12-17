@@ -66,6 +66,8 @@ from voice_assistant.webauthn import b64url, from_b64url
 from voice_assistant.wrapped import WrappedStore
 
 LOGIN = "you@example.com"
+# What every change which couldn't be written is answered with: one sentence, with where the page shows why.
+COULDNT_SAVE = "Couldn't save that. Recent problems, under Status, says why."
 
 # What the page says of a satellite nothing is known of: not what machine it is, what else it's called, whether it
 # saves notes or opens things, or which PC it is.
@@ -2290,7 +2292,7 @@ def test_a_change_whose_own_work_breaks_a_pipe_is_still_answered(served, monkeyp
     with caplog.at_level(logging.ERROR, logger="voice_assistant.settings_page"):
         answer = _ask(served, "/api/settings", {"changes": {"navidrome.url": "http://music.local:4533"}},
                       X_Nova="page")
-    assert json.loads(answer[2]) == {"success": False, "message": "Couldn't save that."}
+    assert json.loads(answer[2]) == {"success": False, "message": COULDNT_SAVE}
     assert [record.levelno for record in _page_lines(caplog)] == [logging.ERROR]
 
 
@@ -2364,7 +2366,7 @@ def test_a_change_which_cant_be_saved_is_answered(served, monkeypatch):
     for path, body in (("/api/keys", {"name": "HA_TOKEN", "value": "a-token"}),
                        ("/api/settings", {"changes": {"navidrome.url": "http://music.local:4533"}})):
         assert json.loads(_ask(served, path, body, X_Nova="page")[2]) == {
-            "success": False, "message": "Couldn't save that."}
+            "success": False, "message": COULDNT_SAVE}
 
 
 def test_a_lights_colour_and_warmth_reach_home_assistant(files):
@@ -3198,7 +3200,7 @@ def test_a_travels_change_which_cant_be_made_is_refused(files, tmp_path, monkeyp
 
     with monkeypatch.context() as full_disk, caplog.at_level(logging.ERROR):
         full_disk.setattr(journeys.store, "change", full)
-        assert page.set_travels("bedroom", True, LOGIN) == {"success": False, "message": "That couldn't be saved."}
+        assert page.set_travels("bedroom", True, LOGIN) == {"success": False, "message": COULDNT_SAVE}
     assert "couldn't save" in caplog.text
     assert not journeys.travels("bedroom")
 
@@ -3450,7 +3452,7 @@ def test_the_route_refuses_what_makes_no_sense_or_cant_be(files, tmp_path, make_
 
     with monkeypatch.context() as full_disk, caplog.at_level(logging.ERROR):
         full_disk.setattr(page.brain.rooms, "set_music_in", full)
-        assert page.set_music_in("pc", "feishin", LOGIN) == {"success": False, "message": "That couldn't be saved."}
+        assert page.set_music_in("pc", "feishin", LOGIN) == {"success": False, "message": COULDNT_SAVE}
     assert "couldn't save" in caplog.text
 
 
@@ -3527,7 +3529,7 @@ def test_a_shortcut_which_cant_be_saved_says_so(files, tmp_path, monkeypatch):
         raise OSError("disk full")
 
     monkeypatch.setattr(page.brain.rooms, "set_shortcut", refuse)
-    assert page.set_shortcut("pc", "ctrl+alt+m", LOGIN) == {"success": False, "message": "That couldn't be saved."}
+    assert page.set_shortcut("pc", "ctrl+alt+m", LOGIN) == {"success": False, "message": COULDNT_SAVE}
     assert page.brain.sessions["pc"].states_sent == 0
 
 
@@ -3797,7 +3799,7 @@ def test_set_called_refuses_unknown_satellite_and_odd_types(files, tmp_path, mon
 
     with monkeypatch.context() as full_disk, caplog.at_level(logging.ERROR):
         full_disk.setattr(satellite_rooms_module, "save_json", full)
-        assert page.set_called("bedroom", "Desk", LOGIN) == {"success": False, "message": "That couldn't be saved."}
+        assert page.set_called("bedroom", "Desk", LOGIN) == {"success": False, "message": COULDNT_SAVE}
     assert "couldn't save" in caplog.text
     assert rooms.called("bedroom") == []
 
@@ -4036,7 +4038,7 @@ def test_a_display_change_that_couldnt_be_saved_says_so(files, caplog):
     # would lose the clocks' keys in it.
     (files / "displays.json").write_text("not json")
     page, displays = _with_displays(files)
-    said = {"success": False, "message": "Couldn't save the clocks - the brain's log says why."}
+    said = {"success": False, "message": "Couldn't save the clocks. Recent problems, under Status, says why."}
 
     assert page.add_display("Desk", None, LOGIN) == said
     assert page.remove_display("desk", LOGIN) == said
@@ -4207,9 +4209,9 @@ def test_a_battery_change_which_cant_be_understood_or_saved_is_refused(files, tm
         raise OSError("No space left on device")
 
     monkeypatch.setattr(choices._store, "change", full)
-    assert page.set_battery(MAC, LOGIN, enabled=False) == {"success": False, "message": "Couldn't save that."}
-    assert page.set_battery(MAC, LOGIN, reset=True) == {"success": False, "message": "Couldn't save that."}
-    assert page.set_battery_also_send(False, LOGIN) == {"success": False, "message": "Couldn't save that."}
+    assert page.set_battery(MAC, LOGIN, enabled=False) == {"success": False, "message": COULDNT_SAVE}
+    assert page.set_battery(MAC, LOGIN, reset=True) == {"success": False, "message": COULDNT_SAVE}
+    assert page.set_battery_also_send(False, LOGIN) == {"success": False, "message": COULDNT_SAVE}
 
 
 def test_a_battery_home_assistant_doesnt_show_just_now_is_refused(files, tmp_path):
@@ -4366,7 +4368,7 @@ def test_a_football_change_which_makes_no_sense_is_refused(files, tmp_path, monk
         raise OSError("No space left on device")
 
     monkeypatch.setattr(choices._store, "change", full)
-    assert page.set_football("285", "goals", False, LOGIN) == {"success": False, "message": "Couldn't save that."}
+    assert page.set_football("285", "goals", False, LOGIN) == {"success": False, "message": COULDNT_SAVE}
     monkeypatch.undo()
     # Nothing was changed by any of it.
     assert choices._state["teams"] == {}
@@ -4943,7 +4945,7 @@ def test_a_choice_which_cant_be_saved_or_read_says_so(files, monkeypatch):
         raise OSError("No space left on device")
 
     monkeypatch.setattr(page.brain.lists.choices, "change", full)
-    assert page.choose_main_list("todo.todo", LOGIN) == {"success": False, "message": "Couldn't save that."}
+    assert page.choose_main_list("todo.todo", LOGIN) == {"success": False, "message": COULDNT_SAVE}
     home.fails = requests.ConnectionError("down")
     gone = {"success": False, "message": "Nova can't reach Home Assistant just now."}
     assert page.choose_main_list("todo.todo", LOGIN) == gone
@@ -5201,7 +5203,7 @@ def test_a_login_which_cant_be_saved_is_answered(npm, monkeypatch):
         raise OSError("No space left on device")
 
     monkeypatch.setattr(npm.logins, "make", full)
-    assert _log_in(npm) == ({"success": False, "message": "Couldn't save that."}, None)
+    assert _log_in(npm) == ({"success": False, "message": COULDNT_SAVE}, None)
 
 
 def test_five_wrong_passwords_make_that_device_wait(npm):

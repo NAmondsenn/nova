@@ -4255,8 +4255,9 @@ def test_a_refused_light_sentence_naming_the_pcs_command_isnt_done_by_novas_own_
 def test_claude_and_the_page_cant_work_the_pcs_commands_made_as_lights(make_home):
     home = _pc_lights(make_home)
     for entity in ("light.desk_pc_shutdown", "light.desk_pc_lock"):
-        assert home.set_lights(on=True, light=entity) == {"success": False, "message": "I can't do that."}
-        assert home.set_light(entity, on=True) == {"success": False, "message": "I can't do that."}
+        assert home.set_lights(on=True, light=entity) == {
+            "success": False, "message": "That's one I don't work by voice."}
+        assert home.set_light(entity, on=True) == {"success": False, "message": "That's one I don't work by voice."}
     assert _dimmed(home) == []
     # An ordinary light is worked as ever.
     assert home.set_lights(on=True, light="light.lamp")["success"] and home.set_light("light.lamp", on=False)["success"]
@@ -4287,7 +4288,8 @@ def test_claudes_room_of_lights_leaves_out_the_pcs_commands_made_as_lights(make_
     home.registry.read = _registry(_entry("light.desk_pc_shutdown", "mqtt", "desk", "Shutdown", area="study"),
                                    devices=DESK)
     home._session.answers["/api/template"] = FakeResponse("study")
-    assert home.set_lights(on=True, area="Study") == {"success": False, "message": "I can't do that."}
+    assert home.set_lights(on=True, area="Study") == {
+        "success": False, "message": "I don't work the lights in the Study by voice."}
     assert len(_dimmed(home)) == 2
 
 

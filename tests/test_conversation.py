@@ -1118,7 +1118,7 @@ class RaisingActions(FakeActions):
 
 
 def test_a_tool_which_raises_is_said_not_done_and_the_rest_of_the_turn_still_runs(caplog):
-    # It ended the turn with the session's "Sorry, something went wrong there.", the actions
+    # It ended the turn with the session's "Sorry, something went wrong there. Try again.", the actions
     # before it done and unconfirmed, those after it never run.
     llm = FakeLLM(_answer("Okay.", Action("set_timer", {}), Action("set_volume", {"amount": "loud"}),
                           Action("control_playback", {"action": "pause"})))
@@ -2198,7 +2198,7 @@ def test_think_harder_said_over_a_reply_isnt_noted_as_talked_over(tmp_path):
     assert asked == [[]]
 
     # Asked again with no answer, the reply stands, talked over, and Claude is told so after all.
-    llm.process_query = lambda text, **kwargs: {"response": "Sorry, that didn't work.", "actions": [],
+    llm.process_query = lambda text, **kwargs: {"response": "Sorry, I didn't get an answer to that.", "actions": [],
                                                 "success": False}
     llm.history = [dict(EARLIER)]
     conversation.start(talked_over=True)
@@ -2218,7 +2218,7 @@ def test_think_harder_alone_with_nothing_said_before_only_moves_up():
 
 
 @pytest.mark.parametrize("failed", [
-    {"response": "Sorry, that didn't work.", "actions": [], "success": False}, NOT_FOR_ME])
+    {"response": "Sorry, I didn't get an answer to that.", "actions": [], "success": False}, NOT_FOR_ME])
 def test_an_exchange_isnt_lost_when_asking_it_again_gave_no_answer(failed):
     llm = FakeLLM(failed)
     llm.history = [dict(EARLIER)]

@@ -108,6 +108,8 @@ CLAUDE_TOLD_UNREACHABLE = "Home Assistant can't be reached just now, so nothing 
 # not for what only an administrator may ask, which it answers with the same status (see
 # HomeAssistant._template). The first is put right under Keys; the second in Home Assistant.
 TOKEN_REFUSED = "Home Assistant didn't accept my token. Check it on the settings page, under Keys."
+# What's said when Nova's own guard refuses a call: a service or a thing it never works, as ha_guard has it.
+NOT_BY_VOICE = "That's one I don't work by voice."
 NOT_ADMINISTRATOR = "Home Assistant only lets an administrator do that. My user there needs to be one."
 # How long Home Assistant's word on whether it accepts the token at all is gone by, before it's
 # asked again - so a house whose user isn't an administrator isn't asked with every template.
@@ -814,7 +816,7 @@ class HomeAssistant:
     def failure_message(error: Exception) -> str:
         """What to say when Home Assistant couldn't be asked, depending on why."""
         if isinstance(error, NotAllowed):
-            return "I can't do that."
+            return NOT_BY_VOICE
         if isinstance(error, NotAdministrator):
             return NOT_ADMINISTRATOR
         status = getattr(getattr(error, "response", None), "status_code", None)
@@ -2058,7 +2060,8 @@ class HomeAssistant:
                         logger.info(f"Lights in the {area} left out, as Nova never works them: "
                                     f"{[entity for entity in here if entity not in kept]}")
                         if not kept:
-                            return {"success": False, "message": "I can't do that."}
+                            return {"success": False,
+                                    "message": f"I don't work the lights in the {area} by voice."}
                         data = {"entity_id": kept}
 
             if on:

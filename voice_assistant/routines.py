@@ -372,7 +372,7 @@ class Routines:
                 storage.save_json(self.path, {"routines": routines}, indent=1)
             except OSError as e:
                 logger.error(f"Couldn't save the routines: {e}")
-                return {"success": False, "message": "Sorry, I couldn't save that."}
+                return {"success": False, "message": "Couldn't save that. Recent problems, under Status, says why."}
             earlier = next((other for other in self._routines if other["id"] == routine["id"]), None)
             self._routines = routines
             # One new, or given a new time or new days, which has passed today starts tomorrow - due() would
@@ -394,7 +394,7 @@ class Routines:
                 storage.save_json(self.path, {"routines": routines}, indent=1)
             except OSError as e:
                 logger.error(f"Couldn't save the routines: {e}")
-                return {"success": False, "message": "Sorry, I couldn't delete that."}
+                return {"success": False, "message": "Couldn't remove that. Recent problems, under Status, says why."}
             self._routines = routines
         logger.info(f"Deleted the {gone['name']} routine", extra=TRANSCRIPT)
         return {"success": True, "message": f"Deleted {gone['name']}."}

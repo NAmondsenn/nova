@@ -71,7 +71,7 @@ COULDNT_FIND_OUT = "Sorry, I couldn't find that out."
 # Said when a response stopped short or was empty and nothing was read. What was asked
 # may well have been a command ("set a timer for 20 minutes"), so it says to ask again
 # rather than that something couldn't be found out.
-DIDNT_WORK = "Sorry, that didn't work. Try asking again."
+DIDNT_WORK = "Sorry, I didn't get an answer to that. Try again."
 
 # What Claude is told when a read went wrong, rather than the error itself.
 READ_FAILED = "That couldn't be read."
