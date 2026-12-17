@@ -443,6 +443,20 @@ test("what updates follow is shown as Releases or Every change, with what every 
   assert.equal(shown.input("updates.follow").value, "every_change");
 });
 
+test("the line under Update Nova follows what is saved for the row", async () => {
+  const shown = page();
+  await arrived(shown);
+  const follow = { ...SETTINGS[0], key: "updates.follow", label: "Updates follow", kind: "text",
+    choices: ["releases", "every_change"], value: "releases" };
+  shown.answers.state = { ...STATE, settings: [follow] };
+  await shown.context.load();
+  assert.match(shown.node("updates-how").textContent, /to the newest release\./);
+  // Saved the other way, which is what the update scripts then read.
+  shown.answers.state = { ...STATE, settings: [{ ...follow, value: "every_change" }] };
+  await shown.context.load();
+  assert.match(shown.node("updates-how").textContent, /to the newest code\./);
+});
+
 test("the bar is hidden while nothing is changed", async () => {
   const shown = page();
   await arrived(shown);

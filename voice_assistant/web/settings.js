@@ -731,6 +731,7 @@ async function load() {
     () => showDisplays(state.displays.list));
   drawIfChanged("keys", state.keys, showKeys);
   drawIfChanged("updates", state.updates, showUpdates);
+  showUpdateBrings(((state.settings || []).find((one) => one.key === "updates.follow") || {}).value);
   drawIfChanged("settings", state.settings, showSettings);
   showSettingsProblem(state.settings_problem);
   document.getElementById("restart").hidden = !state.restart_needed;
@@ -897,6 +898,18 @@ function sayUpdateEnd(updates) {
 
 // The Updates section, from what the state says of it: each machine, when the last update was and
 // the button, which is off while one runs. Nothing is shown of a brain which has not said.
+// What Update Nova brings, said under the button, by what the install follows - "Updates follow",
+// as saved, which is what the update scripts read. An install with no line of its own follows
+// every change, and so does a page which can't tell.
+const UPDATE_BRINGS = {
+  releases: "Brings the brain and every satellite to the newest release. Nova waits until it is free, so it never cuts in on you.",
+  every_change: "Brings the brain and every satellite to the newest code. Nova waits until it is free, so it never cuts in on you.",
+};
+
+function showUpdateBrings(follow) {
+  document.getElementById("updates-how").textContent = UPDATE_BRINGS[follow] || UPDATE_BRINGS.every_change;
+}
+
 function showUpdates(updates) {
   updatesRunning = Boolean(updates && updates.running);
   sayUpdateEnd(updates);
@@ -935,6 +948,9 @@ function showUpdates(updates) {
       const names = offered.map(spokenByName);
       const said = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
       last.textContent = `Last checked ${when}, updating ${said}`;
+    } else if (updates.last.state === "current" && updates.last.no_release === true) {
+      // An install which follows releases, where there is none yet: nothing to be up to date with.
+      last.textContent = `Last checked ${when}, no release yet`;
     } else if (updates.last.state === "current") last.textContent = `Last checked ${when}, already up to date`;
     else last.textContent = `Last ${went ? "updated" : "tried"} ${when}`;
   } else {

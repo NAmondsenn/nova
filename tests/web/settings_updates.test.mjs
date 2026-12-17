@@ -387,6 +387,33 @@ test("a machine's row is headed as the Satellites section heads it: The Pi, not 
   assert.equal(head(rows(shown)[1]), "The den");
 });
 
+test("a check which found no release to update to says so by the button, not that it is up to date", () => {
+  const shown = page();
+  vm.runInContext('satellites = [{ name: "pc", machine: "pc", spoken: "the PC" }]', shown.context);
+  const line = (last) => {
+    shown.context.showUpdates(updates({ last: { ...DONE, state: "current", ...last } }));
+    return shown.node("updates-last").textContent;
+  };
+  assert.match(line({ no_release: true }), /^Last checked .*, no release yet$/);
+  // What it did do comes first: the satellites behind the brain were still brought level.
+  assert.match(line({ no_release: true, updating: ["pc"] }), /^Last checked .*, updating the PC$/);
+  // And an outcome kept before releases, or by a brain on its newest, reads as it did.
+  assert.match(line({ no_release: false }), /, already up to date$/);
+});
+
+test("the line under Update Nova says it brings the newest release where releases are followed", () => {
+  const shown = page();
+  const brings = (follow) => {
+    shown.context.showUpdateBrings(follow);
+    return shown.node("updates-how").textContent;
+  };
+  const free = " Nova waits until it is free, so it never cuts in on you.";
+  assert.equal(brings("releases"), "Brings the brain and every satellite to the newest release." + free);
+  assert.equal(brings("every_change"), "Brings the brain and every satellite to the newest code." + free);
+  // A page which can't tell says what an install with no line of its own does.
+  assert.equal(brings(undefined), "Brings the brain and every satellite to the newest code." + free);
+});
+
 test("a check which found the brain current but offered satellites says it is updating them", () => {
   const shown = page();
   vm.runInContext('satellites = [{ name: "pc", machine: "pc", spoken: "the PC" }, { name: "pi", machine: "pi", spoken: "the Pi" }]', shown.context);
