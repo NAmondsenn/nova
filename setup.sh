@@ -112,12 +112,19 @@ OS_RELEASE="/etc/os-release"
 # card takes.
 ASOUND_CONF="/etc/asound.conf"
 ASOUND_PROC="/proc/asound"
+# Where raspotify's packages come from, and the key apt checks them by - both written by setup,
+# and removed with raspotify by uninstall.sh.
+RASPOTIFY_SOURCE="/etc/apt/sources.list.d/raspotify.list"
+RASPOTIFY_KEY="/usr/share/keyrings/raspotify_key.asc"
 
 # These can come from the environment, as steps run as another user (see run_steps) are
 # given what was chosen on the command line that way - see ROLE.
 ASSUME_YES="${NOVA_SETUP_ASSUME_YES:-false}"
 WITH_SPOTIFY="${NOVA_SETUP_WITH_SPOTIFY:-true}"
 WITH_SERVICE="${NOVA_SETUP_WITH_SERVICE:-true}"
+# True in setup's own run alone, not when update.sh or uninstall.sh borrows its steps - so only
+# setup notes that it switched lingering on (see install_service).
+SETTING_UP=false
 
 # How each step went, said the same way every time.
 done_() { echo "  ✓ $*"; }
@@ -909,6 +916,30 @@ try_shared_audio() {
     fi
 }
 
+# Keeps /etc/asound.conf as it was before Nova's setup first wrote it, once, under a name of
+# its own - or, where there was none, a marker saying so - for uninstall.sh to put back. Every
+# write after the first finds that, so the file from before is never replaced by one of Nova's.
+# A file which is Nova's already is never kept as the one from before: an install from before
+# this kept only a dated copy at each write, which uninstall.sh looks through itself. One which
+# isn't Nova's, found once the first is kept - written by hand since - gets a dated copy.
+# ASOUND_KEPT says where it kept a copy, if it did.
+keep_asound_before_nova() {
+    local before="${ASOUND_CONF}.before-nova" none="${ASOUND_CONF}.no-file-before-nova"
+    ASOUND_KEPT=""
+    if [ -f "$before" ] || [ -f "$none" ]; then
+        if [ -f "$ASOUND_CONF" ] && ! grep -q "pcm.shared_out" "$ASOUND_CONF"; then
+            ASOUND_KEPT="${ASOUND_CONF}.backup.$(date +%Y%m%d%H%M%S)"
+            sudo cp -p "$ASOUND_CONF" "$ASOUND_KEPT"
+        fi
+    elif [ ! -f "$ASOUND_CONF" ]; then
+        echo "# There was no ${ASOUND_CONF} before Nova's setup wrote one. uninstall.sh reads this." \
+            | sudo tee "$none" > /dev/null
+    elif ! grep -q "pcm.shared_out" "$ASOUND_CONF"; then
+        ASOUND_KEPT="$before"
+        sudo cp -p "$ASOUND_CONF" "$ASOUND_KEPT"
+    fi
+}
+
 # Lets the assistant and Spotify share the speaker and microphone. Without it, whichever
 # opens the sound card first locks the others out - and ALSA's own default output is
 # usually HDMI rather than the speaker.
@@ -958,9 +989,7 @@ write_asound_conf() {
     fi
     read -r out_rate out_format out_channels <<< "$speaker"
     read -r in_rate in_format in_channels <<< "$microphone"
-    if [ -f "$ASOUND_CONF" ]; then
-        sudo cp "$ASOUND_CONF" "${ASOUND_CONF}.backup.$(date +%Y%m%d%H%M%S)"
-    fi
+    keep_asound_before_nova
     sudo tee "$ASOUND_CONF" > /dev/null <<EOF
 # Lets several programs - Spotify playing music, the assistant speaking - share the
 # speaker and microphone at once, rather than whoever opens one first locking the
@@ -1015,7 +1044,7 @@ ctl.!default {
     card ${playback}
 }
 EOF
-    done_ "Speaker ${playback} ($(sound_words "$out_rate" "$out_channels")), microphone ${capture} ($(sound_words "$in_rate" "$in_channels")) - the old file is kept as /etc/asound.conf.backup.*"
+    done_ "Speaker ${playback} ($(sound_words "$out_rate" "$out_channels")), microphone ${capture} ($(sound_words "$in_rate" "$in_channels"))${ASOUND_KEPT:+ - the one before is kept as ${ASOUND_KEPT}}"
     # Restarted before the try, so it opens the cards afresh too when it next plays.
     if systemctl is-active -q raspotify 2> /dev/null; then
         sudo systemctl restart raspotify
@@ -1059,10 +1088,10 @@ install_raspotify() {
         exit 1
     fi
     check_sha256 "$key" "$RASPOTIFY_KEY_SHA256"
-    sudo install -m 644 "$key" /usr/share/keyrings/raspotify_key.asc
+    sudo install -m 644 "$key" "$RASPOTIFY_KEY"
     rm -f "$key"
-    echo 'deb [signed-by=/usr/share/keyrings/raspotify_key.asc] https://dtcooper.github.io/raspotify raspotify main' \
-        | sudo tee /etc/apt/sources.list.d/raspotify.list > /dev/null
+    echo "deb [signed-by=${RASPOTIFY_KEY}] https://dtcooper.github.io/raspotify raspotify main" \
+        | sudo tee "$RASPOTIFY_SOURCE" > /dev/null
     sudo apt-get update -qq
     sudo apt-get install -y -qq raspotify
 
@@ -1147,9 +1176,17 @@ install_service() {
     systemctl --user daemon-reload
     systemctl --user enable -q "$SERVICE_NAME"
     # Lingering lets a user service start at boot without anyone logging in - the
-    # whole point on a headless Pi.
+    # whole point on a headless Pi. Setup notes when it was the one to switch it on, so
+    # uninstall.sh switches it off then and only then: it may have been on for something else.
+    # An update runs this too, but never notes it - on a Pi set up before the note, lingering
+    # is already on, and was setup's or the user's, which nothing can now tell apart.
     if ! loginctl show-user "$USER" -p Linger 2> /dev/null | grep -q "yes"; then
         sudo loginctl enable-linger "$USER"
+        if [ "$SETTING_UP" = true ]; then
+            mkdir -p -m 700 "$CONFIG_DIRECTORY"
+            echo "Nova's setup switched lingering on for ${USER}; uninstall.sh switches it off again." \
+                > "${CONFIG_DIRECTORY}/lingering-by-setup"
+        fi
     fi
     done_ "Installed as the ${SERVICE_NAME} user service"
 }
@@ -1254,6 +1291,7 @@ say_whats_next() {
 
 main() {
     local renewing=false
+    SETTING_UP=true
     for argument in "$@"; do
         case "$argument" in
             --new-password) renewing=true ;;

@@ -745,66 +745,97 @@ def test_only_the_brain_downloads_parakeet(tmp_path, role):
 UNINSTALL = SETUP.parent / "uninstall.sh"
 
 
-def run_uninstall(tmp_path, role, arguments=("--yes",), stdin="", change=None, service_home=None, renamed=False):
+def run_uninstall(tmp_path, role, arguments=("--yes",), stdin="", change=None, service_home=None, renamed=False,
+                  linger=False, sudo_works=True, fresh=True):
     """
     Runs a copy of uninstall.sh, in a project folder of its own with a venv and models to
-    lose and a home of its own, against stand-ins for sudo, systemctl and apt-get which only
-    note what they were asked - so nothing on the machine running the tests is touched.
+    lose and a home of its own, against stand-ins for sudo, systemctl, apt-get and loginctl -
+    so nothing on the machine running the tests is touched. The copies of uninstall.sh and
+    setup.sh have every /etc and /usr/share/keyrings path moved into the test's own folder
+    (see system_root), where a test puts the system's files it needs. The stand-ins note what
+    they were asked; the stand-in sudo then runs what it was given only if every path in it is
+    in the test's own folder, and never a script - otherwise it only notes it.
 
     Args:
         tmp_path: The test's own folder.
         role: What the scratch install's role file says, "satellite" or "brain".
         arguments: What's given to uninstall.sh.
         stdin: What's typed in, for its questions.
-        change: (old, new), swapped in the copy of the script - to point a path under /etc at
-            the test's own folder.
+        change: (old, new), swapped in the copy of the script.
         service_home: Runs it as root, as under sudo, with this as the home of the user who
             owns the clone, which the stand-in getent gives - and the scratch home above as root's.
         renamed: Whether the unit is nova-satellite with voice-assistant a link to it, as an
             install from 1.0.0 on has it, rather than an install from before's voice-assistant.
+        linger: Whether loginctl says the user lingers.
+        sudo_works: Whether sudo -n and sudo -v succeed, as for a user sudo lets in.
+        fresh: False to run the same install's uninstall.sh again, as it was left.
 
     Returns:
         The finished process, the project folder, and the file that notes what the stand-ins
         were asked (which isn't there if they weren't).
     """
     project = tmp_path / "project"
-    (project / "venv").mkdir(parents=True)
-    (project / "venv" / "marker").write_text("")
-    (project / "models").mkdir()
-    shutil.copy(SETUP, project / "setup.sh")
-    script = UNINSTALL.read_text()
-    if change:
-        assert change[0] in script
-        script = script.replace(*change)
-    (project / "uninstall.sh").write_text(script)
-
-    home = tmp_path / "home"
-    units = home / ".config" / "systemd" / "user"
-    units.mkdir(parents=True)
-    if renamed:
-        (units / "nova-satellite.service").write_text("")
-        (units / "voice-assistant.service").symlink_to(units / "nova-satellite.service")
-    else:
-        (units / "voice-assistant.service").write_text("")
-    config = tmp_path / "config"
-    config.mkdir(mode=0o700)
-    (config / "role").write_text(role + "\n")
-
     log = tmp_path / "asked.log"
     bin_directory = tmp_path / "bin"
-    bin_directory.mkdir()
-    for name in ["sudo", "systemctl", "apt-get"]:
-        stand_in = bin_directory / name
-        stand_in.write_text(f'#!/bin/bash\necho "{name} $*" >> "{log}"\n')
+    home = tmp_path / "home"
+    config = tmp_path / "config"
+    if fresh:
+        (project / "venv").mkdir(parents=True)
+        (project / "venv" / "marker").write_text("")
+        (project / "models").mkdir()
+        script = UNINSTALL.read_text()
+        if change:
+            assert change[0] in script
+            script = script.replace(*change)
+        root = system_root(tmp_path)
+        for name, text in (("setup.sh", SETUP.read_text()), ("uninstall.sh", script)):
+            for system in ("/etc/", "/usr/share/keyrings/"):
+                text = text.replace(system, f"{root}{system}")
+            (project / name).write_text(text)
+
+        units = home / ".config" / "systemd" / "user"
+        units.mkdir(parents=True, exist_ok=True)
+        if renamed:
+            (units / "nova-satellite.service").write_text("")
+            (units / "voice-assistant.service").symlink_to(units / "nova-satellite.service")
+        else:
+            (units / "voice-assistant.service").write_text("")
+        config.mkdir(mode=0o700, exist_ok=True)
+        (config / "role").write_text(role + "\n")
+
+        bin_directory.mkdir()
+        for name in ["systemctl", "apt-get"]:
+            stand_in = bin_directory / name
+            stand_in.write_text(f'#!/bin/bash\necho "{name} $*" >> "{log}"\n')
+            stand_in.chmod(0o755)
+        # Purging raspotify takes its settings with it, as the real one does.
+        with (bin_directory / "apt-get").open("a") as stand_in:
+            stand_in.write(f'[[ "$*" != *"purge"*"raspotify"* ]] || rm -f "{root}/etc/raspotify/conf"\n')
+        # Whether the user lingers is a file, which it switches as asked.
+        state = tmp_path / "lingers"
+        if linger:
+            state.write_text("")
+        stand_in = bin_directory / "loginctl"
+        stand_in.write_text(f'#!/bin/bash\necho "loginctl $*" >> "{log}"\ncase "$1" in\n'
+                            f'    show-user) [ -e "{state}" ] && echo Linger=yes || echo Linger=no ;;\n'
+                            f'    enable-linger) touch "{state}" ;;\n    disable-linger) rm -f "{state}" ;;\nesac\n')
         stand_in.chmod(0o755)
-    # Not root, whoever runs the tests - unless a home for the clone's owner says it is.
-    stand_in = bin_directory / "id"
-    stand_in.write_text(f'#!/bin/bash\n[ "$1" = -u ] && echo {0 if service_home else 1000} || exec /usr/bin/id "$@"\n')
-    stand_in.chmod(0o755)
-    if service_home:
-        stand_in = bin_directory / "getent"
-        stand_in.write_text(f'#!/bin/bash\necho "owner:x:1000:1000::{service_home}:/bin/bash"\n')
+        stand_in = bin_directory / "sudo"
+        stand_in.write_text(f'#!/bin/bash\necho "sudo $*" >> "{log}"\n'
+                            f'case "$1" in -*) exit {0 if sudo_works else 1} ;; bash|sh) exit 0 ;; esac\n'
+                            'for word in "$@"; do\n'
+                            f'    case "$word" in "{tmp_path}"/*) ;; /*) exit 0 ;; esac\n'
+                            'done\n'
+                            'exec "$@"\n')
         stand_in.chmod(0o755)
+        # Not root, whoever runs the tests - unless a home for the clone's owner says it is.
+        stand_in = bin_directory / "id"
+        stand_in.write_text(f'#!/bin/bash\n[ "$1" = -u ] && echo {0 if service_home else 1000} || exec /usr/bin/id "$@"\n')
+        stand_in.chmod(0o755)
+        if service_home:
+            stand_in = bin_directory / "getent"
+            stand_in.write_text(f'#!/bin/bash\necho "owner:x:1000:1000::{service_home}:/bin/bash"\n')
+            stand_in.chmod(0o755)
 
     env = dict(os.environ, PATH=f"{bin_directory}:{os.environ['PATH']}", HOME=str(home), NOVA_CONFIG=str(config))
     for name in ("NOVA_SETUP_ROLE", "NOVA_DATA"):
@@ -812,6 +843,13 @@ def run_uninstall(tmp_path, role, arguments=("--yes",), stdin="", change=None, s
     result = subprocess.run(["bash", str(project / "uninstall.sh"), *arguments], input=stdin, env=env,
                             capture_output=True, text=True)
     return result, project, log
+
+
+def system_root(tmp_path):
+    """The test's own stand-in for /, where the copies of the scripts find /etc and the keyrings."""
+    root = tmp_path / "root"
+    (root / "etc").mkdir(parents=True, exist_ok=True)
+    return root
 
 
 def test_uninstall_leaves_a_brain_alone(tmp_path):
@@ -1588,3 +1626,258 @@ def test_what_is_missing_is_named_and_nothing_is_written(tmp_path, playback, cap
     assert result.returncode == 0, result.stderr
     assert said in result.stderr
     assert not conf.exists()
+
+
+# Taking a satellite off puts back what was there before Nova, and only that: /etc/asound.conf
+# as it was (setup keeps that once, or a marker where there was none), raspotify's apt source
+# and key with raspotify, and lingering off only where setup noted switching it on.
+
+MINE = "pcm.!default { type hw card 1 }\n"
+NOVAS = "pcm.!default { type asym }\npcm.shared_out { type dmix }\n# period_size 1024\n"
+
+
+def test_setup_keeps_the_file_from_before_nova_once_and_never_overwrites_it_with_novas(tmp_path):
+    # It made a dated copy at every write, the second of them Nova's own.
+    first, conf, asked = sound_step(tmp_path, ["Speaker"], ["Mic"], before=MINE)
+    assert first.returncode == 0, first.stderr
+    # Written again, as a re-run asked to does.
+    again, conf, asked = sound_step(tmp_path, ["Speaker"], ["Mic"], assume_yes=False, stdin="y\n\n\n")
+
+    assert again.returncode == 0, again.stderr
+    assert "pcm.shared_out" in conf.read_text()
+    assert (conf.parent / "asound.conf.before-nova").read_text() == MINE
+    assert "the one before is kept as" in first.stdout and "the one before is kept as" not in again.stdout
+    assert sorted(path.name for path in conf.parent.iterdir()) == ["asound.conf", "asound.conf.before-nova"]
+
+
+def test_setup_on_a_pi_with_no_file_before_nova_leaves_a_marker(tmp_path):
+    result, conf, asked = sound_step(tmp_path, ["Speaker"], ["Mic"])
+
+    assert result.returncode == 0, result.stderr
+    assert sorted(path.name for path in conf.parent.iterdir()) == ["asound.conf", "asound.conf.no-file-before-nova"]
+    assert "kept as" not in result.stdout
+
+
+def test_setup_on_an_install_from_before_keeps_no_copy_of_novas_own_file(tmp_path):
+    # Its file is Nova's already, so it can't be the one from before Nova.
+    result, conf, asked = sound_step(tmp_path, ["Speaker"], ["Mic"], before=NOVAS, assume_yes=False, stdin="y\n\n\n")
+
+    assert result.returncode == 0, result.stderr
+    assert sorted(path.name for path in conf.parent.iterdir()) == ["asound.conf"]
+
+
+def audio_files(tmp_path, conf=None, before=None, none=False, backups=()):
+    """
+    Puts a scratch /etc/asound.conf in the uninstall's own root, with what setup may have kept
+    beside it, and a file of the user's own which must survive whatever is chosen.
+
+    Returns:
+        The scratch /etc.
+    """
+    etc = system_root(tmp_path) / "etc"
+    if conf is not None:
+        (etc / "asound.conf").write_text(conf)
+    if before is not None:
+        (etc / "asound.conf.before-nova").write_text(before)
+    if none:
+        (etc / "asound.conf.no-file-before-nova").write_text("# none\n")
+    for stamp, text in backups:
+        (etc / f"asound.conf.backup.{stamp}").write_text(text)
+    (etc / "asound.conf.mine").write_text(MINE)
+    return etc
+
+
+def remaining(etc):
+    return sorted(path.name for path in etc.iterdir() if path.name.startswith("asound"))
+
+
+# The venv, the models and the settings are each asked first, and kept.
+KEEP_THE_REST = "n\nn\nn\n"
+
+
+def test_uninstall_puts_back_the_file_from_before_nova(tmp_path):
+    etc = audio_files(tmp_path, conf=NOVAS, before=MINE)
+
+    result, project, log = run_uninstall(tmp_path, "satellite", arguments=(), stdin=KEEP_THE_REST + "y\n")
+
+    assert result.returncode == 0, result.stderr
+    assert "Put back as it was before Nova" in result.stdout
+    assert (etc / "asound.conf").read_text() == MINE
+    assert remaining(etc) == ["asound.conf", "asound.conf.mine"]
+
+
+def test_uninstall_asks_before_putting_it_back_and_keeps_both_on_no(tmp_path):
+    etc = audio_files(tmp_path, conf=NOVAS, before=MINE)
+
+    result, project, log = run_uninstall(tmp_path, "satellite", arguments=(), stdin=KEEP_THE_REST + "n\n")
+
+    assert result.returncode == 0, result.stderr
+    assert (etc / "asound.conf").read_text() == NOVAS
+    assert remaining(etc) == ["asound.conf", "asound.conf.before-nova", "asound.conf.mine"]
+
+
+def test_uninstall_on_a_pi_with_no_file_before_nova_offers_to_remove_novas(tmp_path):
+    # Nova's was "Left as it is", still pointing ALSA's default at its card, with nothing offered.
+    etc = audio_files(tmp_path, conf=NOVAS, none=True)
+
+    result, project, log = run_uninstall(tmp_path, "satellite", arguments=(), stdin=KEEP_THE_REST + "y\n")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.rstrip().splitlines()[-3:-2] == ["  ✓ Removed"]
+    assert remaining(etc) == ["asound.conf.mine"]
+
+
+def test_a_file_which_isnt_novas_now_is_left_and_nothing_asked(tmp_path):
+    etc = audio_files(tmp_path, conf=MINE + "# changed by hand\n", before=MINE)
+
+    # Nothing typed for the shared audio: a question would take the end of input as no, and say Kept.
+    result, project, log = run_uninstall(tmp_path, "satellite", arguments=(), stdin=KEEP_THE_REST)
+
+    assert result.returncode == 0, result.stderr
+    assert "Left as it is, as it isn't Nova's now" in result.stdout
+    assert remaining(etc) == ["asound.conf", "asound.conf.before-nova", "asound.conf.mine"]
+
+
+def test_an_install_from_before_is_offered_its_oldest_copy_with_its_date(tmp_path):
+    # Its copies were dated, one at each write, and the newest - Nova's own - was offered.
+    etc = audio_files(tmp_path, conf=NOVAS, backups=[("20261020093000", MINE), ("20261101120000", NOVAS)])
+
+    result, project, log = run_uninstall(tmp_path, "satellite", arguments=(), stdin=KEEP_THE_REST + "y\n")
+
+    assert result.returncode == 0, result.stderr
+    assert (etc / "asound.conf").read_text() == MINE
+    assert "asound.conf.backup.20261020093000, from 20 October 2026" in result.stdout
+    # The copies are left as they were.
+    assert remaining(etc) == ["asound.conf", "asound.conf.backup.20261020093000", "asound.conf.backup.20261101120000",
+                              "asound.conf.mine"]
+
+
+def test_an_install_from_before_whose_oldest_copy_is_novas_is_offered_removal(tmp_path):
+    # Its first write found no file, so its oldest copy is Nova's own.
+    etc = audio_files(tmp_path, conf=NOVAS, backups=[("20261101120000", NOVAS), ("20261102120000", NOVAS)])
+
+    result, project, log = run_uninstall(tmp_path, "satellite", arguments=(), stdin=KEEP_THE_REST + "y\n")
+
+    assert result.returncode == 0, result.stderr
+    assert not (etc / "asound.conf").exists()
+    assert remaining(etc) == ["asound.conf.backup.20261101120000", "asound.conf.backup.20261102120000", "asound.conf.mine"]
+
+
+def raspotify_files(tmp_path):
+    """raspotify as setup leaves it, with an apt source and a key of someone else's beside its own."""
+    root = system_root(tmp_path)
+    for name, text in (("etc/raspotify/conf", 'LIBRESPOT_NAME="Voice-Assistant"\n'),
+                       ("etc/apt/sources.list.d/raspotify.list", "deb raspotify\n"),
+                       ("etc/apt/sources.list.d/other.list", "deb other\n"),
+                       ("usr/share/keyrings/raspotify_key.asc", "key\n"),
+                       ("usr/share/keyrings/other.gpg", "key\n")):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    return root
+
+
+def test_raspotify_goes_with_its_apt_source_and_key(tmp_path):
+    # They stayed, so every apt update after asked raspotify's site still.
+    root = raspotify_files(tmp_path)
+
+    result, project, log = run_uninstall(tmp_path, "satellite", arguments=(), stdin=KEEP_THE_REST + "y\n")
+
+    assert result.returncode == 0, result.stderr
+    assert not (root / "etc/apt/sources.list.d/raspotify.list").exists()
+    assert not (root / "usr/share/keyrings/raspotify_key.asc").exists()
+    assert (root / "etc/apt/sources.list.d/other.list").exists() and (root / "usr/share/keyrings/other.gpg").exists()
+
+
+def test_raspotify_kept_keeps_its_apt_source_and_key(tmp_path):
+    root = raspotify_files(tmp_path)
+
+    result, project, log = run_uninstall(tmp_path, "satellite", arguments=(), stdin=KEEP_THE_REST + "n\n")
+
+    assert result.returncode == 0, result.stderr
+    assert (root / "etc/apt/sources.list.d/raspotify.list").exists() and (root / "usr/share/keyrings/raspotify_key.asc").exists()
+    assert not any("purge" in line for line in log.read_text().splitlines())
+
+
+def test_setup_notes_lingering_only_when_it_switched_it_on(tmp_path):
+    bin_directory = tmp_path / "bin"
+    bin_directory.mkdir()
+    (bin_directory / "loginctl").write_text(f'#!/bin/bash\necho "loginctl $*" >> "{tmp_path / "sound.log"}"\n'
+                                            '[ "$1" != show-user ] || echo Linger=no\n')
+    (bin_directory / "loginctl").chmod(0o755)
+    note = tmp_path / "config" / "lingering-by-setup"
+
+    # Setup's own run, which main says it is.
+    done = run_setup(tmp_path, safe_sudo(tmp_path) + "SETTING_UP=true; ROLE=satellite; install_service")
+    assert done.returncode == 0, done.stderr
+    assert note.exists()
+    assert "loginctl enable-linger" in (tmp_path / "sound.log").read_text()
+    note.unlink()
+
+    # update.sh's own stop, install and start, on a Pi set up before the note, whose lingering
+    # is off: it's switched on again, but the update notes nothing.
+    text = (SETUP.parent / "update.sh").read_text()
+    chosen = text[text.index('if [ "$ROLE" = "brain" ]; then\n    stop_service()'):text.index("# The new code reads the settings")]
+    script = tmp_path / "steps.sh"
+    script.write_text(chosen + "stop_service\ninstall_service\nstart_service\n")
+    updated = run_setup(tmp_path, safe_sudo(tmp_path) + f'ROLE=satellite; source "{script}"')
+    assert updated.returncode == 0, updated.stderr
+    assert not note.exists()
+    # And it is main which says it's setup's run.
+    main = SETUP.read_text().split("\nmain() {")[1]
+    assert main.index("SETTING_UP=true") < main.index("install_service")
+
+
+def lingering_note(tmp_path):
+    (tmp_path / "config").mkdir(mode=0o700, exist_ok=True)
+    (tmp_path / "config" / "lingering-by-setup").write_text("noted\n")
+
+
+def test_uninstall_switches_lingering_off_where_setup_switched_it_on(tmp_path):
+    # It stayed on.
+    lingering_note(tmp_path)
+
+    result, project, log = run_uninstall(tmp_path, "satellite", linger=True)
+
+    assert result.returncode == 0, result.stderr
+    assert any(line.startswith("loginctl disable-linger ") for line in log.read_text().splitlines())
+    assert "Switched off, as Nova's setup switched it on" in result.stdout
+    assert not (tmp_path / "config" / "lingering-by-setup").exists()
+
+
+def test_uninstall_leaves_lingering_which_setup_didnt_note(tmp_path):
+    # On before Nova, or switched on by a setup from before the note - which can't be told apart.
+    result, project, log = run_uninstall(tmp_path, "satellite", linger=True)
+
+    assert result.returncode == 0, result.stderr
+    assert not any("disable-linger" in line for line in log.read_text().splitlines())
+    assert "Left on - Nova's setup didn't note switching it on" in result.stdout
+
+
+def test_uninstall_leaves_lingering_while_another_service_starts_through_it(tmp_path):
+    lingering_note(tmp_path)
+    wants = tmp_path / "home" / ".config" / "systemd" / "user" / "default.target.wants"
+    wants.mkdir(parents=True)
+    (wants / "syncthing.service").symlink_to("/usr/lib/systemd/user/syncthing.service")
+
+    result, project, log = run_uninstall(tmp_path, "satellite", linger=True)
+
+    assert result.returncode == 0, result.stderr
+    assert not any("disable-linger" in line for line in log.read_text().splitlines())
+    assert "Left on, as other services of yours start at boot through it" in result.stdout
+
+
+def test_uninstall_run_twice_finds_nothing_the_second_time(tmp_path):
+    etc = audio_files(tmp_path, conf=NOVAS, before=MINE)
+    root = raspotify_files(tmp_path)
+    lingering_note(tmp_path)
+    # Everything removed: the venv, the models, the settings, raspotify and Nova's shared audio.
+    first, project, log = run_uninstall(tmp_path, "satellite", arguments=(), stdin="y\ny\nyes\ny\ny\n", linger=True)
+    assert first.returncode == 0, first.stderr
+
+    again, project, log = run_uninstall(tmp_path, "satellite", arguments=(), fresh=False)
+
+    assert again.returncode == 0, again.stderr
+    assert "Kept" not in again.stdout
+    assert again.stdout.count("Not there") == 5
+    assert "Not installed" in again.stdout and "Not on" in again.stdout
+    assert (etc / "asound.conf").read_text() == MINE
