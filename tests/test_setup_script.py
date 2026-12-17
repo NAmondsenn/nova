@@ -1081,6 +1081,42 @@ def test_a_brain_on_anything_but_debian_13_is_warned_and_carries_on(tmp_path, sy
     assert "This isn't Debian 13" in result.stderr
 
 
+# The brain's Claude key, without which Nova answers only its built-in commands: a blank
+# one is a cross, as a satellite's blank password is, and said again at the end.
+
+NO_CLAUDE_KEY = "No Claude API key yet, so Nova can answer only its built-in commands."
+
+
+@pytest.mark.parametrize("command, typed", [("write_secrets", "\n\n\n"), ("ASSUME_YES=true; write_secrets", "")])
+def test_a_brains_blank_claude_key_is_a_cross_not_a_tick(tmp_path, command, typed):
+    # It was "✓ Saved", asked or under --yes, and the run ended "Done." with no word of it.
+    result = run_setup(tmp_path, command, typed, role="brain")
+
+    assert result.returncode == 0, result.stderr
+    assert f"✗ {NO_CLAUDE_KEY} Add it on the settings page, under Keys" in result.stderr
+    assert "✓" not in result.stdout
+    assert "ANTHROPIC_API_KEY=\n" in (tmp_path / "config" / ".env").read_text()
+
+
+def test_a_brains_claude_key_is_saved_with_a_tick(tmp_path):
+    result = run_setup(tmp_path, "write_secrets", "a-key\n\n\n", role="brain")
+
+    assert result.returncode == 0, result.stderr
+    assert "✓ Saved to" in result.stdout
+    assert "✗" not in result.stderr
+
+
+@pytest.mark.parametrize("keys, crossed", [("ANTHROPIC_API_KEY=\n", True), ("ANTHROPIC_API_KEY=a-key\n", False),
+                                           ("Claude_API_Key=a-key\n", False)])
+def test_the_brains_closing_lines_say_again_when_it_has_no_claude_key(tmp_path, keys, crossed):
+    write_env(tmp_path, keys)
+
+    closing = run_setup(tmp_path, "say_whats_next", role="brain")
+
+    assert closing.returncode == 0, closing.stderr
+    assert ("until it has a Claude API key" in closing.stderr) is crossed
+
+
 def test_the_brains_install_puts_the_updater_in_place(tmp_path):
     # As root, with runuser stood in for (the test is no root), and the units written to a
     # scratch folder rather than /etc/systemd/system.

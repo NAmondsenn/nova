@@ -460,7 +460,12 @@ SPOTIFY_REDIRECT_URI=http://127.0.0.1:8888/callback
 # SOULSYNC_API_KEY=
 EOF
     )
-    done_ "Saved to ${SECRETS_FILE}"
+    # A cross, as a satellite's blank password is: Nova starts, but can't answer much.
+    if [ -n "$anthropic" ]; then
+        done_ "Saved to ${SECRETS_FILE}"
+    else
+        problem "No Claude API key yet, so Nova can answer only its built-in commands. Add it on the settings page, under Keys - or after ANTHROPIC_API_KEY= in ${SECRETS_FILE}, then restart Nova."
+    fi
 }
 
 # Gives a satellite which is already set up the new password the settings page made for
@@ -976,6 +981,10 @@ say_whats_next() {
     # restarts every few seconds, and is only ever told it can't reach the brain.
     if [ "$ROLE" = "satellite" ] && ! grep -qE "^NOVA_BACKEND_TOKEN=.+" "$SECRETS_FILE" 2> /dev/null; then
         problem "The satellite won't start until it has its password - see Keys above. Once you have it, run 'bash ${PROJECT_DIRECTORY}/setup.sh --new-password'."
+    fi
+    # The same for the brain's Claude key, under either of the names Nova reads it by.
+    if [ "$ROLE" = "brain" ] && ! grep -qE "^(ANTHROPIC_API_KEY|Claude_API_Key)=.+" "$SECRETS_FILE" 2> /dev/null; then
+        problem "Nova can answer only its built-in commands until it has a Claude API key - see Keys above. Add it on the settings page, under Keys - or after ANTHROPIC_API_KEY= in ${SECRETS_FILE}, then restart Nova."
     fi
     if [ "$ROLE" = "brain" ]; then
         echo "Let a satellite in:         on the settings page, under Satellites - or"
