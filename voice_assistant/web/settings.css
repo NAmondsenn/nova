@@ -2220,9 +2220,10 @@ input[type="range"].warmth::-moz-range-progress { background: transparent; }
   align-items: center;
   gap: 10px;
   /* As wide as what it says, up to the screen's width - left at the middle, it was
-     otherwise no wider than half a phone's. */
+     otherwise no wider than half a phone's - and never wider than a line is easy to read, so a
+     long one takes two or three lines on a wide screen rather than one right across it. */
   width: max-content;
-  max-width: calc(100% - 32px);
+  max-width: min(calc(100% - 32px), 520px);
   padding: 11px 20px 11px 16px;
   border: 1px solid var(--glass-edge);
   border-radius: 22px;
@@ -2262,7 +2263,7 @@ input[type="range"].warmth::-moz-range-progress { background: transparent; }
   align-items: center;
   gap: 8px;
   width: max-content;
-  max-width: calc(100% - 32px);
+  max-width: min(calc(100% - 32px), 520px);
   transform: translateX(-50%);
   pointer-events: none;
 }
