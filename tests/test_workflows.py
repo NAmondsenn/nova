@@ -1,0 +1,183 @@
+"""
+Workflows Test
+GitHub's workflows can't run here, so this reads them as data, as test_dev_requirements.py
+reads checks.yml, and holds what matters about each: what starts it, what its token may do,
+which actions it runs and at what pin, and that each job runs Nova's own scripts by their
+real paths, so that a script renamed or a check dropped is found by the suite and not only
+on GitHub after a push.
+"""
+
+import re
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+WORKFLOWS = ROOT / ".github" / "workflows"
+# Every workflow there is, each known by this test, so a new one is never let in unread.
+KNOWN = {"checks.yml", "installers.yml"}
+# The workflows written for the installers and the release: held to more than checks.yml is.
+NEW = KNOWN - {"checks.yml"}
+
+
+def load(name):
+    """A workflow as data. YAML 1.1 reads the key `on` as true, so it is put back by name."""
+    data = yaml.safe_load((WORKFLOWS / name).read_text())
+    if True in data:
+        data["on"] = data.pop(True)
+    return data
+
+
+def jobs(names=KNOWN):
+    """(file, job name, job) for every job of the workflows named."""
+    return [(name, job_name, job) for name in sorted(names) for job_name, job in load(name)["jobs"].items()]
+
+
+def job(name, job_name):
+    return load(name)["jobs"][job_name]
+
+
+def steps(found):
+    return found.get("steps", [])
+
+
+def step(found, title):
+    """The step of a job with this name."""
+    matches = [one for one in steps(found) if one.get("name") == title]
+    assert len(matches) == 1, f"No one step named {title!r}"
+    return matches[0]
+
+
+def runs(found):
+    """Every command a job runs, as one text."""
+    return "\n".join(one.get("run", "") for one in steps(found))
+
+
+def actions_of(name):
+    """Every action the workflow's steps use, as written."""
+    return {one["uses"] for _, _, found in jobs({name}) for one in steps(found) if "uses" in one}
+
+
+def test_every_workflow_is_one_this_test_knows():
+    assert {path.name for path in WORKFLOWS.glob("*")} == KNOWN
+
+
+def test_every_workflow_reads_as_yaml_with_jobs():
+    for name in KNOWN:
+        assert load(name)["jobs"], name
+
+
+def test_no_workflow_starts_from_a_forks_pull_request_with_this_repositorys_token_or_from_another_run():
+    # pull_request_target and workflow_run run with the repository's own token and secrets on
+    # code a stranger can write.
+    for name in KNOWN:
+        triggers = load(name)["on"]
+        assert "pull_request_target" not in triggers and "workflow_run" not in triggers, name
+
+
+def test_no_job_uses_a_secret():
+    for name in KNOWN:
+        text = (WORKFLOWS / name).read_text()
+        assert "secrets." not in text and "secrets[" not in text, name
+        assert "github.token" not in text, name
+
+
+def test_every_job_says_what_its_token_may_do_and_none_may_write():
+    for name, job_name, found in jobs(NEW):
+        assert found.get("permissions") is not None, f"{name} {job_name} says nothing of its token"
+    for name in KNOWN:
+        assert load(name).get("permissions") == {"contents": "read"}, name
+    writers = {(name, job_name) for name, job_name, found in jobs()
+               for value in (found.get("permissions") or {}).values() if value == "write"}
+    assert writers == set()
+
+
+def test_every_action_is_one_checks_yml_already_runs_at_its_own_pin():
+    # GitHub's own actions, pinned as checks.yml pins them and raised by Dependabot with
+    # them; nothing from anyone else runs in a job.
+    allowed = actions_of("checks.yml")
+    assert allowed and all(action.startswith("actions/") for action in allowed)
+    for name in NEW:
+        assert actions_of(name) <= allowed, name
+
+
+def test_nothing_github_fills_in_is_written_into_a_command():
+    # A branch's or a tag's name is anyone's to choose; written into a command it would be
+    # run. What a job needs from GitHub reaches its commands through the environment.
+    for name, job_name, found in jobs(NEW):
+        for one in steps(found):
+            assert "${{" not in one.get("run", ""), f"{name} {job_name}: {one.get('name')}"
+
+
+def test_no_checkout_leaves_the_token_on_the_runner():
+    for name, job_name, found in jobs(NEW):
+        for one in steps(found):
+            if one.get("uses", "").startswith("actions/checkout@"):
+                assert one.get("with", {}).get("persist-credentials") is False, f"{name} {job_name}"
+
+
+def test_every_job_and_every_step_has_a_time_limit():
+    # Nothing may wait for a dialog nobody will answer.
+    for name, job_name, found in jobs(NEW):
+        assert found.get("timeout-minutes"), f"{name} {job_name}"
+        for one in steps(found):
+            assert one.get("timeout-minutes"), f"{name} {job_name}: {one.get('name') or one.get('uses')}"
+
+
+def test_every_script_a_job_runs_is_there_by_that_path():
+    for name, job_name, found in jobs(NEW):
+        for path in re.findall(r"scripts[/\\][\w./\\-]+\.(?:ps1|sh|py|cs|plist|manifest|ico)", runs(found)):
+            assert (ROOT / path.replace("\\", "/")).is_file(), f"{name} {job_name}: {path}"
+
+
+# The PC's and the Mac's jobs.
+
+def test_the_pc_and_mac_jobs_run_at_every_push_and_every_pull_request():
+    assert load("installers.yml")["on"] == {"push": None, "pull_request": None}
+
+
+def test_the_windows_scripts_are_parsed_by_windows_powershell_5_1_not_pwsh():
+    found = job("installers.yml", "windows-scripts")
+    assert found["runs-on"] == "windows-latest"
+    assert found["defaults"]["run"]["shell"] == "powershell"
+    parse = step(found, "Every script parses in Windows PowerShell 5.1")
+    assert "shell" not in parse
+    assert "$PSVersionTable.PSVersion.Major -ne 5" in parse["run"]
+    assert "[System.Management.Automation.Language.Parser]::ParseFile(" in parse["run"]
+    assert "Get-ChildItem -Path scripts\\windows -Filter *.ps1 -Recurse" in parse["run"]
+    assert "exit 1" in parse["run"]
+
+
+def test_nova_exe_is_built_by_install_ps1s_own_function_read_out_of_it():
+    install = (ROOT / "scripts" / "windows" / "install.ps1").read_text()
+    build = step(job("installers.yml", "windows-scripts"), "Nova.exe compiles as install.ps1 compiles it")["run"]
+    for function in ("Build-NovaExe", "Get-PeInfo"):
+        assert f"function {function}(" in install
+        assert f"'{function}'" in build
+    assert "scripts\\windows\\install.ps1" in build and "FunctionDefinitionAst" in build
+    # A 64-bit, windowed program, as Nova.exe must be.
+    assert "$info.Machine -ne '0x8664'" in build and "$info.Subsystem -ne 2" in build
+
+
+def test_the_pcs_packages_are_installed_as_install_ps1_installs_them_on_python_3_13():
+    found = job("installers.yml", "windows-scripts")
+    python = [one for one in steps(found) if one.get("uses", "").startswith("actions/setup-python@")]
+    assert [one["with"] for one in python] == [{"python-version": "3.13", "architecture": "x64"}]
+    pip = step(found, "The PC's packages, ready-made ones only, on Python 3.13")["run"]
+    install = (ROOT / "scripts" / "windows" / "install.ps1").read_text()
+    flags = "--disable-pip-version-check --no-deps '--only-binary=:all:' -r"
+    assert f"-m pip install {flags} $requirements" in install
+    assert f"-m pip install {flags} requirements-pc.txt" in pip
+
+
+# The modules each satellite's own code is made of, which import its own platform's packages.
+PC_MODULES = ("pc_*", "windows_*", "tray", "screen_orb", "shortcut")
+
+
+def test_every_pc_module_is_imported_with_nova_kept_out_of_the_runners_home():
+    imports = step(job("installers.yml", "windows-scripts"), "Every PC module imports")
+    assert " - " + " ".join(f"'{pattern}'" for pattern in PC_MODULES) in imports["run"]
+    assert set(imports["env"]) == {"NOVA_CONFIG", "NOVA_DATA"}
+    assert all(value.startswith("${{ runner.temp }}") for value in imports["env"].values())
+    modules = {path.stem for pattern in PC_MODULES for path in (ROOT / "voice_assistant").glob(pattern + ".py")}
+    assert {"pc_volume", "windows_media", "tray", "screen_orb", "shortcut"} <= modules

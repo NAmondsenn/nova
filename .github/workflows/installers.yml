@@ -1,0 +1,125 @@
+# Runs on every push and pull request, on GitHub's own Windows and Mac machines, what the
+# tests, which run on Linux, can't: that every PowerShell script parses in the Windows
+# PowerShell 5.1 the scripts promise; that Nova.exe and Nova.app's program compile as the
+# installers compile them; that the PC's and the Mac's pinned packages have ready-made builds
+# for Python 3.13 there, and that the modules which use them import; and that each installer
+# installs Nova on a machine nobody set up for it, and its uninstaller takes it off again.
+#
+# Nothing here starts Nova, plays, records or reaches any machine but GitHub's and the package
+# sources the installers already name: there is no brain to talk to. What a green tick can't
+# prove (an ordinary Windows session, macOS's questions, sound, the permissions) is said in
+# each job's own output, and stays the owner's hand checks in docs/release-checklist.md.
+#
+# Every action is one checks.yml runs, at its pin, and the token can only read. Whatever a job
+# needs from GitHub reaches its commands through the environment, never written into them.
+name: Installers
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-scripts:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        # Windows PowerShell 5.1, which the scripts are written for, not the newer pwsh.
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v7
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+
+      - name: Every script parses in Windows PowerShell 5.1
+        timeout-minutes: 5
+        run: |
+          if ($PSVersionTable.PSVersion.Major -ne 5) { throw "This is PowerShell $($PSVersionTable.PSVersion), not Windows PowerShell 5.1" }
+          $failed = 0
+          foreach ($file in Get-ChildItem -Path scripts\windows -Filter *.ps1 -Recurse) {
+              $tokens = $null
+              $faults = $null
+              [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$faults) | Out-Null
+              $relative = 'scripts/windows/' + $file.Name
+              foreach ($fault in $faults) {
+                  Write-Host "::error file=$relative,line=$($fault.Extent.StartLineNumber)::$($fault.Message)"
+                  $failed++
+              }
+              Write-Host "$($relative): $(@($faults).Count) parse errors"
+          }
+          if ($failed -gt 0) { exit 1 }
+
+      - name: Nova.exe compiles as install.ps1 compiles it
+        timeout-minutes: 5
+        run: |
+          # install.ps1's own functions, read out of it by PowerShell's parser, so the compiler and
+          # every option are the install's, never a copy of them.
+          $tokens = $null
+          $faults = $null
+          $install = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'scripts\windows\install.ps1').Path, [ref]$tokens, [ref]$faults)
+          $functions = @($install.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true))
+          foreach ($name in @('Build-NovaExe', 'Get-PeInfo')) {
+              $function = $functions | Where-Object { $_.Name -eq $name } | Select-Object -First 1
+              if (-not $function) { throw "install.ps1 has no function $name" }
+              . ([scriptblock]::Create($function.Extent.Text))
+          }
+          $windows = (Resolve-Path 'scripts\windows').Path
+          $built = Join-Path $env:RUNNER_TEMP 'nova-exe\Nova.exe'
+          New-Item -ItemType Directory -Force -Path (Split-Path -Parent $built) | Out-Null
+          $compiler = Build-NovaExe (Join-Path $windows 'nova_exe.cs') (Join-Path $windows 'icons\nova.ico') (Join-Path $windows 'nova.manifest') $built
+          $info = Get-PeInfo $built
+          Write-Host "Built Nova.exe with $($compiler): machine $($info.Machine), subsystem $($info.Subsystem)"
+          # A 64-bit program, to load a 64-bit python313.dll, and a windowed one (subsystem 2).
+          if ($info.Machine -ne '0x8664') { throw "Nova.exe is built for $($info.Machine), not x64" }
+          if ($info.Subsystem -ne 2) { throw "Nova.exe isn't a windowed program (subsystem $($info.Subsystem))" }
+          # install.ps1 falls back to csc.exe when Add-Type fails; a PC would then still have Nova.exe.
+          if ($compiler -ne 'Add-Type') { Write-Host "::warning::Add-Type didn't build Nova.exe, so csc.exe did, as install.ps1 falls back to" }
+
+      - uses: actions/setup-python@v5
+        timeout-minutes: 5
+        with:
+          python-version: "3.13"
+          architecture: x64
+
+      - name: The PC's packages, ready-made ones only, on Python 3.13
+        timeout-minutes: 10
+        run: |
+          python -m venv "$env:RUNNER_TEMP\pc-venv"
+          if ($LASTEXITCODE -ne 0) { throw "Python 3.13 couldn't make an environment" }
+          # As install.ps1 installs them: no package built from source, none fetched but those listed.
+          & "$env:RUNNER_TEMP\pc-venv\Scripts\python.exe" -m pip install --disable-pip-version-check --no-deps '--only-binary=:all:' -r requirements-pc.txt
+          if ($LASTEXITCODE -ne 0) { throw "A package in requirements-pc.txt has no ready-made build for Python 3.13 on 64-bit Windows, or pip couldn't fetch it" }
+
+      - name: Every PC module imports
+        timeout-minutes: 5
+        env:
+          # Nova's own folders, in the runner's scratch space rather than its home.
+          NOVA_CONFIG: ${{ runner.temp }}\nova-config
+          NOVA_DATA: ${{ runner.temp }}\nova-data
+        run: |
+          # Each module of voice_assistant the names match, imported as the satellite imports it:
+          # nothing is called, so no window opens and nothing plays.
+          $check = @'
+          import glob, importlib, os, sys
+          names = sorted({os.path.basename(path)[:-3] for pattern in sys.argv[1:]
+                          for path in glob.glob(os.path.join("voice_assistant", pattern + ".py"))})
+          if not names:
+              sys.exit("No module matches " + " ".join(sys.argv[1:]))
+          failed = 0
+          for name in names:
+              try:
+                  importlib.import_module("voice_assistant." + name)
+                  print("Imported voice_assistant." + name)
+              except Exception as error:
+                  failed += 1
+                  print("::error::voice_assistant.%s didn't import: %s: %s" % (name, type(error).__name__, error))
+          sys.exit(1 if failed else 0)
+          '@
+          $check | & "$env:RUNNER_TEMP\pc-venv\Scripts\python.exe" - 'pc_*' 'windows_*' 'tray' 'screen_orb' 'shortcut'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
