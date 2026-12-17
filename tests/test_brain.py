@@ -5404,7 +5404,7 @@ def test_every_session_gets_the_approvals(brain, connect, monkeypatch):
         assert connected(brain, name).actions.approvals is brain.approvals
 
 
-# Away from home - see the design's "Away from home"
+# Away from home - see docs/decisions/0041, "The Mac tells the brain whether it is at home"
 
 def mac_in_the_bedroom(named, connect, home):
     """The Mac, in the bedroom with the Pi as far as Home Assistant knows, connected and saying whether it's at home."""

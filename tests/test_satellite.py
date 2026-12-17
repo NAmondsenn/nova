@@ -6185,7 +6185,7 @@ def test_the_tray_is_closed_after_the_link_and_before_the_speaker(brain, make):
     assert order == ["link", "tray", "speaker"]
 
 
-# Conversations - see docs/superpowers/specs/2026-11-21-conversation-mode-design.md
+# Conversations - see docs/decisions/0039
 
 class FakeEcho:
     """
@@ -6798,7 +6798,7 @@ def test_an_open_listen_while_one_is_going_carries_it_on_and_sends_nothing_twice
     assert len(brain.recordings()) == sent and made._recording is None
 
 
-# The Mac's own parts - see docs/superpowers/specs/2026-11-26-mac-app-design.md
+# The Mac's own parts - see docs/decisions/0041
 
 MAC_APPS = [{"id": "cccccccccccc", "name": "Safari", "kind": "app", "target": "com.apple.Safari"},
             {"id": "dddddddddddd", "name": "Visual Studio Code", "kind": "app", "target": "com.microsoft.VSCode"}]
@@ -7507,7 +7507,7 @@ def test_opening_the_app_again_opens_the_page_off_the_main_thread(monkeypatch):
     assert opened[0] is not threading.current_thread() and opened[0].name == "reopen" and opened[0].daemon
 
 
-# Away from home - see the design's "Away from home"
+# Away from home - see docs/decisions/0041, "The Mac tells the brain whether it is at home"
 
 @pytest.fixture
 def where(monkeypatch):
@@ -7641,7 +7641,7 @@ def test_no_route_on_every_look_is_told_once_and_the_thread_lives(brain, make, m
     assert wait_for(lambda: told_home(brain) == [False, True])
 
 
-# Updates - see docs/superpowers/plans for "update once, everything updates". The running
+# Updates - see docs/decisions/0040, "update once, everything updates". The running
 # commit, the one the brain offers and one after that.
 OLD = "1" * 40
 NEW = "2" * 40

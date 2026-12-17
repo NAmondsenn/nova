@@ -722,8 +722,8 @@ def test_parakeet_already_there_isnt_downloaded_again(tmp_path):
 
 
 def test_parakeets_pinned_release_is_the_one_measured():
-    # The 110m model, which the trial on the brain found right where Nemotron heard
-    # nothing - see .superpowers/sdd/second-model-spike.md.
+    # The 110m model, which in the trial on the brain heard 52 of 54 recordings right
+    # where Nemotron heard nothing.
     text = SETUP.read_text()
     assert 'PARAKEET_NAME="sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8"' in text
     assert 'PARAKEET_SHA256="f628312e9fdf8686374cb01a69425c41732529d540860311f16f37cbc32cfe9b"' in text
