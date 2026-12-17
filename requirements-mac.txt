@@ -9,7 +9,7 @@
 # the newest release on 28 November 2026 at least two weeks old (30 October; 13.1 came out
 # on 24 November), all its parts at that one version. The list of them is what
 #   pip download --platform macosx_11_0_arm64 --python-version 3.13 --only-binary=:all:
-# fetched on CT 109 that day for pyobjc-core, pyobjc-framework-Cocoa, -Quartz,
+# fetched that day for pyobjc-core, pyobjc-framework-Cocoa, -Quartz,
 # -LocalAuthentication, -MediaPlayer and -ApplicationServices: MediaPlayer needs AVFoundation,
 # which needs CoreAudio and CoreMedia, ApplicationServices needs CoreText, and
 # LocalAuthentication needs Security.

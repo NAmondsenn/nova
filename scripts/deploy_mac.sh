@@ -1,9 +1,11 @@
 #!/bin/bash
-# Installs, or updates, Nova's satellite on the Mac, from CT 109 over `ssh mac`.
+# The author's own deploy, from his workshop machine: installs, or updates, Nova's
+# satellite on his Mac over ssh. It stays only until his machines are on the installers;
+# a Mac is installed with scripts/mac/setup.sh.
 #
 #   bash scripts/deploy_mac.sh
 #
-# What it sends is the commit the brain is running (CT 107's checkout), never work in
+# What it sends is the commit the brain is running (the brain's own checkout), never work in
 # progress here, so the protocol always matches the brain's. It reads that commit, refuses
 # unless this repository has it, and stops at once, saying so, if the Mac can't be reached,
 # as it is often asleep or away. Then it makes an archive of the commit and copies it to the
@@ -11,10 +13,10 @@
 # launcher or the satellite, as when Nova.app is a script) and whether this is a
 # first install, sends the launchers SIGTERM, which gives the satellite its clean-up, waits up
 # to 15 s for every Nova process to end, and runs scripts/mac/install.sh. Then it starts the
-# LaunchAgent uk.amondsen.nova.start with the new code only if Nova was running or this is a
-# first install, and there is a password for it to use: Nova which was quit stays quit, with
-# the new code ready for its next start. The Mac's password for the brain (config/.env) is
-# never touched, and nothing is sent to the Mac but the code.
+# deploy's LaunchAgent (the id Nova.app goes by, then .start) with the new code only if Nova
+# was running or this is a first install, and there is a password for it to use: Nova which
+# was quit stays quit, with the new code ready for its next start. The Mac's password for
+# the brain (config/.env) is never touched, and nothing is sent to the Mac but the code.
 #
 # This is now for the first install, and for mending a Mac whose update needs it (the page
 # says so, with this command); Update Nova on the settings page does the rest.

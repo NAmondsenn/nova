@@ -1,9 +1,11 @@
 #!/bin/bash
-# Installs, or updates, Nova's satellite on the Windows PC, from CT 109 over `ssh pc`.
+# The author's own deploy, from his workshop machine: installs, or updates, Nova's
+# satellite on his Windows PC over ssh. It stays only until his machines are on the
+# installers; a PC is installed with scripts/windows/setup.ps1.
 #
 #   bash scripts/deploy_pc.sh
 #
-# What it sends is the commit the brain is running (CT 107's checkout), never work in
+# What it sends is the commit the brain is running (the brain's own checkout), never work in
 # progress here, so the protocol always matches the brain's. It reads that commit,
 # refuses unless this repository has it, makes an archive of it, copies the archive to
 # the PC. There it notes whether Nova is running (as Nova.exe, or as the venv's pythonw

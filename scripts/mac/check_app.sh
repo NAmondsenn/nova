@@ -4,9 +4,11 @@
 # LaunchAgent file which runs Nova.app (one left by an earlier id), Nova.app's bundle id and signature,
 # whether "Start at login" is off (data/no_logon_start), the venv's Python and the commit
 # installed.
-# Run from CT 109, with what it prints shown only through the mask, as it names his folders:
+# Run it on the Mac, or from another machine over ssh, with the Mac's name in place of the-mac:
 #
-#   ssh mac bash -s < scripts/mac/check_app.sh 2>&1 | python3 ~/work/homelab/tools/labmask.py --mask
+#   ssh the-mac bash -s < scripts/mac/check_app.sh
+#
+# What it prints names the Mac's folders, so look it over before you share it.
 #
 # Plain ASCII, and nothing newer than the bash 3.2 macOS ships.
 

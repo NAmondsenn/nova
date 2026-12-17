@@ -3,12 +3,13 @@
 # tasks' states, the level each runs at, what they run and how each last ended, whether the
 # Start-menu shortcut Nova.lnk points at Nova.exe, and whether "Start with Windows" is off
 # (the file no_logon_start in the data folder). It only looks: nothing is started, stopped or
-# changed, and it prints no file's contents and nothing of the environment. Run by hand from
-# CT 109, encoded as scripts/deploy_pc.sh runs its own PowerShell, with the comments left out
-# so it fits cmd.exe's 8191 characters there:
+# changed, and it prints no file's contents and nothing of the environment. Run it on the PC,
+# or by hand from another machine over ssh, encoded as scripts/deploy_pc.sh runs its own
+# PowerShell, with the comments left out so it fits cmd.exe's 8191 characters there, and
+# the PC's name in place of the-pc:
 #
 #   encoded=$(grep -v '^ *#' scripts/windows/check_app.ps1 | iconv -f utf-8 -t utf-16le | base64 -w0)
-#   ssh pc "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${encoded}"
+#   ssh the-pc "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${encoded}"
 #
 # Plain ASCII, and nothing newer than Windows PowerShell 5.1.
 
