@@ -798,6 +798,24 @@ h1 {
   font-variant-numeric: tabular-nums;
 }
 
+/* Why a touch did nothing, for two seconds - in the volume's place and pill, as the two
+ * never show together: clear of the time on every page, and under Nova's blob and a
+ * message, which display.js hides it for anyway. */
+
+.why {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 10px 26px;
+  border-radius: 40px;
+  background: #161b22;
+  border: 1px solid #30363d;
+  font-size: 20px;
+  line-height: 28px;
+  white-space: nowrap;
+}
+
 .message {
   padding: 0 40px;
   text-align: center;
