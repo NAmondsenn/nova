@@ -575,8 +575,8 @@ def test_only_the_marked_conversations_turns_and_end_are_taken(rig):
 def test_status_and_folders(rig):
     plans = started(rig)
     assert plans.folders() == [rig.vault.plans_folder, rig.waiting]
-    assert plans.status() == {"set_up": True, "enabled": True, "last_ok": None, "last_error": "",
-                              "waiting": []}
+    assert plans.status() == {"set_up": True, "enabled": True, "fetch_failed": False, "last_ok": None,
+                              "last_error": "", "waiting": []}
     plans.mark("kitchen", 1)
     plans.answered(turns(1), 1)
     plans.ended(turns(1), 1)
@@ -585,6 +585,36 @@ def test_status_and_folders(rig):
     # Switched off on the settings page, with the vault still set up: the plans page says which.
     rig.config["enabled"] = False
     assert (plans.status()["set_up"], plans.status()["enabled"]) == (True, False)
+
+
+def test_status_says_whether_the_last_fetch_of_the_vault_failed(rig):
+    # For the plans page, which then says its list may be old. The vault's last_error can't say:
+    # it is kept after the vault is reached again, as the reason a plan waited.
+    plans = started(rig)
+    assert plans.status()["fetch_failed"] is False
+    rig.vault.pull_ok = False
+    rig.later()
+    assert plans.status()["fetch_failed"] is True
+    rig.vault.pull_ok = True
+    rig.later()
+    status = plans.status()
+    assert (status["fetch_failed"], status["last_error"]) == (False, "couldn't reach GitHub")
+    # A copy which can't be made is a fetch which failed, and a save which lands has fetched.
+    rig.vault.clone_ok = False
+    rig.later()
+    assert plans.status()["fetch_failed"] is True
+    rig.vault.clone_ok = True
+    plans.mark("kitchen", 1)
+    plans.answered(turns(1), 1)
+    plans.ended(turns(1), 1)
+    assert plans.wait_idle(WAIT)
+    assert plans.status()["fetch_failed"] is False
+    # Nothing to fetch once the vault isn't set up: the page says that instead.
+    rig.vault.pull_ok = False
+    rig.later()
+    assert plans.status()["fetch_failed"] is True
+    rig.vault.set_up = False
+    assert plans.status()["fetch_failed"] is False
 
 
 def test_failure_logged_when_error_changes(rig, caplog):

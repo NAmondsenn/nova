@@ -207,6 +207,25 @@ test("plans already written are still listed, with what is wrong over them", asy
   assert.equal((await drawn(answering({ plans: [PLAN], set_up: false, enabled: true }))).notice, NOT_SET_UP);
 });
 
+test("a vault Nova couldn't fetch is said over the list, which may be old", async () => {
+  const page = await drawn(answering({ plans: [PLAN], set_up: true, enabled: true, fetch_failed: true }));
+  assert.equal(page.rows, 1);
+  assert.equal(page.notice, "Nova couldn't fetch your notes vault, so this list may be old.");
+  assert.equal(page.message, null);
+});
+
+test("with no plans and the vault not fetched the page doesn't say there are none", async () => {
+  const page = await drawn(answering({ plans: [], set_up: true, enabled: true, fetch_failed: true }));
+  assert.equal(page.message, "Nova couldn't fetch your notes vault, so any plans in it aren't shown.");
+  assert.equal(page.link, "Open the settings page");
+  assert.equal(page.linkTo, "/#plans");
+});
+
+test("plans switched off is said before a vault not fetched", async () => {
+  const page = await drawn(answering({ plans: [PLAN], set_up: true, enabled: false, fetch_failed: true }));
+  assert.equal(page.notice, SWITCHED_OFF);
+});
+
 test("a note is shown without what was said over the list", async () => {
   const { nodes, location, page } = standIn(answering({ plans: [PLAN], set_up: true, enabled: false, name: "a.md", text: "# A" }));
   await page.ready;

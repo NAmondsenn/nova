@@ -124,6 +124,9 @@ class Plans:
         # Whether a writer thread is running its loop, set and cleared under the lock.
         self._running = False
         self._logged_error = ""
+        # Whether the last try at bringing the clone up to date failed, for the plans page. The
+        # vault's own last_error can't say: it is kept once the vault is reached again.
+        self._fetch_failed = False
 
     @property
     def ready(self) -> bool:
@@ -246,8 +249,10 @@ class Plans:
         How saving is going, for the settings page.
 
         Returns:
-            "set_up", "enabled" (whether writing plans up is switched on), "last_ok" (iso time or
-            None), "last_error" and "waiting": the names of plans not yet in the vault.
+            "set_up", "enabled" (whether writing plans up is switched on), "fetch_failed" (whether
+            the clone couldn't be brought up to date at the last try, so the plans in it may be
+            old), "last_ok" (iso time or None), "last_error" and "waiting": the names of plans not
+            yet in the vault.
         """
         last_ok = self._vault.last_ok
         with self._cond:
@@ -256,7 +261,9 @@ class Plans:
             names.update(name for name in os.listdir(self._waiting) if name.endswith(".md"))
         except OSError:
             pass
-        return {"set_up": self._vault.set_up, "enabled": bool(self._settings().get("enabled")),
+        set_up = self._vault.set_up
+        return {"set_up": set_up, "enabled": bool(self._settings().get("enabled")),
+                "fetch_failed": set_up and self._fetch_failed,
                 "last_ok": last_ok.isoformat() if last_ok else None,
                 "last_error": self._vault.last_error, "waiting": sorted(names)}
 
@@ -360,7 +367,7 @@ class Plans:
             plan.first = self._at(exchanges[0])
         name, folder = plan.name, plan.folder
         if name is None:
-            reached = self._vault.ensure_clone() and self._vault.pull()
+            reached = self._fetch()
             folder = self._vault.plans_folder if reached else self._waiting
             name = plan_notes.free_name(self.folders(), plan.first.date(), title)
         text = plan_notes.render(title, body, plan.first.date(), plan.first,
@@ -412,6 +419,8 @@ class Plans:
         if ok:
             logger.info(f"Plan saved to the vault: {saving.name}", extra=TRANSCRIPT)
             self._logged_error = ""
+            # A save pulls before it pushes, so the clone is up to date.
+            self._fetch_failed = False
         else:
             self._log_failure(saving.name)
         return ok
@@ -516,8 +525,14 @@ class Plans:
         if not self._vault.set_up:
             return
         # Made here too, not only at the first plan, so the page lists his plans from the start.
-        if not self._vault.ensure_clone() or not self._vault.pull():
+        if not self._fetch():
             self._log_failure("the vault copy")
+
+    def _fetch(self) -> bool:
+        """Makes the clone if it isn't there and brings it up to date, keeping whether that worked."""
+        reached = self._vault.ensure_clone() and self._vault.pull()
+        self._fetch_failed = not reached
+        return reached
 
     def _busy_names(self) -> Set[str]:
         """The files of plans still being written or already on the list, which aren't leftovers."""

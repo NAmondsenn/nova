@@ -27,6 +27,10 @@
   // Why no plan will be written, as the voice says each (actions.UNAVAILABLE and PLANS_OFF).
   const NOT_SET_UP = "Plans need your notes vault, which isn't set up. Add its git address and Nova's key for it on the settings page, under Plans.";
   const SWITCHED_OFF = "Writing up plans is switched off on the settings page, under Plans.";
+  // The vault not fetched at Nova's last try: over the plans of the copy it has, and with none.
+  // Never why: the settings page has the reason.
+  const NOT_FETCHED = "Nova couldn't fetch your notes vault, so this list may be old.";
+  const NONE_FETCHED = "Nova couldn't fetch your notes vault, so any plans in it aren't shown.";
 
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -97,11 +101,13 @@
   }
 
   // What is wrong with plans as a whole, from the list's answer, in the order the voice says it:
-  // the vault not set up, then plans switched off. Null when nothing is - which an answer
-  // without these, as an older Nova's, is read as.
-  function wrong(found) {
+  // the vault not set up, then plans switched off - and then the vault not fetched, which the
+  // voice has no sentence for. Null when nothing is - which an answer without these, as an
+  // older Nova's, is read as.
+  function wrong(found, listed) {
     if (found.set_up === false) return NOT_SET_UP;
     if (found.enabled === false) return SWITCHED_OFF;
+    if (found.fetch_failed === true) return listed ? NOT_FETCHED : NONE_FETCHED;
     return null;
   }
 
@@ -157,7 +163,7 @@
     const found = await asked(LIST, mine);
     if (!found) return;
     const plans = Array.isArray(found.plans) ? found.plans : [];
-    const why = wrong(found);
+    const why = wrong(found, plans.length > 0);
     if (!plans.length) {
       // Saying "write that up" writes nothing while something is wrong, so that is said instead.
       if (why) say(why, SETTINGS, "Open the settings page");

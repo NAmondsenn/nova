@@ -1410,14 +1410,17 @@ class SettingsPage:
             "plans": each plan's "name" (its file), "title" and "day" (YYYY-MM-DD), newest first.
             "set_up": whether the vault is, and "enabled": whether writing plans up is switched on -
             without either none will be written, whatever is said in a conversation.
+            "fetch_failed": whether Nova couldn't fetch the vault at its last try, so the list may be
+            old. Never the reason: the settings page has that, and this is also served through NPM.
         """
         plans = getattr(self.brain, "plans", None)
         if plans is None:
-            return {"plans": [], "set_up": False, "enabled": False}
+            return {"plans": [], "set_up": False, "enabled": False, "fetch_failed": False}
         status = plans.status()
         return {"plans": [{"name": each.name, "title": each.title, "day": each.day.isoformat()}
                           for each in plan_notes.list_plans(plans.folders())],
-                "set_up": bool(status["set_up"]), "enabled": bool(status["enabled"])}
+                "set_up": bool(status["set_up"]), "enabled": bool(status["enabled"]),
+                "fetch_failed": bool(status["fetch_failed"])}
 
     def plan_text(self, name: Optional[str]) -> Optional[str]:
         """

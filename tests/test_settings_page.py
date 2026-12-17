@@ -318,15 +318,16 @@ class FakeRooms:
 class FakePlans:
     """Stands in for the brain's Plans: how saving is going, and the folders its plans are in."""
 
-    def __init__(self, folders=(), set_up=False, enabled=True):
+    def __init__(self, folders=(), set_up=False, enabled=True, last_error=""):
         self._folders = list(folders)
-        self._set_up, self._enabled = set_up, enabled
+        self._set_up, self._enabled, self._last_error = set_up, enabled, last_error
 
     def folders(self):
         return list(self._folders)
 
     def status(self):
-        return {"set_up": self._set_up, "enabled": self._enabled, "last_ok": None, "last_error": "", "waiting": []}
+        return {"set_up": self._set_up, "enabled": self._enabled, "fetch_failed": bool(self._last_error),
+                "last_ok": None, "last_error": self._last_error, "waiting": []}
 
 
 class FakeBrain:
@@ -2891,7 +2892,7 @@ def test_the_plans_settings_are_on_the_page_used_straight_away(files):
     assert (shown["plans.read_out"]["min"], shown["plans.read_out"]["max"]) == (1, 10)
     assert shown["plans.key_file"]["form"] == "path"
     # How saving is going, for the Plans section's line.
-    assert set(state["plans"]) == {"set_up", "enabled", "last_ok", "last_error", "waiting"}
+    assert set(state["plans"]) == {"set_up", "enabled", "fetch_failed", "last_ok", "last_error", "waiting"}
     result = page.save_settings({"plans.read_out": 5, "plans.enabled": False}, LOGIN)
     assert result == {"success": True, "message": "Saved. It's used straight away.", "restart_needed": False}
     assert (running.section("plans")["read_out"], running.section("plans")["enabled"]) == (5, False)
@@ -6186,14 +6187,24 @@ def test_plans_api_lists_newest_first(plans_served):
     assert json.loads(body) == {"plans": [
         {"name": "2026-11-25-revision-timetable.md", "title": "Revision timetable", "day": "2026-11-25"},
         {"name": "2026-11-20-garage-shelving.md", "title": "Garage shelving", "day": "2026-11-20"}],
-        "set_up": True, "enabled": True}
+        "set_up": True, "enabled": True, "fetch_failed": False}
 
 
 def test_plans_api_says_whether_plans_are_set_up_and_switched_on(served):
     # So the plans page can say why there are none, where "write that up" would write nothing.
     for set_up, enabled in ((False, True), (True, False), (True, True)):
         served.brain.plans = FakePlans(set_up=set_up, enabled=enabled)
-        assert json.loads(_ask(served, "/api/plans")[2]) == {"plans": [], "set_up": set_up, "enabled": enabled}
+        assert json.loads(_ask(served, "/api/plans")[2]) == {
+            "plans": [], "set_up": set_up, "enabled": enabled, "fetch_failed": False}
+
+
+def test_plans_api_says_that_the_vault_was_not_fetched_and_never_why(served):
+    # So the page can say its list may be old. The reason can name a host or a key's file, and this
+    # answer is also served through NPM: the settings page is where it is read.
+    served.brain.plans = FakePlans(set_up=True, last_error="couldn't reach example.test")
+    body = _ask(served, "/api/plans")[2]
+    assert json.loads(body) == {"plans": [], "set_up": True, "enabled": True, "fetch_failed": True}
+    assert b"example.test" not in body
 
 
 def test_plans_api_does_not_follow_a_link_out(plans_served, files):
@@ -6205,7 +6216,8 @@ def test_plans_api_does_not_follow_a_link_out(plans_served, files):
 
 def test_plans_api_with_none_set_up(served):
     served.brain.plans = None
-    assert json.loads(_ask(served, "/api/plans")[2]) == {"plans": [], "set_up": False, "enabled": False}
+    assert json.loads(_ask(served, "/api/plans")[2]) == {
+        "plans": [], "set_up": False, "enabled": False, "fetch_failed": False}
     assert _ask(served, "/api/plans/note?name=a.md")[0] == 404
 
 
