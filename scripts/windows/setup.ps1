@@ -3,10 +3,12 @@
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\windows\setup.ps1
 #
-# It finds out which commit the code is, installs with install.ps1, notes that commit, which
-# an update will need, starts Nova and says what is on the PC now. Run again it is a repair:
-# the settings and the password are kept, and Nova is stopped for the install and started
-# after. install.ps1 stays what an update runs; this is only ever run by a person.
+# It checks the PC before it writes anything (Windows 11 on x64, Smart App Control, Python
+# 3.13, that the folder is Nova's code and says which commit it is), installs with
+# install.ps1, notes the commit an update will need, starts Nova and says what is on the PC
+# now. Run again it is a repair: the settings and the password are kept, and Nova is stopped
+# for the install and started after. install.ps1 stays what an update runs; this is only
+# ever run by a person.
 #
 # It needs no administrator rights and never asks for them. Everything goes under
 # %LOCALAPPDATA%\nova, the user's own, and into the user's own part of the registry.
@@ -14,9 +16,9 @@
 # It takes no parameters: whatever is typed on a command line is kept in PowerShell's
 # history, and other programs can read it.
 #
-# Every failure is one sentence saying what to do. The mark Windows puts on files unpacked
-# from a download does nothing to a run started as above, and is cleared from this folder
-# alone before the code is copied.
+# Every failure is one sentence saying what to do, and the checks fail before anything is
+# written. The mark Windows puts on files unpacked from a download does nothing to a run
+# started as above, and is cleared from this folder alone before the code is copied.
 #
 # Plain ASCII, and nothing newer than Windows PowerShell 5.1.
 
@@ -49,6 +51,19 @@ trap {
     exit 1
 }
 
+# What `py -3.13` finds: '64' or '32' for the Python's own size, or '' when there is no py
+# launcher or no Python 3.13. As install.ps1 asks, in the same words, so the two agree.
+$noPython = "Nova needs Python 3.13 (64-bit) with the py launcher, and this PC doesn't have it. Install it with 'winget install -e --id Python.Python.3.13', or from python.org, then open a new PowerShell window and run Nova's installer again."
+$python32 = "This PC's Python 3.13 is the 32-bit one, and Nova needs the 64-bit. Install that with 'winget install -e --id Python.Python.3.13', or from python.org, then open a new PowerShell window and run Nova's installer again."
+function Find-Python {
+    $ErrorActionPreference = 'Continue'
+    if (-not (Get-Command py -ErrorAction SilentlyContinue)) { return '' }
+    $said = ''
+    try { $said = & py -3.13 -c "import struct; print(struct.calcsize('P') * 8)" 2>$null } catch { return '' }
+    if ($LASTEXITCODE -ne 0) { return '' }
+    return "$said".Trim()
+}
+
 # The commit a clone is on, asked of git quietly, or '' if git can't say.
 function Get-GitHead {
     $ErrorActionPreference = 'Continue'
@@ -62,6 +77,52 @@ function Get-GitHead {
 
 Write-Host "Nova's installer, for the Windows account $env:USERNAME"
 Write-Host ''
+
+# --- The checks, each before anything is written ---
+
+# Windows 11 on an x64 PC. A 32-bit PowerShell on such a PC says x86 of itself, and the
+# machine's own in the second variable.
+$build = [Environment]::OSVersion.Version.Build
+$machine = $env:PROCESSOR_ARCHITEW6432
+if (-not $machine) { $machine = $env:PROCESSOR_ARCHITECTURE }
+if ($build -lt 22000 -or $machine -ne 'AMD64') {
+    Stop-Setup "Nova's PC app is for Windows 11 on an x64 PC, and this is Windows build $build on $machine. Nothing was installed."
+}
+
+# An administrator's PowerShell works, but is the wrong place: the tasks registered from it
+# can only be removed from one again, and Nova goes into the account the window runs as,
+# which for someone who typed an administrator's password is not their own.
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+if ((New-Object Security.Principal.WindowsPrincipal($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    Write-Host "This PowerShell window is running as administrator. Nova needs no administrator rights: it installs for one Windows account, the one this window runs as ($($identity.Name)), and tasks registered from here can only be removed from an administrator's PowerShell again."
+    $answer = Read-Host 'Press Enter to stop here and use an ordinary PowerShell window, or type y and press Enter to install from this one anyway'
+    if ($answer -notmatch '^\s*y(es)?\s*$') {
+        Stop-Setup "Nothing was installed. Open an ordinary PowerShell window in this folder and run: $again"
+    }
+}
+
+# Smart App Control, read from Windows' own code integrity policy: 1 is on, 2 its evaluation
+# mode, 0 or no value off. Only read. With it on, Windows runs nothing it doesn't know, and
+# Nova.exe is built on this PC and signed by nobody, so Nova would install and never start.
+$smart = $null
+try {
+    $smart = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -Name 'VerifiedAndReputablePolicyState').VerifiedAndReputablePolicyState
+}
+catch { }
+if ($smart -eq 1) {
+    Stop-Setup "Nova can't run on this PC while Smart App Control is on: Windows then blocks every program it doesn't know, and Nova is not signed. It is switched off in Windows Security, under App & browser control, Smart App Control settings, and Windows may not let it be switched back on afterwards. Nothing was installed."
+}
+if ($smart -eq 2) {
+    Write-Host "Smart App Control is in its evaluation mode on this PC. Nova runs while it is, but if Windows switches it on Nova won't start any more, until it is switched off in Windows Security, under App & browser control, Smart App Control settings."
+    Write-Host ''
+}
+
+# The folder is Nova's code, all of it.
+foreach ($needed in @('satellite.py', 'requirements-pc.txt', 'scripts\windows\install.ps1', 'scripts\windows\stop_nova.ps1')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $source $needed))) {
+        Stop-Setup "$source isn't the whole of Nova's code, as it has no $needed. Download the release again from Nova's own page on GitHub, unpack all of it, and run this from there. Nothing was installed."
+    }
+}
 
 # Which commit this code is, which an update needs to know (app\COMMIT). A zip of a release,
 # or any archive git made, says so itself in RELEASE_COMMIT (see .gitattributes); a clone
@@ -79,6 +140,11 @@ if (-not $commit -and (Test-Path -LiteralPath (Join-Path $source '.git')) -and (
 if (-not $commit) {
     Stop-Setup "This folder doesn't say which release of Nova it is, which Nova's updates need to know: it is not a release's zip, and not a git clone that git here can read. Download the release from Nova's own page on GitHub (Releases, then Source code (zip)), unpack it, and run this from there. Nothing was installed."
 }
+
+# Python 3.13, the 64-bit one, with the py launcher. Named, never fetched.
+$found = Find-Python
+if ($found -eq '') { Stop-Setup ($noPython + ' Nothing was installed.') }
+if ($found -ne '64') { Stop-Setup ($python32 + ' Nothing was installed.') }
 
 # --- The install ---
 

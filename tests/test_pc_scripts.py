@@ -1051,3 +1051,79 @@ def test_setup_says_every_failure_in_one_sentence_and_never_as_powershells_own_r
     # Every sentence it stops on says where things stand or what to run.
     for sentence in re.findall(r'Stop-Setup "([^"]*)"', code):
         assert "Nothing was installed" in sentence or "run this again" in sentence, sentence
+
+
+def test_setups_checks_all_come_before_anything_is_written():
+    """A check which fails after the code is copied leaves half an install; each of these fails with nothing written."""
+    code = setup_code()
+    written = first_write(code)
+    for check in ("if ($build -lt 22000 -or $machine -ne 'AMD64') {", "IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)",
+                  "if ($smart -eq 1) {", "foreach ($needed in @(", "if (-not $commit) {", "$found = Find-Python"):
+        assert check in code and code.index(check) < written, check
+    # And nothing is fetched to satisfy one: what is missing is named, with the line which installs it.
+    for fetch in ("Invoke-WebRequest", "Invoke-RestMethod", "Start-BitsTransfer", "DownloadFile", "Net.WebClient", "curl", "wget"):
+        assert fetch not in code, fetch
+    assert not re.search(r"^\s*&? ?winget\b", code, re.MULTILINE)
+
+
+def test_setup_is_for_windows_11_on_x64():
+    code = setup_code()
+    assert "$build = [Environment]::OSVersion.Version.Build" in code
+    # The machine's own kind, which a 32-bit PowerShell says in the second variable.
+    before(code, "$machine = $env:PROCESSOR_ARCHITEW6432", "if (-not $machine) { $machine = $env:PROCESSOR_ARCHITECTURE }")
+    stopped = re.search(r"if \(\$build -lt 22000 -or \$machine -ne 'AMD64'\) \{\s*Stop-Setup \"([^\"]*)\"", code)
+    assert stopped and "Windows 11 on an x64 PC" in stopped.group(1) and stopped.group(1).endswith("Nothing was installed.")
+
+
+def test_setup_stops_where_smart_app_control_is_on_and_says_where_it_is_switched_off():
+    """With it on Windows runs nothing it doesn't know, so Nova would install and never start."""
+    code = setup_code()
+    read_state = ("Get-ItemProperty -LiteralPath 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\CI\\Policy' "
+                  "-Name 'VerifiedAndReputablePolicyState').VerifiedAndReputablePolicyState")
+    assert read_state in code
+    # Only read: nothing of the machine's own is ever written.
+    assert code.count("HKLM") == 1
+    for writing in ("Set-ItemProperty", "New-ItemProperty", "Remove-ItemProperty"):
+        assert writing not in code
+    on = re.search(r'if \(\$smart -eq 1\) \{\s*Stop-Setup "([^"]*)"', code)
+    assert on
+    for words in ("Smart App Control is on", "Nova is not signed", "Windows Security, under App & browser control",
+                  "may not let it be switched back on", "Nothing was installed."):
+        assert words in on.group(1), words
+    # Its evaluation mode blocks nothing yet, so it is said and the install goes on.
+    evaluating = re.search(r'if \(\$smart -eq 2\) \{\s*Write-Host "([^"]*)"', code)
+    assert evaluating and "evaluation mode" in evaluating.group(1)
+    # A PC where the state can't be read is taken for one where it is off.
+    assert re.search(r"\$smart = \$null\ntry \{\n[^\n]*VerifiedAndReputablePolicyState\n\}\ncatch \{ \}", code)
+
+
+def test_setup_asks_for_python_3_13_in_the_words_the_install_uses():
+    """Two copies of one check: the installer's, before anything is written, and the install's own."""
+    setup, install = read(SETUP), read(INSTALL)
+    assert function_body(setup, "Find-Python") == function_body(install, "Find-Python")
+    for sentence in ("$noPython", "$python32"):
+        assert assigned_in(setup, sentence) == assigned_in(install, sentence)
+    code = setup_code()
+    assert "if ($found -eq '') { Stop-Setup ($noPython + ' Nothing was installed.') }" in code
+    assert "if ($found -ne '64') { Stop-Setup ($python32 + ' Nothing was installed.') }" in code
+    # Only ever 3.13, never the newest.
+    assert not re.search(r"\bpy -3(?![.\d])", setup)
+    calls = re.findall(r"& py [^\n]*", code)
+    assert calls and all(call.startswith("& py -3.13 ") for call in calls)
+
+
+def test_setup_warns_in_an_administrators_powershell_and_stops_unless_told_to_go_on():
+    code = setup_code()
+    asked = code[code.index("IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)"):code.index("$smart = $null")]
+    before(asked, "Write-Host \"This PowerShell window is running as administrator.", "$answer = Read-Host ")
+    # Enter alone stops: only a yes installs from there.
+    assert "if ($answer -notmatch '^\\s*y(es)?\\s*$') {" in asked
+    assert "Stop-Setup \"Nothing was installed. Open an ordinary PowerShell window in this folder and run: $again\"" in asked
+
+
+def test_setup_stops_in_a_folder_which_isnt_all_of_novas_code():
+    code = setup_code()
+    needed = re.search(r"foreach \(\$needed in @\(([^)]*)\)\) \{", code).group(1)
+    for name in ("satellite.py", "requirements-pc.txt", "scripts\\windows\\install.ps1", "scripts\\windows\\stop_nova.ps1"):
+        assert f"'{name}'" in needed
+        assert os.path.exists(os.path.join(ROOT, *name.split("\\")))
