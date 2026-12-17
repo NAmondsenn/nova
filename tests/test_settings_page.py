@@ -2819,6 +2819,21 @@ def test_the_pages_files_hold_nothing_of_this_install(files):
         assert repository not in text and ".ts.net" not in text.replace("example-tailnet.ts.net", ""), name
 
 
+def test_no_script_of_the_pages_looks_behind_in_a_regular_expression():
+    # A look-behind is read when the script is read, and Safari before 16.4 - so every browser on an
+    # iPhone or iPad of before iOS 16.4 - refuses the whole script for one: a page with nothing drawn.
+    web = os.path.join(os.path.dirname(page_module.__file__), "web")
+    scripts = sorted(name for name in os.listdir(web) if name.endswith(".js"))
+    assert "settings.js" in scripts and "display.js" in scripts
+    looking_behind = []
+    for name in scripts:
+        with open(os.path.join(web, name), encoding="utf-8") as file:
+            text = file.read()
+        if "(?<=" in text or "(?<!" in text:
+            looking_behind.append(name)
+    assert looking_behind == []
+
+
 def test_the_set_up_sections_lines_are_what_the_installers_are_called():
     # The page's own words for each machine's set-up, held to what the brain itself calls the PC's and the
     # Mac's when one needs running again, and to files which are in the tree.

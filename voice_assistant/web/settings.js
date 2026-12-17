@@ -2159,7 +2159,7 @@ function showSetUp(state) {
   drawIfChanged("setup-address", facts.address, () => {
     // Kept whole name by name: where it can't be on one line it goes on after a dot, or before its port.
     document.getElementById("setup-address").replaceChildren(setUpWhat("The brain's address", facts.address
-      ? commandLine(facts.address, /(?<=\.)|(?=:)/)
+      ? commandLine(facts.address, /([^.:]+\.)|(?=:)/)
       : element("span", "The brain's name in Tailscale and its port, like nova:10400. Open this page at the brain's own "
         + "Tailscale name and it is shown here.", "detail")));
   });
