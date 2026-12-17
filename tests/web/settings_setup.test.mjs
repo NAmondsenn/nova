@@ -464,12 +464,23 @@ test("a line to run keeps each word whole, and one wider than its box breaks ins
   assert.match(rule("#playlists .button,\n#satellite-choice .button,\n#setup-kind .button"), /min-height: 44px;/);
 });
 
-test("on a wide screen the three answers sit side by side, and no colour is the section's own", () => {
-  const wide = STYLE.slice(STYLE.indexOf("/* On a wide screen the three answers sit side by side"));
-  assert.match(wide.slice(0, wide.indexOf("\n}\n")), /@media \(min-width: 1180px\) \{\s+\.set-up\.answers \{[^}]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/);
-  // Every colour in the section's rules is one of the page's own, by name.
+test("the three answers are rows at every width, and the brain's address breaks only after a dot, never inside a name", async () => {
+  // Side by side on a wide screen, as three tiles a third of the section wide, the address had a box of
+  // 130 px beside Copy and broke into "brain.exampl", "e.ts.net:104" and "00": the one thing here which is
+  // read and typed exactly was the hardest to read. As rows it has the row's 618 px of letters.
   const own = STYLE.slice(STYLE.indexOf("/* The Set-up section:"), STYLE.indexOf(".wrapped-link {"));
   assert.equal(own.length > 500, true);
+  assert.doesNotMatch(own, /@media/);
+  assert.doesNotMatch(own, /grid-template-columns/);
+  assert.doesNotMatch(own, /:has\(/);
+  // Where even a row is too narrow for it - a long tailnet name on a phone - it goes on to the next line
+  // after a dot, or before its port: each name in it is kept whole.
+  const shown = await setUp({ told: { ...RELEASED, brain_address: "brain.long-tailnet-name.ts.net:10400" } });
+  const code = shown.node("setup-address").querySelector("code");
+  assert.equal(code.querySelectorAll("span").map((piece) => piece.textContent).join("|"), "brain.|long-tailnet-name.|ts.|net|:10400");
+  // What is copied is the address whole.
+  assert.equal(code.textContent, "brain.long-tailnet-name.ts.net:10400");
+  // Every colour in the section's rules is one of the page's own, by name.
   assert.equal(/#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(own), false);
 });
 
@@ -477,8 +488,6 @@ test("the box to add a satellite by is the width of its row, its button as tall 
   const rule = (selector) => STYLE.match(new RegExp(`\\n${selector.replace(/\./g, "\\.")} \\{([^}]*)\\}`))[1];
   assert.match(rule(".set-up.answers .ask,\n.set-up.answers .password"), /flex: 1 1 100%;/);
   assert.match(rule(".set-up.answers .ask .button"), /min-height: 44px;/);
-  // On a wide screen a password on show runs the width of the section, under the address and the name.
-  assert.match(STYLE, /\n  \.set-up\.answers li:has\(> \.password:not\(\[hidden\]\)\) \{ grid-column: 1 \/ -1; \}/);
 });
 
 test("on a new brain the list's first row leads to the section, until a satellite has been heard from", async () => {

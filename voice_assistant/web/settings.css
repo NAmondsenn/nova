@@ -2742,36 +2742,11 @@ p.login { color: var(--moon); }
   min-height: 44px;
 }
 
-/* On a wide screen the three answers sit side by side, each a tile of its own as Status's are. */
-@media (min-width: 1180px) {
-  .set-up.answers {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 10px;
-    padding: 0;
-    border: 0;
-    background: none;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-
-  .set-up.answers li,
-  .set-up.answers li + li {
-    align-content: flex-start;
-    border: 1px solid var(--glass-edge);
-    border-radius: var(--panel-round);
-    background: var(--glass);
-    -webkit-backdrop-filter: blur(16px) saturate(140%);
-    backdrop-filter: blur(16px) saturate(140%);
-  }
-
-  /* In a tile a third of the section wide, Copy goes under its box. */
-  .set-up.answers .command { flex-wrap: wrap; }
-
-  /* A password on show has the whole width, under the address and the name: it is long, and is read
-     off the screen by whoever has no clipboard. */
-  .set-up.answers li:has(> .password:not([hidden])) { grid-column: 1 / -1; }
-}
+/* The three answers are rows at every width, as every other step's are. Side by side on a wide screen,
+   as three tiles, the address had a third of the section and broke inside its names. The sums, at 1300:
+   the section is 758 px; a row's padding takes 32, Copy 72 and the gap before it 10, the box's own
+   padding and edges 26: 618 px of letters, 73 at 8.4 px each, where an address is seldom over 40. At
+   400 the box holds 226 px, 26 letters: a longer address goes on to a second line, after a dot. */
 
 .wrapped-link {
   display: flex;

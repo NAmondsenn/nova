@@ -823,11 +823,11 @@ function updateMachines(updates) {
 // the password is - and where the browser gives no clipboard, which it only does over HTTPS, it is
 // selected, to be copied from there. Each word is a span the stylesheet keeps whole, so a command
 // breaks only at a space: a browser would otherwise break it after a hyphen, and "-Confirm" read
-// as "- Confirm".
-function commandLine(command) {
+// as "- Confirm". `pieces` is where it may break, for a line which isn't words: an address.
+function commandLine(command, pieces = /(\s+)/) {
   const line = element("div", undefined, "command");
   const code = element("code");
-  for (const piece of command.split(/(\s+)/)) {
+  for (const piece of command.split(pieces)) {
     if (piece) code.append(/\s/.test(piece) ? piece : element("span", piece));
   }
   const copy = element("button", "Copy", "button quiet");
@@ -2126,13 +2126,14 @@ function showSetUp(state) {
       ...(lines.download ? [linkOut(...lines.download)] : []),
       ...(lines.unpack ? [small(lines.unpack)] : []),
       ...(lines.where ? [small(lines.where)] : []),
-      ...lines.commands.map(commandLine),
+      ...lines.commands.map((command) => commandLine(command)),
       ...lines.small.map(small));
   });
 
   drawIfChanged("setup-address", facts.address, () => {
+    // Kept whole name by name: where it can't be on one line it goes on after a dot, or before its port.
     document.getElementById("setup-address").replaceChildren(setUpWhat("The brain's address", facts.address
-      ? commandLine(facts.address)
+      ? commandLine(facts.address, /(?<=\.)|(?=:)/)
       : element("span", "The brain's name in Tailscale and its port, like nova:10400. Open this page at the brain's own "
         + "Tailscale name and it is shown here.", "detail")));
   });
