@@ -123,7 +123,7 @@ test("a check listing the library says so", async () => {
 });
 
 test("a paused check says why, and can be carried on or dropped", async () => {
-  const why = "Navidrome couldn't be reached, so the check stopped here and carries on next time.";
+  const why = "Navidrome couldn't be reached, so the library check stopped here and carries on next time.";
   const shown = page({ ...CHECKING, running: false, phase: null, paused: true, error: why, current: null });
   await shown.context.loadClean();
   assert.equal(shown.node("clean-progress").textContent, `Paused: ${why}`);
@@ -150,7 +150,7 @@ test("with no check running it says when the last finished, or never", async () 
 });
 
 test("a check which ended early says why under when the last finished", async () => {
-  const why = "Something went wrong part way through the check, so it stopped.";
+  const why = "Something went wrong part way through the library check, so it stopped.";
   const shown = page({ ...CHECKING, running: false, phase: null, current: null, error: why });
   await shown.context.loadClean();
   assert.equal(shown.node("clean-progress").textContent, "Last check: never");
