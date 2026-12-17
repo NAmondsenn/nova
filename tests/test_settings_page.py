@@ -2835,6 +2835,27 @@ def test_the_set_up_sections_lines_are_what_the_installers_are_called():
         assert os.path.isfile(os.path.join(tree, installer)), installer
 
 
+def test_the_page_fetches_nothing_from_anywhere_but_nova_for_its_set_up_section(served):
+    # Its policy lets the page load and ask only its own address, and a link out tells the other site
+    # nothing of where it was opened from.
+    status, headers, _ = _ask(served, "/")
+    assert status == 200
+    assert headers["Content-Security-Policy"].startswith("default-src 'self';")
+    assert headers["Referrer-Policy"] == "no-referrer"
+    # And the page's files name no other site but as somewhere a person may choose to go: python.org's
+    # downloads, and GitHub's own name, which the brain's address for Nova's code is told from.
+    web = os.path.join(os.path.dirname(page_module.__file__), "web")
+    for name in ("settings.html", "settings.css", "settings_list.js"):
+        with open(os.path.join(web, name), encoding="utf-8") as file:
+            assert "http" not in file.read(), name
+    with open(os.path.join(web, "settings.js"), encoding="utf-8") as file:
+        script = file.read()
+    sites = set(re.findall(r"https?://[A-Za-z0-9.-]+\.[a-z]+[A-Za-z0-9./_-]*", script))
+    assert sites == {"https://github.com/", "https://www.python.org/downloads/macos/", "http://www.w3.org/2000/svg"}
+    # Nothing is asked of either: every ask the page makes is of a path of its own.
+    assert not re.search(r"fetch\w*\(\s*[`\"']https?:", script)
+
+
 def test_the_new_music_settings_are_on_the_page_and_used_straight_away(files):
     page, running = _running(files)
     shown = {setting["key"]: setting for setting in page.state()["settings"]}
