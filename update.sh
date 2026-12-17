@@ -204,6 +204,12 @@ decide_role
 echo "Updating Nova's ${ROLE} in ${PROJECT_DIRECTORY}"
 step "Code"
 if [ "$PULL" = true ]; then
+    # A satellite follows its brain, which offers its own commit at every connection and moves a
+    # satellite ahead of it back, so code fetched here is undone within seconds, with everything
+    # installed twice. Said rather than refused, as a script may be what runs this.
+    if [ "$ROLE" = "satellite" ]; then
+        problem "This satellite follows its brain, which puts its own version back once it reconnects. Update the brain instead: press Update Nova on the settings page, under Updates."
+    fi
     # As the service user, so the files it brings are theirs, and git doesn't object to
     # a clone it doesn't think root should touch.
     before=$(as_user git -C "$PROJECT_DIRECTORY" rev-parse HEAD)

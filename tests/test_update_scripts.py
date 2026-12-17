@@ -964,9 +964,12 @@ def run_update(tmp_path, clone, before, role="brain", args=("--no-pull", "--no-r
     config.mkdir(exist_ok=True)
     (config / "role").write_text(role + "\n")
     env = dict(os.environ, PATH=f"{bin_directory}:{os.environ['PATH']}", HOME=str(tmp_path), NOVA_CONFIG=str(config),
-               NOVA_DATA=str(tmp_path / "data"), NOVA_UPDATED_FROM=before, STUB_LOG=str(log), **stubs)
-    for name in ("NOVA_UPDATE_NOTES", "NOVA_UPDATE_HOLD", "NOVA_SETUP_ROLE"):
+               NOVA_DATA=str(tmp_path / "data"), STUB_LOG=str(log), **stubs)
+    for name in ("NOVA_UPDATED_FROM", "NOVA_UPDATE_NOTES", "NOVA_UPDATE_HOLD", "NOVA_SETUP_ROLE"):
         env.pop(name, None)
+    # None for a run by hand, which fetches the code itself.
+    if before:
+        env["NOVA_UPDATED_FROM"] = before
     if notes:
         env["NOVA_UPDATE_NOTES"] = str(tmp_path / "notes")
     process = subprocess.run(["bash", str(clone / "update.sh"), *args], env=env, stdin=subprocess.DEVNULL,
@@ -1192,3 +1195,37 @@ def test_the_packages_put_back_are_read_from_git_at_the_commit_before_never_the_
     put_back = put_back[:put_back.index("\n}\n")]
     assert '"${NOVA_UPDATED_FROM}:${list}"' in put_back and "show" in put_back
     assert "${PROJECT_DIRECTORY}/requirements" not in put_back
+
+
+FOLLOWS_ITS_BRAIN = ("This satellite follows its brain, which puts its own version back once it reconnects. "
+                     "Update the brain instead: press Update Nova on the settings page, under Updates.")
+
+
+def cloned_from(tmp_path, origin):
+    """A clone of the one given, as an install by hand has it, with the stand-in venv Python."""
+    clone = tmp_path / "installed"
+    subprocess.run(["git", "clone", "-q", str(origin), str(clone)], check=True)
+    python = clone / "venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text(STAND_IN_PYTHON)
+    python.chmod(0o755)
+    return clone
+
+
+@pytest.mark.parametrize("role, args, said", [("satellite", ("--no-restart",), True),
+                                              ("satellite", ("--no-pull", "--no-restart"), False),
+                                              ("brain", ("--no-restart",), False)],
+                         ids=["a satellite by hand", "a satellite with --no-pull", "the brain by hand"])
+def test_a_satellite_updated_by_hand_is_told_first_that_it_follows_its_brain(tmp_path, role, args, said):
+    # Its brain offers its own commit at every connection and moves a satellite ahead of it back,
+    # so code pulled here was undone within seconds, with everything installed twice.
+    origin, _ = update_clone(tmp_path)
+    clone = cloned_from(tmp_path, origin)
+    process, asked = run_update(tmp_path, clone, None, role=role, args=args)
+    assert process.returncode == 0, process.stdout
+    assert (FOLLOWS_ITS_BRAIN in process.stdout) is said
+    if said:
+        # Said, and the update carried on as before: it may be a script running this.
+        assert process.stdout.index(FOLLOWS_ITS_BRAIN) < process.stdout.index("Already up to date")
+        text = UPDATE.read_text()
+        assert text.index("follows its brain") < text.index('    as_user git -C "$PROJECT_DIRECTORY" pull --ff-only\n')
