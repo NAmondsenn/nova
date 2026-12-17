@@ -209,6 +209,53 @@ def test_already_current_with_none_behind(folder):
     assert brain.restarts == 0
 
 
+def test_following_releases_with_none_yet_it_says_there_is_none_not_that_it_is_up_to_date(folder):
+    # The updater names the newest release when there is one. "Already up to date." with none
+    # would have an install which follows releases think it had the newest of something.
+    brain = FakeBrain()
+    update = make(brain, folder)
+    updater(folder, "checking", "current", to=OLD, follow="releases")
+    update.start("kitchen")
+    assert wait_for(lambda: not update.running)
+    assert brain.said == [("kitchen", "There's no release to update to yet.")]
+    kept = update.outcome()
+    assert (kept["state"], kept["message"], kept["no_release"]) == (
+        "current", "There's no release to update to yet.", True)
+    # The satellites behind the brain are brought level with it all the same.
+    brain.behind, brain.said = ["pi"], []
+    updater(folder, "checking", "current", to=OLD, follow="releases")
+    update.start("kitchen")
+    assert wait_for(lambda: not update.running)
+    assert brain.offers == 2
+    assert brain.said == [("kitchen", "There's no release to update to yet; updating the Pi.")]
+    assert update.outcome()["updating"] == ["pi"] and update.outcome()["no_release"] is True
+
+
+def test_following_releases_on_the_newest_or_past_it_is_up_to_date_as_ever(folder):
+    brain = FakeBrain()
+    update = make(brain, folder)
+    updater(folder, "checking", "current", to=OLD, follow="releases", newest="1.0.1")
+    update.start("kitchen")
+    assert wait_for(lambda: not update.running)
+    assert brain.said == [("kitchen", "Already up to date.")]
+    assert update.outcome()["no_release"] is False
+
+
+def test_an_updater_from_before_releases_is_read_as_it_was(folder):
+    # The update which brings this is run by the updater from before, which says nothing of
+    # what is followed: no release is only said by an updater which looked for one.
+    brain = FakeBrain()
+    update = make(brain, folder)
+    updater(folder, "checking", "current", to=OLD)
+    update.start("kitchen")
+    assert wait_for(lambda: not update.running)
+    assert brain.said == [("kitchen", "Already up to date.")]
+    assert update.outcome()["no_release"] is False
+    # And an outcome kept before this has no such note.
+    (folder / "outcome.json").write_text(json.dumps({"state": "current", "at": now_iso(), "from": OLD, "to": OLD}))
+    assert update.outcome()["no_release"] is False
+
+
 def test_an_earlier_runs_status_isnt_taken_for_this_ones(folder):
     # brain.json from an earlier run says failed: this run waits for its own answer.
     write_status(folder, "failed", error="Old news", at="2026-11-01T10:00:00+00:00")
@@ -629,7 +676,8 @@ def test_a_broken_outcome_reads_as_nothing(folder):
     (folder / "outcome.json").write_text("{not json")
     update = make(FakeBrain(), folder)
     assert update.outcome() == {"state": None, "at": None, "from": None, "to": None, "reason": None,
-                                "command": None, "message": None, "updating": None, "needs_you": []}
+                                "command": None, "message": None, "updating": None, "needs_you": [],
+                                "no_release": False}
     (folder / "outcome.json").write_text("[1, 2]")
     assert update.outcome()["state"] is None
 

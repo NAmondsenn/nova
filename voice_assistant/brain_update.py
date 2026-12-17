@@ -6,9 +6,10 @@ voice) to "I'm updated." The brain's sandbox can't write its own code, run sudo 
 unit, so it only asks: it waits until Nova is free - nothing recording, speaking, in a
 conversation, ringing or waiting for an approval - then drops the file `request` in its
 own data folder, which root's nova-update.path answers by starting the updater
-(scripts/update_brain.sh). The updater fast-forwards the clone from GitHub and says how it
-went in `brain.json`: "current" (nothing new, so the satellites behind are offered the
-brain's commit instead), "failed" or "needs_you" (the code wasn't moved, or was taken
+(scripts/update_brain.sh). The updater fast-forwards the clone from GitHub - to the newest
+release, or the newest code, whichever this install follows - and says how it went in
+`brain.json`: "current" (nothing new, so the satellites behind are offered the brain's commit
+instead; an install which follows releases is told so, and the newest release's number), "failed" or "needs_you" (the code wasn't moved, or was taken
 back), or "ready" (the new code is in place, and `previous` holds the commit it came from).
 
 On "ready" the brain waits for Nova to be free again, with no limit this time, as giving
@@ -43,6 +44,10 @@ STARTING = "Updating. I'll be back in a minute."
 ALREADY_UPDATING = "I'm already updating."
 CURRENT = "Already up to date."
 CURRENT_UPDATING = "Already up to date; updating {}."
+# An install which follows releases, where origin has none yet: not "up to date", which would
+# say it had the newest of something.
+NO_RELEASE = "There's no release to update to yet."
+NO_RELEASE_UPDATING = "There's no release to update to yet; updating {}."
 BUSY = "I couldn't update, as I was busy for {}. Ask again when I'm free."
 FAILED = "The update didn't work, so I'm still on the old version. The settings page says why, under Updates."
 NEEDS_YOU = "The update needs you. The settings page says what to run, under Updates."
@@ -336,11 +341,16 @@ class BrainUpdate:
             # What was offered, not whether the brain was behind, decides what is said and shown: a
             # satellite behind or retried is updated even when the brain is current.
             names = self.brain.offer_all()
+            # The updater says "releases" when this install follows them, and names the newest
+            # when there is one (scripts/update_brain.sh). One from before releases says neither.
+            no_release = status.get("follow") == "releases" and not status.get("newest")
             if names:
-                message = CURRENT_UPDATING.format(joined([self.brain.spoken_name(name) for name in names]))
+                said = NO_RELEASE_UPDATING if no_release else CURRENT_UPDATING
+                message = said.format(joined([self.brain.spoken_name(name) for name in names]))
             else:
-                message = CURRENT
-            self._keep("current", None, source=source, target=target, message=message, updating=names)
+                message = NO_RELEASE if no_release else CURRENT
+            self._keep("current", None, source=source, target=target, message=message, updating=names,
+                       no_release=no_release)
             self._say(asked_at, message)
             return False
         if state == "needs_you":
@@ -669,14 +679,16 @@ class BrainUpdate:
         How the last update went, for the settings page.
 
         Returns:
-            {"state", "at", "from", "to", "reason", "command", "message", "updating", "needs_you"}:
-            state is one of STATES, or None (with everything else None) if there has been
-            none, or its file can't be read. needs_you lists each {why, command}; reason
+            {"state", "at", "from", "to", "reason", "command", "message", "updating", "needs_you",
+            "no_release"}: state is one of STATES, or None (with everything else None) if there
+            has been none, or its file can't be read. needs_you lists each {why, command}; reason
             and command are the first's, or why it failed. message is the sentence Nova
             says for it, for the page to show - None from an outcome kept before it was.
+            no_release is whether a current brain which follows releases found none to update to.
         """
         empty = {field: None for field in FIELDS}
         empty["needs_you"] = []
+        empty["no_release"] = False
         try:
             loaded = storage.load_json(self._path("outcome.json"), {})
         except (OSError, ValueError):
@@ -689,22 +701,24 @@ class BrainUpdate:
         kept["needs_you"] = _needs(loaded.get("needs_you"))
         names = loaded.get("updating")
         kept["updating"] = [name for name in names if isinstance(name, str)] if isinstance(names, list) else []
+        kept["no_release"] = loaded.get("no_release") is True
         return kept
 
     def _keep(self, state: str, reason: Optional[str], needs: Optional[List[Dict]] = None,
               source: Optional[str] = None, target: Optional[str] = None, message: Optional[str] = None,
-              updating: Optional[List[str]] = None):
+              updating: Optional[List[str]] = None, no_release: bool = False):
         """Keeps an outcome in outcome.json, and logs it with why. Never raises.
 
         The message is kept with it as the page isn't there to hear it said, and has
         no other way to know how a press of its button ended. A current brain keeps the
-        names of the satellites it offered the update to as "updating".
+        names of the satellites it offered the update to as "updating", and whether it
+        follows releases and found none, for the page's line by the button.
         """
         needs = needs or []
         first = needs[0] if needs else {}
         outcome = {"state": state, "at": _now_iso(), "from": source or self.version, "to": target,
                    "reason": reason or first.get("why"), "command": first.get("command"), "message": message,
-                   "updating": list(updating or []), "needs_you": needs}
+                   "updating": list(updating or []), "needs_you": needs, "no_release": no_release}
         moved = f"{code_version.short(outcome['from'])} to {code_version.short(target)}"
         if state in ("current", "done") and not needs:
             logger.info(f"The brain's update: {state} ({moved})")
