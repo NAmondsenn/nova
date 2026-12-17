@@ -916,6 +916,13 @@ input[type="checkbox"]:checked::before {
   transform: translateX(18px);
 }
 
+/* One which can't be changed as things are - no satellite to mute, an answer waited for - is at half
+   strength, on or off, so it isn't taken for one which is only off. */
+input[type="checkbox"]:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 /* The volume sliders, filled with Nova's light up to the level - which settings.js
    keeps in --level. */
 input[type="range"] {
