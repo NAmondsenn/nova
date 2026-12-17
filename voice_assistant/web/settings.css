@@ -1032,6 +1032,12 @@ input[type="range"]:focus-visible::-moz-range-thumb {
 
 .add .button { grid-column: 1 / -1; }
 
+/* A new clock's two fields one above the other on a phone, where half its width cuts "Hears
+   through" short at "The default (the". */
+@media (max-width: 719px) {
+  #add-display { grid-template-columns: minmax(0, 1fr); }
+}
+
 .keys {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
