@@ -262,3 +262,22 @@ test("Put back sends nothing if he says no", async () => {
   assert.equal(shown.confirms.length, 1);
   assert.equal(shown.asked.join(", "), "GET /api/clean");
 });
+
+test("switched off, the block says so and where the switch is, offers no check, and keeps its lists", async () => {
+  const off = 'Switched off. To check the library, switch on "Keep clean songs out of the library" below.';
+  const shown = page({ ...LEFT_OUT, switched_off: off });
+  await shown.context.loadClean();
+  assert.equal(shown.node("clean-progress").textContent, off);
+  assert.equal(shown.node("clean-start").hidden, true);
+  assert.equal(shown.node("clean-stop").hidden, true);
+  // Songs already left out stay listed, each still with Put back.
+  const rows = all(shown.node("clean-lists"), "li");
+  assert.equal(rows.map((row) => all(row, "button").map((button) => button.textContent).join("+")).join(" | "),
+    "Put back | Put back");
+
+  // Switched on again, the check is offered as before.
+  const on = page({ ...LEFT_OUT, switched_off: null });
+  await on.context.loadClean();
+  assert.equal(on.node("clean-progress").textContent, "Last check: never");
+  assert.equal(on.node("clean-start").hidden, false);
+});

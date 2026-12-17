@@ -59,6 +59,7 @@ import yaml
 from voice_assistant import paths, plan_notes, satellite_names, shortcut, storage, timeline
 from voice_assistant.approvals import CANT_ASK, DIDNT_CHECK, NO_SUCH
 from voice_assistant.batteries import HOME_FAILURES
+from voice_assistant.clean_store import switched_on
 from voice_assistant.clock import format_duration
 from voice_assistant.computers import COMPUTER_MACHINES, match_app, plain as plain_app
 from voice_assistant.config import CHOICES, LIMITS, Config, ConfigError, check, clashes, limit_problem
@@ -1541,9 +1542,15 @@ class SettingsPage:
         """
         The Clean songs block, under Music: how the library check is going, or when it last
         finished, the songs it found and how many wait in the holding folder - see
-        CleanCheck.state and docs/decisions/0022.
+        CleanCheck.state and docs/decisions/0022. With keeping clean songs out switched off, as a new
+        install has it, switched_off says so and names the switch by its label, so the block offers no
+        check that would only be refused; else None, as it is with no settings to read.
         """
-        return self.brain.clean_check.state()
+        state = self.brain.clean_check.state()
+        off = self.running is not None and not switched_on(self.running.section("clean_check"))
+        label = next(label for section, name, label, _ in EDITABLE if (section, name) == ("clean_check", "enabled"))
+        state["switched_off"] = f'Switched off. To check the library, switch on "{label}" below.' if off else None
+        return state
 
     def calendars_state(self) -> Dict:
         """

@@ -4607,10 +4607,12 @@ def test_the_page_shows_the_library_check_and_starts_and_stops_it(files, caplog)
     caplog.set_level(logging.INFO)
     check = FakeCleanCheck()
     page = _page(clean_check=check)
-    assert page.clean_state() == FakeCleanCheck.STATE
+    # With no settings to read the switch from, the check's own refusal says it.
+    shown = {**FakeCleanCheck.STATE, "switched_off": None}
+    assert page.clean_state() == shown
     page.start()
     try:
-        assert json.loads(_ask(page, "/api/clean")[2]) == FakeCleanCheck.STATE
+        assert json.loads(_ask(page, "/api/clean")[2]) == shown
         # Changes only from the page itself, as every other.
         assert _ask(page, "/api/clean/check", {})[0] == 403
         assert _ask(page, "/api/clean/stop", {})[0] == 403
@@ -4625,6 +4627,19 @@ def test_the_page_shows_the_library_check_and_starts_and_stops_it(files, caplog)
         page.stop()
     assert f"Settings page: {LOGIN} asked to check the library for clean songs" in caplog.text
     assert f"Settings page: {LOGIN} asked to stop the library check" in caplog.text
+
+
+def test_the_library_check_tells_the_page_when_keeping_clean_songs_out_is_switched_off(files):
+    page, _ = _running(files, clean_check=FakeCleanCheck())
+    # Off, as a new install has it: the block says so and where the switch is, by its label.
+    off = page.clean_state()
+    assert off["switched_off"] == ('Switched off. To check the library, switch on '
+                                   '"Keep clean songs out of the library" below.')
+    # Everything else is as the check says, so songs already listed stay listed.
+    assert {key: value for key, value in off.items() if key != "switched_off"} == FakeCleanCheck.STATE
+
+    assert page.save_settings({"clean_check.enabled": True}, LOGIN)["success"]
+    assert page.clean_state()["switched_off"] is None
 
 
 def test_the_page_puts_a_left_out_song_back_for_the_page_only(files, caplog):

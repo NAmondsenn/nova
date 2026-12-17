@@ -3256,12 +3256,17 @@ function setUpClean() {
 function showClean(state) {
   document.getElementById("clean-title").hidden = false;
   document.getElementById("clean").hidden = false;
-  document.getElementById("clean-progress").textContent = cleanProgress(state);
+  // Switched off, Nova says so and where the switch is, and no check is offered: it would only be
+  // refused. A check already running ends after its song, so it is shown until then.
+  const off = Boolean(state.switched_off) && !state.running;
+  document.getElementById("clean-progress").textContent = off ? state.switched_off : cleanProgress(state);
   // A paused check is carried on from where it stopped, rather than started again.
   const start = document.getElementById("clean-start");
   start.textContent = state.paused ? "Carry on" : "Check the library";
   start.disabled = state.running;
-  document.getElementById("clean-stop").hidden = !(state.running || state.paused);
+  start.hidden = off;
+  // A paused check is kept while switched off, to carry on once switched on again.
+  document.getElementById("clean-stop").hidden = off || !(state.running || state.paused);
   // Why a check ended early, as a paused one already says why in its progress.
   const error = document.getElementById("clean-error");
   error.hidden = !state.error || state.running || state.paused;
