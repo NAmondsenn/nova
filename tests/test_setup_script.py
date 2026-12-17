@@ -973,6 +973,70 @@ def test_with_no_python_the_first_check_says_how_to_install_it(tmp_path, role, a
     assert f"python3 isn't installed. Install it with {command}, then run this again." in result.stderr
 
 
+def bare_brain(tmp_path, python="3.13.5", machine="x86_64"):
+    """
+    Stand-ins for what the first check asks of the machine - python3's version and uname -m -
+    on PATH ahead of the machine's own, as run_setup puts its folder.
+    """
+    bin_directory = tmp_path / "bin"
+    bin_directory.mkdir(exist_ok=True)
+    minor = python.rsplit(".", 1)[0]
+    stand_ins = {"python3": f'[ "$1" = --version ] && echo "Python {python}" || echo "{minor}"\n',
+                 "uname": f'[ "$1" = -m ] && echo {machine} || exec /usr/bin/uname "$@"\n'}
+    for name, text in stand_ins.items():
+        (bin_directory / name).write_text("#!/bin/bash\n" + text)
+        (bin_directory / name).chmod(0o755)
+
+
+def test_the_brains_first_check_stops_on_a_python_older_than_debian_13s(tmp_path):
+    # 3.11 went through, and then pip failed on SciPy, which needs 3.12 - with the packages in.
+    bare_brain(tmp_path, python="3.11.2")
+
+    result = run_setup(tmp_path, "check_system", role="brain", as_root=True)
+
+    assert result.returncode == 1
+    assert "The brain needs Python 3.13, which Debian 13 has; this has Python 3.11.2." in result.stderr
+
+
+@pytest.mark.parametrize("python, stops", [("3.11.2", False), ("3.13.5", False), ("3.10.12", True)])
+def test_a_satellite_still_takes_python_3_11_or_newer(tmp_path, python, stops):
+    bare_brain(tmp_path, python=python)
+
+    result = run_setup(tmp_path, "check_system")
+
+    assert (result.returncode == 1) is stops
+    assert ("Python 3.11 or newer is needed" in result.stderr) is stops
+
+
+def test_a_brain_on_a_machine_with_no_ready_made_piper_stops_at_the_first_check(tmp_path):
+    # It stopped much later, at download_voice, after the packages and the Python packages.
+    bare_brain(tmp_path, machine="armv7l")
+
+    result = run_setup(tmp_path, "check_system", role="brain", as_root=True)
+
+    assert result.returncode == 1
+    assert "The brain needs an x86-64 machine, and this is armv7l." in result.stderr
+
+
+def test_a_brain_on_aarch64_is_told_it_is_untried_and_carries_on(tmp_path):
+    bare_brain(tmp_path, machine="aarch64")
+
+    result = run_setup(tmp_path, "check_system", role="brain", as_root=True)
+
+    assert result.returncode == 0, result.stderr
+    assert "untried" in result.stderr
+
+
+def test_the_promised_brain_passes_the_first_check(tmp_path):
+    bare_brain(tmp_path)
+
+    result = run_setup(tmp_path, "check_system", role="brain", as_root=True)
+
+    assert result.returncode == 0, result.stderr
+    assert "✓ Python 3.13.5, x86_64, as a brain" in result.stdout
+    assert "✗" not in result.stderr
+
+
 def test_the_brains_install_puts_the_updater_in_place(tmp_path):
     # As root, with runuser stood in for (the test is no root), and the units written to a
     # scratch folder rather than /etc/systemd/system.

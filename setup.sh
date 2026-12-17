@@ -258,11 +258,28 @@ check_system() {
         problem "python3 isn't installed. Install it with '$([ "$(id -u)" = 0 ] || echo "sudo ")apt install python3', then run this again."
         exit 1
     fi
-    if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+    local version machine
+    version=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')
+    machine=$(uname -m)
+    if [ "$ROLE" = "brain" ]; then
+        # The brain installs requirements-backend.txt's exact versions, which are for Python
+        # 3.13 - SciPy's needs 3.12 or newer - so an older one would only fail in pip, with
+        # the system packages already in.
+        if [ "$version" != "3.13" ]; then
+            problem "The brain needs Python 3.13, which Debian 13 has; this has $(python3 --version)."
+            exit 1
+        fi
+        # Piper comes ready-made for these two alone, and the brain is only tried on the first.
+        case "$machine" in
+            x86_64) ;;
+            aarch64) problem "The brain is tried on x86-64 machines only, so on aarch64 it's untried - carrying on." ;;
+            *) problem "The brain needs an x86-64 machine, and this is ${machine}."; exit 1 ;;
+        esac
+    elif [ "${version%%.*}" != 3 ] || [ "${version#*.}" -lt 11 ]; then
         problem "Python 3.11 or newer is needed; this has $(python3 --version)."
         exit 1
     fi
-    done_ "$(python3 --version), $(uname -m), as a ${ROLE}"
+    done_ "$(python3 --version), ${machine}, as a ${ROLE}"
     # The brain has no speaker or microphone of its own.
     if [ "$ROLE" = "brain" ]; then
         return
