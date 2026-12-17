@@ -1411,7 +1411,7 @@ class SettingsPage:
             "set_up": whether the vault is, and "enabled": whether writing plans up is switched on -
             without either none will be written, whatever is said in a conversation.
             "fetch_failed": whether Nova couldn't fetch the vault at its last try, so the list may be
-            old. Never the reason: the settings page has that, and this is also served through NPM.
+            old. Never why: its text is the vault's own, and this is also served through the proxy.
         """
         plans = getattr(self.brain, "plans", None)
         if plans is None:

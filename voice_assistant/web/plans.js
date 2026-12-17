@@ -29,7 +29,7 @@
   const NOT_SET_UP = "Plans need your notes vault, which isn't set up. Add its git address and Nova's key for it on the settings page, under Plans.";
   const SWITCHED_OFF = "Writing up plans is switched off on the settings page, under Plans.";
   // The vault not fetched at Nova's last try: over the plans of the copy it has, and with none.
-  // Never why: the settings page has the reason.
+  // Never why: its text is the vault's own, and this is also served through the proxy.
   const NOT_FETCHED = "Nova couldn't fetch your notes vault, so this list may be old.";
   const NONE_FETCHED = "Nova couldn't fetch your notes vault, so any plans in it aren't shown.";
 
