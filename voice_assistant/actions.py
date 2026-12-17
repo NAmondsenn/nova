@@ -1710,8 +1710,8 @@ class ActionExecutor:
             self.clock.set_timer(duration_seconds, label or None, bool(is_reminder), at=at, satellite=ring), ring)
 
     @tool(
-        "Give a name to the reminder which was just asked about, right after the "
-        "assistant said 'What would you like to name this reminder?'. Use this instead "
+        "Give a name to the reminder which was just asked about, right after Nova "
+        "said 'What would you like to name this reminder?'. Use this instead "
         "of set_timer for that reply - it keeps the reminder's original time exact "
         "rather than reworking it from how long ago it was asked.",
         needs="clock",
@@ -1856,8 +1856,8 @@ class ActionExecutor:
     @tool(
         "Change how loud something is, or mute or unmute it. For a bare 'turn it up', "
         "'volume up', 'too loud' or 'set the volume to 40' that doesn't say what, leave "
-        "category out - the assistant works out from what's playing whether that means "
-        "the music or its own voice. It acts on the device the user is talking to unless "
+        "category out - Nova works out from what's playing whether that means "
+        "the music or its own voice. It acts on the satellite the user is talking to unless "
         "they name another. At a computer with its own volume, such as the PC, the music "
         "and the voice are its system volume. Give one of level (to set a specific value), "
         "direction (to move it up or down) or mute.",
@@ -1866,7 +1866,7 @@ class ActionExecutor:
             "type": "string",
             "enum": ["general", "music", "alarm"],
             "description": (
-                "Only when the user says which. 'general' for the assistant's own "
+                "Only when the user says which. 'general' for Nova's own "
                 "voice ('talk quieter', 'your voice is too loud'). 'music' when they "
                 "mean what's playing ('turn the music down'). 'alarm' for anything "
                 "which goes off by itself - timers, reminders and alarms all share "
@@ -1887,7 +1887,7 @@ class ActionExecutor:
             "enum": ["up", "down"],
             "description": (
                 "Use this for 'volume up', 'louder', 'turn it down' and so on. "
-                "The assistant decides how much by, so don't give an amount "
+                "Nova decides how much by, so don't give an amount "
                 "unless the user asked for a specific one."
             ),
         },
@@ -1901,9 +1901,9 @@ class ActionExecutor:
         where={
             "type": "string",
             "description": (
-                "The device whose volume it is, as the user said it - 'the PC', 'my Pi' - "
+                "The satellite whose volume it is, as the user said it - 'the PC', 'my Pi' - "
                 "for 'volume up on the PC' or 'turn the Pi down'. Leave out when they "
-                "don't name one: it's then the device they're talking to. Never for a "
+                "don't name one: it's then the satellite they're talking to. Never for a "
                 "Home Assistant device such as the TV, which is control_home's."
             ),
         },
@@ -1913,7 +1913,7 @@ class ActionExecutor:
                 "True to mute the sound, false to unmute it - only when the user says sound "
                 "or audio ('mute the sound', 'turn the audio off on the PC', 'unmute the "
                 "sound'). At a computer it's the system volume's mute; anywhere else it's "
-                "that device's music only, never alarms, timers or the assistant's voice. "
+                "that satellite's music only, never alarms, timers or Nova's voice. "
                 "A plain 'mute' or 'unmute' is the microphone: use mute_microphone - at a "
                 "computer, mute_computer_mic."
             ),
@@ -1956,9 +1956,9 @@ class ActionExecutor:
     # The microphone
 
     @tool(
-        "Turn the assistant's listening off or on: its microphone, so it stops or starts hearing "
+        "Turn Nova's listening off or on: its microphone, so it stops or starts hearing "
         "its wake word. For 'mute', 'unmute', 'mute the mic', 'stop listening' and 'start "
-        "listening', here or on a device named ('unmute the Pi'). Never for sound: muting the "
+        "listening', here or on a satellite named ('unmute the Pi'). Never for sound: muting the "
         "sound or audio is set_volume's. 'Stop listening to' a song or the music is never "
         "this: it's the music's.",
         needs="microphone",
@@ -1967,8 +1967,8 @@ class ActionExecutor:
         where={
             "type": "string",
             "description": (
-                "The device whose microphone it is, as the user said it - 'the Pi' - only when they "
-                "name one. Leave out otherwise: the device they're talking to, or, at one which only "
+                "The satellite whose microphone it is, as the user said it - 'the Pi' - only when they "
+                "name one. Leave out otherwise: the satellite they're talking to, or, at one which only "
                 "listens while a key is held, the always-listening one in its room."
             ),
         },
@@ -1977,10 +1977,10 @@ class ActionExecutor:
         return self.microphone(bool(muted), where or None)
 
     @tool(
-        "Mute or unmute the microphone of the computer the user is talking at, in Windows itself, so "
+        "Mute or unmute the microphone of the computer the user is talking at, in the computer's own settings, so "
         "nothing on it hears them - for 'mute the mic', 'mute my microphone', 'turn the mic back on' said "
         "at a computer. It comes back on by itself after a while. Not 'stop listening', which is "
-        "mute_microphone's, nor a device named.",
+        "mute_microphone's, nor a satellite named.",
         needs="computer_mic",
         required=["muted"],
         muted={"type": "boolean", "description": "True to mute it, false to unmute it."},
@@ -2360,7 +2360,7 @@ class ActionExecutor:
 
     # Only ever read, by Claude, to answer from - see HomeAssistant.status.
     @tool(
-        "Read the state of things in Home Assistant - the house, the devices and the homelab - for "
+        "Read the state of things in Home Assistant - the house and its devices - for "
         "'when's sunset?', 'is Navidrome up?', 'any updates?', 'is the PC on?' or 'how warm is the "
         "bedroom?'. Give the words asked about. For batteries, use get_batteries. You get the answer "
         "to reply from.",

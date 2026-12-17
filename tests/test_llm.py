@@ -606,6 +606,13 @@ def test_with_no_name_set_claude_is_told_it_is_nova(llm, make_config):
     assert named._system_prompt(False).startswith("You are Jarvis, ")
 
 
+def test_claude_isnt_told_it_runs_locally_which_its_answers_dont(llm):
+    # "Running locally" invited Claude to tell a user that what they say stays in the house.
+    prompt = llm._system_prompt(False)
+    assert prompt.startswith("You are Nova, a voice assistant for the home, with smart home and utility features. ")
+    assert "locally" not in prompt and "the assistant" not in prompt
+
+
 def test_claude_is_always_told_about_not_for_me_so_the_cache_holds(llm):
     # Told only while something plays, the instructions and tools would change as a film
     # starts and stops, and be read through again in full.

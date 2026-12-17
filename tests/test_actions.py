@@ -377,6 +377,24 @@ def test_claude_set_volume_at_pc_goes_to_windows(pc_and_pi):
     assert "mute_microphone" in properties["mute"]["description"]
 
 
+def test_what_claude_is_told_names_nova_a_satellite_and_a_computer_one_way_each():
+    # Nova was "the assistant" in the volume and microphone tools, from before it had a name; a Mac was told its
+    # own microphone is muted "in Windows itself"; those tools said "device" of what the music's call a
+    # satellite; and the house's state was "the homelab", which is one owner's.
+    told = {name: " ".join([method.tool["description"]] + [str(parameter.get("description", ""))
+                                                             for parameter in method.tool["parameters"].values()])
+            for name, method in ActionExecutor().tools().items()}
+    for name, text in told.items():
+        # "A good personal assistant" is what remember is told to think like, and is no name for Nova.
+        assert "assistant" not in text.lower().replace("home assistant", "").replace("personal assistant", ""), name
+        assert "Windows itself" not in text and "homelab" not in text, name
+    for name in ("set_volume", "mute_microphone", "mute_computer_mic"):
+        # Only a thing in Home Assistant is a device.
+        assert "device" not in told[name].replace("a Home Assistant device", ""), name
+        assert "satellite" in told[name], name
+    assert "in the computer's own settings" in told["mute_computer_mic"]
+
+
 def test_mute_microphone_is_the_sessions_and_offered_to_claude():
     asked = []
 

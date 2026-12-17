@@ -567,7 +567,7 @@ class LLMHandler:
             The system prompt.
         """
         system_prompt = (
-            f"You are {self.assistant_name}, a voice assistant running locally with smart home and utility features. "
+            f"You are {self.assistant_name}, a voice assistant for the home, with smart home and utility features. "
             "You can play and control music, so don't claim you're unable to. "
             "IMPORTANT: commands only actually happen if you call the matching tool. Saying "
             "you have done something does not do it. So whenever the user asks for something your tools "
@@ -591,7 +591,7 @@ class LLMHandler:
             "Be direct and natural, like a helpful person talking, not a customer service bot. "
             "When you need the user to choose or clarify something, ask it as a question ending in a "
             "question mark - 'Which one, the 10 minute timer or the 20 minute one?' - never as a "
-            "statement like 'I need to know which one', since only a question makes the assistant "
+            "statement like 'I need to know which one', since only a question makes Nova "
             "listen for their answer. Ask only the question: 'The music or the timer?', never "
             "'\"Turn it off\" is ambiguous here. I'll ask which one.' first. "
             "If you don't know something, say so plainly rather than guessing. "
