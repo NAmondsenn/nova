@@ -1877,6 +1877,16 @@ test("a Mac which opens things is never asked which PC in Home Assistant it is",
   assert.equal(`${selects("pc")} ${selects("mac")}`, "1 0");
 });
 
+test("the box for a team to follow has a placeholder a narrow phone has room for, and a label which says the rest", () => {
+  // "A team to follow, e.g. Liverpool" was cut at "Liverp" on a phone 360 wide, where the box shows about 27 letters.
+  const box = /<input[^>]*id="follow-name"[^>]*>/.exec(HTML)[0];
+  const placeholder = /placeholder="([^"]*)"/.exec(box)[1];
+  assert.equal(placeholder, "A team, e.g. Liverpool");
+  assert.equal(placeholder.length <= 24, true);
+  // What it is for is still said to a screen reader, and found by a search, by its label.
+  assert.equal(HTML.includes(`<label class="visually-hidden" for="follow-name">A team to follow</label>`), true);
+});
+
 test("with Nova out of reach the list keeps what Nova last said, as the sections do, until it answers again", async () => {
   const shown = page({ state: { ...STATE, memories: ["One", "Two"] }, music: playing("Song"), football: TEAMS });
   await shown.loadAll();
