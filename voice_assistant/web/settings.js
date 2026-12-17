@@ -330,6 +330,15 @@ let problemLines = [];
 // from this and from `worked`, not from what the page still shows.
 let stateSaid = null;
 
+// What /api/state last said at all, for the list while Nova is out of reach: the page then says
+// that what it shows is what Nova last said, dims it, and the list is that too - see currentView.
+let stateKept = null;
+
+// The parts of the list ("state", and those of `worked`) still showing what Nova last said before
+// it went out of reach: all of them from when it is found gone, each until its own look next ends
+// with Nova back, so that a line neither empties while Nova is gone nor blinks empty as it returns.
+const lastSaid = new Set();
+
 // Whether the last try of each of the other loads worked. Several swallow a failure and keep
 // what they held before it, which is then from the past.
 const worked = { music: false, home: false, batteries: false, football: false, calendars: false, approvals: false };
@@ -678,13 +687,17 @@ async function load() {
     state = await response.json();
   } catch (error) {
     // What's shown stays, and the star says Nova can't be reached. The list says nothing of
-    // what it can't know, rather than what it last knew.
+    // what it can't know, rather than what it last knew - but for what it keeps, dimmed, while
+    // Nova is found out of reach (see lastSaid).
     stateSaid = null;
+    if (unreachableSince === null) lastSaid.delete("state");
     awaited("state", false);
     drawList();
     return;
   }
   stateSaid = state;
+  stateKept = state;
+  lastSaid.delete("state");
   wakeWord = state.wake_word || wakeWord;
   muted = Boolean(state.muted);
   satellites = state.satellites;
@@ -985,6 +998,11 @@ function showReach(reached) {
   line.textContent = UNREACHABLE;
   line.hidden = reached;
   unreachableSince = reached ? null : Date.now();
+  // The list keeps what Nova last said while it is gone, each line until its own look is answered again.
+  if (!reached) {
+    for (const part of ["state", ...Object.keys(worked)]) lastSaid.add(part);
+    drawList();
+  }
 }
 
 // Runs work now, and again every so often while the page is in view - never two at
@@ -1953,6 +1971,7 @@ function choose(name) {
   // What the list holds of the clock, the volume and the satellites was the old one's, and is
   // not shown as the new one's while it is read.
   stateSaid = null;
+  stateKept = null;
   drawList();
   load();
   live();
@@ -4271,10 +4290,15 @@ function batteryIsLow(device) {
 
 // The view settings_list.js reads, from what the page has been told: each part is null unless
 // the load it comes from last worked, so no line or attention row shows an old value as now.
+// Not so while Nova is out of reach: every look fails then, the page says it is showing what
+// Nova last said and dims it, and the list is the same (see lastSaid), rather than emptying a
+// line at a time beside sections which still show the song and the timers.
 // Nova's saved settings which can't be read are shown as its own defaults, which say nothing
 // of what is in use, so the ones the list reads are left out then.
 function currentView() {
-  const state = stateSaid;
+  const state = stateSaid || (lastSaid.has("state") ? stateKept : null);
+  // Whether a part's own load may be read: its last try worked, or it is what Nova last said before it went.
+  const had = (part) => worked[part] || lastSaid.has(part);
   const readable = Boolean(state) && !state.satellites_unreadable;
   const setting = (key) => {
     const found = state && !state.settings_problem ? (state.settings || []).find((one) => one.key === key) : null;
@@ -4286,7 +4310,7 @@ function currentView() {
   const cutsIn = setting("conversation.talk_over");
   const volume = state && state.volumes ? state.volumes.general : null;
   const reminder = / reminder$/;
-  const lights = worked.home && home && home.available && home.success ? home.lights : null;
+  const lights = had("home") && home && home.available && home.success ? home.lights : null;
   const journeys = state && state.journeys;
   return {
     loaded: Boolean(state),
@@ -4296,21 +4320,21 @@ function currentView() {
       at: loggedSeconds(problem.time), level: problem.level === "warning" ? "warning" : "problem" })) : null,
     restart: Boolean(state && state.restart_needed),
     settingsProblem: state ? settingsProblem : "",
-    music: worked.music && music && music.available
+    music: had("music") && music && music.available
       ? { title: music.now ? music.now.track : "", artist: music.now ? music.now.artist : "",
           playing: Boolean(music.now && music.now.playing) } : null,
     clock: state ? { timers: state.clock.timers.filter((one) => !reminder.test(one.name)).length,
                      reminders: state.clock.timers.filter((one) => reminder.test(one.name)).length,
                      alarms: state.clock.alarms.length } : null,
     lights: lights ? { on: lights.filter((light) => light.on).length, total: lights.length } : null,
-    batteries: worked.batteries && batteries && batteries.available
+    batteries: had("batteries") && batteries && batteries.available
       ? batteries.devices.map((device) => ({ name: device.name, percent: device.level, low: batteryIsLow(device) })) : null,
     displays: state ? { total: state.displays.list.length } : null,
     journeys: journeys && Number.isFinite(journeys.requests) && Number.isFinite(journeys.cap)
       ? { requests: journeys.requests, cap: journeys.cap } : null,
-    football: worked.football && football && football.available ? { teams: football.teams.length } : null,
-    google: worked.calendars && calendars ? (!calendars.available ? "off" : calendars.signed_in ? "in" : "out") : null,
-    spotify: worked.music && music ? (!music.spotify ? "off" : music.spotify.signed_in ? "in" : "out") : null,
+    football: had("football") && football && football.available ? { teams: football.teams.length } : null,
+    google: had("calendars") && calendars ? (!calendars.available ? "off" : calendars.signed_in ? "in" : "out") : null,
+    spotify: had("music") && music ? (!music.spotify ? "off" : music.spotify.signed_in ? "in" : "out") : null,
     routines: state ? state.routines.length : null,
     updates: state && state.updates ? { machines: updateMachines(state.updates) } : null,
     satellites: readable ? state.satellites.map((one) => ({ name: one.name, spoken: spokenOf(one),
@@ -4327,7 +4351,7 @@ function currentView() {
     memories: state ? state.memories.length : null,
     keys: state && state.keys.length ? { set: state.keys.filter((one) => one.set).length, total: state.keys.length } : null,
     approvals: loginState && loginState.route === "npm" ? { npm: true }
-      : worked.approvals && approvals ? { passkeys: approvals.passkeys.length, phone: approvals.phone_topic !== false,
+      : had("approvals") && approvals ? { passkeys: approvals.passkeys.length, phone: approvals.phone_topic !== false,
                                           approvers: approvals.satellites.filter((one) => one.can_approve).map(spokenOf) } : null,
   };
 }
@@ -4336,6 +4360,8 @@ function currentView() {
 // now knows.
 function noted(part, ok) {
   worked[part] = ok;
+  // What Nova last said of it gives way to an answer, and to a look which fails with Nova there.
+  if (ok || unreachableSince === null) lastSaid.delete(part);
   drawList();
 }
 

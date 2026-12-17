@@ -1877,6 +1877,45 @@ test("a Mac which opens things is never asked which PC in Home Assistant it is",
   assert.equal(`${selects("pc")} ${selects("mac")}`, "1 0");
 });
 
+test("with Nova out of reach the list keeps what Nova last said, as the sections do, until it answers again", async () => {
+  const shown = page({ state: { ...STATE, memories: ["One", "Two"] }, music: playing("Song"), football: TEAMS });
+  await shown.loadAll();
+  const lines = () => `${shown.line("music")}|${shown.line("memory")}|${shown.line("football")}`;
+  const before = "Song, Artist|2 things remembered|2 teams followed";
+  assert.equal(lines(), before);
+  // Nova goes: each look fails as it comes round. Until the quick look has found Nova gone, a part
+  // which fails says nothing, as one which fails while Nova answers does.
+  const reach = shown.context.fetch;
+  shown.context.fetch = async () => {
+    throw new Error("down");
+  };
+  await shown.context.loadMusic();
+  assert.equal(shown.line("music"), "");
+  // Found gone, the list is what Nova last said, the song too, and stays so as the other looks fail.
+  await shown.context.live();
+  assert.equal(shown.body.classes.has("offline"), true);
+  assert.equal(lines(), before);
+  await shown.context.load();
+  await shown.context.loadFootball();
+  await shown.context.loadMusic();
+  assert.equal(lines(), before);
+  // Back at the first look that answers, with what it asks again then left waiting: each line stays
+  // until its own look is answered, so none blinks empty as Nova returns.
+  shown.context.fetch = async (path, options) => (path === "/api/live" ? reach(path, options) : new Promise(() => {}));
+  await shown.context.live();
+  assert.equal(shown.body.classes.has("offline"), false);
+  assert.equal(lines(), before);
+  // Then it is what Nova says now, and a part which fails says nothing, as before Nova went.
+  shown.given.music = playing("Tune");
+  shown.given.state = { ...STATE, memories: ["One"] };
+  shown.context.fetch = async (path, options) => {
+    if (path === "/api/football") throw new Error("down");
+    return reach(path, options);
+  };
+  await shown.loadAll();
+  assert.equal(lines(), "Tune, Artist|1 thing remembered|");
+});
+
 test("with Nova out of reach a line says so wherever the page is, the body is marked, and the song's bar stops", async () => {
   const song = { ...MUSIC, now: { track: "Song", artist: "Artist", album: "", playing: true, cover: null, duration: 200, position: 50 } };
   const shown = page({ music: song });
