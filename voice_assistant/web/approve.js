@@ -63,6 +63,7 @@
 
   // The page, once it's in the browser: what's shown and what the buttons do.
   const start = async () => {
+    const heading = document.getElementById("approve-title");
     const title = document.getElementById("title");
     const description = document.getElementById("description");
     const buttons = document.getElementById("buttons");
@@ -79,10 +80,13 @@
     // What Nova last said of the request.
     let request = null;
 
-    // Shows a heading and the line under it, with the request's description if `described`, and
-    // whichever buttons are asked for.
-    const show = (heading, line, { described = false, buttons: shown = false } = {}) => {
-      title.textContent = heading;
+    // Shows a heading and the line under it, with the request's description if `described`,
+    // whichever buttons are asked for, and the heading's mood: "good" for a yes, "bad" for a
+    // refusal or a failure, none while it only asks.
+    const show = (words, line, { described = false, buttons: shown = false, mood = "bad" } = {}) => {
+      title.textContent = words;
+      if (mood) heading.dataset.mood = mood;
+      else delete heading.dataset.mood;
       // As text: a description names his own events and albums, which could hold anything.
       const text = described && request && typeof request.description === "string" ? request.description : "";
       description.textContent = text;
@@ -93,7 +97,7 @@
       said.hidden = !line;
     };
     // Still open, with the buttons, under a heading which says how the last try went.
-    const again = (heading, line) => show(heading, line, { described: true, buttons: true });
+    const again = (words, line, mood = "bad") => show(words, line, { described: true, buttons: true, mood });
 
     // Draws the request as Nova says it is now - `here` once it was answered on this page, just now.
     const draw = (answer, here) => {
@@ -103,8 +107,9 @@
         return;
       }
       if (answer.state !== "open") {
-        const [heading, line] = ENDED[answer.outcome] || CLOSED;
-        show(heading, (here && JUST[answer.outcome]) || line, { described: true });
+        const [words, line] = ENDED[answer.outcome] || CLOSED;
+        show(words, (here && JUST[answer.outcome]) || line,
+             { described: true, mood: answer.outcome === "approved" ? "good" : "bad" });
         return;
       }
       // Open, but missing what it needs to be shown or answered: said plainly, rather than an empty
@@ -114,7 +119,7 @@
         show("Not approved yet", "Nova didn't send this request properly. Open the notification again.");
         return;
       }
-      again("Approve?", "");
+      again("Approve?", "", null);
     };
 
     // What Nova says of the request now, or null if it can't be reached.
@@ -143,7 +148,7 @@
       again(notYet, (result && result.message) || "That didn't work.");
     };
 
-    show("Approve?", "");
+    show("Approve?", "", { mood: null });
     const id = idFromPath(location.pathname);
     if (!id) {
       show(...NO_SUCH);
@@ -176,7 +181,7 @@
         if (!credential) throw new Error("no passkey");
       } catch (error) {
         // Cancelled, or timed out, or refused without a tap: the buttons stay, to try again or to refuse.
-        if (automatic) again("Approve?", "Tap Approve to continue.");
+        if (automatic) again("Approve?", "Tap Approve to continue.", null);
         else again("Not approved yet", "Try again, or Refuse.");
         return;
       }

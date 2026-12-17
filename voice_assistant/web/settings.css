@@ -2444,6 +2444,25 @@ p.login { color: var(--moon); }
   color: var(--dusk);
 }
 
+/* Once it has ended, or an answer failed, the heading says so: the biggest thing on a page
+   opened one-handed, a yes in Nova's own light and a refusal or failure in the ember, with the
+   quiet line under it saying what happens next. */
+.approval .heading[data-mood] {
+  font-size: 30px;
+  font-weight: 400;
+}
+
+.approval .heading[data-mood] .icon {
+  width: 26px;
+  height: 26px;
+}
+
+.approval .heading[data-mood="good"],
+.approval .heading[data-mood="good"] .icon { color: var(--starlight); }
+
+.approval .heading[data-mood="bad"],
+.approval .heading[data-mood="bad"] .icon { color: var(--ember); }
+
 /* The page password sits under the other keys, and needs its current one beside the
    new one through NPM - on a line of its own, as two fields and Save don't fit a
    phone's width. */

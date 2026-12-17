@@ -14,6 +14,7 @@ const SCRIPT = readFileSync(new URL("../../voice_assistant/web/approve.js", impo
 // Its base64url helpers, loaded before it as the page loads them.
 const BASE64URL = readFileSync(new URL("../../voice_assistant/web/base64url.js", import.meta.url), "utf8");
 const HTML = readFileSync(new URL("../../voice_assistant/web/approve.html", import.meta.url), "utf8");
+const STYLE = readFileSync(new URL("../../voice_assistant/web/settings.css", import.meta.url), "utf8");
 
 const ID = "0123456789abcdef0123456789abcdef";
 
@@ -26,6 +27,7 @@ class Node {
     this.hidden = false;
     this.disabled = false;
     this.listeners = {};
+    this.dataset = {};
   }
 
   get textContent() {
@@ -101,6 +103,8 @@ async function page({ path = `/approve/${ID}`, search = "", request = null, prom
   return { context, node, asked, posted, prompts, answers, nova,
            // The heading's words.
            heading: () => node("title").textContent,
+           // How the heading is drawn: "good", "bad", or undefined while it only asks.
+           mood: () => node("approve-title").dataset.mood,
            // What the page shows, in words: the description if shown, the buttons if shown, and what it said.
            shows: () => [node("description").hidden ? "" : node("description").textContent,
                          node("buttons").hidden ? "" : "buttons", node("said").hidden ? "" : node("said").textContent]
@@ -243,6 +247,32 @@ test("Nova out of reach is said, as the page opens and as it answers", async () 
   await shown.node("refuse").click();
   assert.equal(shown.heading(), "Not refused yet");
   assert.equal(shown.shows(), "Remove 'Dentist', Tue 25 Nov 10:00 | buttons | Couldn't reach Nova. Try again in a moment.");
+});
+
+test("the heading is drawn good for a yes, bad for a refusal or a failure, and plain while it asks", async () => {
+  const asking = await page({ request: OPEN, prompt: SIGNED });
+  assert.equal(asking.mood(), undefined);
+  await asking.node("approve").click();
+  assert.equal(asking.mood(), "good");
+  for (const outcome of ["refused", "timeout", "unreached", "stopped", "no_way", "new"]) {
+    const ended = await page({ request: { state: "expired", outcome, description: "x", credentials: [] } });
+    assert.equal(ended.mood(), "bad", outcome);
+  }
+  assert.equal((await page({ request: { state: "answered", outcome: "approved", description: "x" } })).mood(), "good");
+  assert.equal((await page({ request: { state: "unknown" } })).mood(), "bad");
+  assert.equal((await page({ request: OPEN, down: true })).mood(), "bad");
+  const cancelled = await page({ request: OPEN, prompt: () => { throw new Error("cancelled"); } });
+  await cancelled.node("approve").click();
+  assert.equal(cancelled.mood(), "bad");
+  // Asking for a tap is no failure: it still only asks.
+  const tap = await page({ search: "?go=1", request: OPEN, prompt: () => { throw new Error("no gesture"); } });
+  assert.equal(tap.shows().endsWith("Tap Approve to continue."), true);
+  assert.equal(tap.mood(), undefined);
+  // Drawn bigger than the description, a yes in Nova's own light and the rest in the ember.
+  const rule = (selector) => (STYLE.split(`${selector} {`)[1] || "").split("}")[0];
+  assert.match(rule(".approval .heading[data-mood]"), /font-size: 30px/);
+  assert.match(rule('.approval .heading[data-mood="good"] .icon'), /var\(--starlight\)/);
+  assert.match(rule('.approval .heading[data-mood="bad"] .icon'), /var\(--ember\)/);
 });
 
 test("an open request missing its description or challenge says so plainly, with no buttons", async () => {
