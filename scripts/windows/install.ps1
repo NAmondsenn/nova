@@ -1,6 +1,7 @@
 # Installs Nova's satellite on this Windows PC, for the user running it, under
-# %LOCALAPPDATA%\nova: app (the code, and its venv), config and data. Run it over ssh
-# by scripts/deploy_pc.sh, or by hand from the folder the code is in:
+# %LOCALAPPDATA%\nova: app (the code, and its venv), config and data. It is run by setup.ps1,
+# the installer a person runs, which asks what this doesn't and starts Nova after; by
+# scripts/deploy_pc.sh over ssh; and by an update's helper. By itself it would be:
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\windows\install.ps1 -Source <folder>
 #
@@ -13,8 +14,8 @@
 # Two tasks run the launcher: "Nova satellite" at logon, and "Nova start", with no trigger,
 # for a deploy to start; the shortcut runs it too. All three run it through Nova.exe, so
 # Windows names the process Nova, or through pythonw.exe if Nova.exe couldn't be built. It
-# never writes .env: the password the brain's `add-satellite pc` gave goes in config\.env
-# by hand, as NOVA_BACKEND_TOKEN=<password>. It doesn't start or stop the satellite either.
+# never writes .env: setup.ps1 asks for the password the settings page showed and writes it
+# to config\.env, as NOVA_BACKEND_TOKEN=<password>. It doesn't start or stop the satellite either.
 # A third task, "Nova update", with no trigger, runs data\update\update_pc.ps1, the helper
 # which installs an update the brain sent (see voice_assistant/update_install.py). That
 # helper runs this script itself with -FromUpdate, and then no task is registered or changed:
@@ -600,6 +601,6 @@ catch {
 }
 
 if (-not (Test-Path (Join-Path $config '.env'))) {
-    Write-Host "No password yet: put NOVA_BACKEND_TOKEN=<the password add-satellite pc gave> in $(Join-Path $config '.env')"
+    Write-Host "No password for the brain yet: Nova's installer, scripts\windows\setup.ps1, asks for it"
 }
 Write-Host 'Installed'

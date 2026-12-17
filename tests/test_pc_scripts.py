@@ -1127,3 +1127,139 @@ def test_setup_stops_in_a_folder_which_isnt_all_of_novas_code():
     for name in ("satellite.py", "requirements-pc.txt", "scripts\\windows\\install.ps1", "scripts\\windows\\stop_nova.ps1"):
         assert f"'{name}'" in needed
         assert os.path.exists(os.path.join(ROOT, *name.split("\\")))
+
+
+def setup_shape(name: str) -> str:
+    """One of the patterns setup.ps1 holds what is typed to, as its single quotes have it."""
+    return re.search(r"^\$" + name + r" = '(.*)'$", read(SETUP), re.MULTILINE).group(1)
+
+
+def test_the_password_is_asked_for_unseen_written_by_setup_itself_and_never_shown():
+    """A password on a command line, in a transcript or echoed to the window is one anybody at the PC can read later."""
+    code = setup_code()
+    body = "\n".join(statements(function_body(read(SETUP), "Read-AndSavePassword")))
+    # Nothing shown as it's typed, turned to text only inside the one function, and the copy Windows made wiped.
+    assert "$secure = Read-Host -Prompt $Question -AsSecureString" in body
+    assert "[Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)" in body
+    assert "finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer) }" in body
+    assert code.count("-AsSecureString") == 1 and code.count("PtrToStringBSTR") == 1
+    # Held to the page's own passwords before it is written, so nothing typed can break the file.
+    before(body, "if ($typed -cmatch $passwordShape) { break }", "WriteAllText($secrets")
+    # Written by the script itself, in place of the old line, every other line kept.
+    assert "Where-Object { $_ -cnotmatch '^\\s*NOVA_BACKEND_TOKEN\\s*=' }" in body
+    assert "$lines = @($kept) + @('NOVA_BACKEND_TOKEN=' + $typed)" in body
+    assert "[System.IO.File]::WriteAllText($secrets, ($lines -join \"`n\") + \"`n\", (New-Object System.Text.UTF8Encoding($false)))" in body
+    assert assigned_in(code, "$secrets") == "$secrets = Join-Path $config '.env'"
+    assert assigned_in(code, "$config") == "$config = Join-Path $base 'config'"
+    # What was typed leaves the function only as one of three words, and is never printed or passed on.
+    assert re.findall(r"return (\S+)", body) == ["'kept'", "'skip'", "'saved'"]
+    for line in body.splitlines():
+        if "$typed" in line or "$secure" in line or "$pointer" in line:
+            assert not re.search(r"Write-|Out-|Add-Content|Set-Content|Start-Process|& |\| ", line), line
+    # Nowhere else in the script is there a name for it, a transcript, or a way of keeping it.
+    outside = code.replace(body, "")
+    for name in ("$typed -cmatch $passwordShape", "Start-Transcript", "ConvertFrom-SecureString", "Set-PSDebug",
+                 "NOVA_BACKEND_TOKEN=' +", "$env:NOVA_BACKEND_TOKEN"):
+        assert name not in outside, name
+    # And the password file's contents are never read out: only looked at for a password being there.
+    has = function_body(read(SETUP), "Test-HasPassword")
+    assert "return $true" in has and "Write-Host" not in has
+
+
+def test_what_setup_lets_be_typed_is_what_the_brain_and_the_satellite_take():
+    from voice_assistant import satellite_link, satellite_passwords
+    from voice_assistant.config import ConfigError
+    name, password, address = (re.compile(setup_shape(each)) for each in ("nameShape", "passwordShape", "addressShape"))
+    # A name: the brain's own rule, which only a case-minding match keeps.
+    for text in ("pc", "desktop-ab12cd3", "a", "a1", "x" * 63, "PC", "-pc", "pc-", "my pc", "pc_1", "x" * 64, "", "büro"):
+        assert bool(name.search(text)) == bool(satellite_passwords.NAME.fullmatch(text)), text
+    code = setup_code()
+    assert "if ($typed -cmatch $nameShape) { return $typed }" in code
+    assert "-match $nameShape" not in code and "-match $passwordShape" not in code and "-match $addressShape" not in code
+    # A password: as the page makes them, and never shorter than the brain accepts.
+    assert password.search("A" * satellite_passwords.MIN_PASSWORD) and not password.search("A" * (satellite_passwords.MIN_PASSWORD - 1))
+    for text in ("abcDEF123_-abcDEF123", "abcDEF123 abcDEF123x", 'abcDEF123"abcDEF123', "abcDEF123#abcDEF1234", "abcDEF123=abcDEF1234"):
+        assert bool(password.search(text)) == (re.fullmatch(r"[A-Za-z0-9_-]{16,}", text) is not None), text
+    # An address: everything let through is one the satellite can connect to, and none can break the settings file.
+    for text in ("nova:10400", "nova.tail1234.ts.net:10400", "100.64.0.1:10400", "[fd7a:115c:a1e0::1]:10400"):
+        assert address.search(text), text
+        satellite_link._host_and_port(text)
+    for text in ("nova", "nova:", "no va:10400", 'nova":10400', "nova:10400 # x", "nova:ten", "'nova':1", ""):
+        assert not address.search(text), text
+    with pytest.raises(ConfigError):
+        satellite_link._host_and_port("nova")
+
+
+def test_the_settings_setup_writes_are_ones_nova_accepts_and_the_ones_the_install_would_write(tmp_path):
+    from voice_assistant.config import Config
+    written = re.search(r"\$text = @'\n(.*?)\n'@", read(SETUP), re.DOTALL).group(1)
+    installs = re.search(r"\$text = @'\n(.*?)\n'@", read(INSTALL), re.DOTALL).group(1)
+    # The same file, with what was asked in place of what the install writes unasked.
+    assert written.replace("{address}", "nova:10400").replace("{name}", "pc") == installs
+    assert "$text.Replace('{address}', $Address).Replace('{name}', $Name)" in read(SETUP)
+    (tmp_path / "config.yaml").write_text(written.replace("{address}", "brain.example.ts.net:10400")
+                                          .replace("{name}", "desktop-ab12cd3") + "\n")
+    section = Config(path=str(tmp_path / "config.yaml")).section
+    assert section("backend")["address"] == "brain.example.ts.net:10400"
+    assert section("backend")["satellite"] == "desktop-ab12cd3"
+    assert section("satellite")["trigger"] == "push_to_talk"
+
+
+def test_setup_keeps_what_was_given_before_and_shows_it_but_never_the_password():
+    code = setup_code()
+    kept = code[code.index("$hadSettings = Test-Path -LiteralPath $settings"):code.index("New-Item -ItemType Directory -Force -Path $config")]
+    assert "$hadPassword = Test-HasPassword" in kept
+    assert 'Write-Host "  This PC\'s password for the brain (never shown)"' in kept
+    assert "$secrets" not in kept and "ReadAll" not in kept
+    # One question, and Enter alone keeps everything: only what is missing is then asked for.
+    assert "$anew = $answer -match '^\\s*y(es)?\\s*$'" in kept
+    for asked in ("$askAddress = $anew -or -not $address", "$askName = $anew -or -not $name",
+                  "$askPassword = $anew -or -not $hadPassword"):
+        assert asked in kept, asked
+    # The questions say what the brief's stranger didn't know: Tailscale's name, the page, one name per computer.
+    said = "\n".join(re.findall(r'Write-Host "([^"]*)"', kept))
+    for words in ("its name in Tailscale and its port: nova:10400", "on the settings page, under Satellites",
+                  "a name no other computer of yours uses"):
+        assert words in said, words
+    # The machine's own name, made to fit, is only what Enter gives.
+    assert "$name = ($env:COMPUTERNAME.ToLowerInvariant() -creplace '[^a-z0-9]+', '-').Trim('-')" in kept
+    # A settings file which is there has only its two lines changed.
+    saved = function_body(read(SETUP), "Save-Settings")
+    assert "if (-not (Test-Path -LiteralPath $settings)) {" in saved and "$lines.Add($line)" in saved
+
+
+def test_setup_tries_the_address_and_the_password_with_the_one_command_and_asks_again_for_what_was_wrong():
+    from voice_assistant import pairing
+    code = setup_code()
+    tried = "\n".join(statements(function_body(read(SETUP), "Test-Pairing")))
+    # As the command asks to be run: the install's own Python, from its code folder, the settings folder named.
+    assert "$said = & $venvPython -m voice_assistant.pairing 2>$null" in tried
+    assert assigned_in(code, "$venvPython") == "$venvPython = Join-Path $app 'venv\\Scripts\\python.exe'"
+    before(tried, "$env:NOVA_CONFIG = $config", "Push-Location -LiteralPath $app")
+    before(tried, "Push-Location -LiteralPath $app", "& $venvPython -m voice_assistant.pairing")
+    assert "$ErrorActionPreference = 'Continue'" in tried and "$env:NOVA_CONFIG = $before" in tried
+    assert os.path.exists(os.path.join(ROOT, "voice_assistant", "pairing.py"))
+    # After the install and the commit, and before Nova is started.
+    before(code, "Set-Content -LiteralPath (Join-Path $app 'COMMIT')", "$answer = Test-Pairing")
+    before(code, "$answer = Test-Pairing", "Write-Host 'Starting Nova'")
+    loop = code[code.index("$answer = Test-Pairing"):code.index("Write-Host 'Starting Nova'")]
+    # Its one line is shown as it is, and its status decides what is asked again.
+    assert 'if ($answer.Said) { Write-Host "  $($answer.Said)" }' in loop
+    assert (pairing.WORKED, pairing.NO_ANSWER, pairing.NOT_NOVA, pairing.UNKNOWN_NAME, pairing.WRONG_PASSWORD) == (0, 4, 5, 6, 7)
+    assert "if ($answer.Status -eq 0) { $tried = 'worked'; break }" in loop
+    assert "if ($answer.Status -notin @(4, 5, 6, 7)) {" in loop
+    before(loop, "if ($answer.Status -in @(4, 5)) {", "$typed = Read-Address $address -OrSkip")
+    before(loop, "elseif ($answer.Status -eq 6) {", "$typed = Read-Name $name -OrSkip")
+    before(loop, "$typed = Read-Name $name -OrSkip", "$typed = Read-AndSavePassword ")
+    # Any other status never stops an install which is done.
+    assert "Couldn't try the brain's address and password." in loop and "$tried = 'not tried'" in loop
+    assert "Stop-Setup" not in loop
+    # And there is a way on for someone whose brain is off just now.
+    assert "if ($typed -eq 'skip') { $tried = 'skipped'; break }" in loop
+    # A PC with no password yet isn't tried at all, and is told so at the end.
+    before(code, "if (Test-HasPassword) {", "$answer = Test-Pairing")
+    assert "with no password for the brain yet it can't answer" in code
+    # Such a Nova writes no running mark, so none is waited for.
+    assert "if ($tried -ne 'no password') {\n    for ($try = 0; $try -lt 60" in code
+    # Said before the try: an older brain puts its own release on the PC.
+    before(code, "update the brain first (Update Nova, on the settings page)", "$answer = Test-Pairing")
