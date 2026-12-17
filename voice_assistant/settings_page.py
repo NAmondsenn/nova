@@ -308,8 +308,14 @@ KEYS = [("ANTHROPIC_API_KEY", "Claude"), ("HA_TOKEN", "Home Assistant (an admini
         ("SOULSYNC_API_KEY", "SoulSync"), ("SOULSYNC_ADMIN_PASSWORD", "SoulSync admin"),
         ("NTFY_TOKEN", "ntfy"), ("SPOTIFY_CLIENT_ID", "Spotify client ID"),
         ("SPOTIFY_CLIENT_SECRET", "Spotify client secret"),
+        # No secret, but read from the keys file as they are, where set-up writes it: without a tile a brain
+        # set up by hand could only be given it by editing that file.
+        ("SPOTIFY_REDIRECT_URI", "Spotify redirect address"),
         ("GOOGLE_CLIENT_ID", "Google client ID"), ("GOOGLE_CLIENT_SECRET", "Google client secret")]
 OLDER_NAMES = {"ANTHROPIC_API_KEY": ["Claude_API_Key"]}
+# The keys which are addresses: where Spotify sends a sign-in back to. Through NPM, where the page's
+# password is the only proof, one is no more changed than a server's address is - see SERVER_ADDRESSES.
+ADDRESS_KEYS = ("SPOTIFY_REDIRECT_URI",)
 
 # Said in Calendars and lists, and to a sign-in, until Nova has Google's keys - read as it
 # starts, as the calendar is made then.
@@ -700,6 +706,12 @@ def _names_approvals(body: Any) -> bool:
     if not isinstance(changes, (dict, list)):
         return False
     return any(_guarded_setting(key) for key in changes)
+
+
+def _names_address_key(body: Any) -> bool:
+    """Whether a key sent by the page to be saved is one which is an address - see ADDRESS_KEYS."""
+    name = body.get("name") if isinstance(body, dict) else None
+    return isinstance(name, str) and name.strip().upper() in ADDRESS_KEYS
 
 
 def _names_server_address(body: Any) -> bool:
@@ -4316,7 +4328,9 @@ class _Handler(BaseHTTPRequestHandler):
             if self.server.route == "npm" and self.path == "/api/settings" and _names_approvals(body):
                 self._send_json({"success": False, "message": ONLY_TAILNET}, 403)
                 return
-            if self.server.route == "npm" and self.path == "/api/settings" and _names_server_address(body):
+            if self.server.route == "npm" and (
+                    (self.path == "/api/settings" and _names_server_address(body))
+                    or (self.path == "/api/keys" and _names_address_key(body))):
                 self._send_json({"success": False, "message": SERVER_ADDRESSES_ONLY_TAILNET}, 403)
                 return
             if self.path in self._OWN_ACTIONS:

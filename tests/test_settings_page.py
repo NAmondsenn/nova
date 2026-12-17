@@ -5462,6 +5462,44 @@ def test_server_addresses_are_changed_only_at_the_tailscale_address(npm, files, 
     assert status == 200 and json.loads(said)["success"]
 
 
+def test_spotifys_redirect_address_is_one_of_the_keys_saved_and_never_shown_back(files, caplog):
+    # A brain set up by hand had no way to give it but a file: two sentences sent the reader there.
+    page = _page()
+    names = [key["name"] for key in page.state()["keys"]]
+    assert names[names.index("SPOTIFY_CLIENT_SECRET") + 1] == "SPOTIFY_REDIRECT_URI"
+    tile = next(key for key in page.state()["keys"] if key["name"] == "SPOTIFY_REDIRECT_URI")
+    assert tile == {"name": "SPOTIFY_REDIRECT_URI", "label": "Spotify redirect address", "set": False}
+    with caplog.at_level(logging.INFO):
+        assert page.set_key("SPOTIFY_REDIRECT_URI", " http://127.0.0.1:8888/callback ", LOGIN) == {
+            "success": True, "message": "Saved. It's used once Nova restarts."}
+    # Where Nova reads it from as it starts, as set-up writes it - and as the other keys, never sent back or logged.
+    assert 'SPOTIFY_REDIRECT_URI="http://127.0.0.1:8888/callback"\n' in (files / ".env").read_text()
+    state = page.state()
+    assert next(key for key in state["keys"] if key["name"] == "SPOTIFY_REDIRECT_URI")["set"] is True
+    assert "8888" not in json.dumps(state) and "8888" not in caplog.text
+
+
+def test_spotifys_redirect_address_is_changed_only_at_the_tailscale_address(npm, files):
+    # It is where a sign-in is sent back to, so through the proxy, where the page's password is the only
+    # proof, it is refused as a server's address is - before anything is written.
+    (files / ".env").write_text(KEYS_FILE)
+    token = npm.logins.make()
+    for body in ({"name": "SPOTIFY_REDIRECT_URI", "value": "https://elsewhere.test/callback"},
+                 {"name": " spotify_redirect_uri ", "value": "https://elsewhere.test/callback"}):
+        status, _, said = _through_npm(npm, "/api/keys", body, cookie=token, X_Nova="page")
+        assert (status, json.loads(said)) == (403, {"success": False, "message": SERVER_ADDRESSES_ONLY_TAILNET})
+    assert (files / ".env").read_text() == KEYS_FILE
+    # Every other key is saved there as before.
+    status, _, said = _through_npm(npm, "/api/keys", {"name": "NTFY_TOKEN", "value": "made-up-token"}, cookie=token,
+                                   X_Nova="page")
+    assert status == 200 and json.loads(said)["success"]
+    # And at the Tailscale address it is saved.
+    status, _, said = _ask(npm, "/api/keys", {"name": "SPOTIFY_REDIRECT_URI", "value": "http://127.0.0.1:8888/callback"},
+                           X_Nova="page")
+    assert status == 200 and json.loads(said)["success"]
+    assert 'SPOTIFY_REDIRECT_URI="http://127.0.0.1:8888/callback"\n' in (files / ".env").read_text()
+
+
 def test_only_npms_address_is_answered(files, monkeypatch, caplog):
     monkeypatch.setattr(page_module, "STOP_CHECK", 0.02)
     page = _npm_page(files, proxy_from=["192.0.2.1"], password=PASSWORD)
