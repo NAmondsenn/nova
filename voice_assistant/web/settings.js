@@ -229,6 +229,7 @@ const CHOICE_WORDS = {
   "conversation.bigger_model": { "claude-sonnet-5-5": "Sonnet 5.5", "claude-opus-5-5": "Opus 5.5" },
   "computer.search_site": { duckduckgo: "DuckDuckGo" },
   "journeys.distance_unit": { km: "Kilometres" },
+  "updates.follow": { every_change: "Every change" },
 };
 
 const DAY = 24 * 60 * 60 * 1000;

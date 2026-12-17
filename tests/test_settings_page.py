@@ -2788,6 +2788,7 @@ def test_what_a_label_alone_doesnt_say_is_a_help_line_of_its_own_and_not_in_brac
         "computer.home_network": ("Home network, for telling when a computer is away", "Blank for the brain's own"),
         "thresholds.voice_check": ("How sure Nova must be it's your voice", "0 for no check"),
         "settings_page.address": ("This page's address", "For links in notifications and the computer apps' menu"),
+        "updates.follow": ("Updates follow", "Every change brings work in progress too"),
         "usage.daily_limit": ("Daily spending alert, in pounds", "0 for none"),
         "wrapped.yearly_month": ("Month the yearly one is ready, on the 1st", "12 for December"),
         "new_music.follow_top_artists": ("How many of your top artists to follow for new releases, once a month",
@@ -4897,7 +4898,7 @@ def _code_before(tmp_path, settings_before):
     git("commit", "-q", "-m", "Before")
     before = git("rev-parse", "HEAD")
     shutil.copyfile(paths.DEFAULTS_FILE, clone / "config.yaml")
-    git("commit", "-q", "-a", "-m", "The update")
+    git("commit", "-q", "-a", "--allow-empty", "-m", "The update")
     return clone, before, git("rev-parse", "HEAD")
 
 
@@ -4951,6 +4952,59 @@ def test_code_before_which_cant_be_read_is_taken_for_not_knowing_a_setting(files
     # A note which names the code now running is no way back at all.
     (folder / "previous").write_text(page.brain.update.version + "\n")
     assert page.save_settings({"updates.idle_wait_minutes": "15"}, LOGIN)["success"]
+
+
+def test_what_updates_follow_is_a_row_under_updates_used_straight_away(files):
+    page, running = _running(files)
+    shown = {setting["key"]: setting for setting in page.state()["settings"]}["updates.follow"]
+    assert (shown["label"], shown["help"], shown["used"]) == (
+        "Updates follow", "Every change brings work in progress too", NOW)
+    # An install whose file has no line follows every change, and the row says so.
+    assert (shown["value"], shown["choices"]) == ("every_change", ["releases", "every_change"])
+    saved = page.save_settings({"updates.follow": "releases"}, LOGIN)
+    assert saved == {"success": True, "message": "Saved. It's used straight away.", "restart_needed": False}
+    # In the file, which is where the update scripts read it at the next press.
+    assert yaml.safe_load((files / "config.yaml").read_text())["updates"] == {"follow": "releases"}
+    assert running.section("updates")["follow"] == "releases"
+    assert not page.save_settings({"updates.follow": "main"}, LOGIN)["success"]
+    # Put back, its line goes, which is every change again.
+    assert page.save_settings({"updates.follow": "every_change"}, LOGIN)["success"]
+    assert "updates" not in yaml.safe_load((files / "config.yaml").read_text())
+
+
+def test_updates_follow_isnt_saved_while_the_update_which_brought_it_can_be_taken_back(files, tmp_path):
+    # The code before the row: this tree's config.yaml without the line. It can only meet
+    # "follow: releases" in a brain's settings if the row was saved in the first minute of the
+    # update which brought it (set-up writes the line only for a new install, which is never
+    # taken back past its own code), and started on that it would stop for good.
+    shipped = open(paths.DEFAULTS_FILE).read()
+    before = re.sub(r"\n  follow: \"every_change\"\n", "\n", shipped)
+    assert before != shipped
+    page, running = _running(files)
+    folder = _just_updated(files, page, before)
+    own = (files / "config.yaml").read_text()
+
+    refused = page.save_settings({"updates.follow": "releases"}, LOGIN)
+
+    assert refused == {"success": False, "message": (
+        "Updates follow can't be saved yet. Nova has just updated and could still go back to the version "
+        "before, which doesn't have it. Try again in a minute.")}
+    assert (files / "config.yaml").read_text() == own
+    # The code before, started on what would have been saved.
+    (tmp_path / "before.yaml").write_text(before)
+    (tmp_path / "saved.yaml").write_text(own + "updates:\n  follow: releases\n")
+    with pytest.raises(ConfigError, match="'updates.follow' isn't a setting"):
+        Config(path=str(tmp_path / "saved.yaml"), defaults=str(tmp_path / "before.yaml"))
+    # Once the new code has held, it is saved - and every later update is from code which has the row.
+    (folder / "previous").unlink()
+    assert page.save_settings({"updates.follow": "releases"}, LOGIN)["success"]
+    assert yaml.safe_load((files / "config.yaml").read_text())["updates"] == {"follow": "releases"}
+
+
+def test_updates_follow_is_saved_at_once_after_an_update_from_code_which_has_it(files):
+    page, running = _running(files)
+    _just_updated(files, page, open(paths.DEFAULTS_FILE).read())
+    assert page.save_settings({"updates.follow": "releases"}, LOGIN)["success"]
 
 
 def test_the_updates_section_is_in_the_list():

@@ -165,6 +165,9 @@ EDITABLE = [
     ("soulsync", "url", "SoulSync's address", "now"),
     # Read when an update starts - see brain_update.py - so straight away.
     ("updates", "idle_wait_minutes", "Minutes to wait for Nova to be free before updating", "now"),
+    # Read from the settings file by the update scripts as an update starts - see
+    # scripts/update_target.sh - so straight away, whatever the running settings hold.
+    ("updates", "follow", "Updates follow", "now"),
     # The whole clean songs feature's switch, read at each use - see clean_store.switched_on.
     ("clean_check", "enabled", "Keep clean songs out of the library", "now"),
     # Read at each song, so straight away - see docs/decisions/0022. The thresholds were set
@@ -273,6 +276,7 @@ HELP = {
     ("clean_check", "enabled"): "Sends each song's artist and title to Deezer and LRCLIB",
     ("computer", "home_network"): "Blank for the brain's own",
     ("thresholds", "voice_check"): "0 for no check",
+    ("updates", "follow"): "Every change brings work in progress too",
     ("settings_page", "address"): "For links in notifications and the computer apps' menu",
     ("usage", "daily_limit"): "0 for none",
     ("wrapped", "yearly_month"): "12 for December",

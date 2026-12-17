@@ -429,6 +429,20 @@ test("a choice is shown in proper words while what is saved stays the setting's 
   assert.equal(shown.input("computer.search_site").children[1].value, "duckduckgo");
 });
 
+test("what updates follow is shown as Releases or Every change, with what every change brings under it", async () => {
+  const shown = page();
+  await arrived(shown);
+  shown.answers.state = { ...STATE, settings: [{ ...SETTINGS[0], key: "updates.follow", label: "Updates follow",
+    help: "Every change brings work in progress too", kind: "text", choices: ["releases", "every_change"],
+    value: "every_change" }] };
+  await shown.context.load();
+  const options = shown.input("updates.follow").children;
+  assert.deepEqual(options.map((option) => option.textContent), ["Releases", "Every change"]);
+  // What is saved is still config.yaml's word, which the update scripts read.
+  assert.deepEqual(options.map((option) => option.value), ["releases", "every_change"]);
+  assert.equal(shown.input("updates.follow").value, "every_change");
+});
+
 test("the bar is hidden while nothing is changed", async () => {
   const shown = page();
   await arrived(shown);
