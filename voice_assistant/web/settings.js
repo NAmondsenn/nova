@@ -850,8 +850,28 @@ function commandLine(command) {
   return line;
 }
 
+// Where a row's commands are run, said over the first of them: a command alone doesn't say which machine
+// it is typed on, and there may be four. On the brain it is root's, and the commands carry no sudo, so a
+// brain set up by a user with sudo is told so here, once, rather than in every reason.
+const RUN_ON = {
+  brain: "On the brain, as root, or with sudo in front",
+  pi: "On that Pi, as its own user",
+  linux: "On that computer, as its own user",
+  pc: "On that PC",
+  mac: "On that Mac",
+};
+
+// The line over a row's commands. `where` is "brain" or the kind of machine the row's satellite is. A PC's
+// or a Mac's installer is named by where it is in Nova's code, so is run from the folder that is in.
+function runWhere(where, commands) {
+  const place = RUN_ON[where] || "On that machine";
+  const inFolder = (where === "pc" || where === "mac") && commands.some((command) => /(^|\s)scripts[\\/]/.test(command));
+  return `${place}${inFolder ? ", in the folder Nova's code is in" : ""}:`;
+}
+
 // One machine's row: its name, Nova's release with its commit and date, and its state in words - with,
-// for one which needs him, why and each command to run. Everything a satellite sent goes in as text.
+// for one which needs him, why, where its commands are run and each command. Everything a satellite sent
+// goes in as text.
 function updateRow(machine) {
   const [word, mood] = UPDATE_STATES[machine.state] || ["Unknown", "off"];
   const row = element("li");
@@ -875,6 +895,7 @@ function updateRow(machine) {
   }
   // What an update waits for, beneath "Updating", so a long wait isn't taken for stuck.
   if (machine.state === "updating" && machine.waiting) what.append(element("span", machine.waiting, "detail"));
+  if (machine.commands.length) what.append(element("span", runWhere(machine.where, machine.commands), "detail where"));
   for (const command of machine.commands) what.append(commandLine(command));
   row.append(what);
   return row;
@@ -927,10 +948,12 @@ function showUpdates(updates) {
   const brain = brainUpdateState(updates);
   const machines = [{ name: "The brain", state: brain.state, reason: brain.reason, commands: brain.commands, waiting: brain.waiting,
                       version: updates.versions.brain.version, short: updates.versions.brain.short, date: updates.versions.brain.date,
-                      release: updates.versions.brain.release, offline: false }];
+                      release: updates.versions.brain.release, offline: false, where: "brain" }];
   for (const one of updates.versions.satellites || []) {
     machines.push({ name: capitalised(spokenByName(one.name)), state: one.state, reason: one.reason, commands: one.command ? [one.command] : [],
-                    version: one.version, short: one.short, date: one.date, release: one.release, offline: !one.connected });
+                    version: one.version, short: one.short, date: one.date, release: one.release, offline: !one.connected,
+                    // The kind of machine it is, as the brain last heard it say.
+                    where: (satellites.find((satellite) => satellite.name === one.name) || {}).machine });
   }
   document.getElementById("updates-machines").replaceChildren(...machines.map(updateRow));
   button.disabled = Boolean(updates.running);

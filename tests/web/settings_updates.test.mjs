@@ -213,6 +213,53 @@ test("the brain's row follows the last outcome, with each thing it needs as its 
   assert.deepEqual(commands(needs), ["sudo apt install x", "sudo systemctl enable y"]);
 });
 
+// The line which says where a row's commands are run, if it has one.
+const where = (row) => all(row, "span").filter((span) => /\bwhere\b/.test(span.className)).map((span) => span.textContent);
+
+// The kinds of machine the brain has heard each satellite to be, as /api/state gives them.
+const KINDS = [{ name: "pi", machine: "pi" }, { name: "pc", machine: "pc" }, { name: "mac", machine: "mac" },
+               { name: "nuc", machine: "linux" }, { name: "garage", machine: null }];
+
+test("a command is headed by where it is run: on the brain, or on which kind of machine the row's satellite is", () => {
+  // Every "needs you" showed a command with nothing saying which machine it is typed on.
+  const shown = page();
+  shown.context.kinds = KINDS;
+  vm.runInContext("satellites = kinds", shown.context);
+  const needing = (name, command) => ({ ...PC, name, connected: true, state: "needs_you", reason: "Why.", command });
+  shown.context.showUpdates(updates({
+    last: { ...DONE, state: "needs_you", reason: "New unit.", command: null,
+            needs_you: [{ why: "New unit.", command: "bash /home/nova/Home-Assistant/setup.sh" },
+                        { why: "Not restarted.", command: "systemctl restart nova-backend" }] },
+    versions: { brain: BRAIN, satellites: [
+      needing("pi", "bash /home/pi/Home-Assistant/setup.sh"),
+      needing("pc", "powershell -ExecutionPolicy Bypass -File scripts\\windows\\setup.ps1"),
+      needing("mac", "tccutil reset Accessibility io.github.example.nova"),
+      needing("nuc", "bash /home/someone/Home-Assistant/setup.sh"),
+      needing("garage", "something"),
+      { ...PI, name: "pi" }] } }));
+  const [brain, pi, pc, mac, nuc, garage, quiet] = rows(shown);
+  // Once for the brain's row, however many commands it has - and a brain set up by a user with sudo
+  // puts sudo in front, which the commands themselves leave out.
+  assert.deepEqual(where(brain), ["On the brain, as root, or with sudo in front:"]);
+  assert.deepEqual(commands(brain), ["bash /home/nova/Home-Assistant/setup.sh", "systemctl restart nova-backend"]);
+  assert.deepEqual(where(pi), ["On that Pi, as its own user:"]);
+  // The installer's line is run from the folder Nova's code is in; a line with no file of Nova's in it, anywhere.
+  assert.deepEqual(where(pc), ["On that PC, in the folder Nova's code is in:"]);
+  assert.deepEqual(where(mac), ["On that Mac:"]);
+  assert.deepEqual(where(nuc), ["On that computer, as its own user:"]);
+  assert.deepEqual(where(garage), ["On that machine:"]);
+  // A row with nothing to run says nothing of where.
+  assert.deepEqual(where(quiet), []);
+  // Under the reason and over the first box.
+  const parts = brain.children[0].children;
+  const at = parts.findIndex((one) => /\bwhere\b/.test(one.className));
+  assert.equal(parts[at - 1].textContent, "New unit.");
+  assert.equal(parts[at + 1].className, "command");
+  // A Mac's installer is run from the folder too.
+  shown.context.showUpdates(updates({ versions: { brain: BRAIN, satellites: [needing("mac", "bash scripts/mac/setup.sh")] } }));
+  assert.deepEqual(where(rows(shown)[1]), ["On that Mac, in the folder Nova's code is in:"]);
+});
+
 test("what satellites say is drawn as text, never as markup", () => {
   const nasty = '<img src=x onerror="alert(1)">';
   const shown = page();
@@ -351,7 +398,8 @@ test("a needs-you state has no colon, and a brain with no reason of its own give
   const shown = page();
   shown.context.showUpdates(updates({ last: { ...DONE, needs_you: [
     { why: "New unit", command: "sudo systemctl enable y" }] } }));
-  assert.deepEqual(details(rows(shown)[0]).slice(-2), ["Needs you", "New unit"]);
+  // Then where its command is run, which is the last of the row's small lines.
+  assert.deepEqual(details(rows(shown)[0]).slice(-3), ["Needs you", "New unit", "On the brain, as root, or with sudo in front:"]);
   assert.doesNotMatch(said(rows(shown)[0]), /Needs you:/);
 });
 
