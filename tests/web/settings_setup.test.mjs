@@ -497,7 +497,8 @@ test("on a new brain the list's first row leads to the section, until a satellit
   await shown.click(shown.node("attention").children[0]);
   assert.equal(shown.body.dataset.open, "setup");
   // One added which hasn't connected is not yet one to speak to.
-  shown.given["/api/state"] = { ...STATE, set_up: RELEASED, satellites: [satellite("garage")] };
+  // It is the default, and the one row says it: not a second, "Garage isn't connected", under it.
+  shown.given["/api/state"] = { ...STATE, set_up: RELEASED, satellites: [satellite("garage", { default: true })] };
   await shown.context.load();
   assert.equal(rows(), "No satellite has connected yet: set one up");
   shown.given["/api/state"] = { ...STATE, set_up: RELEASED, satellites: [satellite("garage", { connected: true, machine: "pi" })] };

@@ -317,12 +317,15 @@
     if (view.settingsProblem) found.push({ section: "else", text: "Nova can't read its saved settings" });
     // Until a satellite has been heard from there is one thing to do, which Set-up holds: said here, as the
     // list is all a phone shows. Not through the proxy, where none can be added.
-    if (view.satellites && !(view.setUp && view.setUp.npm) && view.satellites.every((satellite) => satellite.unheard)) {
+    const toSetUp = Boolean(view.satellites) && !(view.setUp && view.setUp.npm)
+      && view.satellites.every((satellite) => satellite.unheard);
+    if (toSetUp) {
       found.push({ section: "setup", text: view.satellites.length ? "No satellite has connected yet: set one up"
         : "No satellite yet: set one up" });
     }
-    const away = (view.satellites || []).find((satellite) => satellite.isDefault && !satellite.connected);
-    // As the masthead says it of the one looked after.
+    // The default away, as the masthead says it of the one looked after - once any satellite has been heard
+    // from. Before that there is nothing to do for it under Satellites, and the row above has said it.
+    const away = toSetUp ? null : (view.satellites || []).find((satellite) => satellite.isDefault && !satellite.connected);
     if (away) found.push({ section: "satellites", text: `${named(away)} isn't connected` });
     for (const battery of view.batteries || []) {
       if (battery.low && isNumber(battery.percent)) found.push({ section: "batteries", text: `${battery.name} is at ${battery.percent}%` });

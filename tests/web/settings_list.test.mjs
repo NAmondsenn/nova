@@ -441,17 +441,27 @@ test("a status tile which isn't good is Status's, first, in the tile's own words
 test("until a satellite has been heard from, the list leads to Set-up, at any width", () => {
   // A new brain's list said only "None added" in grey, among twenty rows: nothing led to the one thing to do.
   assert.deepEqual(attention({ satellites: [] }), ["setup: No satellite yet: set one up"]);
-  // One added and never heard from is not yet a satellite to speak to. It is the default too, so the row
-  // which says it isn't connected stays, after this one.
+  // One added and never heard from is not yet a satellite to speak to. It is the default too, and the row
+  // which says the default isn't connected stands down for this one: it said the one fact a second time,
+  // and led to Satellites, where there is nothing to do for a satellite which has never connected.
   const garage = { name: "garage", spoken: "garage", connected: false, isDefault: true, unheard: true };
-  assert.deepEqual(attention({ satellites: [garage] }),
-                   ["setup: No satellite has connected yet: set one up", "satellites: Garage isn't connected"]);
+  assert.deepEqual(attention({ satellites: [garage] }), ["setup: No satellite has connected yet: set one up"]);
+  assert.deepEqual(attention({ satellites: [garage, { ...garage, name: "study", spoken: "study", isDefault: false }] }),
+                   ["setup: No satellite has connected yet: set one up"]);
+  // A default which connected once and is away now is another matter: that row shows, as it always did.
+  const away = { name: "bedroom-pi", spoken: "the Pi", connected: false, isDefault: true, unheard: false };
+  assert.deepEqual(attention({ satellites: [away] }), ["satellites: The Pi isn't connected"]);
+  // And so it does for a default never heard from once any other satellite has been: this row is gone then.
+  assert.deepEqual(attention({ satellites: [garage, { ...away, name: "pc", spoken: "the PC", isDefault: false, connected: true }] }),
+                   ["satellites: Garage isn't connected"]);
   // Once any has been heard from there is nothing to lead to, connected now or not.
   const pc = { name: "pc", spoken: "the PC", connected: false, isDefault: false, unheard: false };
   assert.deepEqual(attention({ satellites: [{ ...garage, isDefault: false }, pc] }), []);
   // Not where the satellites can't be read, nor through the proxy, where none can be added.
   assert.deepEqual(attention({ satellites: null }), []);
   assert.deepEqual(attention({ satellites: [], setUp: { npm: true } }), []);
+  // There the row for a default which isn't connected is all there is to say it, so it stays.
+  assert.deepEqual(attention({ satellites: [garage], setUp: { npm: true } }), ["satellites: Garage isn't connected"]);
 });
 
 test("a restart needed is Status's", () => {
