@@ -181,3 +181,40 @@ def test_every_pc_module_is_imported_with_nova_kept_out_of_the_runners_home():
     assert all(value.startswith("${{ runner.temp }}") for value in imports["env"].values())
     modules = {path.stem for pattern in PC_MODULES for path in (ROOT / "voice_assistant").glob(pattern + ".py")}
     assert {"pc_volume", "windows_media", "tray", "screen_orb", "shortcut"} <= modules
+
+
+def test_the_windows_install_says_a_green_tick_isnt_proof_of_an_ordinary_session():
+    notice = step(job("installers.yml", "windows-install"), "What this job can't prove")["run"]
+    assert "::notice" in notice and "administrator" in notice and "ordinary Windows session" in notice
+    assert "logon task" in notice
+
+
+def test_the_windows_install_asks_for_python_as_install_ps1_does_and_runs_the_real_scripts():
+    found = job("installers.yml", "windows-install")
+    assert found["runs-on"] == "windows-latest" and found["defaults"]["run"]["shell"] == "powershell"
+    python = step(found, "The py launcher finds a 64-bit Python 3.13, as install.ps1 asks it")["run"]
+    assert "'Find-Python'" in python and "function Find-Python {" in (ROOT / "scripts/windows/install.ps1").read_text()
+    text = runs(found)
+    # install.ps1 twice (the second run is a repair), check_app.ps1, then uninstall.ps1 twice.
+    install = "& powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\\windows\\install.ps1 -Source $env:GITHUB_WORKSPACE"
+    assert text.count(install) == 2
+    assert "-File scripts\\windows\\check_app.ps1" in text
+    assert text.count("-File scripts\\windows\\uninstall.ps1") == 2
+    # Never setup.ps1, which asks for a password and starts Nova; never Nova itself.
+    assert "setup.ps1" not in text and "Start-ScheduledTask" not in text and "launcher.pyw" not in text
+
+
+def test_the_windows_uninstall_is_answered_yes_twice_and_must_leave_nothing():
+    found = job("installers.yml", "windows-install")
+    uninstall = step(found, "uninstall.ps1 removes it, told to remove everything")["run"]
+    assert uninstall.startswith("'y', 'y' | & powershell.exe")
+    gone = step(found, "Nothing of Nova's is left, and Python 3.13 is")["run"]
+    script = (ROOT / "scripts/windows/uninstall.ps1").read_text()
+    # What install.ps1 makes, by the names uninstall.ps1 removes it by.
+    for name in ("'Nova satellite'", "'Nova start'", "'Nova update'",
+                 "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                 "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Nova.Satellite", "'Nova.lnk'"):
+        assert name in script and name in gone, name
+    again = step(found, "uninstall.ps1 again finds nothing to remove")["run"]
+    nothing = "Nova isn't installed for this Windows account, so there is nothing to remove."
+    assert nothing in script and nothing in again
