@@ -2573,9 +2573,19 @@ p.login { color: var(--moon); }
   padding: 14px 16px;
 }
 
-.wrapped-link .about { flex: 1; margin: 0; }
+/* Its sentence in lines of a like length where it takes two, beside the button on a phone, so the
+   last word isn't left on a line of its own. */
+.wrapped-link .about {
+  flex: 1;
+  margin: 0;
+  text-wrap: balance;
+}
 
 .wrapped-link .button { text-decoration: none; }
+
+/* What is said in place of the music on an install with no player yet comes straight after the
+   Wrapped's panel: apart from it, as the panels over it are from each other. */
+#music-missing { margin-top: 10px; }
 
 .update-now {
   display: grid;
