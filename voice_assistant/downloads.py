@@ -780,7 +780,7 @@ class Downloads:
     def already_have(self, title: str, artist: Optional[str]) -> bool:
         """
         Whether Navidrome has a song other than clean - which a download would only say
-        "You've already got" - as a request is looked for there. Never raises.
+        "You already have" - as a request is looked for there. Never raises.
 
         Args:
             title: The song's title.

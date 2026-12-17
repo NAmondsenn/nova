@@ -113,8 +113,8 @@ The Wrapped's songs are clips of 30 seconds which the brain gets from Navidrome 
 
 On the brain. Find music is on the Music view in Home Assistant and under Music on the settings page ([decision 0048](decisions/0048-music-search-in-home-assistant.md)). Its log says `Searched, N songs` (`Searched, 1 song` for one), or `Searched, no songs: ` and the problem, with the words searched (`Searched for '...'`) only when "log transcripts" is on.
 
-- **"Downloading music isn't set up. SoulSync's address goes in Settings, under Music, and its key under Keys."** - `soulsync.url` or `SOULSYNC_API_KEY` is missing, as for a voice download: see "Music doesn't download" below.
-- **"SoulSync isn't answering.", or "SoulSync didn't accept its key..."** - as the same lines there. Searching only reads, so a key which can't search is wrong or deleted.
+- **"Downloading music needs SoulSync, which isn't set up. Add its address on the settings page, under Music, and its key under Keys."** - `soulsync.url` or `SOULSYNC_API_KEY` is missing, as for a voice download: see "Music doesn't download" below.
+- **"I can't reach SoulSync right now.", or "SoulSync didn't accept my key..."** - as the same lines there. Searching only reads, so a key which can't search is wrong or deleted.
 - **"SoulSync couldn't search."** - SoulSync answered with an error and no reason, or something unforeseen went wrong in the search, when the brain's log has the line `Searching for music failed` with the traceback. Search again; if it keeps happening, SoulSync's own log says why.
 - **"No songs found."** - SoulSync found nothing, or only clean versions, which are never listed. Try the title with "by" and the artist, which also puts Nova's best match first. A song which a search shows but a Get won't fetch is a voice request's problem, below.
 - **A Get says Getting for a long time, then "Couldn't get"** - the wait is the one for voice requests, 10 minutes for a song (the "Minutes to wait for a song to download" setting under Music). Nothing is spoken: the note, or the reason, goes to the phone through ntfy, so with no `ntfy.phone` topic it is only on the row.
@@ -135,7 +135,7 @@ On the brain, which asks SoulSync for every satellite - see the README's "Fetchi
 - **The log says `Navidrome refused to scan: the user Nova signs in as needs to be an admin for that`** - Navidrome only lets an administrator ask for a scan. Nothing is lost: Nova carries on waiting, and Navidrome's own file watcher finds new files by itself. Nova asks for one scan only, shortly before time runs out. Make Nova's Navidrome user an administrator if you want that one to count.
 - **"Okay" to "Want me to download it?" did nothing, or only asked again** - only a plain yes said straight back is one ("yes", "go ahead", "do it"). After a pause longer than the follow-up window, or for something else said first, say "download X" instead.
 - **The outcome came as a message on the phone, not said** - that satellite wasn't connected, or couldn't say it, when it was known: the log says `A download message wasn't said`, or `A download message couldn't be said` if saying it failed. With no `ntfy.phone` topic it's only logged, as `A download message had nowhere to go`, and one which couldn't be sent to the phone as `A download message couldn't be sent to the phone`.
-- **A download waiting when the brain restarted** is forgotten and logged (`Forgot 1 download still waiting`). SoulSync carries on, so look in Navidrome, or ask again: Nova says "You've already got X." if it's there.
+- **A download waiting when the brain restarted** is forgotten and logged (`Forgot 1 download still waiting`). SoulSync carries on, so look in Navidrome, or ask again: Nova says "You already have X." if it's there.
 
 ## Clean songs aren't swapped
 

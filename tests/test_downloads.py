@@ -760,8 +760,8 @@ def test_chosen_track_still_looks_in_navidrome_first(watching, clock, said, stor
 
     result = watching(soulsync, library)._watch(SONG_ONE_WANTED, PHONE, chosen=SONG_ONE_CHOSEN)
 
-    assert result == "You've already got Song One by Artist One."
-    assert said == [(PHONE, "You've already got Song One by Artist One.")]
+    assert result == "You already have Song One by Artist One."
+    assert said == [(PHONE, "You already have Song One by Artist One.")]
     assert soulsync.searched == [] and soulsync.requested == [] and clock.time == 0
 
 

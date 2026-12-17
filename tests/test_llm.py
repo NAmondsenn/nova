@@ -138,7 +138,7 @@ def test_a_download_asked_for_in_the_exchange_before_is_claudes_to_make(llm):
 
 @pytest.mark.parametrize("asked, offer", [
     ("play get lucky by daft punk", "I don't have Get Lucky by Daft Punk. Want me to download it?"),
-    ("get me get lucky", "You've only got a clean version of Get Lucky. Want me to download the explicit one?"),
+    ("get me get lucky", "You only have a clean version of Get Lucky. Want me to download the explicit one?"),
 ])
 def test_the_request_which_made_an_offer_doesnt_count_for_its_answer(llm, asked, offer):
     # "get" in a song's name, or in the request itself, mustn't make "okay" to the offer a yes.

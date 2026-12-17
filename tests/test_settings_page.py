@@ -6875,6 +6875,8 @@ def test_get_music_that_cant_start_says_so_not_500():
     page.brain.music_search.get = broken
     answer = page.get_music("1", LOGIN)
     assert answer["success"] is False and "secret" not in answer["message"]
+    # Logged as an error, so it says where the page shows why, as a failed save does.
+    assert answer["message"] == "Couldn't start that. Recent problems, under Status, says why."
 
 
 def test_the_states_of_the_ids_asked_for():

@@ -1293,7 +1293,7 @@ class SettingsPage:
             return {"success": False, "message": NOT_IN_SEARCH}
         except Exception:
             logger.exception("Settings page: a Get from the page couldn't start")
-            return {"success": False, "message": "Couldn't start that."}
+            return {"success": False, "message": f"Couldn't start that. {SAYS_WHY}"}
         return {"success": True, "row": row.as_dict()}
 
     def music_search_states(self, ids: List[str]) -> Dict:
