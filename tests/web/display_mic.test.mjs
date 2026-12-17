@@ -13,6 +13,7 @@ import vm from "node:vm";
 const web = (name) => readFileSync(new URL(`../../voice_assistant/web/${name}`, import.meta.url), "utf8");
 const GESTURES = web("display-gestures.js");
 const SCRIPT = web("display.js");
+const HTML = web("display.html");
 
 const KEY = "k".repeat(43);
 
@@ -121,6 +122,9 @@ async function clock({ first = nova(), answer = (body) => ({ status: 200, data: 
     sent,
     // Whether the button shows the microphone muted, and is shown at all.
     shown: () => ({ hidden: mic.hidden, muted: mic.classes.has("muted"), pressed: mic.attributes.get("aria-pressed") }),
+    // Whether the marks for the satellite away and for Nova away are shown.
+    away: () => !document.getElementById("satellite-away").hidden,
+    offline: () => !document.getElementById("offline").hidden,
     // Which page is open.
     page: () => ["home", "coming-up", "now-playing"].find((id) => !document.getElementById(id).hidden),
     // A quick tap on a node, the microphone or anything else.
@@ -192,4 +196,15 @@ test("a tap anywhere else still turns the page, and mutes nothing", async () => 
 test("the microphone isn't there while Nova's blob is", async () => {
   const page = await clock({ first: nova({ nova: "listening" }) });
   assert.equal(page.shown().hidden, true);
+});
+
+test("with the clock's satellite away, a mark says so and the microphone isn't offered", async () => {
+  const page = await clock({ first: nova({ connected: false }) });
+  assert.equal(page.shown().hidden, true);
+  assert.equal(page.away(), true);
+  assert.match(HTML, /<span id="satellite-away"[^>]*>Satellite not connected<\/span>/);
+  // Nova itself is there, so its own mark isn't shown.
+  assert.equal(page.offline(), false);
+  // With it there, no mark.
+  assert.equal((await clock()).away(), false);
 });

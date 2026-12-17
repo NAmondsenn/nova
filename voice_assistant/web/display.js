@@ -639,13 +639,17 @@ function drawOverlays() {
   novaShown = nova;
 }
 
-// The offline mark, and the microphone button - shown, as the muted mark was, only while
-// Nova's there to tap and the blob isn't over it; muted, as last tapped until Nova answers.
+// The marks for Nova out of reach and for the clock's satellite not connected - only while
+// Nova's there to say so - and the microphone button, shown, as the muted mark was, only
+// while the satellite's there to mute and the blob isn't over it; muted, as last tapped
+// until Nova answers.
 function drawMarks() {
   $("offline").hidden = online !== false;
+  const away = Boolean(online && state && state.connected === false);
+  $("satellite-away").hidden = !away;
   const mic = $("mic");
   const muted = micMuted();
-  mic.hidden = !(online && state) || novaShown !== "idle";
+  mic.hidden = !(online && state) || away || novaShown !== "idle";
   mic.classList.toggle("muted", muted);
   mic.setAttribute("aria-pressed", String(muted));
   mic.setAttribute("aria-label", muted ? "Microphone muted" : "Microphone on");
