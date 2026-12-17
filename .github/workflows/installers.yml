@@ -358,3 +358,135 @@ jobs:
                   print("::error::voice_assistant.%s didn't import: %s: %s" % (name, type(error).__name__, error))
           sys.exit(1 if failed else 0)
           PY
+
+  mac-install:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: /bin/bash --noprofile --norc -eo pipefail {0}
+    steps:
+      - uses: actions/checkout@v7
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+
+      # The runner's Python 3.13 is python.org's own build, installed as a framework in
+      # /Library/Frameworks, which is where install.sh looks; the next step says if it isn't.
+      - uses: actions/setup-python@v5
+        timeout-minutes: 5
+        with:
+          python-version: "3.13"
+
+      - name: What this job can't prove
+        timeout-minutes: 1
+        run: |
+          echo "::notice title=Not proved here::A runner is a build machine with nobody at it, no microphone and no one to answer macOS. A green tick here doesn't show what a person's Mac asks (the permissions for the microphone, Accessibility and Automation, the background items notice, any dialog), nor that Nova starts, hears or speaks: those are the hand checks of a new Mac user."
+
+      - name: python.org's Python 3.13, where install.sh looks for it
+        timeout-minutes: 1
+        run: |
+          python -c 'import sys; print("The runner gave " + sys.executable)'
+          python=/Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13
+          if [ ! -x "$python" ]; then
+              echo "::error::There's no python.org Python 3.13 at $python on this runner, and install.sh insists on it, so the install can't be tried here: the Mac's compile and imports are all this run proves"
+              exit 1
+          fi
+          "$python" --version
+
+      - name: install.sh installs Nova from this checkout
+        timeout-minutes: 20
+        run: |
+          /bin/bash scripts/mac/install.sh --source "$GITHUB_WORKSPACE" < /dev/null
+
+      - name: install.sh again, as a repair, installs nothing twice
+        timeout-minutes: 10
+        run: |
+          if ! said=$(/bin/bash scripts/mac/install.sh --source "$GITHUB_WORKSPACE" < /dev/null); then
+              printf '%s\n' "$said"
+              echo "::error::install.sh stopped the second time"
+              exit 1
+          fi
+          printf '%s\n' "$said"
+          for line in "The packages are as requirements-mac.txt says" \
+                  "Nova.app is as nova_launcher.swift, Info.plist, its icons and its signing say" \
+                  "libspeexdsp.1.dylib is the one pinned"; do
+              if ! printf '%s\n' "$said" | grep -qxF "$line"; then
+                  echo "::error::The second install didn't say \"$line\", so it did again what the first had done"
+                  exit 1
+              fi
+          done
+
+      - name: What the install made is there
+        timeout-minutes: 2
+        run: |
+          . scripts/mac/stop_nova.sh
+          base="$HOME/Library/Application Support/Nova"
+          bundle="$HOME/Applications/Nova.app"
+          for file in "$bundle/Contents/MacOS/Nova" "$base/app/satellite.py" "$base/app/venv/bin/python3" \
+                  "$base/config/config.yaml" "$base/data/lib/libspeexdsp.1.dylib"; do
+              if [ ! -f "$file" ]; then echo "::error::The install left no $file"; exit 1; fi
+          done
+          if [ -e "$base/config/.env" ]; then echo "::error::install.sh wrote a password file, which only the installer a person runs may write"; exit 1; fi
+          # Nova.app's own program, not the script it falls back to without the Command Line Tools.
+          file "$bundle/Contents/MacOS/Nova"
+          if ! file "$bundle/Contents/MacOS/Nova" | grep -q 'Mach-O'; then echo "::error::Nova.app runs Python by a script: its program wasn't built"; exit 1; fi
+          given=$(id_of_app "$bundle" || true)
+          if [ "$given" != "$nova_id" ]; then echo "::error::Nova.app goes by '$given', not $nova_id"; exit 1; fi
+          codesign --verify --strict "$bundle"
+          codesign -dv "$bundle" 2>&1 | grep -E '^(Identifier|Signature)=' || true
+          for label in "$nova_id" "$nova_id.start" "$nova_id.update"; do
+              if [ ! -f "$HOME/Library/LaunchAgents/$label.plist" ]; then echo "::error::There's no LaunchAgent $label"; exit 1; fi
+              plutil -lint "$HOME/Library/LaunchAgents/$label.plist"
+          done
+          for folder in "$base" "$base/config" "$base/data"; do
+              if [ "$(stat -f %Lp "$folder")" != 700 ]; then echo "::error::$folder is open to other accounts"; exit 1; fi
+          done
+          if [ "$(stat -f %Lp "$base/config/config.yaml")" != 600 ]; then echo "::error::The settings file is open to other accounts"; exit 1; fi
+          echo "Nova.app under $nova_id, signed, its three LaunchAgents, the code, its environment, the settings and the echo canceller are there, closed to other accounts"
+
+      - name: check_app.sh sees Nova.app and its three LaunchAgents, and no others
+        timeout-minutes: 2
+        run: |
+          if ! said=$(/bin/bash scripts/mac/check_app.sh 2>&1); then
+              printf '%s\n' "$said"
+              echo "::error::check_app.sh stopped"
+              exit 1
+          fi
+          printf '%s\n' "$said"
+          if [ "$(printf '%s\n' "$said" | grep -cxF 'file: there')" != 3 ]; then echo "::error::check_app.sh doesn't find the three LaunchAgents' files"; exit 1; fi
+          if [ "$(printf '%s\n' "$said" | grep -A1 -xF '== Other LaunchAgents which run Nova.app' | tail -n 1)" != none ]; then
+              echo "::error::check_app.sh finds another LaunchAgent which runs Nova.app"
+              exit 1
+          fi
+
+      - name: uninstall.sh removes it, told to remove everything
+        timeout-minutes: 5
+        run: |
+          printf 'y\ny\n' | /bin/bash scripts/mac/uninstall.sh
+
+      - name: Nothing of Nova's is left, and Python 3.13 is
+        timeout-minutes: 2
+        run: |
+          . scripts/mac/stop_nova.sh
+          left=""
+          if [ -e "$HOME/Applications/Nova.app" ]; then left="$left Nova.app"; fi
+          if [ -e "$HOME/Library/Application Support/Nova" ]; then left="$left, Nova's folder"; fi
+          for label in "$nova_id" "$nova_id.start" "$nova_id.update"; do
+              if [ -e "$HOME/Library/LaunchAgents/$label.plist" ]; then left="$left, the LaunchAgent $label"; fi
+              if launchctl print "gui/$(id -u)/$label" > /dev/null 2>&1; then left="$left, $label still loaded"; fi
+          done
+          if [ -n "$left" ]; then echo "::error::The uninstall left$left"; exit 1; fi
+          /Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13 --version
+
+      - name: uninstall.sh again finds nothing to remove
+        timeout-minutes: 2
+        run: |
+          said=$(/bin/bash scripts/mac/uninstall.sh < /dev/null)
+          printf '%s\n' "$said"
+          if ! printf '%s\n' "$said" | grep -qxF "Nova isn't installed for this user, so there is nothing to remove."; then
+              echo "::error::A second uninstall found something to remove"
+              exit 1
+          fi

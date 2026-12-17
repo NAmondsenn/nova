@@ -223,7 +223,7 @@ def test_the_windows_uninstall_is_answered_yes_twice_and_must_leave_nothing():
 def test_the_mac_jobs_run_their_commands_in_the_bash_macos_ships():
     # bash 3.2, which the Mac's scripts are written for and a new Mac's Terminal runs; the
     # runner's own bash first on its PATH is a newer one.
-    for job_name in ("mac-scripts",):
+    for job_name in ("mac-scripts", "mac-install"):
         found = job("installers.yml", job_name)
         assert found["runs-on"] == "macos-latest"
         assert found["defaults"]["run"]["shell"] == "/bin/bash --noprofile --norc -eo pipefail {0}"
@@ -272,3 +272,34 @@ def test_every_mac_module_is_imported_by_the_same_check_as_the_pcs():
     pc = step(job("installers.yml", "windows-scripts"), "Every PC module imports")["run"]
     assert _import_check(imports["run"]) == _import_check(pc)
     assert len(list((ROOT / "voice_assistant").glob("mac_*.py"))) >= 10
+
+
+def test_the_mac_install_says_what_a_green_tick_doesnt_prove():
+    notice = step(job("installers.yml", "mac-install"), "What this job can't prove")["run"]
+    assert "::notice" in notice and "permissions" in notice and "dialog" in notice
+
+
+def test_the_mac_install_wants_the_python_install_sh_insists_on_and_runs_the_real_scripts():
+    found = job("installers.yml", "mac-install")
+    install = (ROOT / "scripts/mac/install.sh").read_text()
+    wanted = re.search(r"^python=(/Library/Frameworks/\S+)$", install, re.M).group(1)
+    assert f"python={wanted}\n" in step(found, "python.org's Python 3.13, where install.sh looks for it")["run"]
+    text = runs(found)
+    # install.sh twice (the second run is a repair), check_app.sh, then uninstall.sh twice.
+    assert text.count('/bin/bash scripts/mac/install.sh --source "$GITHUB_WORKSPACE" < /dev/null') == 2
+    assert "/bin/bash scripts/mac/check_app.sh" in text
+    assert text.count("/bin/bash scripts/mac/uninstall.sh") == 2
+    # Never setup.sh, which asks for a password and starts Nova; never Nova or its agents.
+    assert "setup.sh" not in text and "launchctl kickstart" not in text
+    assert not re.search(r"(^|[;&|]|then|do)\s*open\s", text, re.M)
+
+
+def test_the_mac_uninstall_is_answered_yes_twice_and_must_leave_nothing():
+    found = job("installers.yml", "mac-install")
+    assert "printf 'y\\ny\\n' | /bin/bash scripts/mac/uninstall.sh" in step(found, "uninstall.sh removes it, told to remove everything")["run"]
+    gone = step(found, "Nothing of Nova's is left, and Python 3.13 is")["run"]
+    for place in ('"$HOME/Applications/Nova.app"', '"$HOME/Library/Application Support/Nova"', '"$HOME/Library/LaunchAgents/$label.plist"'):
+        assert place in gone, place
+    again = step(found, "uninstall.sh again finds nothing to remove")["run"]
+    nothing = "Nova isn't installed for this user, so there is nothing to remove."
+    assert nothing in (ROOT / "scripts/mac/uninstall.sh").read_text() and nothing in again
