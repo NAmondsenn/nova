@@ -417,22 +417,78 @@ def test_a_song_looked_up_once_is_kept(make_player):
 
 # Making way for Nova
 
-def test_request_while_talking_waits_for_the_hold(make_player):
+def test_request_while_talking_goes_in_paused_and_starts_after(make_player):
     answers = {"search3": {"searchResult3": {"song": [song(1)]}}}
     player, satellite = make_player(state(), answers=answers)
     player.pause_for_speech()
     assert satellite.asked == [("pause", {})] and player.was_playing()
     satellite.push(state(playing=False))
-    # Not under the reply: kept, and said as if it had started.
+    # Sent now, so the reply is what Feishin did, but left paused: not under the reply.
     assert player.play("Song 1 by Band") == {"success": True, "message": "Playing Song 1 by Band"}
-    assert satellite.asked == [("pause", {})]
+    assert satellite.asked == [("pause", {}),
+                               ("play_songs", {"ids": ["s1"], "index": 0, "position": 0.0, "paused": True})]
     player.resume_after_speech()
-    # The song asked for, not the music which was paused.
-    assert satellite.asked == [("pause", {}), ("play_songs", {"ids": ["s1"], "index": 0, "position": 0.0})]
+    # The song asked for, started once Nova has finished.
+    assert satellite.actions() == ["pause", "play_songs", "resume"]
+
+    # The liked songs, for "play" with Feishin open and nothing queued, go in the same way.
+    player, satellite = make_player(state(ids=(), playing=False),
+                                    answers={"getStarred2": {"starred2": {"song": [song(7)]}}})
+    player.pause_for_speech()
+    assert player.play() == {"success": True, "message": "Playing your liked songs"}
+    assert satellite.asked == [("play_songs", {"ids": ["s7"], "index": 0, "position": 0.0, "paused": True})]
+    player.resume_after_speech()
+    assert satellite.actions() == ["play_songs", "resume"]
+
+
+def test_request_while_talking_feishin_couldnt_take_says_so(make_player):
+    # Nova says what went wrong rather than "Playing ...", and nothing starts after.
+    answers = {"search3": {"searchResult3": {"song": [song(1)]}}}
+    player, satellite = make_player(state(), answers=answers)
+    player.pause_for_speech()
+    satellite.answer = lambda action, fields: {"ok": action != "play_songs", "problem": "failed"}
+    assert player.play("Song 1 by Band") == {"success": False, "message": NO_ANSWER}
+    player.resume_after_speech()
+    assert satellite.actions() == ["pause", "play_songs"]
 
 
 LONG = {"queue": LIBRARY[:250], "unshuffled": LIBRARY[:250], "index": 150, "position": 42.0, "repeat": "off",
         "shuffle": False}
+
+
+def test_a_long_queue_while_talking_goes_in_paused(make_player):
+    player, satellite = make_player(state(playing=False))
+    player.pause_for_speech()
+    assert player.take_over(LONG) == {"success": True, "message": "Playing"}
+    assert satellite.asked[:5] == [
+        ("play_songs", {"ids": [s["id"] for s in LIBRARY[:100]], "index": 0, "position": 0.0, "paused": True}),
+        ("add_songs", {"ids": [s["id"] for s in LIBRARY[100:200]]}),
+        ("add_songs", {"ids": [s["id"] for s in LIBRARY[200:250]]}),
+        ("jump", {"index": 150}),
+        ("seek", {"position": 42.0}),
+    ]
+    assert "resume" not in satellite.actions()
+    player.resume_after_speech()
+    assert satellite.actions()[-1] == "resume" and satellite.actions().count("resume") == 1
+
+
+def test_nova_finishing_while_songs_go_in_paused_starts_them_once_in(make_player):
+    answers = {"search3": {"searchResult3": {"song": [song(1)]}}}
+    player, satellite = make_player(state(playing=False), answers=answers)
+    player.pause_for_speech()
+
+    def answer(action, fields):
+        if action == "play_songs":
+            player.resume_after_speech()
+            # Not started under the songs still going in.
+            assert "resume" not in satellite.actions()
+        return {"ok": True}
+
+    satellite.answer = answer
+    assert player.play("Song 1 by Band") == {"success": True, "message": "Playing Song 1 by Band"}
+    # Nothing else will start them, so they're started as soon as they're in.
+    assert satellite.actions() == ["play_songs", "resume"]
+    assert player.hold_for_speech() is False
 
 
 def test_a_pause_while_a_long_queue_goes_in_keeps_it_paused(make_player):
@@ -507,7 +563,7 @@ def test_skip_and_previous_while_talking_wait_for_the_hold(make_player):
     player.skip()
     player.play("Song 1 by Band")
     player.resume_after_speech()
-    assert satellite.actions() == ["pause", "play_songs"]
+    assert satellite.actions() == ["pause", "play_songs", "resume"]
     player, satellite = make_player(state())
     player.pause_for_speech()
     player.skip()
@@ -531,11 +587,11 @@ def test_hold_for_speech_keeps_it_to_the_end(make_player):
     executor = SimpleNamespace(conversation=SimpleNamespace(on_at=lambda name: True), satellite=satellite)
     player.pause_for_speech()
     reply = ActionExecutor._until_the_conversation_ends(executor, player, player.play("Song 1 by Band"))
-    # Kept for the conversation's end, not played quietly under it.
+    # In Feishin, but paused for the conversation's end, not played quietly under it.
     assert reply == {"success": True, "message": PLAY_WHEN_DONE}
-    assert satellite.asked == []
+    assert satellite.asked == [("play_songs", {"ids": ["s1"], "index": 0, "position": 0.0, "paused": True})]
     player.resume_after_speech()
-    assert satellite.actions() == ["play_songs"]
+    assert satellite.actions() == ["play_songs", "resume"]
 
 
 def test_hold_for_speech_pauses_feishin_playing_outside_a_hold(make_player):
@@ -557,7 +613,8 @@ def test_cancel_resume_drops_what_was_kept(make_player):
     player.play("Song 1 by Band")
     player.cancel_resume()
     player.resume_after_speech()
-    assert satellite.asked == [("pause", {})]
+    # In Feishin, as said, but left paused.
+    assert satellite.actions() == ["pause", "play_songs"]
 
 
 def test_pause_for_speech_leaves_paused_music_paused(make_player):
@@ -654,16 +711,16 @@ def test_hand_over_that_cant_pause_feishin_moves_nothing(make_player):
     assert player.has_music()
 
 
-def test_take_over_while_talking_waits_for_the_hold(make_player):
+def test_take_over_while_talking_starts_after_the_hold(make_player):
     player, satellite = make_player(state(ids=(), playing=False))
     player.pause_for_speech()
     handed = {"queue": [song(1), song(2)], "unshuffled": [song(1), song(2)], "index": 1, "position": 3.0,
               "repeat": "off", "shuffle": False}
     assert player.take_over(handed) == {"success": True, "message": "Playing"}
-    assert satellite.asked == []
-    player.resume_after_speech()
-    assert satellite.asked == [("play_songs", {"ids": ["s1", "s2"], "index": 1, "position": 3.0}),
+    assert satellite.asked == [("play_songs", {"ids": ["s1", "s2"], "index": 1, "position": 3.0, "paused": True}),
                                ("repeat", {"mode": "off"}), ("shuffle", {"on": False})]
+    player.resume_after_speech()
+    assert satellite.actions() == ["play_songs", "repeat", "shuffle", "resume"]
 
 
 # Feishin gone, and failing
