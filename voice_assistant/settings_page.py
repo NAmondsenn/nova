@@ -2964,7 +2964,7 @@ class SettingsPage:
             # Removed since.
             return missing
         logger.info(f"Settings page: {who} made the {name} satellite the default")
-        return {"success": True, "message": f"{self._named(name)} is the default now."}
+        return {"success": True, "message": f"Saved. {self._named(name)} is the default now."}
 
     def set_travels(self, name, on, who: str) -> Dict:
         """
@@ -3001,7 +3001,7 @@ class SettingsPage:
                     f"travel with the user")
         named = self._named(name)
         return {"success": True,
-                "message": f"{named} travels with you now." if on else f"{named} stays at home now."}
+                "message": f"Saved. {named} travels with you now." if on else f"Saved. {named} stays at home now."}
 
     def set_called(self, name, called, who: str) -> Dict:
         """
@@ -3067,9 +3067,9 @@ class SettingsPage:
             return {"success": False, "message": COULDNT_SAVE}
         if not given:
             logger.info(f"Settings page: {who} cleared the other names of the {name} satellite")
-            return {"success": True, "message": f"{named} has no other names now."}
+            return {"success": True, "message": f"Saved. {named} has no other names now."}
         logger.info(f"Settings page: {who} gave the {name} satellite the other names {given!r}")
-        return {"success": True, "message": f"{named} is also called {satellite_names.listed(given, 'and')}."}
+        return {"success": True, "message": f"Saved. {named} is also called {satellite_names.listed(given, 'and')}."}
 
     def set_opens(self, name, on, who: str) -> Dict:
         """
@@ -3099,7 +3099,8 @@ class SettingsPage:
         logger.info(f"Settings page: {who} {'let' if on else 'stopped'} the {name} satellite "
                     f"{'open' if on else 'opening'} things")
         named = self._named(name)
-        return {"success": True, "message": f"{named} opens things now." if on else f"{named} won't open things now."}
+        return {"success": True,
+                "message": f"Saved. {named} opens things now." if on else f"Saved. {named} won't open things now."}
 
     def set_ready_sound(self, name, on, who: str) -> Dict:
         """
@@ -3129,7 +3130,8 @@ class SettingsPage:
         logger.info(f"Settings page: {who} switched {'on' if on else 'off'} the sound when the {name} satellite is ready")
         named = self._named(name)
         return {"success": True,
-                "message": f"{named} plays a sound when it's ready." if on else f"{named} won't play a sound when it's ready."}
+                "message": (f"Saved. {named} plays a sound when it's ready." if on
+                            else f"Saved. {named} won't play a sound when it's ready.")}
 
     def set_music_in(self, name, value, who: str) -> Dict:
         """
@@ -3172,7 +3174,7 @@ class SettingsPage:
             session.send_state()
         logger.info(f"Settings page: {who} set the {name} satellite to play its music in {value}")
         return {"success": True,
-                "message": f"{self._named(name)} plays its music in {'Feishin' if value == 'feishin' else 'Nova'} now."}
+                "message": f"Saved. {self._named(name)} plays its music in {'Feishin' if value == 'feishin' else 'Nova'} now."}
 
     def set_shortcut(self, name, text, who: str) -> Dict:
         """
@@ -3211,9 +3213,9 @@ class SettingsPage:
             session.send_state()
         if chosen is None:
             logger.info(f"Settings page: {who} took away the shortcut of the {name} satellite")
-            return {"success": True, "message": f"{self._named(name)} has no shortcut now."}
+            return {"success": True, "message": f"Saved. {self._named(name)} has no shortcut now."}
         logger.info(f"Settings page: {who} set the shortcut of the {name} satellite to {written}")
-        return {"success": True, "message": f"{self._named(name)} listens on {shortcut.shown(chosen)} now."}
+        return {"success": True, "message": f"Saved. {self._named(name)} listens on {shortcut.shown(chosen)} now."}
 
     def set_app_names(self, name, text, who: str) -> Dict:
         """
@@ -3265,9 +3267,9 @@ class SettingsPage:
             return {"success": False, "message": COULDNT_SAVE}
         if not given:
             logger.info(f"Settings page: {who} cleared the app names of the {name} satellite")
-            return {"success": True, "message": f"{self._named(name)} has no other names for apps now."}
+            return {"success": True, "message": f"Saved. {self._named(name)} has no other names for apps now."}
         logger.info(f"Settings page: {who} gave the {name} satellite {len(given)} other names for apps")
-        return {"success": True, "message": f"{self._named(name)} has {len(given)} other names for apps."}
+        return {"success": True, "message": f"Saved. {self._named(name)} has {len(given)} other names for apps."}
 
     def set_pc(self, name, device, who: str) -> Dict:
         """
@@ -3305,7 +3307,7 @@ class SettingsPage:
             logger.error(f"Settings page: couldn't save which PC the {name} satellite is: {e}")
             return {"success": False, "message": COULDNT_SAVE}
         logger.info(f"Settings page: {who} chose which PC the {name} satellite is")
-        return {"success": True, "message": f"{self._named(name)} is the {chosen['name']} PC now."}
+        return {"success": True, "message": f"Saved. {self._named(name)} is the {chosen['name']} PC now."}
 
     # The clock displays. Their file keeps its own lock, as the satellites' passwords
     # do, so none of these holds _saving either. See docs/decisions/0013.
@@ -3746,7 +3748,8 @@ class SettingsPage:
             return {"success": False, "message": COULDNT_SAVE}
         logger.info(f"Settings page: {who} {'let' if on else 'stopped'} the {name} satellite approve")
         named = self._named(name)
-        return {"success": True, "message": f"{named} can approve now." if on else f"{named} won't be asked to approve now."}
+        return {"success": True,
+                "message": f"Saved. {named} can approve now." if on else f"Saved. {named} won't be asked to approve now."}
 
     # The page's password, for NPM
 
