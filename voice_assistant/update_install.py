@@ -27,6 +27,7 @@ import io
 import json
 import logging
 import os
+import plistlib
 import re
 import shutil
 import subprocess
@@ -70,6 +71,11 @@ AGENT_STANDINGS = {1: "on", 2: "off", 3: "missing"}
 # What the page says he has to do when the update agent is switched off, which no deploy mends.
 UPDATES_SWITCHED_OFF = ("Nova's updates are switched off on the Mac. Switch Nova on in System Settings, General, "
                         "Login Items, under Allow in the Background, then press Update Nova again.")
+
+# What the page says when the code the brain sent would give this Mac's Nova another id: the
+# brain is on code from before the Mac's, which is his to put right, on the brain.
+BRAIN_IS_OLDER = ("This Mac's Nova is newer than the brain's, and the brain's can't be installed over it. "
+                  "Update the brain, then press Update Nova again.")
 
 # The scheduled task which runs the helper.
 UPDATE_TASK = "Nova update"
@@ -286,13 +292,59 @@ def install_mac_zip(project: str, folder: str, version: str, previous: Optional[
         uid: The user whose agent it is; the running user's if None.
 
     Raises:
-        InstallRefused: If the zip isn't a zip of that commit, can't be written, or the
-            agent won't start. Nothing of the attempt is left in the folder.
+        InstallRefused: If the zip isn't a zip of that commit, can't be written, holds code
+            which would give Nova another id (see _refuse_another_id), or the agent won't
+            start. Nothing of the attempt is left in the folder.
     """
     if uid is None:
         uid = os.getuid()
-    _unpack_and_start(folder, version, previous, archive, MAC_SCRIPTS, MAC_HELPER_FILES,
-                      lambda: _start_agent(run, uid))
+
+    def start():
+        _refuse_another_id(os.path.join(folder, "new"))
+        _start_agent(run, uid)
+
+    _unpack_and_start(folder, version, previous, archive, MAC_SCRIPTS, MAC_HELPER_FILES, start)
+
+
+def _id_it_would_give(new: str) -> Optional[str]:
+    """
+    Args:
+        new: The folder holding the code an update brought.
+
+    Returns:
+        What its scripts/mac/Info.plist has for Nova.app's id: an id, if its installer knows
+        only that one; mac_identity.PLACEHOLDER, if it keeps whichever id the Mac has; or None
+        if the file can't be read, which that code's own installer will say.
+    """
+    try:
+        with open(os.path.join(new, "scripts", "mac", "Info.plist"), "rb") as file:
+            written = plistlib.load(file).get("CFBundleIdentifier")
+    except Exception:
+        return None
+    return written if isinstance(written, str) else None
+
+
+def _refuse_another_id(new: str) -> None:
+    """
+    Refuses code whose installer would build Nova.app under an id which isn't this Mac's own.
+    macOS keeps the microphone, Accessibility and Automation grants under the id, so that
+    install would cost Nova all three with nobody at the Mac, and leave two sets of agents.
+    It happens only one way: the Mac was installed from code newer than its brain's, which
+    names one id alone, and the brain offers its own.
+
+    Args:
+        new: The folder holding the code the update brought.
+
+    Raises:
+        InstallRefused: If that code names an id and it isn't the id in use.
+    """
+    written = _id_it_would_give(new)
+    if written is None or written == mac_identity.PLACEHOLDER or written == mac_identity.id_in_use():
+        return
+    logger.warning("The update's code builds Nova.app under an id which isn't this Mac's, so it isn't installed")
+    # Nothing to run anywhere: it is the brain which needs updating.
+    raise InstallRefused("The brain's code would give Nova on the Mac another identity.",
+                         {"why": BRAIN_IS_OLDER, "command": ""})
 
 
 def _unpack_and_start(folder: str, version: str, previous: Optional[str], archive: bytes, scripts: str,

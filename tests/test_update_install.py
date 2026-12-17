@@ -288,6 +288,56 @@ def test_a_mac_zip_of_the_right_commit_is_unpacked_and_the_agent_kicked(tmp_path
     assert not [n for n in os.listdir(folder) if n.endswith(".tmp")]
 
 
+def mac_tree(bundle_id):
+    """A zip's files for code whose Nova.app is built from an Info.plist giving this id."""
+    plist = ('<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict>\n\t<key>CFBundleIdentifier</key>\n'
+             f'\t<string>{bundle_id}</string>\n</dict>\n</plist>\n')
+    return {"satellite.py": "x", "scripts/mac/Info.plist": plist}
+
+
+def test_a_mac_refuses_code_whose_installer_would_give_nova_another_id(tmp_path, mac_scripts, monkeypatch):
+    # A brain on code from before the Mac's sends that code, whose install.sh knows one id
+    # alone: it would build a Nova.app macOS had never seen, with nobody there to give it the
+    # microphone again, and leave a second set of agents. Refused before anything is started.
+    from voice_assistant import mac_identity
+
+    monkeypatch.setattr(mac_identity, "id_in_use", lambda: "org.example.nova")
+    version = "a" * 40
+    folder = tmp_path / "update"
+    run = AgentRuns()
+    with pytest.raises(update_install.InstallRefused) as refused:
+        update_install.install_mac_zip("p", str(folder), version, None, make_zip(version, mac_tree("org.example.before")),
+                                       run=run, uid=501)
+    assert refused.value.reason == "The brain's code would give Nova on the Mac another identity."
+    assert refused.value.needs_you == {
+        "why": "This Mac's Nova is newer than the brain's, and the brain's can't be installed over it. "
+               "Update the brain, then press Update Nova again.", "command": ""}
+    assert run.calls == []
+    assert not (folder / "new").exists() and not (folder / "job.json").exists()
+
+
+@pytest.mark.parametrize("written", ["org.example.nova", "@NOVA_BUNDLE_ID@"])
+def test_a_mac_takes_code_which_keeps_its_id(tmp_path, mac_scripts, monkeypatch, written):
+    # Code whose Info.plist leaves the id to be filled in keeps whichever the Mac has, and
+    # code from before which names the very id the Mac goes by changes nothing either.
+    from voice_assistant import mac_identity
+
+    assert mac_identity.PLACEHOLDER == "@NOVA_BUNDLE_ID@"
+    monkeypatch.setattr(mac_identity, "id_in_use", lambda: "org.example.nova")
+    version = "a" * 40
+    run = AgentRuns()
+    update_install.install_mac_zip("p", str(tmp_path / "update"), version, None, make_zip(version, mac_tree(written)),
+                                   run=run, uid=501)
+    assert run.calls == [["launchctl", "kickstart", f"gui/501/{update_install.UPDATE_AGENT}"]]
+
+
+def test_the_trees_own_code_is_code_which_keeps_a_macs_id():
+    from voice_assistant import mac_identity
+
+    plist = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "mac", "Info.plist")
+    assert update_install._id_it_would_give(os.path.dirname(os.path.dirname(os.path.dirname(plist)))) == mac_identity.PLACEHOLDER
+
+
 def test_a_mac_zip_of_another_commit_is_refused_and_runs_nothing(tmp_path, mac_scripts):
     folder = tmp_path / "update"
     run = AgentRuns()
