@@ -1,0 +1,329 @@
+"""
+Make Sounds.
+
+Makes candidates for Nova's sounds - the chime which stands in for "Okay." and the volume
+beep - from sums alone: sine waves, their overtones, and the envelopes which shape them. No
+recording and no other file goes into them, so Nova can say exactly how each was made.
+
+There are two or three candidates of each sound, to choose between by ear, each picked by a
+letter: candidate("success_chime", "a") is its samples and wav() the file they make.
+
+It needs numpy and nothing else, and it plays nothing. There is no clock and no chance in
+it, so a sound can be made again whenever it is wanted. (The same machine gives the same
+bytes every time; numpy's sums round differently on an ARM processor and an Intel one,
+which can move a sample by one level out of 65,536.)
+
+Each candidate is as long as the sound it replaces and as loud, so the volumes already set
+mean what they did - see SOUNDS and loudness().
+"""
+
+import functools
+import math
+import struct
+from typing import Callable, Dict, NamedTuple, Optional, Sequence, Tuple
+
+import numpy as np
+
+# Every sound of Nova's is 48,000 samples a second, one channel, 16 bits.
+RATE = 48000
+
+# No sample is louder than this share of full scale (1 dB under it), which leaves room
+# for a speaker at another rate to resample the sound without clipping it.
+PEAK_CEILING = 10 ** (-1 / 20)
+
+# What a file says made it, in its own header - as the sounds these replace said only
+# that ffmpeg had converted them from something else.
+MADE_BY = "Nova, scripts/make_sounds.py"
+
+
+def _pitch(semitones: int) -> float:
+    """The frequency so many semitones above the A at 440 Hz, in equal temperament."""
+    return 440.0 * 2 ** (semitones / 12)
+
+
+# The notes used. The five sounds made for Nova before these are each a rising or falling
+# fifth of plain tones: A4 and E5 (ready), C5 and G5 (the microphone on and off), E5 and
+# B5 (listening, and not heard). These keep to those notes and their octaves.
+A4, C5, E5, G5, A5, B5 = (_pitch(semitones) for semitones in (0, 3, 7, 10, 12, 14))
+C6, E6, G6 = (_pitch(semitones) for semitones in (15, 19, 22))
+
+# What a note is made of: each overtone as a multiple of the note's frequency, and its
+# height as a share of the note's own.
+#
+# A plain tone with a faint octave over it, which is what Nova's own five sounds are
+# (their octave measures 16 to 24 dB under the note).
+_PLAIN = ((1, 1.0), (2, 0.12))
+# A struck bar, as on a marimba or a vibraphone, whose makers tune its first overtone to
+# two octaves over the note. In a ringing note the overtones die sooner than the note
+# (see _note), which leaves the knock of the mallet at its start and a plain tone after.
+_BAR = ((1, 1.0), (4, 0.25), (10, 0.05))
+
+
+def _track(seconds: float) -> np.ndarray:
+    """Silence of a length, to lay notes on."""
+    return np.zeros(int(round(seconds * RATE)))
+
+
+def _lay(track: np.ndarray, at: float, sound: np.ndarray, share: float = 1.0) -> None:
+    """Adds a sound to a track, starting so many seconds in."""
+    start = int(round(at * RATE))
+    track[start:start + len(sound)] += share * sound
+
+
+def _shape(count: int, attack: float, release: float) -> np.ndarray:
+    """
+    A sound's rise and fall: up from nothing over the attack and back down to nothing over
+    the release, each half a cosine wave, so it neither starts nor stops with a click.
+
+    Args:
+        count: How many samples the sound has.
+        attack: Seconds it rises over.
+        release: Seconds it falls over, at its end.
+    """
+    shape = np.ones(count)
+    rise = int(round(attack * RATE))
+    fall = int(round(release * RATE))
+    shape[:rise] *= 0.5 - 0.5 * np.cos(np.pi * np.arange(rise) / rise)
+    shape[count - fall:] *= 0.5 + 0.5 * np.cos(np.pi * (np.arange(fall) + 1) / fall)
+    return shape
+
+
+def _note(frequency: float, seconds: float, overtones: Sequence[Tuple[float, float]] = _PLAIN,
+          attack: float = 0.004, ring: Optional[float] = None, release: float = 0.02) -> np.ndarray:
+    """
+    One note.
+
+    Args:
+        frequency: Its pitch, in Hz.
+        seconds: How long it lasts, from nothing to nothing.
+        overtones: What it is made of - see _PLAIN.
+        attack: Seconds it rises over.
+        ring: For a struck note, the seconds in which it dies to about a third (1/e) of
+            its height. An overtone at so many times the note's frequency dies that many
+            times sooner, as the overtones of a struck bar or bell do. None holds the
+            note steady instead.
+        release: Seconds it falls to nothing over, at its end.
+
+    Returns:
+        The samples, the note itself at a height of 1 before it dies away.
+    """
+    time = np.arange(int(round(seconds * RATE))) / RATE
+    note = np.zeros(len(time))
+    for multiple, share in overtones:
+        wave = share * np.sin(2 * np.pi * frequency * multiple * time)
+        if ring is not None:
+            wave *= np.exp(-time * multiple / ring)
+        note += wave
+    return note * _shape(len(time), attack, release)
+
+
+def _swept(frequencies: np.ndarray, attack: float, ring: Optional[float], release: float) -> np.ndarray:
+    """
+    A plain tone whose pitch moves, without a break in its wave.
+
+    Args:
+        frequencies: Its pitch at each sample, in Hz.
+        attack: Seconds it rises over.
+        ring: The seconds in which it dies to about a third, or None to hold it steady.
+        release: Seconds it falls to nothing over, at its end.
+    """
+    time = np.arange(len(frequencies)) / RATE
+    tone = np.sin(2 * np.pi * np.cumsum(frequencies) / RATE)
+    if ring is not None:
+        tone *= np.exp(-time / ring)
+    return tone * _shape(len(time), attack, release)
+
+
+# The chime which stands in for "Okay.", many times a day: short, soft, and nothing to
+# tire of. It mustn't be taken for the two rising notes of the microphone coming on (C5
+# to G5) or of Nova listening (E5 to B5).
+
+def _success_bell() -> np.ndarray:
+    track = _track(0.53)
+    _lay(track, 0.01, _note(A5, 0.5, _PLAIN, ring=0.085, release=0.06))
+    return track
+
+
+def _success_step() -> np.ndarray:
+    track = _track(0.53)
+    _lay(track, 0.01, _note(C6, 0.075, _PLAIN, ring=0.085))
+    _lay(track, 0.085, _note(E6, 0.42, _PLAIN, ring=0.075, release=0.06))
+    return track
+
+
+def _success_drop() -> np.ndarray:
+    track = _track(0.53)
+    # The pitch climbs a fifth, from A5 to E6, in its first 45 thousandths of a second.
+    time = np.arange(int(round(0.16 * RATE))) / RATE
+    frequencies = A5 * (E6 / A5) ** np.minimum(time / 0.045, 1.0)
+    _lay(track, 0.01, _swept(frequencies, attack=0.003, ring=0.03, release=0.03))
+    return track
+
+
+# The volume beep, played at the volume just set, as its measure. Dragging a slider stops
+# one beep with the next (see Session.boop), so each starts at once and is loudest first.
+# All are between 780 and 1,320 Hz, where small speakers and quiet settings both carry.
+
+def _volume_beep() -> np.ndarray:
+    track = _track(0.82)
+    _lay(track, 0.01, _note(A5, 0.18, _PLAIN, attack=0.008, release=0.015))
+    return track
+
+
+def _volume_pips() -> np.ndarray:
+    track = _track(0.82)
+    for at in (0.01, 0.13):
+        _lay(track, at, _note(E6, 0.07, _PLAIN, attack=0.005, release=0.012))
+    return track
+
+
+def _volume_bar() -> np.ndarray:
+    track = _track(0.82)
+    _lay(track, 0.01, _note(G5, 0.75, _BAR, ring=0.16, release=0.1))
+    return track
+
+
+class Candidate(NamedTuple):
+    """One way a sound could be made, to choose between by ear."""
+    letter: str
+    make: Callable[[], np.ndarray]
+    # What a listener hears, and why it suits the sound's job.
+    what: str
+    why: str
+
+
+class Sound(NamedTuple):
+    """One of Nova's sounds, and what its candidates keep to."""
+    # What it is for.
+    job: str
+    # Its length in seconds.
+    seconds: float
+    # How loud it is, and the length of the stretch that is taken over - see loudness().
+    loud: float
+    over: float
+    candidates: Tuple[Candidate, ...]
+
+
+# The lengths and loudnesses are those of the files these replace (sounds/ as it was on
+# 17 December 2026, measured with loudness() below), so each plays for as long and as loud
+# as before at the volumes already set. A short sound's loudness is taken over its loudest
+# eighth of a second, which is about how long the ear takes to judge one.
+SOUNDS: Dict[str, Sound] = {
+    "success_chime": Sound(
+        'Stands in for "Okay." when something was done.',
+        0.53, -17.5, 0.125, (
+            Candidate("a", _success_bell,
+                      "One soft bell note which dies away in half a second.",
+                      "One note is the least there is to tire of, many times a day."),
+            Candidate("b", _success_step,
+                      "Two quick high notes, the second a step up: a small ta-da.",
+                      "It sounds finished. It is higher and closer together than the two notes of "
+                      "the microphone coming on, so the two aren't mixed up."),
+            Candidate("c", _success_drop,
+                      "A drop of water: one short blip which slides upwards, with no ring.",
+                      "The shortest and driest, over in a tenth of a second."),
+        )),
+    "volume_beep": Sound(
+        "Played at the volume just set, to show how loud that is.",
+        0.82, -10.3, 0.125, (
+            Candidate("a", _volume_beep,
+                      "One plain, steady beep, a sixth of a second long.",
+                      "A steady note is the easiest to judge a volume by, and it comes at once, so "
+                      "dragging a slider loses none of it."),
+            Candidate("b", _volume_pips,
+                      "Two short high pips.",
+                      "Higher and sharper, so it is easier to catch with the volume very low."),
+            Candidate("c", _volume_bar,
+                      "One soft wooden note which rings for half a second.",
+                      "The gentlest. The volume is judged by its start, which is its loudest part."),
+        )),
+}
+
+
+def _a_weighting(frequencies: np.ndarray) -> np.ndarray:
+    """
+    How much the ear makes of each frequency beside one at 1,000 Hz: the A-weighting curve
+    of sound level meters, which turns down the low notes (and the very high) that are
+    heard as quieter than they measure.
+    """
+    squares = frequencies.astype(np.float64) ** 2
+    weights = (12194.0 ** 2 * squares ** 2) / (
+        (squares + 20.6 ** 2) * np.sqrt((squares + 107.7 ** 2) * (squares + 737.9 ** 2)) * (squares + 12194.0 ** 2))
+    return weights * 10 ** (2.0 / 20)
+
+
+def loudness(samples: np.ndarray, over: float) -> float:
+    """
+    How loud a sound is: the A-weighted level of its loudest stretch of a length.
+
+    Args:
+        samples: The sound, as floats where full scale is 1.
+        over: The length of the stretch, in seconds. Twenty-five stretches are tried
+            across each such length.
+
+    Returns:
+        The level in dB, where a full-scale sine wave at 1,000 Hz is -3.
+    """
+    spectrum = np.fft.rfft(samples) * _a_weighting(np.fft.rfftfreq(len(samples), 1 / RATE))
+    power = np.concatenate([[0.0], np.cumsum(np.fft.irfft(spectrum, len(samples)) ** 2)])
+    stretch = min(len(samples), int(round(over * RATE)))
+    starts = np.arange(0, len(samples) - stretch + 1, max(1, stretch // 25))
+    return 10 * math.log10(max(((power[starts + stretch] - power[starts]) / stretch).max(), 1e-12))
+
+
+@functools.lru_cache(maxsize=None)
+def candidate(name: str, letter: str) -> np.ndarray:
+    """
+    A candidate, finished: as long as its sound should be, and as loud.
+
+    Args:
+        name: Which sound, one of SOUNDS.
+        letter: Which candidate of it.
+
+    Returns:
+        Its samples as 16-bit integers, not to be written to.
+
+    Raises:
+        ValueError: If there is no such sound or candidate, or the candidate can't be made
+            as loud as its sound should be without passing PEAK_CEILING.
+    """
+    if name not in SOUNDS:
+        raise ValueError(f"There is no sound called {name}. The sounds are {', '.join(SOUNDS)}.")
+    sound = SOUNDS[name]
+    made = [one for one in sound.candidates if one.letter == letter]
+    if not made:
+        letters = ", ".join(one.letter for one in sound.candidates)
+        raise ValueError(f"There is no {name} {letter}. Its candidates are {letters}.")
+    samples = made[0].make()
+    if len(samples) != int(round(sound.seconds * RATE)):
+        raise ValueError(f"{name} {letter} is {len(samples) / RATE} seconds long, not {sound.seconds}.")
+    samples = samples * 10 ** ((sound.loud - loudness(samples, sound.over)) / 20)
+    if np.abs(samples).max() > PEAK_CEILING:
+        raise ValueError(f"{name} {letter} can't be as loud as {sound.loud} dB without clipping.")
+    finished = np.round(samples * 32767).astype("<i2")
+    finished.setflags(write=False)
+    return finished
+
+
+def _chunk(kind: bytes, data: bytes) -> bytes:
+    """One chunk of a WAV file: its kind, length and data, padded to an even length."""
+    return kind + struct.pack("<I", len(data)) + data + b"\x00" * (len(data) % 2)
+
+
+def wav(samples: np.ndarray, title: str) -> bytes:
+    """
+    A WAV file, written with struct only.
+
+    Args:
+        samples: The sound, as 16-bit integers.
+        title: What the file says it is, like "success_chime.a".
+
+    Returns:
+        The file's bytes: 48,000 Hz, one channel, 16 bits, with the title and MADE_BY in its
+        header (a LIST chunk, where ffmpeg left its name in the files these replace).
+    """
+    form = struct.pack("<HHIIHH", 1, 1, RATE, RATE * 2, 2, 16)
+    told = b"INFO" + b"".join(_chunk(kind, text.encode("ascii") + b"\x00")
+                              for kind, text in ((b"INAM", title), (b"ISFT", MADE_BY)))
+    body = b"WAVE" + _chunk(b"fmt ", form) + _chunk(b"LIST", told) + _chunk(b"data", samples.astype("<i2").tobytes())
+    return b"RIFF" + struct.pack("<I", len(body)) + body
