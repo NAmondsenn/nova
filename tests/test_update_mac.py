@@ -139,6 +139,9 @@ ADHOC = ("Nova.app was rebuilt, so the Mac needs its permissions again. Open Nov
          "Under Accessibility, remove Nova with the minus button and add it with +, or run this there.")
 # What clears the Accessibility entry macOS no longer honours, for the id the Nova.app on this Mac goes by.
 ADHOC_COMMAND = f"tccutil reset Accessibility {ID}"
+# What he is told to do when only the installer can mend the Mac, and the command for it.
+RUN_AGAIN = "Run Nova's installer again on that Mac, from the folder Nova's code is in."
+INSTALLER = "bash scripts/mac/setup.sh"
 NO_CONFIRM = "The new code didn't reconnect to the brain within 3 minutes, so it was taken back."
 
 
@@ -286,7 +289,7 @@ def test_a_signing_failure_takes_back_with_its_own_note(tmp_path):
     mac.assert_old()
     for name in ("result.json", "failed.json"):
         assert mac.result(name) == {"version": NEW, "ok": False, "error": SIGNING,
-                                    "needs_you": [{"why": SIGNING, "command": "bash scripts/deploy_mac.sh"}]}
+                                    "needs_you": [{"why": f"{SIGNING} {RUN_AGAIN}", "command": INSTALLER}]}
     assert len(mac.calls("launchctl")) == 1 and mac.running.exists()
     mac.assert_cleaned()
 
@@ -578,7 +581,7 @@ def test_a_failed_take_back_says_what_to_run(tmp_path):
     mac.run()
     why = "The new code couldn't be taken back."
     assert mac.result() == {"version": NEW, "ok": False, "error": why,
-                            "needs_you": [{"why": why, "command": "bash scripts/deploy_mac.sh"}]}
+                            "needs_you": [{"why": f"{why} {RUN_AGAIN}", "command": INSTALLER}]}
     # Whatever is there is started: with Nova.app gone no agent can be named from it, so it is opened.
     assert len(mac.calls("launchctl")) == 1 and mac.calls("open") == [f"open {mac.bundle}"]
     assert mac.running.exists()

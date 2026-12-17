@@ -582,7 +582,7 @@ def test_a_deploy_falls_back_to_ad_hoc_and_marks_it(tmp_path):
     assert any(call.startswith("codesign --force --sign -") for call in mac.calls())
     assert mac.adhoc.exists()
     assert "Nova.app rebuilt, signed: adhoc" in signed.stdout.splitlines()
-    assert "the next deploy tries the certificate again" in signed.stderr
+    assert "the next run of Nova's installer tries the certificate again" in signed.stderr
     # The next deploy, with the certificate working, rebuilds with it and clears the mark.
     signed = mac.sign()
     assert signed.returncode == 0, signed.stderr
@@ -596,7 +596,9 @@ def test_a_deploy_never_replaces_a_keychain_it_cant_unlock(tmp_path):
     signed = mac.sign(UNLOCK_FAILS="1")
     assert signed.returncode == 0, signed.stderr
     assert "Nova.app rebuilt, signed: adhoc" in signed.stdout.splitlines()
-    assert "remove" in signed.stderr and "deploy again" in signed.stderr
+    assert "remove" in signed.stderr and "run Nova's installer again" in signed.stderr
+    # Nothing install.sh says sends anyone to a deploy, which only its author's own machines can run.
+    assert "deploy" not in "".join(line for line in code(INSTALL).splitlines() if "echo" in line)
     assert mac.keychain.exists() and mac.password.read_text() == PASSWORD
     assert not any(call.startswith("openssl") for call in mac.calls())
     assert "create-keychain" not in mac.stdin.read_text()

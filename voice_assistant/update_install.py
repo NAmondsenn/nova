@@ -68,9 +68,16 @@ UPDATE_AGENT = NOVA_AGENTS[2]
 # no answer here.
 AGENT_STANDINGS = {1: "on", 2: "off", 3: "missing"}
 
-# What the page says he has to do when the update agent is switched off, which no deploy mends.
+# What the page says he has to do when the update agent is switched off, which no install mends.
 UPDATES_SWITCHED_OFF = ("Nova's updates are switched off on the Mac. Switch Nova on in System Settings, General, "
                         "Login Items, under Allow in the Background, then press Update Nova again.")
+
+# What mends a Mac whose update agent is missing, or whose update couldn't be taken back or
+# signed: Nova's installer, run again on that Mac, where the command is run - from the folder
+# its code was put in, which only its user knows. scripts/mac/update_mac.sh, the running
+# code's copy and read by bash alone, has the same two written out; a test holds them together.
+MAC_INSTALLER = "bash scripts/mac/setup.sh"
+RUN_MAC_INSTALLER = "Run Nova's installer again on that Mac, from the folder Nova's code is in."
 
 # What the page says when the code the brain sent would give this Mac's Nova another id: the
 # brain is on code from before the Mac's, which is his to put right, on the brain.
@@ -399,8 +406,8 @@ def _start_task(run: Callable) -> None:
 def _start_agent(run: Callable, uid: int) -> None:
     """
     Starts the Mac's update agent; InstallRefused, with what he has to do, if it won't: switch
-    Nova back on in Login Items if macOS says the agent is switched off there, which no deploy
-    mends - and otherwise the one deploy to run, as for an agent which was never installed.
+    Nova back on in Login Items if macOS says the agent is switched off there, which no install
+    mends - and otherwise run Nova's installer again, as for an agent which was never installed.
     macOS is only asked once the agent hasn't started, so its answer never stops a try.
     """
     try:
@@ -419,9 +426,7 @@ def _agent_needs_you() -> Dict:
     if agent_standing(UPDATE_AGENT) == "off":
         # Nothing to run anywhere: it is a switch at the Mac.
         return {"why": UPDATES_SWITCHED_OFF, "command": ""}
-    # The command is run on the machine that deploys, not on the Mac.
-    return {"why": "The Mac has no update agent yet, so it needs one deploy by hand.",
-            "command": "bash scripts/deploy_mac.sh"}
+    return {"why": f"The Mac has no update agent. {RUN_MAC_INSTALLER}", "command": MAC_INSTALLER}
 
 
 def installer_running(update_format: str, version: str, run: Callable = subprocess.run,

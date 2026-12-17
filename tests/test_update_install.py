@@ -348,15 +348,20 @@ def test_a_mac_zip_of_another_commit_is_refused_and_runs_nothing(tmp_path, mac_s
     assert not (folder / "new").exists() and not (folder / "job.json").exists()
 
 
-def test_no_update_agent_needs_a_deploy_by_hand(tmp_path, mac_scripts):
+NO_AGENT = "The Mac has no update agent. Run Nova's installer again on that Mac, from the folder Nova's code is in."
+MAC_INSTALLER = "bash scripts/mac/setup.sh"
+
+
+def test_no_update_agent_says_to_run_novas_installer_again_on_the_mac(tmp_path, mac_scripts):
+    # It said to run the deploy script, which only runs from a third machine set up to reach
+    # both the Mac and the brain over ssh: nobody but its author has one.
     version = "a" * 40
     folder = tmp_path / "update"
     with pytest.raises(update_install.InstallRefused) as refused:
         update_install.install_mac_zip("p", str(folder), version, None, make_zip(version),
                                        run=AgentRuns(code=113), uid=501)
     assert refused.value.reason == "The update agent couldn't be started."
-    assert refused.value.needs_you == {"why": "The Mac has no update agent yet, so it needs one deploy by hand.",
-                                       "command": "bash scripts/deploy_mac.sh"}
+    assert refused.value.needs_you == {"why": NO_AGENT, "command": MAC_INSTALLER}
     # What was written for an agent that won't run is not left to be taken for a job.
     assert not (folder / "new").exists() and not (folder / "job.json").exists()
     assert not [n for n in os.listdir(folder) if n.endswith((".sh", ".tmp"))]
@@ -436,12 +441,10 @@ def test_a_mac_whose_service_management_cant_be_loaded_is_asked_once_and_never_a
 @pytest.mark.parametrize("standing, why, command", [
     ("off", "Nova's updates are switched off on the Mac. Switch Nova on in System Settings, General, Login Items, "
             "under Allow in the Background, then press Update Nova again.", ""),
-    ("missing", "The Mac has no update agent yet, so it needs one deploy by hand.", "bash scripts/deploy_mac.sh"),
-    ("on", "The Mac has no update agent yet, so it needs one deploy by hand.", "bash scripts/deploy_mac.sh"),
-    (None, "The Mac has no update agent yet, so it needs one deploy by hand.", "bash scripts/deploy_mac.sh")])
+    ("missing", NO_AGENT, MAC_INSTALLER), ("on", NO_AGENT, MAC_INSTALLER), (None, NO_AGENT, MAC_INSTALLER)])
 def test_an_agent_which_wont_start_says_whether_it_is_switched_off_or_not_installed(tmp_path, mac_scripts,
                                                                                    monkeypatch, standing, why, command):
-    # Every failure asked for a deploy, which can't mend an agent he has switched off.
+    # Every failure asked for the installer to be run again, which can't mend an agent he has switched off.
     asked = []
     monkeypatch.setattr(update_install, "agent_standing", lambda label: asked.append(label) or standing)
     version = "a" * 40
@@ -482,14 +485,27 @@ class AgentMissing:
         raise FileNotFoundError("launchctl")
 
 
-def test_a_launchctl_which_cannot_run_needs_a_deploy_by_hand(tmp_path, mac_scripts):
+def test_the_macs_needs_you_names_the_installer_which_is_there_as_the_helper_does():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    assert update_install.MAC_INSTALLER == MAC_INSTALLER
+    assert os.path.isfile(os.path.join(root, *MAC_INSTALLER.split(" ")[1].split("/")))
+    with open(os.path.join(root, "scripts", "mac", "update_mac.sh"), encoding="ascii") as file:
+        helper = file.read()
+    # The helper is the running code's copy, read by bash alone, so it has the two written out.
+    assert f'installer="{MAC_INSTALLER}"' in helper
+    assert f'run_again="{update_install.RUN_MAC_INSTALLER}"' in helper
+    # And nothing it says or writes sends anyone to a deploy any more.
+    assert len(NO_AGENT) <= 200
+    assert "deploy" not in "\n".join(line for line in helper.splitlines() if not line.lstrip().startswith("#"))
+
+
+def test_a_launchctl_which_cannot_run_says_to_run_novas_installer_again(tmp_path, mac_scripts):
     version = "a" * 40
     folder = tmp_path / "update"
     with pytest.raises(update_install.InstallRefused) as refused:
         update_install.install_mac_zip("p", str(folder), version, None, make_zip(version),
                                        run=AgentMissing(), uid=501)
-    assert refused.value.needs_you == {"why": "The Mac has no update agent yet, so it needs one deploy by hand.",
-                                       "command": "bash scripts/deploy_mac.sh"}
+    assert refused.value.needs_you == {"why": NO_AGENT, "command": MAC_INSTALLER}
     assert not (folder / "new").exists() and not (folder / "job.json").exists()
     assert not [n for n in os.listdir(folder) if n.endswith((".sh", ".tmp"))]
 

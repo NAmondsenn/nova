@@ -23,7 +23,8 @@
 # Whatever goes wrong, Nova is left running, though never started over one still running: a
 # failure restores the snapshot, writes the failed result (result.json for the brain,
 # failed.json so the same commit isn't offered again for ever), and starts the old code. If
-# even the restore fails, whatever is there is started, with a result which says what to run.
+# even the restore fails, whatever is there is started, with a result which says to run Nova's
+# installer again.
 # Being stopped part way (HUP, INT, TERM) takes it back the same way; a log-out or shutdown
 # part way may not leave it time to. Every result is written to a temporary name moved into
 # place, so nothing is read half written.
@@ -59,7 +60,10 @@ marks="requirements-mac.sha256 nova-app.sha256"
 # Mac), which the command beside the note does for him. Under 200 characters, the most the
 # page is given of a why.
 adhoc_note="Nova.app was rebuilt, so the Mac needs its permissions again. Open Nova there and allow the microphone. Under Accessibility, remove Nova with the minus button and add it with +, or run this there."
-deploy="bash scripts/deploy_mac.sh"
+# What mends a Mac whose update couldn't be signed or taken back: Nova's installer, run again
+# on that Mac, with the command for it, as voice_assistant/update_install.py has them.
+installer="bash scripts/mac/setup.sh"
+run_again="Run Nova's installer again on that Mac, from the folder Nova's code is in."
 # The line install.sh says when it couldn't sign with the certificate in an update, the one
 # time it means its exit 3: any other command under its set -e could end it with 3 as well.
 signing_stop="Nova.app couldn't be signed with Nova's certificate, so the Nova.app before is left in place and the install stops here (exit 3)"
@@ -202,7 +206,7 @@ fail() {
             if [ "$noted" = yes ]; then drop_note; fi
         else
             echo "Couldn't take the new code back"
-            set -- "The new code couldn't be taken back." "The new code couldn't be taken back." "$deploy"
+            set -- "The new code couldn't be taken back." "The new code couldn't be taken back. $run_again" "$installer"
         fi
     fi
     write_failure "$@" || echo "Couldn't write the result"
@@ -253,7 +257,7 @@ status=${PIPESTATUS[0]}
 output=$(cat "$folder/install.out" 2> /dev/null)
 if [ "$status" = 3 ] && printf '%s\n' "$output" | grep -x -F "$signing_stop" > /dev/null; then
     why="Nova couldn't sign itself on the Mac, so the update was taken back."
-    fail "$why" "$why" "$deploy"
+    fail "$why" "$why $run_again" "$installer"
 elif [ "$status" != 0 ]; then
     last=$(printf '%s\n' "$output" | grep -v '^[[:space:]]*$' | tail -n 1)
     fail "The install failed: ${last:0:200}"

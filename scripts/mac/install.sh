@@ -334,17 +334,17 @@ choose_identity() {
             lock_keychain
             identity=certificate
         else
-            echo "Warning: Nova's signing keychain won't unlock with $signing_password, so Nova.app is signed ad hoc: remove $keychain and $signing_password and deploy again to make new ones" >&2
+            echo "Warning: Nova's signing keychain won't unlock with $signing_password, so Nova.app is signed ad hoc: remove $keychain and $signing_password and run Nova's installer again to make new ones" >&2
         fi
     elif [ -f "$keychain" ] || [ -f "$signing_password" ]; then
         # An update on a Mac which had the certificate (no ad hoc mark) keeps to it, so a
         # rebuild fails to sign and exits 3, rather than flipping to ad hoc with nobody there.
         if [ "$from_update" = yes ] && [ ! -f "$adhoc_mark" ]; then
             identity=certificate
-            echo "Warning: only one of $keychain and $signing_password is there, so Nova.app can't be signed in an update: deploy again" >&2
+            echo "Warning: only one of $keychain and $signing_password is there, so Nova.app can't be signed in an update: run Nova's installer again on that Mac" >&2
             return 0
         fi
-        echo "Warning: only one of $keychain and $signing_password is there, so Nova.app is signed ad hoc: remove the one there and deploy again to make both" >&2
+        echo "Warning: only one of $keychain and $signing_password is there, so Nova.app is signed ad hoc: remove the one there and run Nova's installer again to make both" >&2
     elif [ "$from_update" != yes ]; then
         echo "Making Nova's signing certificate"
         if make_signing; then
@@ -424,7 +424,7 @@ sign_bundle() {
             echo "Couldn't sign Nova.app with Nova's certificate, so it isn't signed ad hoc in an update" >&2
             return 3
         fi
-        echo "Warning: couldn't sign Nova.app with Nova's certificate, so it is signed ad hoc, and the next deploy tries the certificate again" >&2
+        echo "Warning: couldn't sign Nova.app with Nova's certificate, so it is signed ad hoc, and the next run of Nova's installer tries the certificate again" >&2
     fi
     limit 120 codesign --force --sign - "$build/Nova.app" < /dev/null || return 1
     mkdir -p "$signing" && : > "$adhoc_mark" || return 1
