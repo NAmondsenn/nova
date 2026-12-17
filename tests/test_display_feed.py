@@ -16,7 +16,7 @@ from voice_assistant.ha_registry import HomeSocketError
 TEN = datetime(2026, 11, 9, 10, 0).astimezone().timestamp()
 
 KEYS = {"version", "connected", "nova", "heard", "muted", "now", "utc_offset", "weather", "events", "music", "volume",
-        "background", "lights"}
+        "background", "lights", "set_up"}
 LIGHT_KEYS = {"id", "name", "on", "brightness", "dims", "reachable", "colour"}
 MUSIC_KEYS = {"source", "room", "title", "artist", "album", "playing", "position", "duration", "at", "cover"}
 
@@ -245,6 +245,12 @@ def test_without_home_assistant_or_a_calendar_theres_simply_less():
     rig.session.music_player.song = None
     state = rig.feed.state("pi")
     assert state["weather"] is None and state["events"] == [] and state["music"] is None
+    # Said apart from an empty day, so the clock's tiles needn't say "Nothing coming up" for good.
+    assert state["set_up"] == {"weather": False, "calendar": False}
+
+
+def test_the_state_says_the_weather_and_the_calendar_are_set_up():
+    assert Rig().feed.state("pi")["set_up"] == {"weather": True, "calendar": True}
 
 
 # What Nova is doing, as it happens

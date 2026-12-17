@@ -1,0 +1,234 @@
+// The clock display's Home and what it says of itself - see voice_assistant/web/display.js.
+//
+// The page's scripts are run in a context of their own, display-gestures.js then display.js,
+// over a small stand-in for the page, as display_lights.test.mjs does: timers which run when
+// a test moves the clock on, a long poll a test can answer or drop, and a first state which
+// can be kept from coming at all. Only small strings, numbers and booleans are compared,
+// never the stand-in's nodes.
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import vm from "node:vm";
+
+const web = (name) => readFileSync(new URL(`../../voice_assistant/web/${name}`, import.meta.url), "utf8");
+const GESTURES = web("display-gestures.js");
+const SCRIPT = web("display.js");
+const HTML = web("display.html");
+
+const KEY = "k".repeat(43);
+
+// An element, as far as the page's script uses one.
+class Node {
+  constructor(id) {
+    this.id = id;
+    this.textContent = "";
+    this.hidden = false;
+    this.className = "";
+    this.style = {};
+    this.attributes = new Map();
+    const classes = new Set();
+    this.classes = classes;
+    this.classList = {
+      add: (name) => classes.add(name),
+      remove: (name) => classes.delete(name),
+      contains: (name) => classes.has(name),
+      toggle(name, force) {
+        if (force === undefined ? !classes.has(name) : force) classes.add(name);
+        else classes.delete(name);
+      },
+    };
+  }
+
+  setAttribute(name, value) {
+    this.attributes.set(name, String(value));
+  }
+
+  replaceChildren() {}
+
+  append() {}
+
+  // Each stand-in node is a leaf, so it holds only itself.
+  contains(other) {
+    return other === this;
+  }
+
+  getBoundingClientRect() {
+    return { left: 0, top: 0, width: 0, height: 0 };
+  }
+}
+
+// An event, tomorrow at ten on the clock the tests run on.
+const EVENT = { title: "Lab session", start: "2026-11-17T10:00", all_day: false };
+
+// What Nova's state says, with whatever a test changes laid over it.
+const nova = (changes = {}) => ({
+  version: 1, now: 1795010880, utc_offset: 0, connected: true, nova: "idle", heard: "", muted: false,
+  weather: null, events: [], music: null, volume: null, background: null, brightness: 80, home_after: 60,
+  lights: [], set_up: { weather: true, calendar: true },
+  ...changes,
+});
+
+// Lets every promise waiting to run, run.
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+// The page over a stand-in, Nova's first state being `first` - or never coming, for null.
+// `answer(path, body)` is what Nova says to anything the page sends - {status, data}, or
+// an Error for Nova out of reach.
+async function clock({ first = nova(), answer = () => ({ status: 200, data: {} }) } = {}) {
+  const nodes = new Map();
+  const listeners = {};
+  const sent = [];
+  const timers = new Map();
+  let timerId = 0;
+  let now = 0;
+  let version = first ? first.version : 1;
+  let reloads = 0;
+  // The long poll Nova is holding, if the page has asked.
+  let poll = null;
+  const document = {
+    hidden: false,
+    getElementById(id) {
+      if (!nodes.has(id)) nodes.set(id, new Node(id));
+      return nodes.get(id);
+    },
+    createElement: () => new Node(""),
+    querySelectorAll: () => [],
+    addEventListener(kind, listener) {
+      (listeners[kind] ||= []).push(listener);
+    },
+  };
+  const fetch = async (path, options) => {
+    if (path === "/display/api/state") {
+      if (!first) return new Promise(() => {});
+      return { ok: true, status: 200, json: async () => first };
+    }
+    if (path.startsWith("/display/api/state?")) {
+      return new Promise((resolve, reject) => {
+        poll = { resolve, reject };
+      });
+    }
+    const body = JSON.parse(options.body);
+    sent.push({ path, ...body });
+    const said = await answer(path, body);
+    if (said instanceof Error) throw said;
+    return { ok: said.status >= 200 && said.status < 300, status: said.status, json: async () => said.data };
+  };
+  const context = vm.createContext({
+    document,
+    addEventListener() {},
+    location: { hash: "", pathname: "/display", search: "", reload: () => { reloads += 1; } },
+    history: { replaceState() {} },
+    localStorage: { getItem: () => KEY, setItem() {} },
+    performance: { now: () => now },
+    fetch,
+    AbortController,
+    setTimeout(run, after = 0) {
+      timerId += 1;
+      timers.set(timerId, { run, at: now + after });
+      return timerId;
+    },
+    clearTimeout(id) {
+      timers.delete(id);
+    },
+    console,
+  });
+  // The page's window is its global, which display-gestures.js leaves NovaGestures on.
+  context.window = context;
+  vm.runInContext(GESTURES, context, { filename: "display-gestures.js" });
+  vm.runInContext(SCRIPT, context, { filename: "display.js" });
+  await settle();
+  const node = (id) => document.getElementById(id);
+  const fire = (kind, target, x = 100, y = 100) => {
+    const finger = { identifier: 1, clientX: x, clientY: y };
+    const event = { target, touches: kind === "touchend" ? [] : [finger], changedTouches: [finger], preventDefault() {} };
+    for (const listener of listeners[kind] || []) listener(event);
+  };
+  // Moves the clock on, running whichever timers have come due - each once, as the page's
+  // own tick sets the next going as it runs.
+  const later = (ms) => {
+    now += ms;
+    for (const [id, timer] of [...timers]) {
+      if (timer.at <= now && timers.delete(id)) timer.run();
+    }
+  };
+  return {
+    sent,
+    node,
+    later,
+    // What an element says, or null while it's hidden.
+    says: (id) => (node(id).hidden ? null : node(id).textContent),
+    reloads: () => reloads,
+    // A finger put down on the page and left there, and lifted again.
+    down(target = node("time")) {
+      fire("touchstart", target);
+    },
+    up(target = node("time")) {
+      fire("touchend", target);
+    },
+    // A finger held on the page for a while, then lifted.
+    async hold(ms = 1000) {
+      fire("touchstart", node("time"));
+      later(ms);
+      await settle();
+      fire("touchend", node("time"));
+      await settle();
+    },
+    // Nova answering the long poll with a new state, or dropping it.
+    async push(changes) {
+      version += 1;
+      poll.resolve({ ok: true, status: 200, json: async () => nova({ ...changes, version }) });
+      await settle();
+    },
+    async drop() {
+      poll.reject(new Error("gone"));
+      await settle();
+    },
+  };
+}
+
+// Home's empty words
+
+test("before Nova's first answer, Home's tiles and Now playing say nothing", () => {
+  // The page's own HTML, as the clock draws it before display.js has had a state to show.
+  for (const id of ["no-weather", "no-next", "no-later", "no-events", "nothing-playing"]) {
+    const tag = new RegExp(`<[^>]*id="${id}"[^>]*>`).exec(HTML)[0];
+    assert.match(tag, / hidden[ >]/, id);
+  }
+});
+
+test("with the weather and the calendar set up but empty, Home says so once", async () => {
+  const page = await clock();
+  assert.equal(page.says("no-weather"), "No weather");
+  assert.equal(page.says("no-next"), "Nothing coming up");
+  // Later doesn't say it again.
+  assert.equal(page.says("no-later"), null);
+  assert.equal(page.says("no-events"), "Nothing coming up.");
+  assert.equal(page.node("nothing-playing").hidden, false);
+});
+
+test("with one event, Later says there's nothing after it", async () => {
+  const page = await clock({ first: nova({ events: [EVENT] }) });
+  assert.equal(page.says("no-next"), null);
+  assert.equal(page.says("no-later"), "Nothing coming up");
+});
+
+test("with no Home Assistant or calendar, each tile says what isn't set up, in place", async () => {
+  const page = await clock({ first: nova({ set_up: { weather: false, calendar: false } }) });
+  assert.equal(page.says("no-weather"), "Not set up");
+  assert.equal(page.says("no-next"), "No calendar");
+  assert.equal(page.says("no-later"), null);
+  assert.equal(page.says("no-events"), "No calendar is set up.");
+  // And back to the usual words once they are.
+  await page.push({});
+  assert.equal(page.says("no-weather"), "No weather");
+  assert.equal(page.says("no-next"), "Nothing coming up");
+});
+
+test("a brain from before it said what's set up is taken to have both", async () => {
+  const before = nova();
+  delete before.set_up;
+  const page = await clock({ first: before });
+  assert.equal(page.says("no-weather"), "No weather");
+  assert.equal(page.says("no-next"), "Nothing coming up");
+});

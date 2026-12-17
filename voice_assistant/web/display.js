@@ -405,10 +405,17 @@ function drawTime() {
   if (state && eventsDrawn !== $("date").textContent) drawEvents();
 }
 
+// Whether Nova has the weather or the calendar to read at all - "weather" or "calendar". A
+// brain from before the state said is taken to have both.
+function setUp(what) {
+  return !(state.set_up && state.set_up[what] === false);
+}
+
 function drawWeather() {
   const weather = state.weather;
   $("weather").hidden = !weather;
   $("no-weather").hidden = Boolean(weather);
+  setText($("no-weather"), setUp("weather") ? "No weather" : "Not set up");
   if (!weather) return;
   setText($("temperature"), `${Math.round(weather.temperature)}°`);
   // Nova's own words for it, e.g. "light rain" - capitalised to start the line.
@@ -435,7 +442,8 @@ function drawEvents() {
   const wall = wallClock(novaNow());
   const today = Date.UTC(wall.getUTCFullYear(), wall.getUTCMonth(), wall.getUTCDate());
   const events = state.events || [];
-  const drawn = JSON.stringify(events);
+  const calendar = setUp("calendar");
+  const drawn = JSON.stringify([calendar, events]);
   eventsDrawn = longDate(wall);
   if (eventsShown === `${eventsDrawn}\n${drawn}`) return;
   eventsShown = `${eventsDrawn}\n${drawn}`;
@@ -451,9 +459,11 @@ function drawEvents() {
     return row;
   }));
   $("no-events").hidden = events.length > 0;
+  setText($("no-events"), calendar ? "Nothing coming up." : "No calendar is set up.");
   const next = events[0];
   $("next").hidden = !next;
   $("no-next").hidden = Boolean(next);
+  setText($("no-next"), calendar ? "Nothing coming up" : "No calendar");
   setText($("next-what"), next ? next.title : "");
   setText($("next-when"), next ? nextWhen(next, today) : "");
   const later = events.slice(1, 1 + LATER);
@@ -470,7 +480,9 @@ function drawEvents() {
     return item;
   }));
   $("later").hidden = !later.length;
-  $("no-later").hidden = later.length > 0;
+  // Only after an event in Next - with none there, Next has already said so.
+  $("no-later").hidden = later.length > 0 || !next;
+  setText($("no-later"), "Nothing coming up");
 }
 
 function drawMusic() {

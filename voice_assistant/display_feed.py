@@ -627,7 +627,10 @@ class DisplayFeed:
                           else self._jellyfins_music(room, now)),
                 "volume": self._volume(session, playing),
                 "background": background[2] if background is not None else None,
-                "lights": self._lights_of(satellite)}
+                "lights": self._lights_of(satellite),
+                # Which sources Nova has at all, so a clock can tell "none today" from "not set up".
+                "set_up": {"weather": self._brain.weather is not None,
+                           "calendar": self._brain.calendar is not None}}
 
     def _lights_of(self, satellite: Optional[str]) -> List[Dict]:
         """
