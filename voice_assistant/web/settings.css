@@ -764,6 +764,7 @@ body:not([data-open]) .board > #section-status { display: block; }
 }
 
 .icon-button {
+  position: relative;
   display: grid;
   flex: none;
   place-items: center;
@@ -775,6 +776,14 @@ body:not([data-open]) .board > #section-status { display: block; }
   background: transparent;
   color: var(--dusk);
   cursor: pointer;
+}
+
+/* Drawn 36px across, and taking a thumb over 44px as every other control does: the 4px more on
+   each side is room its row already has round it. */
+.icon-button::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
 }
 
 .icon-button:hover {
@@ -817,8 +826,10 @@ textarea:focus-visible {
   box-shadow: 0 0 0 3px rgba(243, 214, 160, 0.14);
 }
 
+/* Bright enough to read, as it is all the label some boxes have on screen, and still the quieter
+   grey, not the white of what is typed. */
 input::placeholder,
-textarea::placeholder { color: rgba(163, 163, 168, 0.65); }
+textarea::placeholder { color: rgba(163, 163, 168, 0.85); }
 
 textarea {
   min-height: 132px;
@@ -1291,8 +1302,8 @@ input[type="range"]:focus-visible::-moz-range-thumb {
 .round {
   display: grid;
   place-items: center;
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -1610,7 +1621,9 @@ input[type="range"]:focus-visible::-moz-range-thumb {
   gap: 8px;
 }
 
-/* Which satellite to look after, under the list of them and its caption, which gives the gap above. */
+/* The playlists, and which satellite to look after, under the list of them and its caption, which
+   gives the gap above: as tall as a thumb needs. */
+#playlists .button,
 #satellite-choice .button { min-height: 44px; }
 
 /* Each satellite: its name, whether it's the default, what it's doing, and ways to
@@ -1940,18 +1953,32 @@ input[type="range"]:focus-visible::-moz-range-thumb {
 
 .lights .tones input { flex: 1 1 140px; }
 
+/* The dots are drawn 24px across and spread over the line, up to 40px from one's middle to the
+   next's, with 10px kept clear above and below them: the room a thumb needs, which each dot's own
+   ::after takes - 44px tall, and 34px wide so that two never overlap on a narrow phone. */
 .swatches {
   display: flex;
-  gap: 8px;
+  flex: 1 1 100%;
+  justify-content: space-between;
+  max-width: 304px;
+  padding: 10px 0;
 }
 
 .swatch {
+  position: relative;
+  flex: none;
   width: 24px;
   height: 24px;
   padding: 0;
   border: 2px solid rgba(255, 255, 255, 0.35);
   border-radius: 50%;
   cursor: pointer;
+}
+
+.swatch::after {
+  content: "";
+  position: absolute;
+  inset: -12px -7px;
 }
 
 .swatch:hover { border-color: #fff7e8; }
