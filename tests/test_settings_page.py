@@ -2856,6 +2856,21 @@ def test_the_page_fetches_nothing_from_anywhere_but_nova_for_its_set_up_section(
     assert not re.search(r"fetch\w*\(\s*[`\"']https?:", script)
 
 
+def test_the_closing_sentences_the_page_takes_off_a_reason_are_the_ones_the_updaters_say():
+    # Under Updates the line over a command says where it is run, so the page leaves off a reason's own
+    # closing sentence which says the same. It knows two, word for word: held here to where each is said.
+    from voice_assistant import brain_update
+    tree = os.path.dirname(os.path.dirname(page_module.__file__))
+    with open(os.path.join(tree, "voice_assistant", "web", "settings.js"), encoding="utf-8") as file:
+        script = file.read()
+    on_the_satellite = "Run this on the satellite, as its own user."
+    assert f'const SAYS_WHERE = [" {brain_update.ON_THE_BRAIN}", " {on_the_satellite}"];' in script
+    with open(os.path.join(tree, "scripts", "update_brain.sh"), encoding="utf-8") as file:
+        assert f'ON_THE_BRAIN="{brain_update.ON_THE_BRAIN}"' in file.read()
+    with open(os.path.join(tree, "update.sh"), encoding="utf-8") as file:
+        assert f"which setup does. {on_the_satellite}" in file.read()
+
+
 def test_the_new_music_settings_are_on_the_page_and_used_straight_away(files):
     page, running = _running(files)
     shown = {setting["key"]: setting for setting in page.state()["settings"]}

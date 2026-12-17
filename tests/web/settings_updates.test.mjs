@@ -261,6 +261,42 @@ test("a command is headed by where it is run: on the brain, or on which kind of 
   assert.deepEqual(where(rows(shown)[1]), ["On that Mac, in the folder Nova's code is in:"]);
 });
 
+test("where a command is run is said once: by the line over it, or by the reason where that names the machine itself", () => {
+  // The brain's reasons end "Run this on the brain, as root.", and the line over the command said it again;
+  // a PC's said "... on that PC, in the folder Nova's code is in." over the same words.
+  const shown = page();
+  shown.context.kinds = KINDS;
+  vm.runInContext("satellites = kinds", shown.context);
+  const needing = (name, reason, command) => ({ ...PC, name, connected: true, state: "needs_you", reason, command });
+  const units = "The update changes the system's own service files, which only root can install.";
+  shown.context.showUpdates(updates({
+    last: { ...DONE, state: "needs_you", reason: null, command: null,
+            needs_you: [{ why: `${units} Run this on the brain, as root.`, command: "bash /home/nova/Home-Assistant/setup.sh" }] },
+    versions: { brain: BRAIN, satellites: [
+      needing("pi", "The update needs system packages installed, which setup does. Run this on the satellite, as its own user.",
+              "bash /home/pi/Home-Assistant/setup.sh"),
+      needing("pc", "The PC has no update task, so run Nova's installer again on that PC, in the folder Nova's code is in.",
+              "powershell -ExecutionPolicy Bypass -File scripts\\windows\\setup.ps1"),
+      needing("mac", "The Mac has no update agent. Run Nova's installer again on that Mac, from the folder Nova's code is in.",
+              "bash scripts/mac/setup.sh"),
+      needing("nuc", "Under Accessibility, remove Nova with the minus button and add it with +, or run this there.", "something"),
+      // With nothing to run there is no line over it, so the reason is all there is to say where.
+      { ...PC, name: "garage", state: "failed", reason: "It stopped. Run this on the brain, as root.", command: null }] } }));
+  const [brain, pi, pc, mac, nuc, garage] = rows(shown);
+  // The line over the command says it, with what the reason's own sentence left out: sudo.
+  assert.deepEqual(details(brain).slice(-2), [units, "On the brain, as root, or with sudo in front:"]);
+  assert.deepEqual(details(pi).slice(-2), ["The update needs system packages installed, which setup does.", "On that Pi, as its own user:"]);
+  // A reason which names the machine itself is left whole, and no line is put under it.
+  assert.deepEqual(where(pc), []);
+  assert.equal(details(pc).at(-1), "The PC has no update task, so run Nova's installer again on that PC, in the folder Nova's code is in.");
+  assert.deepEqual(where(mac), []);
+  assert.equal(details(mac).at(-1), "The Mac has no update agent. Run Nova's installer again on that Mac, from the folder Nova's code is in.");
+  assert.deepEqual(commands(mac), ["bash scripts/mac/setup.sh"]);
+  // "There" names no machine, so the line does.
+  assert.deepEqual(where(nuc), ["On that computer, as its own user:"]);
+  assert.equal(details(garage).at(-1), "It stopped. Run this on the brain, as root.");
+});
+
 test("a satellite on older code which asks for the owner's deploy script is shown the installer's line instead", () => {
   // A PC or a Mac from before they had installers still says to run a script which only runs from a third
   // machine set up for it: nothing a stranger has, and not run on the machine the row is for.

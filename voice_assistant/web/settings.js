@@ -870,6 +870,27 @@ function runWhere(where, commands) {
   return `${place}${inFolder ? ", in the folder Nova's code is in" : ""}:`;
 }
 
+// What a reason may end with which says only where its command is run: the brain's own closing sentence
+// (brain_update.py's ON_THE_BRAIN, and update_brain.sh's) and a satellite's (update.sh). The line over the
+// command says the same and more, so under that line it is not said twice. Matched whole, at the end only;
+// a test holds both to the sentences as the brain and the scripts have them.
+const SAYS_WHERE = [" Run this on the brain, as root.", " Run this on the satellite, as its own user."];
+
+// Where a row's commands are run, to say once: `said` is the reason as it is shown, and `over` the line over
+// the first command, or null for none. A reason which names the machine itself - "on that PC, in the folder
+// Nova's code is in" - has said it, and is left whole with no line; any other gets the line, and loses a
+// closing sentence which says no more than the line does.
+function saidOnce(machine) {
+  const reason = machine.reason || "";
+  if (!machine.commands.length) return { said: reason, over: null };
+  const place = RUN_ON[machine.where];
+  if ((machine.where === "pc" || machine.where === "mac") && reason.toLowerCase().includes(place.toLowerCase())) {
+    return { said: reason, over: null };
+  }
+  const closing = SAYS_WHERE.find((sentence) => reason.endsWith(sentence));
+  return { said: closing ? reason.slice(0, -closing.length) : reason, over: runWhere(machine.where, machine.commands) };
+}
+
 // What a PC or a Mac on code from before its installer asks to be run: the owner's own deploy scripts, which
 // run only from a third machine set up for them, and never on the machine the row is for. What mends the
 // same things now is that machine's installer, so its line is shown in their place - for exactly these two
@@ -898,12 +919,13 @@ function updateRow(machine) {
   state.append(word);
   what.append(state);
   // Why, on the line beneath the state - not run on after it.
-  if (["failed", "busy", "needs_you"].includes(machine.state) && machine.reason) {
-    what.append(element("span", machine.reason, "detail"));
+  const { said, over } = saidOnce(machine);
+  if (["failed", "busy", "needs_you"].includes(machine.state) && said) {
+    what.append(element("span", said, "detail"));
   }
   // What an update waits for, beneath "Updating", so a long wait isn't taken for stuck.
   if (machine.state === "updating" && machine.waiting) what.append(element("span", machine.waiting, "detail"));
-  if (machine.commands.length) what.append(element("span", runWhere(machine.where, machine.commands), "detail where"));
+  if (over) what.append(element("span", over, "detail where"));
   for (const command of machine.commands) what.append(commandLine(command));
   row.append(what);
   return row;
