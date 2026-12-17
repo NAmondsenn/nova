@@ -16,7 +16,7 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = ROOT / ".github" / "workflows"
 # Every workflow there is, each known by this test, so a new one is never let in unread.
-KNOWN = {"checks.yml", "installers.yml", "bare-brain.yml"}
+KNOWN = {"checks.yml", "installers.yml", "bare-brain.yml", "release.yml"}
 # The workflows written for the installers and the release: held to more than checks.yml is.
 NEW = KNOWN - {"checks.yml"}
 
@@ -76,21 +76,31 @@ def test_no_workflow_starts_from_a_forks_pull_request_with_this_repositorys_toke
         assert "pull_request_target" not in triggers and "workflow_run" not in triggers, name
 
 
-def test_no_job_uses_a_secret():
+# The one job whose token may write: it makes a release, and nothing else.
+WRITER = ("release.yml", "publish")
+
+
+def test_no_job_uses_a_secret_and_only_the_release_is_given_its_token():
     for name in KNOWN:
-        text = (WORKFLOWS / name).read_text()
-        assert "secrets." not in text and "secrets[" not in text, name
-        assert "github.token" not in text, name
+        assert not re.search(r"\bsecrets\b", (WORKFLOWS / name).read_text()), name
+    for name, job_name, found in jobs():
+        if (name, job_name) != WRITER:
+            assert "github.token" not in yaml.safe_dump(found), f"{name} {job_name}"
+    for name in KNOWN:
+        outside = {key: value for key, value in load(name).items() if key != "jobs"}
+        assert "github.token" not in yaml.safe_dump(outside), name
+    assert job(*WRITER)["steps"][0]["env"]["GH_TOKEN"] == "${{ github.token }}"
 
 
-def test_every_job_says_what_its_token_may_do_and_none_may_write():
+def test_every_job_says_what_its_token_may_do_and_only_the_release_may_write():
     for name, job_name, found in jobs(NEW):
         assert found.get("permissions") is not None, f"{name} {job_name} says nothing of its token"
     for name in KNOWN:
         assert load(name).get("permissions") == {"contents": "read"}, name
     writers = {(name, job_name) for name, job_name, found in jobs()
                for value in (found.get("permissions") or {}).values() if value == "write"}
-    assert writers == set()
+    assert writers == {WRITER}
+    assert job(*WRITER)["permissions"] == {"contents": "write"}
 
 
 def test_every_action_is_one_checks_yml_already_runs_at_its_own_pin():
@@ -120,6 +130,9 @@ def test_no_checkout_leaves_the_token_on_the_runner():
 def test_every_job_and_every_step_has_a_time_limit():
     # Nothing may wait for a dialog nobody will answer.
     for name, job_name, found in jobs(NEW):
+        # A job which only calls another workflow is held to that workflow's own limits.
+        if "uses" in found:
+            continue
         assert found.get("timeout-minutes"), f"{name} {job_name}"
         for one in steps(found):
             assert one.get("timeout-minutes"), f"{name} {job_name}: {one.get('name') or one.get('uses')}"
@@ -424,3 +437,62 @@ def test_checks_yml_can_be_called_by_another_workflow_and_is_otherwise_started_a
     triggers = load("checks.yml")["on"]
     assert set(triggers) == {"push", "pull_request", "schedule", "workflow_call"}
     assert triggers["workflow_call"] is None and triggers["push"] is None and triggers["pull_request"] is None
+
+
+
+TAG_PATTERN = "v[0-9]+.[0-9]+.[0-9]+"
+
+
+def test_a_release_is_started_only_by_a_pushed_tag_of_v_and_three_numbers():
+    release = load("release.yml")
+    assert release["on"] == {"push": {"tags": [TAG_PATTERN]}}
+    # One run at a time for a tag, and none cut short part way.
+    assert release["concurrency"] == {"group": "release-${{ github.ref }}", "cancel-in-progress": False}
+    assert set(release["jobs"]) == {"checks", "verify", "publish"}
+    # Nothing can make a job run whatever the jobs before it said.
+    assert all("if" not in found for found in release["jobs"].values())
+
+
+def test_the_release_runs_the_whole_of_checks_yml_by_calling_it():
+    checks = job("release.yml", "checks")
+    assert checks == {"uses": "./.github/workflows/checks.yml", "permissions": {"contents": "read"}}
+    assert "workflow_call" in load("checks.yml")["on"]
+    # No other job anywhere calls a workflow, and none from elsewhere.
+    called = [(name, job_name) for name, job_name, found in jobs() if "uses" in found]
+    assert called == [("release.yml", "checks")]
+
+
+def test_the_release_is_verified_by_release_check_sh_with_a_token_which_only_reads():
+    verify = job("release.yml", "verify")
+    assert verify["permissions"] == {"contents": "read"} and verify["runs-on"] == "ubuntu-latest"
+    checkout = steps(verify)[0]
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert checkout["with"] == {"fetch-depth": 0, "persist-credentials": False}
+    check = step(verify, "The tag is one Update Nova would move a brain to")
+    assert check["id"] == "check"
+    run = check["run"]
+    assert '[ "$GITHUB_REF" != "refs/tags/$GITHUB_REF_NAME" ]' in run
+    assert 'commit=$(git rev-parse HEAD)' in run
+    assert 'bash scripts/release_check.sh "$GITHUB_REF_NAME" "$commit" "$RUNNER_TEMP/notes.md"' in run
+    assert (ROOT / "scripts" / "release_check.sh").is_file()
+    # The notes go to the next job between two lines nobody could have written into them.
+    assert 'delimiter="notes-$(openssl rand -hex 16)"' in run
+    assert verify["outputs"] == {key: "${{ steps.check.outputs.%s }}" % key for key in ("tag", "commit", "notes")}
+
+
+def test_the_release_is_made_only_after_the_checks_and_the_verification_and_attaches_nothing():
+    publish = job("release.yml", "publish")
+    assert set(publish["needs"]) == {"checks", "verify"}
+    # No action at all runs with the token which can write: only GitHub's own gh, on the runner.
+    assert len(steps(publish)) == 1 and "uses" not in steps(publish)[0]
+    made = steps(publish)[0]
+    assert made["env"] == {"GH_TOKEN": "${{ github.token }}", "TAG": "${{ needs.verify.outputs.tag }}",
+                           "COMMIT": "${{ needs.verify.outputs.commit }}", "NOTES": "${{ needs.verify.outputs.notes }}"}
+    run = made["run"]
+    # The tag is held to its shape again before it is used, and must still name the commit checked.
+    assert r'[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]' in run and '[[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]' in run
+    assert 'gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG"' in run
+    # A tag with a release already is said, and changed in nothing.
+    assert 'gh release view "$TAG" --repo "$GITHUB_REPOSITORY"' in run
+    assert 'gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag' in run
+    assert "upload" not in run and "--target" not in run and "git push" not in run

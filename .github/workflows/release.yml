@@ -1,0 +1,109 @@
+# Makes a GitHub release of Nova from a tag, and from nothing else: started only when a tag of
+# the form v and three numbers is pushed (v1.0.0, v1.2.10), never by hand or by a branch.
+#
+# Three jobs. checks runs the whole of checks.yml for the tag's commit, by calling it. verify,
+# whose token can only read, runs scripts/release_check.sh: the tag must be one Update Nova
+# would move a brain to (the updater's own rule, scripts/update_target.sh: 1.0.0 or later, on
+# main, the VERSION file saying the same number, the newest release), on a commit after the
+# release before it, with a section for its version in CHANGELOG.md. Only when both have passed
+# does publish make the release, with that section as its notes. A tag either refuses gets no
+# release, and is one Update Nova never moves a brain to either: the two read the same rule.
+#
+# publish is the only job in this repository whose token may write, and only so as to make the
+# release. It runs no action and no code from the repository: only GitHub's own gh, which the
+# runner has. It attaches nothing: Nova is installed from its source, so nothing is built and
+# there is nothing to sign or sum; the notes say Nova is installed only from this repository's
+# own address, by the README's steps. Run again for a tag which has a release, it says so and
+# changes nothing.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+permissions:
+  contents: read
+
+# One run at a time for a tag, and none cut short part way by another push of it.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    uses: ./.github/workflows/checks.yml
+    permissions:
+      contents: read
+
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      commit: ${{ steps.check.outputs.commit }}
+      notes: ${{ steps.check.outputs.notes }}
+    steps:
+      # The whole history and every tag, which the release's place on main is read from. The
+      # repository is public, so origin is read without the token, and none is left behind.
+      - uses: actions/checkout@v7
+        timeout-minutes: 5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: The tag is one Update Nova would move a brain to
+        id: check
+        timeout-minutes: 5
+        run: |
+          if [ "$GITHUB_REF" != "refs/tags/$GITHUB_REF_NAME" ]; then echo "::error::This run wasn't started by a tag"; exit 1; fi
+          commit=$(git rev-parse HEAD)
+          bash scripts/release_check.sh "$GITHUB_REF_NAME" "$commit" "$RUNNER_TEMP/notes.md"
+          delimiter="notes-$(openssl rand -hex 16)"
+          {
+              echo "tag=$GITHUB_REF_NAME"
+              echo "commit=$commit"
+              echo "notes<<$delimiter"
+              cat "$RUNNER_TEMP/notes.md"
+              echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: [checks, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # The one job in this repository whose token may write: it makes the release, and only that.
+    permissions:
+      contents: write
+    steps:
+      - name: Make the release
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          COMMIT: ${{ needs.verify.outputs.commit }}
+          NOTES: ${{ needs.verify.outputs.notes }}
+        run: |
+          # Held to its shape again, here where the token can write, before it is used.
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || ! [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::The checked tag and commit didn't reach this job, so no release was made"
+              exit 1
+          fi
+          # The tag must still name the commit which was checked: a tag moved since starts a run of its own.
+          ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha')
+          named="${ref#* }"
+          if [ "${ref%% *}" = tag ]; then
+              named=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$named" --jq '.object.sha')
+          fi
+          if [ "$named" != "$COMMIT" ]; then
+              echo "::error::$TAG is on another commit now than the one checked, so no release was made"
+              exit 1
+          fi
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+              echo "::error::There is a release for $TAG already, so nothing was changed"
+              exit 1
+          fi
+          printf '%s\n' "$NOTES" > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Nova ${TAG#v}" --notes-file "$RUNNER_TEMP/notes.md"
