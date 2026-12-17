@@ -411,3 +411,8 @@ def _refusal(job_name, image, command, sentence):
 
 def test_on_debian_12_the_brains_setup_stops_with_its_python_sentence():
     _refusal("debian-12-refused", "debian:12", SETUP_BRAIN, "The brain needs Python 3.13, which Debian 13 has; this has ")
+
+
+def test_without_systemd_the_brains_setup_stops_with_its_sentence_unless_told_no_service():
+    _refusal("no-systemd-refused", "debian:13", "bash /home/nova/Home-Assistant/setup.sh --brain --yes",
+             "The brain runs as a systemd service, and systemd isn't running this machine")

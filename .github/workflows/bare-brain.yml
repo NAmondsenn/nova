@@ -209,3 +209,50 @@ jobs:
               echo "::error::setup.sh went on to install packages"
               exit 1
           fi
+
+  no-systemd-refused:
+    runs-on: ubuntu-latest
+    container: debian:13
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: What the README has a new container install first, and python3
+        timeout-minutes: 10
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends git ca-certificates python3
+
+      - uses: actions/checkout@v7
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+
+      - name: A user of its own for Nova, and the clone, as the README has them
+        timeout-minutes: 5
+        run: |
+          useradd --create-home --shell /bin/bash nova
+          cd /
+          # The README clones from GitHub; this clones the commit being tested, from the checkout.
+          runuser -u nova -- git -c safe.directory='*' clone --quiet --no-local "$GITHUB_WORKSPACE" /home/nova/Home-Assistant
+          runuser -u nova -- git -C /home/nova/Home-Assistant log --oneline -1
+
+      # A container has no systemd, which the brain runs under unless told --no-service.
+      - name: setup.sh stops with one sentence, before anything is installed
+        timeout-minutes: 5
+        run: |
+          status=0
+          said=$(bash /home/nova/Home-Assistant/setup.sh --brain --yes < /dev/null 2>&1) || status=$?
+          printf '%s\n' "$said"
+          if [ "$status" != 1 ] || ! printf '%s\n' "$said" | grep -qF "The brain runs as a systemd service, and systemd isn't running this machine"; then
+              echo "::error::setup.sh didn't stop at its first check with its sentence for a machine without systemd"
+              exit 1
+          fi
+          if [ "$(printf '%s\n' "$said" | grep -c '✗')" != 1 ]; then echo "::error::setup.sh said more than one thing was wrong"; exit 1; fi
+          if printf '%s\n' "$said" | grep -qxF 'System packages' || dpkg -s ffmpeg > /dev/null 2>&1; then
+              echo "::error::setup.sh went on to install packages"
+              exit 1
+          fi
