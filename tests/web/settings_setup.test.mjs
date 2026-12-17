@@ -4,9 +4,12 @@
 // a brain reached at brain.example.ts.net, satellites called garage and study.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { HTML, STATE, descendants, page } from "./settings_standin.mjs";
+
+const STYLE = readFileSync(new URL("../../voice_assistant/web/settings.css", import.meta.url), "utf8");
 
 // What the brain tells the section at its Tailscale address, on a release.
 const RELEASED = { release: "1.0.1", tag: "v1.0.1", repository: "https://github.com/example/nova",
@@ -326,4 +329,31 @@ test("the section's own words are in the page: its head, its four steps, and the
   }
   // Nothing of any install is written into the page itself, which is served before a login through the proxy.
   assert.equal(/github\.com|ts\.net|10400/.test(section), false);
+});
+
+test("a line to run keeps each word whole, and one wider than its box breaks inside itself and never scrolls", async () => {
+  // On a phone the clone line's address is wider than its box. Scrolled sideways, half of it is out of
+  // sight; broken at any letter, as the whole line would be without its words kept whole, "--branch" reads
+  // as "-" and "-branch".
+  const shown = await setUp({ kind: "Raspberry Pi" });
+  const code = shown.node("setup-lines").querySelectorAll(".command")[0].querySelector("code");
+  assert.equal(code.querySelectorAll("span").map((word) => word.textContent).join("|"),
+               "git|clone|--branch|v1.0.1|https://github.com/example/nova.git");
+  const rule = (selector) => STYLE.match(new RegExp(`\\n${selector.replace(/\./g, "\\.")} \\{([^}]*)\\}`))[1];
+  assert.match(rule(".set-up .command code span"), /display: inline-block;/);
+  assert.match(rule(".set-up .command code span"), /max-width: 100%;/);
+  assert.match(rule(".set-up .command code span"), /overflow-wrap: anywhere;/);
+  assert.doesNotMatch(rule(".set-up .command code"), /overflow-x/);
+  // Copy is as tall and wide as a thumb needs, as every control of the page is.
+  assert.match(rule(".set-up .command .button"), /min-height: 44px;/);
+  assert.match(rule("#playlists .button,\n#satellite-choice .button,\n#setup-kind .button"), /min-height: 44px;/);
+});
+
+test("on a wide screen the three answers sit side by side, and no colour is the section's own", () => {
+  const wide = STYLE.slice(STYLE.indexOf("/* On a wide screen the three answers sit side by side"));
+  assert.match(wide.slice(0, wide.indexOf("\n}\n")), /@media \(min-width: 1180px\) \{\s+\.set-up\.answers \{[^}]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/);
+  // Every colour in the section's rules is one of the page's own, by name.
+  const own = STYLE.slice(STYLE.indexOf("/* The Set-up section:"), STYLE.indexOf(".wrapped-link {"));
+  assert.equal(own.length > 500, true);
+  assert.equal(/#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(own), false);
 });

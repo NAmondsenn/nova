@@ -1655,7 +1655,8 @@ input[type="range"]:focus-visible::-moz-range-thumb {
 /* The playlists, and which satellite to look after, under the list of them and its caption, which
    gives the gap above: as tall as a thumb needs. */
 #playlists .button,
-#satellite-choice .button { min-height: 44px; }
+#satellite-choice .button,
+#setup-kind .button { min-height: 44px; }
 
 /* Each satellite: its name, whether it's the default, what it's doing, and ways to
    make it the default, give it a new password or remove it - at least 44px tall for
@@ -2628,6 +2629,126 @@ p.login { color: var(--moon); }
 .updates .command .button {
   min-width: 44px;
   min-height: 44px;
+}
+
+/* The Set-up section: the kind of machine as chips, then four steps, each under its own caption - what
+   the machine needs as rows, the lines to run in a panel, what its set-up asks as three rows, and the
+   satellites still to connect. Every row is the page's own: a line, small grey lines under it, and where
+   there is something to run, Updates' box with Copy. A line to run breaks at its spaces, each word kept
+   whole - but one wider than the box, as an address is on a phone, breaks inside itself, as a password
+   does, so nothing has to be scrolled sideways to be read. */
+.set-up li {
+  align-items: flex-start;
+  padding: 13px 16px;
+}
+
+.set-up .detail {
+  display: block;
+  margin-top: 2px;
+  color: var(--dusk);
+  font-size: 13px;
+  text-wrap: pretty;
+}
+
+/* A row's dot stays by its first line. */
+.set-up li > .dot { margin-top: 7px; }
+
+/* A line to run, as Updates draws one: the line in a box of its own, Copy beside it. */
+.set-up .command {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.set-up .command code {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--field-edge);
+  border-radius: var(--field-round);
+  background: var(--field);
+  color: var(--moon);
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 14px;
+  user-select: all;
+}
+
+.set-up .command code span {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.set-up .command .button {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+/* What to fetch, as one of the page's buttons, under the row it belongs to. */
+.set-up a.button {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 13px 20px;
+  text-decoration: none;
+}
+
+/* The lines to run: what they fetch, where they are run, each line, then the small print. */
+.panel.set-up {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+}
+
+.panel.set-up p { margin: 0; }
+
+.panel.set-up .command,
+.panel.set-up a.button { margin-top: 0; }
+
+.panel.set-up a.button { justify-self: start; }
+
+.set-up .how {
+  color: var(--dusk);
+  font-size: 13px;
+  text-wrap: pretty;
+}
+
+.set-up .how a { color: var(--starlight); }
+
+/* What the set-up asks: the way to Satellites under its row's words, the width of the row, as tall as a
+   thumb needs. */
+.set-up.answers li { flex-wrap: wrap; }
+
+.set-up.answers li > .button {
+  flex: 1 1 100%;
+  min-height: 44px;
+}
+
+/* On a wide screen the three answers sit side by side, each a tile of its own as Status's are. */
+@media (min-width: 1180px) {
+  .set-up.answers {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    padding: 0;
+    border: 0;
+    background: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .set-up.answers li,
+  .set-up.answers li + li {
+    align-content: flex-start;
+    border: 1px solid var(--glass-edge);
+    border-radius: var(--panel-round);
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(16px) saturate(140%);
+    backdrop-filter: blur(16px) saturate(140%);
+  }
+
+  /* In a tile a third of the section wide, Copy goes under its box. */
+  .set-up.answers .command { flex-wrap: wrap; }
 }
 
 .wrapped-link {
