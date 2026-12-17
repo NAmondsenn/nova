@@ -579,6 +579,28 @@ def test_the_request_is_removed_even_when_nothing_else_can_run(tmp_path):
     assert not (data / "update" / "request").exists()
 
 
+def test_a_brain_whose_code_isnt_a_git_clone_says_so(tmp_path):
+    # A zip or a copied folder: the updater stopped at once without a word, so all the page
+    # could say was that it had stopped without saying how it went.
+    code = tmp_path / "code"
+    code.mkdir()
+    data = tmp_path / "data"
+    (data / "update").mkdir(parents=True)
+    (data / "update" / "request").write_text("")
+    env = dict(os.environ, NOVA_DATA=str(data), HOME=str(tmp_path))
+    process = subprocess.run(["bash", str(BRAIN_SCRIPT)], cwd=code, env=env, capture_output=True, text=True,
+                             stdin=subprocess.DEVNULL)
+    status = json.loads((data / "update" / "brain.json").read_text())
+    assert process.returncode == 1
+    assert status["state"] == "failed" and (status["from"], status["to"]) == ("", "")
+    assert status["error"] == ("Nova's code here isn't a git clone, so it can't update itself. "
+                               "Install it from a git clone, as the README says.")
+    assert not (data / "update" / "request").exists() and not (data / "update" / "previous").exists()
+    # Before anything else is tried, so whatever later chooses what to move to never meets it.
+    text = BRAIN_SCRIPT.read_text()
+    assert text.index("isn't a git clone") < text.index("\nwrite_status checking\n")
+
+
 def test_a_tag_called_main_isnt_taken_for_the_branch():
     assert "fetch -q origin refs/heads/main" in BRAIN_SCRIPT.read_text()
 

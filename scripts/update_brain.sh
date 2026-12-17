@@ -22,13 +22,18 @@ folder="${data}/update"
 # the path unit to start this again for ever - and a second request made while this runs
 # starts the next run.
 rm -f -- "${folder}/request"
-project="$(git rev-parse --show-toplevel)" || exit 1
-python="${project}/venv/bin/python"
+# The unit runs this from the clone. Code which isn't a clone (a zip, a copied folder) is
+# said below, once there is a way to say it.
+project="$(git rev-parse --show-toplevel 2> /dev/null)" || project=""
+python="${project:-.}/venv/bin/python"
 [ -x "$python" ] || python="python3"
 
 mkdir -p -m 700 "$folder"
 
-from=$(git -C "$project" rev-parse HEAD) || exit 1
+from=""
+if [ -n "$project" ]; then
+    from=$(git -C "$project" rev-parse HEAD) || exit 1
+fi
 to=""
 
 # Writes brain.json atomically (a temporary file moved into place), so the brain never
@@ -84,6 +89,11 @@ refuse() {
     write_status needs_you "$why" "$why" "$2"
     exit 0
 }
+
+if [ -z "$project" ]; then
+    write_status failed "Nova's code here isn't a git clone, so it can't update itself. Install it from a git clone, as the README says."
+    exit 1
+fi
 
 write_status checking
 
