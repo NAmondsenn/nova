@@ -1,6 +1,6 @@
 # 0040: Update once, everything updates
 
-26 November 2026 · Asked for by the user in chat (the brain, the Pi and the PC each had their own update step, and he wanted one press) · Design: [the spec](../superpowers/specs/2026-11-26-update-everywhere-design.md) · Built; his named bootstrap and hand checks (142 to 159) to come
+26 November 2026 · Asked for by the user in chat (the brain, the Pi and the PC each had their own update step, and he wanted one press) · Built; his named bootstrap and hand checks (142 to 159) to come
 
 **Context.** Updating Nova meant running `update.sh` on the brain, then on the Pi, then `scripts/deploy_pc.sh` from CT 109, in that order, each by hand. The three could drift apart, and a satellite on different code from its brain can speak a different protocol. He wanted to press one button, or say one sentence, and have every machine end on the same commit, with nothing left dead if the new code won't start.
 

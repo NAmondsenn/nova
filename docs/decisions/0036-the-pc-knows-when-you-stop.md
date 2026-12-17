@@ -1,6 +1,6 @@
 # 0036: The PC knows when you stop speaking
 
-20 November 2026 · His choice in conversation: "make the fix", which is to build it now rather than catch a slow one live first · Design: [the spec](../superpowers/specs/2026-11-20-pc-knows-when-you-stop-design.md) · Built; his named deploy and hand checks (71 to 75) to come
+20 November 2026 · His choice in conversation: "make the fix", which is to build it now rather than catch a slow one live first · Built; his named deploy and hand checks (71 to 75) to come
 
 **Context.** The PC (a push-to-talk satellite, 0026) sometimes took far too long to answer. The brain ends a recording when Silero, its speech detector, hears 0.6 s of quiet, and at the PC that quiet sometimes never came. He wanted the best fix: "the PC should know when I stop speaking like the Pi".
 

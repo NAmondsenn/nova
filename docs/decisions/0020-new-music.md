@@ -2,7 +2,7 @@
 
 16 November 2026 · Agreed with the user in chat · Built
 
-**Context.** The user wants a much bigger music library, so that his player is more like Spotify and he isn't always hearing the same songs. Storage is about to stop being a limit. Of two options he chose tracks picked to his taste, Spotify-style, over whole albums from similar artists. The design is in `docs/superpowers/specs/2026-11-16-new-music-design.md`, the plan in `docs/superpowers/plans/2026-11-16-new-music.md`.
+**Context.** The user wants a much bigger music library, so that his player is more like Spotify and he isn't always hearing the same songs. Storage is about to stop being a limit. Of two options he chose tracks picked to his taste, Spotify-style, over whole albums from similar artists.
 
 **SoulSync picks and downloads; Nova adds the voice, the following and the playlist he opens.** SoulSync already keeps a pool of tracks by artists similar to his, makes personalised playlists from it and from his listening, wishlists what the library lacks and downloads it, and downloads new releases of the artists on its watchlist. None of the playlists were made and the watchlist held one artist. So the work is to switch SoulSync's own parts on, and to add only what it lacks. Two other approaches were rejected:
 

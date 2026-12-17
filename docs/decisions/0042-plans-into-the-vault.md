@@ -1,6 +1,6 @@
 # 0042: Plans into the vault
 
-28 November 2026 · Asked for by the user in chat, the design approved ("yes go for it") · Design: [the spec](../superpowers/specs/2026-11-28-plans-into-the-vault-design.md) · Plan: [the plan](../superpowers/plans/2026-11-28-plans-into-the-vault.md) · Built; his key, settings, named deploy and hand checks (164 onwards) to come
+28 November 2026 · Asked for by the user in chat, the design approved ("yes go for it") · Built; his key, settings, named deploy and hand checks (164 onwards) to come
 
 **Context.** Piece 1 of conversation mode (decision 0039) lets him talk a plan through by voice with his hands busy, and hands what was said to an `ended` step which did nothing, so the plan was let go when the conversation ended. He wants the plan written up as a note in his work vault (his vault's private repository, an Obsidian vault edited from his PC and from CT 109), and somewhere he can see his plans from anywhere. The last Nova feature before the polish pass and v1.
 

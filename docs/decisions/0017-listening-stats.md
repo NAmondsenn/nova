@@ -4,7 +4,7 @@
 
 15 November 2026 · Agreed with the user in chat · Built
 
-**Context.** The user likes SoulSync's Stats page (plays, listening time, top artists, when you listen) and wanted those where he already is: asking Nova, and Home Assistant, and a Wrapped like Spotify's, which Navidrome doesn't have. The design is in `docs/superpowers/specs/2026-11-15-listening-stats-design.md`, the plan in `docs/superpowers/plans/2026-11-15-listening-stats.md`.
+**Context.** The user likes SoulSync's Stats page (plays, listening time, top artists, when you listen) and wanted those where he already is: asking Nova, and Home Assistant, and a Wrapped like Spotify's, which Navidrome doesn't have.
 
 **One source: SoulSync.** SoulSync already records every play, since it polls Navidrome, and serves the stats behind its page, rebuilt every 30 minutes. `listening.py` reads them into one snapshot, with the top artists' pictures, every 30 minutes, and the voice tool, the Home Assistant device and the Wrapped all read that snapshot and nothing else, so what Nova says, shows and recaps can't disagree with each other or with SoulSync's page. A question is answered from the snapshot at once, never by a scan. A refresh which fails leaves the last good snapshot in place, with the reason beside it. Two other approaches were rejected:
 

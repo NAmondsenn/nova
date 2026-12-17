@@ -1,6 +1,6 @@
 # 0037: Approval for big actions
 
-20 November 2026 · Asked for by the user in chat (his call of 16 Nov: "real proof, works away from home, costs nothing"; the PC's Windows Hello added on 20 Nov) · Design: [the spec](../superpowers/specs/2026-11-20-approval-for-big-actions-design.md) · Built; his named deploys and hand checks (76 to 85) to come
+20 November 2026 · Asked for by the user in chat (his call of 16 Nov: "real proof, works away from home, costs nothing"; the PC's Windows Hello added on 20 Nov) · Built; his named deploys and hand checks (76 to 85) to come
 
 **Context.** Nova can now do things that cost money, run code or delete his data. A misheard request, someone else in the room, a TV or a prompt slipped into something Claude read must not be able to do those things on their own. He wanted real proof that it is him, from something only he holds: a passkey on his phone, and Windows Hello at the PC (his hand is bandaged, so he'll enrol a finger of the other hand; both fall back to a PIN).
 

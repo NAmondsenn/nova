@@ -1,6 +1,6 @@
 # 0032: Music that moves between satellites, and notes on the computer
 
-19 November 2026 · Asked for by the user, built without questions at his word ("just get going") · Design: [the spec](../superpowers/specs/2026-11-19-music-moves-and-notes-design.md)
+19 November 2026 · Asked for by the user, built without questions at his word ("just get going")
 
 Numbered 0032: 0029 (quiet while another speaks), 0030 (changing playlists and the calendar) and 0031 (Windows' media controls) are all published, and this was first numbered 0030 while 0029 was another branch's.
 

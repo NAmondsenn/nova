@@ -1,6 +1,6 @@
 # 0026: The PC as a push-to-talk satellite
 
-18 November 2026 · Phase 6, first piece · Agreed with the user in chat, and built · Design: [the spec](../superpowers/specs/2026-11-18-pc-push-to-talk-satellite-design.md)
+18 November 2026 · Phase 6, first piece · Agreed with the user in chat, and built
 
 **Context.** The user wants to talk to Nova at his Windows PC by pressing a key, and have the PC answer like a second Nova in the room: replies and music on its speakers, and everything the brain can do working from it. The Pi stays the always-on satellite in the same room (the bedroom). This is the first of four pieces, in his order: the PC as a push-to-talk satellite; opening apps, games and pages on the PC and PC commands said at it; fingerprint approval for big actions; the Mac. 0006 built the brain for several satellites, so the PC is a satellite, not a new client.
 
