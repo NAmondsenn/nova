@@ -271,9 +271,9 @@ fi
 # code refused.
 # BEGIN settings check
 settings_check() {
-    local output status=0 why
+    local output status=0 why said
     output=$(cd "$PROJECT_DIRECTORY" && as_user "$PYTHON" -c '
-import sys
+import re, sys
 try:
     from voice_assistant.config import Config, ConfigError
 except Exception as e:
@@ -283,6 +283,18 @@ try:
     Config()
 except ConfigError as e:
     print(e)
+    # Said again last, as all that may go on the settings page: the sentence Nova itself gives
+    # for the setting, cut to its first line, with no path of the owner (the settings file is
+    # named so), no quoted value long enough to be a key pasted in the wrong place, nothing
+    # unprintable, and at most 160 characters. (No apostrophe in here: this is in quotes.)
+    lines = str(e).strip().splitlines()
+    said = lines[0] if lines else ""
+    said = re.sub(r"^[~/]\S*?:\s", "", said)
+    said = re.sub(r"^[~/]\S*", "The settings file", said)
+    said = re.sub(r"(?<![^\s\x27\x22(])[~/][^\s\x27\x22]*", "...", said)
+    said = re.sub(r"\x27[^\x27]{40,}\x27|\x22[^\x22]{40,}\x22", "\x27...\x27", said)
+    said = "".join(c for c in said if c.isprintable()).strip()[:160].rstrip(".")
+    print("Setting: " + said)
     sys.exit(1)
 except Exception as e:
     print(f"{type(e).__name__}: {e}")
@@ -293,7 +305,12 @@ except Exception as e:
     fi
     if [ "$status" = 1 ]; then
         why="Nova's settings won't start the new code - put them right, then run this again."
-        stage="the settings check, as Nova's settings won't start the new code"
+        # The check's own last line says which setting, and what it should be.
+        said=$(printf '%s\n' "$output" | tail -n 1)
+        case "$said" in
+            "Setting: "?*) stage="the settings check: ${said#Setting: }" ;;
+            *) stage="the settings check, as Nova's settings won't start the new code" ;;
+        esac
     else
         why="The new code won't start on this machine, whatever the settings - fix that, then run this again."
         stage="the settings check, as the new code won't start on this machine"
@@ -307,7 +324,7 @@ except Exception as e:
     steps_done=true
     trap - EXIT
     take_back "$why"
-    echo "$output" | tail -n 5 >&2
+    printf '%s\n' "$output" | grep -v '^Setting: ' | tail -n 5 >&2
     # The packages are in by now, unless this is a run of the check alone.
     if [ "${packages_started:-false}" = true ] && [ -n "${NOVA_UPDATED_FROM:-}" ]; then
         put_back_packages 1

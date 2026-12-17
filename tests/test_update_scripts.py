@@ -32,6 +32,7 @@ case "$STUB_MODE" in
     fail) echo "first line"; echo "It broke here, at the last step"; echo "Failed at: the Python packages"; exit 3 ;;
     unmarked) echo "first line"; echo "Somebody said what's the time"; exit 3 ;;
     needs) printf 'The update needs system packages installed.\tbash setup.sh\n' >> "$NOVA_UPDATE_NOTES" ;;
+    asks) echo "Failed at: the settings check: 'assistant.nme' isn't a setting. Did you mean 'name'?"; exit 1 ;;
 esac
 """
 
@@ -240,6 +241,14 @@ def test_an_update_sh_which_marked_no_step_puts_none_of_its_lines_on_the_page(tm
     assert git(pi, "rev-parse", "HEAD") == one
 
 
+def test_a_marked_step_ending_its_own_sentence_isnt_run_on_into_the_take_back(tmp_path):
+    # The settings check's own sentence can end in a question.
+    brain, pi, one, two = setup_world(tmp_path)
+    process, folder, result = run_script(tmp_path, pi, two, bundle_of(brain, tmp_path), mode="asks")
+    assert result["error"] == ("The update failed at the settings check: 'assistant.nme' isn't a setting. "
+                               "Did you mean 'name'? It was taken back.")
+
+
 def test_a_marked_line_with_nothing_to_go_back_to_doesnt_claim_a_take_back(tmp_path):
     brain, pi, one, two = setup_world(tmp_path)
     git(pi, "pull", "-q")
@@ -434,6 +443,7 @@ case "$STUB_MODE" in
     fail) echo "first line"; echo "It broke here, at the last step"; echo "Failed at: the Python packages"; exit 3 ;;
     unmarked) echo "first line"; echo "  ✗ Python packages it installed stay installed"; exit 3 ;;
     notes) printf 'The update needs system packages installed.\tbash setup.sh\n' >> "${NOVA_UPDATE_NOTES:-/dev/null}" ;;
+    asks) echo "Failed at: the settings check: 'assistant.nme' isn't a setting. Did you mean 'name'?"; exit 1 ;;
     hang) sleep 30 ;;
 esac
 """
@@ -542,6 +552,14 @@ def test_a_failed_install_is_reported_and_leaves_the_old_code(tmp_path):
     assert "It broke here, at the last step" in process.stdout
     assert git(clone, "rev-parse", "HEAD") == one
     assert not (folder / "previous").exists()
+
+
+def test_a_marked_step_ending_its_own_sentence_gets_no_second_stop(tmp_path):
+    seed, origin, clone, one = brain_world(tmp_path)
+    publish(seed, origin, "two")
+    process, folder, status = run_brain_script(tmp_path, clone, mode="asks")
+    assert status["error"] == ("The update failed at the settings check: 'assistant.nme' isn't a setting. "
+                               "Did you mean 'name'?")
 
 
 def test_a_failure_update_sh_marked_no_step_for_says_no_more_than_that(tmp_path):

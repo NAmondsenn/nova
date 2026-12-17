@@ -158,7 +158,12 @@ if [ "$status" != 0 ]; then
     case "$last" in
         "Failed at: "*)
             what="${last#Failed at: }"
-            fail_back "The update failed at ${what:0:200}, and was taken back." "The update failed at ${what:0:200}." ;;
+            case "$what" in
+                # Ended already, as the settings check's own sentence can be.
+                *[.?!]) fail_back "The update failed at ${what:0:200} It was taken back." \
+                    "The update failed at ${what:0:200}" ;;
+                *) fail_back "The update failed at ${what:0:200}, and was taken back." "The update failed at ${what:0:200}." ;;
+            esac ;;
         *) fail_back "The update failed and was taken back." "The update failed." ;;
     esac
 fi

@@ -171,7 +171,12 @@ if [ "$status" != 0 ]; then
     # update.sh says which step failed in a line it marks and prints last, and only that goes on
     # the page: the rest of what it printed stays in this updater's own log.
     what=$(marked_step "$output")
-    take_back "The update failed${what:+ at ${what:0:250}}."
+    case "$what" in
+        "") take_back "The update failed." ;;
+        # Ended already, as the settings check's own sentence can be.
+        *[.?!]) take_back "The update failed at ${what:0:250}" ;;
+        *) take_back "The update failed at ${what:0:250}." ;;
+    esac
 fi
 
 # A commit which changes what only root can install still restarts into the new code, and

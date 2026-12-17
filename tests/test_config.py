@@ -665,6 +665,35 @@ def test_update_check_refuses_bad_settings_and_passes_good_ones(tmp_path):
     assert "Traceback" not in bad.stderr
 
 
+def _marked(run):
+    """The line update.sh marks for its caller, which puts what follows "Failed at: " on the settings page."""
+    return [line for line in run.stderr.splitlines() if line.strip()][-1]
+
+
+def test_settings_refused_at_an_update_say_which_and_why_in_the_marked_line(tmp_path):
+    # It said only that the settings won't start the new code; which one, and what it should be,
+    # stayed in the updater's log.
+    bad = _run_update_check(tmp_path, "thresholds:\n  silence_duration: 5\n")
+    assert _marked(bad) == "Failed at: the settings check: 'thresholds.silence_duration' should be from 0.2 to 3, not 5"
+
+
+@pytest.mark.parametrize("own, kept_out", [
+    ("thresholds:\n  silence_duration: /home/someone/private\n", "/home/someone"),
+    ("thresholds:\n  silence_duration: " + "k" * 60 + "\n", "k" * 40),
+    ("thresholds: [\n  silence_duration\n", "line"),
+], ids=["a path", "a long value", "not yaml"])
+def test_what_the_marked_line_carries_of_a_settings_error_is_bounded(tmp_path, own, kept_out):
+    # Only Nova's own sentence about the setting: one line, no path of the owner's (the
+    # settings file is named so), no long value which could be a key pasted in the wrong place.
+    bad = _run_update_check(tmp_path, own)
+    marked = _marked(bad)
+    assert marked.startswith("Failed at: the settings check: ")
+    assert str(tmp_path) not in marked and kept_out not in marked
+    assert len(marked) <= len("Failed at: the settings check: ") + 160
+    if own.startswith("thresholds: ["):
+        assert marked.startswith("Failed at: the settings check: The settings file isn't valid YAML")
+
+
 def test_update_check_tells_broken_code_from_bad_settings(tmp_path):
     fake = tmp_path / "python"
     fake.write_text("#!/bin/bash\necho \"ModuleNotFoundError: No module named 'yaml'\"\nexit 2\n")
