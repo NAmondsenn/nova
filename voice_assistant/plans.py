@@ -2,7 +2,7 @@
 Plans Module.
 
 Writes a plan note as a conversation goes and saves it to the vault at the end - see
-docs/superpowers/specs/2026-11-28-plans-into-the-vault-design.md. Once a conversation is
+docs/decisions/0042. Once a conversation is
 marked, the note is written again after each turn Nova answers, and at the end it is
 committed and pushed; a push that fails is tried again every 10 minutes, and what was left
 when the brain went down is pushed when it starts.

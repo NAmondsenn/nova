@@ -5,7 +5,7 @@ The Mac's keyboard shortcut which makes Nova listen, registered with Carbon's
 RegisterEventHotKey, the Mac's twin of Windows' RegisterHotKey in tray.py. It needs no
 Accessibility or Input Monitoring permission, sees the keys only when they're the shortcut,
 and fails (eventHotKeyExistsErr) when macOS or another app already has them, which the
-settings page then says. See docs/superpowers/specs/2026-11-26-mac-app-design.md.
+settings page then says. See docs/decisions/0041.
 
 Carbon is reached through ctypes only inside _Carbon, made on a Mac, and every call it makes
 goes to the main thread through mac_main.on_main; everything else is plain Python, tested

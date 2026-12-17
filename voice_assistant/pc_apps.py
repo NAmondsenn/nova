@@ -2,7 +2,7 @@
 PC Apps Module.
 
 The things the PC satellite can open, found on the PC itself - see
-docs/superpowers/specs/2026-11-19-pc-open-close-and-commands-design.md. Three places
+docs/decisions/0034. Three places
 are looked in, in this order: the Start menu, Epic's installed games and Steam's. Each
 thing found is {"id", "name", "kind", "target"}: the id is the satellite's own, a short
 hash, which is all the brain asks for it by, and the target is how it's launched, which

@@ -74,8 +74,8 @@ RUNNING_MARK = os.path.join(paths.DATA_DIR, "running")
 # restart of the satellite keeps the hour, and turns back on what was muted whichever
 # microphone is the default by then. With no "until", the names are of microphones which
 # weren't there when the mute ended, still to be turned back on, with when it ended as
-# "since". See pc_volume.py for the names, and
-# docs/superpowers/specs/2026-11-20-mute-means-the-microphone-design.md.
+# "since". See pc_volume.py for the names, and docs/decisions/0034 ("Mute means the
+# microphone").
 MIC_MUTE_FILE = os.path.join(paths.DATA_DIR, "mic_muted_until.json")
 
 # Whose presence says Nova isn't to start when he signs in. The app's menu makes and removes it,

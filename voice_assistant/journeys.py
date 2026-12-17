@@ -1,8 +1,7 @@
 """
 Journeys Module
 How long a journey takes, and when to leave for it - "what time do I leave for work?" and
-"how long's the drive to my gran's?" - from the design in
-docs/superpowers/specs/2026-11-17-leaving-time-design.md.
+"how long's the drive to my gran's?" - see docs/decisions/0025.
 
 Everything about a journey comes from Home Assistant: its zones are the places Nova knows by
 name, its Google Maps Travel Time integration works out the time (see HomeAssistant.journey),

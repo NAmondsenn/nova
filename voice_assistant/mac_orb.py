@@ -4,7 +4,7 @@ Mac Orb Module.
 Nova's orb on the Mac's screen: the window screen_orb.ScreenOrb draws in on a Mac, as
 _Win32Window is on Windows, so when the orb shows, where it sits, how it fades and what it
 looks like are worked out there and in orb_drawing.py exactly as on the PC. See
-docs/superpowers/specs/2026-11-26-mac-app-design.md.
+docs/decisions/0041.
 
 The window floats above everything, on every Space and over full-screen apps, lets every
 click through to what is under it and never takes the keyboard. AppKit only works on the

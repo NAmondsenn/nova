@@ -3,7 +3,7 @@ PC Windows Module.
 
 The PC satellite's windows: which programs have one open, closing or minimising a
 program's windows or the one in front, and opening something and bringing it to the front - see
-docs/superpowers/specs/2026-11-19-pc-open-close-and-commands-design.md.
+docs/decisions/0034.
 
 A window is closed only as its own X closes it, with WM_CLOSE, so the program can ask
 about unsaved work: nothing is ever terminated. Nova's own process and Windows' shell
@@ -308,7 +308,7 @@ def bring_to_front(before: FrozenSet[int], browser: bool = False, wait: float = 
     Windows otherwise only flashes it in the taskbar. Best effort, and never raises: a
     failure is logged by its type.
 
-    Not yet checked on the PC (the plan's Task 0, his named job): whether
+    Not yet checked on the PC (docs/decisions/0034, ruling D): whether
     AllowSetForegroundWindow before the launch is enough, or the AttachThreadInput
     fallback is needed, and whether either gets past the foreground lock from pythonw.
 

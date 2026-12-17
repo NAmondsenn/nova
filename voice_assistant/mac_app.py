@@ -4,8 +4,7 @@ Mac App Module.
 Nova's icon in the Mac's menu bar, its menu, and the keyboard shortcut which makes Nova
 listen: the Mac's twin of tray.py's _Win32Tray, which tray.Tray drives in the same way, so
 what the menu holds, which icon shows and when the shortcut is registered are worked out
-there and in app_menu.py exactly as on Windows. See
-docs/superpowers/specs/2026-11-26-mac-app-design.md.
+there and in app_menu.py exactly as on Windows. See docs/decisions/0041.
 
 AppKit only works on the main thread, which on a Mac runs AppKit's loop (mac_main.py), so
 StatusItem hands every AppKit call there through mac_main.on_main, and a click or a press of

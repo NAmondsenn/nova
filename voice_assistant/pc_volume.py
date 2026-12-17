@@ -4,8 +4,7 @@ PC Volume Module.
 Windows' own volume and mute, on the PC satellite - the master volume of the default
 output, which the volume keys change and which scales everything the PC plays, Nova
 included - and the default microphone's mute, which every program hears through. See
-docs/superpowers/specs/2026-11-19-pc-open-close-and-commands-design.md and
-docs/superpowers/specs/2026-11-20-mute-means-the-microphone-design.md.
+docs/decisions/0034, and its "Mute means the microphone" and "The PC's own microphone".
 
 A microphone has a name, which the computer keeps for it across restarts and across its
 being unplugged and plugged in again - on Windows the endpoint's id, on a Mac the device's

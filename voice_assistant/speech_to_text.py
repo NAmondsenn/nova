@@ -9,8 +9,8 @@ noise, such as a lone "Thank you.", are thrown away.
 A lone short word - "Pause.", "Wait.", "Play." - often comes back as nothing at all,
 since Nemotron has no words around it to go on. So a short recording the user spoke in
 which comes to nothing is first asked of a second, small model, Parakeet (see
-parakeet.py), then heard again, said twice, then after a "Please" - see
-.superpowers/sdd/pause-investigation.md and .superpowers/sdd/second-model-spike.md.
+parakeet.py), then heard again, said twice, then after a "Please". Of 54 such recordings
+Nemotron lost on the brain, Parakeet heard 52 right, in about 0.1 s.
 """
 
 import logging
@@ -55,10 +55,10 @@ PLEASE_QUIET = 0.01
 GIVE_UPS = 3
 
 # The longest speech heard again, in seconds, without the quiet it stopped after. The
-# lone words which came back as nothing were 0.23 to 0.95 s of speech (see
-# .superpowers/sdd/pause-investigation.md), and hearing again decodes the speech about
-# three times over - so a long recording which came to nothing, a tap running that
-# sounded like talking, would cost many seconds of silence for no likely gain.
+# lone words which came back as nothing were 0.23 to 0.95 s of speech, and hearing again
+# decodes the speech about three times over - so a long recording which came to nothing,
+# a tap running that sounded like talking, would cost many seconds of silence for no
+# likely gain.
 LONGEST_RETRIED = 3.0
 
 

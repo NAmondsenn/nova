@@ -2,7 +2,7 @@
 Mac Apps Module.
 
 The things the Mac satellite can open, found on the Mac itself - see
-docs/superpowers/specs/2026-11-26-mac-app-design.md. It's the apps in the Mac's app
+docs/decisions/0041. It's the apps in the Mac's app
 folders, each read from its own Info.plist: {"id", "name", "kind", "target"}, as
 pc_apps gives them. The id is the satellite's own, a short hash, which is all the brain
 asks for it by, and the target is the app's bundle id, which mac_windows.start opens with

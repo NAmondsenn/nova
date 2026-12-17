@@ -296,7 +296,7 @@ class Match:
     def from_home(cls, found: Dict) -> "Match":
         """
         Builds a match from one of Home Assistant's dicts, shaped as the Contract in
-        docs/superpowers/plans/2026-11-13-football.md has it.
+        docs/decisions/0014 has it, with each later round's additions.
 
         Args:
             found: The dict, with id, kickoff, state, home, away, home_id, away_id and

@@ -2,7 +2,7 @@
 Open Conversation Module.
 
 Whether an open conversation is on, where, and the facts that end it - see
-docs/superpowers/specs/2026-11-21-conversation-mode-design.md. In one Nova listens after
+docs/decisions/0039. In one Nova listens after
 every reply, with no wake word or press, until he ends it or it ends itself. There is one
 for the whole brain, as only one conversation is allowed at a time, and sessions, the
 language model, Home Assistant's switch and the brain's own threads all ask it and tell

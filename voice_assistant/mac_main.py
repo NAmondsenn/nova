@@ -5,7 +5,7 @@ How the satellite shares a Mac with AppKit. AppKit only works on the process's m
 and its loop must keep turning there for the menu-bar icon, the orb, the shortcut and Touch
 ID, so on a Mac the main thread runs AppKit's loop and the satellite runs on a thread of its
 own (on Windows the satellite has the main thread, and the tray and the orb have threads of
-theirs). See docs/superpowers/specs/2026-11-26-mac-app-design.md.
+theirs). See docs/decisions/0041.
 
 on_main() hands AppKit work to the main thread and waits for it, but never for good unless
 asked to, so nothing the satellite does hangs while the main thread is busy (the menu held

@@ -1,5 +1,5 @@
 /* The Wrapped's story page - see wrapped.js, wrapped_cards.js and voice_assistant/wrapped.py, and the
-   design in docs/superpowers/specs/2026-12-10-wrapped-story-design.md.
+   design in docs/decisions/0047.
 
    Black cards and white type in Bricolage Grotesque, one card at a time on a phone-shaped stage, with the
    story's own controls (progress, pause, sound, the song playing) along its edges. Only transform and

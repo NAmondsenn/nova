@@ -2,7 +2,7 @@
 Mac Media Module.
 
 Nova's music in the Mac's Now Playing, as windows_media.py shows it in Windows' media
-controls - see docs/superpowers/specs/2026-11-26-mac-app-design.md. The brain says what the
+controls - see docs/decisions/0041. The brain says what the
 satellite's music is doing (now_playing), and this shows it as the Mac's now-playing music:
 the track, artist, album and cover, playing or paused, in Control Centre's Now Playing and
 on the lock screen. Stopped, it's cleared. The media keys (F7 to F9 on a Mac keyboard,

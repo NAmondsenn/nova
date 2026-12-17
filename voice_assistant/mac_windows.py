@@ -4,7 +4,7 @@ Mac Windows Module.
 The Mac satellite's open apps: which have a window open, quitting or hiding an app,
 closing the window in front, and opening something and bringing it to the front - the
 same functions as pc_windows, which the satellite calls by these names. See
-docs/superpowers/specs/2026-11-26-mac-app-design.md.
+docs/decisions/0041.
 
 An app is closed only as its own Quit closes it (NSRunningApplication.terminate), so it can
 ask about unsaved work: nothing is ever killed. "Close this" closes only the front window,

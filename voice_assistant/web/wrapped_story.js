@@ -2,7 +2,7 @@
 // and voice_assistant/settings_page.py, which serves this.
 //
 // Given one saved Wrapped, this works out the cards of its story and every word on them, by the rules
-// of docs/superpowers/specs/2026-12-10-wrapped-story-design.md: which cards the Wrapped has the figures
+// of docs/decisions/0047: which cards the Wrapped has the figures
 // for, what each says, and which of its top songs plays under it. It never touches the page: it is given
 // plain data and gives plain data back, so it can be tested with no page at all. Its words are plain
 // text, which the page puts on as text and never as markup, and a picture is only its number, as the

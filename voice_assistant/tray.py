@@ -4,8 +4,7 @@ Tray Module.
 Nova's icon in the Windows system tray, its menu, and the keyboard shortcut which makes Nova
 listen. A click on the icon, left or right, opens the menu; the icon and the text shown when
 the pointer rests on it follow the satellite's state (ready, microphone muted, not
-connected); and the shortcut is registered with Windows itself. See
-docs/superpowers/specs/2026-11-20-pc-app-design.md.
+connected); and the shortcut is registered with Windows itself. See docs/decisions/0038.
 
 Nothing the satellite does ever waits on the tray or fails because of it, so everything
 here is told what has happened and returns at once, as the screen's orb is. What the menu

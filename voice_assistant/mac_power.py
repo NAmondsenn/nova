@@ -3,7 +3,7 @@ Mac Power Module.
 
 The Mac's power words - sleep, lock, screen off, shut down and restart - done by the Mac
 itself, as nothing in Home Assistant reaches it the way HASS.Agent reaches the PC. See
-docs/superpowers/specs/2026-11-26-mac-app-design.md and docs/decisions/0037 (shutting down
+docs/decisions/0041 and docs/decisions/0037 (shutting down
 and restarting don't ask for an approval; the chime confirms each).
 
 Sleep and screen off are pmset's, which needs no permission. Shut down and restart are

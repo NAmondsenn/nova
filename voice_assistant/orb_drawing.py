@@ -10,8 +10,7 @@ OrbPainter hands back each frame as premultiplied BGRA bytes, which is what Wind
 UpdateLayeredWindow wants.
 
 There is nothing from Windows in here and nothing else to install: it is numpy and the
-standard library only, so it runs, and is tested, anywhere. See
-docs/superpowers/specs/2026-11-20-pc-screen-indicator-design.md.
+standard library only, so it runs, and is tested, anywhere. See docs/decisions/0035.
 
 A frame is cheap on purpose, as it is made about thirty times a second: float32 and
 vectorised throughout, every layer a lookup into a small table of its gradient's colours.

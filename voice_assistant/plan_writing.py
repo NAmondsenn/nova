@@ -2,7 +2,7 @@
 Plan Writing Module.
 
 The one request which turns a conversation, and the note written from it so far, into the
-note's title and body - see docs/superpowers/specs/2026-11-28-plans-into-the-vault-design.md.
+note's title and body - see docs/decisions/0042.
 It only asks and reads the answer: where the note goes, and when to ask again, are for the
 writer thread which calls it.
 """

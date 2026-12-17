@@ -5,7 +5,7 @@ Nova's orb on the Windows PC's screen: the clock's orb, small, in a see-through 
 of its own while Nova listens, thinks and speaks on the PC, and nothing at all the rest
 of the time. The PC is a push-to-talk satellite, so what it does - a press, a recording
 sent, a reply played - is what the orb follows, and it needs nothing more from the brain.
-See docs/superpowers/specs/2026-11-20-pc-screen-indicator-design.md.
+See docs/decisions/0035.
 
 Nothing the satellite does ever waits on the orb or fails because of it, so everything
 here is told what has happened and returns at once. What is drawn is in orb_drawing.py.

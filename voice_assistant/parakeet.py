@@ -5,8 +5,7 @@ NVIDIA's Parakeet TDT 110m, through sherpa-onnx, for Nova's backend - a second, 
 speech model, asked only when Nemotron hears nothing in a short recording of the user
 talking (see speech_to_text.py). A lone "Pause." often comes back from Nemotron as
 nothing; on the brain, of 54 recordings Nemotron lost, this heard 52 right in about
-0.1s, where hearing them again with Nemotron got 48 in about a second - see
-.superpowers/sdd/second-model-spike.md.
+0.1s, where hearing them again with Nemotron got 48 in about a second.
 
 The model isn't downloaded by Nova itself but by setup.sh --brain (and update.sh),
 which checks and unpacks sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8.tar.bz2,

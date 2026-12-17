@@ -2,7 +2,7 @@
 Cut-in Module.
 
 Decides, while a reply plays in a conversation, what a voice heard over it means - see
-docs/superpowers/specs/2026-11-21-conversation-mode-design.md, "Talking over a reply".
+docs/decisions/0039, "Talking over a reply".
 The satellite sends the brain what its microphone hears with Nova's own sound taken out;
 CutIn is given that a frame at a time, with the words speech-to-text has made of it, and
 says when the reply's volume should dip (a voice has started), when it should stop (real

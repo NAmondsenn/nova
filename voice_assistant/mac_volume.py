@@ -3,8 +3,7 @@ Mac Volume Module.
 
 The Mac's own volume and its microphone mute, for SystemVolume (see pc_volume.py) - the
 output volume and mute, which scale everything the Mac plays, Nova included, and the input
-volume, which is as near to a microphone mute as macOS has. See
-docs/superpowers/specs/2026-11-26-mac-app-design.md.
+volume, which is as near to a microphone mute as macOS has. See docs/decisions/0041.
 
 It goes through AppleScript's `get volume settings` and `set volume`, run with osascript:
 nothing to install, and no permission to ask for. macOS has no mute for the microphone,

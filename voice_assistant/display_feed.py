@@ -266,7 +266,7 @@ class DisplayFeed:
                 name, whose state is never connected.
 
         Returns:
-            Its state now, as the page reads it - see the plan's contract. One never
+            Its state now, as the page reads it - see _contents. One never
             asked for before is read and built now; one not connected says
             "connected": False.
         """

@@ -2,7 +2,7 @@
 Vault Module.
 
 The brain's own git clone of the notes vault, where plans are written - see
-docs/superpowers/specs/2026-11-28-plans-into-the-vault-design.md. It pulls, commits one plan
+docs/decisions/0042. It pulls, commits one plan
 file by name and pushes, with a key of its own, so nothing else of the machine's git or SSH
 setup is used and nothing but a plan is ever staged.
 
