@@ -6,6 +6,7 @@ unpacks a zip only if every name in it stays inside the folder it was told to fi
 
 import io
 import os
+import shutil
 import subprocess
 import zipfile
 
@@ -38,6 +39,26 @@ def repo(tmp_path):
 def test_a_zip_carries_its_commit(repo):
     path, commits = repo
     assert update_archive.zip_commit(update_archive.make_zip(path, commits[2])) == commits[2]
+
+
+def test_a_zip_carries_its_commit_in_the_file_an_installer_reads(tmp_path):
+    """
+    The tree's own RELEASE_COMMIT and .gitattributes: any archive git makes of a commit - the
+    brain's zip, a release's zip from the repo's page - holds the commit's id in that file, where
+    a clone holds what was written there.
+    """
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    path = tmp_path / "nova"
+    path.mkdir()
+    _git(path, "init", "-q")
+    for name in (".gitattributes", "RELEASE_COMMIT"):
+        shutil.copyfile(os.path.join(root, name), path / name)
+    _git(path, "add", ".")
+    _git(path, "commit", "-q", "-m", "a release")
+    commit = _git(path, "rev-parse", "HEAD")
+    assert (path / "RELEASE_COMMIT").read_text() == "$Format:%H$\n"
+    with zipfile.ZipFile(io.BytesIO(update_archive.make_zip(str(path), commit))) as opened:
+        assert opened.read("RELEASE_COMMIT").decode("ascii") == commit + "\n"
 
 
 def test_a_zip_of_an_older_commit_is_that_commit(repo):

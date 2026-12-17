@@ -16,3 +16,10 @@
 # byte in a test, so they must never have their line endings converted either.
 *.ico binary
 *.png binary
+
+# RELEASE_COMMIT holds the id of the commit an archive was made from: git writes it there in
+# any archive it makes - the zip of a release on the repository's page, the zip the brain
+# sends a PC or a Mac - so an installer with no git to ask still learns which commit it is
+# installing, which an update needs. In a clone the file holds the placeholder as written,
+# and git is asked instead.
+RELEASE_COMMIT export-subst
