@@ -869,6 +869,13 @@ function runWhere(where, commands) {
   return `${place}${inFolder ? ", in the folder Nova's code is in" : ""}:`;
 }
 
+// What a PC or a Mac on code from before its installer asks to be run: the owner's own deploy scripts, which
+// run only from a third machine set up for them, and never on the machine the row is for. What mends the
+// same things now is that machine's installer, so its line is shown in their place - for exactly these two
+// lines and nothing like them. The sentence beside it is the satellite's own, shown as sent. (The installers'
+// lines are named with the Set-up section, further down, so each is looked up when it is asked for.)
+const OLD_DEPLOYS = new Map([["bash scripts/deploy_pc.sh", () => PC_INSTALLER], ["bash scripts/deploy_mac.sh", () => MAC_INSTALLER]]);
+
 // One machine's row: its name, Nova's release with its commit and date, and its state in words - with,
 // for one which needs him, why, where its commands are run and each command. Everything a satellite sent
 // goes in as text.
@@ -950,7 +957,8 @@ function showUpdates(updates) {
                       version: updates.versions.brain.version, short: updates.versions.brain.short, date: updates.versions.brain.date,
                       release: updates.versions.brain.release, offline: false, where: "brain" }];
   for (const one of updates.versions.satellites || []) {
-    machines.push({ name: capitalised(spokenByName(one.name)), state: one.state, reason: one.reason, commands: one.command ? [one.command] : [],
+    const command = OLD_DEPLOYS.has(one.command) ? OLD_DEPLOYS.get(one.command)() : one.command;
+    machines.push({ name: capitalised(spokenByName(one.name)), state: one.state, reason: one.reason, commands: command ? [command] : [],
                     version: one.version, short: one.short, date: one.date, release: one.release, offline: !one.connected,
                     // The kind of machine it is, as the brain last heard it say.
                     where: (satellites.find((satellite) => satellite.name === one.name) || {}).machine });

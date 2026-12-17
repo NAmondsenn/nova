@@ -260,6 +260,28 @@ test("a command is headed by where it is run: on the brain, or on which kind of 
   assert.deepEqual(where(rows(shown)[1]), ["On that Mac, in the folder Nova's code is in:"]);
 });
 
+test("a satellite on older code which asks for the owner's deploy script is shown the installer's line instead", () => {
+  // A PC or a Mac from before they had installers still says to run a script which only runs from a third
+  // machine set up for it: nothing a stranger has, and not run on the machine the row is for.
+  const shown = page();
+  shown.context.kinds = KINDS;
+  vm.runInContext("satellites = kinds", shown.context);
+  const old = (name, command) => ({ ...PC, name, connected: true, state: "needs_you", command,
+                                    reason: `The ${name} has no update agent yet, so it needs one deploy by hand.` });
+  shown.context.showUpdates(updates({ versions: { brain: BRAIN, satellites: [
+    old("pc", "bash scripts/deploy_pc.sh"), old("mac", "bash scripts/deploy_mac.sh"),
+    // Only those two lines, whole: anything else a satellite sends is shown as it sent it.
+    old("pi", "bash scripts/deploy_pc.sh --dry-run")] } }));
+  const [, pc, mac, pi] = rows(shown);
+  assert.deepEqual(commands(pc), ["powershell -ExecutionPolicy Bypass -File scripts\\windows\\setup.ps1"]);
+  assert.deepEqual(where(pc), ["On that PC, in the folder Nova's code is in:"]);
+  assert.deepEqual(commands(mac), ["bash scripts/mac/setup.sh"]);
+  assert.deepEqual(where(mac), ["On that Mac, in the folder Nova's code is in:"]);
+  assert.deepEqual(commands(pi), ["bash scripts/deploy_pc.sh --dry-run"]);
+  // Its own sentence is the satellite's, and is shown as sent.
+  assert.match(said(mac), /so it needs one deploy by hand\./);
+});
+
 test("what satellites say is drawn as text, never as markup", () => {
   const nasty = '<img src=x onerror="alert(1)">';
   const shown = page();
