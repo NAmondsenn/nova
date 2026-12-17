@@ -493,6 +493,17 @@ def test_the_idle_wait_is_held_to_one_to_sixty():
     assert limit_problem("updates", "idle_wait_minutes", 10) is None
 
 
+def test_what_updates_follow_is_one_of_two_and_every_change_where_an_install_doesnt_say(tmp_path):
+    # An install from before releases has no line of its own, and must go on as it did.
+    assert Config(path=str(tmp_path / "none.yaml")).section("updates")["follow"] == "every_change"
+    (tmp_path / "config.yaml").write_text("updates:\n  follow: releases\n")
+    assert Config(path=str(tmp_path / "config.yaml")).section("updates")["follow"] == "releases"
+    (tmp_path / "config.yaml").write_text("updates:\n  follow: main\n")
+    with pytest.raises(ConfigError) as caught:
+        Config(path=str(tmp_path / "config.yaml"))
+    assert "'updates.follow' should be one of releases, every_change, not 'main'" in str(caught.value)
+
+
 def test_the_download_settings_have_their_limits():
     assert limit_problem("music", "song_download_minutes", 0) == "should be a whole number from 1 to 60"
     assert limit_problem("music", "album_download_minutes", 241) == "should be a whole number from 1 to 240"

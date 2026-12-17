@@ -43,6 +43,8 @@ CHOICES = {
     ("computer", "screen_orb_size"): ("small", "medium", "large"),
     ("conversation", "talk_over"): ("voice_at_computers", "voice", "wake_word_or_press"),
     ("conversation", "bigger_model"): ("claude-sonnet-5-5", "claude-opus-5-5"),
+    # Read by scripts/update_target.sh too, which knows the same two words.
+    ("updates", "follow"): ("releases", "every_change"),
 }
 # Choices which may be left empty, for none chosen yet: no music player is, on a new install.
 UNCHOSEN = {("music", "player")}

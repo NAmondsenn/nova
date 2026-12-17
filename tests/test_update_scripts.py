@@ -1413,3 +1413,11 @@ def test_an_install_with_no_settings_file_follows_every_change_with_no_python_as
     # As every scratch clone above is, and every install from before releases whose file has no line.
     done = target_script(tmp_path, 'update_follow "$2/config.yaml"', "false")
     assert (done.returncode, done.stdout.strip()) == (0, "every_change")
+
+
+def test_what_no_line_means_to_the_scripts_is_what_config_yaml_ships():
+    # The settings page shows config.yaml's value for an install with no line of its own, so the
+    # scripts must do that same thing with one.
+    import yaml
+    shipped = yaml.safe_load((ROOT / "config.yaml").read_text())["updates"]["follow"]
+    assert f'\nFOLLOW_DEFAULT="{shipped}"\n' in TARGET.read_text()

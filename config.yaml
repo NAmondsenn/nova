@@ -79,6 +79,13 @@ updates:
   # no conversation going - before it gives up and says so, so it never cuts in on you. Read
   # when an update starts, so a change is used straight away. A whole number, 1 to 60.
   idle_wait_minutes: 10
+  # What "Update Nova" moves to: "releases", the newest release (a tag on GitHub named v and
+  # three numbers, like v1.0.1, on main), or "every_change", the newest code on GitHub's main,
+  # work in progress included. Set-up writes "releases" into every new install's own settings.
+  # An install from before releases has no line of its own, so it goes on following every
+  # change, as it did, until it is switched on the settings page, under Updates. Read when an
+  # update starts, and by update.sh when it is run by hand.
+  follow: "every_change"
 
 navidrome:
   # Navidrome's address, e.g. "http://navidrome.local:4533", and the user Nova signs in
