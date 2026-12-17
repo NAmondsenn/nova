@@ -491,6 +491,64 @@ def test_nova_finishing_while_songs_go_in_paused_starts_them_once_in(make_player
     assert player.hold_for_speech() is False
 
 
+def test_nova_finishing_after_the_songs_are_in_but_before_the_send_is_done_starts_them(make_player):
+    # Something else held the music while Feishin was idle, and the music moved here: the hold ends while
+    # Feishin's repeat is set, after the songs are in.
+    handed = {"queue": [song(1), song(2)], "unshuffled": [song(1), song(2)], "index": 1, "position": 3.0,
+              "repeat": "off", "shuffle": False}
+    player, satellite = make_player(state(ids=(), playing=False))
+    player.pause_for_speech()
+
+    def answer(action, fields):
+        if action == "repeat":
+            player.resume_after_speech()
+        return {"ok": True}
+
+    satellite.answer = answer
+    assert player.take_over(handed) == {"success": True, "message": "Playing"}
+    assert satellite.actions() == ["play_songs", "repeat", "shuffle", "resume"]
+
+    # Asked to pause as well before the send was done: left paused.
+    player, satellite = make_player(state(ids=(), playing=False))
+    player.pause_for_speech()
+
+    def paused(action, fields):
+        if action == "repeat":
+            player.cancel_resume()
+            player.resume_after_speech()
+        return {"ok": True}
+
+    satellite.answer = paused
+    assert player.take_over(handed)["success"]
+    assert "resume" not in satellite.actions()
+
+
+def test_songs_asked_for_while_others_go_in_wait_for_them(make_player):
+    # A short play arriving (from the settings page, say) while a long queue goes in goes after it, not among it.
+    answers = {"search3": {"searchResult3": {"song": [song(1)]}}}
+    player, satellite = make_player(state(playing=False), answers=answers)
+    player.pause_for_speech()
+    replies = []
+    second = threading.Thread(target=lambda: replies.append(player.play("Song 1 by Band")))
+
+    def answer(action, fields):
+        if action == "add_songs" and not second.is_alive() and not replies:
+            second.start()
+            # Long enough for it to go in, were it not waiting.
+            second.join(0.3)
+        return {"ok": True}
+
+    satellite.answer = answer
+    assert player.take_over(LONG)["success"]
+    second.join(5)
+    assert replies == [{"success": True, "message": "Playing Song 1 by Band"}]
+    assert satellite.actions() == ["play_songs", "add_songs", "add_songs", "jump", "seek", "pause", "repeat",
+                                   "shuffle", "play_songs"]
+    assert satellite.asked[-1][1]["ids"] == ["s1"] and satellite.asked[-1][1]["paused"] is True
+    player.resume_after_speech()
+    assert satellite.actions()[-1] == "resume" and satellite.actions().count("resume") == 1
+
+
 def test_a_pause_while_a_long_queue_goes_in_keeps_it_paused(make_player):
     # Kept paused while the songs go in, the state says paused: "pause" is still sent, and once they're in it isn't
     # carried on - said paused again, as the jump may have started it.
