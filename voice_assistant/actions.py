@@ -131,7 +131,7 @@ NEW_MUSIC_NOT_ON_SPOTIFY = "New music plays from Navidrome, and your music playe
 
 # What's said for a song Feishin plays which Nova's library hasn't got - Feishin signed in to
 # another server - rather than changing another song (0046).
-NOT_IN_LIBRARY = "I can't find that song in your library."
+NOT_IN_LIBRARY = "I couldn't find that song in your library."
 
 # Which computer the computer tools act on, when the user says.
 ON_A_COMPUTER = {
@@ -2956,7 +2956,7 @@ class ActionExecutor:
             return ActionResult(False, self._plans_unready())
         found = self.plans.latest(self.plans.read_out)
         if not found:
-            return ActionResult(True, "You haven't got any plans yet.")
+            return ActionResult(True, "You don't have any plans yet.")
         today = _today()
         told = [f"{entry.title}, from {_plan_day(entry.day, today)}" for entry in found]
         names = told[0] if len(told) == 1 else ", ".join(told[:-1]) + ", and " + told[-1]
@@ -3145,8 +3145,8 @@ class ActionExecutor:
         if not found:
             # Nothing asked for is every battery, as find has it, so none found then means there are none.
             if set((device or "").lower().split()) <= {"all"}:
-                return {"success": False, "message": "Home Assistant hasn't got any batteries to tell you about."}
-            return {"success": False, "message": "I can't find a battery called that."}
+                return {"success": False, "message": "Home Assistant doesn't have any batteries to tell you about."}
+            return {"success": False, "message": "You don't have a battery called that."}
         now = time.time()
         if set((device or "").lower().split()) <= {"all"}:
             # Every battery in the house can be dozens, which said_all sums up.
@@ -3258,7 +3258,7 @@ class ActionExecutor:
             return [(app_device, find_my_for(app_device, find_mys)) for app_device in found], None
         theirs = find(find_mys, asked)
         if not theirs:
-            return [], "I haven't got a device called that."
+            return [], "You don't have a device called that."
         if len(theirs) > 1:
             return [], f"Which one: {listed([said_as(find_my) for find_my in theirs], 'or')}?"
         # One the app is on as well, called by Find My's name for it - "the galaxy" - is still the app's too.
@@ -3315,7 +3315,7 @@ class ActionExecutor:
         if outcome == "taken":
             return True, f"Ringing your {word}."
         if outcome == "no service":
-            return False, f"Your {word} can't be rung - it hasn't got the Home Assistant app's notifications."
+            return False, f"Your {word} can't be rung, as it doesn't have the Home Assistant app's notifications."
         if outcome == "unanswered":
             # Sent, but unanswered - so it may well be ringing.
             return False, f"{NO_ANSWER}, so I can't tell whether your {word} rang."
@@ -3509,7 +3509,7 @@ class ActionExecutor:
                 logger.warning(f"Couldn't read the Home Assistant app's devices: {e}")
                 return {"success": False, "message": HomeAssistant.failure_message(e)}
             if not found:
-                return {"success": False, "message": "I haven't got a device called that."}
+                return {"success": False, "message": "You don't have a device called that."}
         # Any phones among them go by ntfy, as the phone always has; the rest by notify.
         by_ntfy = phone_only or any(app_device.phone for app_device in found)
         others = [app_device for app_device in found if not app_device.phone]
@@ -3574,7 +3574,7 @@ class ActionExecutor:
         if outcome == "taken":
             return None
         if outcome == "no service":
-            return f"Your {device.name} hasn't got the Home Assistant app's notifications."
+            return f"Your {device.name} doesn't have the Home Assistant app's notifications."
         if outcome == "unanswered":
             return f"{NO_ANSWER}, so I can't tell whether that was sent to your {device.name}."
         if outcome == "token":

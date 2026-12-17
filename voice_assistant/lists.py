@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 # as many as can be taken in by ear.
 MOST_ITEMS = 10
 
-NO_SUCH_LIST = "I haven't got a list called that."
+NO_SUCH_LIST = "You don't have a list called that."
 
 # Said of a change Home Assistant was sent but didn't answer, so may have made.
 NO_ANSWER = "Home Assistant didn't answer in time"
@@ -313,7 +313,7 @@ class Lists:
             if found:
                 return found, None
             if not lists:
-                return None, "Home Assistant hasn't got any lists."
+                return None, "Home Assistant doesn't have any lists."
             return None, f"Which list, {joined([each['name'] for each in lists], 'or')}?"
         fits = match_list(said, lists)
         if len(fits) == 1:

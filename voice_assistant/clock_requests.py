@@ -213,7 +213,7 @@ class ClockRequests:
     def _deleted(self, timer: Dict) -> Dict:
         """The reply to a timer or reminder cancelled - kept private if it is."""
         return self._kept_private({"success": True, "message": self._deleted_message(timer)},
-                                  f"{self._describe(timer)} deleted.", [timer])
+                                  f"{self._describe(timer)} cancelled.", [timer])
 
     def list_timers(self) -> Dict:
         """
@@ -273,11 +273,13 @@ class ClockRequests:
 
             if cancel_all:
                 count = len(self._timers)
+                # A lone reminder is one, not a timer.
+                lone = "Reminder" if count == 1 and next(iter(self._timers.values()))["label"] else "Timer"
                 self._timers.clear()
                 self._save()
                 if count == 1:
-                    return {"success": True, "message": "Timer cancelled."}
-                return {"success": True, "message": f"All {count} timers and reminders deleted."}
+                    return {"success": True, "message": f"{lone} cancelled."}
+                return {"success": True, "message": f"All {count} timers and reminders cancelled."}
 
             # Asks the user which timer to cancel if they didn't specify one.
             if not label:

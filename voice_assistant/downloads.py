@@ -265,7 +265,7 @@ def _couldnt(wanted: Wanted, reason: Optional[str]) -> str:
 
 def _none_queued(wanted: Wanted, had: List[Dict], heard_clean: Callable[[Dict], bool]) -> str:
     """
-    What to say when SoulSync queued none of an album: "You've already got X." if
+    What to say when SoulSync queued none of an album: "You already have X." if
     Navidrome had any of it other than clean before it was asked for, named as
     Navidrome had it - else that SoulSync has, or is getting, every track. An album
     Navidrome had only clean isn't "got": the explicit one is what was asked for.
@@ -279,7 +279,7 @@ def _none_queued(wanted: Wanted, had: List[Dict], heard_clean: Callable[[Dict], 
         The sentence to say.
     """
     name = _as_had(wanted, had, heard_clean)
-    return f"You've already got {name}." if name else _couldnt(wanted, NOTHING_QUEUED)
+    return f"You already have {name}." if name else _couldnt(wanted, NOTHING_QUEUED)
 
 
 def _says_clean(part: str) -> bool:
@@ -512,7 +512,7 @@ class Downloads:
     @staticmethod
     def _offered(query: str, search_type: Optional[str], wanted: Wanted) -> Dict:
         """The offer to download what Navidrome hasn't got, with the request on a yes."""
-        return {"success": True, "message": f"I haven't got {wanted.name}. {DOWNLOAD_IT}",
+        return {"success": True, "message": f"I don't have {wanted.name}. {DOWNLOAD_IT}",
                 "ask_first": Action("request_download", {"query": query, "search_type": search_type})}
 
     def download(self, query: Optional[str], search_type: Optional[str], satellite: Optional[str],
@@ -521,8 +521,8 @@ class Downloads:
         Asks SoulSync for a song or album, for "download X" - unless Navidrome already
         has the song, when that's said instead, and nothing is requested. An album
         Navidrome has is still asked for, as it may have only some of its tracks:
-        SoulSync queues only the rest, and if that's none, the watch says "You've
-        already got X.".
+        SoulSync queues only the rest, and if that's none, the watch says "You
+        already have X.".
 
         Args:
             query: What to download, e.g. "Gooba by 6ix9ine".
@@ -689,7 +689,7 @@ class Downloads:
         Returns:
             Navidrome's failure, which requests nothing - it may well have it; the offer
             of the explicit one when all it has was heard clean; None for an album asked
-            for in words; else "You've already got X.".
+            for in words; else "You already have X.".
         """
         try:
             found = self._find(self._library(), wanted)
@@ -700,7 +700,7 @@ class Downloads:
         had = _as_had(wanted, found, self._heard_clean)
         if had is None:
             return {"success": True,
-                    "message": f"You've only got a clean version of {wanted.name}. {DOWNLOAD_EXPLICIT}",
+                    "message": f"You only have a clean version of {wanted.name}. {DOWNLOAD_EXPLICIT}",
                     "ask_first": Action("request_download", {"query": query, "search_type": search_type})}
         if wanted.kind == "album" and asked:
             # SoulSync files each song it fetches under its album, so a library filled a
@@ -709,7 +709,7 @@ class Downloads:
             logger.info(f"Navidrome has {had}, but perhaps not all of it, so SoulSync is asked for the rest")
             return None
         logger.info(f"Navidrome already has {had}, so {wanted.name} isn't requested")
-        return {"success": True, "message": f"You've already got {had}."}
+        return {"success": True, "message": f"You already have {had}."}
 
     def start(self, wanted: Wanted, satellite: Optional[str], unless_large: bool = False,
               chosen: Optional[SongRequest] = None, done: Optional[Callable[[str], None]] = None) -> Optional[bool]:
@@ -1009,7 +1009,7 @@ class Downloads:
                 name = _as_had(wanted, had, self._heard_clean)
                 if name:
                     logger.info(f"Navidrome already has {name}, so it isn't requested")
-                    return self._tell(satellite, f"You've already got {name}.")
+                    return self._tell(satellite, f"You already have {name}.")
                 if had and self._swapper is not None:
                     # Every copy it has was heard clean - a yes to the explicit one. SoulSync's
                     # wishlist would drop a request as "already owned", so the clean copy is swapped.
@@ -1211,14 +1211,14 @@ class Downloads:
         if outcome == "stopped":
             return ""
         if outcome == "downloaded":
-            return self._tell(satellite, f"You've already got {wanted.name}.")
+            return self._tell(satellite, f"You already have {wanted.name}.")
         if outcome == "not_judged":
             # Section 5's "couldn't check it for a clean version", with nothing new downloaded.
-            return self._tell(satellite, f"You've already got {wanted.name}, but I couldn't check it for a clean "
+            return self._tell(satellite, f"You already have {wanted.name}, but I couldn't check it for a clean "
                                          f"version.")
         if outcome == "couldnt":
             reason = (getattr(outcome, "reason", "") or "swapping isn't set up").strip().rstrip(".")
-            return self._tell(satellite, f"I couldn't download {wanted.name}, so you've still got the clean version: "
+            return self._tell(satellite, f"I couldn't download {wanted.name}, so you still have the clean version: "
                                          f"{reason}.")
         return self._tell(satellite, swap_said(wanted.name, outcome))
 
@@ -1255,11 +1255,11 @@ class Downloads:
             # version" would be wrong, though some other track may have stayed.
             lead = f"I couldn't get an explicit {wanted.name}."
         elif outcomes["couldnt"]:
-            lead = (f"I couldn't download {wanted.name}, so you've still got the clean version: "
+            lead = (f"I couldn't download {wanted.name}, so you still have the clean version: "
                     f"{reasons[0]}.")
         else:
             # None of them clean after all, or none that could be judged.
-            lead = f"You've already got {wanted.name}."
+            lead = f"You already have {wanted.name}."
         return self._tell(satellite, _album_said(lead, outcomes, already_had=True))
 
     def _heard_album(self, lead: str, tracks: List[List[Dict]], satellite: Optional[str]) -> str:

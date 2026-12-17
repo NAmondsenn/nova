@@ -289,7 +289,7 @@ def test_an_address_from_another_sign_in_is_refused(tmp_path):
     assert oauth.asked == []
 
     state = _state(sign_in.start())
-    with pytest.raises(ValueError, match="hasn't got Spotify's code in it - copy all of it"):
+    with pytest.raises(ValueError, match="doesn't have Spotify's code in it. Copy all of it"):
         sign_in.finish(f"{CALLBACK}?state={state}")
     state = _state(sign_in.start())
     sign_in.finish(f"{CALLBACK}?code=the-code&state={state}")

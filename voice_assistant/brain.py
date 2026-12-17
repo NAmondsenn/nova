@@ -1056,7 +1056,7 @@ class Brain:
             return None, f"Which one: {satellite_names.listed(spoken, 'or')}?"
         if means_here:
             return here, None
-        sentence = f"There's no satellite called {said.strip()}."
+        sentence = f"You don't have a satellite called {said.strip()}."
         if satellites:
             there = satellite_names.listed([self.spoken_name(name) for name in satellites], "and")
             sentence += f" There's {there}."

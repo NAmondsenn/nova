@@ -258,7 +258,7 @@ def pc_and_pi(tmp_path):
         return sessions.get(name)
 
     brain = SimpleNamespace(find_satellite=lambda said: (named[said], None) if said in named
-                            else (None, f"There's no satellite called {said}."),
+                            else (None, f"You don't have a satellite called {said}."),
                             session_for=session_for, spoken_name=spoken.get,
                             not_connected=lambda name: "Your PC's off.", computers=SimpleNamespace(known=lambda: []))
 
@@ -528,7 +528,7 @@ def _pair(make_executor, in_one_room):
             return pi, None
         if said == "the Mac":
             return None, "The Mac isn't connected."
-        return None, f"There's no satellite called {said}."
+        return None, f"You don't have a satellite called {said}."
 
     def mover(said):
         moves.append(said)
@@ -631,7 +631,7 @@ def test_play_music_on_with_no_query_and_music_to_move_still_moves(pair):
 def test_play_music_on_with_nothing_to_move_to_one_which_cant_be_played_on_says_why(pair):
     # There's nothing to start anything on, so it's why it can't be started which is said, not the move's.
     _with_nothing_to_move(pair)
-    for on, said in (("the Mac", "The Mac isn't connected."), ("the phone", "There's no satellite called the phone.")):
+    for on, said in (("the Mac", "The Mac isn't connected."), ("the phone", "You don't have a satellite called the phone.")):
         result = pair.pi.execute(Action("play_music", {"on": on}))
         assert (result.ok, result.say) == (False, said)
     assert pair.pc_player.calls == [] and pair.pi_player.calls == []
@@ -646,7 +646,7 @@ def test_play_music_on_this_satellite_plays_here(pair):
 
 
 def test_play_music_on_unknown_says_why(pair):
-    for on, said in (("the Mac", "The Mac isn't connected."), ("the phone", "There's no satellite called the phone.")):
+    for on, said in (("the Mac", "The Mac isn't connected."), ("the phone", "You don't have a satellite called the phone.")):
         result = pair.pi.execute(Action("play_music", {"query": "Drake", "on": on}))
         assert (result.ok, result.say) == (False, said)
     assert pair.pi_player.calls == [] and pair.pc_player.calls == [] and pair.moves == []
@@ -720,7 +720,7 @@ def test_what_isnt_a_start_isnt_said_to_be_playing_elsewhere(pair, make_executor
     player.play = lambda query=None, search_type=None: {"success": False, "missing": True,
                                                         "message": "I couldn't find Drake on Navidrome."}
     offers = [{"success": True, "message": "I'm already getting Drake."},
-              {"success": True, "message": "I haven't got Drake. Shall I download it?",
+              {"success": True, "message": "I don't have Drake. Shall I download it?",
                "ask_first": Action("request_download", {"query": "Drake"})}]
     other = make_executor(player, satellite="pc", downloads=SimpleNamespace(offer=lambda query, kind: offers.pop(0)))
     other.spoken_name = lambda name: "the PC"
@@ -729,7 +729,7 @@ def test_what_isnt_a_start_isnt_said_to_be_playing_elsewhere(pair, make_executor
     result = pair.pi.execute(Action("play_music", {"query": "Drake", "search_type": "track", "on": "the PC"}))
     assert (result.ok, result.say) == (True, "I'm already getting Drake.")
     result = pair.pi.execute(Action("play_music", {"query": "Drake", "search_type": "track", "on": "the PC"}))
-    assert (result.ok, result.say) == (True, "I haven't got Drake. Shall I download it?")
+    assert (result.ok, result.say) == (True, "I don't have Drake. Shall I download it?")
     assert result.ask_first == Action("request_download", {"query": "Drake"})
 
 
@@ -983,9 +983,9 @@ def test_a_controllers_flags_are_read_into_one_way_of_confirming():
 
 
 def test_what_claude_is_given_in_place_of_a_private_answer_is_kept():
-    reply = {"success": True, "message": "Reminder for 8:10 AM deleted.", "private": True,
-             "told_claude": "Leave for Work reminder deleted."}
-    assert ActionResult.from_reply(reply).told_claude == "Leave for Work reminder deleted."
+    reply = {"success": True, "message": "Reminder for 8:10 AM cancelled.", "private": True,
+             "told_claude": "Leave for Work reminder cancelled."}
+    assert ActionResult.from_reply(reply).told_claude == "Leave for Work reminder cancelled."
     assert ActionResult.from_reply({"success": True, "message": "x"}).told_claude is None
 
 
@@ -1051,7 +1051,7 @@ def test_the_calendar_needs_a_day_it_can_read():
     class FakeCalendar:
         def agenda(self, first, days):
             self.asked = (first.isoformat(), days)
-            return {"success": True, "message": "You've got nothing on."}
+            return {"success": True, "message": "You have nothing on."}
 
     calendar = FakeCalendar()
     executor = ActionExecutor(calendar=calendar)
@@ -1064,12 +1064,12 @@ def test_one_thing_is_looked_for_rather_than_reading_whole_days():
     class FakeCalendar:
         def find(self, wanted, first):
             self.asked = (wanted, first.isoformat())
-            return {"success": True, "message": "You've got Car MOT on Monday."}
+            return {"success": True, "message": "You have Car MOT on Monday."}
 
     calendar = FakeCalendar()
     result = ActionExecutor(calendar=calendar).execute(
         Action("get_calendar", {"start": "2026-10-20", "days": 14, "search": "MOT"}))
-    assert calendar.asked == ("MOT", "2026-10-20") and result.say == "You've got Car MOT on Monday."
+    assert calendar.asked == ("MOT", "2026-10-20") and result.say == "You have Car MOT on Monday."
 
 
 def test_the_calendar_is_only_offered_once_google_is_set_up():
@@ -1464,7 +1464,7 @@ class ChangingCalendar:
         return {}
 
     def agenda(self, first, days):
-        return {"success": True, "message": "You've got nothing on."}
+        return {"success": True, "message": "You have nothing on."}
 
     def add(self, summary, start, end=None, all_day=None, calendar=None):
         if not self.works:
@@ -1590,7 +1590,7 @@ def test_a_calendar_read_or_the_timers_listed_since_leave_the_change_undoable():
     calendar = ChangingCalendar()
     executor = ActionExecutor(calendar=calendar, clock=ListingClock())
     executor.execute(DENTIST)
-    assert executor.execute(Action("get_calendar", {"start": "2026-11-26"})).say == "You've got nothing on."
+    assert executor.execute(Action("get_calendar", {"start": "2026-11-26"})).say == "You have nothing on."
     assert executor.execute(Action("list_timers")).ok
 
     result = executor.execute(UNDO_THAT)
@@ -1860,12 +1860,12 @@ def test_an_activity_is_asked_of_the_calendar_for_the_days_given():
     class FakeCalendar:
         def activity(self, name, first, days):
             self.asked = (name, first.isoformat(), days)
-            return {"success": True, "message": "You haven't got uni tomorrow."}
+            return {"success": True, "message": "You don't have uni tomorrow."}
 
     calendar = FakeCalendar()
     result = ActionExecutor(calendar=calendar).execute(
         Action("get_activity", {"activity": "uni", "start": "2026-10-21"}))
-    assert calendar.asked == ("uni", "2026-10-21", 1) and result.say == "You haven't got uni tomorrow."
+    assert calendar.asked == ("uni", "2026-10-21", 1) and result.say == "You don't have uni tomorrow."
 
 
 def test_the_next_times_are_looked_for_across_a_fortnight():
@@ -2018,10 +2018,10 @@ def test_battery_levels_in_a_house_full_of_them_says_the_lowest_few_and_sums_up_
 def test_get_batteries_finds_nothing_called_that():
     executor = ActionExecutor(batteries=FakeBatteries([_battery("MacBook Pro", 72)]))
     result = executor.execute(Action("get_batteries", {"device": "kettle"}))
-    assert (result.ok, result.say) == (False, "I can't find a battery called that.")
+    assert (result.ok, result.say) == (False, "You don't have a battery called that.")
     # One asked for by name is still called that, though none is listed at all.
     result = ActionExecutor(batteries=FakeBatteries([])).execute(Action("get_batteries", {"device": "mac"}))
-    assert (result.ok, result.say) == (False, "I can't find a battery called that.")
+    assert (result.ok, result.say) == (False, "You don't have a battery called that.")
 
 
 def test_get_batteries_with_home_assistant_down_says_so():
@@ -2041,7 +2041,7 @@ def test_get_batteries_with_a_token_home_assistant_refuses_says_so_not_that_its_
 def test_get_batteries_with_none_at_all_says_so_when_none_was_asked_about(params):
     # "Battery levels" with nothing to say isn't a battery "called that" which can't be found.
     result = ActionExecutor(batteries=FakeBatteries([])).execute(Action("get_batteries", params))
-    assert (result.ok, result.say) == (False, "Home Assistant hasn't got any batteries to tell you about.")
+    assert (result.ok, result.say) == (False, "Home Assistant doesn't have any batteries to tell you about.")
 
 
 @pytest.mark.parametrize("failure", [ValueError("not JSON"), KeyError("unit"), TypeError("not a list")])
@@ -2155,13 +2155,13 @@ def test_ringing_unanswered_may_have_rung_but_a_connection_never_made_didnt():
 def test_a_device_without_the_apps_notifications_cant_be_rung():
     mac = _app_device("macbook-pro", "Apple", "Mac16,8", notify=None, tracker="home")
     result = ActionExecutor(home=FakeAppHome([mac])).execute(Action("find_device", {"device": "mac", "ring": True}))
-    assert result.say == ("Your Mac's at home. Your Mac can't be rung - it hasn't got the Home Assistant app's "
+    assert result.say == ("Your Mac's at home. Your Mac can't be rung, as it doesn't have the Home Assistant app's "
                           "notifications.")
 
 
 def test_find_device_finds_nothing_called_that():
     result = ActionExecutor(home=FakeAppHome([_app_device()])).execute(Action("find_device", {"device": "kettle"}))
-    assert (result.ok, result.say, result.private) == (False, "I haven't got a device called that.", True)
+    assert (result.ok, result.say, result.private) == (False, "You don't have a device called that.", True)
 
 
 @pytest.mark.parametrize("failure, said", [
@@ -2419,9 +2419,9 @@ def test_a_device_with_no_notify_service_says_so():
     executor = ActionExecutor(home=FakeAppHome([_mac(notify=None)]))
     executor.last_answer = ("asked", "said")
     result = executor.execute(Action("send_to_phone", {"device": "mac"}))
-    assert (result.ok, result.say) == (False, "Your MacBook Pro hasn't got the Home Assistant app's notifications.")
+    assert (result.ok, result.say) == (False, "Your MacBook Pro doesn't have the Home Assistant app's notifications.")
     # Nor is there a device called that, or Home Assistant to ask.
-    assert executor.execute(Action("send_to_phone", {"device": "kettle"})).say == "I haven't got a device called that."
+    assert executor.execute(Action("send_to_phone", {"device": "kettle"})).say == "You don't have a device called that."
     lonely = ActionExecutor(ntfy=FakeNtfy())
     lonely.last_answer = ("asked", "said")
     assert lonely.execute(Action("send_to_phone", {"device": "mac"})).say == f"Sending to your mac needs Home Assistant, {NO_HOME}"
@@ -2491,7 +2491,7 @@ def test_a_partial_send_says_which_device_got_it():
     executor.last_answer = ("asked", "said")
     result = executor.execute(Action("send_to_phone", {"device": "mac"}))
     assert (result.ok, result.confirm, result.say) == (
-        False, "speak", "Sent to your MacBook Pro. Your MacBook Air hasn't got the Home Assistant app's notifications.")
+        False, "speak", "Sent to your MacBook Pro. Your MacBook Air doesn't have the Home Assistant app's notifications.")
 
 
 @pytest.mark.parametrize("ntfy, trouble", [
@@ -3020,7 +3020,7 @@ def test_words_naming_no_list_go_to_claude_with_home_assistant_down(make_lists_e
 
 def test_offline_a_list_that_isnt_there_says_claude_cant_be_reached(make_lists_executor):
     # The fallback's "add a reminder to call mum" isn't a list, and the offline message
-    # (the model's reply) is said rather than "I haven't got a list called that.".
+    # (the model's reply) is said rather than "I don't have a list called that.".
     executor, _ = make_lists_executor(None)
     results = [executor.execute(Action("add_to_list", {"item": "a reminder", "list": "call mum"}))]
     assert confirm(results, fallback="Sorry, I can't reach the internet right now.")[1] == [
@@ -3175,7 +3175,7 @@ def test_play_offers_a_download_for_something_navidrome_hasnt_got(make_executor,
     player = FakeNavidromePlayer(missing=True)
     result = make_executor(player, downloads=downloads).execute(GOOBA_PLAYED)
 
-    assert (result.ok, result.say) == (True, "I haven't got Gooba by 6ix9ine. Do you want me to download it?")
+    assert (result.ok, result.say) == (True, "I don't have Gooba by 6ix9ine. Do you want me to download it?")
     assert result.ask_first == Action("request_download", {"query": "Gooba by 6ix9ine", "search_type": "track"})
     assert player.played == [("Gooba by 6ix9ine", "track")] and downloads.started == []
 
@@ -3291,7 +3291,7 @@ def test_a_download_claude_wasnt_asked_for_in_words_is_only_offered(make_executo
     # Nova's own, in place of Claude's download_music - see LLMHandler.process_query.
     result = executor.execute(Action("offer_download", {"query": "Gooba by 6ix9ine", "search_type": "track"}))
 
-    assert (result.ok, result.say) == (True, "I haven't got Gooba by 6ix9ine. Do you want me to download it?")
+    assert (result.ok, result.say) == (True, "I don't have Gooba by 6ix9ine. Do you want me to download it?")
     assert result.ask_first == Action("request_download", {"query": "Gooba by 6ix9ine", "search_type": "track"})
     assert downloads.started == []
 
@@ -3384,7 +3384,7 @@ class FakePlaylistPlayer:
             return dict(self.reply)
         if name in self.playlists:
             return {"success": True, "message": f"Playing {name}"}
-        return {"success": False, "missing": True, "message": f"I couldn't find a playlist called {name}."}
+        return {"success": False, "missing": True, "message": f"You don't have a playlist called {name}."}
 
 
 FIND_NEW = Action("find_new_music", from_model=True)
@@ -4037,7 +4037,7 @@ def test_the_offered_playlist_is_made_with_the_song_asked_about_not_the_one_play
 def test_the_offer_carried_by_a_reply_reaches_the_result_to_be_run_on_a_yes(make_executor):
     offer = Action("make_offered_playlist", {"name": "Jim", "song": ENDLESS})
     changes = RecordingPlaylistChanges({"success": True, "ask_first": offer,
-                                        "message": "You haven't got a playlist called Jim. Want me to make it?"})
+                                        "message": "You don't have a playlist called Jim. Want me to make it?"})
     executor = make_executor(SongPlayer(), playlist_changes=changes)
     result = executor.execute(Action("add_to_playlists", {"playlists": ["Jim"]}, from_model=True))
     assert result.ok and result.ask_first is offer
@@ -4683,7 +4683,7 @@ def test_list_plans_with_one_or_none(today_is_28_november):
     executor, plans = _planning(on_at=None, entries=[_entry(date(2026, 11, 28), "Garage shelving")])
     assert executor.execute(Action("list_plans")).say == "Your latest plan is Garage shelving, from today."
     plans.entries = []
-    assert executor.execute(Action("list_plans")).say == "You haven't got any plans yet."
+    assert executor.execute(Action("list_plans")).say == "You don't have any plans yet."
 
 
 def test_list_plans_reads_out_as_many_as_settings_say(today_is_28_november):
@@ -4748,7 +4748,7 @@ def _feishin_state(**given):
     return state(**given)
 
 
-NOT_IN_LIBRARY = "I can't find that song in your library."
+NOT_IN_LIBRARY = "I couldn't find that song in your library."
 
 
 def test_bare_play_elsewhere_ignores_stale_feishin(make_executor, make_feishin):

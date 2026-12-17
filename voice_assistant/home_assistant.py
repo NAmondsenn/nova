@@ -1872,7 +1872,7 @@ class HomeAssistant:
         """
         found = self.lights_called(words, self._in_order(self.lights()))
         if found is None or (not found and self.area):
-            return [], {"success": False, "message": "I don't know a light called that.", "not_understood": True}
+            return [], {"success": False, "message": "You don't have a light called that.", "not_understood": True}
         if not found:
             return [], {"success": False, "message": "Which room?"}
         # Said, rather than "Done." or "They're as dim as they go." for a lamp switched off
@@ -2046,7 +2046,7 @@ class HomeAssistant:
                     return {"success": False, "message": "Which room?"}
                 area_id = self._area_id(area)
                 if area_id is None:
-                    return {"success": False, "message": f"I don't know a room called {area}."}
+                    return {"success": False, "message": f"You don't have a room called {area}."}
                 data = {"area_id": area_id}
                 # Home Assistant works every light in a room, a HASS.Agent command made as one
                 # too - so a room with one is given as its other lights instead, by entity id,
@@ -2349,7 +2349,7 @@ class HomeAssistant:
                                                              for other in [called, *snapshot.aliases(entity)]}:
                     found[entity] = called
             if not wanted or not found:
-                return {"success": False, "message": "I haven't got a script or scene called that."}
+                return {"success": False, "message": "You don't have a script or scene called that."}
             if len(found) > 1:
                 names = sorted(found.values(), key=str.lower)
                 return {"success": False, "message": f"Which one, {', '.join(names[:-1])} or {names[-1]}?"}

@@ -96,7 +96,7 @@ def test_a_download_is_an_album_only_when_asked_for_by_name(llm):
 
 
 GOOBA_DOWNLOAD = {"query": "Gooba by 6ix9ine", "search_type": "track"}
-OFFERED_GOOBA = "I haven't got Gooba by 6ix9ine. Do you want me to download it?"
+OFFERED_GOOBA = "I don't have Gooba by 6ix9ine. Do you want me to download it?"
 
 
 @pytest.mark.parametrize("said", ["download gooba by 6ix9ine", "Get me Gooba.", "yeah, download it",
@@ -136,7 +136,7 @@ def test_a_download_asked_for_in_the_exchange_before_is_claudes_to_make(llm):
 
 
 @pytest.mark.parametrize("asked, offer", [
-    ("play get lucky by daft punk", "I haven't got Get Lucky by Daft Punk. Do you want me to download it?"),
+    ("play get lucky by daft punk", "I don't have Get Lucky by Daft Punk. Do you want me to download it?"),
     ("get me get lucky", "You've only got a clean version of Get Lucky. Do you want me to download the explicit one?"),
 ])
 def test_the_request_which_made_an_offer_doesnt_count_for_its_answer(llm, asked, offer):

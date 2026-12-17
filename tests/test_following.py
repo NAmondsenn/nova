@@ -260,7 +260,7 @@ def test_retries_until_done(setup):
 
     # Then the stats not read yet, after a restart.
     setup.http.down = False
-    setup.listening.fail = ListeningUnavailable("I haven't got your listening stats from SoulSync yet.")
+    setup.listening.fail = ListeningUnavailable("I don't have your listening stats from SoulSync yet.")
     setup.at = NOVEMBER.replace(hour=4)
     setup.watcher.look()
     assert setup.record() is None and setup.watched() == []

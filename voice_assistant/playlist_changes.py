@@ -218,7 +218,7 @@ class PlaylistChanges:
             if had is None:
                 return self._make_new(library, name, song)
             if song is None:
-                return {"success": False, "message": f"You've already got {had['name']}."}
+                return {"success": False, "message": f"You already have {had['name']}."}
             # Adding to a playlist he has is adding like any other, so a remade or mirrored one is as it is there.
             outcome = _Outcome(song, adding=True)
             try:
@@ -226,7 +226,7 @@ class PlaylistChanges:
             except NAVIDROME_FAILURES as e:
                 outcome.failure = library._failure_message(e)
             reply = self._reply(library, outcome)
-            reply["message"] = f"You've already got {had['name']}. {reply['message']}"
+            reply["message"] = f"You already have {had['name']}. {reply['message']}"
             return reply
         except NAVIDROME_FAILURES as e:
             return {"success": False, "message": library._failure_message(e)}
@@ -423,15 +423,15 @@ class PlaylistChanges:
         # Only a single name he hasn't a playlist for is offered, and not after Navidrome failed, which would
         # leave the question in the middle of what's said.
         if len(outcome.missing) == 1 and adding and not outcome.failure:
-            sentences.append(f"You haven't got a playlist called {outcome.missing[0]}. Want me to make it?")
+            sentences.append(f"You don't have a playlist called {outcome.missing[0]}. Want me to make it?")
             song = outcome.song
             ask_first = Action("make_offered_playlist", {
                 "name": outcome.missing[0],
                 "song": {"id": song.get("id"), "title": song.get("title"), "artist": song.get("artist")}})
         elif len(outcome.missing) == 1:
-            sentences.append(f"You haven't got a playlist called {outcome.missing[0]}.")
+            sentences.append(f"You don't have a playlist called {outcome.missing[0]}.")
         elif outcome.missing:
-            sentences.append(f"You haven't got playlists called {joined(outcome.missing)}.")
+            sentences.append(f"You don't have playlists called {joined(outcome.missing)}.")
         if outcome.failure:
             sentences.append(outcome.failure)
 

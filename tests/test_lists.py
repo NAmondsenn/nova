@@ -111,7 +111,7 @@ def test_list_words_are_matched_forgivingly():
 
 def test_a_word_of_one_or_two_letters_never_fits_by_its_start(make_lists):
     lists = make_lists([_list("notepad"), _list("uni-work")])
-    assert _found(lists, "no") == _found(lists, "un") == "I haven't got a list called that."
+    assert _found(lists, "no") == _found(lists, "un") == "You don't have a list called that."
     assert _found(lists, "not") == "notepad"
     # Nor by being one word of a thing's - "a" isn't "a pear".
     lists = make_lists(items={"todo.shopping_list": ["a pear", "tv stand"]})
@@ -132,12 +132,12 @@ def test_two_lists_that_fit_are_asked_about(make_lists):
     # A name said in full is that list, whatever else it begins...
     assert _found(make_lists([_list("uni"), _list("uni-work")]), "uni") == "uni"
     # ...and the start of a name only counts for one list.
-    assert _found(make_lists([_list("notepad"), _list("notebook")]), "note") == "I haven't got a list called that."
+    assert _found(make_lists([_list("notepad"), _list("notebook")]), "note") == "You don't have a list called that."
 
 
 def test_a_list_that_isnt_there_says_so(make_lists):
     lists = make_lists()
-    assert lists.read("my garden list") == {"success": False, "message": "I haven't got a list called that."}
+    assert lists.read("my garden list") == {"success": False, "message": "You don't have a list called that."}
     assert lists.home.added == [] and lists.home.ticked == []
 
 
@@ -159,7 +159,7 @@ def test_with_no_list_named_its_the_main_one(make_lists):
     several = make_lists([_list("notepad"), _list("uni-work")])
     assert several.main() is None
     assert _found(several, None) == "Which list, notepad or uni-work?"
-    assert _found(make_lists([]), None) == "Home Assistant hasn't got any lists."
+    assert _found(make_lists([]), None) == "Home Assistant doesn't have any lists."
 
 
 def test_added_is_only_said_once_home_assistant_took_it(make_lists):
@@ -396,13 +396,13 @@ def test_with_no_list_named_every_list_is_looked_through(make_lists):
 def test_words_naming_no_list_go_to_claude(make_lists):
     lists = make_lists(items={"todo.shopping_list": ["milk"]})
     assert lists.add(["the dentist"], "my calendar") == {
-        "success": False, "message": "I haven't got a list called that.", "not_understood": True}
+        "success": False, "message": "You don't have a list called that.", "not_understood": True}
     assert lists.home.added == []
     # Nothing on any list fitting, with no list said, goes to Claude too...
     assert lists.tick_off("work tomorrow", None) == {
         "success": False, "message": "I can't see work tomorrow on your lists.", "not_understood": True}
     assert lists.tick_off("milk", "my calendar") == {
-        "success": False, "message": "I haven't got a list called that.", "not_understood": True}
+        "success": False, "message": "You don't have a list called that.", "not_understood": True}
     # ...but a list asked for by name is still one Nova hasn't got, and "my list" is still a list.
     assert "not_understood" not in lists.read("my garden list")
     assert lists.tick_off("cheese", "my list") == {"success": False, "message": "I can't see cheese on your lists."}

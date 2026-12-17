@@ -172,7 +172,7 @@ def test_routines_kept_with_no_satellite_left_wait_for_the_next(routines):
 
 def test_a_routine_is_deleted(routines):
     routine = routines.save(MORNING)["routine"]
-    assert routines.remove(routine["id"]) == {"success": True, "message": "Deleted Good morning."}
+    assert routines.remove(routine["id"]) == {"success": True, "message": "Removed Good morning."}
     assert routines.all() == [] and not routines.remove(routine["id"])["success"]
 
 

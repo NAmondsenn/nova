@@ -279,7 +279,7 @@ class FeishinPlayer(NavidromeChooser):
         """The song Feishin has, as Feishin names it - so even one Nova's library hasn't got."""
         state = self._state()
         if state is None or state["song"] is None:
-            return {"success": False, "message": "Nothing playing"}
+            return {"success": False, "message": "Nothing's playing."}
         song = state["song"]
         return {"success": True, "track": song["title"] or "something", "artist": song["artist"] or "someone"}
 

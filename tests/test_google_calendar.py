@@ -207,7 +207,7 @@ def test_an_address_without_googles_code_is_refused(token_file):
     sign_in = GoogleSignIn(CLIENT_ID, CLIENT_SECRET, token_file, session=google)
     state = _query(sign_in.start())["state"]
 
-    with pytest.raises(ValueError, match="That address hasn't got Google's code in it."):
+    with pytest.raises(ValueError, match="That address doesn't have Google's code in it."):
         sign_in.finish(_pasted(state, code=None))
 
     assert google.asked == [] and not os.path.exists(token_file)
@@ -820,14 +820,14 @@ def test_a_repeating_event_is_on_each_of_its_days(make_calendar):
     calendar = make_calendar(lectures)
 
     assert calendar.find("lecture", date(2026, 10, 20), today=date(2026, 10, 20))["message"] == (
-        "You've got CSC2035 Lecture today, at 11:00 AM; and CSC2035 Lecture on Thursday, at 11:00 AM.")
+        "You have CSC2035 Lecture today, at 11:00 AM; and CSC2035 Lecture on Thursday, at 11:00 AM.")
 
 
 def test_an_all_day_event_is_said_on_its_day(make_calendar):
     calendar = make_calendar([_google_event("Sam's birthday", "2026-10-30", "2026-10-31")], reads=2)
 
     assert calendar.agenda(date(2026, 10, 30), 1, today=date(2026, 10, 20))["message"] == \
-        "On Friday the 30th of October, you've got Sam's birthday, all day."
+        "On Friday the 30th of October, you have Sam's birthday, all day."
     # Google's end is the day after - the 30th is the only day it's on.
     [event] = calendar.events(date(2026, 10, 30), 1)
     assert (event["start"], event["end"], event["all_day"]) == (date(2026, 10, 30), None, True)
@@ -852,7 +852,7 @@ def test_an_event_after_the_clocks_go_back_is_said_at_its_own_time(make_calendar
                               _google_event("Lecture", "2026-10-26T09:00:00Z", "2026-10-26T10:00:00Z")])
 
     assert calendar.find("lecture", date(2026, 10, 24), today=date(2026, 10, 24))["message"] == (
-        "You've got Lecture today, at 9:00 AM; and Lecture on Monday, at 9:00 AM.")
+        "You have Lecture today, at 9:00 AM; and Lecture on Monday, at 9:00 AM.")
 
     # Three days over the change are each a whole day, from local midnight to local midnight.
     calendar = make_calendar()
@@ -899,7 +899,7 @@ def test_a_calendar_google_wont_give_is_left_out_and_the_rest_read(make_calendar
 
     with caplog.at_level(logging.INFO):
         assert calendar.agenda(date(2026, 10, 22), 1, today=date(2026, 10, 20)) == {
-            "success": True, "message": "On Thursday, you've got Dentist at 9:30 AM."}
+            "success": True, "message": "On Thursday, you have Dentist at 9:30 AM."}
     assert any(record.levelno == logging.WARNING for record in caplog.records)
     assert not any("calendar-" in record.getMessage() for record in caplog.records)
     # Google's list is asked for afresh next time, so a deleted calendar is gone from it.
@@ -925,7 +925,7 @@ def test_google_slowing_nova_down_is_google_out_of_reach_not_a_calendar_gone(mak
 
 @pytest.mark.parametrize("reason", ["quotaExceeded", "dailyLimitExceeded", "forbidden"])
 def test_every_calendar_refused_is_never_nothing_on(make_calendar, reason):
-    # Each left out as gone, nothing was read, and "You've got nothing on" was said of
+    # Each left out as gone, nothing was read, and "You have nothing on" was said of
     # calendars Google never gave - for a day's quota spent, say, with the list still kept.
     calendar = make_calendar(calendars={"calendar-personal": [], "calendar-work": []})
     for calendar_id in ("calendar-personal", "calendar-work"):
@@ -960,7 +960,7 @@ def test_the_calendar_api_switched_off_says_so_not_right_now(make_calendar):
 
 @pytest.mark.parametrize("status", [403, 404])
 def test_an_activity_whose_calendar_google_wont_give_says_it_cant_reach_google(make_calendar, status):
-    # Never "You haven't got gym tomorrow" when the Gym calendar wasn't read at all.
+    # Never "You don't have gym tomorrow" when the Gym calendar wasn't read at all.
     calendar = make_calendar(calendars={"calendar-personal": [], "calendar-gym": []})
     calendar._session.answers[_events_url("calendar-gym")] = [FakeResponse(status, {"error": {"code": status}})]
     assert calendar.activity("gym", date(2026, 10, 21)) == {"success": False, "message": CANT_REACH_GOOGLE}
@@ -978,7 +978,7 @@ def test_a_calendar_out_of_whats_on_isnt_read_for_it(make_calendar):
     assert calendar.known() == [] and calendar.left_out() == {"calendar-work"}
 
     assert calendar.agenda(date(2026, 10, 22), 1, today=date(2026, 10, 20)) == {
-        "success": True, "message": "On Thursday, you've got Dentist at 9:30 AM."}
+        "success": True, "message": "On Thursday, you have Dentist at 9:30 AM."}
     assert calendar.find("shift", date(2026, 10, 22), today=date(2026, 10, 20))["message"] == \
         "I can't see shift on your calendar in the next three months."
     assert [calendar_id for calendar_id, _ in _read(calendar)] == ["calendar-personal"] * 2
@@ -990,7 +990,7 @@ def test_a_calendar_gone_doesnt_stop_whats_on_with_one_left_out(make_calendar):
     calendar._session.answers[_events_url("calendar-gone")] = [FakeResponse(404, {"error": {"code": 404}})]
 
     assert calendar.agenda(date(2026, 10, 22), 1, today=date(2026, 10, 20)) == {
-        "success": True, "message": "On Thursday, you've got Dentist at 9:30 AM."}
+        "success": True, "message": "On Thursday, you have Dentist at 9:30 AM."}
     assert [calendar_id for calendar_id, _ in _read(calendar)] == ["calendar-personal", "calendar-gone"]
     # One chosen out that's gone from Google's list is no trouble either.
     calendar = make_calendar(calendars={"calendar-personal": [DENTIST]}, whats_on={"calendar-deleted": False})
@@ -1002,7 +1002,7 @@ def test_an_activity_out_of_whats_on_is_still_read_for_itself(make_calendar):
     calendar = make_calendar(calendars={"calendar-personal": [DENTIST], "calendar-work": [SHIFT]},
                              whats_on={"calendar-work": False})
     assert calendar.activity("work", date(2026, 10, 22), today=date(2026, 10, 20)) == {
-        "success": True, "message": "On Thursday, you've got work from 7:00 AM until 9:00 AM."}
+        "success": True, "message": "On Thursday, you have work from 7:00 AM until 9:00 AM."}
     assert [calendar_id for calendar_id, _ in _read(calendar)] == ["calendar-work"]
 
 
@@ -1062,7 +1062,7 @@ def test_an_event_without_a_name_in_words_is_still_said(make_calendar):
     calendar = make_calendar([_google_event(42, "2026-10-22T09:30:00+01:00"),
                               _google_event(None, "2026-10-22T11:00:00+01:00")])
     assert calendar.agenda(date(2026, 10, 22), 1, today=date(2026, 10, 20))["message"] == \
-        "On Thursday, you've got something at 9:30 AM, and something at 11:00 AM."
+        "On Thursday, you have something at 9:30 AM, and something at 11:00 AM."
 
 
 def test_a_sign_in_that_needs_doing_again_says_so(make_calendar, token_file):
@@ -1142,17 +1142,17 @@ def test_a_day_is_said_event_by_event():
     events = [_event("Bin day", date(2026, 10, 22), all_day=True),
               _event("Dentist", datetime(2026, 10, 22, 9, 30))]
     assert describe_agenda(events, date(2026, 10, 22), 1, TODAY) == \
-        "On Thursday, you've got Bin day, all day, and Dentist at 9:30 AM."
+        "On Thursday, you have Bin day, all day, and Dentist at 9:30 AM."
 
 
 def test_a_free_day_says_so():
-    assert describe_agenda([], TODAY + timedelta(days=1), 1, TODAY) == "You've got nothing on tomorrow."
-    assert describe_agenda([], date(2026, 10, 24), 2, TODAY) == "You've got nothing on Saturday or Sunday."
+    assert describe_agenda([], TODAY + timedelta(days=1), 1, TODAY) == "You have nothing on tomorrow."
+    assert describe_agenda([], date(2026, 10, 24), 2, TODAY) == "You have nothing on Saturday or Sunday."
 
 
 def test_several_days_only_say_the_ones_with_something_on():
     events = [_event("Football", datetime(2026, 10, 25, 10, 0))]
-    assert describe_agenda(events, date(2026, 10, 24), 2, TODAY) == "On Sunday, you've got Football at 10:00 AM."
+    assert describe_agenda(events, date(2026, 10, 24), 2, TODAY) == "On Sunday, you have Football at 10:00 AM."
 
 
 def test_a_busy_day_is_cut_short():
@@ -1161,7 +1161,7 @@ def test_a_busy_day_is_cut_short():
 
 
 def test_a_day_further_off_is_said_in_full():
-    assert describe_agenda([], date(2026, 10, 30), 1, TODAY) == "You've got nothing on Friday the 30th of October."
+    assert describe_agenda([], date(2026, 10, 30), 1, TODAY) == "You have nothing on Friday the 30th of October."
 
 
 def _activity(name, day):
@@ -1179,7 +1179,7 @@ def test_a_week_is_an_overview_without_the_times():
                      _event("Payday", datetime(2026, 10, 21, 16)), _event("Haircut", datetime(2026, 10, 23, 12, 20))],
                     key=lambda event: event["start"])
     assert describe_agenda(events, TODAY, 7, TODAY) == (
-        "Over the next week, you've got uni today, Thursday and Monday, and work tomorrow and Saturday. "
+        "Over the next week, you have uni today, Thursday and Monday, and work tomorrow and Saturday. "
         "There's also Payday tomorrow, and Haircut on Friday.")
 
 
@@ -1190,7 +1190,7 @@ def test_a_fortnight_counts_the_days_and_names_only_a_few_things():
               + [_event(f"Meeting {n}", datetime(2026, 10, 21, 10) + timedelta(days=n)) for n in range(7)])
     events.sort(key=lambda event: event["start"])
     said = describe_agenda(events, TODAY, 14, TODAY)
-    assert said.startswith("Over the next two weeks, you've got work every day, and uni on 3 days. There's also "
+    assert said.startswith("Over the next two weeks, you have work every day, and uni on 3 days. There's also "
                            "Meeting 0 tomorrow, Meeting 1 on Thursday,")
     assert said.count("Meeting") == 5 and said.endswith(", and 2 more.")
 
@@ -1198,10 +1198,10 @@ def test_a_fortnight_counts_the_days_and_names_only_a_few_things():
 def test_an_overview_of_another_week_says_which_one():
     events = [_activity("uni", date(2026, 10, 27)), _event("Dentist", datetime(2026, 10, 29, 9, 30))]
     assert describe_agenda(events, date(2026, 10, 26), 7, TODAY) == (
-        "From Monday to Sunday the 1st of November, you've got uni on Tuesday. "
+        "From Monday to Sunday the 1st of November, you have uni on Tuesday. "
         "There's also Dentist on Thursday the 29th of October.")
     assert describe_agenda([], date(2026, 10, 26), 7, TODAY) == \
-        "You've got nothing on from Monday to Sunday the 1st of November."
+        "You have nothing on from Monday to Sunday the 1st of November."
 
 
 UNI_DAY = [
@@ -1218,7 +1218,7 @@ def test_whats_on_says_a_day_of_uni_as_uni(make_calendar):
     # sessions are uni, whatever each is called; the user's own calendar's are as they are.
     calendar = make_calendar(calendars={"calendar-personal": UNI_DAY[3:], "calendar-uni": UNI_DAY[:3]})
     assert calendar.agenda(TODAY, today=TODAY)["message"] == (
-        "Today, you've got uni from 11:30 AM until 12:30 PM and from 2:30 PM until 5:30 PM, "
+        "Today, you have uni from 11:30 AM until 12:30 PM and from 2:30 PM until 5:30 PM, "
         "and Discussion group at 6:00 PM.")
 
 
@@ -1226,7 +1226,7 @@ def test_one_thing_is_looked_for_months_ahead(make_calendar):
     calendar = make_calendar(UNI_DAY + [
         _google_event("Car MOT", "2026-11-30T09:30:00+00:00", "2026-11-30T10:30:00+00:00")])
     assert calendar.find("mot", TODAY, today=TODAY) == {
-        "success": True, "message": "You've got Car MOT on Monday the 30th of November, at 9:30 AM."}
+        "success": True, "message": "You have Car MOT on Monday the 30th of November, at 9:30 AM."}
     [(_, sent)] = _read(calendar)
     assert (datetime.fromisoformat(sent["timeMax"]).date() - datetime.fromisoformat(sent["timeMin"]).date()).days == 90
 
@@ -1240,9 +1240,9 @@ def test_looking_for_something_which_isnt_there_says_so(make_calendar):
 def test_several_found_are_said_together_up_to_a_few():
     events = [_event("Football", datetime(2026, 10, 21, 10, 0)), _event("Sam's birthday", date(2026, 10, 22), True)]
     assert describe_found("football", events[:1] * 5, TODAY) == (
-        "You've got Football tomorrow, at 10:00 AM; Football tomorrow, at 10:00 AM; and Football tomorrow, "
+        "You have Football tomorrow, at 10:00 AM; Football tomorrow, at 10:00 AM; and Football tomorrow, "
         "at 10:00 AM. And 2 more after that.")
-    assert describe_found("sam", events[1:], TODAY) == "You've got Sam's birthday on Thursday, all day."
+    assert describe_found("sam", events[1:], TODAY) == "You have Sam's birthday on Thursday, all day."
 
 
 # The activities - each calendar but the user's own, by its name
@@ -1255,7 +1255,7 @@ def test_every_event_on_the_work_calendar_is_work(make_calendar):
 
     assert calendar.activity("work", date(2026, 10, 21), today=date(2026, 10, 20)) == {
         "success": True,
-        "message": "Tomorrow, you've got work from 8:00 AM until noon, and from 3:30 PM until 10:00 PM."}
+        "message": "Tomorrow, you have work from 8:00 AM until noon, and from 3:30 PM until 10:00 PM."}
     # Only the Work calendar is read - "Work drinks", on the user's own, isn't work.
     assert [calendar_id for calendar_id, _ in _read(calendar)] == ["calendar-work"]
 
@@ -1279,7 +1279,7 @@ def test_a_calendar_added_later_is_an_activity_by_itself(make_calendar):
     assert (action.tool, action.params) == ("get_activity", {"activity": "gym", "start": tomorrow.isoformat(),
                                                              "days": 1})
     assert calendar.activity("gym", date(2026, 10, 21), today=date(2026, 10, 20))["message"] == \
-        "Tomorrow, you've got gym from 6:00 PM until 7:00 PM."
+        "Tomorrow, you have gym from 6:00 PM until 7:00 PM."
     assert [calendar_id for calendar_id, _ in _read(calendar)] == ["calendar-gym"]
 
 
@@ -1294,15 +1294,15 @@ def test_the_primary_calendar_isnt_an_activity(make_calendar, tmp_path):
     calendar.choices = _choices(tmp_path, {"calendar-personal": True, "calendar-work": False})
     assert list(calendar.activity_calendars()) == ["personal"]
     assert calendar.activity("work", date(2026, 10, 21)) == {
-        "success": False, "message": "I haven't got a calendar called work."}
+        "success": False, "message": "You don't have a calendar called work."}
 
 
 def test_an_activity_nova_hasnt_got_says_so(make_calendar):
     # It used to say to add it to home_assistant.activities - now there's nothing to edit.
     calendar = make_calendar()
     assert calendar.activity("gym", date(2026, 10, 21)) == {
-        "success": False, "message": "I haven't got a calendar called gym."}
-    assert calendar.activity("Gym ", date(2026, 10, 21))["message"] == "I haven't got a calendar called Gym."
+        "success": False, "message": "You don't have a calendar called gym."}
+    assert calendar.activity("Gym ", date(2026, 10, 21))["message"] == "You don't have a calendar called Gym."
     assert calendar.activity("", date(2026, 10, 21)) == {
         "success": False, "message": "I didn't catch which of your calendars you meant."}
     assert _read(calendar) == []
@@ -1312,15 +1312,15 @@ def test_uni_sessions_back_to_back_are_said_as_one_stretch(make_calendar):
     # From the user's calendar: a practical, a tutorial, then a lecture straight after it.
     calendar = make_calendar(calendars={"calendar-personal": UNI_DAY[3:], "calendar-uni": UNI_DAY[:3]})
     assert calendar.activity("uni", date(2026, 10, 20), today=date(2026, 10, 20))["message"] == \
-        "Today, you've got uni from 11:30 AM until 12:30 PM, and from 2:30 PM until 5:30 PM."
+        "Today, you have uni from 11:30 AM until 12:30 PM, and from 2:30 PM until 5:30 PM."
 
 
 def test_a_day_off_says_so(make_calendar):
     calendar = make_calendar(calendars={"calendar-personal": [], "calendar-work": []}, reads=2)
     assert calendar.activity("work", date(2026, 10, 24), 2, today=date(2026, 10, 20))["message"] == \
-        "You haven't got work between Saturday and Sunday."
+        "You don't have work between Saturday and Sunday."
     assert calendar.activity("work", date(2026, 10, 21), today=date(2026, 10, 20))["message"] == \
-        "You haven't got work tomorrow."
+        "You don't have work tomorrow."
 
 
 def test_split_shifts_and_all_day_work_are_both_said():
@@ -1331,8 +1331,8 @@ def test_split_shifts_and_all_day_work_are_both_said():
                "all_day": False},
               {"summary": "Shift", "start": date(2026, 10, 23), "end": None, "all_day": True}]
     assert describe_activity("work", events, date(2026, 10, 22), 2, TODAY) == (
-        "On Thursday, you've got work from 9:00 AM until 1:00 PM, and from 2:00 PM until 6:00 PM. "
-        "On Friday, you've got work all day.")
+        "On Thursday, you have work from 9:00 AM until 1:00 PM, and from 2:00 PM until 6:00 PM. "
+        "On Friday, you have work all day.")
 
 
 def _night(day, summary="Shift"):
@@ -1343,12 +1343,12 @@ def _night(day, summary="Shift"):
 
 def test_a_night_shift_from_last_night_is_said_by_when_it_ends():
     # Google gives last night's shift in today's read, as it ends today. Said by its
-    # clock times, it was "Today, you've got work from 10:00 PM until 6:00 AM" - tonight.
+    # clock times, it was "Today, you have work from 10:00 PM until 6:00 AM" - tonight.
     from voice_assistant.google_calendar import describe_activity, describe_next
     last_night, tonight = _night(TODAY - timedelta(days=1)), _night(TODAY)
-    assert describe_activity("work", [last_night], TODAY, 1, TODAY) == "Today, you've got work until 6:00 AM."
+    assert describe_activity("work", [last_night], TODAY, 1, TODAY) == "Today, you have work until 6:00 AM."
     assert describe_activity("work", [last_night, tonight], TODAY, 1, TODAY) == (
-        "Today, you've got work until 6:00 AM, and from 10:00 PM until 6:00 AM.")
+        "Today, you have work until 6:00 AM, and from 10:00 PM until 6:00 AM.")
     assert describe_next("work", [last_night, tonight], 2, TODAY, datetime(2026, 10, 20, 3, 0)) == (
         "Your next 2 times at work: today, until 6:00 AM; and today, from 10:00 PM until 6:00 AM.")
 
@@ -1357,7 +1357,7 @@ def test_a_party_from_last_night_is_said_by_when_it_ends():
     party = _night(TODAY - timedelta(days=1), "Party")
     party["end"] = party["start"] + timedelta(hours=4)
     events = [party, _event("Dentist", datetime(2026, 10, 20, 9, 30))]
-    assert describe_agenda(events, TODAY, 1, TODAY) == "Today, you've got Party, until 2:00 AM, and Dentist at 9:30 AM."
+    assert describe_agenda(events, TODAY, 1, TODAY) == "Today, you have Party, until 2:00 AM, and Dentist at 9:30 AM."
 
 
 def test_one_from_last_night_already_over_is_left_out_of_today(make_calendar):
@@ -1367,13 +1367,13 @@ def test_one_from_last_night_already_over_is_left_out_of_today(make_calendar):
         "calendar-work": [_google_event("Shift", "2026-10-19T22:00:00+01:00", "2026-10-20T06:00:00+01:00")]},
         reads=4)
     at_eight, at_three = datetime(2026, 10, 20, 8, 0, tzinfo=LONDON), datetime(2026, 10, 20, 3, 0, tzinfo=LONDON)
-    assert calendar.activity("work", TODAY, today=TODAY, now=at_eight)["message"] == "You haven't got work today."
+    assert calendar.activity("work", TODAY, today=TODAY, now=at_eight)["message"] == "You don't have work today."
     assert calendar.activity("work", TODAY, today=TODAY, now=at_three)["message"] == \
-        "Today, you've got work until 6:00 AM."
-    assert calendar.agenda(TODAY, today=TODAY, now=at_eight)["message"] == "Today, you've got Dentist at 9:30 AM."
+        "Today, you have work until 6:00 AM."
+    assert calendar.agenda(TODAY, today=TODAY, now=at_eight)["message"] == "Today, you have Dentist at 9:30 AM."
     # Asked the day before, it's said whole: only a stretch over by now is left out.
     assert calendar.activity("work", TODAY, today=TODAY - timedelta(days=1),
-                             now=at_eight - timedelta(days=1))["message"] == "Tomorrow, you've got work until 6:00 AM."
+                             now=at_eight - timedelta(days=1))["message"] == "Tomorrow, you have work until 6:00 AM."
 
 
 # Google's own calendars - a country's holidays, the contacts' birthdays - with the ids it gives them.
@@ -1397,7 +1397,7 @@ def test_googles_own_calendars_arent_activities(make_calendar, tmp_path):
     calendar._session.answers[_events_url("calendar-work")] = [_events_page()]
 
     assert calendar.agenda(date(2026, 12, 25), 1, today=date(2026, 12, 24))["message"] == \
-        "Tomorrow, you've got Christmas Day, all day, and Sam's birthday, all day."
+        "Tomorrow, you have Christmas Day, all day, and Sam's birthday, all day."
     assert list(calendar.activity_calendars()) == ["work"]
     # Unless switched on in calendars.json.
     calendar.choices = _choices(tmp_path, {HOLIDAYS: True})
@@ -1455,7 +1455,7 @@ def test_a_calendar_called_gym_at_six_is_an_activity_said_by_its_name(make_calen
     assert list(calendar.activity_calendars()) == ["gym @ 6"]
     assert "gym 6" in calendar.activity_words()
     assert calendar.agenda(date(2026, 10, 21), 1, today=date(2026, 10, 20))["message"] == (
-        "Tomorrow, you've got gym @ 6 from 6:00 PM until 7:00 PM.")
+        "Tomorrow, you have gym @ 6 from 6:00 PM until 7:00 PM.")
 
 
 def test_a_calendar_named_by_an_address_isnt_an_activity(make_calendar, tmp_path, caplog):
@@ -1464,7 +1464,7 @@ def test_a_calendar_named_by_an_address_isnt_an_activity(make_calendar, tmp_path
     calendar = _named_by_addresses(make_calendar, tmp_path)
     with caplog.at_level(logging.INFO):
         message = calendar.agenda(date(2026, 10, 21), 1, today=date(2026, 10, 20))["message"]
-    assert message == ("Tomorrow, you've got Dentist at 8:00 AM, Office at 9:00 AM, and work from 3:30 PM "
+    assert message == ("Tomorrow, you have Dentist at 8:00 AM, Office at 9:00 AM, and work from 3:30 PM "
                        "until 10:00 PM.")
     assert list(calendar.activity_calendars()) == ["work"]
     assert not any("example" in word for word in calendar.activity_words())
@@ -1476,7 +1476,7 @@ def test_a_calendar_named_by_an_address_switched_on_is_said_without_it(make_cale
                                    activities={"calendar-personal": True, "calendar-theirs": True})
     with caplog.at_level(logging.INFO):
         message = calendar.agenda(date(2026, 10, 21), 1, today=date(2026, 10, 20))["message"]
-    assert message == ("Tomorrow, you've got your calendar from 8:00 AM until 8:30 AM, a shared calendar from "
+    assert message == ("Tomorrow, you have your calendar from 8:00 AM until 8:30 AM, a shared calendar from "
                        "9:00 AM until 5:00 PM, and work from 3:30 PM until 10:00 PM.")
     assert list(calendar.activity_calendars()) == ["your calendar", "work", "a shared calendar"]
     # Nor can it be asked about by name - "your" and "a" would be heard as activities.
@@ -1497,7 +1497,7 @@ def test_an_all_day_event_on_an_activity_calendar_is_said_by_its_own_name(make_c
         _google_event("Training day", "2026-10-21", "2026-10-22"),
         _google_event("Late", "2026-10-21T15:30:00+01:00", "2026-10-21T22:00:00+01:00")]})
     assert calendar.agenda(date(2026, 10, 21), 1, today=date(2026, 10, 20))["message"] == \
-        "Tomorrow, you've got Training day, all day, and work from 3:30 PM until 10:00 PM."
+        "Tomorrow, you have Training day, all day, and work from 3:30 PM until 10:00 PM."
 
 
 def test_the_agenda_takes_an_activity_by_its_calendar_not_its_name(make_calendar, tmp_path):
@@ -1510,7 +1510,7 @@ def test_the_agenda_takes_an_activity_by_its_calendar_not_its_name(make_calendar
     calendar._session.answers[_events_url("calendar-work")] = [_events_page(
         _google_event("Late", "2026-10-21T15:30:00+01:00", "2026-10-21T22:00:00+01:00"))]
     assert calendar.agenda(date(2026, 10, 21), 1, today=date(2026, 10, 20))["message"] == \
-        "Tomorrow, you've got Dentist at 9:00 AM, and work from 3:30 PM until 10:00 PM."
+        "Tomorrow, you have Dentist at 9:00 AM, and work from 3:30 PM until 10:00 PM."
 
 
 def test_shifts_and_working_are_work_even_beside_a_calendar_starting_with_them(make_calendar):
@@ -1637,7 +1637,7 @@ def test_being_there_now_says_so():
 
 def test_nothing_coming_up_says_so():
     from voice_assistant.google_calendar import describe_next
-    assert describe_next("uni", [], 1, date(2026, 10, 20), NOW) == "You haven't got uni in the next two weeks."
+    assert describe_next("uni", [], 1, date(2026, 10, 20), NOW) == "You don't have uni in the next two weeks."
 
 
 # Adding to the calendar
@@ -1822,7 +1822,7 @@ def test_a_calendar_nova_cant_add_to_says_so(for_adding):
     assert calendar.add("Lecture", "2026-10-29 15:00", calendar="uni", today=SATURDAY) == {
         "success": False, "message": "I can't add to Uni - Google only lets me add to your own calendars."}
     assert calendar.add("Gym", "2026-10-29 15:00", calendar="gym", today=SATURDAY) == {
-        "success": False, "message": "I haven't got a calendar called that."}
+        "success": False, "message": "You don't have a calendar called that."}
     assert calendar._session.posted == []
 
 
@@ -2802,7 +2802,7 @@ def test_a_calendar_named_narrows_the_matches(for_changing):
         assert calendar._session.sent == [], named
     calendar = for_changing(personal=[LECTURE], uni=[UNI_LECTURE])
     assert calendar._remove_now("lecture", calendar="gym", today=NOVEMBER_21) == {
-        "success": False, "message": "I haven't got a calendar called that."}
+        "success": False, "message": "You don't have a calendar called that."}
     assert _read(calendar) == [] and calendar._session.sent == []
 
 

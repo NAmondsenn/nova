@@ -495,7 +495,7 @@ def test_with_clean_songs_switched_off_a_copy_heard_clean_before_is_simply_had(w
     watching(soulsync, FakeLibrary(clock, songs=[[ENDLESS_CLEAN]], names=ENDLESS_NAMES), settings)._watch(
         ENDLESS_ASKED, "kitchen")
 
-    assert said == [("kitchen", "You've already got endless (Clean) by Gunna.")]
+    assert said == [("kitchen", "You already have endless (Clean) by Gunna.")]
     assert ears.heard == [] and swapper.swaps == []
 
 
@@ -644,8 +644,8 @@ def test_a_song_navidrome_has_by_the_title_asked_for_and_soulsyncs_artist_isnt_r
     soulsync = FakeSoulSync(song=ENDLESS_FOUND)
     downloads = watching(soulsync, FakeLibrary(clock, songs=[[ENDLESS_CLEAN, ENDLESS]], names=ENDLESS_NAMES))
 
-    assert downloads._watch(ENDLESS_ASKED, "kitchen") == "You've already got endless by Gunna."
-    assert said == [("kitchen", "You've already got endless by Gunna.")]
+    assert downloads._watch(ENDLESS_ASKED, "kitchen") == "You already have endless by Gunna."
+    assert said == [("kitchen", "You already have endless by Gunna.")]
     assert soulsync.requested == [] and clock.time == 0
 
 
@@ -669,14 +669,14 @@ def test_a_song_had_only_clean_by_the_title_asked_for_and_soulsyncs_artist_is_re
     ("clean", Outcome("swapped"), "endless by Gunna has been downloaded."),
     ("clean", Outcome("only_clean"), "endless by Gunna only came down clean, so I've left it out."),
     ("clean", Outcome("couldnt", "Navidrome still lists it"),
-     "I couldn't download endless by Gunna, so you've still got the clean version: Navidrome still lists it."),
+     "I couldn't download endless by Gunna, so you still have the clean version: Navidrome still lists it."),
     # Heard again first, in case its file changed since: never swapped unless it's still clean.
     ("clean", Outcome("left_out", "listening took too long"),
      "endless by Gunna isn't plainly explicit, so I've left it out. I couldn't get an explicit copy: listening took too "
      "long."),
-    ("explicit", None, "You've already got endless by Gunna."),
+    ("explicit", None, "You already have endless by Gunna."),
     ("unsure", Outcome("swapped"), "endless by Gunna has been downloaded."),
-    ("not_judged", None, "You've already got endless by Gunna, but I couldn't check it for a clean version."),
+    ("not_judged", None, "You already have endless by Gunna, but I couldn't check it for a clean version."),
 ])
 def test_a_yes_to_the_explicit_one_swaps_the_copy_heard_clean(watching, clock, said, store, ears, swapper, heard,
                                                               swapped, outcome):
@@ -1515,7 +1515,7 @@ def test_something_already_had_is_never_requested(watching, set_up, clock, store
     downloads = watching(soulsync, FakeLibrary(clock, songs=[had]), set_up)
 
     assert downloads.download("Gooba by 6ix9ine", None, "kitchen") == {
-        "success": True, "message": "You've already got Gooba by 6ix9ine."}
+        "success": True, "message": "You already have Gooba by 6ix9ine."}
     assert soulsync.requested == [] and _watches() == []
 
 
@@ -1576,7 +1576,7 @@ def test_a_wider_title_already_there_is_only_had_when_soulsync_found_it(watching
     love = SongRequest("Endless Love", "Gunna", {"id": "made-up-track", "name": "Endless Love", "artists": ["Gunna"]})
 
     assert watching(FakeSoulSync(song=love), library)._watch(Wanted("Endless", "Gunna", "track"), "kitchen") == (
-        "You've already got Endless Love by Gunna.")
+        "You already have Endless Love by Gunna.")
     # SoulSync finding the shorter one, Endless Love is another song, and "endless" is requested.
     soulsync = FakeSoulSync(song=SongRequest("endless", "Gunna", {"id": "made-up-track", "name": "endless"}))
     said.clear()
@@ -1599,7 +1599,7 @@ def test_an_album_had_is_asked_for_and_named_as_navidrome_has_it_when_none_is_qu
     assert downloads.download("rumours", "album", "kitchen") == {
         "success": True, "message": f"Asked SoulSync for rumours. {ALBUM_ON_ITS_WAY}", "later": True}
     assert _all_ended()
-    assert said == [("kitchen", "You've already got Rumours by Fleetwood Mac.")]
+    assert said == [("kitchen", "You already have Rumours by Fleetwood Mac.")]
     assert soulsync.requested == [("rumours", None)]
 
 
@@ -1621,7 +1621,7 @@ def test_a_part_owned_album_asked_for_is_requested_and_lands(watching, set_up, c
 
 def test_an_album_had_only_clean_with_none_queued_isnt_said_to_be_got(watching, set_up, clock, said, store):
     # A yes to the explicit one, of which SoulSync queued nothing: all Navidrome has is
-    # clean, so "You've already got" it would be wrong. Without a swapper, which would swap
+    # clean, so "You already have" it would be wrong. Without a swapper, which would swap
     # the clean tracks instead - see the next test.
     clean = [DREAMS, _track(5, "Gold Dust Woman")]
     heard_clean(store, clean[1])
@@ -1640,12 +1640,12 @@ def test_an_album_had_only_clean_with_none_queued_isnt_said_to_be_got(watching, 
      "Rumours by Fleetwood Mac has been downloaded. One of its songs is clean, so I swapped it for the "
      "explicit one. One of its songs only came down clean, so I've left it out."),
     # Heard again first: tracks no longer clean aren't swapped, and with none, it's had.
-    ({"r5": "explicit", "r6": "explicit"}, {}, "You've already got Rumours by Fleetwood Mac."),
+    ({"r5": "explicit", "r6": "explicit"}, {}, "You already have Rumours by Fleetwood Mac."),
     # Nothing swapped is never "downloaded": the library is as clean as it was.
     ({"r5": "clean", "r6": "clean"},
      {"r5": Outcome("couldnt", "the SoulSync admin profile isn't set up"),
       "r6": Outcome("couldnt", "the SoulSync admin profile isn't set up")},
-     "I couldn't download Rumours by Fleetwood Mac, so you've still got the clean version: the SoulSync admin "
+     "I couldn't download Rumours by Fleetwood Mac, so you still have the clean version: the SoulSync admin "
      "profile isn't set up. 2 of its songs are clean, and I couldn't swap them."),
     ({"r5": "clean", "r6": "clean"}, {"r5": Outcome("only_clean", "3 copies came down clean"),
                                       "r6": Outcome("only_clean", "3 copies came down clean")},
@@ -1654,7 +1654,7 @@ def test_an_album_had_only_clean_with_none_queued_isnt_said_to_be_got(watching, 
     ({"r5": "unsure", "r6": "unsure"}, {},
      "Rumours by Fleetwood Mac has been downloaded. 2 of its songs are clean, so I swapped them for the "
      "explicit ones."),
-    # Some left out and some which stayed: never "you've still got the clean version" as the lead.
+    # Some left out and some which stayed: never "you still have the clean version" as the lead.
     ({"r5": "clean", "r6": "clean"}, {"r5": Outcome("left_out", "Navidrome still lists it"),
                                       "r6": Outcome("couldnt", "Navidrome still lists it")},
      "I couldn't get an explicit Rumours by Fleetwood Mac. One of its songs isn't plainly explicit, and I couldn't "
@@ -1689,12 +1689,12 @@ def test_a_yes_to_an_albums_explicit_tracks_swaps_each_track_heard_clean(watchin
 
 
 def test_an_album_had_but_not_asked_for_in_words_is_only_said_to_be_got(watching, set_up, clock):
-    # "I haven't got X. Do you want me to download it?" would be untrue of an album Navidrome has some of.
+    # "I don't have X. Do you want me to download it?" would be untrue of an album Navidrome has some of.
     soulsync = FakeSoulSync()
     downloads = watching(soulsync, FakeLibrary(clock, tracks=[[DREAMS, GO_YOUR_OWN_WAY]]), set_up)
 
     assert downloads.download("Rumours by Fleetwood Mac", "album", "kitchen", asked=False) == {
-        "success": True, "message": "You've already got Rumours by Fleetwood Mac."}
+        "success": True, "message": "You already have Rumours by Fleetwood Mac."}
     assert soulsync.requested == [] and _watches() == []
 
 
@@ -1705,7 +1705,7 @@ def test_only_a_clean_copy_had_offers_the_explicit_one(watching, set_up, clock, 
 
     reply = downloads.download("Gooba by 6ix9ine", "track", "kitchen")
 
-    assert reply == {"success": True, "message": "You've only got a clean version of Gooba by 6ix9ine. "
+    assert reply == {"success": True, "message": "You only have a clean version of Gooba by 6ix9ine. "
                                                 "Do you want me to download the explicit one?",
                      "ask_first": GOOBA_REQUEST}
     assert soulsync.requested == [] and _watches() == []
@@ -1716,10 +1716,10 @@ SICKO_MODE = {"id": "s1", "title": "SICKO MODE", "artist": "Travis Scott", "albu
 
 
 @pytest.mark.parametrize("kind, reply", [
-    ("explicit", {"success": True, "message": "You've already got SICKO MODE by Travis Scott."}),
+    ("explicit", {"success": True, "message": "You already have SICKO MODE by Travis Scott."}),
     # Never heard: had, whatever its album calls it.
-    (None, {"success": True, "message": "You've already got SICKO MODE by Travis Scott."}),
-    ("clean", {"success": True, "message": "You've only got a clean version of SICKO MODE by Travis Scott. "
+    (None, {"success": True, "message": "You already have SICKO MODE by Travis Scott."}),
+    ("clean", {"success": True, "message": "You only have a clean version of SICKO MODE by Travis Scott. "
                                            "Do you want me to download the explicit one?",
                "ask_first": Action("request_download", {"query": "SICKO MODE by Travis Scott", "search_type": None})}),
 ])
@@ -1743,7 +1743,7 @@ def test_a_copy_heard_clean_whose_file_has_changed_since_is_had(watching, set_up
     downloads = watching(FakeSoulSync(), FakeLibrary(clock, songs=[[changed]]), set_up)
 
     assert downloads.download("Gooba by 6ix9ine", "track", "kitchen")["message"] == (
-        "You've already got Gooba (Clean) by 6ix9ine.")
+        "You already have Gooba (Clean) by 6ix9ine.")
 
 
 @pytest.mark.parametrize("editions", [
@@ -1762,7 +1762,7 @@ def test_an_album_with_a_clean_track_in_every_edition_offers_the_explicit_one(wa
 
     reply = downloads.download("Rumours by Fleetwood Mac", "album", "kitchen")
 
-    assert reply["message"] == ("You've only got a clean version of Rumours by Fleetwood Mac. "
+    assert reply["message"] == ("You only have a clean version of Rumours by Fleetwood Mac. "
                                 "Do you want me to download the explicit one?")
     assert reply["ask_first"] == Action("request_download",
                                         {"query": "Rumours by Fleetwood Mac", "search_type": "album"})
@@ -1786,7 +1786,7 @@ def test_an_album_had_explicit_beside_a_clean_edition_is_already_got(watching, s
     assert downloads.download("Rumours by Fleetwood Mac", "album", "kitchen") == {
         "success": True, "message": f"Asked SoulSync for Rumours by Fleetwood Mac. {ALBUM_ON_ITS_WAY}", "later": True}
     assert _all_ended()
-    assert said == [("kitchen", "You've already got Rumours by Fleetwood Mac.")]
+    assert said == [("kitchen", "You already have Rumours by Fleetwood Mac.")]
 
 
 def test_a_download_is_started_and_nothing_said_until_soulsync_answers(watching, set_up, clock, said):
@@ -1862,13 +1862,13 @@ def test_a_download_not_asked_for_in_words_is_offered_instead(watching, set_up, 
     downloads = watching(soulsync, FakeLibrary(clock, songs=[[], [GOOBA_CLEAN], [GOOBA]]), set_up)
 
     assert downloads.download("Gooba by 6ix9ine", "track", "kitchen", asked=False) == {
-        "success": True, "message": "I haven't got Gooba by 6ix9ine. Do you want me to download it?",
+        "success": True, "message": "I don't have Gooba by 6ix9ine. Do you want me to download it?",
         "ask_first": GOOBA_REQUEST}
     # Looked for first, as for "download X".
     assert downloads.download("Gooba by 6ix9ine", "track", "kitchen", asked=False)["message"] == (
-        "You've only got a clean version of Gooba by 6ix9ine. Do you want me to download the explicit one?")
+        "You only have a clean version of Gooba by 6ix9ine. Do you want me to download the explicit one?")
     assert downloads.download("Gooba by 6ix9ine", "track", "kitchen", asked=False)["message"] == (
-        "You've already got Gooba by 6ix9ine.")
+        "You already have Gooba by 6ix9ine.")
     assert soulsync.requested == [] and _watches() == []
 
 
@@ -1886,11 +1886,11 @@ def test_the_offer_is_only_for_a_song_or_album_and_can_be_switched_off(watching,
     downloads = watching(FakeSoulSync(), FakeLibrary(clock), set_up)
 
     assert downloads.offer("Gooba by 6ix9ine", "track") == {
-        "success": True, "message": "I haven't got Gooba by 6ix9ine. Do you want me to download it?",
+        "success": True, "message": "I don't have Gooba by 6ix9ine. Do you want me to download it?",
         "ask_first": GOOBA_REQUEST}
     assert downloads.offer("Rumours by Fleetwood Mac", "album")["ask_first"] == Action(
         "request_download", {"query": "Rumours by Fleetwood Mac", "search_type": "album"})
-    assert downloads.offer("Gooba", None)["message"] == "I haven't got Gooba. Do you want me to download it?"
+    assert downloads.offer("Gooba", None)["message"] == "I don't have Gooba. Do you want me to download it?"
     assert downloads.offer("Fleetwood Mac", "artist") is None and downloads.offer("jazz", "playlist") is None
     assert downloads.offer(None, None) is None
 
@@ -2072,7 +2072,7 @@ def test_already_had_or_waiting_is_answered_without_asking(approving, clock, set
     assert downloads.start(RUMOURS_WANTED, "kitchen")
     _two = downloads._album_starts[:]
 
-    assert downloads.download("Gooba by 6ix9ine", "track", "kitchen")["message"].startswith("You've already got")
+    assert downloads.download("Gooba by 6ix9ine", "track", "kitchen")["message"].startswith("You already have")
     assert downloads.download("Rumours by Fleetwood Mac", "album", "kitchen")["message"] == (
         "I'm already getting Rumours by Fleetwood Mac.")
     assert fake.asked == [] and downloads._album_starts == _two

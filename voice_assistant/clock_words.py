@@ -418,7 +418,7 @@ class ClockWords:
     def _deleted_message(self, timer: Dict) -> str:
         """Spoken confirmation that a timer or reminder has been cancelled."""
         kind = "Reminder" if timer["label"] else "Timer"
-        return f"{kind} for {self._spoken_due(timer['due_at'])} deleted."
+        return f"{kind} for {self._spoken_due(timer['due_at'])} cancelled."
 
     def _describe(self, timer: Dict) -> str:
         """

@@ -283,7 +283,7 @@ class PCPower:
                                 else "I can't check your PC's buttons right now."}
         pcs = find_pcs(states, snapshot, self._wake())
         if not pcs:
-            return None, None, {"success": False, "message": "I can't find your PC in Home Assistant."}
+            return None, None, {"success": False, "message": "I couldn't find your PC in Home Assistant."}
         if len(pcs) == 1:
             return pcs[0], snapshot, None
         fits = _named(pcs, name)

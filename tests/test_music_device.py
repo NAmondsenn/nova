@@ -277,7 +277,7 @@ def test_no_snapshot_yet(started, listening):
     # Until SoulSync has been read, nothing of the stats is sent: what the broker kept from before a restart,
     # pictures and all, stays on the Music view rather than being blanked while SoulSync is down.
     device, client = started
-    listening.current = Snapshot(problem="I haven't got your listening stats from SoulSync yet.")
+    listening.current = Snapshot(problem="I don't have your listening stats from SoulSync yet.")
     client.connects()
     device.publish_state()
     sent = client.latest()

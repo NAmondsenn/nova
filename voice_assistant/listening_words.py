@@ -46,7 +46,7 @@ _WEEKDAYS = ("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "
 # model can give anything.
 NOT_A_PERIOD = "I can only look at the last week, month, year or all time."
 # What is said when the snapshot has no usable answer for the window, which a refresh which worked always gives.
-NOT_READ = "I haven't got those listening stats."
+NOT_READ = "I don't have those listening stats."
 NOT_AN_ABOUT = "I can tell you your totals, top artists, songs, albums and genres, and when you listen."
 
 

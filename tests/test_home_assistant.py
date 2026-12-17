@@ -2152,7 +2152,7 @@ def test_two_scripts_that_fit_are_asked_about(make_home):
                      entries=[_entry("script.goodnight", aliases=["bedtime"])])
     assert home.run_script("bedtime") == {"success": False, "message": "Which one, Bedtime or Goodnight?"}
     assert home.run_script("the hall lights") == {"success": False,
-                                                  "message": "I haven't got a script or scene called that."}
+                                                  "message": "You don't have a script or scene called that."}
     assert _ran(home) == []
 
 
@@ -3183,7 +3183,7 @@ def test_a_room_name_cant_break_out_of_the_template(make_home):
 @pytest.mark.parametrize("unknown", ["None", ""])
 def test_a_room_home_assistant_hasnt_got_is_said_not_guessed(make_home, unknown):
     home = make_home({"/api/template": FakeResponse(unknown)})
-    assert home.set_lights(on=True, area="Attic") == {"success": False, "message": "I don't know a room called Attic."}
+    assert home.set_lights(on=True, area="Attic") == {"success": False, "message": "You don't have a room called Attic."}
     assert len(home._session.requests) == 1
 
 
@@ -3967,7 +3967,7 @@ def test_brightening_the_brightest_changes_nothing(make_home):
 
 def test_dimming_a_light_nova_doesnt_know_goes_to_claude(make_home):
     home = _house(make_home, LAMP_OFF)
-    assert home.dim("down", "the attic lights") == {"success": False, "message": "I don't know a light called that.",
+    assert home.dim("down", "the attic lights") == {"success": False, "message": "You don't have a light called that.",
                                                     "not_understood": True}
     assert _dimmed(home) == []
 
@@ -4147,7 +4147,7 @@ def test_lights_are_switched_by_what_theyre_called(make_home):
     assert _dimmed(home) == [("turn_on", {"entity_id": ["light.bedroom_light", "light.lamp"], "brightness_pct": 30}),
                              ("turn_off", {"entity_id": ["light.lamp"]})]
     assert home.switch_lights(True, "the attic lights") == {
-        "success": False, "message": "I don't know a light called that.", "not_understood": True}
+        "success": False, "message": "You don't have a light called that.", "not_understood": True}
     home.area = None
     assert home.switch_lights(True, "the lights") == {"success": False, "message": "Which room?"}
 

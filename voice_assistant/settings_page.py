@@ -2392,7 +2392,7 @@ class SettingsPage:
             taken_from = pc.choose_wake(device, button, seen)
             if taken_from:
                 has = "has" if len(taken_from) == 1 else "have"
-                return f"Saved - {' and '.join(taken_from)} no longer {has} a Wake-on-LAN button."
+                return f"Saved. {' and '.join(taken_from)} no longer {has} a Wake-on-LAN button."
             return None
 
         return self._home_choice("pc", lambda pc: pc.overview(), choose, (device, button),

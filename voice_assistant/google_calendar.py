@@ -170,7 +170,7 @@ GOOGLES_OWN = "@group.v.calendar.google.com"
 SAME_AS = {"work": ("working", "shift", "shifts"), "uni": ("university", "lecture", "lectures", "class", "classes")}
 
 CANT_REACH_GOOGLE = "I can't reach Google's calendar right now."
-NO_SUCH_CALENDAR = "I haven't got a calendar called that."
+NO_SUCH_CALENDAR = "You don't have a calendar called that."
 DAY_GONE = "That day's already gone - which day did you mean?"
 HAS_GUESTS = "That has guests. Change it in Google Calendar."
 RULES_UNREADABLE = "Google's answer for that repeating event didn't make sense, so I've left it as it was."
@@ -382,7 +382,7 @@ class GoogleSignIn:
             logger.info(f"Google turned the sign-in down: {logged_error(fields['error'])}")
             raise GoogleSignInError("Google didn't accept that sign-in - start again.")
         if not fields.get("code"):
-            raise GoogleSignInError("That address hasn't got Google's code in it.")
+            raise GoogleSignInError("That address doesn't have Google's code in it.")
 
         try:
             answer = self._ask_for_token({"grant_type": "authorization_code", "code": fields["code"],
@@ -1015,7 +1015,7 @@ class GoogleCalendar:
             activities = self.activity_calendars()
             word = said.lower() if said.lower() in activities else self.activity_words().get(_as_said(said))
             if word is None:
-                return {"success": False, "message": f"I haven't got a calendar called {said}."}
+                return {"success": False, "message": f"You don't have a calendar called {said}."}
             events = self.events(first, days, calendar_ids=[activities[word]["id"]])
         except READ_FAILURES as e:
             return _failed(e)
@@ -2998,8 +2998,8 @@ def describe_activity(name: str, events: List[Dict], first: date, days: int, tod
         today: Today's date.
 
     Returns:
-        e.g. "Tomorrow, you've got work from 9:00 AM until 5:30 PM." or "You haven't
-        got uni tomorrow."
+        e.g. "Tomorrow, you have work from 9:00 AM until 5:30 PM." or "You don't
+        have uni tomorrow."
     """
     by_day = _by_day(events, first)
     sentences = []
@@ -3008,14 +3008,14 @@ def describe_activity(name: str, events: List[Dict], first: date, days: int, tod
         times += [_span(start, end, first) for start, end in _stretches(by_day[day])]
         listed = times[0] if len(times) == 1 else ", ".join(times[:-1]) + ", and " + times[-1]
         on = _on(day, today)
-        sentences.append(f"{on[0].upper()}{on[1:]}, you've got {name} {listed}.")
+        sentences.append(f"{on[0].upper()}{on[1:]}, you have {name} {listed}.")
 
     if sentences:
         return " ".join(sentences)
     last = first + timedelta(days=days - 1)
     if days == 1:
-        return f"You haven't got {name} {spoken_day(first, today)}."
-    return f"You haven't got {name} between {spoken_day(first, today)} and {spoken_day(last, today)}."
+        return f"You don't have {name} {spoken_day(first, today)}."
+    return f"You don't have {name} between {spoken_day(first, today)} and {spoken_day(last, today)}."
 
 
 def describe_next(name: str, events: List[Dict], count: int, first: date, now: datetime) -> str:
@@ -3047,7 +3047,7 @@ def describe_next(name: str, events: List[Dict], count: int, first: date, now: d
     upcoming = upcoming[:count]
 
     if not upcoming:
-        return f"You haven't got {name} in the next two weeks."
+        return f"You don't have {name} in the next two weeks."
     if len(upcoming) == 1:
         day, span, start, end = upcoming[0]
         if start is not None and start <= now:
@@ -3113,9 +3113,9 @@ def describe_agenda(events: List[Dict], first: date, days: int, today: date) -> 
         today: Today's date.
 
     Returns:
-        e.g. "On Thursday, you've got the dentist at 9:30 AM, and dinner with Sam at
-        7:00 PM.", "Over the next week, you've got uni today and Thursday. There's
-        also the dentist on Friday." or "You've got nothing on tomorrow."
+        e.g. "On Thursday, you have the dentist at 9:30 AM, and dinner with Sam at
+        7:00 PM.", "Over the next week, you have uni today and Thursday. There's
+        also the dentist on Friday." or "You have nothing on tomorrow."
     """
     if not events:
         return _nothing_on(first, days, today)
@@ -3125,13 +3125,13 @@ def describe_agenda(events: List[Dict], first: date, days: int, today: date) -> 
 
 
 def _nothing_on(first: date, days: int, today: date) -> str:
-    """What's said when there's nothing on - "You've got nothing on tomorrow", say."""
+    """What's said when there's nothing on - "You have nothing on tomorrow", say."""
     last = first + timedelta(days=days - 1)
     if days == 1:
-        return f"You've got nothing on {spoken_day(first, today)}."
+        return f"You have nothing on {spoken_day(first, today)}."
     if days == 2:
-        return f"You've got nothing on {spoken_day(first, today)} or {spoken_day(last, today)}."
-    return f"You've got nothing on from {spoken_day(first, today)} to {spoken_day(last, today)}."
+        return f"You have nothing on {spoken_day(first, today)} or {spoken_day(last, today)}."
+    return f"You have nothing on from {spoken_day(first, today)} to {spoken_day(last, today)}."
 
 
 def _day_by_day(events: List[Dict], first: date, days: int, today: date) -> str:
@@ -3153,7 +3153,7 @@ def _day_by_day(events: List[Dict], first: date, days: int, today: date) -> str:
             said.append(f"{len(on_day) - len(shown)} more")
         listed = said[0] if len(said) == 1 else ", ".join(said[:-1]) + ", and " + said[-1]
         on = _on(day, today)
-        sentences.append(f"{on[0].upper()}{on[1:]}, you've got {listed}.")
+        sentences.append(f"{on[0].upper()}{on[1:]}, you have {listed}.")
 
     return " ".join(sentences) if sentences else _nothing_on(first, days, today)
 
@@ -3203,8 +3203,8 @@ def _overview(events: List[Dict], first: date, days: int, today: date) -> str:
         return items[0] if len(items) == 1 else ", ".join(items[:-1]) + ", and " + items[-1]
 
     if not activities:
-        return f"{over}, you've got {listed(named)}."
-    said = f"{over}, you've got {listed(activities)}."
+        return f"{over}, you have {listed(named)}."
+    said = f"{over}, you have {listed(activities)}."
     return f"{said} There's also {listed(named)}." if named else said
 
 
@@ -3234,7 +3234,7 @@ def describe_found(wanted: str, events: List[Dict], today: date) -> str:
         today: Today's date.
 
     Returns:
-        e.g. "You've got Car MOT on Thursday the 30th of October, at 9:30 AM." or
+        e.g. "You have Car MOT on Thursday the 30th of October, at 9:30 AM." or
         "I can't see MOT on your calendar in the next three months."
     """
     if not events:
@@ -3242,7 +3242,7 @@ def describe_found(wanted: str, events: List[Dict], today: date) -> str:
     said = [_found_said(event, today) for event in events[:MOST_FOUND]]
     listed = said[0] if len(said) == 1 else "; ".join(said[:-1]) + "; and " + said[-1]
     more = f" And {len(events) - MOST_FOUND} more after that." if len(events) > MOST_FOUND else ""
-    return f"You've got {listed}.{more}"
+    return f"You have {listed}.{more}"
 
 
 def _found_said(event: Dict, today: date, as_replied: bool = False) -> str:

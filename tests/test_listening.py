@@ -256,7 +256,7 @@ def test_an_old_snapshot_survives_a_change_of_shape(listening, http):
 def test_require_before_any_refresh_says_not_yet(listening):
     with pytest.raises(ListeningUnavailable) as unavailable:
         listening.require()
-    assert str(unavailable.value) == NOT_YET == "I haven't got your listening stats from SoulSync yet."
+    assert str(unavailable.value) == NOT_YET == "I don't have your listening stats from SoulSync yet."
     snapshot = listening.snapshot()
     assert snapshot.at is None and snapshot.windows == {}
 

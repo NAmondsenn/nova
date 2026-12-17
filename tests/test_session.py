@@ -1453,7 +1453,7 @@ def test_a_note_put_on_the_list_is_added_up_to_255_characters(brain, connect, ma
 
 def test_a_note_which_the_list_wont_take_says_so(brain, connect, make_session):
     for reply in ({"success": False, "message": "I couldn't add that to your notepad list."},
-                  {"success": False, "message": "I haven't got a list called that."}):
+                  {"success": False, "message": "You don't have a list called that."}):
         pi, lists, _ = _pc_asleep(brain, connect, make_session, lists=FakeLists(reply))
         result = _note(pi, where="my PC")
         assert (result.ok, result.say) == (False, "Your PC's off, and I couldn't put it on your notes list either.")
@@ -2331,7 +2331,7 @@ def test_mute_a_satellite_not_connected_says_so(pi_and_pc, brain):
     assert (result.ok, result.say) == (False, "Nova isn't running on the Pi.")
     # Words naming no satellite say what there is.
     result = pc.actions.execute(Action("mute_microphone", {"muted": True, "where": "the toaster"}))
-    assert not result.ok and result.say.startswith("There's no satellite called the toaster.")
+    assert not result.ok and result.say.startswith("You don't have a satellite called the toaster.")
     assert not pi.muted
 
 

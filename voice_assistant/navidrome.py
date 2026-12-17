@@ -1258,7 +1258,7 @@ class NavidromeChooser(NavidromeLibrary):
         """
         if playlist_id is None and not exact and means_liked_songs(name):
             return {"success": False, "message": NO_LIKED_SONGS, "missing": True}
-        return {"success": False, "message": f"I couldn't find a playlist called {name}.", "missing": True}
+        return {"success": False, "message": f"You don't have a playlist called {name}.", "missing": True}
 
     def playlist_songs(self, name: str, exact: bool = False, playlist_id: Optional[str] = None
                        ) -> Tuple[List[Dict], str]:
@@ -1547,7 +1547,7 @@ class NavidromePlayer(NavidromeChooser):
     def current_track(self) -> Dict:
         with self._lock:
             if self._index >= len(self._queue):
-                return {"success": False, "message": "Nothing playing"}
+                return {"success": False, "message": "Nothing's playing."}
             song = self._queue[self._index]
         return {"success": True, "track": song.get("title", "something"), "artist": song.get("artist", "someone")}
 

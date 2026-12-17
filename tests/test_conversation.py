@@ -1676,13 +1676,13 @@ def test_a_reminder_to_leave_from_where_the_user_is_never_tells_claude_when_it_r
 
 
 def test_a_private_reminders_time_said_on_cancelling_it_isnt_told_to_claude():
-    said = "Reminder for 8:10 AM deleted."
+    said = "Reminder for 8:10 AM cancelled."
     llm = FakeLLM(_answer("Okay.", Action("cancel_timer", {"label": "leave for work"}, from_model=True)))
     actions = FakeActions({"cancel_timer": ActionResult(True, said, private=True,
-                                                        told_claude="Leave for Work reminder deleted.")})
+                                                        told_claude="Leave for Work reminder cancelled.")})
     reply = _conversation(llm=llm, actions=actions).handle("cancel the leave for work reminder")
     assert reply.say == said
-    assert llm.tool_answers == [["Leave for Work reminder deleted."]]
+    assert llm.tool_answers == [["Leave for Work reminder cancelled."]]
     assert "8:10" not in str((llm.recorded, llm.tool_answers))
 
 
@@ -1783,7 +1783,7 @@ def downloading(download_settings):
 def test_yes_to_a_download_offer_requests_it_and_says_nothing_yet(downloading):
     conversation, downloads, llm = downloading()
     reply = conversation.handle("play Gooba by 6ix9ine")
-    assert (reply.say, reply.listen_again) == ("I haven't got Gooba by 6ix9ine. Do you want me to download it?", True)
+    assert (reply.say, reply.listen_again) == ("I don't have Gooba by 6ix9ine. Do you want me to download it?", True)
     assert downloads.requested == []
 
     reply = conversation.handle("yes please", follow_up=True)
@@ -1919,7 +1919,7 @@ class FakeClaude:
 
 
 GOOBA_TRACK = {"query": "Gooba by 6ix9ine", "search_type": "track"}
-OFFERED_GOOBA = "I haven't got Gooba by 6ix9ine. Do you want me to download it?"
+OFFERED_GOOBA = "I don't have Gooba by 6ix9ine. Do you want me to download it?"
 
 
 @pytest.fixture
@@ -1977,7 +1977,7 @@ def test_anything_but_a_plain_yes_to_the_offer_only_asks_again_whatever_claude_c
 
 def test_get_in_the_songs_name_doesnt_make_okay_a_yes(downloading_with_claude):
     get_lucky = {"query": "Get Lucky by Daft Punk", "search_type": "track"}
-    offered = "I haven't got Get Lucky by Daft Punk. Do you want me to download it?"
+    offered = "I don't have Get Lucky by Daft Punk. Do you want me to download it?"
     conversation, downloads, llm = downloading_with_claude(("Okay.", ("play_music", get_lucky)),
                                                            ("Okay.", ("download_music", get_lucky)))
     assert conversation.handle("play Get Lucky by Daft Punk").say == offered
@@ -2038,10 +2038,10 @@ def test_claude_is_told_whats_already_got(downloading_with_claude):
     conversation, downloads, llm = downloading_with_claude(("Okay.", ("download_music", GOOBA_TRACK)),
                                                            ("You're welcome.",), library=HasGooba)
 
-    assert conversation.handle("download Gooba by 6ix9ine").say == "You've already got Gooba by 6ix9ine."
+    assert conversation.handle("download Gooba by 6ix9ine").say == "You already have Gooba by 6ix9ine."
     conversation.handle("thanks")
 
-    assert _tool_answers(llm.client.requests[1]) == ["You've already got Gooba by 6ix9ine."]
+    assert _tool_answers(llm.client.requests[1]) == ["You already have Gooba by 6ix9ine."]
     assert downloads.started == []
 
 
@@ -2121,7 +2121,7 @@ def test_a_yes_to_making_the_playlist_is_kept_for_undo():
     conversation = _conversation(llm=llm, actions=actions)
 
     reply = conversation.handle("add this to Jim")
-    assert (reply.say, reply.listen_again) == ("You haven't got a playlist called Jim. Want me to make it?", True)
+    assert (reply.say, reply.listen_again) == ("You don't have a playlist called Jim. Want me to make it?", True)
     assert navidrome.made == []
 
     # The next song started before the yes: Jim is still made with the one which was asked about.

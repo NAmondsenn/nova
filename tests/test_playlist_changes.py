@@ -193,7 +193,7 @@ def test_a_name_with_no_playlist_offers_to_make_it_with_the_song(library):
     library.playlist("Gym Bangers")
     reply = Built().changes.add(library, SONG, ["Jim"])
     assert reply["success"] is True
-    assert reply["message"] == "You haven't got a playlist called Jim. Want me to make it?"
+    assert reply["message"] == "You don't have a playlist called Jim. Want me to make it?"
     assert reply["ask_first"] == Action("make_offered_playlist", {"name": "Jim", "song": SONG})
     assert "undo" not in reply
     assert library.called("add_songs") == []
@@ -209,7 +209,7 @@ def test_one_name_done_and_one_missing_does_the_one_and_offers_the_other(library
     gym = library.playlist("Gym Bangers")
     reply = Built().changes.add(library, SONG, ["gym", "Jim"])
     assert reply["success"] is True
-    assert reply["message"] == ("Added Song 1 to Gym Bangers. You haven't got a playlist called Jim. "
+    assert reply["message"] == ("Added Song 1 to Gym Bangers. You don't have a playlist called Jim. "
                                 "Want me to make it?")
     assert reply["ask_first"].params["name"] == "Jim"
     assert library.called("add_songs") == [(gym, ["s1"])]
@@ -228,13 +228,13 @@ def test_a_playlist_another_navidrome_user_owns_is_said_to_be_theirs_not_offered
 def test_two_names_missing_offer_nothing(library):
     library.playlist("Gym Bangers")
     reply = Built().changes.add(library, SONG, ["Jim", "Kim"])
-    assert reply == {"success": False, "message": "You haven't got playlists called Jim and Kim."}
+    assert reply == {"success": False, "message": "You don't have playlists called Jim and Kim."}
 
 
 def test_taking_off_a_playlist_which_isnt_there_says_so_and_offers_nothing(library):
     library.playlist("Gym Bangers")
     reply = Built().changes.remove(library, SONG, ["Jim"])
-    assert reply == {"success": False, "message": "You haven't got a playlist called Jim."}
+    assert reply == {"success": False, "message": "You don't have a playlist called Jim."}
 
 
 def test_the_closest_playlist_being_remade_is_refused_not_the_next(library):
@@ -526,7 +526,7 @@ def test_making_a_playlist_that_exists_adds_to_it(library):
     chill = library.playlist("Chill")
     reply = Built().changes.make(library, "chill", SONG)
     assert reply["success"] is True
-    assert reply["message"] == "You've already got Chill. Added Song 1 to Chill."
+    assert reply["message"] == "You already have Chill. Added Song 1 to Chill."
     assert library.called("make_playlist") == []
     assert library.called("add_songs") == [(chill, ["s1"])]
     assert callable(reply["undo"])
@@ -535,21 +535,21 @@ def test_making_a_playlist_that_exists_adds_to_it(library):
 def test_making_a_playlist_that_exists_without_a_song_says_so(library):
     library.playlist("Chill")
     reply = Built().changes.make(library, "Chill", None)
-    assert reply == {"success": False, "message": "You've already got Chill."}
+    assert reply == {"success": False, "message": "You already have Chill."}
     assert library.called("make_playlist") == []
 
 
 def test_making_a_playlist_that_exists_with_the_song_on_it_says_both(library):
     library.playlist("Chill", [SONG])
     reply = Built().changes.make(library, "Chill", SONG)
-    assert reply == {"success": False, "message": "You've already got Chill. Song 1 is already on Chill."}
+    assert reply == {"success": False, "message": "You already have Chill. Song 1 is already on Chill."}
 
 
 def test_making_a_playlist_that_exists_is_still_refused_if_soulsync_remakes_it(library):
     library.playlist("Daily Mix 1")
     reply = Built(FakeSoulSync(remade=["Daily Mix 1"])).changes.make(library, "daily mix 1", SONG)
     assert reply["success"] is False
-    assert reply["message"] == "You've already got Daily Mix 1. SoulSync remakes Daily Mix 1, so that wouldn't stay."
+    assert reply["message"] == "You already have Daily Mix 1. SoulSync remakes Daily Mix 1, so that wouldn't stay."
     assert library.called("add_songs") == []
 
 

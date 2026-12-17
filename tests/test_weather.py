@@ -212,7 +212,7 @@ def test_with_several_weather_entities_the_chosen_one_is_used(choices):
 
 def test_without_a_weather_entity_or_with_it_unavailable_it_says_so(choices):
     assert Weather(FakeHome(entities=[]), choices).forecast(now=NOW) == {
-        "success": False, "message": "Home Assistant hasn't got a weather forecast."}
+        "success": False, "message": "Home Assistant doesn't have a weather forecast."}
     home = FakeHome(entities=[_entity(state="unavailable")])
     assert Weather(home, choices).forecast(now=NOW) == {
         "success": False, "message": "Home Assistant's forecast isn't available right now."}

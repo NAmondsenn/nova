@@ -222,7 +222,7 @@ class SpotifySignIn:
         if time.monotonic() - started_at > SIGN_IN_LASTS:
             raise SpotifySignInError("That sign-in ran out - start again.")
         if not code:
-            raise SpotifySignInError("That address hasn't got Spotify's code in it - copy all of it.")
+            raise SpotifySignInError("That address doesn't have Spotify's code in it. Copy all of it.")
         # Held from getting the token to counting the sign-in, so a refresh begun before it
         # can't save in between - see _TokenFile. Spotify's answer is waited for under it,
         # which holds up nothing but a refresh's save while Spotify answers.
@@ -1324,7 +1324,7 @@ class SpotifyController:
                 return result
 
             if not playlist:
-                return {"success": False, "message": f"I couldn't find a playlist called {name}."}
+                return {"success": False, "message": f"You don't have a playlist called {name}."}
 
             # Playlists are always shuffled, so the same songs don't play in the same order every time.
             self._start_playlist_shuffled(playlist, device_id)
@@ -1349,7 +1349,7 @@ class SpotifyController:
                 track = current['item']['name']
                 artist = current['item']['artists'][0]['name']
                 return {"success": True, "track": track, "artist": artist}
-            return {"success": False, "message": "Nothing playing"}
+            return {"success": False, "message": "Nothing's playing."}
         except Exception as e:
             logger.error(f"Current track failed: {e}")
             return {"success": False, "message": _said_for(e, "I couldn't check what's playing.")}

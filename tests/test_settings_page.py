@@ -4913,7 +4913,7 @@ def test_a_wake_button_chosen_for_another_pc_is_moved_and_the_page_says_so(files
     assert page.choose_wake("desk", "button.wake_nas", LOGIN)["success"] is True
     assert page.choose_wake("study", "button.wake_desk_pc", LOGIN)["success"] is True
     assert page.choose_wake("desk", "button.wake_desk_pc", LOGIN) == {
-        "success": True, "message": "Saved - Study PC no longer has a Wake-on-LAN button."}
+        "success": True, "message": "Saved. Study PC no longer has a Wake-on-LAN button."}
     assert page.choose_wake("study", "button.wake_nas", LOGIN) == {
         "success": True, "message": "Saved. It's used straight away."}
     assert [pc["wake"] for pc in page.home_choices_state()["pcs"]["pcs"]] == ["button.wake_desk_pc", "button.wake_nas"]

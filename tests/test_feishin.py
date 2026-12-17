@@ -187,7 +187,7 @@ def test_nothing_found_says_so_as_navidrome_does(make_player):
     assert player.play("Nothing by Nobody") == {"success": False,
                                                 "message": "I couldn't find Nothing by Nobody on Navidrome.",
                                                 "missing": True}
-    assert player.play_playlist("Nope") == {"success": False, "message": "I couldn't find a playlist called Nope.",
+    assert player.play_playlist("Nope") == {"success": False, "message": "You don't have a playlist called Nope.",
                                             "missing": True}
     assert satellite.asked == []
 
@@ -345,7 +345,7 @@ def test_controls_with_nothing_playing_say_so(make_player):
     assert player.skip() == {"success": False, "message": "There's nothing playing to skip."}
     assert player.previous() == {"success": False, "message": "There's nothing to go back to."}
     assert player.restart() == {"success": False, "message": "There's nothing playing to start again."}
-    assert player.current_track() == {"success": False, "message": "Nothing playing"}
+    assert player.current_track() == {"success": False, "message": "Nothing's playing."}
     assert satellite.asked == []
 
 
@@ -680,7 +680,7 @@ def test_feishin_gone_reports_no_music(make_player):
     satellite.push(None)
     assert not player.has_music() and not player.is_playing()
     assert player.now_playing() is None and player.song_at("this") is None and player.cover() is None
-    assert player.current_track() == {"success": False, "message": "Nothing playing"}
+    assert player.current_track() == {"success": False, "message": "Nothing's playing."}
     # Nothing is playing, and Nova didn't try to open Feishin, so it doesn't say it couldn't.
     assert player.skip() == {"success": False, "message": "There's nothing playing to skip."}
     assert player.previous() == {"success": False, "message": "There's nothing to go back to."}

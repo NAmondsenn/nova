@@ -301,7 +301,7 @@ def test_listing_or_cancelling_a_private_reminder_keeps_its_time_from_claude(mak
     assert listed["private"] is True
     assert listed["told_claude"] == f"2 timers: Leave for Work reminder, pizza for {pizza_at}."
 
-    assert clock.cancel_timer("pizza") == {"success": True, "message": f"Reminder for {pizza_at} deleted."}
+    assert clock.cancel_timer("pizza") == {"success": True, "message": f"Reminder for {pizza_at} cancelled."}
     asked = clock.cancel_timer("the bins reminder")
     assert asked["message"] == f"You only have the Leave for Work reminder for {leave_at}. Do you want me to cancel that?"
     assert asked["told_claude"] == "You only have the Leave for Work reminder. Do you want me to cancel that?"
@@ -311,8 +311,8 @@ def test_listing_or_cancelling_a_private_reminder_keeps_its_time_from_claude(mak
     assert both["private"] is True and leave_at not in both["told_claude"] and "2 Leave for Work" in both["told_claude"]
     clock._timers.pop(max(clock._timers))
     gone = clock.cancel_timer("the leave for work reminder")
-    assert gone["message"] == f"Reminder for {leave_at} deleted."
-    assert gone["private"] is True and gone["told_claude"] == "Leave for Work reminder deleted."
+    assert gone["message"] == f"Reminder for {leave_at} cancelled."
+    assert gone["private"] is True and gone["told_claude"] == "Leave for Work reminder cancelled."
 
 
 def test_what_was_missed_and_a_clash_keep_a_private_reminders_time_from_claude(make_clock, monkeypatch):
@@ -847,6 +847,19 @@ def test_cancelling_the_ringing_timer_by_name_dismisses_it(make_clock):
     _ring_a_timer(clock, label="pasta")
     assert clock.cancel_timer("pasta")["message"] == "Okay."
     assert not clock.is_ringing()
+
+
+def test_cancelling_them_all_with_one_reminder_running_calls_it_a_reminder(make_clock):
+    clock = make_clock()
+    clock.set_timer(3600, label="pizza")
+    assert clock.cancel_timer(cancel_all=True) == {"success": True, "message": "Reminder cancelled."}
+    clock.set_timer(600)
+    assert clock.cancel_timer(cancel_all=True) == {"success": True, "message": "Timer cancelled."}
+    # Several are cancelled, as one is: never "deleted".
+    clock.set_timer(600)
+    clock.set_timer(3600, label="pizza")
+    assert clock.cancel_timer(cancel_all=True) == {
+        "success": True, "message": "All 2 timers and reminders cancelled."}
 
 
 def test_cancel_all_timers_while_one_rings_stops_everything(make_clock):

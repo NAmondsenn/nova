@@ -931,7 +931,7 @@ def test_a_playlist_which_isnt_there_is_marked_missing(make_player):
     player = make_player({"getPlaylists": {"playlists": {"playlist": [{"id": "p1", "name": "Chill"}]}}})
     result = player.play_playlist("Discovery Shuffle")
     assert result["success"] is False and result["missing"] is True
-    assert result["message"] == "I couldn't find a playlist called Discovery Shuffle."
+    assert result["message"] == "You don't have a playlist called Discovery Shuffle."
 
 
 def test_a_scan_is_asked_for_and_a_refusal_is_logged(make_library, caplog):
@@ -1226,7 +1226,7 @@ def test_the_end_of_the_queue_is_the_end(make_player):
     _playing(player).finish()
     time.sleep(0.1)
     assert len(player.speaker_started) == 1
-    assert player.current_track() == {"success": False, "message": "Nothing playing"}
+    assert player.current_track() == {"success": False, "message": "Nothing's playing."}
 
 
 def test_songs_which_wont_play_stop_the_queue(make_player):

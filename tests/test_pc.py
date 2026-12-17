@@ -246,7 +246,7 @@ def test_without_a_snapshot_or_a_pc_nothing_is_pressed(tmp_path):
     assert power.act("lock") == {"success": False, "message": "I can't check your PC's buttons right now."}
 
     power, home = _power(tmp_path, _snapshot())
-    assert power.act("status") == {"success": False, "message": "I can't find your PC in Home Assistant."}
+    assert power.act("status") == {"success": False, "message": "I couldn't find your PC in Home Assistant."}
     assert home.pressed == []
 
 

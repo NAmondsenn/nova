@@ -78,7 +78,7 @@ class Weather:
         try:
             entities = self.home.weather_entities()
             if not entities:
-                return {"success": False, "message": "Home Assistant hasn't got a weather forecast."}
+                return {"success": False, "message": "Home Assistant doesn't have a weather forecast."}
             entity = self._entity(entities)
             if entity["state"] in ("unavailable", "unknown"):
                 return {"success": False, "message": "Home Assistant's forecast isn't available right now."}

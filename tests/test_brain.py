@@ -609,7 +609,7 @@ def test_here_needs_no_satellites_to_be_read(named, monkeypatch):
 
 
 def test_find_satellite_has_no_here_without_one_given(named):
-    assert named.find_satellite("here") == (None, "There's no satellite called here. There's the Pi, the PC and the Mac.")
+    assert named.find_satellite("here") == (None, "You don't have a satellite called here. There's the Pi, the PC and the Mac.")
     # The rule for words which name a satellite at once stays as it was: "switch to this one" is Claude's.
     assert not named.names_satellite("here") and not named.names_satellite("this one")
     assert named.names_satellite("this PC")
@@ -640,9 +640,9 @@ def test_find_satellite_ambiguous_among_three_says_which(named, passwords):
 
 def test_find_satellite_none_lists_them(named, passwords):
     passwords.remove("mac")
-    assert named.find_satellite("the phone") == (None, "There's no satellite called the phone. There's the Pi and the PC.")
+    assert named.find_satellite("the phone") == (None, "You don't have a satellite called the phone. There's the Pi and the PC.")
     # As it was said, not as it's matched.
-    assert named.find_satellite("  My Phone ")[1].startswith("There's no satellite called My Phone. ")
+    assert named.find_satellite("  My Phone ")[1].startswith("You don't have a satellite called My Phone. ")
     assert named.names_satellite("the phone") is False
 
 
@@ -650,7 +650,7 @@ def test_find_satellite_none_lists_three_or_more_and_names_without_a_machine_wor
     passwords.add("study", "the-studys-password")
     named.rooms.seen("study", False, "linux")
     assert named.find_satellite("the phone") == (
-        None, "There's no satellite called the phone. There's the Pi, the PC, the Mac and study.")
+        None, "You don't have a satellite called the phone. There's the Pi, the PC, the Mac and study.")
     # The default first, then the rest as they were added.
     assert named.satellites() == ["bedroom", "pc", "mac", "study"]
 
@@ -658,7 +658,7 @@ def test_find_satellite_none_lists_three_or_more_and_names_without_a_machine_wor
 def test_find_satellite_with_none_to_name_says_so(named, passwords):
     for name in ("bedroom", "pc", "mac"):
         passwords.remove(name)
-    assert named.find_satellite("the PC") == (None, "There's no satellite called the PC.")
+    assert named.find_satellite("the PC") == (None, "You don't have a satellite called the PC.")
 
 
 def test_find_satellite_includes_disconnected_ones(named):
@@ -744,7 +744,7 @@ def test_where_named_from_pi(named):
     assert named.computer_for("bedroom", "the Mac") == (None, "The Mac can't open things.")
     assert named.computer_for("pc", "the Pi") == (None, "The Pi can't open things.")
     # Words naming none say so, as find_satellite does.
-    assert named.computer_for("bedroom", "the phone")[1].startswith("There's no satellite called the phone.")
+    assert named.computer_for("bedroom", "the phone")[1].startswith("You don't have a satellite called the phone.")
 
 
 def test_where_only_one_known(named):
@@ -892,7 +892,7 @@ def test_a_note_named_for_a_satellite_which_cant_save_one_says_so(noting):
     noting.rooms.set_called("mac", ["Work Mac"])
     assert noting.notes_for("bedroom", "work mac") == (None, "Work Mac can't save notes.")
     # Words naming none say so, as find_satellite does.
-    assert noting.notes_for("bedroom", "the phone")[1].startswith("There's no satellite called the phone.")
+    assert noting.notes_for("bedroom", "the phone")[1].startswith("You don't have a satellite called the phone.")
 
 
 def test_a_note_with_two_computers_saving_notes_asks_which_from_the_pi_only(named):
@@ -952,7 +952,7 @@ def test_two_of_a_kind_are_asked_about_by_their_own_names(two_pis):
     # "the Pi or the Pi" couldn't be answered, as "the Pi" would be both again.
     assert two_pis.find_satellite("the pi") == (None, "Which one: bedroom or kitchen?")
     assert two_pis.find_satellite("the phone") == (
-        None, "There's no satellite called the phone. There's bedroom, kitchen and the PC.")
+        None, "You don't have a satellite called the phone. There's bedroom, kitchen and the PC.")
     # The answer he gives names one of them.
     assert two_pis.find_satellite("bedroom") == ("bedroom", None)
     assert two_pis.find_satellite("the kitchen satellite") == ("kitchen", None)
@@ -1250,7 +1250,7 @@ def test_move_ambiguous_moves_nothing(moving):
         "success": False, "message": "Which one: the PC or the Mac?"}
     # Nor to one which isn't there.
     result = moving.brain.move_music("bedroom", "the phone")
-    assert result["success"] is False and result["message"].startswith("There's no satellite called the phone.")
+    assert result["success"] is False and result["message"].startswith("You don't have a satellite called the phone.")
     assert moving.moved() == []
 
 
