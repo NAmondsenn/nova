@@ -3561,8 +3561,8 @@ class SettingsPage:
     def approval_request(self, id) -> Dict:
         """
         A request, for the phone's approval page: what it's for, and while it's open, its
-        challenge, the passkeys which may answer it and their relying party id; once it has
-        ended, how it ended.
+        challenge, the passkeys which may answer it, their relying party id and the seconds it
+        has left; once it has ended, how it ended.
 
         Args:
             id: The request's id, from the page's address.
@@ -3580,6 +3580,11 @@ class SettingsPage:
             return {**unknown, "state": "answered", "outcome": request.outcome, "description": request.description}
         if request.outcome is not None:
             return {**unknown, "state": "expired", "outcome": request.outcome, "description": request.description}
+        left = approvals.seconds_left(request)
+        if left <= 0:
+            # Past its wait, though no waiter has settled it yet: run out, as an answer to it would be
+            # told, and never sent with what could answer it.
+            return {**unknown, "state": "expired", "outcome": "timeout", "description": request.description}
         keys = [each for each in (passkeys.get(credential) for credential in request.credentials) if each]
         try:
             # The newest's, as the notification opens the page at its origin.
@@ -3587,7 +3592,9 @@ class SettingsPage:
         except NotVerified:
             rp = None
         return {"state": "open", "description": request.description, "challenge": b64url(request.challenge),
-                "credentials": list(request.credentials), "rp_id": rp}
+                "credentials": list(request.credentials), "rp_id": rp,
+                # Whole seconds, rounded up, so an open request never says it has none left.
+                "seconds_left": math.ceil(left)}
 
     def answer_approval(self, id, credential_id, client_data, authenticator_data, signature, who: str) -> Dict:
         """

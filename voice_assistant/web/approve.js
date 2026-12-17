@@ -11,6 +11,10 @@
 // The notification's address ends ?go=1, and then the page starts Approve by itself, once,
 // as it opens: a tap on the notification goes straight to his fingerprint. A browser which
 // won't ask for a passkey without a tap of his own leaves the buttons, saying so.
+//
+// A request waits only so long (a setting). While it's open the page says how long is left, and
+// asks Nova again when that time is up and whenever it comes back to the front, so a page left
+// open never offers Approve, or takes his fingerprint, for a request already ended.
 
 "use strict";
 
@@ -45,6 +49,11 @@
   // Said after any other failed prompt. A cancel, the prompt running out and no passkey for Nova on
   // this phone are all a NotAllowedError on Android's Chrome, so they can't be told apart: both are said.
   const TRY_AGAIN = "Try again, or Refuse. If no passkey was offered, open the notification on the phone your passkey is on.";
+  // How long is left to answer, in plain words, given the seconds.
+  const leftWords = (seconds) => {
+    if (seconds >= 120) return `${Math.floor(seconds / 60)} minutes left to answer.`;
+    return seconds >= 60 ? "Over a minute left to answer." : "Under a minute left to answer.";
+  };
   // How long the phone's passkey prompt may wait for him, in milliseconds.
   const PROMPT_WAIT = 120000;
 
@@ -76,6 +85,7 @@
     const heading = document.getElementById("approve-title");
     const title = document.getElementById("title");
     const description = document.getElementById("description");
+    const left = document.getElementById("left");
     const buttons = document.getElementById("buttons");
     const approve = document.getElementById("approve");
     const refuse = document.getElementById("refuse");
@@ -89,6 +99,11 @@
 
     // What Nova last said of the request.
     let request = null;
+    // When, by this phone's clock, an open request's time is up (null if Nova didn't say), the
+    // timer which next looks, and whether an answer is being given here, which nothing interrupts.
+    let deadline = null;
+    let timer = null;
+    let busy = false;
     // Why Approve can never work here, once that's known, else "".
     let cannot = "";
     if (globalThis.isSecureContext === false || location.protocol === "http:") cannot = NOT_HTTPS;
@@ -112,13 +127,37 @@
       approve.disabled = refuse.disabled = false;
       said.textContent = line || "";
       said.hidden = !line;
+      counted();
     };
     // Still open, with the buttons, under a heading which says how the last try went.
     const again = (words, line, mood = "bad") => show(words, line, { described: true, buttons: true, mood });
 
+    // When an open request's time is up by this phone's clock, from the seconds Nova gave; else null.
+    const until = (answer) => (answer && answer.state === "open" && Number.isFinite(answer.seconds_left)
+      ? Date.now() + answer.seconds_left * 1000 : null);
+    // Says how long is left while the request is open with its buttons, and looks again in a
+    // second: once the time is up, Nova is asked how it ended.
+    const counted = () => {
+      clearTimeout(timer);
+      timer = null;
+      const open = request && request.state === "open" && !buttons.hidden && deadline !== null;
+      const ms = open ? deadline - Date.now() : 0;
+      left.hidden = !open || ms <= 0;
+      if (!open) return;
+      if (ms <= 0) {
+        // Not while an answer is being given: that answer's own reply says how it ended.
+        if (busy) timer = setTimeout(counted, 1000);
+        else refresh();
+        return;
+      }
+      left.textContent = leftWords(ms / 1000);
+      timer = setTimeout(counted, Math.min(ms, 1000));
+    };
+
     // Draws the request as Nova says it is now - `here` once it was answered on this page, just now.
     const draw = (answer, here) => {
       request = answer;
+      deadline = until(answer);
       if (!answer || !["open", "answered", "expired"].includes(answer.state)) {
         show(...NO_SUCH);
         return;
@@ -150,6 +189,28 @@
       }
     };
 
+    // Asks Nova how an open request stands now, and draws it if it has ended. Still open, only how
+    // long is left is drawn afresh, so what was said under it stays. Nova out of reach once the time
+    // is up is said, as Approve can't work then; before, the page is left as it is.
+    const refresh = async () => {
+      if (busy || !request || request.state !== "open") return;
+      const now = await ask();
+      if (busy || !request || request.state !== "open") return;
+      if (now === null) {
+        if (deadline !== null && Date.now() >= deadline) {
+          show("Couldn't reach Nova", "Open the notification again in a moment.", { described: true });
+        }
+        return;
+      }
+      if (now.state !== "open") {
+        draw(now);
+        return;
+      }
+      request = now;
+      deadline = until(now);
+      counted();
+    };
+
     // What Nova said of an answer given here. Done, it's drawn as that; not done, Nova is asked how
     // the request stands - it may have ended elsewhere first, or run out - and that is drawn, so no
     // sentence of Nova's is matched here. Still open, the buttons stay, under why it wasn't done.
@@ -179,10 +240,30 @@
     }
     draw(first);
 
+    // Gives an answer here, one at a time: nothing else redraws the page meanwhile.
+    const answering = async (give) => {
+      if (busy) return;
+      busy = true;
+      try {
+        await give();
+      } finally {
+        busy = false;
+      }
+    };
+
     // Asks the phone for his passkey and sends Nova what it signed. By itself (`automatic`, as
     // the page opens) a browser may refuse without a tap of his, so a failure then asks for one.
     const approveNow = async (automatic) => {
-      if (cannot) return;
+      if (cannot || busy) return;
+      // Its time up by this phone's clock, though the page hasn't been told yet: Nova is asked how it
+      // ended, rather than his fingerprint taken for a request which can no longer be approved.
+      if (deadline !== null && Date.now() >= deadline) {
+        await refresh();
+        return;
+      }
+      await answering(() => approving(automatic));
+    };
+    const approving = async (automatic) => {
       approve.disabled = refuse.disabled = true;
       said.hidden = true;
       let credential;
@@ -231,7 +312,7 @@
     };
     approve.addEventListener("click", () => approveNow(false));
 
-    refuse.addEventListener("click", async () => {
+    refuse.addEventListener("click", () => answering(async () => {
       approve.disabled = refuse.disabled = true;
       let result;
       try {
@@ -241,6 +322,12 @@
         return;
       }
       await answered(result, "refused", "Not refused yet");
+    }));
+
+    // Back at the front - the phone unlocked, or back from another app - it may have ended meanwhile,
+    // and a page in the background has its timers held back.
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") refresh();
     });
 
     // Opened from the notification: Approve, once, with no second tap. Refuse stays a button.

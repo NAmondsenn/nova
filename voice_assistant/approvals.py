@@ -484,6 +484,10 @@ class Approvals:
 
     # Answering.
 
+    def seconds_left(self, request: Request) -> float:
+        """How long a request has left to be answered, by the service's own clock: 0 once its wait is over."""
+        return max(0.0, request.expires - self._now())
+
     def lookup(self, id: str) -> Optional[Request]:
         """The request with this id: open, or settled within the last hour; else None."""
         with self._lock:

@@ -6393,7 +6393,7 @@ def test_an_open_request_is_described_with_its_challenge(approving):
     status, _, body = _ask(approving.page, f"/api/approvals/request?id={request.id}")
     assert status == 200 and json.loads(body) == {
         "state": "open", "description": "Remove 'Dentist', Tue 25 Nov 10:00", "challenge": b64url(request.challenge),
-        "credentials": [b64url(approving.phones[0].credential_id)], "rp_id": "nova.example.ts.net"}
+        "credentials": [b64url(approving.phones[0].credential_id)], "rp_id": "nova.example.ts.net", "seconds_left": 120}
     for asked in (REQUEST_ID, "not-an-id", ""):
         assert json.loads(_ask(approving.page, f"/api/approvals/request?id={asked}")[2])["state"] == "unknown"
     assert json.loads(_ask(approving.page, "/api/approvals/request")[2])["state"] == "unknown"
@@ -6409,6 +6409,19 @@ def test_an_answered_one_says_answered_and_gives_no_challenge(approving):
     approving.approvals.wait(run_out)
     said = json.loads(_ask(approving.page, f"/api/approvals/request?id={run_out.id}")[2])
     assert said["state"] == "expired" and "challenge" not in said
+
+
+def test_an_open_request_says_how_long_is_left_and_one_past_its_wait_is_run_out(approving):
+    request = approving.approvals.request("Remove 'Dentist'")
+    asked = f"/api/approvals/request?id={request.id}"
+    approving.clock.move(119.5)
+    # Rounded up, so an open request never says it has no time left.
+    assert json.loads(_ask(approving.page, asked)[2])["seconds_left"] == 1
+    # Past its wait, though nothing has settled it yet: run out, with no challenge, as an answer would be told.
+    approving.clock.move(1)
+    said = json.loads(_ask(approving.page, asked)[2])
+    assert (said["state"], said["outcome"], said["description"]) == ("expired", "timeout", "Remove 'Dentist'")
+    assert "challenge" not in said and "seconds_left" not in said and said["credentials"] == []
 
 
 def test_a_settled_request_says_how_it_ended_so_the_page_can_name_it(approving):

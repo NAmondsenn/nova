@@ -385,6 +385,17 @@ def test_an_answer_after_the_wait_but_before_the_waiter_looks_is_run_out(tmp_pat
     assert request.outcome == "timeout"
 
 
+def test_a_request_says_how_long_it_has_left_by_the_services_own_clock(tmp_path, made):
+    world = World(tmp_path, made, settings={"trust_minutes": 5, "wait_minutes": 3})
+    request = world.service.request("Remove 'Dentist'")
+    assert world.service.seconds_left(request) == 180
+    world.clock.move(150.5)
+    assert world.service.seconds_left(request) == 29.5
+    # Past its wait, never less than none.
+    world.clock.move(60)
+    assert world.service.seconds_left(request) == 0
+
+
 def test_first_answer_wins_and_the_late_one_is_already_answered(tmp_path, made):
     pc = FakeApprover("pc", answer=True, delay_event=threading.Event())
     world = World(tmp_path, made, approvers=[pc])

@@ -51,6 +51,36 @@ class Node {
 
 const bytes = (...values) => Uint8Array.from(values).buffer;
 
+// Lets everything the page has started run: its fetches answer at once, so a few turns are enough.
+const settle = async () => {
+  for (let turn = 0; turn < 20; turn += 1) await new Promise((done) => setImmediate(done));
+};
+
+// The page's clock and timers, moved by hand: `step(ms)` runs each timer due on the way, in turn.
+function handClock() {
+  const clock = { now: 1_800_000_000_000, timers: [], next: 1 };
+  clock.setTimeout = (run, ms = 0) => {
+    clock.timers.push({ id: clock.next, at: clock.now + Math.max(0, ms), run });
+    return clock.next++;
+  };
+  clock.clearTimeout = (id) => {
+    clock.timers = clock.timers.filter((each) => each.id !== id);
+  };
+  clock.step = async (ms) => {
+    const end = clock.now + ms;
+    for (;;) {
+      clock.timers.sort((a, b) => a.at - b.at);
+      if (!clock.timers.length || clock.timers[0].at > end) break;
+      const due = clock.timers.shift();
+      clock.now = due.at;
+      due.run();
+      await settle();
+    }
+    clock.now = end;
+  };
+  return clock;
+}
+
 // The script over a stand-in page at `path`, with Nova saying `request` of it and the phone's
 // passkey prompt doing `prompt` (a function of the options it was given). What Nova says of the
 // request can be changed as it goes, through the `nova` handed back.
@@ -58,12 +88,26 @@ const bytes = (...values) => Uint8Array.from(values).buffer;
 async function page({ path = `/approve/${ID}`, search = "", request = null, prompt = null, down = false,
                       protocol = "https:", passkeys = true } = {}) {
   const nodes = new Map();
+  const listeners = [];
   const document = {
+    visibilityState: "visible",
     getElementById(id) {
       if (!nodes.has(id)) nodes.set(id, new Node("div"));
       return nodes.get(id);
     },
+    addEventListener(kind, listener) {
+      if (kind === "visibilitychange") listeners.push(listener);
+    },
   };
+  // The phone going to another app and back: the page hidden, then at the front again.
+  const toFront = async () => {
+    for (const state of ["hidden", "visible"]) {
+      document.visibilityState = state;
+      listeners.forEach((listener) => listener());
+      await settle();
+    }
+  };
+  const clock = handClock();
   const asked = [];
   const posted = [];
   const answers = { "/api/approvals/answer": { success: true, message: "Approved." },
@@ -80,8 +124,9 @@ async function page({ path = `/approve/${ID}`, search = "", request = null, prom
     console,
     atob,
     btoa,
-    setTimeout,
-    clearTimeout,
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+    Date: { now: () => clock.now },
     navigator: !passkeys ? {} : {
       credentials: {
         async get(options) {
@@ -104,7 +149,9 @@ async function page({ path = `/approve/${ID}`, search = "", request = null, prom
   vm.runInContext(SCRIPT, context, { filename: "approve.js" });
   await context.NovaApprove.ready;
   const node = (id) => document.getElementById(id);
-  return { context, node, asked, posted, prompts, answers, nova,
+  return { context, node, asked, posted, prompts, answers, nova, clock, toFront,
+           // How long the page says is left, if it says.
+           left: () => (node("left").hidden ? "" : node("left").textContent),
            // The heading's words.
            heading: () => node("title").textContent,
            // How the heading is drawn: "good", "bad", or undefined while it only asks.
@@ -369,6 +416,84 @@ test("a passkey added at another address is told from a cancel, and never asked 
   const unsupported = await page({ request: OPEN, prompt: failing("NotSupportedError") });
   await unsupported.node("approve").click();
   cantApprove(unsupported, "This browser can't use a passkey here. Open the notification on the phone your passkey is on.");
+});
+
+test("an open request says how long is left in plain words, as its time runs down", async () => {
+  const shown = await page({ request: { ...OPEN, seconds_left: 150 } });
+  assert.equal(shown.left(), "2 minutes left to answer.");
+  await shown.clock.step(31000);
+  assert.equal(shown.left(), "Over a minute left to answer.");
+  await shown.clock.step(60000);
+  assert.equal(shown.left(), "Under a minute left to answer.");
+  // Asked by nobody until the time is up.
+  assert.equal(shown.asked.length, 1);
+  // A Nova which says nothing of the time leaves it unsaid.
+  assert.equal((await page({ request: OPEN })).left(), "");
+});
+
+test("when its time is up the page asks Nova again and says how it ended, with no passkey asked for", async () => {
+  const shown = await page({ request: { ...OPEN, seconds_left: 120 }, prompt: SIGNED });
+  shown.nova.request = { state: "expired", outcome: "timeout", description: OPEN.description, credentials: [] };
+  await shown.clock.step(119000);
+  assert.equal(shown.asked.length, 1);
+  assert.equal(shown.heading(), "Approve?");
+  await shown.clock.step(1000);
+  assert.equal(shown.asked.length, 2);
+  assert.equal(shown.heading(), "No answer");
+  assert.equal(shown.shows(), "Remove 'Dentist', Tue 25 Nov 10:00 | This ran out, so nothing was done. "
+               + "Ask Nova again if you still want it.");
+  assert.equal(shown.left(), "");
+  assert.equal(shown.prompts.length, 0);
+  // Nor is Nova asked again after that.
+  await shown.clock.step(600000);
+  assert.equal(shown.asked.length, 2);
+});
+
+test("Approve tapped after the time is up asks Nova, not his fingerprint", async () => {
+  // A phone asleep holds the page's timers back, so the page hasn't looked yet.
+  const shown = await page({ request: { ...OPEN, seconds_left: 120 }, prompt: SIGNED });
+  shown.nova.request = { state: "expired", outcome: "timeout", description: OPEN.description, credentials: [] };
+  shown.clock.now += 130000;
+  await shown.node("approve").click();
+  assert.equal(shown.prompts.length, 0);
+  assert.equal(shown.posted.length, 0);
+  assert.equal(shown.heading(), "No answer");
+});
+
+test("back at the front, the page asks Nova again and draws an ending, or keeps what it said", async () => {
+  const shown = await page({ request: { ...OPEN, seconds_left: 120 }, prompt: failing("NotAllowedError") });
+  await shown.node("approve").click();
+  // Still open: what was said of the try stays, with the time left as Nova says it now.
+  shown.nova.request = { ...OPEN, seconds_left: 45 };
+  await shown.toFront();
+  assert.equal(shown.asked.length, 2);
+  assert.equal(shown.heading(), "Not approved yet");
+  assert.equal(shown.left(), "Under a minute left to answer.");
+  // Answered at the PC meanwhile.
+  shown.nova.request = { state: "answered", outcome: "approved", description: OPEN.description, credentials: [] };
+  await shown.toFront();
+  assert.equal(shown.heading(), "Approved");
+  assert.equal(shown.shows(), "Remove 'Dentist', Tue 25 Nov 10:00 | Already answered, so Nova went ahead. "
+               + "You can close this page.");
+  assert.equal(shown.left(), "");
+});
+
+test("an answer being given is never redrawn under it", async () => {
+  let signed;
+  const prompt = () => new Promise((done) => { signed = done; });
+  const shown = await page({ request: { ...OPEN, seconds_left: 30 }, prompt });
+  const tapped = shown.node("approve").click();
+  await settle();
+  // The prompt still showing as the time runs out and the page comes to the front: nothing is asked.
+  shown.nova.request = { state: "expired", outcome: "timeout", description: OPEN.description, credentials: [] };
+  await shown.clock.step(31000);
+  await shown.toFront();
+  assert.equal(shown.asked.length, 1);
+  // Its own answer then says how it ended, and the page draws that.
+  shown.answers["/api/approvals/answer"] = { success: false, message: "This has run out." };
+  signed(SIGNED());
+  await tapped;
+  assert.equal(shown.heading(), "No answer");
 });
 
 test("the page has each id the script asks for, exactly once, and loads its look from the settings page", () => {
