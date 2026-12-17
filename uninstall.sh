@@ -186,7 +186,10 @@ step "Starting at boot without a login (lingering)"
 # to start through it.
 lingering_note="${CONFIG_DIRECTORY}/lingering-by-setup"
 others=$(find "${SERVICE_HOME}/.config/systemd/user" -mindepth 2 -maxdepth 2 -path "*.wants/*" 2> /dev/null || true)
-if ! loginctl show-user "$SERVICE_USER" -p Linger 2> /dev/null | grep -q "yes"; then
+# Read whole, then looked at: piped into grep -q, which leaves at the match, loginctl could be
+# ended writing the rest, and under pipefail "on" would read as off.
+lingers=$(loginctl show-user "$SERVICE_USER" -p Linger 2> /dev/null) || lingers=""
+if ! grep -qx "Linger=yes" <<< "$lingers"; then
     rm -f "$lingering_note"
     skipped "Not on"
 elif [ ! -f "$lingering_note" ]; then
@@ -254,7 +257,8 @@ else
     # Set up before setup kept the one from before: it kept a dated copy at every write
     # instead, so the newest is Nova's own, and the oldest the one from before Nova - unless
     # that is Nova's too, when there was none.
-    oldest=$(ls -1d "${ASOUND_CONF}".backup.* 2> /dev/null | sort | head -1 || true)
+    oldest=$(ls -1d "${ASOUND_CONF}".backup.* 2> /dev/null | sort) || oldest=""
+    oldest="${oldest%%$'\n'*}"
     if [ -n "$oldest" ] && ! grep -q "pcm.shared_out" "$oldest"; then
         stamp="${oldest##*.backup.}" when=""
         if [[ "$stamp" =~ ^([0-9]{4})([0-9]{2})([0-9]{2})[0-9]{6}$ ]]; then

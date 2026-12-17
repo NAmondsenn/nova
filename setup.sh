@@ -953,7 +953,11 @@ keep_asound_before_nova() {
 write_asound_conf() {
     step "Shared audio (/etc/asound.conf)"
     local playback capture
-    playback=$(sound_cards aplay | head -1)
+    # Each list read whole, then its first taken: "| head -1" would close the pipe on a list
+    # still being written, which under pipefail is a failure set-up stops at.
+    local speakers microphones
+    speakers=$(sound_cards aplay)
+    playback="${speakers%%$'\n'*}"
     if [ -z "$playback" ]; then
         problem "Couldn't find a USB speaker - plug one in and run this again."
         return
@@ -962,8 +966,10 @@ write_asound_conf() {
     # isn't the room's. Failing that, the speaker's own: one device which is both, such as a
     # speakerphone, works as well, as playing and recording are two streams of the card, which
     # dmix and dsnoop each open alone - ALSA's own default for a USB card is the same pair.
-    capture=$({ sound_cards arecord | grep -vx -- "$playback" || true; } | head -1)
-    if [ -z "$capture" ] && sound_cards arecord | grep -qx -- "$playback"; then
+    microphones=$(sound_cards arecord)
+    capture=$(grep -vx -- "$playback" <<< "$microphones" || true)
+    capture="${capture%%$'\n'*}"
+    if [ -z "$capture" ] && grep -qx -- "$playback" <<< "$microphones"; then
         capture="$playback"
         echo "  ${playback} is both a speaker and a microphone, so it's used for both."
     fi

@@ -746,7 +746,7 @@ UNINSTALL = SETUP.parent / "uninstall.sh"
 
 
 def run_uninstall(tmp_path, role, arguments=("--yes",), stdin="", change=None, service_home=None, renamed=False,
-                  linger=False, sudo_works=True, fresh=True):
+                  linger=False, sudo_works=True, fresh=True, chatty=False):
     """
     Runs a copy of uninstall.sh, in a project folder of its own with a venv and models to
     lose and a home of its own, against stand-ins for sudo, systemctl, apt-get and loginctl -
@@ -769,6 +769,8 @@ def run_uninstall(tmp_path, role, arguments=("--yes",), stdin="", change=None, s
         linger: Whether loginctl says the user lingers.
         sudo_works: Whether sudo -n and sudo -v succeed, as for a user sudo lets in.
         fresh: False to run the same install's uninstall.sh again, as it was left.
+        chatty: Whether loginctl's show-user says more after its answer - enough that a reader
+            which stops at the answer closes the pipe while it's still writing, which ends it.
 
     Returns:
         The finished process, the project folder, and the file that notes what the stand-ins
@@ -817,7 +819,8 @@ def run_uninstall(tmp_path, role, arguments=("--yes",), stdin="", change=None, s
             state.write_text("")
         stand_in = bin_directory / "loginctl"
         stand_in.write_text(f'#!/bin/bash\necho "loginctl $*" >> "{log}"\ncase "$1" in\n'
-                            f'    show-user) [ -e "{state}" ] && echo Linger=yes || echo Linger=no ;;\n'
+                            f'    show-user) [ -e "{state}" ] && echo Linger=yes || echo Linger=no\n'
+                            f'        {"seq 1 200000 || exit 1" if chatty else ":"} ;;\n'
                             f'    enable-linger) touch "{state}" ;;\n    disable-linger) rm -f "{state}" ;;\nesac\n')
         stand_in.chmod(0o755)
         stand_in = bin_directory / "sudo"
@@ -2065,3 +2068,40 @@ def test_uninstall_run_twice_finds_nothing_the_second_time(tmp_path):
     assert again.stdout.count("Not there") == 5
     assert "Not installed" in again.stdout and "Not on" in again.stdout
     assert (etc / "asound.conf").read_text() == MINE
+
+
+# What a program prints is read whole before its first line is taken, or a match looked for:
+# under pipefail, a reader which leaves early (head -1, grep -q) ends the writer with a closed
+# pipe, and the pipeline counts as failed - which set-up's set -e stops at, or an if takes
+# for "no".
+
+def test_lingering_noted_is_switched_off_whatever_loginctl_says_after_it(tmp_path):
+    # grep -q left at "Linger=yes" and loginctl died writing the rest, so it was taken for off:
+    # "Not on", the note thrown away, and lingering left on.
+    lingering_note(tmp_path)
+
+    result, project, log = run_uninstall(tmp_path, "satellite", linger=True, chatty=True)
+
+    assert result.returncode == 0, result.stderr
+    assert any(line.startswith("loginctl disable-linger ") for line in log.read_text().splitlines())
+    assert "Switched off, as Nova's setup switched it on" in result.stdout
+
+
+def test_more_sound_cards_than_a_pipe_holds_still_give_the_first(tmp_path):
+    # Enough names that the list is still being written when the first is taken.
+    speakers = [f"Speaker{number:05}" for number in range(20000)]
+    microphones = [f"Mic{number:05}" for number in range(20000)]
+
+    result, conf, asked = sound_step(tmp_path, speakers, microphones)
+
+    assert result.returncode == 0, result.stderr
+    assert slave(conf, "shared_out")["pcm"] == '"hw:CARD=Speaker00000,DEV=0"'
+    assert slave(conf, "shared_in")["pcm"] == '"hw:CARD=Mic00000,DEV=0"'
+
+
+def test_a_long_list_of_microphones_beside_the_speakers_own_still_gives_the_first(tmp_path):
+    # The speaker's own name is taken out of the list before its first is taken.
+    result, conf, asked = sound_step(tmp_path, ["Speakerphone"], ["Speakerphone"] + [f"Zz{number:05}" for number in range(20000)])
+
+    assert result.returncode == 0, result.stderr
+    assert slave(conf, "shared_in")["pcm"] == '"hw:CARD=Zz00000,DEV=0"'
