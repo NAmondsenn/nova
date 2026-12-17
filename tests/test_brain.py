@@ -31,7 +31,7 @@ from voice_assistant import clock as clock_module
 from voice_assistant import memory as memory_module
 from voice_assistant import quiet_others as quiet_others_module
 from voice_assistant import ntfy as ntfy_module
-from voice_assistant import paths, protocol
+from voice_assistant import pairing, paths, protocol
 from voice_assistant import routines as routines_module
 from voice_assistant import session as session_module
 from voice_assistant import settings_page as settings_page_module
@@ -2712,6 +2712,35 @@ def test_a_satellite_with_the_wrong_password_is_logged_once_by_name(brain, conne
     # Most likely - it also hangs up on a brain too slow to answer it.
     assert len([line for line in caplog.messages
                 if "bedroom" in line and "password" in line and "most likely" in line]) == 1
+
+
+def test_a_set_ups_check_of_the_password_lets_nothing_in_and_leaves_the_satellite_connected(brain, connect, caplog):
+    # An installer run again to mend a computer still running Nova checks the same name and
+    # password: let in, the check would push that Nova out and be a session of its own.
+    serving(brain)
+    connect(brain)
+    session = connected(brain)
+    caplog.clear()
+
+    outcome = pairing.try_brain(f"127.0.0.1:{brain.port}", "bedroom", BEDROOM)
+
+    assert outcome.status == pairing.WORKED
+    assert brain.session_for("bedroom") is session
+    assert brain.sessions.keys() == {"bedroom"}
+    # Nothing which reads as a satellite coming, going or getting its password wrong: only the
+    # handshake left unfinished, unnamed.
+    assert [record.getMessage() for record in caplog.records if record.levelno >= logging.INFO] == [
+        "Dropped 127.0.0.1, which didn't finish the handshake: The other end didn't answer in time"]
+
+
+def test_a_set_ups_check_of_a_wrong_password_is_logged_as_one(brain, caplog):
+    serving(brain)
+
+    outcome = pairing.try_brain(f"127.0.0.1:{brain.port}", "bedroom", "not-the-bedrooms-password")
+
+    assert outcome.status == pairing.WRONG_PASSWORD
+    assert wait_for(lambda: [line for line in caplog.messages if "bedroom" in line and "most likely" in line])
+    assert brain.sessions == {}
 
 
 def replacing(brain, connect, hostname):
