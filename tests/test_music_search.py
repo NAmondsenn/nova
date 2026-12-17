@@ -380,7 +380,9 @@ def test_clean_copy_is_not_in_library(make_config, tmp_path):
     copy = {"id": "n1", "title": "Song One", "artist": "Artist One", "album": "Album One"}
     store.set_verdict("n1", 4096, "2026-12-13T10:00:00Z", Verdict("clean", 10, 1), "Song One")
     library = SimpleNamespace(find_songs=lambda title, artist, also=None: [dict(copy)])
-    real = Downloads(make_config(music={}), lambda satellite, message: None, library=lambda: library, store=store)
+    # Clean songs are kept out here: with the switch off every copy held is had.
+    real = Downloads(make_config(music={}, clean_check={"enabled": True}), lambda satellite, message: None,
+                     library=lambda: library, store=store)
     search = MusicSearch(lambda: FakeSoulSync([_track(1)]), real, marks=FakeMarks(), fetch_cover=FakeCover())
 
     found = search.find("Song One")
@@ -513,9 +515,10 @@ def _get_through_downloads(make_config, title, held, landed):
             library.songs.append({"id": "n1", "title": landed, "artist": "Artist One", "album": "Album One"})
         return False
 
-    real = Downloads(make_config(music={"song_download_minutes": 10}), lambda satellite, message: said.append(
-        (satellite, message)), soulsync=lambda: soulsync, library=lambda: library, now=lambda: clock[0], wait=wait,
-        ears=ears)
+    # Clean songs are kept out, so what lands is heard before it's called downloaded.
+    real = Downloads(make_config(music={"song_download_minutes": 10}, clean_check={"enabled": True}),
+                     lambda satellite, message: said.append((satellite, message)), soulsync=lambda: soulsync,
+                     library=lambda: library, now=lambda: clock[0], wait=wait, ears=ears)
     changes = Changes()
     search = MusicSearch(lambda: soulsync, real, marks=FakeMarks(), fetch_cover=FakeCover(), on_change=changes)
     found = search.find("Song One")
