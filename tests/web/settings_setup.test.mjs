@@ -499,3 +499,20 @@ test("on a new brain the list's first row leads to the section, until a satellit
   assert.equal(proxied.node("attention").children.length, 0);
   assert.equal(proxied.node("line-setup").textContent, "Only at the page's Tailscale address");
 });
+
+test("a password made under Satellites leads to the steps, which open with the password still on show behind", async () => {
+  const shown = await setUp({ wired: true });
+  adding(shown);
+  shown.input(shown.node("satellite-name"), "study");
+  await shown.submit(shown.node("add-satellite"));
+  const steps = shown.node("password-steps");
+  assert.equal(steps.hidden, false);
+  await shown.click(steps);
+  assert.equal(shown.body.dataset.open, "setup");
+  assert.equal(shown.node("password-text").textContent, PASSWORD);
+  assert.equal(shown.node("password-panel").hidden, false);
+  // A new password is for a machine already set up, which has no steps to be shown.
+  shown.context.showPassword("the PC", "made-up", false, "pc");
+  assert.equal(steps.hidden, true);
+  assert.equal(HTML.includes('<button type="button" class="button quiet" id="password-steps" hidden>Show the steps</button>'), true);
+});

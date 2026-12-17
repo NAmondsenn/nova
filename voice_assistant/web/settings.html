@@ -344,7 +344,11 @@
               <button type="button" class="button" id="password-copy">Copy</button>
             </div>
             <p class="how" id="password-how"></p>
-            <button type="button" class="button quiet" id="password-close">Done</button>
+            <!-- For one just added, the way to its steps, under Set-up: the panel stays as it is behind. -->
+            <div class="entry">
+              <button type="button" class="button quiet" id="password-close">Done</button>
+              <button type="button" class="button quiet" id="password-steps" hidden>Show the steps</button>
+            </div>
           </div>
           <!-- Asked before a satellite is given a new password, as it's let go until its setup
                has the new one: the button waits for the satellite's name to be typed. -->

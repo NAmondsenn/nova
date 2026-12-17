@@ -1808,6 +1808,8 @@ function showPassword(name, password, added, machine) {
   else if (goes) how = withCode(`Nova stops answering on ${name} until you ${goes.again}.`);
   else how = [`Nova stops answering on ${name} until it has this password.`, element("br"), ...passwordGoesByKind()];
   document.getElementById("password-how").replaceChildren(...how);
+  // Only one just added has steps still to do.
+  document.getElementById("password-steps").hidden = !added;
   const copy = document.getElementById("password-copy");
   copy.textContent = "Copy";
   document.getElementById("password-panel").hidden = false;
@@ -5236,6 +5238,9 @@ document.addEventListener("DOMContentLoaded", () => {
     giveNewPassword();
   });
   document.getElementById("renew-cancel").addEventListener("click", cancelRenew);
+  // From a password just made under Satellites to what is run on the new machine. The panel is left open:
+  // the password is shown only the once, and is wanted again when its set-up asks.
+  document.getElementById("password-steps").addEventListener("click", () => openSection("setup"));
   document.getElementById("renew-panel").addEventListener("keydown", (event) => {
     if (event.key === "Escape") cancelRenew();
   });
