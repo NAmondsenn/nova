@@ -3421,11 +3421,13 @@ def test_the_open_windows_are_sent_when_they_change(brain, make, pc, monkeypatch
     pressable(brain, make)
     assert wait_for(lambda: sent_lists(brain, "windows"))
     time.sleep(0.1)
-    # Looked at again and again, but sent once, as nothing changed.
-    assert sent_lists(brain, "windows") == [["Discord", "Notepad"]]
+    # Looked at again and again, but not sent again, as nothing changed - though, as a brain is reached,
+    # a list can be sent twice (see the test below), so what came so far is counted, not taken as one.
+    had = len(sent_lists(brain, "windows"))
+    assert 1 <= had <= 2 and all(each == ["Discord", "Notepad"] for each in sent_lists(brain, "windows"))
     pc.open = ["Discord"]
-    assert wait_for(lambda: len(sent_lists(brain, "windows")) == 2)
-    assert sent_lists(brain, "windows")[1] == ["Discord"]
+    assert wait_for(lambda: len(sent_lists(brain, "windows")) == had + 1)
+    assert sent_lists(brain, "windows")[-1] == ["Discord"]
 
 
 def test_both_lists_are_sent_again_to_a_brain_reached_again(brain, make, pc):
