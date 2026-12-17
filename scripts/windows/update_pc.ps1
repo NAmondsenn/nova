@@ -4,7 +4,7 @@
 #
 #   job.json       {version, previous, source}: the commit to install, the one running now,
 #                  and the folder holding the new code (the folder's own `new`)
-#   stop_nova.ps1  the stop shared with deploy_pc.sh
+#   stop_nova.ps1  the stop every install shares
 #
 # It is a task of its own, with no relation to "Nova start" or "Nova satellite", because it
 # stops both and a child of either would be stopped with them. It stops Nova, snapshots what
@@ -18,7 +18,7 @@
 # Whatever goes wrong, Nova is left running, though never started over one still running: a
 # failure restores the snapshot, writes the failed result (result.json for the brain,
 # failed.json so the same commit isn't offered again for ever), and starts the old code. If even the restore fails, whatever is there is
-# started, with a result which says what to run. Every write is to a temporary name moved into
+# started, with a result which says to run Nova's installer again. Every write is to a temporary name moved into
 # place, so nothing is read half written.
 #
 # A helper killed with the PC - a shutdown, a restart, a log-off - takes nothing back. So that
@@ -214,7 +214,7 @@ try {
             catch {
                 Write-Host "Couldn't take the new code back: $($_.Exception.Message)"
                 $failure = "The new code couldn't be taken back."
-                $needsYou = @{ why = "The new code couldn't be taken back."; command = 'bash scripts/deploy_pc.sh' }
+                $needsYou = @{ why = "The new code couldn't be taken back, so run Nova's installer again on that PC, in the folder Nova's code is in."; command = 'powershell -ExecutionPolicy Bypass -File scripts\windows\setup.ps1' }
             }
         }
         # Before the old code starts, so the result is there when it reconnects.

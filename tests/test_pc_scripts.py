@@ -448,9 +448,12 @@ def test_the_helper_restores_and_restarts_without_confirmation():
     assert "Write-Atomic 'failed.json' $text" in code and "Write-Atomic 'result.json' $text" in code
     assert "Move-Item -LiteralPath ($path + '.tmp') -Destination $path -Force" in code
     assert "ok = $false" in code
-    # A restore which fails still starts what is there, and says what to run.
-    assert "The new code couldn't be taken back." in code
-    assert "command = 'bash scripts/deploy_pc.sh'" in code
+    # A restore which fails still starts what is there, and says what to run: the installer, on the PC.
+    assert '$failure = "The new code couldn\'t be taken back."' in code
+    assert "deploy" not in code
+    needs = re.search(r"\$needsYou = @\{ why = \"([^\"]*)\"; command = '([^']*)' \}", code)
+    assert needs.group(2) == "powershell -ExecutionPolicy Bypass -File scripts\\windows\\setup.ps1"
+    assert os.path.exists(SETUP)
     # Every path ends with Nova started: the outer catch starts it too.
     assert code.count("Start-ScheduledTask -TaskName 'Nova start'") == 3
 
@@ -1305,8 +1308,14 @@ def test_the_launcher_and_the_helper_agree_on_the_marks_and_on_what_a_snapshot_h
     assert [tuple(name.split("\\")) for name in re.findall(r"'([^']+)'", kept)] == list(launcher.VENV_FILES)
     for folder in ("'previous'", "'app'", "'venv'", "'venv-files'", "'confirmed'"):
         assert folder in code
-    # The same words for a take-back which couldn't be made, and the same thing to run.
+    # The same words for a take-back which couldn't be made, and the same thing to run - which is
+    # what a PC with no update task is told to run too.
+    from voice_assistant import update_install
     assert f'"{launcher.COULDNT_TAKE_BACK}"' in code
+    needs = re.search(r"\$needsYou = @\{ why = \"([^\"]*)\"; command = '([^']*)' \}", code)
+    assert {"why": needs.group(1), "command": needs.group(2)} == launcher.INSTALL_AGAIN
+    assert launcher.INSTALL_AGAIN["command"] == update_install.PC_INSTALLER
+    assert update_install.PC_INSTALLER in read(SETUP)
 
 
 def test_an_install_clears_the_mark_of_an_update_which_never_ended():

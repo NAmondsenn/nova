@@ -915,7 +915,8 @@ def test_code_which_cant_be_put_back_is_left_as_it_is_and_says_to_run_the_instal
     assert result["ok"] is False and result["error"] == "The new code couldn't be taken back."
     assert result["needs_you"] == [launcher.INSTALL_AGAIN]
     assert launcher.INSTALL_AGAIN["command"] == "powershell -ExecutionPolicy Bypass -File scripts\\windows\\setup.ps1"
-    assert "run Nova's installer again on that PC" in launcher.INSTALL_AGAIN["why"]
+    assert launcher.INSTALL_AGAIN["why"] == ("The new code couldn't be taken back, so run Nova's installer again on "
+                                             "that PC, in the folder Nova's code is in.")
     # One try only: the helper's own take-back, where it failed, was the other.
     assert not (update / "began.json").exists()
 

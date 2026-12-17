@@ -7943,8 +7943,8 @@ def test_an_offer_while_one_installs_is_ignored(brain, make, updates):
 
 def test_an_install_refused_is_noted_and_reported(brain, make, updates, tmp_path):
     updatable(brain, make)
-    needs = {"why": "The PC has no update task yet, so it needs one deploy by hand.",
-             "command": "bash scripts/deploy_pc.sh"}
+    needs = {"why": "The PC has no update task, so run Nova's installer again on that PC, in the folder Nova's code is in.",
+             "command": "powershell -ExecutionPolicy Bypass -File scripts\\windows\\setup.ps1"}
     updates.refuse = InstallRefused("The update task couldn't be started.", needs)
     send_update(brain, NEW, archive_of(100))
     assert wait_for(lambda: results(brain))

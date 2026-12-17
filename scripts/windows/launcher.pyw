@@ -119,8 +119,8 @@ VENV_FILES = (("Scripts", "Nova.exe"), ("requirements-pc.sha256",), ("nova-exe.s
 STOPPED_PART_WAY = "The update was stopped part way, so it was taken back."
 # And of one which couldn't be: the helper's own words, with what the user has to do.
 COULDNT_TAKE_BACK = "The new code couldn't be taken back."
-INSTALL_AGAIN = {"why": "The new code couldn't be taken back, so run Nova's installer again on that PC, from the "
-                        "folder Nova's code was unpacked into.",
+INSTALL_AGAIN = {"why": "The new code couldn't be taken back, so run Nova's installer again on that PC, in the "
+                        "folder Nova's code is in.",
                  "command": "powershell -ExecutionPolicy Bypass -File scripts\\windows\\setup.ps1"}
 # A commit's id, as the COMMIT file and an update's version hold it.
 COMMIT_ID = re.compile(r"[0-9a-f]{40}")

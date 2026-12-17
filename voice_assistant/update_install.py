@@ -71,6 +71,10 @@ UPDATES_SWITCHED_OFF = ("Nova's updates are switched off on the Mac. Switch Nova
 # The scheduled task which runs the helper.
 UPDATE_TASK = "Nova update"
 
+# What a PC which can't update itself is told to run: Nova's installer (scripts/windows/setup.ps1),
+# in a PowerShell window on that PC, from the folder Nova's code is in. Run again it is a repair.
+PC_INSTALLER = "powershell -ExecutionPolicy Bypass -File scripts\\windows\\setup.ps1"
+
 # What the PC's Nova tells the settings page while its update task runs with highest
 # privileges, as installs from before 0.9.9 registered it: the task runs files any program on
 # the PC can write, so any of them could run as administrator through it. check_app.ps1 says
@@ -321,10 +325,11 @@ def _unpack_and_start(folder: str, version: str, previous: Optional[str], archiv
 
 
 def _start_task(run: Callable) -> None:
-    """Runs the task "Nova update"; InstallRefused, with the one deploy to run, if it won't."""
-    # The command is run on the machine that deploys, not on the PC.
-    needs_you = {"why": "The PC has no update task yet, so it needs one deploy by hand.",
-                 "command": "bash scripts/deploy_pc.sh"}
+    """Runs the task "Nova update"; InstallRefused, with the installer to run again, if it won't."""
+    # The command is run on the PC itself: the installer registers the task again.
+    needs_you = {"why": "The PC has no update task, so run Nova's installer again on that PC, in the folder Nova's "
+                        "code is in.",
+                 "command": PC_INSTALLER}
     try:
         started = run(["schtasks", "/Run", "/TN", UPDATE_TASK], capture_output=True, text=True,
                       timeout=RUN_TIMEOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))

@@ -140,13 +140,18 @@ def test_a_zip_of_another_commit_is_refused_and_runs_nothing(tmp_path):
     assert not (folder / "new").exists() and not (folder / "job.json").exists()
 
 
-def test_no_update_task_needs_a_deploy_by_hand(tmp_path):
+def test_no_update_task_says_to_run_the_installer_again_on_the_pc(tmp_path):
+    """It named the owner's own deploy script, which runs from a third machine nobody else has."""
     version = "a" * 40
     folder = tmp_path / "update"
     with pytest.raises(update_install.InstallRefused) as refused:
         update_install.install_zip("p", str(folder), version, None, make_zip(version), run=TaskRuns(code=1))
-    assert refused.value.needs_you == {"why": "The PC has no update task yet, so it needs one deploy by hand.",
-                                       "command": "bash scripts/deploy_pc.sh"}
+    assert refused.value.needs_you == {
+        "why": "The PC has no update task, so run Nova's installer again on that PC, in the folder Nova's code is in.",
+        "command": "powershell -ExecutionPolicy Bypass -File scripts\\windows\\setup.ps1"}
+    # The installer it names is in the tree, and the whole of each is shown: the brain keeps 200 of either.
+    assert os.path.exists(os.path.join(update_install.WINDOWS_SCRIPTS, "setup.ps1"))
+    assert all(len(text) <= 200 for text in refused.value.needs_you.values())
     # What was written for a task that won't run is not left to be taken for a job.
     assert not (folder / "new").exists() and not (folder / "job.json").exists()
 
