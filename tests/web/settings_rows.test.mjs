@@ -393,6 +393,10 @@ function page(answers = {}) {
   };
 }
 
+// The same with one satellite the brain has heard from, as any house but a new one has: with none, the
+// list's first attention row leads to Set-up, which the tests of the other rows are not about.
+const HOUSE = { ...STATE, satellites: [{ name: "bedroom", spoken: "the Pi", connected: true, default: true, machine: "pi" }] };
+
 // The words of what a stamp in the brain's log would say, for some minutes ago: "2026-11-18 14:05".
 const stamp = (minutesAgo) => {
   const when = new Date(Date.now() - minutesAgo * 60000);
@@ -402,7 +406,7 @@ const stamp = (minutesAgo) => {
 };
 
 test("the rows say how each thing is, the low battery in the warning colour, and what needs attention is above", async () => {
-  const shown = page({ state: { ...STATE, restart_needed: true }, music: playing("Song"),
+  const shown = page({ state: { ...HOUSE, restart_needed: true }, music: playing("Song"),
                        batteries: { ...BATTERIES, devices: [battery("Phone", 80), battery("Tablet", 14)] } });
   assert.equal(shown.line("music"), "");
   await shown.loadAll();
@@ -425,11 +429,11 @@ test("the rows say how each thing is, the low battery in the warning colour, and
 });
 
 test("a later state with nothing the matter takes the attention rows and the warning away", async () => {
-  const shown = page({ state: { ...STATE, restart_needed: true },
+  const shown = page({ state: { ...HOUSE, restart_needed: true },
                        batteries: { ...BATTERIES, devices: [battery("Tablet", 14)] } });
   await shown.loadAll();
   assert.equal(shown.node("attention").children.length, 2);
-  shown.given.state = { ...STATE, restart_needed: false };
+  shown.given.state = { ...HOUSE, restart_needed: false };
   shown.given.batteries = { ...BATTERIES, devices: [battery("Tablet", 80)] };
   await shown.context.load();
   await shown.context.loadBatteries();
@@ -439,13 +443,13 @@ test("a later state with nothing the matter takes the attention rows and the war
 });
 
 test("an attention row which is still wanted is kept as it was, and keeps the focus", async () => {
-  const shown = page({ state: { ...STATE, restart_needed: true },
+  const shown = page({ state: { ...HOUSE, restart_needed: true },
                        batteries: { ...BATTERIES, devices: [battery("Tablet", 14)] } });
   await shown.loadAll();
   const [, low] = shown.node("attention").children;
   low.focus();
   // The restart is done, leaving the battery's row alone.
-  shown.given.state = { ...STATE, restart_needed: false };
+  shown.given.state = { ...HOUSE, restart_needed: false };
   await shown.context.load();
   assert.equal(shown.attention().join("|"), "batteries: Tablet is at 14%");
   assert.equal(shown.node("attention").children[0] === low, true);
@@ -453,12 +457,12 @@ test("an attention row which is still wanted is kept as it was, and keeps the fo
 });
 
 test("a row being pressed is not redrawn, and is at the next load", async () => {
-  const shown = page({ music: playing("Song") });
+  const shown = page({ state: HOUSE, music: playing("Song") });
   await shown.loadAll();
   assert.equal(shown.line("music"), "Song, Artist");
   descendants(shown.node("rows")).find((one) => one.dataset.open === "status").pressed = true;
   shown.given.music = playing("Tune");
-  shown.given.state = { ...STATE, restart_needed: true };
+  shown.given.state = { ...HOUSE, restart_needed: true };
   await shown.context.loadMusic();
   await shown.context.load();
   assert.equal(shown.line("music"), "Song, Artist");
@@ -475,7 +479,7 @@ test("a row being pressed is not redrawn, and is at the next load", async () => 
 });
 
 test("a load which fails leaves its row's line empty, and takes what hung on it from the attention", async () => {
-  const shown = page({ music: { ...MUSIC, spotify: { signed_in: false } }, batteries: { ...BATTERIES, devices: [battery("Tablet", 14)] } });
+  const shown = page({ state: HOUSE, music: { ...MUSIC, spotify: { signed_in: false } }, batteries: { ...BATTERIES, devices: [battery("Tablet", 14)] } });
   await shown.loadAll();
   assert.equal(shown.line("music"), "Nothing's playing");
   assert.equal(shown.attention().join("|"), "batteries: Tablet is at 14%|music: Sign in to Spotify");
@@ -517,7 +521,7 @@ test("a state which can't be read says nothing, not All well, and then the old s
 test("the view's parts come from what each load said: the clock, the problems and the status tiles", async () => {
   const recent = stamp(5);
   const shown = page({ state: {
-    ...STATE,
+    ...HOUSE,
     clock: { timers: [{ id: 1, name: "10 minute timer", due_at: 1 }, { id: 2, name: "Leave for Work reminder", due_at: 2 },
                       { id: 3, name: "Tea reminder", due_at: 3 }], alarms: [{ id: 4, name: "7:00 AM alarm", due_at: 4 }] },
     status: { ...STATE.status, speech_to_text: "missing", ntfy: "not connected",
@@ -533,12 +537,12 @@ test("the view's parts come from what each load said: the clock, the problems an
   assert.equal(view.tiles[2].words, "Speech to text is missing");
   assert.equal(shown.line("status"), "Speech to text is missing");
   // With the tiles good, it is the problem in the last hour, at its time.
-  shown.given.state = { ...STATE, status: { ...STATE.status, problems: [{ time: recent.time, level: "error", message: "x" }] } };
+  shown.given.state = { ...HOUSE, status: { ...STATE.status, problems: [{ time: recent.time, level: "error", message: "x" }] } };
   await shown.context.load();
   assert.equal(shown.line("status"), `A problem at ${recent.clock}`);
   assert.equal(shown.attention().join("|"), `status: A problem at ${recent.clock}`);
   // A warning is not one.
-  shown.given.state = { ...STATE, status: { ...STATE.status, problems: [{ time: recent.time, level: "warning", message: "y" }] } };
+  shown.given.state = { ...HOUSE, status: { ...STATE.status, problems: [{ time: recent.time, level: "warning", message: "y" }] } };
   await shown.context.load();
   assert.equal(shown.line("status"), "All well");
   assert.equal(shown.attention().length, 0);
@@ -632,7 +636,7 @@ test("the Conversation line is read from whether conversations are on and what c
 });
 
 test("saved settings which can't be read leave the setting-based lines empty, as what is shown is Nova's own", async () => {
-  const shown = page({ state: { ...STATE, settings_problem: "line 3 is wrong",
+  const shown = page({ state: { ...HOUSE, settings_problem: "line 3 is wrong",
                                 settings: [timeOf("ntfy.quiet_from", "23:00"), timeOf("ntfy.quiet_until", "07:00"), yesNo("web_search.enabled", true)] } });
   await shown.context.load();
   assert.equal(`${shown.line("notifications")}|${shown.line("claude")}`, "|");
@@ -658,7 +662,7 @@ test("the clock displays row says how many there are and nothing of connection, 
 });
 
 test("the default satellite being away needs attention, and the volume, journeys and keys are read", async () => {
-  const shown = page({ state: { ...STATE, satellites: [{ name: "bedroom", connected: false, default: true, travels: false }],
+  const shown = page({ state: { ...STATE, satellites: [{ name: "bedroom", connected: false, default: true, travels: false, machine: "pi" }],
                                 keys: [{ set: true }, { set: false }, { set: true }], journeys: { requests: 21, cap: 3000 },
                                 memories: ["a"] } });
   await shown.context.load();

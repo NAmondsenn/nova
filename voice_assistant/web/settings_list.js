@@ -315,6 +315,12 @@
     // In words of the page's own: what Nova says of the file is a parser's message or a path to it,
     // which the top of each section's settings says in full.
     if (view.settingsProblem) found.push({ section: "else", text: "Nova can't read its saved settings" });
+    // Until a satellite has been heard from there is one thing to do, which Set-up holds: said here, as the
+    // list is all a phone shows. Not through the proxy, where none can be added.
+    if (view.satellites && !(view.setUp && view.setUp.npm) && view.satellites.every((satellite) => satellite.unheard)) {
+      found.push({ section: "setup", text: view.satellites.length ? "No satellite has connected yet: set one up"
+        : "No satellite yet: set one up" });
+    }
     const away = (view.satellites || []).find((satellite) => satellite.isDefault && !satellite.connected);
     // As the masthead says it of the one looked after.
     if (away) found.push({ section: "satellites", text: `${named(away)} isn't connected` });

@@ -480,3 +480,22 @@ test("the box to add a satellite by is the width of its row, its button as tall 
   // On a wide screen a password on show runs the width of the section, under the address and the name.
   assert.match(STYLE, /\n  \.set-up\.answers li:has\(> \.password:not\(\[hidden\]\)\) \{ grid-column: 1 \/ -1; \}/);
 });
+
+test("on a new brain the list's first row leads to the section, until a satellite has been heard from", async () => {
+  const shown = await setUp();
+  const rows = () => shown.node("attention").children.map((one) => one.textContent).join("|");
+  assert.equal(rows(), "No satellite yet: set one up");
+  await shown.click(shown.node("attention").children[0]);
+  assert.equal(shown.body.dataset.open, "setup");
+  // One added which hasn't connected is not yet one to speak to.
+  shown.given["/api/state"] = { ...STATE, set_up: RELEASED, satellites: [satellite("garage")] };
+  await shown.context.load();
+  assert.equal(rows(), "No satellite has connected yet: set one up");
+  shown.given["/api/state"] = { ...STATE, set_up: RELEASED, satellites: [satellite("garage", { connected: true, machine: "pi" })] };
+  await shown.context.load();
+  assert.equal(rows(), "");
+  // Never through the proxy, where none can be added.
+  const proxied = await setUp({ answers: { "/api/login-state": { route: "npm", logged_in: true, password_set: true, page: "one" } } });
+  assert.equal(proxied.node("attention").children.length, 0);
+  assert.equal(proxied.node("line-setup").textContent, "Only at the page's Tailscale address");
+});
