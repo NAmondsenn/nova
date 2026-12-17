@@ -162,3 +162,50 @@ jobs:
           after=$(sha256sum config.yaml .env role)
           if ! [ "$before" = "$after" ]; then echo "::error::A second run of setup.sh changed the settings, the keys or the role"; exit 1; fi
           echo "The second run left the settings, the keys and the role as they were"
+
+  debian-12-refused:
+    runs-on: ubuntu-latest
+    container: debian:12
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: What the README has a new container install first, and python3
+        timeout-minutes: 10
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends git ca-certificates python3
+
+      - uses: actions/checkout@v7
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+
+      - name: A user of its own for Nova, and the clone, as the README has them
+        timeout-minutes: 5
+        run: |
+          useradd --create-home --shell /bin/bash nova
+          cd /
+          # The README clones from GitHub; this clones the commit being tested, from the checkout.
+          runuser -u nova -- git -c safe.directory='*' clone --quiet --no-local "$GITHUB_WORKSPACE" /home/nova/Home-Assistant
+          runuser -u nova -- git -C /home/nova/Home-Assistant log --oneline -1
+
+      # Debian 12's Python is 3.11, and the brain's pinned packages are for 3.13.
+      - name: setup.sh stops with one sentence, before anything is installed
+        timeout-minutes: 5
+        run: |
+          status=0
+          said=$(bash /home/nova/Home-Assistant/setup.sh --brain --yes --no-service < /dev/null 2>&1) || status=$?
+          printf '%s\n' "$said"
+          if [ "$status" != 1 ] || ! printf '%s\n' "$said" | grep -qF "The brain needs Python 3.13, which Debian 13 has; this has "; then
+              echo "::error::setup.sh didn't stop at its first check with its sentence for a Python older than 3.13"
+              exit 1
+          fi
+          if [ "$(printf '%s\n' "$said" | grep -c '✗')" != 1 ]; then echo "::error::setup.sh said more than one thing was wrong"; exit 1; fi
+          if printf '%s\n' "$said" | grep -qxF 'System packages' || dpkg -s ffmpeg > /dev/null 2>&1; then
+              echo "::error::setup.sh went on to install packages"
+              exit 1
+          fi

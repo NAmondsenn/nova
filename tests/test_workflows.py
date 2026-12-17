@@ -389,3 +389,25 @@ def test_setup_run_again_changes_no_setting():
     again = step(job("bare-brain.yml", "debian-13-brain"), "setup.sh again changes no setting and no key")["run"]
     assert "bash /home/nova/Home-Assistant/setup.sh --brain --no-service < /dev/null" in again
     assert '[ "$before" = "$after" ]' in again
+
+
+def _refusal(job_name, image, command, sentence):
+    """A short job which must see setup.sh stop with one sentence before anything is installed."""
+    found = job("bare-brain.yml", job_name)
+    assert found["container"] == image and found["timeout-minutes"] <= 15
+    first, checkout = steps(found)[:2]
+    assert "apt-get install -y -qq --no-install-recommends git ca-certificates python3" in first["run"]
+    assert checkout["uses"].startswith("actions/checkout@")
+    readme = "A user of its own for Nova, and the clone, as the README has them"
+    assert step(found, readme) == step(job("bare-brain.yml", "debian-13-brain"), readme)
+    stops = step(found, "setup.sh stops with one sentence, before anything is installed")["run"]
+    assert f"said=$({command} < /dev/null 2>&1) || status=$?" in stops
+    assert sentence in stops and sentence in (ROOT / "setup.sh").read_text()
+    # One cross, and none of setup's steps after its first check.
+    assert "grep -c '✗'" in stops and '"$status" != 1' in stops
+    assert "grep -qxF 'System packages'" in stops and "dpkg -s ffmpeg" in stops
+    assert len(steps(found)) == 4
+
+
+def test_on_debian_12_the_brains_setup_stops_with_its_python_sentence():
+    _refusal("debian-12-refused", "debian:12", SETUP_BRAIN, "The brain needs Python 3.13, which Debian 13 has; this has ")
