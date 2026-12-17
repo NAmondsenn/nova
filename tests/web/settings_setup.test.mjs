@@ -501,15 +501,16 @@ test("on a new brain the list's first row leads to the section, until a satellit
 });
 
 test("a password made under Satellites leads to the steps, which open with the password still on show behind", async () => {
-  const shown = await setUp({ wired: true });
-  adding(shown);
+  // With an answer of its own, so this stands whatever else of the section is kept.
+  const shown = await setUp({ wired: true, answers: { "/api/satellites/add": {
+    success: true, message: "Added study. Its password is shown only this once.", password: "made-up-made-up-456" } } });
   shown.input(shown.node("satellite-name"), "study");
   await shown.submit(shown.node("add-satellite"));
   const steps = shown.node("password-steps");
   assert.equal(steps.hidden, false);
   await shown.click(steps);
   assert.equal(shown.body.dataset.open, "setup");
-  assert.equal(shown.node("password-text").textContent, PASSWORD);
+  assert.equal(shown.node("password-text").textContent, "made-up-made-up-456");
   assert.equal(shown.node("password-panel").hidden, false);
   // A new password is for a machine already set up, which has no steps to be shown.
   shown.context.showPassword("the PC", "made-up", false, "pc");
