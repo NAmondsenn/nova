@@ -148,7 +148,7 @@ system_packages() {
         inside && /^\}/ { inside = 0 }' || true
 }
 
-check_system_packages() {
+compare_system_packages() {
     [ -n "${NOVA_UPDATED_FROM:-}" ] || return 0
     [ "$(system_packages "$NOVA_UPDATED_FROM")" != "$(system_packages HEAD)" ] || return 0
     if [ "$ROLE" = "brain" ] && [ "$(id -u)" = 0 ]; then
@@ -185,7 +185,7 @@ brain_units() {
     done
 }
 
-check_brain_units() {
+compare_brain_units() {
     [ -n "${NOVA_UPDATED_FROM:-}" ] && [ "$ROLE" = "brain" ] && [ "$NO_RESTART" = true ] || return 0
     [ "$(brain_units "$NOVA_UPDATED_FROM")" != "$(brain_units HEAD)" ] || return 0
     needs_you "The update changes the system's own service files, which only root can install. Run this on the brain, as root." \
@@ -231,8 +231,8 @@ watch_steps
 # An install from before roles has none saved yet, so what decide_role worked out is.
 run_steps save_role
 stage="the system packages"
-check_system_packages
-check_brain_units
+compare_system_packages
+compare_brain_units
 # From here a failure may leave packages installed, which failed_after_pull says.
 packages_started=true
 stage="the Python packages"
