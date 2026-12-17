@@ -1382,42 +1382,44 @@ const MIC_PROBLEMS = {
   mic_silent: "No sound from its microphone: check it's connected and switched on",
 };
 
-// Where a satellite's password goes, by the kind of machine it is: for one being set up for the first time,
-// and again for one given a new password, each said after "On a PC, " or "until you ". What is between
-// backticks is shown as code. A Pi's set-up asks for it. A PC and a Mac keep it in a file, as the README
-// and their installers say; once those ask for it instead, these are the only words to change. A Linux
-// computer which isn't a Pi is set up as a Pi is.
+// Where a satellite's new password goes, by the kind of machine it is, each said after "On a PC, " or
+// "until you ". What is between backticks is shown as code. Every kind's own set-up takes it: a Pi's has a
+// way in for just that, and a PC's and a Mac's installer, run again, keeps everything and asks whether to -
+// the "y" and the "n" are the answers to their own questions (scripts/windows/setup.ps1, scripts/mac/
+// setup.sh). Nobody is sent to a file. A Linux computer which isn't a Pi is set up as a Pi is.
 const PASSWORD_GOES = {
   pi: {
     kind: "a Raspberry Pi",
-    first: "type it in when `bash setup.sh` asks for it",
     again: "run `bash setup.sh --new-password` there and paste it in",
   },
   pc: {
     kind: "a PC",
-    first: "put it after `NOVA_BACKEND_TOKEN=` in `%LOCALAPPDATA%\\nova\\config\\.env`, then start Nova",
-    again: "put it after `NOVA_BACKEND_TOKEN=` in `%LOCALAPPDATA%\\nova\\config\\.env`, "
-      + "then restart Nova on that computer",
+    again: "run Nova's installer again there (`scripts\\windows\\setup.ps1`), type `y` when it offers to take its settings "
+      + "again, and paste it in at the password",
   },
   mac: {
     kind: "a Mac",
-    first: "put it after `NOVA_BACKEND_TOKEN=` in `~/Library/Application Support/Nova/config/.env`, then open Nova",
-    again: "put it after `NOVA_BACKEND_TOKEN=` in `~/Library/Application Support/Nova/config/.env`, "
-      + "then restart Nova on that computer",
+    again: "run Nova's installer again there (`bash scripts/mac/setup.sh`), answer `n` when it asks whether to keep its "
+      + "password, and paste it in",
   },
 };
 PASSWORD_GOES.linux = PASSWORD_GOES.pi;
+
+// Under a password just made by adding a satellite, whose kind of machine isn't known yet: every kind's
+// set-up asks for it, and Set-up has each kind's steps.
+const PASSWORD_FIRST = "Paste it in when the set-up on that machine asks for its password. The steps for a Raspberry Pi, a "
+  + "PC and a Mac are under Set-up.";
 
 // A sentence as the pieces the page is given, with what is between backticks as code.
 function withCode(sentence) {
   return sentence.split("`").map((piece, at) => (at % 2 ? element("code", piece) : piece)).filter((piece) => piece !== "");
 }
 
-// Where a password goes on each kind of machine, a line each, for a satellite whose kind isn't known: one
-// just added, or one the brain has never heard from. `when` is "first" or "again".
-function passwordGoesByKind(when) {
+// Where a new password goes on each kind of machine, a line each, for a satellite whose kind isn't known:
+// one the brain has never heard from.
+function passwordGoesByKind() {
   return [PASSWORD_GOES.pi, PASSWORD_GOES.pc, PASSWORD_GOES.mac].flatMap((goes, at) =>
-    [...(at ? [element("br")] : []), ...withCode(`On ${goes.kind}, ${goes[when]}.`)]);
+    [...(at ? [element("br")] : []), ...withCode(`On ${goes.kind}, ${goes.again}.`)]);
 }
 
 // Each satellite, which is the default, what machine it is and whether it saves notes,
@@ -1802,9 +1804,9 @@ function showPassword(name, password, added, machine) {
   document.getElementById("password-text").textContent = password;
   const goes = PASSWORD_GOES[machine];
   let how;
-  if (added) how = passwordGoesByKind("first");
+  if (added) how = [PASSWORD_FIRST];
   else if (goes) how = withCode(`Nova stops answering on ${name} until you ${goes.again}.`);
-  else how = [`Nova stops answering on ${name} until it has this password.`, element("br"), ...passwordGoesByKind("again")];
+  else how = [`Nova stops answering on ${name} until it has this password.`, element("br"), ...passwordGoesByKind()];
   document.getElementById("password-how").replaceChildren(...how);
   const copy = document.getElementById("password-copy");
   copy.textContent = "Copy";

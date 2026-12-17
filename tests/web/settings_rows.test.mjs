@@ -1130,11 +1130,13 @@ test("a new password says where it goes on the kind of machine the satellite is,
   };
   assert.equal(await asked("bedroom-pi"), "Give the Pi a new password? It is shown next, and Nova stops answering on the Pi "
     + "until you run `bash setup.sh --new-password` there and paste it in.");
+  // A PC and a Mac were sent to a file to type it into, which their installers now do: each is run again.
   assert.equal(await asked("pc"), "Give the PC a new password? It is shown next, and Nova stops answering on the PC "
-    + "until you put it after `NOVA_BACKEND_TOKEN=` in `%LOCALAPPDATA%\\nova\\config\\.env`, then restart Nova on that computer.");
+    + "until you run Nova's installer again there (`scripts\\windows\\setup.ps1`), type `y` when it offers to take its "
+    + "settings again, and paste it in at the password.");
   assert.equal(await asked("macbook"), "Give Laptop a new password? It is shown next, and Nova stops answering on Laptop "
-    + "until you put it after `NOVA_BACKEND_TOKEN=` in `~/Library/Application Support/Nova/config/.env`, then restart Nova "
-    + "on that computer.");
+    + "until you run Nova's installer again there (`bash scripts/mac/setup.sh`), answer `n` when it asks whether to keep "
+    + "its password, and paste it in.");
   // One the brain has never heard from could be any kind, so none is said here: each is, once it has the password.
   assert.equal(await asked("garage"), "Give garage a new password? It is shown next, and Nova stops answering on garage "
     + "until it has it.");
@@ -1146,28 +1148,30 @@ test("a new password says where it goes on the kind of machine the satellite is,
     await shown.context.giveNewPassword();
     return withTicks(shown.node("password-how"));
   };
-  assert.equal(await given("pc"), "Nova stops answering on the PC until you put it after `NOVA_BACKEND_TOKEN=` in "
-    + "`%LOCALAPPDATA%\\nova\\config\\.env`, then restart Nova on that computer.");
+  assert.equal(await given("pc"), "Nova stops answering on the PC until you run Nova's installer again there "
+    + "(`scripts\\windows\\setup.ps1`), type `y` when it offers to take its settings again, and paste it in at the password.");
   assert.equal(await given("bedroom-pi"), "Nova stops answering on the Pi until you run `bash setup.sh --new-password` there "
     + "and paste it in.");
   assert.equal((await given("garage")).split("\n").join("|"), "Nova stops answering on garage until it has this password.|"
     + "On a Raspberry Pi, run `bash setup.sh --new-password` there and paste it in.|"
-    + "On a PC, put it after `NOVA_BACKEND_TOKEN=` in `%LOCALAPPDATA%\\nova\\config\\.env`, then restart Nova on that computer.|"
-    + "On a Mac, put it after `NOVA_BACKEND_TOKEN=` in `~/Library/Application Support/Nova/config/.env`, then restart Nova on "
-    + "that computer.");
+    + "On a PC, run Nova's installer again there (`scripts\\windows\\setup.ps1`), type `y` when it offers to take its settings "
+    + "again, and paste it in at the password.|"
+    + "On a Mac, run Nova's installer again there (`bash scripts/mac/setup.sh`), answer `n` when it asks whether to keep its "
+    + "password, and paste it in.");
   assert.equal(posts.length, 3);
   // Nothing of a Pi's old way in, which was for a satellite from before its set-up asked.
   assert.equal(SCRIPT.includes("not yet updated"), false);
+  // Nor of the file a PC or a Mac keeps it in: nobody is sent to one.
+  assert.equal(SCRIPT.includes("NOVA_BACKEND_TOKEN"), false);
 });
 
-test("a satellite just added is told where its password goes on each kind of machine, as which it is isn't known yet", () => {
-  // It said "Type this into setup.sh on the Pi." whatever was being added.
+test("a satellite just added is told its password goes into its set-up, whatever kind it is, and where the steps are", () => {
+  // It said "Type this into setup.sh on the Pi." whatever was being added, and then a line for each kind,
+  // two of which sent the reader to a file.
   const shown = page();
   shown.context.showPassword("study", "made-up", true);
-  assert.equal(withTicks(shown.node("password-how")).split("\n").join("|"),
-    "On a Raspberry Pi, type it in when `bash setup.sh` asks for it.|"
-    + "On a PC, put it after `NOVA_BACKEND_TOKEN=` in `%LOCALAPPDATA%\\nova\\config\\.env`, then start Nova.|"
-    + "On a Mac, put it after `NOVA_BACKEND_TOKEN=` in `~/Library/Application Support/Nova/config/.env`, then open Nova.");
+  assert.equal(withTicks(shown.node("password-how")), "Paste it in when the set-up on that machine asks for its password. "
+    + "The steps for a Raspberry Pi, a PC and a Mac are under Set-up.");
   // The box it is typed into names no kind of machine either.
   assert.equal(HTML.includes(`placeholder="Its machine's name, e.g. bedroom"`), true);
 });
