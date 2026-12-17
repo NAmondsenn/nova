@@ -4,7 +4,7 @@
 #
 #   bash setup.sh                 a satellite, on a Raspberry Pi (Raspberry Pi OS or
 #                                 Debian): its microphone, speaker and wake word
-#   bash setup.sh --brain         the brain, in its container on PVE2 (Debian): Piper,
+#   bash setup.sh --brain         the brain, on a home server (Debian): Piper,
 #                                 Nemotron, Claude and everything else which thinks
 #   bash setup.sh --yes           takes what it finds and the defaults, asking nothing
 #   bash setup.sh --no-spotify    leaves Spotify out, and has the brain play from Navidrome
@@ -76,7 +76,7 @@ VOICE_URL="https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/h
 NEMOTRON_NAME="sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25"
 NEMOTRON_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${NEMOTRON_NAME}.tar.bz2"
 # The most the archive and what's unpacked from it need, in kilobytes. It's 464MB
-# packed, and PVE2's storage is nearly full, so better to say so than to fill it.
+# packed, and a home server's disk may be nearly full, so better to say so than to fill it.
 NEMOTRON_KILOBYTES_NEEDED=1500000
 # Its second, small model, asked when Nemotron hears nothing in a lone word - NVIDIA's
 # Parakeet TDT 110m, from the same release, about 108MB packed and 136MB unpacked. See

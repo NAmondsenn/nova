@@ -1,6 +1,6 @@
 # Exact versions of every package the satellite needs, frozen from the venv on the Pi
 # (Debian 13, Python 3.13) on 19 October 2026, once it was working there, and trimmed
-# on 22 October 2026 to what satellite.py uses - the brain, on PVE2, has the rest (see
+# on 22 October 2026 to what satellite.py uses - the brain, on a home server, has the rest (see
 # requirements-backend.txt and docs/decisions/0006). requests stays because
 # openWakeWord imports it, though the satellite makes no requests of its own.
 # requirements.txt says what's needed; this says what's known to work.

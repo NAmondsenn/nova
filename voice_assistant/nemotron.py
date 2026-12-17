@@ -1,7 +1,7 @@
 """
 Nemotron Module.
 
-NVIDIA's Nemotron Speech Streaming, through sherpa-onnx, for Nova's backend on PVE2
+NVIDIA's Nemotron Speech Streaming, through sherpa-onnx, for Nova's backend on a home server
 - see docs/decisions/0004. It's from the same family as Parakeet, but built to work
 on speech as it's heard: on recordings of the user's own voice, it got 5.1% of words
 wrong where Moonshine got 16%, and had the words 0.29s after the recording stopped,

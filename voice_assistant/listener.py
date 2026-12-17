@@ -53,7 +53,7 @@ def worker_environment() -> Dict[str, str]:
     """The cut-down environment a child process of the clean songs check is started with: WORKER_ENVIRONMENT's."""
     return {name: os.environ[name] for name in WORKER_ENVIRONMENT if name in os.environ}
 
-# onnxruntime looking for a GPU as the worker's model loads - pve2 has none, so it's said
+# onnxruntime looking for a GPU as the worker's model loads - on a machine with none it's said
 # every time: '[W:onnxruntime:Default, device_discovery.cc:285 GetGpuDevices] Failed to
 # detect devices under "/sys/class/drm/card1": ...'. Logged as info, not as a warning.
 EXPECTED = re.compile(r"GetGpuDevices|Failed to detect devices under")

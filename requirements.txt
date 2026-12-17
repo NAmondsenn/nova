@@ -1,6 +1,6 @@
 # What the satellite needs - satellite.py, on the Raspberry Pi: the microphone, speaker
 # and wake word, and nothing else. Everything which thinks - speech-to-text, Claude,
-# Spotify, Home Assistant, the voice - is on the brain, in its own container on PVE2,
+# Spotify, Home Assistant, the voice - is on the brain, on a home server,
 # which installs requirements-backend.txt instead (docs/decisions/0006).
 
 # Audio processing

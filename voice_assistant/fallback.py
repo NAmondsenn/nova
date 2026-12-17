@@ -1,7 +1,7 @@
 """
 Fallback Module.
 
-What the satellite does while it can't reach its brain on PVE2. The brain owns the
+What the satellite does while it can't reach its brain on the home server. The brain owns the
 timers and alarms and each satellite's volumes and mute; the satellite keeps a copy
 of each only so that an alarm set for 7am still rings at 7am if the server is down,
 at the volume the user last chose. It also keeps a recorded "I can't reach the

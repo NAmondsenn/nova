@@ -1,7 +1,7 @@
 """
 Satellite.
 
-What runs on each Pi now that Nova's brain is on PVE2 - see docs/decisions/0006. The
+What runs on each Pi now that Nova's brain is on a home server - see docs/decisions/0006. The
 satellite hears the wake word, sends the brain what the user says, and plays, pauses
 and stops whatever the brain sends - speech, chimes and music - as the one owner of
 its speaker. Everything from the words to the answer is worked out on the brain.

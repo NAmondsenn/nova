@@ -1,6 +1,6 @@
 """
 Nova's Backend
-Runs Nova's brain on PVE2 - see voice_assistant/brain.py and docs/decisions/0006. Each
+Runs Nova's brain on a home server - see voice_assistant/brain.py and docs/decisions/0006. Each
 satellite - each Pi - connects to it, and it hears, answers and rings for them all.
 
 It's only reachable over the tailnet: it listens on this machine alone, and Tailscale

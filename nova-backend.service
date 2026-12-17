@@ -1,5 +1,5 @@
 [Unit]
-# systemd service for Nova's brain, in its own container on PVE2 - see backend.py
+# systemd service for Nova's brain, on a home server - see backend.py
 # and docs/decisions/0006.
 #
 # This is a template. Installed as root, with the user it runs as and where the

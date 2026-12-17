@@ -1,7 +1,7 @@
 """
 Brain Module.
 
-Nova's brain, on PVE2 - see docs/decisions/0006. It holds what every satellite shares
+Nova's brain, on a home server - see docs/decisions/0006. It holds what every satellite shares
 - the clock, memory, routines, ntfy, the weather, Piper and Nemotron - and gives each
 satellite which connects a session of its own (see session.py), for as long as it
 stays connected.

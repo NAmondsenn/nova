@@ -51,7 +51,7 @@ LEFT_OUT_RETRIES_PER_CHECK = 5
 # Seconds between looks at whether a download is still being heard, while the check waits.
 BUSY_POLL = 5
 
-# With Navidrome out of reach - as after pve2 restarts, when the brain can be up before it - the
+# With Navidrome out of reach - as after the brain's machine restarts, when the brain can be up before it - the
 # same song, or the listing, is tried again this many times, this many seconds apart, before
 # the check pauses, rather than every song being used up as not judged.
 RETRIES = 10

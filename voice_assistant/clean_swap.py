@@ -50,7 +50,7 @@ logger = logging.getLogger(__name__)
 HEARD_ENOUGH = 30
 
 # How long the worker is given for a song: three times its length and a minute. Nemotron took
-# about 35 s for a two-minute song on two of pve2's cores, so this is only for a stuck worker.
+# about 35 s for a two-minute song on two cores of the brain's machine, so this is only for a stuck worker.
 TIMEOUT_TIMES = 3
 TIMEOUT_MORE = 60
 
