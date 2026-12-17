@@ -218,3 +218,57 @@ def test_the_windows_uninstall_is_answered_yes_twice_and_must_leave_nothing():
     again = step(found, "uninstall.ps1 again finds nothing to remove")["run"]
     nothing = "Nova isn't installed for this Windows account, so there is nothing to remove."
     assert nothing in script and nothing in again
+
+
+def test_the_mac_jobs_run_their_commands_in_the_bash_macos_ships():
+    # bash 3.2, which the Mac's scripts are written for and a new Mac's Terminal runs; the
+    # runner's own bash first on its PATH is a newer one.
+    for job_name in ("mac-scripts",):
+        found = job("installers.yml", job_name)
+        assert found["runs-on"] == "macos-latest"
+        assert found["defaults"]["run"]["shell"] == "/bin/bash --noprofile --norc -eo pipefail {0}"
+    machine = step(job("installers.yml", "mac-scripts"), "An Apple silicon Mac, with bash 3.2 at /bin/bash")["run"]
+    assert '"$(uname -m)" = arm64' in machine and "3.2.*" in machine
+
+
+def test_every_mac_script_is_parsed_by_bash_3_2():
+    parse = step(job("installers.yml", "mac-scripts"), "Every Mac script parses in bash 3.2")["run"]
+    assert 'for script in scripts/mac/*.sh; do' in parse and '/bin/bash -n "$script"' in parse
+    assert 'exit "$failed"' in parse
+
+
+def test_info_plist_and_nova_app_are_made_by_install_shs_own_functions():
+    install = (ROOT / "scripts/mac/install.sh").read_text()
+    found = job("installers.yml", "mac-scripts")
+    plist = step(found, "Info.plist is well formed, as the code has it and as install.sh fills it in")["run"]
+    assert "plutil -lint scripts/mac/Info.plist" in plist
+    assert "\nfilled_plist() {\n" in install and "sed -n '/^filled_plist() {$/,/^}$/p' scripts/mac/install.sh" in plist
+    assert '. scripts/mac/stop_nova.sh' in plist and 'nova_id="' in (ROOT / "scripts/mac/stop_nova.sh").read_text()
+    build = step(found, "Nova.app's program compiles as install.sh compiles it")["run"]
+    assert "\ncompile_nova() {\n" in install and "sed -n '/^compile_nova() {$/,/^}$/p' scripts/mac/install.sh" in build
+    assert "lipo -archs" in build and "arm64" in build
+
+
+def test_the_macs_packages_are_installed_as_install_sh_installs_them_on_python_3_13():
+    found = job("installers.yml", "mac-scripts")
+    python = [one for one in steps(found) if one.get("uses", "").startswith("actions/setup-python@")]
+    assert [one["with"] for one in python] == [{"python-version": "3.13"}]
+    pip = step(found, "The Mac's packages, ready-made ones only, on Python 3.13")["run"]
+    flags = "--disable-pip-version-check --no-deps --only-binary=:all: -r"
+    assert f'-m pip install {flags} "$requirements"' in (ROOT / "scripts/mac/install.sh").read_text()
+    assert f"-m pip install {flags} requirements-mac.txt" in pip
+
+
+def _import_check(run):
+    """The Python a job's import step feeds its venv, without the lines around it."""
+    return run[run.index("import glob"):run.rindex("sys.exit(1 if failed else 0)")]
+
+
+def test_every_mac_module_is_imported_by_the_same_check_as_the_pcs():
+    imports = step(job("installers.yml", "mac-scripts"), "Every Mac module imports")
+    assert "- 'mac_*' <<'PY'" in imports["run"]
+    assert set(imports["env"]) == {"NOVA_CONFIG", "NOVA_DATA"}
+    assert all(value.startswith("${{ runner.temp }}") for value in imports["env"].values())
+    pc = step(job("installers.yml", "windows-scripts"), "Every PC module imports")["run"]
+    assert _import_check(imports["run"]) == _import_check(pc)
+    assert len(list((ROOT / "voice_assistant").glob("mac_*.py"))) >= 10

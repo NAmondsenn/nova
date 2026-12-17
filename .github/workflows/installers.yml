@@ -247,3 +247,114 @@ jobs:
           if ($status -ne 0 -or $said -notcontains "Nova isn't installed for this Windows account, so there is nothing to remove.") {
               throw 'A second uninstall found something to remove'
           }
+
+  mac-scripts:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        # macOS's own bash 3.2, which the Mac's scripts are written for and a new Mac's Terminal
+        # runs, rather than the newer bash first on the runner's PATH.
+        shell: /bin/bash --noprofile --norc -eo pipefail {0}
+    steps:
+      - uses: actions/checkout@v7
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+
+      - name: An Apple silicon Mac, with bash 3.2 at /bin/bash
+        timeout-minutes: 1
+        run: |
+          if [ "$(uname -m)" = arm64 ]; then echo "An Apple silicon Mac"; else echo "::error::This runner is $(uname -m), and Nova's Mac is Apple silicon"; exit 1; fi
+          case "$BASH_VERSION" in
+              3.2.*) echo "bash $BASH_VERSION" ;;
+              *) echo "::error::/bin/bash is $BASH_VERSION here, not macOS's 3.2"; exit 1 ;;
+          esac
+          sw_vers
+
+      - name: Every Mac script parses in bash 3.2
+        timeout-minutes: 2
+        run: |
+          failed=0
+          for script in scripts/mac/*.sh; do
+              if /bin/bash -n "$script"; then
+                  echo "$script parses"
+              else
+                  echo "::error file=$script::bash 3.2 can't read $script"
+                  failed=1
+              fi
+          done
+          exit "$failed"
+
+      - name: Info.plist is well formed, as the code has it and as install.sh fills it in
+        timeout-minutes: 2
+        run: |
+          plutil -lint scripts/mac/Info.plist
+          # nova_id, the id a new install is given, from the scripts' one place for it; and
+          # install.sh's own filled_plist, read out of it, which uses mac and bundle_id.
+          . scripts/mac/stop_nova.sh
+          mac=scripts/mac
+          bundle_id="$nova_id"
+          eval "$(sed -n '/^filled_plist() {$/,/^}$/p' scripts/mac/install.sh)"
+          if ! type filled_plist > /dev/null 2>&1; then echo "::error::install.sh has no filled_plist function"; exit 1; fi
+          filled_plist > "$RUNNER_TEMP/Info.plist"
+          plutil -lint "$RUNNER_TEMP/Info.plist"
+          given=$(plutil -extract CFBundleIdentifier raw -o - "$RUNNER_TEMP/Info.plist")
+          if [ "$given" != "$nova_id" ]; then echo "::error::Info.plist filled in gives the id $given, not $nova_id"; exit 1; fi
+          echo "Info.plist filled in gives the id $given"
+
+      - name: Nova.app's program compiles as install.sh compiles it
+        timeout-minutes: 10
+        run: |
+          xcode-select -p
+          swiftc --version
+          # install.sh's own compile_nova, read out of it, so the compiler's options are the install's.
+          mac=scripts/mac
+          eval "$(sed -n '/^compile_nova() {$/,/^}$/p' scripts/mac/install.sh)"
+          if ! type compile_nova > /dev/null 2>&1; then echo "::error::install.sh has no compile_nova function"; exit 1; fi
+          compile_nova "$RUNNER_TEMP/Nova"
+          file "$RUNNER_TEMP/Nova"
+          if ! lipo -archs "$RUNNER_TEMP/Nova" | grep -qw arm64; then echo "::error::Nova.app's program isn't built for arm64"; exit 1; fi
+
+      - uses: actions/setup-python@v5
+        timeout-minutes: 5
+        with:
+          python-version: "3.13"
+
+      - name: The Mac's packages, ready-made ones only, on Python 3.13
+        timeout-minutes: 10
+        run: |
+          python -m venv "$RUNNER_TEMP/mac-venv"
+          # As install.sh installs them: no package built from source, none fetched but those listed.
+          if ! "$RUNNER_TEMP/mac-venv/bin/python" -m pip install --disable-pip-version-check --no-deps --only-binary=:all: -r requirements-mac.txt; then
+              echo "::error::A package in requirements-mac.txt has no ready-made build for Python 3.13 on Apple silicon, or pip couldn't fetch it"
+              exit 1
+          fi
+
+      - name: Every Mac module imports
+        timeout-minutes: 5
+        env:
+          # Nova's own folders, in the runner's scratch space rather than its home.
+          NOVA_CONFIG: ${{ runner.temp }}/nova-config
+          NOVA_DATA: ${{ runner.temp }}/nova-data
+        run: |
+          # Each module of voice_assistant the names match, imported as the satellite imports it:
+          # nothing is called, so no window opens and nothing plays. The same check as the PC's.
+          "$RUNNER_TEMP/mac-venv/bin/python" - 'mac_*' <<'PY'
+          import glob, importlib, os, sys
+          names = sorted({os.path.basename(path)[:-3] for pattern in sys.argv[1:]
+                          for path in glob.glob(os.path.join("voice_assistant", pattern + ".py"))})
+          if not names:
+              sys.exit("No module matches " + " ".join(sys.argv[1:]))
+          failed = 0
+          for name in names:
+              try:
+                  importlib.import_module("voice_assistant." + name)
+                  print("Imported voice_assistant." + name)
+              except Exception as error:
+                  failed += 1
+                  print("::error::voice_assistant.%s didn't import: %s: %s" % (name, type(error).__name__, error))
+          sys.exit(1 if failed else 0)
+          PY
