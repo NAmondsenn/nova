@@ -236,6 +236,40 @@ ask() {
     echo "${answer:-$default}"
 }
 
+# Asks the brain's setup whose Tailscale login the settings page lets in, which it lets in no
+# one until settings_page.allow names. Blank, or under --yes, is no one yet, which the closing
+# lines say how to put right. It's written into the settings between double quotes, so an
+# answer which could break out of them - a quote, a backslash, a space or anything unprintable,
+# none of which a login has - is asked again rather than written. The question goes to the
+# screen and only the answer comes back, as with ask.
+ask_tailscale_login() {
+    local login
+    if [ "$ASSUME_YES" = true ]; then
+        return
+    fi
+    {
+        echo "  The settings page lets in only the Tailscale logins you name. Yours is what Tailscale's"
+        echo "  admin page shows for you, under Users: an email address, or name@github if you sign"
+        echo "  in with GitHub. Leave it blank to add it later."
+    } >&2
+    while true; do
+        login=""
+        read -rp "  Your Tailscale login: " login || true
+        # A paste can bring spaces, or a carriage return, with it.
+        login="${login#"${login%%[![:space:]]*}"}"
+        login="${login%"${login##*[![:space:]]}"}"
+        if [ -z "$login" ]; then
+            return
+        fi
+        if [[ "$login" == *[![:graph:]]* || "$login" == *[\"\'\\]* || "$login" != *?@?* ]]; then
+            problem "'${login}' isn't a Tailscale login - it's an email address or name@github, with no spaces or quotes. Type it again, or leave it blank."
+            continue
+        fi
+        echo "$login"
+        return
+    done
+}
+
 # Checks, before anything is installed, that this machine and whoever runs this can take
 # Nova. Only setup runs it, never update.sh: the brain's updater runs that as the service
 # user, who has no sudo, so who runs it is checked here alone.
@@ -359,7 +393,7 @@ write_settings() {
         skipped "${SETTINGS_FILE} already exists, so it's left as it is"
         return
     fi
-    local name wake_word="Hey Nova" speaker address=""
+    local name wake_word="Hey Nova" speaker address="" login=""
     echo "  The name only changes what Nova calls itself."
     name=$(ask "Assistant name" "Nova")
     # Each satellite's own, which it tells the brain: the brain listens for nothing.
@@ -371,6 +405,8 @@ write_settings() {
     speaker=$(ask "Spotify Connect speaker name" "Voice-Assistant")
     if [ "$ROLE" = "satellite" ]; then
         address=$(ask "The brain's address, as name:port on your tailnet" "nova:10400")
+    else
+        login=$(ask_tailscale_login)
     fi
 
     mkdir -p -m 700 "$CONFIG_DIRECTORY"
@@ -389,6 +425,9 @@ write_settings() {
         # Spotify left out, Navidrome is the brain's player - without this there'd be none until one is chosen.
         if [ "$ROLE" = "brain" ] && [ "$WITH_SPOTIFY" = false ]; then
             printf 'music:\n  player: "navidrome"\n'
+        fi
+        if [ -n "$login" ]; then
+            printf 'settings_page:\n  allow: ["%s"]\n' "$login"
         fi
     } > "$SETTINGS_FILE"
     chmod 600 "$SETTINGS_FILE"
@@ -967,6 +1006,40 @@ offer_to_disable_brain() {
     fi
 }
 
+# Says, at the end of the brain's setup, how the tailnet reaches it: the satellites and the
+# settings page both come in through Tailscale, and the page lets in only the logins in
+# settings_page.allow. The two serve lines are given, never run: each changes what this
+# machine offers the network.
+say_how_to_reach_the_brain() {
+    local sudo="" name=""
+    [ "$(id -u)" = 0 ] || sudo="sudo "
+    if ! command -v tailscale > /dev/null || ! tailscale status > /dev/null 2>&1; then
+        problem "Tailscale isn't set up on this machine yet, so nothing can reach the brain until it is. Install it and sign in (https://tailscale.com/download), then run this again for what's next."
+    else
+        echo "Let the tailnet reach Nova: run these two, which setup leaves to you (the second needs"
+        echo "HTTPS certificates on, in Tailscale's admin page, under DNS):"
+        echo "                            ${sudo}tailscale serve --bg --tcp 10400 tcp://localhost:10400"
+        echo "                            ${sudo}tailscale serve --bg --https=443 http://127.0.0.1:8765"
+        # The machine's full name on the tailnet, which the page's certificate is for - only
+        # as Tailscale gives it.
+        name=$(tailscale status --json 2> /dev/null \
+            | python3 -c 'import json, sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))' 2> /dev/null) || name=""
+        if [[ "$name" =~ ^[A-Za-z0-9.-]+$ ]]; then
+            echo "The settings page:          https://${name} on any of your devices"
+        else
+            echo "The settings page:          https:// and this machine's full name on your tailnet - tailscale serve status shows it"
+        fi
+    fi
+    # Asked when the settings were written, but it may have been left blank, or the file was
+    # already there.
+    if ! "$PYTHON" -I -c 'import sys, yaml; settings = yaml.safe_load(open(sys.argv[1])) or {}; sys.exit(not (settings.get("settings_page") or {}).get("allow"))' \
+        "$SETTINGS_FILE" 2> /dev/null; then
+        problem "No Tailscale login is let in to the settings page yet. Add yours to settings_page.allow in ${SETTINGS_FILE}, as the brain's user, then restart Nova:"
+        echo '                            settings_page:' >&2
+        echo '                              allow: ["you@example.com"]' >&2
+    fi
+}
+
 # What to do next, said at the end of setup, where it's seen.
 say_whats_next() {
     # Whoever reads these may be root, whose commands would otherwise write the brain's
@@ -987,6 +1060,7 @@ say_whats_next() {
         problem "Nova can answer only its built-in commands until it has a Claude API key - see Keys above. Add it on the settings page, under Keys - or after ANTHROPIC_API_KEY= in ${SECRETS_FILE}, then restart Nova."
     fi
     if [ "$ROLE" = "brain" ]; then
+        say_how_to_reach_the_brain
         echo "Let a satellite in:         on the settings page, under Satellites - or"
         echo "                            cd ${PROJECT_DIRECTORY} && ${as_user_hint}venv/bin/python backend.py add-satellite NAME"
         echo "For Spotify, sign in on the settings page, under Music."

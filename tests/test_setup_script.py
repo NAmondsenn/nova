@@ -22,10 +22,10 @@ SETUP = Path(__file__).parent.parent / "setup.sh"
 PASSWORD = "Abc_def-0123456789xyz"
 
 
-# Programs which would change the machine the tests run on. run_setup shadows each, so a
-# step which reaches one - as main would, if --new-password stopped being caught - runs
-# a stand-in which notes the call and fails, rather than a real install.
-INSTALLERS = ["sudo", "apt-get", "pip", "pip3", "curl", "wget"]
+# Programs which would change the machine the tests run on, or ask it what it is. run_setup
+# shadows each, so a step which reaches one - as main would, if --new-password stopped being
+# caught - runs a stand-in which notes the call and fails, rather than a real install.
+INSTALLERS = ["sudo", "apt-get", "pip", "pip3", "curl", "wget", "tailscale"]
 
 
 def run_setup(tmp_path, command, stdin="", role="satellite", restart_fails=False, as_root=False,
@@ -1115,6 +1115,101 @@ def test_the_brains_closing_lines_say_again_when_it_has_no_claude_key(tmp_path, 
 
     assert closing.returncode == 0, closing.stderr
     assert ("until it has a Claude API key" in closing.stderr) is crossed
+
+
+# Who the settings page lets in, and how the tailnet reaches the brain: asked and said by the
+# brain's setup, as the page lets nobody in until settings_page.allow names a login.
+
+def test_the_brains_setup_asks_whose_tailscale_login_the_settings_page_lets_in(tmp_path):
+    # The name and the speaker as they are, then the login.
+    done = run_setup(tmp_path, WITH_PYTHON + "write_settings", "\n\nyou@example.com\n", role="brain")
+
+    assert done.returncode == 0, done.stderr
+    assert "admin page shows for you, under Users" in done.stderr
+    assert saved_settings(tmp_path)["settings_page"]["allow"] == ["you@example.com"]
+    assert stat.S_IMODE((tmp_path / "config" / "config.yaml").stat().st_mode) == 0o600
+
+
+def test_a_login_with_a_space_a_quote_or_no_at_sign_is_asked_again_rather_than_written(tmp_path):
+    typed = ["you @example.com", 'you"@example.com', "you'@example.com", "you\\@example.com", "you", " you@github \r"]
+    done = run_setup(tmp_path, WITH_PYTHON + "write_settings", "\n\n" + "\n".join(typed) + "\n", role="brain")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stderr.count("isn't a Tailscale login") == 5
+    # Spaces and a carriage return around it, as a paste brings them, are only trimmed.
+    assert saved_settings(tmp_path)["settings_page"]["allow"] == ["you@github"]
+
+
+@pytest.mark.parametrize("command, typed", [("write_settings", "\n\n\n"), ("ASSUME_YES=true; write_settings", "")])
+def test_no_login_lets_nobody_in_yet(tmp_path, command, typed):
+    done = run_setup(tmp_path, WITH_PYTHON + command, typed, role="brain")
+
+    assert done.returncode == 0, done.stderr
+    assert "settings_page" not in saved_settings(tmp_path)
+
+
+def test_a_settings_file_already_there_isnt_asked_about_or_changed(tmp_path):
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "config.yaml").write_text("assistant:\n  name: Nova\n")
+
+    done = run_setup(tmp_path, WITH_PYTHON + "write_settings", "\n\nyou@example.com\n", role="brain")
+
+    assert done.returncode == 0, done.stderr
+    assert "Tailscale" not in done.stdout + done.stderr
+    assert (config / "config.yaml").read_text() == "assistant:\n  name: Nova\n"
+
+
+def tailnet(name="nova.tail1234.ts.net."):
+    """A tailscale signed in to a tailnet, as a function before the step, noting each call."""
+    found = '{"Self": {"DNSName": "%s"}}' % name if name else '{"Self": {}}'
+    return (f'tailscale() {{ echo "tailscale $*" >> "$HOME/tailscale.log"; '
+            f'[ "$*" = "status --json" ] && echo \'{found}\'; return 0; }}; ')
+
+
+def closing_lines(tmp_path, before="", allow=None):
+    """The brain's closing lines, with a Claude key, and settings which let in allow's logins if any."""
+    write_env(tmp_path, "ANTHROPIC_API_KEY=a-key\n")
+    settings = f"settings_page:\n  allow: {allow}\n" if allow is not None else "assistant:\n  name: Nova\n"
+    (tmp_path / "config" / "config.yaml").write_text(settings)
+    return run_setup(tmp_path, WITH_PYTHON + before + "say_whats_next", role="brain")
+
+
+def test_the_brain_with_no_tailscale_is_told_nothing_can_reach_it(tmp_path):
+    # It ended "Done" and sent him to a settings page nothing could open.
+    closing = closing_lines(tmp_path, allow='["you@example.com"]')
+
+    assert closing.returncode == 0, closing.stderr
+    assert "Tailscale isn't set up on this machine yet, so nothing can reach the brain until it is" in closing.stderr
+    assert "tailscale serve" not in closing.stdout
+
+
+def test_the_brain_on_a_tailnet_is_given_the_two_serve_lines_and_its_address(tmp_path):
+    closing = closing_lines(tmp_path, tailnet(), allow='["you@example.com"]')
+
+    assert closing.returncode == 0, closing.stderr
+    assert "tailscale serve --bg --tcp 10400 tcp://localhost:10400" in closing.stdout
+    assert "tailscale serve --bg --https=443 http://127.0.0.1:8765" in closing.stdout
+    assert "https://nova.tail1234.ts.net " in closing.stdout
+    assert "✗" not in closing.stderr
+    # Each changes what the machine offers the network, so they're his to run.
+    assert "serve" not in (tmp_path / "tailscale.log").read_text()
+
+
+def test_the_brains_address_is_never_guessed(tmp_path):
+    closing = closing_lines(tmp_path, tailnet(name=None), allow='["you@example.com"]')
+
+    assert closing.returncode == 0, closing.stderr
+    assert "https://" in closing.stdout and "tailscale serve status shows it" in closing.stdout
+    assert "ts.net" not in closing.stdout
+
+
+@pytest.mark.parametrize("allow, crossed", [(None, True), ("[]", True), ('["you@example.com"]', False)])
+def test_the_closing_lines_say_how_to_let_a_login_in_when_none_is(tmp_path, allow, crossed):
+    closing = closing_lines(tmp_path, tailnet(), allow=allow)
+
+    assert closing.returncode == 0, closing.stderr
+    assert ("No Tailscale login is let in to the settings page yet" in closing.stderr) is crossed
 
 
 def test_the_brains_install_puts_the_updater_in_place(tmp_path):
