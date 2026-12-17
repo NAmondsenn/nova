@@ -339,11 +339,29 @@ check_system() {
         check_time_zone
         return
     fi
-    if aplay -l 2> /dev/null | grep -q "^card" && arecord -l 2> /dev/null | grep -q "^card"; then
-        done_ "Found a speaker and a microphone"
+    # Named, so what was found can be checked against what's plugged in - the Pi's own HDMI,
+    # which every Pi has, isn't counted as a speaker.
+    local speakers microphones
+    speakers=$(sound_cards aplay | paste -sd, - | sed 's/,/, /g')
+    microphones=$(sound_cards arecord | paste -sd, - | sed 's/,/, /g')
+    if [ -n "$speakers" ] && [ "$speakers" = "$microphones" ] && [[ "$speakers" != *,* ]]; then
+        done_ "Found ${speakers}, which is both a speaker and a microphone"
+    elif [ -n "$speakers" ] && [ -n "$microphones" ]; then
+        done_ "Found a speaker, ${speakers}, and a microphone, ${microphones}"
+    elif [ -n "$microphones" ]; then
+        problem "No USB speaker found yet - plug one in before starting Nova ('aplay -l' lists it)."
+    elif [ -n "$speakers" ]; then
+        problem "No USB microphone found yet - plug one in before starting Nova ('arecord -l' lists it)."
     else
         problem "No speaker or microphone found yet - plug them in before starting Nova (aplay -l, arecord -l)."
     fi
+}
+
+# The sound cards aplay or arecord lists, by name, one a line - all but the Pi's own HDMI and
+# headphone outputs, which aren't the speaker Nova wants.
+sound_cards() {
+    "$1" -l 2> /dev/null | grep "^card" | grep -viE "vc4hdmi|bcm2835" \
+        | sed -E 's/^card [0-9]+: ([^ ]+) .*/\1/' | sort -u || true
 }
 
 # Says the brain's time zone, which every alarm, reminder and spoken time is in. A fresh
@@ -897,15 +915,22 @@ try_shared_audio() {
 write_asound_conf() {
     step "Shared audio (/etc/asound.conf)"
     local playback capture
-    # Leaves out the Pi's own HDMI and headphone outputs.
-    playback=$(aplay -l 2> /dev/null | grep "^card" | grep -viE "vc4hdmi|bcm2835" \
-        | sed -E 's/^card [0-9]+: ([^ ]+) .*/\1/' | sort -u | head -1 || true)
-    # Needs a microphone which isn't also the speaker - a headset's halves share a name, so a
-    # headset on its own isn't found.
-    capture=$(arecord -l 2> /dev/null | grep "^card" | grep -viE "vc4hdmi|bcm2835" \
-        | sed -E 's/^card [0-9]+: ([^ ]+) .*/\1/' | sort -u | grep -v "^${playback}$" | head -1 || true)
-    if [ -z "$playback" ] || [ -z "$capture" ]; then
-        problem "Couldn't find a USB speaker and microphone - plug them in and run this again."
+    playback=$(sound_cards aplay | head -1)
+    if [ -z "$playback" ]; then
+        problem "Couldn't find a USB speaker - plug one in and run this again."
+        return
+    fi
+    # A microphone of its own comes first - a headset's is on the same card as its speaker, and
+    # isn't the room's. Failing that, the speaker's own: one device which is both, such as a
+    # speakerphone, works as well, as playing and recording are two streams of the card, which
+    # dmix and dsnoop each open alone - ALSA's own default for a USB card is the same pair.
+    capture=$({ sound_cards arecord | grep -vx -- "$playback" || true; } | head -1)
+    if [ -z "$capture" ] && sound_cards arecord | grep -qx -- "$playback"; then
+        capture="$playback"
+        echo "  ${playback} is both a speaker and a microphone, so it's used for both."
+    fi
+    if [ -z "$capture" ]; then
+        problem "Couldn't find a USB microphone - plug one in and run this again."
         return
     fi
     if [ -f "$ASOUND_CONF" ] && grep -q "pcm.shared_out" "$ASOUND_CONF"; then

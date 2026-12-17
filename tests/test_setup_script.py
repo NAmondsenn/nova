@@ -1386,6 +1386,28 @@ def test_a_card_whose_offer_cant_be_read_gives_none(tmp_path, card, direction):
     assert result.stdout.strip() == ""
 
 
+def sound_cards(tmp_path, playback, capture, speaker_opens=True, microphone_opens=True):
+    """
+    Stand-ins for aplay and arecord: with -l, each lists the USB cards given (aplay the Pi's
+    HDMI first, as a Pi's does); otherwise each notes its call in sound.log and succeeds or
+    fails as asked, opening nothing.
+
+    Returns:
+        The log's path.
+    """
+    bin_directory = tmp_path / "bin"
+    bin_directory.mkdir(exist_ok=True)
+    log = tmp_path / "sound.log"
+    for name, cards, opens in (("aplay", playback, speaker_opens), ("arecord", capture, microphone_opens)):
+        listed = HDMI if name == "aplay" else ""
+        listed += "".join(card_line(number, card) for number, card in enumerate(cards, 1))
+        stand_in = bin_directory / name
+        stand_in.write_text(f'#!/bin/bash\nif [ "$1" = -l ]; then printf "%s" "{listed}"; exit 0; fi\n'
+                            f'echo "{name} $*" >> "{log}"\nexit {0 if opens else 1}\n')
+        stand_in.chmod(0o755)
+    return log
+
+
 def safe_sudo(tmp_path):
     """
     A sudo, as a shell function, which runs what it's given - but only when every path in it is
@@ -1407,16 +1429,7 @@ def sound_step(tmp_path, playback, capture, speaker_opens=True, microphone_opens
     Returns:
         The finished process, the scratch asound.conf, and what was asked of the stand-ins.
     """
-    bin_directory = tmp_path / "bin"
-    bin_directory.mkdir(exist_ok=True)
-    log = tmp_path / "sound.log"
-    for name, cards, opens in (("aplay", playback, speaker_opens), ("arecord", capture, microphone_opens)):
-        listed = HDMI if name == "aplay" else ""
-        listed += "".join(card_line(number, card) for number, card in enumerate(cards, 1))
-        stand_in = bin_directory / name
-        stand_in.write_text(f'#!/bin/bash\nif [ "$1" = -l ]; then printf "%s" "{listed}"; exit 0; fi\n'
-                            f'echo "{name} $*" >> "{log}"\nexit {0 if opens else 1}\n')
-        stand_in.chmod(0o755)
+    log = sound_cards(tmp_path, playback, capture, speaker_opens, microphone_opens)
     conf = tmp_path / "etc" / "asound.conf"
     conf.parent.mkdir(exist_ok=True)
     if before is not None:
@@ -1501,3 +1514,77 @@ def test_nova_not_running_is_left_so(tmp_path):
 
     assert result.returncode == 0, result.stderr
     assert not any(" stop " in line or " start " in line for line in asked)
+
+
+# One USB device which is both speaker and microphone - a speakerphone, a headset - is taken for
+# both, as ALSA's own default for a USB card is dmix and dsnoop on that one card. Set-up said
+# "Couldn't find a USB speaker and microphone - plug them in" with it plugged in, and its first
+# check counted the Pi's HDMI as a speaker.
+
+def first_check(tmp_path, playback, capture):
+    """Runs a satellite's first check, on Python 3.13, with aplay -l and arecord -l listing the cards given."""
+    prefix = bare_brain(tmp_path)
+    sound_cards(tmp_path, playback, capture)
+    return run_setup(tmp_path, prefix + "check_system")
+
+
+def test_the_first_check_names_the_speaker_and_microphone_it_found(tmp_path):
+    result = first_check(tmp_path, ["Speaker"], ["Mic"])
+
+    assert result.returncode == 0, result.stderr
+    assert "✓ Found a speaker, Speaker, and a microphone, Mic" in result.stdout
+
+
+def test_the_first_check_names_one_device_which_is_both(tmp_path):
+    result = first_check(tmp_path, ["Speakerphone"], ["Speakerphone"])
+
+    assert result.returncode == 0, result.stderr
+    assert "✓ Found Speakerphone, which is both a speaker and a microphone" in result.stdout
+
+
+def test_the_pis_hdmi_alone_isnt_taken_for_a_speaker(tmp_path):
+    result = first_check(tmp_path, [], ["Mic"])
+
+    assert result.returncode == 0, result.stderr
+    assert "Found a speaker" not in result.stdout
+    assert "No USB speaker found yet - plug one in before starting Nova ('aplay -l' lists it)." in result.stderr
+
+
+def test_the_first_check_says_when_there_is_no_microphone(tmp_path):
+    result = first_check(tmp_path, ["Speaker"], [])
+
+    assert result.returncode == 0, result.stderr
+    assert "No USB microphone found yet - plug one in before starting Nova ('arecord -l' lists it)." in result.stderr
+
+
+def test_a_speakerphone_alone_is_used_as_the_speaker_and_the_microphone(tmp_path):
+    result, conf, asked = sound_step(tmp_path, ["Speakerphone"], ["Speakerphone"])
+
+    assert result.returncode == 0, result.stderr
+    assert "Speakerphone is both a speaker and a microphone, so it's used for both." in result.stdout
+    speaker, microphone = slave(conf, "shared_out"), slave(conf, "shared_in")
+    assert speaker["pcm"] == microphone["pcm"] == '"hw:CARD=Speakerphone,DEV=0"'
+    # Each half as it takes it: its microphone offers only 16 kHz.
+    assert (speaker["rate"], speaker["channels"]) == ("48000", "2")
+    assert (microphone["rate"], microphone["channels"]) == ("16000", "1")
+
+
+def test_a_microphone_of_its_own_is_still_chosen_over_the_speakers(tmp_path):
+    # A headset's microphone isn't the room's, so one on its own is taken first.
+    result, conf, asked = sound_step(tmp_path, ["Speakerphone"], ["Speakerphone", "Mic"])
+
+    assert result.returncode == 0, result.stderr
+    assert slave(conf, "shared_in")["pcm"] == '"hw:CARD=Mic,DEV=0"'
+    assert "used for both" not in result.stdout
+
+
+@pytest.mark.parametrize("playback, capture, said", [
+    ([], ["Mic"], "Couldn't find a USB speaker - plug one in and run this again."),
+    (["Speaker"], [], "Couldn't find a USB microphone - plug one in and run this again."),
+])
+def test_what_is_missing_is_named_and_nothing_is_written(tmp_path, playback, capture, said):
+    result, conf, asked = sound_step(tmp_path, playback, capture)
+
+    assert result.returncode == 0, result.stderr
+    assert said in result.stderr
+    assert not conf.exists()
