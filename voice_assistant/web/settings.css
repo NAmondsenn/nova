@@ -2086,13 +2086,27 @@ input[type="range"].warmth::-moz-range-progress { background: transparent; }
   justify-self: start;
 }
 
-/* A followed team's five switches sit in as many columns as fit at least 150px wide, each a
-   label then its switch, 44px tall as the batteries' choices are (which are full-width rows). */
+/* A followed team's five switches, each straight after its own label and further from the next
+   label than from its own, so which one is off is read at a glance: two to a line on a phone, and
+   one after another, all five on a line, where there's room. 44px tall as the batteries' choices
+   are (which are full-width rows, the label at one end and the switch at the other). */
 
 .football .switches {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0 16px;
+}
+
+.football .switches .choice { justify-content: flex-start; }
+
+.football .switches .choice label { flex: 0 1 auto; }
+
+@media (min-width: 720px) {
+  .football .switches {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 32px;
+  }
 }
 
 /* The clock displays: each a column of its name and buttons, then its satellite, its
