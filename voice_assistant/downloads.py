@@ -49,6 +49,17 @@ logger = logging.getLogger(__name__)
 # are on the local network, and a couple of small requests a poll are nothing to either.
 POLL_EVERY = 15
 
+# Seconds between asks for SoulSync to start its wishlist again while a song waits, until
+# SoulSync has tried it once. A start asked for while a run is going does nothing - that run
+# took the wishlist as it was when it began - so a song asked for then waited for SoulSync's
+# own 30-minute timer, long past its time limit (live on 15 December). Asked again each
+# minute, the next run starts within a minute of that one ending. But SoulSync counts a start
+# as one by hand, which tries every stuck song on the wishlist again and clears their wait
+# between tries, so it's asked only until this song has been tried, never for the whole wait.
+# Nothing is put on the wishlist again, and an album is never asked for again: SoulSync gives
+# no ids for the tracks it queued, so whether it has tried them can't be told.
+WISHLIST_NUDGE_EVERY = 60
+
 # Seconds before the time limit, less a poll, at which Navidrome, still without a
 # download, is asked to scan its folders - once. Navidrome finds new files itself, so
 # this is only in case it hasn't. SoulSync's wishlist never says a song or album is
@@ -248,6 +259,11 @@ def _as_had(wanted: Wanted, found: List[Dict], heard_clean: Callable[[Dict], boo
         title, artist = album[0].get("album"), album[0].get("albumArtist")
     title = title or wanted.title
     return f"{title} by {artist}" if artist else title
+
+
+def _why(error: Exception) -> str:
+    """What went wrong, for the log: SoulSync's reason when it gave one, else the kind of error."""
+    return getattr(error, "reason", None) or type(error).__name__
 
 
 def _asked_ago(seconds: float) -> str:
@@ -987,6 +1003,7 @@ class Downloads:
         started = self._now()
         # What Navidrome is searched for, which for an album is what was asked for.
         sought = wanted
+        requested_at = 0.0
         try:
             if wanted.kind == "album":
                 had = self._had(library, wanted)
@@ -1014,6 +1031,8 @@ class Downloads:
                     # Every copy it has was heard clean - a yes to the explicit one. SoulSync's
                     # wishlist would drop a request as "already owned", so the clean copy is swapped.
                     return self._swap_had(wanted, sought, had, satellite)
+                # By the wall clock, which SoulSync's own stamp of a try is compared with.
+                requested_at = self._wall()
                 soulsync.request_song(request)
         except SoulSyncError as e:
             return self._tell(satellite, _couldnt(wanted, e.reason))
@@ -1025,6 +1044,9 @@ class Downloads:
 
         new: List[Dict] = []
         scanned = False
+        # A song's id on the wishlist, while it's still to be started again (see WISHLIST_NUDGE_EVERY).
+        nudging = str(request.track.get("id") or "") if isinstance(request, SongRequest) else ""
+        nudged, warned = self._now(), False
         while not self._wait(POLL_EVERY):
             limit = self._limit(wanted)
             if self._now() - started >= limit:
@@ -1034,7 +1056,12 @@ class Downloads:
             outcome = self._landed(wanted, sought, request, new, satellite)
             if outcome:
                 return self._tell(satellite, outcome)
-            why = None if scanned else self._scan_due(wanted, started, limit)
+            # Nova may have stopped while this poll was under way: then nothing more is asked.
+            if nudging and self._now() - nudged >= WISHLIST_NUDGE_EVERY and not self._stopping.is_set():
+                nudged = self._now()
+                keep, warned = self._nudge(soulsync, wanted, nudging, requested_at, warned)
+                nudging = nudging if keep else ""
+            why = None if scanned or self._stopping.is_set() else self._scan_due(wanted, started, limit)
             if why:
                 # Once only: a scan Navidrome refused - Nova's user not an admin - or
                 # one which didn't find it won't do better asked again.
@@ -1042,6 +1069,49 @@ class Downloads:
                 logger.info(f"{why}, so Navidrome is asked to scan")
                 library.start_scan()
         return ""
+
+    @staticmethod
+    def _nudge(soulsync: SoulSync, wanted: Wanted, track_id: str, requested_at: float,
+               warned: bool) -> Tuple[bool, bool]:
+        """
+        Asks SoulSync to start its wishlist again for a song (see WISHLIST_NUDGE_EVERY) -
+        unless it has tried the song since it was requested, or the song is off the wishlist,
+        which end the asking for good. A failure, to read the wishlist or to start it, never
+        ends the watch: the song is on the wishlist either way. A wishlist which can't be read
+        isn't started this time.
+
+        Args:
+            soulsync: The SoulSync the watch asked.
+            wanted: The song waited for, to name in the log.
+            track_id: The id it went on the wishlist with.
+            requested_at: When it was requested, by the wall clock, in seconds since the epoch.
+            warned: Whether this watch has logged a failure already, so it's logged once.
+
+        Returns:
+            Whether to ask again next time, and whether this watch has logged a failure.
+        """
+        try:
+            on_it, tried = soulsync.wishlist_tried(track_id)
+        except Exception as e:
+            if not warned:
+                logger.warning(f"SoulSync's wishlist couldn't be read for {wanted.name} ({_why(e)}), "
+                               f"so it isn't started again for now")
+            return True, True
+        if not on_it:
+            logger.info(f"{wanted.name} is off SoulSync's wishlist, so it isn't started again")
+            return False, warned
+        # SoulSync stamps a try to the second, so one in the very second it was asked for counts.
+        if tried is not None and tried >= int(requested_at):
+            logger.info(f"SoulSync has tried {wanted.name}, so its wishlist is left to its own runs")
+            return False, warned
+        try:
+            soulsync.process_wishlist()
+        except Exception as e:
+            if not warned:
+                logger.warning(f"SoulSync's wishlist couldn't be started again for {wanted.name} "
+                               f"({_why(e)}), so it waits for its next run")
+            return True, True
+        return True, warned
 
     def _name_as_found(self, asked: Wanted, found: Wanted):
         """

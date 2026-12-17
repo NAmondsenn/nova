@@ -2284,7 +2284,9 @@ function drawSongs() {
     list.replaceChildren(...shown.map(songRow));
   }
   list.hidden = !shown.length;
-  document.getElementById("more-songs").hidden = !NovaMusicSearch.hasMore(foundSongs.length);
+  const more = document.getElementById("more-songs");
+  more.hidden = !NovaMusicSearch.hasMore(foundSongs.length);
+  more.textContent = NovaMusicSearch.moreLabel(songsStart, foundSongs.length);
 }
 
 // A song's row: its cover, or a note of music until there is one, its title with any chips,

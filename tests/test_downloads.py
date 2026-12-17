@@ -20,7 +20,8 @@ from voice_assistant.actions import Action
 from voice_assistant.clean_ear import Verdict
 from voice_assistant.clean_store import CleanStore
 from voice_assistant.clean_swap import Ears, Outcome
-from voice_assistant.downloads import NOT_SET_UP, PHONE, POLL_EVERY, SCAN_AFTER, Downloads, Wanted, _bare_title
+from voice_assistant.downloads import (NOT_SET_UP, PHONE, POLL_EVERY, SCAN_AFTER, WISHLIST_NUDGE_EVERY, Downloads,
+                                      Wanted, _bare_title)
 from voice_assistant.navidrome import NavidromeLibrary
 from voice_assistant.soulsync import (KEY_REFUSED, MCP_OFF, NOT_ANSWERING, NOT_FOUND, AlbumRequest, SongRequest,
                                       SoulSync, SoulSyncError)
@@ -110,7 +111,7 @@ class FakeTime:
 class FakeSoulSync:
     """Stands in for SoulSync: records what it searches for and what it's asked for."""
 
-    def __init__(self, album=None, fail=None, song=None, wishlist_fail=None):
+    def __init__(self, album=None, fail=None, song=None, wishlist_fail=None, clock=None, nudge_fail=None):
         self.album = album or AlbumRequest(None, [], 3, 3)
         self.fail = fail
         # The song it finds - by default the one asked for, named as it was asked for.
@@ -119,6 +120,16 @@ class FakeSoulSync:
         self.found = None
         self.searched = []
         self.requested = []
+        # When the wishlist was asked to start again (process_wishlist), by the clock given, and
+        # what each of those asks raises instead.
+        self.clock = clock
+        self.nudges = []
+        self.nudge_fail = nudge_fail
+        # What reading the wishlist for a track gives - (on it, when last tried) or an exception
+        # raised - by the clock's time; on it and never tried unless a test says otherwise. Each
+        # read is noted as (track id, time).
+        self.wishlist = lambda now: (True, None)
+        self.read = []
 
     def _request(self, title, artist, answer):
         self.requested.append((title, artist))
@@ -141,6 +152,19 @@ class FakeSoulSync:
 
     def request_album(self, title, artist):
         return self._request(title, artist, self.album)
+
+    def process_wishlist(self):
+        self.nudges.append(self.clock.now() if self.clock else None)
+        if self.nudge_fail:
+            raise self.nudge_fail
+
+    def wishlist_tried(self, track_id):
+        now = self.clock.now() if self.clock else None
+        self.read.append((track_id, now))
+        answer = self.wishlist(now)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
 
 class FakeLibrary:
@@ -293,13 +317,13 @@ def watching(config, clock, said, ears, swapper, store):
     Makes Downloads which asks the fakes given, on the fake clock - with the settings given,
     if any - and hears and swaps with the test's ears and swapper, or without a swapper.
     """
-    def make(soulsync, library, settings=None, swapping=True):
+    def make(soulsync, library, settings=None, swapping=True, **more):
         def say(satellite, message):
             said.append((satellite, message))
             clock.said_at.append(clock.time)
 
         return Downloads(settings or config, say, soulsync=lambda: soulsync, library=lambda: library, now=clock.now,
-                         wait=clock.wait, ears=ears, swapper=swapper if swapping else None, store=store)
+                         wait=clock.wait, ears=ears, swapper=swapper if swapping else None, store=store, **more)
 
     return make
 
@@ -605,6 +629,126 @@ def test_the_time_limits_are_read_as_they_are_now(watching, config, clock, said)
     assert said[-1] == ("kitchen", "Gooba by 6ix9ine hasn't come down after 2 minutes. SoulSync may still get it: "
                                    "look in SoulSync.")
     assert 120 <= clock.given_up_at < 120 + POLL_EVERY
+
+
+# The wishlist started again while a song waits: a Get made while SoulSync's wishlist was
+# already running was left for its 30-minute timer, live on 15 December.
+
+def test_the_wishlist_is_started_again_about_once_a_minute_until_the_song_lands(watching, clock, said):
+    # Navidrome: nothing before, then nothing until the poll at five minutes.
+    soulsync = FakeSoulSync(clock=clock)
+    library = FakeLibrary(clock, songs=[[]] * (300 // POLL_EVERY) + [[GOOBA]])
+    downloads = watching(soulsync, library)
+
+    assert downloads._watch(GOOBA_WANTED, "kitchen") == "Gooba by 6ix9ine has been downloaded."
+    assert clock.said_at[-1] == 300
+    # A minute after the request, then each minute - never once it has landed.
+    assert soulsync.nudges == [WISHLIST_NUDGE_EVERY * n for n in range(1, 300 // WISHLIST_NUDGE_EVERY)]
+    # The song itself is never asked for again.
+    assert soulsync.requested == [("Gooba", "6ix9ine")]
+
+
+def test_the_wishlist_is_started_again_until_time_runs_out_and_not_after(watching, clock, said):
+    soulsync = FakeSoulSync(clock=clock)
+    downloads = watching(soulsync, FakeLibrary(clock))
+
+    downloads._watch(GOOBA_WANTED, "kitchen")
+
+    assert said[-1] == ("kitchen", "Gooba by 6ix9ine hasn't come down after 10 minutes. SoulSync may still get it: "
+                                   "look in SoulSync.")
+    assert soulsync.nudges == [WISHLIST_NUDGE_EVERY * n for n in range(1, 600 // WISHLIST_NUDGE_EVERY)]
+    assert soulsync.requested == [("Gooba", "6ix9ine")]
+
+
+@pytest.mark.parametrize("failure", [SoulSyncError(NOT_ANSWERING), RuntimeError("made-up")])
+def test_a_wishlist_that_cant_be_started_again_is_logged_once_and_the_song_still_waited_for(
+        watching, clock, said, caplog, failure):
+    soulsync = FakeSoulSync(clock=clock, nudge_fail=failure)
+    library = FakeLibrary(clock, songs=[[]] * (200 // POLL_EVERY) + [[GOOBA]])
+    downloads = watching(soulsync, library)
+
+    assert downloads._watch(GOOBA_WANTED, "kitchen") == "Gooba by 6ix9ine has been downloaded."
+    assert len(soulsync.nudges) == 3
+    assert caplog.text.count("couldn't be started again") == 1
+
+
+def test_an_albums_wishlist_isnt_started_again(watching, clock, said):
+    # SoulSync gives an album's queued tracks no ids, so whether it has tried them can't be told.
+    soulsync = FakeSoulSync(album=AlbumRequest(None, [], 3, 3), clock=clock)
+    library = FakeLibrary(clock, tracks=[[]] * (150 // POLL_EVERY) + [[DREAMS, GO_YOUR_OWN_WAY, THE_CHAIN]])
+    downloads = watching(soulsync, library)
+
+    assert downloads._watch(RUMOURS_WANTED, "kitchen") == "Rumours by Fleetwood Mac has been downloaded."
+    assert soulsync.nudges == [] and soulsync.read == []
+    assert soulsync.requested == [("Rumours", "Fleetwood Mac")]
+
+
+# A start counts as SoulSync's manual run, which retries every stuck track on the wishlist
+# at once, so the wishlist is started again only until SoulSync has tried this song once.
+WALL = 1_800_000_000.0
+
+
+def _walled(watching, clock, soulsync, library):
+    """Downloads on the fake clock, its wall clock WALL when the watch starts."""
+    return watching(soulsync, library, wall=lambda: WALL + clock.time)
+
+
+@pytest.mark.parametrize("tried,nudges", [
+    # Tried 100 seconds after it was requested: the read at 120 sees it, and that's the last.
+    (WALL + 100, [WISHLIST_NUDGE_EVERY]),
+    # SoulSync's timestamps are to the second, so one in the very second it was requested counts.
+    (WALL, [WISHLIST_NUDGE_EVERY]),
+    # Tried before it was requested - on the wishlist already, a 409 - isn't this request's try.
+    (WALL - 3600, [WISHLIST_NUDGE_EVERY * n for n in range(1, 300 // WISHLIST_NUDGE_EVERY)]),
+])
+def test_the_wishlist_is_started_again_only_until_soulsync_has_tried_the_song(watching, clock, said, tried,
+                                                                             nudges):
+    soulsync = FakeSoulSync(clock=clock)
+    soulsync.wishlist = lambda now: (True, None if now < 2 * WISHLIST_NUDGE_EVERY else tried)
+    library = FakeLibrary(clock, songs=[[]] * (300 // POLL_EVERY) + [[GOOBA]])
+    downloads = _walled(watching, clock, soulsync, library)
+
+    assert downloads._watch(GOOBA_WANTED, "kitchen") == "Gooba by 6ix9ine has been downloaded."
+    assert soulsync.nudges == nudges
+    # Read by the id it went on the wishlist with, and not again once it was tried.
+    assert {track_id for track_id, _ in soulsync.read} == {"made-up-track"}
+    if len(nudges) == 1:
+        assert [when for _, when in soulsync.read] == [WISHLIST_NUDGE_EVERY, 2 * WISHLIST_NUDGE_EVERY]
+
+
+def test_the_wishlist_is_started_again_only_while_the_song_is_on_it(watching, clock, said):
+    soulsync = FakeSoulSync(clock=clock)
+    soulsync.wishlist = lambda now: (now < 2 * WISHLIST_NUDGE_EVERY, None)
+    downloads = _walled(watching, clock, soulsync, FakeLibrary(clock))
+
+    downloads._watch(GOOBA_WANTED, "kitchen")
+
+    assert soulsync.nudges == [WISHLIST_NUDGE_EVERY]
+    assert len(soulsync.read) == 2
+
+
+def test_a_wishlist_that_cant_be_read_isnt_started_again_and_is_logged_once(watching, clock, said, caplog):
+    soulsync = FakeSoulSync(clock=clock)
+    soulsync.wishlist = lambda now: SoulSyncError(NOT_ANSWERING)
+    library = FakeLibrary(clock, songs=[[]] * (200 // POLL_EVERY) + [[GOOBA]])
+    downloads = _walled(watching, clock, soulsync, library)
+
+    assert downloads._watch(GOOBA_WANTED, "kitchen") == "Gooba by 6ix9ine has been downloaded."
+    assert soulsync.nudges == [] and len(soulsync.read) == 3
+    assert caplog.text.count("couldn't be read") == 1
+
+
+def test_nothing_is_asked_of_soulsync_or_navidrome_after_a_stop(watching, clock, said):
+    # Nova stops mid-wait; the watch's iteration then running starts neither the wishlist nor a scan.
+    soulsync = FakeSoulSync(clock=clock)
+    library = FakeLibrary(clock)
+    downloads = _walled(watching, clock, soulsync, library)
+    clock.later.append((WISHLIST_NUDGE_EVERY - POLL_EVERY, downloads.stop))
+
+    downloads._watch(GOOBA_WANTED, "kitchen")
+
+    assert soulsync.nudges == [] and soulsync.read == []
+    assert library.scans == []
 
 
 def test_a_song_is_looked_for_and_named_as_soulsync_found_it(watching, clock, said):

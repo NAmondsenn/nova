@@ -16,8 +16,9 @@ Music the user starts in Feishin himself counts as the satellite's music. A paus
 music for the rest of the house (has_music) if Feishin played within FRESH seconds and it hasn't
 been moved away since, so yesterday's queue left paused is never woken from another room.
 
-While Nova talks, Feishin is paused, and anything asked for meanwhile - music, a skip, going back -
-is kept and sent once it has finished, never under the reply. It has no set_share or asked_for: Feishin's audio isn't in
+While Nova talks, Feishin is paused. Songs asked for meanwhile are put in at once, left paused, so
+what Nova says is what Feishin did, and started once it has finished, never under the reply; a skip,
+going back or carrying on is kept and sent then. It has no set_share or asked_for: Feishin's audio isn't in
 the satellite's echo canceller's copy, so in an open conversation it stays paused to the end
 (see ActionExecutor._until_the_conversation_ends) rather than playing on quietly.
 """
@@ -98,6 +99,9 @@ class FeishinPlayer(NavidromeChooser):
         # Guards everything below. The satellite's states arrive on the link's thread; Feishin is
         # never asked anything while it's held, as that waits for the satellite.
         self._lock = threading.Lock()
+        # Held across each lot of songs sent (_send_now), so two never go in at once, one on top of the
+        # other. Taken before self._lock, never while it's held.
+        self._send_lock = threading.Lock()
         # The last state heard, when it was heard (for where Feishin has got to since), and when
         # Feishin was last heard playing.
         self._latest: Optional[Dict] = None
@@ -113,6 +117,12 @@ class FeishinPlayer(NavidromeChooser):
         self._interrupted = False
         self._resume_after = False
         self._kept: Optional[Callable[[], Optional[str]]] = None
+        # Songs asked for meanwhile, put in Feishin paused (see _send_now): whether they're going in now,
+        # whether they're in and wait to be started once Nova has finished, and whether a pause or a move
+        # away came while they went in, so they're left paused.
+        self._sending = False
+        self._waiting = False
+        self._cancelled = False
         # Skips and goings back asked for meanwhile, as (action, fields), done in turn after it.
         self._steps: List[Tuple[str, Dict]] = []
         # Whether songs are going into Feishin (see _send_queue), and whether it was paused meanwhile - by
@@ -386,9 +396,10 @@ class FeishinPlayer(NavidromeChooser):
 
     def pause_for_speech(self):
         """
-        Pauses Feishin while the assistant talks, if it's playing. Anything asked for meanwhile -
-        a song, a playlist, carrying on - is kept, and sent once the reply is over rather than
-        under it. Music the user had paused himself stays paused afterwards.
+        Pauses Feishin while the assistant talks, if it's playing. A song or a playlist asked for
+        meanwhile goes in at once, paused (see _send_now); carrying on, a skip or going back is kept.
+        Either is started once the reply is over rather than under it. Music the user had paused
+        himself stays paused afterwards.
         """
         state = self._state()
         with self._lock:
@@ -406,11 +417,21 @@ class FeishinPlayer(NavidromeChooser):
                 logger.warning(f"Couldn't pause Feishin for Nova to talk: {problem}")
 
     def resume_after_speech(self):
-        """Sends what was asked for while the assistant talked, or else carries on with what it paused."""
+        """
+        Starts Feishin again once the assistant has finished: carries on with what it paused, or the songs
+        put in paused meanwhile, after any skip or going back asked for meanwhile - or sends a bare "play"
+        kept until now.
+        """
         with self._lock:
             self._talking = False
+            if self._sending:
+                # Songs asked for meanwhile are still going in, paused: _send_now starts them once it has
+                # finished with them, with any skip asked for since, rather than this now under the rest
+                # going in, or the old queue just before they replace it.
+                self._kept, self._resume_after = None, False
+                return
             kept, resume, steps = self._kept, self._resume_after, self._steps
-            self._kept, self._resume_after, self._steps = None, False, []
+            self._kept, self._resume_after, self._steps, self._waiting = None, False, [], False
             if resume and kept is None and not steps and self._loading:
                 # Carried on once they're in, from the song asked for, rather than now from the first.
                 self._load_stopped = False
@@ -431,11 +452,11 @@ class FeishinPlayer(NavidromeChooser):
         into the open microphone (see ActionExecutor._until_the_conversation_ends).
 
         Returns:
-            True when it waits for resume_after_speech: a request kept while Nova talks, or Feishin
-            playing, which is paused now to carry on then. False with nothing to keep.
+            True when it waits for resume_after_speech: songs put in paused or a request kept while Nova
+            talks, or Feishin playing, which is paused now to carry on then. False with nothing to keep.
         """
         with self._lock:
-            if self._kept is not None:
+            if self._kept is not None or self._waiting:
                 return True
         state = self._state()
         if state is None or not state["playing"]:
@@ -452,7 +473,8 @@ class FeishinPlayer(NavidromeChooser):
     def cancel_resume(self):
         """Keeps Feishin paused once the assistant has finished - it was asked to pause - and drops anything kept."""
         with self._lock:
-            self._resume_after = False
+            self._resume_after = self._waiting = False
+            self._cancelled = True
             self._kept = None
             self._steps = []
 
@@ -535,7 +557,8 @@ class FeishinPlayer(NavidromeChooser):
             position = self._place(latest if same_song else state) if playing_found else 0.0
             self._moved_away = True
             # Nothing's left here to carry on after the reply, to have been playing, or to have been asked for.
-            self._resume_after = self._interrupted = False
+            self._resume_after = self._interrupted = self._waiting = False
+            self._cancelled = True
             self._kept = None
             self._steps = []
         logger.info(f"Handed Feishin's music over ({len(songs)} songs)")
@@ -545,7 +568,7 @@ class FeishinPlayer(NavidromeChooser):
     def take_over(self, state: Dict) -> Dict:
         """
         Plays what another player handed over in Feishin, from the same place, with its repeat and
-        shuffle - once the assistant has finished talking, if it's talking now.
+        shuffle - put in now, and started once the assistant has finished talking, if it's talking now.
 
         Args:
             state: What the other player's hand_over gave.
@@ -567,8 +590,8 @@ class FeishinPlayer(NavidromeChooser):
             return {"success": False, "message": "There's nothing to play."}
         repeat, shuffle = state.get("repeat"), bool(state.get("shuffle"))
 
-        def start() -> Optional[str]:
-            problem = self._send_queue(ids, index, position)
+        def start(paused: bool) -> Optional[str]:
+            problem = self._send_queue(ids, index, position, paused)
             if problem:
                 return problem
             # The music has moved even if these don't take, so they're only noted.
@@ -578,7 +601,7 @@ class FeishinPlayer(NavidromeChooser):
                 logger.warning("Couldn't set Feishin's shuffle to the music's")
             return None
 
-        problem = self._send_or_keep(start)
+        problem = self._send_now(start)
         if problem:
             return {"success": False, "message": problem}
         return {"success": True, "message": "Playing"}
@@ -745,22 +768,67 @@ class FeishinPlayer(NavidromeChooser):
         """The reply, if Feishin did it, else what went wrong."""
         return {"success": False, "message": problem} if problem else reply
 
-    def _send_or_keep(self, send: Callable[[], Optional[str]]) -> Optional[str]:
+    def _send_now(self, send: Callable[[bool], Optional[str]]) -> Optional[str]:
         """
-        Sends something which starts music now - or, while the assistant talks, keeps it for
-        resume_after_speech, so it doesn't start under the reply.
+        Puts songs in Feishin at once, so what the assistant says is what Feishin did, never that it's
+        playing when Feishin couldn't. While the assistant talks they go in paused, and are started by
+        resume_after_speech once it has finished rather than under the reply. Music asked for is what
+        plays then, so a request or a skip kept before it is dropped. One lot of songs goes in at a
+        time, so a second waits for the first rather than landing among it.
+
+        Args:
+            send: Puts the songs in, left paused if it's given True; says what went wrong, or None.
 
         Returns:
-            What send said went wrong, or None - always None when it's kept.
+            What went wrong, or None once the songs are in.
         """
-        if self._keep_if_talking(send):
-            return None
-        return send()
+        with self._send_lock:
+            with self._lock:
+                talking = self._talking
+                if talking:
+                    self._sending, self._cancelled = True, False
+                    self._kept, self._steps = None, []
+            if not talking:
+                return send(False)
+            try:
+                problem = send(True)
+            except BaseException:
+                with self._lock:
+                    self._sending = False
+                raise
+            with self._lock:
+                self._sending = False
+                if problem:
+                    # Feishin may have lost its queue part way, so nothing is started after the reply,
+                    # which says what went wrong.
+                    self._resume_after = False
+                    self._steps = []
+                    return problem
+                if self._cancelled:
+                    # Paused or moved away while they went in (cancel_resume, hand_over): left paused.
+                    return None
+                if self._talking:
+                    self._waiting = self._resume_after = True
+                    return None
+                steps, self._steps = self._steps, []
+            # The assistant finished while they went in, so nothing else will start them.
+            for action, fields in steps:
+                problem = problem or self._ask(action, **fields)
+            with self._lock:
+                if self._cancelled:
+                    return problem
+                if self._talking:
+                    # Talking again already: started once that has finished instead.
+                    self._waiting = self._resume_after = True
+                    return problem
+            return problem or self._ask("resume")
 
     def _keep_if_talking(self, send: Callable[[], Optional[str]]) -> bool:
         """
-        Keeps send for resume_after_speech while the assistant talks, saying whether it did. Music asked for
-        is what plays then, so a skip or going back kept before it is dropped.
+        Keeps send for resume_after_speech while the assistant talks, saying whether it did - for a bare
+        "play" (_carry_on_later), which can't go in paused as songs can: there's no opening Feishin or
+        carrying on its queue without it playing. Music asked for is what plays then, so a skip or going
+        back kept before it is dropped.
         """
         with self._lock:
             if self._talking:
@@ -811,27 +879,28 @@ class FeishinPlayer(NavidromeChooser):
         return self._send_queue([song["id"] for song in songs if song.get("id")], 0, 0.0)
 
     def _play_songs(self, ids: List[str]) -> Optional[str]:
-        """Replaces Feishin's queue with these songs, from the first - or keeps them, as _send_or_keep."""
-        return self._send_or_keep(lambda: self._send_queue(ids, 0, 0.0))
+        """Replaces Feishin's queue with these songs, from the first - paused while the assistant talks, as _send_now."""
+        return self._send_now(lambda paused: self._send_queue(ids, 0, 0.0, paused))
 
-    def _send_queue(self, ids: List[str], index: int, position: float) -> Optional[str]:
+    def _send_queue(self, ids: List[str], index: int, position: float, paused: bool = False) -> Optional[str]:
         """
         Puts these songs in Feishin in place of its queue, and plays from the one at the index, this
         many seconds in. A line on the link carries at most FEISHIN_CHUNK songs, so a longer queue
         goes as the first chunk from its start, the rest added a chunk at a time, then a jump to the
         song, a seek and carrying on. Starting further on than the first song, Feishin is kept
         paused from the moment it has that first song until then, so the first never plays while
-        the rest go in (see FeishinRemote._play_songs).
+        the rest go in (see FeishinRemote._play_songs). With paused, Feishin is left paused at the
+        song once they're all in, for the assistant to finish talking first.
 
         Returns:
-            None once it's playing, else what to say. Once Feishin has the first chunk, a chunk which
+            None once it's playing (or in, with paused), else what to say. Once Feishin has the first chunk, a chunk which
             couldn't be added is only noted, unless the song to start at was in it - then Feishin is
             left paused.
         """
         with self._lock:
             self._loading, self._load_stopped = True, False
         try:
-            problem = self._load(ids, index, position)
+            problem = self._load(ids, index, position, paused)
         finally:
             with self._lock:
                 self._loading = False
@@ -840,11 +909,12 @@ class FeishinPlayer(NavidromeChooser):
                 self._moved_away = False
         return problem
 
-    def _load(self, ids: List[str], index: int, position: float) -> Optional[str]:
+    def _load(self, ids: List[str], index: int, position: float, paused: bool) -> Optional[str]:
         """_send_queue's sending, while it's marked as loading."""
         if len(ids) <= FEISHIN_CHUNK:
-            return self._ask("play_songs", SONGS_WAIT, ids=ids, index=index, position=position)
-        held = index > 0 or position > 0
+            return self._ask("play_songs", SONGS_WAIT, ids=ids, index=index, position=position,
+                             **({"paused": True} if paused else {}))
+        held = paused or index > 0 or position > 0
         problem = self._ask("play_songs", SONGS_WAIT, ids=ids[:FEISHIN_CHUNK], index=0, position=0.0,
                             **({"paused": True} if held else {}))
         if problem:
@@ -868,9 +938,9 @@ class FeishinPlayer(NavidromeChooser):
             logger.warning(f"Feishin plays, but not from where it was to: {problem}")
         with self._lock:
             stopped = self._load_stopped
-        if stopped:
-            # Paused meanwhile, by the user or for Nova talking (which carries it on after): said again,
-            # as the jump may have started it.
+        if stopped or paused:
+            # Paused meanwhile, by the user or for Nova talking (which carries it on after), or to be left
+            # paused: said again, as the jump may have started it.
             if self._ask("pause"):
                 logger.warning("Couldn't keep Feishin paused once its songs were in")
         elif held:
