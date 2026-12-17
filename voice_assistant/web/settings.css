@@ -2580,7 +2580,8 @@ p.login { color: var(--moon); }
 /* The Updates section: each machine as a row - its name, its commit and date, and how its update
    is, with a command to run in a line of its own - and under them the button and when the last
    update was. The commands wrap at their spaces rather than push the row wider than a phone, each
-   word kept whole, and a word too long for the line scrolls sideways. */
+   word kept whole - and a word wider than the box, as a path is on a phone, breaks inside itself, so
+   its end is never out of sight. */
 .updates li { align-items: flex-start; padding: 13px 16px; }
 
 .updates .detail {
@@ -2620,11 +2621,14 @@ p.login { color: var(--moon); }
   color: var(--moon);
   font-family: ui-monospace, Menlo, Consolas, monospace;
   font-size: 14px;
-  overflow-x: auto;
   user-select: all;
 }
 
-.updates .command code span { white-space: nowrap; }
+.updates .command code span {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
 
 .updates .command .button {
   min-width: 44px;

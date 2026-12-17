@@ -306,7 +306,7 @@ test("a command line's Copy puts the command on the clipboard", async () => {
   assert.equal(copy.textContent, "Copied");
 });
 
-test("a command breaks only at its spaces, each word kept whole and one too long for the line scrolling", () => {
+test("a command breaks at its spaces, each word kept whole, and one wider than its box breaks inside itself and never scrolls", () => {
   // On a phone the PC's command broke after its hyphen, as "-" and "Confirm:$false" on two lines,
   // which reads as "- Confirm" to someone typing it from the screen.
   const command = "Unregister-ScheduledTask 'Nova update' -Confirm:$false";
@@ -318,9 +318,16 @@ test("a command breaks only at its spaces, each word kept whole and one too long
   assert.equal(all(code, "span").map((word) => word.textContent).join("|"),
                "Unregister-ScheduledTask|'Nova|update'|-Confirm:$false");
   const rule = (selector) => STYLE.match(new RegExp(`\\n${selector.replace(/\./g, "\\.")} \\{([^}]*)\\}`))[1];
-  assert.match(rule(".updates .command code span"), /white-space: nowrap;/);
-  assert.match(rule(".updates .command code"), /overflow-x: auto;/);
-  assert.doesNotMatch(rule(".updates .command code"), /overflow-wrap: anywhere;/);
+  // A word wider than the box scrolled sideways inside it, so on a phone "bash /home/nova/Home-Assistant/
+  // setup.sh" ended at "se", with the file's name out of sight. It goes on to the next line instead, as a
+  // line under Set-up does: the two kinds of box on the page are drawn by one rule each, with the same words.
+  const word = rule(".updates .command code span");
+  assert.match(word, /display: inline-block;/);
+  assert.match(word, /max-width: 100%;/);
+  assert.match(word, /overflow-wrap: anywhere;/);
+  assert.doesNotMatch(word, /nowrap/);
+  assert.doesNotMatch(rule(".updates .command code"), /overflow-x/);
+  assert.equal(word.replace(/\s+/g, " "), rule(".set-up .command code span").replace(/\s+/g, " "));
 });
 
 test("Last updated gives the time as the page gives others, and nothing without an outcome", () => {
