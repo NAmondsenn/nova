@@ -1258,7 +1258,7 @@ def test_the_music_buttons_go_through_the_same_actions_as_asking_out_loud(files)
 
 
 def test_play_on_the_page_says_what_it_cant_find_and_offers_no_download(files, make_config, monkeypatch):
-    # Nobody's listening for a yes to "Do you want me to download it?" on the page.
+    # Nobody's listening for a yes to "Want me to download it?" on the page.
     class NotInNavidrome(FakePlayer):
         def play(self, query=None, search_type=None):
             return {"success": False, "message": f"I couldn't find {query} on Navidrome.", "missing": True}

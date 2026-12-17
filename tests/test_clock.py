@@ -303,8 +303,8 @@ def test_listing_or_cancelling_a_private_reminder_keeps_its_time_from_claude(mak
 
     assert clock.cancel_timer("pizza") == {"success": True, "message": f"Reminder for {pizza_at} cancelled."}
     asked = clock.cancel_timer("the bins reminder")
-    assert asked["message"] == f"You only have the Leave for Work reminder for {leave_at}. Do you want me to cancel that?"
-    assert asked["told_claude"] == "You only have the Leave for Work reminder. Do you want me to cancel that?"
+    assert asked["message"] == f"You only have the Leave for Work reminder for {leave_at}. Want me to cancel that?"
+    assert asked["told_claude"] == "You only have the Leave for Work reminder. Want me to cancel that?"
 
     clock.set_timer(5400, label="Leave for Work", is_reminder=True, private=True)
     both = clock.cancel_timer("leave for work")
@@ -382,7 +382,7 @@ def test_cancelling_something_that_doesnt_exist_asks_about_the_only_timer(make_c
     result = clock.cancel_timer(label="pizza")
 
     assert result["message"].startswith("You only have the 10 minute timer")
-    assert result["message"].endswith("Do you want me to cancel that?")
+    assert result["message"].endswith("Want me to cancel that?")
     assert len(clock._timers) == 1
 
 
@@ -391,7 +391,7 @@ def test_cancelling_an_alarm_that_doesnt_exist_asks_about_the_only_one(make_cloc
     clock.set_alarm(7, 0)
     result = clock.cancel_alarm(label="9pm")
 
-    assert result["message"] == "You only have the 7:00 AM alarm. Do you want me to cancel that?"
+    assert result["message"] == "You only have the 7:00 AM alarm. Want me to cancel that?"
     assert len(clock._alarms) == 1
 
 

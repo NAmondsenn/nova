@@ -67,7 +67,7 @@ COULDNT_DO = "I couldn't do that."
 # A routine's steps by their place, as said when one of them fails - routines.MOST_STEPS of them.
 STEP_PLACES = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth")
 
-# The whole of what may be said back to "Do you want me to download it?" to do it, and to leave it. Not
+# The whole of what may be said back to "Want me to download it?" to do it, and to leave it. Not
 # Clock.answer_to_offer, which takes "stop", "cancel" or "thanks" for a yes - harmless for a
 # reminder, but for a download it'd start one - and "yes" with a request after it ("yes, play
 # music") for one too. Anything else is a fresh request, and nothing is pressed.
@@ -273,7 +273,7 @@ class Conversation:
         """
         timeline = timeline or Timeline()
 
-        # Answering "Want a reminder?" or "Do you want me to download it?" - read before
+        # Answering "Want a reminder?" or "Want me to download it?" - read before
         # anything else, the follow-up window's going straight to Claude included, and only
         # once: whatever's said next drops it. Only a yes runs it, and as Nova's own action,
         # never the model's. A question with set answers ("The microphone or the sound?") runs the
@@ -498,7 +498,7 @@ class Conversation:
                 and self.clock.is_ringing(satellite=self._heard_here()) and not response_text.rstrip().endswith("?")):
             self.reminder_offered = True
             self.reminder_answer_pending = True
-            response_text = f"{response_text} Also, your {reminder} reminder is still going. Shall I turn it off?".strip()
+            response_text = f"{response_text} Also, your {reminder} reminder is still going. Want me to turn it off?".strip()
 
         if not response_text:
             # A download asked for says nothing until SoulSync has it, but Claude is still
@@ -756,7 +756,7 @@ def _lone_word(text: str) -> bool:
 
 def agreed(text: str) -> Optional[bool]:
     """
-    Whether what was said back to a question that asks first - "Do you want me to download it?" - agreed.
+    Whether what was said back to a question that asks first - "Want me to download it?" - agreed.
 
     Args:
         text: What the user said, e.g. "Nova, yes please."
@@ -814,7 +814,7 @@ def _only_question(reply: str, results: List[ActionResult]) -> Union[Action, Cho
     """
     What a yes (or, for a Choice, each answer) to the reply would do - only when exactly one result asks first and its
     question is the whole of what's asked: the reply's last sentence, with no other ending
-    "?". "Do you want me to download it? Which light?" asks two things, so a yes does neither.
+    "?". "Want me to download it? Which light?" asks two things, so a yes does neither.
 
     Args:
         reply: The whole reply, as it's said.

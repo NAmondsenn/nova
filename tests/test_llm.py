@@ -96,7 +96,7 @@ def test_a_download_is_an_album_only_when_asked_for_by_name(llm):
 
 
 GOOBA_DOWNLOAD = {"query": "Gooba by 6ix9ine", "search_type": "track"}
-OFFERED_GOOBA = "I don't have Gooba by 6ix9ine. Do you want me to download it?"
+OFFERED_GOOBA = "I don't have Gooba by 6ix9ine. Want me to download it?"
 
 
 @pytest.mark.parametrize("said", ["download gooba by 6ix9ine", "Get me Gooba.", "yeah, download it",
@@ -108,7 +108,7 @@ def test_a_download_asked_for_in_words_is_claudes_to_make(llm, said):
 
 @pytest.mark.parametrize("said", ["okay", "okay thanks", "go on then", "budget", "forget it", "together", "yes"])
 def test_a_download_not_asked_for_in_words_is_only_offered(llm, said):
-    # "okay" to "Do you want me to download it?" isn't a plain yes, so it reaches Claude - which
+    # "okay" to "Want me to download it?" isn't a plain yes, so it reaches Claude - which
     # downloading on it would make the strict yes worth nothing.
     llm.history = [{"user": "play gooba by 6ix9ine", "assistant": OFFERED_GOOBA}]
     llm.client = FakeClient(_reply("Okay.", _tool("download_music", **GOOBA_DOWNLOAD)))
@@ -136,8 +136,8 @@ def test_a_download_asked_for_in_the_exchange_before_is_claudes_to_make(llm):
 
 
 @pytest.mark.parametrize("asked, offer", [
-    ("play get lucky by daft punk", "I don't have Get Lucky by Daft Punk. Do you want me to download it?"),
-    ("get me get lucky", "You've only got a clean version of Get Lucky. Do you want me to download the explicit one?"),
+    ("play get lucky by daft punk", "I don't have Get Lucky by Daft Punk. Want me to download it?"),
+    ("get me get lucky", "You've only got a clean version of Get Lucky. Want me to download the explicit one?"),
 ])
 def test_the_request_which_made_an_offer_doesnt_count_for_its_answer(llm, asked, offer):
     # "get" in a song's name, or in the request itself, mustn't make "okay" to the offer a yes.

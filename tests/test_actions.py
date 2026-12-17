@@ -3175,7 +3175,7 @@ def test_play_offers_a_download_for_something_navidrome_hasnt_got(make_executor,
     player = FakeNavidromePlayer(missing=True)
     result = make_executor(player, downloads=downloads).execute(GOOBA_PLAYED)
 
-    assert (result.ok, result.say) == (True, "I don't have Gooba by 6ix9ine. Do you want me to download it?")
+    assert (result.ok, result.say) == (True, "I don't have Gooba by 6ix9ine. Want me to download it?")
     assert result.ask_first == Action("request_download", {"query": "Gooba by 6ix9ine", "search_type": "track"})
     assert player.played == [("Gooba by 6ix9ine", "track")] and downloads.started == []
 
@@ -3291,7 +3291,7 @@ def test_a_download_claude_wasnt_asked_for_in_words_is_only_offered(make_executo
     # Nova's own, in place of Claude's download_music - see LLMHandler.process_query.
     result = executor.execute(Action("offer_download", {"query": "Gooba by 6ix9ine", "search_type": "track"}))
 
-    assert (result.ok, result.say) == (True, "I don't have Gooba by 6ix9ine. Do you want me to download it?")
+    assert (result.ok, result.say) == (True, "I don't have Gooba by 6ix9ine. Want me to download it?")
     assert result.ask_first == Action("request_download", {"query": "Gooba by 6ix9ine", "search_type": "track"})
     assert downloads.started == []
 

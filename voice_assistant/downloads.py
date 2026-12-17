@@ -85,8 +85,8 @@ NOTHING_WAITING = "Nothing is downloading."
 
 # The questions which end an offer to download. LLMHandler._asked_to_download reads them,
 # as the request which made an offer - "play Get Lucky" - never makes its answer a yes.
-DOWNLOAD_IT = "Do you want me to download it?"
-DOWNLOAD_EXPLICIT = "Do you want me to download the explicit one?"
+DOWNLOAD_IT = "Want me to download it?"
+DOWNLOAD_EXPLICIT = "Want me to download the explicit one?"
 OFFERS = (DOWNLOAD_IT, DOWNLOAD_EXPLICIT)
 
 # What can be offered after "play X" finds nothing - a song, or an album. None is a song,

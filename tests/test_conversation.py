@@ -596,7 +596,7 @@ def test_a_quiet_reminder_is_offered_once_and_the_answer_heard():
     conversation = _conversation(clock=clock, llm=llm, ringing=ringing)
 
     reply = conversation.handle("what time is it")
-    assert reply.say == "It's 7:36 PM. Also, your walk the dogs reminder is still going. Shall I turn it off?"
+    assert reply.say == "It's 7:36 PM. Also, your walk the dogs reminder is still going. Want me to turn it off?"
     assert reply.listen_again
 
     # "No" here means leave it, where said to something ringing it means stop.
@@ -1615,7 +1615,7 @@ def test_speech_from_whats_playing_heard_before_the_answer_about_a_reminder_leav
     llm = FakeLLM(_answer("It's 7:36 PM."), NOT_FOR_ME)
     ringing = {"insistent": False, "insistent_entries": [], "reminder": "walk the dogs", "reminder_sounding": False}
     conversation = _conversation(clock=clock, llm=llm, ringing=ringing, playing=lambda: ["Firefox"])
-    assert conversation.handle("what time is it").say.endswith("Shall I turn it off?")
+    assert conversation.handle("what time is it").say.endswith("Want me to turn it off?")
     assert conversation.handle("He was never going to make it.", follow_up=True).not_for_me
     # Still "leave it" - where a "no" said to something ringing, with no question asked, stops it.
     assert conversation.handle("no", follow_up=True).say == "Okay, I'll leave it."
@@ -1783,7 +1783,7 @@ def downloading(download_settings):
 def test_yes_to_a_download_offer_requests_it_and_says_nothing_yet(downloading):
     conversation, downloads, llm = downloading()
     reply = conversation.handle("play Gooba by 6ix9ine")
-    assert (reply.say, reply.listen_again) == ("I don't have Gooba by 6ix9ine. Do you want me to download it?", True)
+    assert (reply.say, reply.listen_again) == ("I don't have Gooba by 6ix9ine. Want me to download it?", True)
     assert downloads.requested == []
 
     reply = conversation.handle("yes please", follow_up=True)
@@ -1919,7 +1919,7 @@ class FakeClaude:
 
 
 GOOBA_TRACK = {"query": "Gooba by 6ix9ine", "search_type": "track"}
-OFFERED_GOOBA = "I don't have Gooba by 6ix9ine. Do you want me to download it?"
+OFFERED_GOOBA = "I don't have Gooba by 6ix9ine. Want me to download it?"
 
 
 @pytest.fixture
@@ -1977,7 +1977,7 @@ def test_anything_but_a_plain_yes_to_the_offer_only_asks_again_whatever_claude_c
 
 def test_get_in_the_songs_name_doesnt_make_okay_a_yes(downloading_with_claude):
     get_lucky = {"query": "Get Lucky by Daft Punk", "search_type": "track"}
-    offered = "I don't have Get Lucky by Daft Punk. Do you want me to download it?"
+    offered = "I don't have Get Lucky by Daft Punk. Want me to download it?"
     conversation, downloads, llm = downloading_with_claude(("Okay.", ("play_music", get_lucky)),
                                                            ("Okay.", ("download_music", get_lucky)))
     assert conversation.handle("play Get Lucky by Daft Punk").say == offered

@@ -432,7 +432,7 @@ class LLMHandler:
         Rumours" - in what they just said or in the exchange before it, so "Gooba"
         answering "What would you like me to download?" still counts.
 
-        Without it, anything said back to "Do you want me to download it?" which isn't a
+        Without it, anything said back to "Want me to download it?" which isn't a
         plain yes - "okay", or a "yes" after the follow-up window ran out - would reach
         Claude, which could take it for one and download. The assistant's own words never
         count, as they ask the question. Nor does an exchange which ended in an offer: its

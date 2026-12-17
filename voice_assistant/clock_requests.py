@@ -345,8 +345,8 @@ class ClockRequests:
                 return self._kept_private({"success": False,
                                            "message": f"You only have the {self._describe(timer)} for "
                                                       f"{self._spoken_due(timer['due_at'])}. "
-                                                      f"Do you want me to cancel that?"},
-                                          f"You only have the {self._describe(timer)}. Do you want me to cancel that?",
+                                                      f"Want me to cancel that?"},
+                                          f"You only have the {self._describe(timer)}. Want me to cancel that?",
                                           [timer])
 
             return {"success": False, "message": f"I couldn't find a timer for {label}."}
@@ -739,7 +739,7 @@ class ClockRequests:
                     only = next(iter(self._alarms.values()))
                     return {"success": False,
                             "message": f"You only have the {self._describe_alarm(only)}. "
-                                       f"Do you want me to cancel that?"}
+                                       f"Want me to cancel that?"}
 
                 if not matches:
                     return {"success": False, "message": f"I couldn't find an alarm for {label}."}

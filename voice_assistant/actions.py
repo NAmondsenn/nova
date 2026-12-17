@@ -291,7 +291,7 @@ class ActionResult:
         told_claude: What Claude is given in place of what a private answer says, when the
             answer has its own - a list of timers without a private reminder's time - or None.
         ask_first: What to do if the user says yes to the question it asks - downloading,
-            after "Do you want me to download it?" - or a Choice, for a question with set
+            after "Want me to download it?" - or a Choice, for a question with set
             answers ("The microphone or the sound?"), or None (see Conversation.handle).
         after_said: Something to do once the reply has been said, not before - putting the PC
             to sleep, so "Putting your PC to sleep." is heard - or None. Gives {"success",
@@ -1256,7 +1256,7 @@ class ActionExecutor:
         return self.downloads.request(query, search_type, self.satellite, ended=self.noted)
 
     # Run in place of Claude's download_music when the user's own words never asked for a
-    # download (see LLMHandler.process_query) - "okay" to "Do you want me to download it?"
+    # download (see LLMHandler.process_query) - "okay" to "Want me to download it?"
     # isn't a plain yes, so it's asked again rather than taken for one.
     @tool(
         "Offer to download a song or album, for a plain yes.",

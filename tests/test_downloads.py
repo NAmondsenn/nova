@@ -1689,7 +1689,7 @@ def test_a_yes_to_an_albums_explicit_tracks_swaps_each_track_heard_clean(watchin
 
 
 def test_an_album_had_but_not_asked_for_in_words_is_only_said_to_be_got(watching, set_up, clock):
-    # "I don't have X. Do you want me to download it?" would be untrue of an album Navidrome has some of.
+    # "I don't have X. Want me to download it?" would be untrue of an album Navidrome has some of.
     soulsync = FakeSoulSync()
     downloads = watching(soulsync, FakeLibrary(clock, tracks=[[DREAMS, GO_YOUR_OWN_WAY]]), set_up)
 
@@ -1706,7 +1706,7 @@ def test_only_a_clean_copy_had_offers_the_explicit_one(watching, set_up, clock, 
     reply = downloads.download("Gooba by 6ix9ine", "track", "kitchen")
 
     assert reply == {"success": True, "message": "You only have a clean version of Gooba by 6ix9ine. "
-                                                "Do you want me to download the explicit one?",
+                                                "Want me to download the explicit one?",
                      "ask_first": GOOBA_REQUEST}
     assert soulsync.requested == [] and _watches() == []
 
@@ -1720,7 +1720,7 @@ SICKO_MODE = {"id": "s1", "title": "SICKO MODE", "artist": "Travis Scott", "albu
     # Never heard: had, whatever its album calls it.
     (None, {"success": True, "message": "You already have SICKO MODE by Travis Scott."}),
     ("clean", {"success": True, "message": "You only have a clean version of SICKO MODE by Travis Scott. "
-                                           "Do you want me to download the explicit one?",
+                                           "Want me to download the explicit one?",
                "ask_first": Action("request_download", {"query": "SICKO MODE by Travis Scott", "search_type": None})}),
 ])
 def test_whats_had_is_judged_by_what_was_heard_not_by_its_name(watching, set_up, clock, store, kind, reply):
@@ -1763,7 +1763,7 @@ def test_an_album_with_a_clean_track_in_every_edition_offers_the_explicit_one(wa
     reply = downloads.download("Rumours by Fleetwood Mac", "album", "kitchen")
 
     assert reply["message"] == ("You only have a clean version of Rumours by Fleetwood Mac. "
-                                "Do you want me to download the explicit one?")
+                                "Want me to download the explicit one?")
     assert reply["ask_first"] == Action("request_download",
                                         {"query": "Rumours by Fleetwood Mac", "search_type": "album"})
 
@@ -1862,11 +1862,11 @@ def test_a_download_not_asked_for_in_words_is_offered_instead(watching, set_up, 
     downloads = watching(soulsync, FakeLibrary(clock, songs=[[], [GOOBA_CLEAN], [GOOBA]]), set_up)
 
     assert downloads.download("Gooba by 6ix9ine", "track", "kitchen", asked=False) == {
-        "success": True, "message": "I don't have Gooba by 6ix9ine. Do you want me to download it?",
+        "success": True, "message": "I don't have Gooba by 6ix9ine. Want me to download it?",
         "ask_first": GOOBA_REQUEST}
     # Looked for first, as for "download X".
     assert downloads.download("Gooba by 6ix9ine", "track", "kitchen", asked=False)["message"] == (
-        "You only have a clean version of Gooba by 6ix9ine. Do you want me to download the explicit one?")
+        "You only have a clean version of Gooba by 6ix9ine. Want me to download the explicit one?")
     assert downloads.download("Gooba by 6ix9ine", "track", "kitchen", asked=False)["message"] == (
         "You already have Gooba by 6ix9ine.")
     assert soulsync.requested == [] and _watches() == []
@@ -1886,11 +1886,11 @@ def test_the_offer_is_only_for_a_song_or_album_and_can_be_switched_off(watching,
     downloads = watching(FakeSoulSync(), FakeLibrary(clock), set_up)
 
     assert downloads.offer("Gooba by 6ix9ine", "track") == {
-        "success": True, "message": "I don't have Gooba by 6ix9ine. Do you want me to download it?",
+        "success": True, "message": "I don't have Gooba by 6ix9ine. Want me to download it?",
         "ask_first": GOOBA_REQUEST}
     assert downloads.offer("Rumours by Fleetwood Mac", "album")["ask_first"] == Action(
         "request_download", {"query": "Rumours by Fleetwood Mac", "search_type": "album"})
-    assert downloads.offer("Gooba", None)["message"] == "I don't have Gooba. Do you want me to download it?"
+    assert downloads.offer("Gooba", None)["message"] == "I don't have Gooba. Want me to download it?"
     assert downloads.offer("Fleetwood Mac", "artist") is None and downloads.offer("jazz", "playlist") is None
     assert downloads.offer(None, None) is None
 
