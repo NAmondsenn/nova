@@ -933,9 +933,12 @@ def update_clone(tmp_path, change=None):
     git(clone, "init", "-q", "-b", "main")
     files = {"update.sh": UPDATE.read_text(), "setup.sh": SETUP.read_text() + SETUP_TAIL,
              "requirements-backend.txt": "brain==1\n", "requirements.lock": "satellite==1\n",
-             "requirements.txt": "satellite\n", "file": "before\n"}
+             "requirements.txt": "satellite\n", "file": "before\n",
+             # What update.sh sources when it fetches code itself, a run by hand: no caller's.
+             "scripts/update_target.sh": (ROOT / "scripts" / "update_target.sh").read_text()}
     files.update({name: "[Unit]\n" for name in UNIT_FILES})
     for name, text in files.items():
+        (clone / name).parent.mkdir(exist_ok=True)
         (clone / name).write_text(text)
     git(clone, "add", "-A")
     git(clone, "commit", "-q", "-m", "before")
@@ -1621,3 +1624,149 @@ def test_a_release_which_fails_a_step_is_taken_back_and_tried_again_at_the_next_
     # And pressed again once there, it is current.
     process, folder, status = run_brain_script(tmp_path, clone)
     assert (status["state"], status["newest"]) == ("current", "1.0.0")
+
+
+# update.sh by hand, following releases
+
+# The stand-in venv Python, which answers what update_target.sh asks of the settings as a real one.
+READS_SETTINGS = f'#!/bin/bash\n[ "$1" != -I ] || exec "{sys.executable}" "$@"\n' + STAND_IN_PYTHON.split("\n", 1)[1]
+
+
+def by_hand(tmp_path, releases, settings="updates:\n  follow: releases\n", change=None, role="brain", **stubs):
+    """
+    An install to update by hand: a clone of a scratch origin (two commits of this tree's update.sh
+    and setup.sh, the clone on the second) whose settings follow releases unless given others.
+
+    Args:
+        releases: Makes the origin's commits and tags after the clone was made, given the origin.
+        settings: The install's settings file, or None for none.
+
+    Returns:
+        The finished run, the clone, and the commit it was on.
+    """
+    origin, _ = update_clone(tmp_path, change)
+    clone = cloned_from(tmp_path, origin)
+    (clone / "venv" / "bin" / "python").write_text(READS_SETTINGS)
+    releases(origin)
+    config = tmp_path / "config"
+    config.mkdir(exist_ok=True)
+    if settings is not None:
+        (config / "config.yaml").write_text(settings)
+    before = git(clone, "rev-parse", "HEAD")
+    process, _ = run_update(tmp_path, clone, None, role=role, args=("--no-restart",), **stubs)
+    return process, clone, before
+
+
+def released(origin, number, version=None):
+    """Adds a commit to a scratch origin's main whose VERSION says a number, tagged as that release."""
+    (origin / "VERSION").write_text(f"{version or number}\n")
+    git(origin, "add", "VERSION")
+    git(origin, "commit", "-q", "-m", f"release {number}")
+    git(origin, "tag", f"v{number}")
+    return git(origin, "rev-parse", "HEAD")
+
+
+def unreleased(origin):
+    (origin / "file").write_text("work in progress\n")
+    git(origin, "commit", "-q", "-a", "-m", "work in progress")
+    return git(origin, "rev-parse", "HEAD")
+
+
+def test_by_hand_an_install_which_follows_releases_moves_to_the_newest_release(tmp_path):
+    made = {}
+
+    def releases(origin):
+        made["release"] = released(origin, "1.0.1")
+        unreleased(origin)
+
+    process, clone, before = by_hand(tmp_path, releases)
+    assert process.returncode == 0, process.stdout
+    assert git(clone, "rev-parse", "HEAD") == made["release"]
+    assert "Moving to Nova 1.0.1" in process.stdout
+    # And it went on to the new code's own steps, with where it came from to go back to.
+    assert "Ready, for Nova to restart into" in process.stdout
+
+
+def test_by_hand_an_install_from_before_releases_still_takes_the_head_of_its_branch(tmp_path):
+    made = {}
+
+    def releases(origin):
+        released(origin, "1.0.1")
+        made["head"] = unreleased(origin)
+
+    process, clone, before = by_hand(tmp_path, releases, settings=None)
+    assert process.returncode == 0, process.stdout
+    assert git(clone, "rev-parse", "HEAD") == made["head"]
+    assert git(clone, "for-each-ref", "refs/nova") == ""
+
+
+def test_by_hand_with_no_release_yet_the_code_is_left_and_the_steps_still_run(tmp_path):
+    process, clone, before = by_hand(tmp_path, unreleased)
+    assert process.returncode == 0, process.stdout
+    assert git(clone, "rev-parse", "HEAD") == before
+    assert "No release to update to yet, so the code is left as it is" in process.stdout
+    assert "Ready, for Nova to restart into" in process.stdout
+
+
+def test_by_hand_an_install_past_the_newest_release_is_left_there(tmp_path):
+    # The release is the commit before the one the clone is on; nothing newer is tagged.
+    origin, _ = update_clone(tmp_path, {"VERSION": "1.0.0\n"})
+    git(origin, "tag", "v1.0.0")
+    work = unreleased(origin)
+    clone = cloned_from(tmp_path, origin)
+    (clone / "venv" / "bin" / "python").write_text(READS_SETTINGS)
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "config.yaml").write_text("updates:\n  follow: releases\n")
+    process, _ = run_update(tmp_path, clone, None, args=("--no-restart",))
+    assert process.returncode == 0, process.stdout
+    assert git(clone, "rev-parse", "HEAD") == work
+    assert "Already on the newest release" in process.stdout
+
+
+def test_by_hand_settings_which_cant_say_what_is_followed_stop_it_before_it_fetches(tmp_path):
+    process, clone, before = by_hand(tmp_path, lambda origin: released(origin, "1.0.1"),
+                                     settings="updates:\n  follow: main\n")
+    assert process.returncode == 1
+    assert "Nova couldn't read its settings to see which updates to follow." in process.stdout
+    assert git(clone, "rev-parse", "HEAD") == before and git(clone, "for-each-ref", "refs/nova") == ""
+
+
+def test_by_hand_a_clone_gone_its_own_way_is_refused_before_anything_moves(tmp_path):
+    origin, _ = update_clone(tmp_path)
+    clone = cloned_from(tmp_path, origin)
+    (clone / "venv" / "bin" / "python").write_text(READS_SETTINGS)
+    released(origin, "1.0.1")
+    (clone / "file").write_text("mine\n")
+    git(clone, "commit", "-q", "-a", "-m", "mine")
+    mine = git(clone, "rev-parse", "HEAD")
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "config.yaml").write_text("updates:\n  follow: releases\n")
+    process, _ = run_update(tmp_path, clone, None, args=("--no-restart",))
+    assert process.returncode == 1
+    assert ("The brain's code has gone its own way, so it wasn't updated. (To put it right, run: "
+            f"git -C {clone} log --oneline -3)") in process.stdout
+    assert git(clone, "rev-parse", "HEAD") == mine
+
+
+def test_by_hand_a_satellite_which_follows_releases_takes_a_release_too(tmp_path):
+    made = {}
+
+    def releases(origin):
+        made["release"] = released(origin, "1.0.1")
+        unreleased(origin)
+
+    process, clone, before = by_hand(tmp_path, releases, role="satellite")
+    assert process.returncode == 0, process.stdout
+    assert git(clone, "rev-parse", "HEAD") == made["release"]
+    assert process.stdout.index(FOLLOWS_ITS_BRAIN) < process.stdout.index("Moving to Nova 1.0.1")
+
+
+def test_a_callers_run_reads_nothing_of_what_is_followed(tmp_path):
+    # --no-pull, as both callers pass: the callers from before this know nothing of releases, and
+    # the code they start may be from before it too, so neither may need the other's.
+    clone, before = update_clone(tmp_path)
+    (clone / "scripts" / "update_target.sh").unlink()
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "config.yaml").write_text("updates:\n  follow: main\n")
+    process, _ = run_update(tmp_path, clone, before)
+    assert process.returncode == 0, process.stdout

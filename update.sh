@@ -1,7 +1,9 @@
 #!/bin/bash
-# Updates Nova to the latest code on the branch it's on, and restarts it - from inside
-# the clone: on a satellite, as the user it runs as, and on the brain, as root, which
-# does all but the system's own steps as the brain's user (see run_steps in setup.sh):
+# Updates Nova to the latest code - the newest release, or, for an install which follows
+# every change (updates.follow in its settings), the latest on the branch it's on - and
+# restarts it, from inside the clone: on a satellite, as the user it runs as, and on the
+# brain, as root, which does all but the system's own steps as the brain's user (see
+# run_steps in setup.sh):
 #
 #   bash update.sh              fetches the latest code first
 #   bash update.sh --no-pull    uses the code as it is, e.g. after switching branch
@@ -193,6 +195,49 @@ compare_brain_units() {
 }
 # END service files
 
+# An install which follows releases (updates.follow in its settings) is moved to the newest
+# release, by the rule Update Nova uses - scripts/update_target.sh, sourced where this is
+# called - and not to the head of its branch. What it refuses, it refuses before anything has
+# moved, with the sentence the settings page would show. Arguments: the commit the clone is on.
+# BEGIN newest release
+move_to_newest_release() {
+    local from="$1" whose="The brain's" branch as_owner=""
+    [ "$ROLE" = "brain" ] || whose="This satellite's"
+    # A git command for whoever reads this to paste: root's is run as the clone's owner.
+    if [ "$(id -u)" = 0 ] && [ "$SERVICE_USER" != "root" ]; then
+        as_owner="runuser -u ${SERVICE_USER} -- "
+    fi
+    if ! clone_is_whole; then
+        needs_you "$(said_shallow "$whose")" "${as_owner}git -C ${PROJECT_DIRECTORY} fetch --unshallow"
+        exit 1
+    fi
+    if ! fetch_releases || ! release_target "$from"; then
+        problem "Couldn't fetch the newest release from origin."
+        exit 1
+    fi
+    case "$TARGET_STATE" in
+        none) skipped "No release to update to yet, so the code is left as it is" ;;
+        current) done_ "Already on the newest release" ;;
+        *)
+            # On no branch is how a clone made at a release's tag is; a branch with a name is
+            # somebody trying something, which --no-pull is for.
+            branch=$(as_user git -C "$PROJECT_DIRECTORY" rev-parse --abbrev-ref HEAD)
+            if [ "$branch" != "main" ] && as_user git -C "$PROJECT_DIRECTORY" symbolic-ref -q HEAD > /dev/null; then
+                needs_you "${whose} code is on ${branch}, not main." "${as_owner}git -C ${PROJECT_DIRECTORY} checkout main"
+                exit 1
+            fi
+            if ! as_user git -C "$PROJECT_DIRECTORY" merge-base --is-ancestor "$from" "$TARGET_COMMIT"; then
+                needs_you "${whose} code has gone its own way, so it wasn't updated." \
+                    "${as_owner}git -C ${PROJECT_DIRECTORY} log --oneline -3"
+                exit 1
+            fi
+            echo "  Moving to Nova ${TARGET_NUMBER}"
+            as_user git -C "$PROJECT_DIRECTORY" merge -q --ff-only "$TARGET_COMMIT"
+            ;;
+    esac
+}
+# END newest release
+
 # The run started again on the new code is watched from here, so even a role file it
 # can't read leaves the code it fetched for nothing. The run before can't be - exec drops
 # traps - and any other run has fetched nothing yet, so is watched from its steps.
@@ -213,7 +258,21 @@ if [ "$PULL" = true ]; then
     # As the service user, so the files it brings are theirs, and git doesn't object to
     # a clone it doesn't think root should touch.
     before=$(as_user git -C "$PROJECT_DIRECTORY" rev-parse HEAD)
-    as_user git -C "$PROJECT_DIRECTORY" pull --ff-only
+    # What this install follows says what the latest code is: the newest release, or every
+    # change on its branch. Sourced here, where code is fetched, so a run with --no-pull - which
+    # every caller's is - reads nothing the code before didn't have.
+    source "${PROJECT_DIRECTORY}/scripts/update_target.sh"
+    TARGET_GIT=(as_user git -C "$PROJECT_DIRECTORY")
+    TARGET_PYTHON=(as_user "$PYTHON")
+    if ! follow=$(update_follow "$SETTINGS_FILE"); then
+        problem "$CANT_READ_FOLLOW"
+        exit 1
+    fi
+    if [ "$follow" = "releases" ]; then
+        move_to_newest_release "$before"
+    else
+        as_user git -C "$PROJECT_DIRECTORY" pull --ff-only
+    fi
     # This script and setup.sh's steps were read before the pull, so any new steps
     # the update brings - a new model to fetch, say - would be missed. So once there's
     # new code, it starts again on that.
