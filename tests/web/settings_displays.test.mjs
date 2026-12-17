@@ -62,7 +62,7 @@ test("what a clock hears through and when it goes back to Home are each sent as 
   // Enter in the box ends the typing, as leaving it does.
   desk.home.focus();
   shown.press(desk.home, "Enter");
-  assert.equal(shown.focused(), null);
+  assert.equal(shown.focused() === null, true);
 });
 
 test("a clock's brightness is sent as it's dragged, steadily, the newest last", async () => {
