@@ -207,6 +207,7 @@ test("Stop asks first before dropping a paused check, and sends nothing if not",
   await kept.node("clean-stop").click();
   assert.equal(kept.asked.join(", "), "GET /api/clean");
   assert.equal(kept.confirms.length, 1);
+  assert.equal(kept.confirms[0], "Drop the paused library check? The next one starts again from the beginning.");
 
   const dropped = page(paused);
   dropped.context.setUpClean();

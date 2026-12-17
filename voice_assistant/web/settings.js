@@ -3248,7 +3248,7 @@ function setUpClean() {
   document.getElementById("clean-start").addEventListener("click", () => change("/api/clean/check", {}, loadClean));
   document.getElementById("clean-stop").addEventListener("click", () => {
     if (cleanSongs && cleanSongs.paused && !cleanSongs.running
-        && !confirm("Drop the paused check? The next one starts again from the beginning.")) return undefined;
+        && !confirm("Drop the paused library check? The next one starts again from the beginning.")) return undefined;
     return change("/api/clean/stop", {}, loadClean);
   });
 }
