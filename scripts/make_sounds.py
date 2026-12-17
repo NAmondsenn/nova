@@ -6,13 +6,21 @@ announcement, the chime which stands in for "Okay.", the timer's beep and the vo
 from sums alone: sine waves, their overtones, and the envelopes which shape them. No
 recording and no other file goes into them, so Nova can say exactly how each was made.
 
-There are two or three candidates of each sound, to choose between by ear, each picked by a
-letter: candidate("success_chime", "a") is its samples and wav() the file they make.
+Run with a folder, one outside Nova's own, it writes two or three candidates of each sound
+there to choose between by ear, named so a letter picks one (timer_beep.a.wav), and
+candidates.txt beside them, which says what each is and what to listen for:
 
-It needs numpy and nothing else, and it plays nothing. There is no clock and no chance in
-it, so a sound can be made again whenever it is wanted. (The same machine gives the same
-bytes every time; numpy's sums round differently on an ARM processor and an Intel one,
-which can move a sample by one level out of 65,536.)
+    python scripts/make_sounds.py ~/nova-sound-candidates
+
+Run with Nova's sounds folder and a letter for each sound chosen, it writes those under
+their real names, and nothing else. A sound left out is left as it is:
+
+    python scripts/make_sounds.py sounds alarm_sound=a announcement_sound=a success_chime=a timer_beep=a volume_beep=a
+
+It needs numpy and nothing else, and it plays nothing: the files are opened by hand. There
+is no clock and no chance in it, so a sound can be made again whenever it is wanted. (The
+same machine gives the same bytes every time; numpy's sums round differently on an ARM
+processor and an Intel one, which can move a sample by one level out of 65,536.)
 
 Each candidate is as long as the sound it replaces and as loud, so the volumes already set
 mean what they did - see SOUNDS and loudness().
@@ -20,10 +28,21 @@ mean what they did - see SOUNDS and loudness().
 
 import functools
 import math
+import os
 import struct
-from typing import Callable, Dict, NamedTuple, Optional, Sequence, Tuple
+import sys
+from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 import numpy as np
+
+PROJECT_DIRECTORY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# Where the sounds in use are kept. Candidates are never written there: git ignores a .wav
+# anywhere else, but not in it.
+SOUNDS_FOLDER = os.path.join(PROJECT_DIRECTORY, "sounds")
+
+# The file written beside the candidates, which says what each is.
+NOTES = "candidates.txt"
 
 # Every sound of Nova's is 48,000 samples a second, one channel, 16 bits.
 RATE = 48000
@@ -294,15 +313,16 @@ class Candidate(NamedTuple):
     """One way a sound could be made, to choose between by ear."""
     letter: str
     make: Callable[[], np.ndarray]
-    # What a listener hears, and why it suits the sound's job.
+    # What a listener hears, and why it suits the sound's job - for candidates.txt.
     what: str
     why: str
 
 
 class Sound(NamedTuple):
     """One of Nova's sounds, and what its candidates keep to."""
-    # What it is for.
+    # What it is for, and what to listen for in choosing one - for candidates.txt.
     job: str
+    listen: str
     # Its length in seconds.
     seconds: float
     # How loud it is, and the length of the stretch that is taken over - see loudness().
@@ -321,6 +341,8 @@ class Sound(NamedTuple):
 SOUNDS: Dict[str, Sound] = {
     "alarm_sound": Sound(
         "What an alarm rings with, in bursts of three seconds which grow from quiet to full.",
+        "Skip to the middle and listen to three seconds from there, as Nova plays it from wherever it "
+        "had got to. Try it quiet, as it begins. Would it wake you, and could you bear two minutes of it?",
         34.0, -20.0, 3.0, (
             Candidate("a", _alarm_tune,
                       "A marimba tune: four quick wooden notes a second, running up a chord and back "
@@ -339,6 +361,8 @@ SOUNDS: Dict[str, Sound] = {
         )),
     "announcement_sound": Sound(
         "Played before Nova says a reminder, an alert or a message.",
+        "Words follow it at once. Is it plain that something is about to be said, and are four seconds "
+        "of it welcome several times a day?",
         4.0, -13.1, 0.125, (
             Candidate("a", _announcement_climb,
                       "Four bell notes climbing a chord, each ringing on under the next.",
@@ -355,6 +379,7 @@ SOUNDS: Dict[str, Sound] = {
         )),
     "success_chime": Sound(
         'Stands in for "Okay." when something was done.',
+        "It is heard many times a day. Play it ten times over: does it still sit well?",
         0.53, -17.5, 0.125, (
             Candidate("a", _success_bell,
                       "One soft bell note which dies away in half a second.",
@@ -369,6 +394,8 @@ SOUNDS: Dict[str, Sound] = {
         )),
     "timer_beep": Sound(
         "What a timer with no name rings with, before Nova says which timer it is.",
+        "It rings, Nova says which timer, and it rings again, until it is answered. Would you hear it "
+        "from the next room, and tell it from the alarm?",
         3.48, -4.5, 0.125, (
             Candidate("a", _timer_pips,
                       "A kitchen timer: four quick high pips, four times.",
@@ -383,6 +410,7 @@ SOUNDS: Dict[str, Sound] = {
         )),
     "volume_beep": Sound(
         "Played at the volume just set, to show how loud that is.",
+        "Turn the volume well down and play it. Can you still hear it, and judge the volume by it?",
         0.82, -10.3, 0.125, (
             Candidate("a", _volume_beep,
                       "One plain, steady beep, a sixth of a second long.",
@@ -485,3 +513,80 @@ def wav(samples: np.ndarray, title: str) -> bytes:
                               for kind, text in ((b"INAM", title), (b"ISFT", MADE_BY)))
     body = b"WAVE" + _chunk(b"fmt ", form) + _chunk(b"LIST", told) + _chunk(b"data", samples.astype("<i2").tobytes())
     return b"RIFF" + struct.pack("<I", len(body)) + body
+
+
+def notes() -> str:
+    """What candidates.txt says: what each sound is for, what to listen for, and each candidate in plain words."""
+    lines = ["Candidates for five of Nova's sounds, made by scripts/make_sounds.py from sums alone: sine",
+             "waves, their overtones and envelopes. Open a file to hear it. None is in use until it is",
+             "chosen, which is done from Nova's own folder, with a letter for each sound:",
+             "",
+             "    python scripts/make_sounds.py sounds " + " ".join(f"{name}=a" for name in SOUNDS),
+             "",
+             "Each is as long as the sound it would replace and measures as loud, so the volumes already",
+             "set should still suit it. Only an ear can say whether they do."]
+    for name, sound in SOUNDS.items():
+        lines += ["", "", f"{name}: {sound.job}", f"{sound.listen}"]
+        for one in sound.candidates:
+            lines += ["", f"  {name}.{one.letter}.wav", f"      {one.what}", f"      {one.why}"]
+    return "\n".join(lines) + "\n"
+
+
+def _write(path: str, data: bytes) -> None:
+    with open(path, "wb") as handle:
+        handle.write(data)
+
+
+def main(folder: str, choices: Optional[Dict[str, str]] = None) -> List[str]:
+    """
+    Writes every candidate and candidates.txt into the folder - or, given choices, only the
+    candidates chosen, under their sounds' real names.
+
+    Args:
+        folder: Where they go; it is made if it isn't there.
+        choices: The letter chosen for each sound to put in place, by the sound's name. A
+            sound left out is left alone.
+
+    Returns:
+        The names of the files written.
+
+    Raises:
+        ValueError: If a choice names a sound or a letter there isn't, or the candidates
+            are asked for in Nova's own sounds folder - before anything is written.
+    """
+    if choices:
+        files = {f"{name}.wav": wav(candidate(name, letter), f"{name}.{letter}") for name, letter in choices.items()}
+    elif os.path.realpath(folder) == os.path.realpath(SOUNDS_FOLDER):
+        raise ValueError("The candidates don't go in Nova's own sounds folder. Name another folder for them.")
+    else:
+        files = {f"{name}.{one.letter}.wav": wav(candidate(name, one.letter), f"{name}.{one.letter}")
+                 for name, sound in SOUNDS.items() for one in sound.candidates}
+        files[NOTES] = notes().encode("utf-8")
+    os.makedirs(folder, exist_ok=True)
+    for name, data in files.items():
+        _write(os.path.join(folder, name), data)
+    return list(files)
+
+
+USAGE = """usage: python scripts/make_sounds.py <folder>
+           writes every candidate into the folder, with candidates.txt to say what each is
+       python scripts/make_sounds.py sounds <sound>=<letter> ...
+           writes the candidates chosen into Nova's sounds folder, under their real names"""
+
+
+if __name__ == "__main__":
+    arguments = sys.argv[1:]
+    if not arguments or arguments[0].startswith("-") or "=" in arguments[0]:
+        sys.exit(USAGE)
+    if not all(argument.count("=") == 1 for argument in arguments[1:]):
+        sys.exit(USAGE)
+    chosen = dict(argument.split("=") for argument in arguments[1:])
+    try:
+        main(arguments[0], chosen)
+    except ValueError as error:
+        sys.exit(str(error))
+    if chosen:
+        for sound_name, chosen_letter in chosen.items():
+            print(f"{os.path.join(arguments[0], sound_name)}.wav is candidate {chosen_letter}.")
+    else:
+        print(f"The candidates are in {arguments[0]}, and {NOTES} there says what each is.")
