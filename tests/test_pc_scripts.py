@@ -319,8 +319,9 @@ def test_an_update_registers_no_task():
     outside = code.replace(block, "")
     assert "ScheduledTask" not in outside
     assert "schtasks" not in outside.lower()
-    # The switch does nothing but skip that block.
-    assert code.count("$FromUpdate") == 2
+    # The switch does nothing but skip that block, and keep an update from making again a Python
+    # environment which is there.
+    assert code.count("$FromUpdate") == 3
 
 
 def test_the_update_task_runs_the_helper_from_the_update_folder():
@@ -565,3 +566,52 @@ def test_the_helper_waits_while_the_satellite_holds_it_off():
     assert "Start-Sleep -Seconds 2; $waited += 2" in code[wait:wait + 200]
     # Before the first stop, which is the one that would cut the satellite off.
     assert wait < code.index("        Stop-Nova\n")
+
+
+def test_the_environment_is_made_from_python_3_13_and_never_from_the_newest():
+    """`py -3` takes the newest Python on the PC, which a pinned package may have no ready-made build for."""
+    code = "\n".join(statements(read(INSTALL)))
+    calls = re.findall(r"& py [^\n]*", code)
+    assert len(calls) == 2 and all(call.startswith("& py -3.13 ") for call in calls)
+    # Cleared first, so what a making which was cut short left behind is never taken for packages.
+    assert "& py -3.13 -m venv --clear $venv" in code
+    # Nowhere, the comments included, is the newest Python asked for.
+    assert not re.search(r"\bpy -3(?![.\d])", read(INSTALL))
+    # No Python 3.13, or the 32-bit one, is said before anything is made, with the line which installs it.
+    made = function_body(read(INSTALL), "New-Venv")
+    before(made, "throw $noPython", "& py -3.13 -m venv")
+    before(made, "throw $python32", "& py -3.13 -m venv")
+    for sentence in (assigned("$noPython"), assigned("$python32")):
+        assert "winget install -e --id Python.Python.3.13" in sentence and "python.org" in sentence
+        assert "open a new PowerShell window and run Nova's installer again." in sentence
+
+
+def test_pip_takes_ready_made_packages_only_and_its_failure_says_what_to_do():
+    """A package built from source needs a compiler no PC has, and "pip install failed (exit code 1)" reached the page."""
+    lines = statements(read(INSTALL))
+    pip = [line for line in lines if "-m pip install" in line]
+    assert len(pip) == 1
+    # Quoted, so PowerShell hands the colons on as they are.
+    assert " '--only-binary=:all:' " in pip[0] and " --no-deps " in pip[0]
+    code = "\n".join(lines)
+    assert "pip install failed" not in code and "venv failed" not in code
+    thrown = re.search(r'-m pip install[^\n]*\n\s*if \(\$LASTEXITCODE -ne 0\) \{ throw "([^"]*)" \}', code)
+    assert thrown
+    said = thrown.group(1)
+    assert said.startswith("The packages Nova needs couldn't be installed")
+    assert said.endswith("Check this PC is online, then run Nova's installer again.")
+    # Whole on the settings page, where an update's helper cuts what it is given at 200.
+    assert len(said.replace("$LASTEXITCODE", "1")) <= 200
+
+
+def test_an_update_never_makes_again_an_environment_which_is_there():
+    """Only an install, with the user there, replaces an environment which can't run or isn't Python 3.13."""
+    lines = [line.strip() for line in statements(read(INSTALL))]
+    looked = [line for line in lines if "(Test-Venv)" in line]
+    assert looked == ["$remake = (Test-Path -LiteralPath $venvPython) -and -not $FromUpdate -and -not (Test-Venv)"]
+    assert "if ($remake -or -not (Test-Path -LiteralPath $venvPython)) { New-Venv }" in lines
+    # The look itself: the environment's own Python, with pip, saying which Python it is - quietly.
+    look = function_body(read(INSTALL), "Test-Venv")
+    assert "$ErrorActionPreference = 'Continue'" in look and "2>$null" in look
+    assert "import pip, sys" in look and "-eq '3.13'" in look
+

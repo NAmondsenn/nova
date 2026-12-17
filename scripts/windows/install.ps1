@@ -66,12 +66,52 @@ Write-Host "Copying the code to $app"
 robocopy $Source $app /MIR /XD $venv venv /R:2 /W:2 /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy failed (exit code $LASTEXITCODE)" }
 
-# The environment, made once.
-if (-not (Test-Path $venvPython)) {
-    Write-Host 'Making the Python environment'
-    & py -3 -m venv $venv
-    if ($LASTEXITCODE -ne 0) { throw "py -3 -m venv failed (exit code $LASTEXITCODE)" }
+# The environment, made once, from Python 3.13, which every package in requirements-pc.txt was
+# chosen for: the newest Python on the PC may have no ready-made build of one of them. Only the
+# `py` launcher is asked, and only ever for 3.13. What is said when it has none is said by
+# setup.ps1 too, in the same words, before anything is written.
+$noPython = "Nova needs Python 3.13 (64-bit) with the py launcher, and this PC doesn't have it. Install it with 'winget install -e --id Python.Python.3.13', or from python.org, then open a new PowerShell window and run Nova's installer again."
+$python32 = "This PC's Python 3.13 is the 32-bit one, and Nova needs the 64-bit. Install that with 'winget install -e --id Python.Python.3.13', or from python.org, then open a new PowerShell window and run Nova's installer again."
+
+# What `py -3.13` finds: '64' or '32' for the Python's own size, or '' when there is no py
+# launcher or no Python 3.13. The launcher's complaints are kept off the screen, and so that
+# their being caught doesn't count as a failure of this script, errors only carry on in here.
+function Find-Python {
+    $ErrorActionPreference = 'Continue'
+    if (-not (Get-Command py -ErrorAction SilentlyContinue)) { return '' }
+    $said = ''
+    try { $said = & py -3.13 -c "import struct; print(struct.calcsize('P') * 8)" 2>$null } catch { return '' }
+    if ($LASTEXITCODE -ne 0) { return '' }
+    return "$said".Trim()
 }
+
+# Whether the environment which is there can be used: its own Python runs, is 3.13 and has pip.
+# Quietly, as Find-Python is: what it lacks is said by whoever asked.
+function Test-Venv {
+    $ErrorActionPreference = 'Continue'
+    $said = ''
+    try { $said = & $venvPython -c "import pip, sys; print('%d.%d' % sys.version_info[:2])" 2>$null } catch { return $false }
+    return (($LASTEXITCODE -eq 0) -and ("$said".Trim() -eq '3.13'))
+}
+
+# Makes the environment, emptying the folder first, so that what a making which was cut short
+# left there is never taken for packages already installed.
+function New-Venv {
+    $found = Find-Python
+    if ($found -eq '') { throw $noPython }
+    if ($found -ne '64') { throw $python32 }
+    Write-Host 'Making the Python environment, from Python 3.13'
+    & py -3.13 -m venv --clear $venv
+    if ($LASTEXITCODE -ne 0) { throw "Python 3.13 couldn't make Nova's environment in $venv (exit code $LASTEXITCODE). If Nova is running, quit it from its icon in the system tray, then run Nova's installer again." }
+}
+
+# An environment which is there is used as it is by an update (-FromUpdate), whatever it was
+# made from: only an install, with the user there, makes one again - when the one it finds
+# can't run (the Python it was made from has been removed, say), isn't Python 3.13 or has no
+# pip - as installing again is what Nova tells the user puts those right.
+$remake = (Test-Path -LiteralPath $venvPython) -and -not $FromUpdate -and -not (Test-Venv)
+if ($remake) { Write-Host "The Python environment in $venv can't be used as it is, so it is made again" }
+if ($remake -or -not (Test-Path -LiteralPath $venvPython)) { New-Venv }
 
 # The packages, only when the list changed since they were last installed. The mark
 # is kept in the venv, so a new venv has none.
@@ -82,8 +122,10 @@ $installed = ''
 if (Test-Path $mark) { $installed = (Get-Content -LiteralPath $mark -Raw).Trim() }
 if ($hash -ne $installed) {
     Write-Host 'Installing the packages'
-    & $venvPython -m pip install --disable-pip-version-check --no-deps -r $requirements
-    if ($LASTEXITCODE -ne 0) { throw "pip install failed (exit code $LASTEXITCODE)" }
+    # Ready-made packages only: one built from source needs a compiler this PC won't have, and
+    # fails after minutes with pages of the compiler's own words. Every pin has one for 3.13.
+    & $venvPython -m pip install --disable-pip-version-check --no-deps '--only-binary=:all:' -r $requirements
+    if ($LASTEXITCODE -ne 0) { throw "The packages Nova needs couldn't be installed (pip stopped with exit code $LASTEXITCODE). Check this PC is online, then run Nova's installer again." }
     Set-Content -LiteralPath $mark -Value $hash -Encoding ASCII
 }
 else {
