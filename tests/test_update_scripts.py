@@ -1247,3 +1247,169 @@ def test_a_satellite_updated_by_hand_is_told_first_that_it_follows_its_brain(tmp
         assert process.stdout.index(FOLLOWS_ITS_BRAIN) < process.stdout.index("Already up to date")
         text = UPDATE.read_text()
         assert text.index("follows its brain") < text.index('    as_user git -C "$PROJECT_DIRECTORY" pull --ff-only\n')
+
+
+# ---------------------------------------------------------------------------------------
+# Which code an update moves to: the newest release, or every change
+# ---------------------------------------------------------------------------------------
+
+TARGET = ROOT / "scripts" / "update_target.sh"
+
+
+def tag_it(seed, origin, name, commit="HEAD", annotated=False):
+    """Puts a tag on a commit of the world's seed, moving it if it is there, and gives it to origin."""
+    git(seed, "tag", "-f", *(["-a", "-m", name] if annotated else []), name, commit)
+    git(seed, "push", "-q", "--force", str(origin), f"refs/tags/{name}")
+
+
+def release(seed, origin, number, tag=None, version=None, annotated=False):
+    """
+    Publishes a commit on the world's main whose VERSION file says a number, tagged as that
+    release, and returns the commit.
+
+    Args:
+        tag: The tag's name - v and the number unless given.
+        version: What the VERSION file says - the number unless given.
+    """
+    made = publish(seed, origin, f"release {number}", {"VERSION": f"{version or number}\n"})
+    tag_it(seed, origin, tag or f"v{number}", annotated=annotated)
+    return made
+
+
+def target_script(clone, body, python="python3"):
+    """Runs a line of bash with update_target.sh sourced for the clone, as strictly as update.sh runs."""
+    script = 'source "$1"; TARGET_GIT=(git -C "$2"); TARGET_PYTHON=("$3"); ' + body
+    return subprocess.run(["bash", "-euo", "pipefail", "-c", script, "_", str(TARGET), str(clone), python],
+                          capture_output=True, text=True)
+
+
+def target(clone):
+    """
+    What update_target.sh makes of a clone once it has fetched: where the clone stands, the
+    newest release's commit and number, and what was said of tags passed over.
+    """
+    done = target_script(clone, 'fetch_releases; release_target "$(git -C "$2" rev-parse HEAD)"; '
+                                'echo "$TARGET_STATE,$TARGET_COMMIT,$TARGET_NUMBER"')
+    assert done.returncode == 0, done.stderr
+    state, commit, number = done.stdout.strip().split(",")
+    return state, commit, number, done.stderr
+
+
+def test_with_no_release_on_origin_there_is_none_to_move_to(tmp_path):
+    seed, origin, clone, one = brain_world(tmp_path)
+    publish(seed, origin, "two")
+    assert target(clone)[:3] == ("none", "", "")
+
+
+def test_the_newest_release_is_the_one_with_the_highest_number(tmp_path):
+    # As numbers: read as words, 1.9.0 comes after 1.10.0.
+    seed, origin, clone, one = brain_world(tmp_path)
+    release(seed, origin, "1.0.0")
+    release(seed, origin, "1.9.0")
+    newest = release(seed, origin, "1.10.0")
+    publish(seed, origin, "work in progress")
+    assert target(clone)[:3] == ("newer", newest, "1.10.0")
+
+
+@pytest.mark.parametrize("number, tag, version", [
+    ("1.0", "v1.0", None), ("2.0.0", "v2.0.0-rc1", None), ("0.9.12", None, None), ("2.0.0", None, "1.0.1"),
+    ("02.0.0", None, None), ("2.0.1234567", None, None), ("2.0.0", "v2.0.0;x", None), ("2.0.0", "2.0.0", None)],
+    ids=["two numbers", "a release candidate", "before 1.0.0", "a VERSION file which says another number",
+         "a zero in front", "too long to be a number", "more after the numbers", "no v"])
+def test_a_tag_which_isnt_a_release_is_passed_over(tmp_path, number, tag, version):
+    seed, origin, clone, one = brain_world(tmp_path)
+    release(seed, origin, number, tag, version)
+    assert target(clone)[:3] == ("none", "", "")
+    # And it doesn't stand in the way of one which is, though made later.
+    good = release(seed, origin, "1.0.0")
+    assert target(clone)[:3] == ("newer", good, "1.0.0")
+
+
+def test_a_tag_on_a_side_branch_isnt_a_release(tmp_path):
+    seed, origin, clone, one = brain_world(tmp_path)
+    good = release(seed, origin, "1.0.0")
+    git(seed, "checkout", "-q", "-b", "side")
+    brain_commit(seed, "side", {"VERSION": "3.0.0\n"})
+    tag_it(seed, origin, "v3.0.0")
+    git(seed, "checkout", "-q", "main")
+    state, commit, number, said = target(clone)
+    assert (state, commit, number) == ("newer", good, "1.0.0")
+    assert "Passing over v3.0.0: its commit isn't on main." in said
+
+
+def test_a_tag_with_a_note_of_its_own_names_its_commit(tmp_path):
+    seed, origin, clone, one = brain_world(tmp_path)
+    made = release(seed, origin, "1.0.0", annotated=True)
+    assert target(clone)[:3] == ("newer", made, "1.0.0")
+
+
+def test_only_what_origin_holds_now_is_a_release(tmp_path):
+    seed, origin, clone, one = brain_world(tmp_path)
+    first = release(seed, origin, "1.0.0")
+    # A tag made in the clone, on a commit of main whose VERSION agrees: everything but a release.
+    unreleased = publish(seed, origin, "unreleased", {"VERSION": "9.0.0\n"})
+    git(clone, "fetch", "-q", "origin")
+    git(clone, "tag", "v9.0.0", unreleased)
+    own = git(clone, "for-each-ref", "refs/tags")
+    assert target(clone)[:3] == ("newer", first, "1.0.0")
+    # Moved on origin, it is followed there, whatever copy the clone had.
+    later = publish(seed, origin, "later", {"VERSION": "1.0.0\n"})
+    tag_it(seed, origin, "v1.0.0")
+    assert target(clone)[:3] == ("newer", later, "1.0.0")
+    # Deleted on origin, it is gone.
+    git(seed, "push", "-q", str(origin), ":refs/tags/v1.0.0")
+    assert target(clone)[:3] == ("none", "", "")
+    # And the clone's own tags are as they were.
+    assert git(clone, "for-each-ref", "refs/tags") == own
+
+
+@pytest.mark.parametrize("stands, state", [("behind", "newer"), ("level", "current"), ("past", "current")])
+def test_where_a_clone_stands_to_the_newest_release(tmp_path, stands, state):
+    seed, origin, clone, one = brain_world(tmp_path)
+    made = release(seed, origin, "1.0.0")
+    unreleased = publish(seed, origin, "unreleased")
+    if stands != "behind":
+        git(clone, "fetch", "-q", "origin")
+        git(clone, "reset", "-q", "--hard", made if stands == "level" else unreleased)
+    assert target(clone)[:3] == (state, made, "1.0.0")
+
+
+def test_a_clone_gone_its_own_way_is_left_for_its_caller_to_refuse(tmp_path):
+    seed, origin, clone, one = brain_world(tmp_path)
+    made = release(seed, origin, "1.0.0")
+    brain_commit(clone, "mine")
+    assert target(clone)[:3] == ("newer", made, "1.0.0")
+    assert subprocess.run(["git", "-C", str(clone), "merge-base", "--is-ancestor", "HEAD", made]).returncode == 1
+
+
+def test_a_shallow_clone_is_known_for_one(tmp_path):
+    seed, origin, clone, one = brain_world(tmp_path)
+    release(seed, origin, "1.0.0")
+    shallow = tmp_path / "shallow"
+    subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{origin}", str(shallow)], check=True)
+    assert target_script(shallow, "clone_is_whole").returncode == 1
+    assert target_script(clone, "clone_is_whole").returncode == 0
+
+
+@pytest.mark.parametrize("settings, follows", [
+    ("updates:\n  follow: releases\n", "releases"), ('updates: {follow: "every_change"}\n', "every_change"),
+    ("updates:\n  follow: Releases\n", "releases"), ("music:\n  player: navidrome\n", "every_change"),
+    ("updates:\n  idle_wait_minutes: 5\n", "every_change"), ("updates:\n", "every_change"), ("", "every_change"),
+    ("updates:\n  follow: release\n", None), ("updates:\n  follow:\n", None), ("updates: releases\n", None),
+    ("updates: [\n", None), ("- releases\n", None)],
+    ids=["releases", "every change", "in capitals", "another section only", "another setting only",
+         "an empty section", "an empty file", "a word which is neither", "left empty", "not a section",
+         "not YAML", "not sections"])
+def test_what_an_install_follows_is_read_from_its_settings_or_not_guessed(tmp_path, settings, follows):
+    import sys
+    file = tmp_path / "config.yaml"
+    file.write_text(settings)
+    done = target_script(tmp_path, 'update_follow "$2/config.yaml"', sys.executable)
+    assert (done.stdout.strip() or None) == follows
+    assert done.returncode == (0 if follows else 1)
+
+
+def test_an_install_with_no_settings_file_follows_every_change_with_no_python_asked(tmp_path):
+    # As every scratch clone above is, and every install from before releases whose file has no line.
+    done = target_script(tmp_path, 'update_follow "$2/config.yaml"', "false")
+    assert (done.returncode, done.stdout.strip()) == (0, "every_change")
