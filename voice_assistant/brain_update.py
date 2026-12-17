@@ -52,16 +52,19 @@ UPDATED_NEEDS_YOU = " One thing needs you on the settings page, under Updates."
 PAGE_UPDATED = "Nova is updated."
 
 # Why, as the settings page and the log show it.
+# Said after each why which has a command for him, until the page says where a command runs:
+# every one is root's, on the brain - without sudo, which a brain set up as root needn't have.
+ON_THE_BRAIN = "Run this on the brain, as root."
 TAKEN_BACK = "The new code didn't start, so it was taken back."
-NOT_INSTALLED = "The brain's updater isn't installed yet."
-NOT_A_SERVICE = "Nova isn't running as a service, so it can't restart itself."
-RESTART_COMMAND = "sudo systemctl restart nova-backend"
+NOT_INSTALLED = f"The brain's updater isn't installed yet. {ON_THE_BRAIN}"
+NOT_A_SERVICE = f"Nova isn't running as a service, so it can't restart itself. {ON_THE_BRAIN}"
+RESTART_COMMAND = "systemctl restart nova-backend"
 UPDATER_STUCK = "The brain's updater didn't finish within 30 minutes."
 UPDATER_FAILED = "The brain's updater failed without saying why."
-UPDATER_SILENT = "The brain's updater stopped without saying how it went."
-UPDATER_LOG = "sudo journalctl -u nova-update"
-NOT_RESTARTED = "The new code is in place, but Nova hasn't been free for {} to restart into it."
-RESTART_BROKE = "The new code is in place, and will start the next time Nova restarts."
+UPDATER_SILENT = f"The brain's updater stopped without saying how it went. {ON_THE_BRAIN}"
+UPDATER_LOG = "journalctl -u nova-update"
+NOT_RESTARTED = "The new code is in place, but Nova hasn't been free for {} to restart into it. " + ON_THE_BRAIN
+RESTART_BROKE = f"The new code is in place, and will start the next time Nova restarts. {ON_THE_BRAIN}"
 BROKE = "Something went wrong in the brain while it updated."
 
 # How busy_reason starts when Nova is talking at a satellite, which the page names its own way.
@@ -119,9 +122,14 @@ def _needs(value) -> List[Dict]:
 
 
 def _runs(command: str, script: str) -> bool:
-    """Whether a note's command is `sudo bash <path>/<script> ...`, as update_brain.sh writes it."""
+    """
+    Whether a note's command is `bash <path>/<script> ...`, as update_brain.sh writes it - or
+    `sudo bash <path>/<script> ...`, as it did before, which a brain updated since still holds.
+    """
     words = command.split()
-    return len(words) >= 3 and words[0] == "sudo" and words[1] == "bash" and os.path.basename(words[2]) == script
+    if words[:1] == ["sudo"]:
+        words = words[1:]
+    return len(words) >= 2 and words[0] == "bash" and os.path.basename(words[1]) == script
 
 
 class BrainUpdate:
@@ -445,7 +453,7 @@ class BrainUpdate:
                     return {"state": "failed", "error": UPDATER_STUCK, "from": self.version}
                 return {"state": "needs_you", "error": NOT_INSTALLED, "from": self.version,
                         "needs_you": [{"why": NOT_INSTALLED,
-                                       "command": f"sudo bash {os.path.join(self.project, 'update.sh')}"}]}
+                                       "command": f"bash {os.path.join(self.project, 'update.sh')}"}]}
             time.sleep(STATUS_LOOK)
 
     # After a restart.

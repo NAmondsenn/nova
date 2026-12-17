@@ -9,6 +9,7 @@ why in result.json, if anything goes wrong. And that setup.sh's needs_you notes 
 
 import json
 import os
+import pwd
 import signal
 import subprocess
 import shlex
@@ -430,6 +431,15 @@ def publish(seed, origin, name, files=None):
     return new
 
 
+# Where every command the brain's page shows is run, said with it until the page says so itself.
+ON_THE_BRAIN = " Run this on the brain, as root."
+
+
+def as_owner(clone, command):
+    """A git command as the page gives it for root to paste: run as the clone's owner, in the clone."""
+    return f"runuser -u {pwd.getpwuid(clone.stat().st_uid).pw_name} -- git -C {clone} {command}"
+
+
 def run_brain_script(tmp_path, clone, mode="", signal_after=None):
     data = tmp_path / "data"
     (data / "update").mkdir(parents=True, exist_ok=True)
@@ -481,8 +491,9 @@ def test_the_brains_local_changes_need_you_and_change_nothing(tmp_path):
     (clone / "file").write_text("mine")
     process, folder, status = run_brain_script(tmp_path, clone)
     assert status["state"] == "needs_you"
-    assert status["needs_you"] == [{"why": "The brain's code has local changes, so it wasn't updated.",
-                                    "command": f"cd {clone} && git status"}]
+    assert status["needs_you"] == [{"why": "The brain's code has local changes, so it wasn't updated." + ON_THE_BRAIN,
+                                    "command": as_owner(clone, "status")}]
+    assert status["error"] == status["needs_you"][0]["why"]
     assert git(clone, "rev-parse", "HEAD") == one and (clone / "file").read_text() == "mine"
     assert not (tmp_path / "data" / "stub.log").exists()
 
@@ -493,8 +504,8 @@ def test_a_branch_other_than_main_needs_you(tmp_path):
     git(clone, "checkout", "-q", "-b", "work")
     process, folder, status = run_brain_script(tmp_path, clone)
     assert status["state"] == "needs_you"
-    assert status["needs_you"][0]["why"] == "The brain's code is on work, not main."
-    assert status["needs_you"][0]["command"] == f"cd {clone} && git checkout main"
+    assert status["needs_you"][0]["why"] == "The brain's code is on work, not main." + ON_THE_BRAIN
+    assert status["needs_you"][0]["command"] == as_owner(clone, "checkout main")
     assert git(clone, "rev-parse", "HEAD") == one
 
 
@@ -504,8 +515,8 @@ def test_a_diverged_clone_needs_you(tmp_path):
     mine = brain_commit(clone, "mine")
     process, folder, status = run_brain_script(tmp_path, clone)
     assert status["state"] == "needs_you"
-    assert status["needs_you"][0]["why"] == "The brain's code has gone its own way, so it wasn't updated."
-    assert status["needs_you"][0]["command"] == f"cd {clone} && git log --oneline -3"
+    assert status["needs_you"][0]["why"] == "The brain's code has gone its own way, so it wasn't updated." + ON_THE_BRAIN
+    assert status["needs_you"][0]["command"] == as_owner(clone, "log --oneline -3")
     assert git(clone, "rev-parse", "HEAD") == mine
 
 
@@ -515,7 +526,8 @@ def test_a_changed_unit_file_is_ready_and_needs_you_for_root(tmp_path):
     process, folder, status = run_brain_script(tmp_path, clone)
     assert status["state"] == "ready" and git(clone, "rev-parse", "HEAD") == two
     assert len(status["needs_you"]) == 1
-    assert [n["command"] for n in status["needs_you"]] == [f"sudo bash {clone}/update.sh --no-pull"]
+    assert [n["command"] for n in status["needs_you"]] == [f"bash {clone}/update.sh --no-pull"]
+    assert status["needs_you"][0]["why"].endswith(ON_THE_BRAIN)
     assert (folder / "previous").read_text().strip() == one
 
 
@@ -525,8 +537,8 @@ def test_a_changed_system_package_list_needs_you_for_root(tmp_path):
     process, folder, status = run_brain_script(tmp_path, clone)
     assert status["state"] == "ready"
     # update.sh never installs system packages; setup.sh does.
-    assert [n["command"] for n in status["needs_you"]] == [f"sudo bash {clone}/setup.sh"]
-    assert "system packages" in status["needs_you"][0]["why"]
+    assert [n["command"] for n in status["needs_you"]] == [f"bash {clone}/setup.sh"]
+    assert "system packages" in status["needs_you"][0]["why"] and status["needs_you"][0]["why"].endswith(ON_THE_BRAIN)
 
 
 def test_both_a_unit_and_the_package_list_changed_needs_you_twice_setup_first(tmp_path):
@@ -535,8 +547,8 @@ def test_both_a_unit_and_the_package_list_changed_needs_you_twice_setup_first(tm
                                   "setup.sh": SETUP_STUB.replace("python3-venv", "python3-venv sox")})
     process, folder, status = run_brain_script(tmp_path, clone)
     assert status["state"] == "ready"
-    assert [n["command"] for n in status["needs_you"]] == [f"sudo bash {clone}/setup.sh",
-                                                           f"sudo bash {clone}/update.sh --no-pull"]
+    assert [n["command"] for n in status["needs_you"]] == [f"bash {clone}/setup.sh",
+                                                           f"bash {clone}/update.sh --no-pull"]
 
 
 def test_the_request_is_removed_even_when_nothing_else_can_run(tmp_path):
@@ -595,7 +607,8 @@ def test_a_refused_take_back_needs_you(tmp_path):
     publish(seed, origin, "two", {"update.sh": BRAIN_STUB + 'echo mine > "$(dirname "$0")/file"\nexit 3\n'})
     process, folder, status = run_brain_script(tmp_path, clone)
     assert status["state"] == "needs_you"
-    assert status["needs_you"][0]["command"] == f"cd {clone} && git reset --keep {one}"
+    assert status["needs_you"][0] == {"why": "The new code couldn't be taken back." + ON_THE_BRAIN,
+                                      "command": as_owner(clone, f"reset --keep {one}")}
 
 
 def unit(name):

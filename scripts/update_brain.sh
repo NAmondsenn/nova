@@ -65,9 +65,23 @@ os.replace(path + ".tmp", path)
 ' "$folder" "$from"
 }
 
-# Ends a run that changed nothing, because something is for him to put right.
+# Said after each why which has a command for him, until the page says where a command runs:
+# every one of them is root's, on the brain. Root's without sudo, which a brain set up as root
+# needn't have; anyone else puts sudo in front.
+ON_THE_BRAIN="Run this on the brain, as root."
+
+# A git command for him to paste, run in the clone as its owner (read from the clone, as
+# setup.sh reads it): git refuses root in another user's clone, and would leave root's
+# files in it if it didn't. Arguments: git's own.
+git_command() {
+    echo "runuser -u $(stat -c %U "$project") -- git -C ${project} $*"
+}
+
+# Ends a run that changed nothing, because something is for him to put right. Arguments:
+# why, then the command.
 refuse() {
-    write_status needs_you "$1" "$1" "$2"
+    local why="$1 ${ON_THE_BRAIN}"
+    write_status needs_you "$why" "$why" "$2"
     exit 0
 }
 
@@ -86,13 +100,13 @@ fi
 
 branch=$(git -C "$project" rev-parse --abbrev-ref HEAD)
 if [ "$branch" != "main" ]; then
-    refuse "The brain's code is on ${branch}, not main." "cd ${project} && git checkout main"
+    refuse "The brain's code is on ${branch}, not main." "$(git_command checkout main)"
 fi
 if [ -n "$(git -C "$project" status --porcelain --untracked-files=no)" ]; then
-    refuse "The brain's code has local changes, so it wasn't updated." "cd ${project} && git status"
+    refuse "The brain's code has local changes, so it wasn't updated." "$(git_command status)"
 fi
 if ! git -C "$project" merge-base --is-ancestor "$from" "$to"; then
-    refuse "The brain's code has gone its own way, so it wasn't updated." "cd ${project} && git log --oneline -3"
+    refuse "The brain's code has gone its own way, so it wasn't updated." "$(git_command log --oneline -3)"
 fi
 
 # Puts the code back at where it was, if it has moved, and says so. Keeps local changes
@@ -103,8 +117,8 @@ take_back() {
     trap '' HUP INT TERM
     if [ "$(git -C "$project" rev-parse HEAD)" != "$from" ] \
         && ! git -C "$project" reset -q --keep "$from"; then
-        write_status needs_you "The new code couldn't be taken back." "The new code couldn't be taken back." \
-            "cd ${project} && git reset --keep ${from}"
+        local why="The new code couldn't be taken back. ${ON_THE_BRAIN}"
+        write_status needs_you "$why" "$why" "$(git_command reset --keep "$from")"
         exit 1
     fi
     rm -f -- "${folder}/previous"
@@ -151,11 +165,12 @@ fi
 # code back rather than leaving it moved with no word said.
 notes=()
 if [ "$needs_packages" = true ]; then
-    notes+=("The update needs system packages installed, which only root can do." "sudo bash ${project}/setup.sh")
+    notes+=("The update needs system packages installed, which only root can do. ${ON_THE_BRAIN}" \
+        "bash ${project}/setup.sh")
 fi
 if [ "$needs_units" = true ]; then
-    notes+=("The update changes the system's own service files, which only root can install." \
-        "sudo bash ${project}/update.sh --no-pull")
+    notes+=("The update changes the system's own service files, which only root can install. ${ON_THE_BRAIN}" \
+        "bash ${project}/update.sh --no-pull")
 fi
 write_status ready "" "${notes[@]}"
 trap - HUP INT TERM

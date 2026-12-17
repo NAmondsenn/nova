@@ -18,6 +18,8 @@ from voice_assistant.brain_update import BrainUpdate
 
 OLD = "a" * 40
 NEW = "b" * 40
+# Where every command the brain's page shows is run, said with it until the page says so itself.
+ON_THE_BRAIN = " Run this on the brain, as root."
 
 
 def wait_for(condition, seconds=5):
@@ -285,8 +287,9 @@ def test_an_updater_which_never_answers_needs_installing(folder, monkeypatch):
     assert brain.said == [("kitchen", "The update needs you. The settings page says what to run, under Updates.")]
     outcome = update.outcome()
     assert outcome["state"] == "needs_you"
-    assert outcome["reason"] == "The brain's updater isn't installed yet."
-    assert outcome["command"] == "sudo bash /srv/nova/update.sh"
+    assert outcome["reason"] == "The brain's updater isn't installed yet." + ON_THE_BRAIN
+    # Root's, without sudo, which a brain set up as root needn't have.
+    assert outcome["command"] == "bash /srv/nova/update.sh"
     # Taken away, so it doesn't start an update the moment the updater is installed.
     assert not (folder / "request").exists()
 
@@ -302,8 +305,8 @@ def test_not_a_service_cant_restart_and_says_what_to_run(folder):
     assert brain.said == [("kitchen", "The update needs you. The settings page says what to run, under Updates.")]
     outcome = update.outcome()
     assert outcome["state"] == "needs_you"
-    assert outcome["reason"] == "Nova isn't running as a service, so it can't restart itself."
-    assert outcome["command"] == "sudo systemctl restart nova-backend"
+    assert outcome["reason"] == "Nova isn't running as a service, so it can't restart itself." + ON_THE_BRAIN
+    assert outcome["command"] == "systemctl restart nova-backend"
     assert not (folder / "asked.json").exists()
 
 
@@ -354,11 +357,11 @@ def test_back_on_the_new_code_says_im_updated_where_he_asked(folder):
 
 def test_back_with_something_needing_him_says_so_too(folder):
     back_from(folder, needs=[{"why": "The update changes the system's own service files.",
-                              "command": "sudo bash /home/nova/Home-Assistant/update.sh --no-pull"}])
+                              "command": "bash /home/nova/Home-Assistant/update.sh --no-pull"}])
     brain = FakeBrain()
     update = make(brain, folder, version=NEW)
     update.after_start()
-    assert update.outcome()["command"] == "sudo bash /home/nova/Home-Assistant/update.sh --no-pull"
+    assert update.outcome()["command"] == "bash /home/nova/Home-Assistant/update.sh --no-pull"
     update.caught_up("kitchen")
     assert wait_for(lambda: brain.said)
     assert brain.said == [("kitchen", "I'm updated. One thing needs you on the settings page, under Updates.")]
@@ -461,8 +464,8 @@ def test_a_note_for_root_is_matched_by_its_script_not_a_substring(folder):
 
 
 UNITS = {"why": "The update changes the system's own service files.",
-         "command": "sudo bash /home/nova/Home-Assistant/update.sh --no-pull"}
-PACKAGES = {"why": "The update needs system packages installed.", "command": "sudo bash /home/nova/Home-Assistant/setup.sh"}
+         "command": "bash /home/nova/Home-Assistant/update.sh --no-pull"}
+PACKAGES = {"why": "The update needs system packages installed.", "command": "bash /home/nova/Home-Assistant/setup.sh"}
 
 
 def test_root_having_done_the_work_clears_its_note_after_the_restart(folder):
@@ -477,6 +480,27 @@ def test_root_having_done_the_work_clears_its_note_after_the_restart(folder):
     outcome = again.outcome()
     assert outcome["state"] == "done" and outcome["needs_you"] == [PACKAGES]
     assert outcome["command"] == PACKAGES["command"]
+
+
+def test_a_note_kept_in_the_words_from_before_is_still_cleared_once_root_has_done_it(folder):
+    # A brain updated across the change from "sudo bash ..." still holds notes written that way.
+    old_units = dict(UNITS, command="sudo " + UNITS["command"])
+    old_packages = dict(PACKAGES, command="sudo " + PACKAGES["command"])
+    back_from(folder, needs=[old_units, old_packages])
+    update = make(FakeBrain(), folder, version=NEW)
+    update.after_start()
+    (folder / "rooted").write_text(f"{NEW} units\n{NEW} packages\n")
+    again = make(FakeBrain(), folder, version=NEW)
+    again.after_start()
+    assert again.outcome()["needs_you"] == []
+
+
+def test_a_note_in_todays_words_is_cleared_once_root_has_done_it(folder):
+    back_from(folder, needs=[UNITS, PACKAGES])
+    (folder / "rooted").write_text(f"{NEW} packages\n")
+    update = make(FakeBrain(), folder, version=NEW)
+    update.after_start()
+    assert update.outcome()["needs_you"] == [UNITS]
 
 
 def test_a_note_of_root_work_for_another_commit_clears_nothing(folder):
@@ -628,8 +652,8 @@ def test_new_code_waiting_too_long_to_restart_needs_him_but_still_waits(folder):
     assert wait_for(lambda: update.outcome()["state"] == "needs_you")
     outcome = update.outcome()
     assert outcome["reason"] == ("The new code is in place, but Nova hasn't been free for 1 minute to restart "
-                                 "into it.")
-    assert outcome["command"] == "sudo systemctl restart nova-backend"
+                                 "into it." + ON_THE_BRAIN)
+    assert outcome["command"] == "systemctl restart nova-backend"
     # Still waiting, not given up.
     assert update.running and brain.restarts == 0
     free.set()
@@ -702,8 +726,8 @@ def test_an_updater_which_stops_without_a_word_failed(folder, monkeypatch):
     assert wait_for(lambda: not update.running)
     outcome = update.outcome()
     assert outcome["state"] == "failed"
-    assert outcome["reason"] == "The brain's updater stopped without saying how it went."
-    assert outcome["command"] == "sudo journalctl -u nova-update"
+    assert outcome["reason"] == "The brain's updater stopped without saying how it went." + ON_THE_BRAIN
+    assert outcome["command"] == "journalctl -u nova-update"
     assert brain.said == [("kitchen", "The update didn't work, so I'm still on the old version. "
                                       "The settings page says why, under Updates.")]
 
@@ -733,8 +757,8 @@ def test_a_restart_which_breaks_says_the_new_code_waits_for_the_next(folder):
     assert wait_for(lambda: not update.running)
     outcome = update.outcome()
     assert outcome["state"] == "needs_you"
-    assert outcome["reason"] == "The new code is in place, and will start the next time Nova restarts."
-    assert outcome["command"] == "sudo systemctl restart nova-backend"
+    assert outcome["reason"] == "The new code is in place, and will start the next time Nova restarts." + ON_THE_BRAIN
+    assert outcome["command"] == "systemctl restart nova-backend"
     assert brain.said == [("kitchen", "The update needs you. The settings page says what to run, under Updates.")]
     assert not (folder / "asked.json").exists()
 
