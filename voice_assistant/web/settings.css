@@ -1622,6 +1622,13 @@ input[type="range"]:focus-visible::-moz-range-thumb {
   font-size: 13px;
 }
 
+/* Its machine name, beside the name it's said by: a quieter second name, the size and colour of the
+   lines under it. */
+.satellites .machine {
+  color: var(--dusk);
+  font-size: 13px;
+}
+
 .satellites .badge {
   margin-left: 8px;
   padding: 1px 8px;
