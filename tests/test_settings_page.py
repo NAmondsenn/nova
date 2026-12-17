@@ -442,7 +442,7 @@ def test_the_page_shows_whats_set_and_never_a_key(files):
 def test_the_download_settings_are_under_music_and_used_straight_away(files):
     page, running = _running(files)
     shown = {setting["key"]: setting for setting in page.state()["settings"]}
-    assert shown["music.offer_downloads"]["label"] == "Offer to download what Navidrome hasn't got"
+    assert shown["music.offer_downloads"]["label"] == "Offer to download what Navidrome doesn't have"
     assert shown["music.offer_downloads"]["kind"] == "yes/no" and shown["music.offer_downloads"]["value"] is True
     assert shown["music.song_download_minutes"]["label"] == "Minutes to wait for a song to download"
     assert shown["music.album_download_minutes"]["label"] == "Minutes to wait for an album to download"

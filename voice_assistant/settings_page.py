@@ -153,7 +153,7 @@ EDITABLE = [
     ("music", "player", "What plays the music", "restart"),
     ("navidrome", "url", "Navidrome's address", "restart"),
     ("navidrome", "username", "Navidrome's user for Nova", "restart"),
-    ("music", "offer_downloads", "Offer to download what Navidrome hasn't got", "now"),
+    ("music", "offer_downloads", "Offer to download what Navidrome doesn't have", "now"),
     ("music", "song_download_minutes", "Minutes to wait for a song to download", "now"),
     ("music", "album_download_minutes", "Minutes to wait for an album to download", "now"),
     ("soulsync", "url", "SoulSync's address", "now"),
