@@ -58,7 +58,7 @@ from urllib.parse import parse_qs, urlsplit
 import requests
 import yaml
 
-from voice_assistant import paths, plan_notes, satellite_names, shortcut, storage, timeline
+from voice_assistant import code_version, paths, plan_notes, satellite_names, shortcut, storage, timeline
 from voice_assistant.approvals import CANT_ASK, DIDNT_CHECK, NO_SUCH
 from voice_assistant.batteries import HOME_FAILURES
 from voice_assistant.clean_store import switched_on
@@ -68,6 +68,7 @@ from voice_assistant.config import CHOICES, LIMITS, Config, ConfigError, check, 
 from voice_assistant.devices import AppDevice
 from voice_assistant.football import FootballUnavailable
 from voice_assistant.google_calendar import READ_FAILURES, ClientRefused, GoogleSignInError, SignInNeeded
+from voice_assistant.lists import joined
 from voice_assistant.logging_setup import TRANSCRIPT
 from voice_assistant.memory import MOST_FACTS
 from voice_assistant.music import _chosen, why_no_player
@@ -278,6 +279,10 @@ HELP = {
     # Followed once a month, so a change after this month's is used at next month's.
     ("new_music", "follow_top_artists"): "0 for none; a change is used at the next following",
 }
+# Said of a setting which isn't saved while an update can still be taken back to code which doesn't
+# have it - see SettingsPage._unknown_to_the_code_before. Takes its label, or several, and "it" or "them".
+NOT_YET = ("{} can't be saved yet. Nova has just updated and could still go back to the version before, "
+           "which doesn't have {}. Try again in a minute.")
 # How the page says which each is.
 NOW = "Used straight away"
 LATER = "Used once Nova restarts"
@@ -1923,6 +1928,35 @@ class SettingsPage:
         logger.info(f"Settings page: {who} set {name}")
         return {"success": True, "message": "Saved. It's used once Nova restarts."}
 
+    def _unknown_to_the_code_before(self, names: List[Tuple[str, str]]) -> List[Tuple[str, str]]:
+        """
+        Which of some settings the code an update came from doesn't have, while that update can
+        still be taken back. The take-back moves only the code back, and code refuses a settings
+        file which names a setting it doesn't know, so a line for one saved now would leave a
+        brain taken back unable to start. Asked only of settings a save would newly name.
+
+        Args:
+            names: Each setting, as (section, name).
+
+        Returns:
+            Those the code before doesn't have: none when no update can be taken back, and all of
+            them when its config.yaml can't be read, as a minute's wait costs less than a brain
+            which won't start.
+        """
+        update = self.brain.update
+        previous = update.may_go_back_to() if update is not None and names else None
+        if previous is None:
+            return []
+        text = code_version.file_at(update.project, previous, "config.yaml")
+        try:
+            known = yaml.safe_load(text) if text else None
+        except yaml.YAMLError:
+            known = None
+        if not isinstance(known, dict):
+            return list(names)
+        return [(section, name) for section, name in names
+                if not isinstance(known.get(section), dict) or name not in known[section]]
+
     def save_settings(self, changes: Dict[str, Any], who: str) -> Dict:
         """
         Saves settings to this install's own settings file, keeping it to what's
@@ -1964,6 +1998,9 @@ class SettingsPage:
                 return {"success": False,
                         "message": f"{path} should be sections of settings, like the config.yaml it's on top of"}
 
+            # What the file names already, which the code before an update started on too.
+            named = {(section, name) for section, values in settings.items() if isinstance(values, dict)
+                     for name in values}
             chosen, moved = {}, []
             for key, given in changes.items():
                 section, name, label, _ = editable[key]
@@ -2001,6 +2038,13 @@ class SettingsPage:
                 check(settings, self.defaults, path)
             except ConfigError as e:
                 return {"success": False, "message": str(e)}
+            added = [editable[key] for key in chosen
+                     if editable[key][:2] not in named and editable[key][1] in (settings.get(editable[key][0]) or {})]
+            unknown = self._unknown_to_the_code_before([(section, name) for section, name, _, _ in added])
+            if unknown:
+                labels = [label for section, name, label, _ in added if (section, name) in unknown]
+                return {"success": False,
+                        "message": NOT_YET.format(joined(labels), "it" if len(labels) == 1 else "them")}
             # As Nova will run with them: config.yaml's, with the install's on top.
             whole = {section: {**defaults, **(settings.get(section) or {})}
                      for section, defaults in self.defaults.items() if isinstance(defaults, dict)}

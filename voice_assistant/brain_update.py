@@ -567,6 +567,16 @@ class BrainUpdate:
             self._keep("failed", UPDATER_STOPPED, source=self.version, target=_commit(status.get("to")),
                        message=FAILED)
 
+    def may_go_back_to(self) -> Optional[str]:
+        """
+        The commit the take-back would move the code back to, were the new code to stop starting
+        now: what `previous` holds, from the updater's move until the new code has run
+        STARTED_AFTER - or None, when no update can be taken back. The settings page asks before
+        it saves a setting, as the code gone back to must be able to read the settings file.
+        """
+        previous = self._read("previous")
+        return previous if previous and previous != self.version else None
+
     def _rooted(self) -> List[str]:
         """
         What root has installed for the commit the brain runs now, from the `rooted` file.

@@ -46,7 +46,7 @@ from voice_assistant.brain import Brain
 from voice_assistant.choices import ChoiceStore
 from voice_assistant.clock import Clock
 from voice_assistant.computers import Computers
-from voice_assistant.config import Config
+from voice_assistant.config import Config, ConfigError
 from voice_assistant.displays import Displays
 from voice_assistant.downloads import Downloads
 from voice_assistant.football import CANT_GET, NOT_SET_UP, FootballUnavailable, Reading, Team
@@ -4875,6 +4875,82 @@ def test_the_idle_wait_is_a_setting_used_straight_away(files):
     for bad in ("0", "61", "2.5"):
         assert not page.save_settings({"updates.idle_wait_minutes": bad}, LOGIN)["success"]
     assert running.section("updates")["idle_wait_minutes"] == 15
+
+
+def _code_before(tmp_path, settings_before):
+    """
+    A scratch clone at two commits, as an update leaves the brain's: the code before, whose
+    config.yaml is the one given, and the code now. Returns the clone and the two commits.
+    """
+    import subprocess
+
+    clone = tmp_path / "clone"
+    clone.mkdir()
+
+    def git(*arguments):
+        return subprocess.run(["git", "-C", str(clone), "-c", "user.name=Nova", "-c", "user.email=nova@example.com",
+                               *arguments], check=True, capture_output=True, text=True).stdout.strip()
+
+    git("init", "-q", "-b", "main")
+    (clone / "config.yaml").write_text(settings_before)
+    git("add", "config.yaml")
+    git("commit", "-q", "-m", "Before")
+    before = git("rev-parse", "HEAD")
+    shutil.copyfile(paths.DEFAULTS_FILE, clone / "config.yaml")
+    git("commit", "-q", "-a", "-m", "The update")
+    return clone, before, git("rev-parse", "HEAD")
+
+
+def _just_updated(files, page, settings_before):
+    """Gives a page's brain an update it has just restarted into, which can still be taken back."""
+    from voice_assistant.brain_update import BrainUpdate
+
+    clone, before, now = _code_before(files, settings_before)
+    folder = files / "update"
+    folder.mkdir()
+    (folder / "previous").write_text(before + "\n")
+    page.brain.update = BrainUpdate(page.brain, now, str(folder), lambda: {}, project=str(clone))
+    return folder
+
+
+def test_a_setting_the_code_before_doesnt_know_isnt_saved_while_the_update_can_be_taken_back(files, tmp_path):
+    # The take-back moves only the code back. The code before refuses a settings file naming a
+    # setting it doesn't know, so with one saved in the update's first minute, a brain taken back
+    # then would never start again.
+    before = "ntfy:\n  url: \"\"\n  quiet_from: \"\"\nmusic:\n  song_download_minutes: 10\n"
+    page, running = _running(files)
+    folder = _just_updated(files, page, before)
+    own = (files / "config.yaml").read_text()
+
+    refused = page.save_settings({"updates.idle_wait_minutes": "15"}, LOGIN)
+
+    assert refused == {"success": False, "message": (
+        "Minutes to wait for Nova to be free before updating can't be saved yet. Nova has just updated and "
+        "could still go back to the version before, which doesn't have it. Try again in a minute.")}
+    assert (files / "config.yaml").read_text() == own and running.section("updates")["idle_wait_minutes"] == 10
+    # Which is what it is kept from: the code before, started on the file as it would have been saved.
+    (tmp_path / "before.yaml").write_text(before)
+    (tmp_path / "saved.yaml").write_text(own + "updates:\n  idle_wait_minutes: 15\n")
+    with pytest.raises(ConfigError, match="there's no 'updates' section"):
+        Config(path=str(tmp_path / "saved.yaml"), defaults=str(tmp_path / "before.yaml"))
+    # A setting the code before has is saved as ever, and so is one put back to what ships,
+    # which takes its line out.
+    assert page.save_settings({"music.song_download_minutes": "5"}, LOGIN)["success"]
+    assert page.save_settings({"updates.idle_wait_minutes": "10"}, LOGIN)["success"]
+    # Once the new code has held, there is nothing to go back to, and it is saved.
+    (folder / "previous").unlink()
+    assert page.save_settings({"updates.idle_wait_minutes": "15"}, LOGIN)["success"]
+    assert running.section("updates")["idle_wait_minutes"] == 15
+
+
+def test_code_before_which_cant_be_read_is_taken_for_not_knowing_a_setting(files):
+    page, running = _running(files)
+    folder = _just_updated(files, page, "music:\n  song_download_minutes: 10\n")
+    (folder / "previous").write_text("0" * 40 + "\n")
+    assert not page.save_settings({"updates.idle_wait_minutes": "15"}, LOGIN)["success"]
+    # A note which names the code now running is no way back at all.
+    (folder / "previous").write_text(page.brain.update.version + "\n")
+    assert page.save_settings({"updates.idle_wait_minutes": "15"}, LOGIN)["success"]
 
 
 def test_the_updates_section_is_in_the_list():

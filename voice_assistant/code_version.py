@@ -133,6 +133,23 @@ def release(project: str, version: Optional[str]) -> Optional[str]:
     return text
 
 
+def file_at(project: str, version: Optional[str], name: str) -> Optional[str]:
+    """
+    A file of Nova's code as a commit had it.
+
+    Args:
+        project: The project's folder.
+        version: The commit id, or None.
+        name: The file, from the top of the project, e.g. "config.yaml".
+
+    Returns:
+        Its text, stripped, or None if the commit is unknown here or had no such file.
+    """
+    if version is None or not COMMIT.fullmatch(version):
+        return None
+    return _git(project, "show", f"{version}:{name}")
+
+
 def short(version: Optional[str]) -> str:
     """
     A commit id as people read it.
