@@ -301,9 +301,10 @@ OLDER_NAMES = {"ANTHROPIC_API_KEY": ["Claude_API_Key"]}
 # Said in Calendars and lists, and to a sign-in, until Nova has Google's keys - read as it
 # starts, as the calendar is made then.
 NO_GOOGLE = "The calendar needs Google, which isn't set up. Add its client ID and secret under Keys."
-# Said of the music when Nova's config isn't known, so neither player can be blamed - the
-# page's own words for it, in settings.js.
-NO_PLAYER = "Music needs a music player, which isn't set up. Choose Navidrome or Spotify under Music."
+# Said of the music when no player is chosen, as on a new install, or Nova's config isn't known, so
+# neither player can be blamed - the page's own words for it, in settings.js. Shown in Music, where
+# the choice is just below, so the reader isn't sent where they are.
+NO_PLAYER = "Music needs a music player, which isn't set up. Choose Navidrome or Spotify below."
 # What the page says of the parts which need Home Assistant, before it is set up, and to their buttons -
 # the page's own words for it too, in settings.js. "This" is the section, or what was pressed in it.
 NO_HOME = "This needs Home Assistant, which isn't set up. Add its address under Everything else, and its token under Keys."
@@ -1254,8 +1255,8 @@ class SettingsPage:
         return "No satellite is connected right now."
 
     def _why_no_player(self) -> str:
-        """Why the satellite has no player, or - with Nova's config not known - that it hasn't."""
-        return why_no_player(self.running) if self.running is not None else NO_PLAYER
+        """Why the satellite has no player, or - with none chosen, or Nova's config not known - that it hasn't."""
+        return why_no_player(self.running) if self.running is not None and _chosen(self.running) else NO_PLAYER
 
     def _user_playlists(self, name: str, music) -> List[str]:
         with self._playlists_lock:

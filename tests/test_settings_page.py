@@ -36,6 +36,7 @@ from voice_assistant.approvals import Approvals
 from voice_assistant.batteries import BatteryChoices, BatteryWatcher
 from voice_assistant import clock as clock_module
 from voice_assistant import memory as memory_module
+from voice_assistant import music as music_module
 from voice_assistant import satellite_rooms as satellite_rooms_module
 from voice_assistant import settings_page as page_module
 from voice_assistant import google_calendar, spotify_controller
@@ -812,9 +813,20 @@ def test_without_novas_config_the_page_says_theres_no_player_the_same_way_everyw
     # Nothing's known of what should have played, so neither player is blamed - and the
     # page's own words, the music section's and a button's, are the same sentence.
     page = _page()
-    said = "Music needs a music player, which isn't set up. Choose Navidrome or Spotify under Music."
+    said = "Music needs a music player, which isn't set up. Choose Navidrome or Spotify below."
     assert page.music_state() == {"available": False, "why": said}
     assert page.play("pause", LOGIN) == {"success": False, "message": said}
+
+
+def test_with_no_player_chosen_the_music_section_says_to_choose_one_below_not_under_music(files):
+    # A new install's: it sent the reader under Music while they were in Music, where the choice is just below.
+    page, _ = _running(files, 'music:\n  player: ""\n')
+    said = "Music needs a music player, which isn't set up. Choose Navidrome or Spotify below."
+    assert page.music_state()["why"] == said
+    assert page.play("pause", LOGIN) == {"success": False, "message": said}
+    # Spoken, Nova still names the page and where on it.
+    assert music_module.why_no_music(page.running) == (
+        "Music needs a music player, which isn't set up. Choose Navidrome or Spotify on the settings page, under Music.")
 
 
 def test_the_page_tells_a_satellite_which_is_away_from_one_which_doesnt_exist(spotify):
