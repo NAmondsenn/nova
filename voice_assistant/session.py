@@ -1747,7 +1747,7 @@ class Session:
         Returns:
             Dict with 'success' and a 'message'. A success is confirmed by a sound, mic_off.wav
             or mic_on.wav, played where it was spoken, and its message is only logged:
-            "Microphone off.", "The Pi's microphone is off." for another, after "Stopped,
+            "Microphone muted.", "The Pi's microphone is muted." for another, after "Stopped,
             and" if what rang there was stopped first. A failure says why not, when the
             words name none, or one which isn't connected or which only listens on a press
             of its key.
@@ -1775,11 +1775,12 @@ class Session:
         if stopped:
             self.brain.clock.dismiss(satellite=name)
         session.set_muted(muted)
-        state = "off" if muted else "on"
+        # "Muted" in the words, as the page, the clock and Home Assistant have it; the sounds' files keep their names.
+        state, word = ("off", "muted") if muted else ("on", "on")
         if name == here:
-            said = f"microphone {state}." if stopped else f"Microphone {state}."
+            said = f"microphone {word}." if stopped else f"Microphone {word}."
         else:
-            said = f"{spoken if stopped else starting}'s microphone is {state}."
+            said = f"{spoken if stopped else starting}'s microphone is {word}."
         return {"success": True, "message": f"Stopped, and {said}" if stopped else said,
                 "sound": f"mic_{state}.wav", "sound_category": "general"}
 

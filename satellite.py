@@ -2995,7 +2995,7 @@ class Satellite:
         if changed:
             self._tray_changed()
         logger.info(f"The computer's microphone is {f'muted for {minutes} minutes' if muted else 'on'}")
-        return {"said": "Microphone off." if muted else "Microphone on.", "muted": muted}
+        return {"said": "Microphone muted." if muted else "Microphone on.", "muted": muted}
 
     def _load_mic_mute(self) -> Tuple[Optional[float], List[str], Optional[str], List[str], Optional[float]]:
         """

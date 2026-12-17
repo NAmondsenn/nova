@@ -3626,7 +3626,7 @@ def test_a_press_still_chimes_when_windows_does_not_answer(brain, make, pc, capl
 def test_mic_mutes_and_unmutes_windows_microphone(brain, make, pc):
     made = pressable(brain, make)
     assert ask_computer(brain, "computer-1", action="mic", mute=True, minutes=60) == {
-        "type": "computer_done", "id": "computer-1", "said": "Microphone off.", "muted": True}
+        "type": "computer_done", "id": "computer-1", "said": "Microphone muted.", "muted": True}
     assert ask_computer(brain, "computer-2", action="mic", mute=False) == {
         "type": "computer_done", "id": "computer-2", "said": "Microphone on.", "muted": False}
     # Only a true or false, and minutes which are a whole number above 0: anything else is

@@ -296,7 +296,7 @@ class Conversation:
                 if result.ok and result.confirm == "later":
                     # "Gooba requested." comes once SoulSync has it.
                     return Reply()
-                # As if asked for outright: the mic's own sound, rather than "Microphone off.", and
+                # As if asked for outright: the mic's own sound, rather than "Microphone muted.", and
                 # at the PC its shutdown pressed once the chime has played.
                 sounds, messages = confirm([result], self.chime_enabled)
                 after = [result.after_said] if result.ok and result.after_said else []

@@ -2048,7 +2048,7 @@ def test_mute_at_the_pi_mutes_the_pi(pi_and_pc):
     pi, pc = pi_and_pc.pi, pi_and_pc.pc
     result = pi.actions.execute(Action("mute_microphone", {"muted": True}))
     # Said with a sound, not words: the message is only logged.
-    assert (result.ok, result.say, result.confirm, result.sound) == (True, "Microphone off.", "sound", "mic_off.wav")
+    assert (result.ok, result.say, result.confirm, result.sound) == (True, "Microphone muted.", "sound", "mic_off.wav")
     assert pi.muted and not pc.muted
     # The settings page's and Home Assistant's mute, so its switch shows it.
     assert pi._device_controls().muted()
@@ -2063,7 +2063,7 @@ def test_mute_at_the_pi_mutes_the_pi(pi_and_pc):
 def test_mute_at_the_pc_mutes_the_rooms_always_on_pi(pi_and_pc, brain):
     pi, pc = pi_and_pc.pi, pi_and_pc.pc
     result = pc.actions.execute(Action("mute_microphone", {"muted": True}))
-    assert (result.ok, result.say, result.confirm) == (True, "The Pi's microphone is off.", "sound")
+    assert (result.ok, result.say, result.confirm) == (True, "The Pi's microphone is muted.", "sound")
     assert result.sound == "mic_off.wav" and pi.muted and not pc.muted
     # Back on from the PC, by name.
     result = pc.actions.execute(Action("mute_microphone", {"muted": False, "where": "the Pi"}))
@@ -2071,7 +2071,7 @@ def test_mute_at_the_pc_mutes_the_rooms_always_on_pi(pi_and_pc, brain):
     assert result.sound == "mic_on.wav" and not pi.muted
     # A name he gave it is said as he wrote it, capitalised to start the sentence.
     brain.rooms.set_called("bedroom", ["bedroom Pi"])
-    assert pc.actions.execute(Action("mute_microphone", {"muted": True})).say == "Bedroom Pi's microphone is off."
+    assert pc.actions.execute(Action("mute_microphone", {"muted": True})).say == "Bedroom Pi's microphone is muted."
     assert pi.muted
 
 
@@ -2107,7 +2107,7 @@ def test_stop_listening_while_the_pi_rings_stops_it_first(pi_and_pc, pi_ringing)
     # Muted with the alarm still going, the Pi couldn't hear "Nova, stop", and it would climb to full volume.
     pi = pi_and_pc.pi
     result = pi.actions.execute(pi.intents.match("Stop listening.")["actions"][0])
-    assert (result.ok, result.say, result.confirm) == (True, "Stopped, and microphone off.", "sound")
+    assert (result.ok, result.say, result.confirm) == (True, "Stopped, and microphone muted.", "sound")
     assert result.sound == "mic_off.wav"
     assert pi_ringing == set() and pi.muted
 
@@ -2116,7 +2116,7 @@ def test_mute_at_the_pc_while_the_pi_rings_stops_it_first(pi_and_pc, pi_ringing,
     pi, pc = pi_and_pc.pi, pi_and_pc.pc
     # "Stop listening": a plain "mute" at a PC which can reach Windows' sound asks which (20 Nov).
     result = pc.actions.execute(pc.intents.match("Stop listening.")["actions"][0])
-    assert (result.ok, result.say, result.confirm) == (True, "Stopped, and the Pi's microphone is off.", "sound")
+    assert (result.ok, result.say, result.confirm) == (True, "Stopped, and the Pi's microphone is muted.", "sound")
     assert result.sound == "mic_off.wav"
     assert pi_ringing == set() and pi.muted and not pc.muted
     # A name he gave it keeps its own case mid-sentence.
@@ -2124,7 +2124,7 @@ def test_mute_at_the_pc_while_the_pi_rings_stops_it_first(pi_and_pc, pi_ringing,
     pi_ringing.add("bedroom")
     brain.rooms.set_called("bedroom", ["Bedroom Pi"])
     assert pc.actions.execute(Action("mute_microphone", {"muted": True})).say == \
-        "Stopped, and Bedroom Pi's microphone is off."
+        "Stopped, and Bedroom Pi's microphone is muted."
 
 
 # The PC's own microphone in Windows (his rulings, 20 Nov)
@@ -2139,7 +2139,7 @@ def windows_pc(pi_and_pc, monkeypatch):
         windows.asked.append((action, fields))
         if action == "mic":
             windows.mic_muted = fields["mute"]
-            return {"said": "Microphone off." if fields["mute"] else "Microphone on.", "muted": fields["mute"]}
+            return {"said": "Microphone muted." if fields["mute"] else "Microphone on.", "muted": fields["mute"]}
         windows.muted = fields.get("mute", windows.muted)
         return {"level": 40, "muted": windows.muted}
 

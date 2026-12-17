@@ -318,9 +318,9 @@ def test_the_computers_own_microphone():
     brain = FakeBrain()
     brain.computer.system_volume = True
     brain.not_connected = lambda name: "Your PC's off."
-    brain.computer.answer = {"said": "Microphone off.", "muted": True}
+    brain.computer.answer = {"said": "Microphone muted.", "muted": True}
     # Confirmed by its sound; the words are only logged.
-    assert at(brain).microphone(True) == {"success": True, "message": "Microphone off.", "sound": "mic_off.wav",
+    assert at(brain).microphone(True) == {"success": True, "message": "Microphone muted.", "sound": "mic_off.wav",
                                           "sound_category": "general"}
     # A mute carries how long it lasts, from the settings page - an hour unless it says.
     assert brain.computer.asked == [("mic", {"mute": True, "minutes": 60})]
@@ -348,7 +348,7 @@ def test_muting_the_computers_microphone_ends_a_conversation_there():
     # Nothing on it can hear him now. Its session ends one only if it's on there.
     brain = FakeBrain()
     brain.computer.system_volume = True
-    brain.computer.answer = {"said": "Microphone off.", "muted": True}
+    brain.computer.answer = {"said": "Microphone muted.", "muted": True}
     at(brain).microphone(True)
     assert brain.ended == ["muted"]
     # Not when unmuting it, nor when Windows says it stayed on, nor when it couldn't be asked.

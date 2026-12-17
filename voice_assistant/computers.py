@@ -681,7 +681,7 @@ class ComputerControl:
             muted: True to mute it, False to unmute it.
 
         Returns:
-            {"success", "message"} - "Microphone off." or "Microphone on.", only logged, as it's
+            {"success", "message"} - "Microphone muted." or "Microphone on.", only logged, as it's
             confirmed by mic_off.wav or mic_on.wav - or why not, which is said. A mute lasts
             computer.mic_mute_minutes, after which the satellite turns it back on itself.
         """
@@ -706,10 +706,13 @@ class ComputerControl:
         if not reply["success"]:
             return reply
         state = "off" if reply.get("muted", muted) else "on"
-        logger.info(f"The microphone on the {target} satellite is {state}")
+        # "Muted" in what is said or logged, as the page, the clock and Home Assistant have it; the sounds' files keep
+        # their names.
+        said = "muted" if state == "off" else "on"
+        logger.info(f"The microphone on the {target} satellite is {said}")
         if state == "off":
             # Nothing on the computer can hear him now, so a conversation there ends - with the falling
             # sound and nothing said, as it was his doing.
             session.end_conversation("muted")
-        return {"success": True, "message": f"Microphone {state}.", "sound": f"mic_{state}.wav",
+        return {"success": True, "message": f"Microphone {said}.", "sound": f"mic_{state}.wav",
                 "sound_category": "general"}
