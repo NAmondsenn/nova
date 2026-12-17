@@ -231,8 +231,24 @@ ask() {
     echo "${answer:-$default}"
 }
 
+# Checks, before anything is installed, that this machine and whoever runs this can take
+# Nova. Only setup runs it, never update.sh: the brain's updater runs that as the service
+# user, who has no sudo, so who runs it is checked here alone.
 check_system() {
     step "Checking this machine"
+    # Under sudo, a satellite's packages would go in, then its unit into root's own home,
+    # where root has no user session to start it.
+    if [ "$ROLE" = "satellite" ] && [ "$(id -u)" = 0 ]; then
+        problem "Run it as the satellite's own user, without sudo: it asks for sudo itself where it needs it. For the brain, it's 'bash setup.sh --brain', as root."
+        exit 1
+    fi
+    # The brain installs system packages and a system service. Someone with sudo can do that
+    # too, so sudo is asked now - with a password, if it wants one - rather than part way.
+    if [ "$ROLE" = "brain" ] && [ "$(id -u)" != 0 ] \
+        && ! { command -v sudo > /dev/null && { sudo -n true 2> /dev/null || sudo -v; }; }; then
+        problem "Run this as root: the brain's setup installs system packages and a system service."
+        exit 1
+    fi
     if ! command -v apt-get > /dev/null; then
         problem "This needs Raspberry Pi OS or Debian (apt)."
         exit 1

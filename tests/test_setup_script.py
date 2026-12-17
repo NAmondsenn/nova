@@ -885,6 +885,68 @@ def test_uninstall_deletes_the_saved_data_of_the_user_the_clone_belongs_to(tmp_p
     assert (roots / "marker").exists()
 
 
+# Who runs setup: the brain as root, or as someone whose sudo works; a satellite as its own
+# user. Said at the first check, before anything is installed.
+
+def installed(tmp_path):
+    """What the stand-ins in INSTALLERS were asked, one call a line."""
+    log = tmp_path / "installers.log"
+    return log.read_text().splitlines() if log.exists() else []
+
+
+def test_a_satellites_setup_run_as_root_stops_before_installing_anything(tmp_path):
+    # Under sudo it installed the packages, then wrote the satellite's unit into root's own home
+    # and stopped at systemd's error, with the Pi half set up.
+    result = run_setup(tmp_path, "main --yes", as_root=True)
+
+    assert result.returncode == 1
+    assert "Run it as the satellite's own user, without sudo" in result.stderr
+    assert installed(tmp_path) == []
+    assert restarts(tmp_path) == []
+
+
+def test_a_brains_setup_by_someone_whose_sudo_doesnt_work_says_to_run_it_as_root(tmp_path):
+    # It stopped at the first sudo apt-get, with sudo's own refusal.
+    result = run_setup(tmp_path, "main --brain --yes", role="brain")
+
+    assert result.returncode == 1
+    assert "Run this as root" in result.stderr
+    assert not any("apt-get" in call for call in installed(tmp_path))
+
+
+def test_a_brains_setup_by_a_user_whose_sudo_works_still_goes_on(tmp_path):
+    # Asked once, at the start - with a password, if sudo wants one - rather than refused.
+    result = run_setup(tmp_path, f'sudo() {{ echo "sudo $*" >> "{tmp_path / "sudo.log"}"; [ "$1" = -v ]; }}; '
+                                 'check_system', role="brain")
+
+    assert "Run this as root" not in result.stderr
+    assert (tmp_path / "sudo.log").read_text().splitlines()[-1] == "sudo -v"
+
+
+def test_an_update_of_the_brain_by_its_service_user_without_sudo_gets_past_who_runs_it(tmp_path):
+    # Update Nova runs update.sh on the brain as the service user, who has no sudo: a check of
+    # who runs setup in anything update.sh calls would stop every brain's update for good. So
+    # update.sh's own start, to its first step, runs here as that user, with a sudo which refuses.
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "role").write_text("brain\n")
+    text = (SETUP.parent / "update.sh").read_text()
+    start = text[:text.index('step "Code"')]
+    sourced = 'source "$(dirname "${BASH_SOURCE[0]}")/setup.sh"\n'
+    assert sourced in start
+    script = tmp_path / "update-start.sh"
+    script.write_text(start.replace(sourced, "") + "echo reached\n")
+
+    result = run_setup(tmp_path, f'source "{script}"', role="")
+
+    assert result.returncode == 0, result.stderr
+    assert "Updating Nova's brain" in result.stdout and "reached" in result.stdout
+    assert installed(tmp_path) == []
+    # And the checks of who runs it are in no step update.sh or uninstall.sh runs.
+    for name in ("update.sh", "uninstall.sh"):
+        assert "check_system" not in (SETUP.parent / name).read_text()
+
+
 def test_the_brains_install_puts_the_updater_in_place(tmp_path):
     # As root, with runuser stood in for (the test is no root), and the units written to a
     # scratch folder rather than /etc/systemd/system.
