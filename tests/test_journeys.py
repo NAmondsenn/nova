@@ -21,7 +21,7 @@ from voice_assistant.choices import ChoiceStore
 from voice_assistant.clock import Clock
 from voice_assistant.clock_words import format_duration, spoken_clock_time
 from voice_assistant.config import Config
-from voice_assistant.google_calendar import SignInNeeded
+from voice_assistant.google_calendar import NotSignedIn, SignInNeeded
 from voice_assistant.home_assistant import CANT_REACH, NoJourneys, NotAllowed
 from voice_assistant.journeys import JOURNEY_DEFAULTS, JourneyWatcher, Journeys, OverCap
 
@@ -555,7 +555,7 @@ def test_with_no_calendar_or_no_such_activity_the_time_is_asked_for(store):
 
 def test_an_unreadable_calendar_is_said_and_the_journey_time_still_given(store):
     home = FakeHome({"seconds": 1440, "clear_seconds": None, "metres": 10300})
-    for failure in (SignInNeeded("no"), requests.ConnectionError("down"), KeyError("start")):
+    for failure in (requests.ConnectionError("down"), KeyError("start")):
         calendar = FakeCalendar([event(at(2026, 11, 18, 9))], failure=failure)
         answer = ask(make(store, home, calendar), "work", leave=True)
         assert answer == {"success": True, "message": "I can't read your calendar right now. "
@@ -564,6 +564,20 @@ def test_an_unreadable_calendar_is_said_and_the_journey_time_still_given(store):
     calendar = FakeCalendar([{"summary": "No times"}])
     answer = ask(make(store, home, calendar), "work", leave=True)
     assert answer["message"].startswith("I can't read your calendar right now. The drive to Work")
+
+
+def test_a_sign_in_google_no_longer_takes_is_said_as_that_in_a_leave_by_answer(store):
+    # "I can't read your calendar right now." promised it would pass, and never said the one thing to do.
+    home = FakeHome({"seconds": 1440, "clear_seconds": None, "metres": 10300})
+    drive = "The drive to Work is 24 minutes, 6.4 miles."
+    calendar = FakeCalendar([event(at(2026, 11, 18, 9))], failure=SignInNeeded("no"))
+    assert ask(make(store, home, calendar), "work", leave=True) == {"success": True, "message": (
+        "Google needs signing in again. That's done on the settings page, under Calendars and lists. " + drive)}
+    # One never made is the calendar not set up, as the calendar itself says it.
+    calendar = FakeCalendar([event(at(2026, 11, 18, 9))], failure=NotSignedIn("never"))
+    assert ask(make(store, home, calendar), "work", leave=True) == {"success": True, "message": (
+        "The calendar needs a Google sign-in, which isn't set up. Sign in to Google on the settings page, under "
+        "Calendars and lists. " + drive)}
 
 
 def test_a_time_said_wins_over_the_calendar(store):

@@ -49,7 +49,7 @@ from voice_assistant.batteries import HOME_FAILURES
 from voice_assistant.choices import ChoiceStore
 from voice_assistant.clock_words import format_duration, spoken_clock_time
 from voice_assistant.config import CHOICES, limit_problem
-from voice_assistant.google_calendar import READ_FAILURES, _as_said
+from voice_assistant.google_calendar import READ_FAILURES, SignInNeeded, _as_said, _sign_in_said
 from voice_assistant.home_assistant import ANY_ENTITY, HomeAssistant, NoJourneys, NotAllowed, journey_place
 
 # Logger setup
@@ -596,7 +596,8 @@ class Journeys:
                 found = self._next_start(name, now, on)
             except READ_FAILURES as e:
                 logger.warning(f"Couldn't read the calendar for a journey: {type(e).__name__}")
-                before = NO_CALENDAR + " "
+                # A sign-in Google no longer takes won't pass by itself, so it's said as the calendar says it.
+                before = (_sign_in_said(e)["message"] if isinstance(e, SignInNeeded) else NO_CALENDAR) + " "
             else:
                 if found is None:
                     after = WHEN_THERE
