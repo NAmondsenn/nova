@@ -312,6 +312,8 @@ class Mac:
         self.agents = self.home / "Library" / "LaunchAgents"
         # The id install.sh found this Mac's Nova to go by, for the parts which come after that.
         self.bundle_id = NEW_ID
+        # Whether install.sh was told to move this Mac to the id new installs get.
+        self.move_id = "no"
 
     def has_signing(self):
         """A keychain and its password, as a deploy made them."""
@@ -339,7 +341,7 @@ class Mac:
                 f"<plist><string>{label}</string>\n<string>{self.nova}</string>\n{arguments}\n</plist>\n")
 
     def run(self, part: str, from_update: str = "no", **env) -> subprocess.CompletedProcess:
-        script = PRELUDE + f"from_update={from_update}\nbundle_id={self.bundle_id}\n"
+        script = PRELUDE + f"from_update={from_update}\nmove_id={self.move_id}\nbundle_id={self.bundle_id}\nold_id=\n"
         script += f"hash_of() {{\n{function(read(INSTALL), 'hash_of')}\n}}\n"
         script += part.replace("openssl=/usr/bin/openssl", f"openssl={self.stubs}/openssl")
         self.log.write_text("")
@@ -415,6 +417,53 @@ def test_only_a_mac_with_no_nova_at_all_is_given_the_id_new_installs_get(tmp_pat
     refused = found_id(mac, from_update="yes")
     assert refused.returncode == 1 and refused.stdout == ""
     assert refused.stderr.strip().endswith("so nothing was installed: run Nova's installer again on that Mac.")
+
+
+def test_an_update_never_moves_a_mac_to_another_id_whatever_it_is_told(tmp_path):
+    # Only Nova's installer moves a Mac, with the user there to give Nova its permissions again.
+    mac = Mac(tmp_path)
+    mac.has_nova(OTHER_ID)
+    mac.has_agents(OTHER_ID)
+    mac.move_id = "yes"
+    assert found_id(mac, from_update="yes").stdout.splitlines() == [f"id={OTHER_ID}"]
+    assert found_id(mac).stdout.splitlines() == [f"Moving Nova on this Mac from the id {OTHER_ID} to {NEW_ID}", f"id={NEW_ID}"]
+    # Told nothing, an install which isn't an update keeps the id too, as a deploy does.
+    mac.move_id = "no"
+    assert found_id(mac).stdout.splitlines() == [f"id={OTHER_ID}"]
+    script = code(INSTALL)
+    assert "--move-id) move_id=yes; shift ;;" in script
+    assert script.count("move_id") == 3 and script.count('bundle_id="$nova_id"') == 1
+    assert ('if [ "$move_id" = yes ] && [ "$from_update" != yes ] && [ -n "$found_id" ] && [ "$found_id" != "$nova_id" ]; then\n'
+            '    old_id="$found_id"\n    bundle_id="$nova_id"\n') in script
+
+
+def test_agents_nova_no_longer_goes_by_are_removed_by_an_install_and_never_by_an_update(tmp_path):
+    # Left there, a second logon agent starts a second launcher at every login.
+    mac = Mac(tmp_path)
+    mac.has_agents(OTHER_ID)
+    # One from before the update agent ran through Nova.app, which names only the helper.
+    (mac.agents / "org.example.older.update.plist").write_text(
+        f"<plist><string>/bin/bash</string>\n<string>{mac.data}/update/update_mac.sh</string></plist>\n")
+    (mac.agents / "com.example.other.plist").write_text("<plist><string>/usr/bin/true</string></plist>\n")
+    left = [f"{OTHER_ID}.plist", f"{OTHER_ID}.start.plist", f"{OTHER_ID}.update.plist", "org.example.older.update.plist"]
+    part = install_part("# The three LaunchAgents", 'if [ ! -f "$config/.env" ]')
+    update = mac.run(part, "yes", LAUNCHCTL_STATE="not running")
+    assert update.returncode == 0, update.stderr
+    assert set(left) <= set(os.listdir(mac.agents))
+    assert not [call for call in mac.calls() if "bootout" in call and NEW_ID not in call]
+
+    install = mac.run(part, "no", LAUNCHCTL_STATE="not running")
+    assert install.returncode == 0, install.stderr
+    assert sorted(os.listdir(mac.agents)) == sorted(["com.example.other.plist"] + [f"{NEW_ID}{end}.plist"
+                                                                                for end in ("", ".start", ".update")])
+    gone = [f"launchctl bootout gui/501/{name[:-len('.plist')]}" for name in left]
+    assert sorted(call for call in mac.calls() if "bootout" in call) == sorted(gone)
+    for name in left:
+        assert f"Removing the LaunchAgent {name[:-len('.plist')]}, which Nova no longer goes by" in install.stdout
+    # Only once the new id's own three are in place, so there is never none to start Nova at login.
+    script = code(INSTALL)
+    assert script.index('load_agent "$label" "$(write_agent "$label" write_update_plist)"') < script.index(
+        'if [ "$from_update" != yes ]; then retire_other_agents; fi')
 
 
 def test_a_mac_installed_before_the_id_was_filled_in_builds_nothing_again(tmp_path):

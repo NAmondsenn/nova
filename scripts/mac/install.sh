@@ -3,9 +3,9 @@
 # ~/Library/Application Support/Nova: app (the code, and its venv), config and data, with
 # Nova.app in ~/Applications and three LaunchAgents in ~/Library/LaunchAgents. Run it over ssh
 # by scripts/deploy_mac.sh, by update_mac.sh (with --from-update) when the brain sends an
-# update, or by hand from the folder the code is in:
+# update, and by Nova's installer, setup.sh, which is what a person runs:
 #
-#   bash scripts/mac/install.sh --source <folder> [--from-update]
+#   bash scripts/mac/install.sh --source <folder> [--from-update] [--move-id]
 #
 # It's safe to run again, which is how an update goes: the code is copied over, the packages
 # are installed again only if requirements-mac.txt changed, Nova.app is built again only if
@@ -27,7 +27,8 @@
 #
 # Nova.app's bundle id, which the three LaunchAgents are named after, is the one the Nova.app
 # already on this Mac carries, whatever this code would give a new install: see "The id this
-# Mac's Nova goes by" below.
+# Mac's Nova goes by" below. Only --move-id, which setup.sh gives with the user at the Mac,
+# moves a Mac from an earlier id to the one new installs get, and never in an update.
 #
 # Plain ASCII, and nothing newer than the bash 3.2 macOS ships. The only Python it uses is
 # python.org's 3.13, a framework in /Library/Frameworks; Apple's own is left alone.
@@ -36,11 +37,13 @@ set -euo pipefail
 
 source_folder=""
 from_update=no
+move_id=no
 while [ $# -gt 0 ]; do
     case "$1" in
         --source) source_folder="${2:-}"; shift 2 ;;
         --from-update) from_update=yes; shift ;;
-        *) echo "Unknown argument $1 (the only ones are --source <folder> and --from-update)" >&2; exit 2 ;;
+        --move-id) move_id=yes; shift ;;
+        *) echo "Unknown argument $1 (the only ones are --source <folder>, --from-update and --move-id)" >&2; exit 2 ;;
     esac
 done
 if [ -z "$source_folder" ] || [ ! -f "$source_folder/satellite.py" ]; then
@@ -103,6 +106,21 @@ if [ -z "$found_id" ] && [ "$from_update" = yes ]; then
     exit 1
 fi
 bundle_id="${found_id:-$nova_id}"
+
+# The move from an earlier id to the one new installs get, which only Nova's installer asks
+# for, having told the user what it costs: macOS takes Nova for a new app, and asks for the
+# microphone, Accessibility and Automation once more. Never in an update, whatever it is
+# given. old_id is the id moved from, and empty when nothing moves. What then differs, each
+# where it is done below: Nova.app is built under the new id, and unless that ends with it in
+# place the install stops with the Mac whole under the old one; what macOS kept under the old
+# id is cleared just before the new app takes the old one's place; and once the new id's
+# LaunchAgents are written, the old id's are taken out of launchd and removed.
+old_id=""
+if [ "$move_id" = yes ] && [ "$from_update" != yes ] && [ -n "$found_id" ] && [ "$found_id" != "$nova_id" ]; then
+    old_id="$found_id"
+    bundle_id="$nova_id"
+    echo "Moving Nova on this Mac from the id $old_id to $bundle_id"
+fi
 
 mkdir -p "$app" "$config" "$data" "$data/update" "$HOME/Applications" "$agents"
 
@@ -442,9 +460,32 @@ NOVA
     chmod 755 "$1"
 }
 
+# In a move, has macOS forget what it kept under the id moved from: the privacy grants, which
+# would otherwise stay listed as a Nova which is switched on and no longer honoured (decision
+# 0043 met one), and the app's preferences; and the same for a test build's id, if this Mac
+# ever ran one. Called only once the new Nova.app is built and signed, and before it takes the
+# old one's place, as tccutil looks the app up by its id. Never a failure: what can't be
+# cleared is said, with the command. Sets forgot, for the sentence if the move then stops.
+forgot=no
+forget_old_id() {
+    local stale
+    if [ -z "$old_id" ]; then return 0; fi
+    echo "Having macOS forget the permissions and preferences it kept under $old_id"
+    forgot=yes
+    if ! limit 60 tccutil reset All "$old_id" < /dev/null > /dev/null 2>&1; then
+        echo "Warning: macOS wouldn't forget the permissions it kept under $old_id: once Nova is running, try tccutil reset All $old_id" >&2
+    fi
+    limit 60 defaults delete "$old_id" < /dev/null > /dev/null 2>&1 || true
+    stale="$old_id.test"
+    limit 60 tccutil reset All "$stale" < /dev/null > /dev/null 2>&1 || true
+    limit 60 defaults delete "$stale" < /dev/null > /dev/null 2>&1 || true
+    return 0
+}
+
 # Moves the bundle built into place, the old one aside first and gone after - or put back,
 # if the new one can't be moved in.
 place_bundle() {
+    forget_old_id
     rm -rf "$bundle.old"
     if [ -d "$bundle" ]; then mv "$bundle" "$bundle.old" || return 1; fi
     if ! mv "$build/Nova.app" "$bundle"; then
@@ -495,6 +536,18 @@ if [ -n "$build" ]; then rm -rf "$build"; fi
 if [ "$sign_failed" = yes ]; then
     echo "Nova.app couldn't be signed with Nova's certificate, so the Nova.app before is left in place and the install stops here (exit 3)" >&2
     exit 3
+fi
+# A move stops here unless the Nova.app in place now carries the new id: without the Command
+# Line Tools, or with a build or a move into place which failed, the one before was kept, and
+# the new id's LaunchAgents must not be written for an app which still goes by the old.
+# Nothing of the old id's has been removed, so the Mac is whole under it.
+if [ -n "$old_id" ] && [ "$(id_of_app "$bundle" || true)" != "$bundle_id" ]; then
+    if [ "$forgot" = yes ]; then
+        echo "Nova.app couldn't be put in place under its new id, so Nova is still under $old_id with its LaunchAgents, and nothing else was moved. macOS had already been told to forget its permissions, so it asks for them again." >&2
+    else
+        echo "Nova.app couldn't be built under its new id, so Nova is as it was, under $old_id with its LaunchAgents and its permissions: nothing was moved." >&2
+    fi
+    exit 1
 fi
 
 # The three LaunchAgents, run in his own login session (Aqua), so Nova has his microphone,
@@ -650,6 +703,41 @@ label="$bundle_id.start"
 load_agent "$label" "$(write_agent "$label" write_start_plist)"
 label="$bundle_id.update"
 load_agent "$label" "$(write_agent "$label" write_update_plist)"
+
+# Any other LaunchAgent of Nova's: one whose file runs this Nova.app's program, or the update's
+# helper, under a name which isn't one of the three above. A move leaves the old id's three,
+# and anything which built Nova.app under another id for a while leaves that id's. Left
+# there, a second logon agent would start a second launcher at every login (only one runs,
+# by the launcher's lock). They are found by what they run, never by a name written here.
+# After the three above, so the Mac is never without an agent to start Nova at login; and
+# never in an update, which is itself run by an update agent and must not remove one.
+retire_other_agents() {
+    local file label
+    for file in "$agents"/*.plist; do
+        [ -f "$file" ] || continue
+        label=$(basename "$file" .plist)
+        case "$label" in
+            "$bundle_id" | "$bundle_id.start" | "$bundle_id.update") continue ;;
+        esac
+        if ! grep -F "<string>$nova</string>" "$file" > /dev/null \
+            && ! grep -F "<string>$data/update/update_mac.sh</string>" "$file" > /dev/null; then
+            continue
+        fi
+        echo "Removing the LaunchAgent $label, which Nova no longer goes by"
+        launchctl bootout "gui/$uid/$label" > /dev/null 2>&1 || true
+        if ! rm -f "$file"; then
+            echo "Warning: couldn't remove $file: delete it, or two of Nova's agents start it at login (only one Nova runs)" >&2
+        fi
+    done
+}
+if [ "$from_update" != yes ]; then retire_other_agents; fi
+
+# The copy of the code and Nova.app the last update kept is of the old id, and no update
+# takes back to it across a move.
+if [ -n "$old_id" ]; then
+    rm -rf "$data/update/previous"
+    echo "Nova on this Mac now goes by $bundle_id"
+fi
 
 if [ ! -f "$config/.env" ]; then
     echo "No password for the brain yet: Nova's installer, scripts/mac/setup.sh, asks for it"

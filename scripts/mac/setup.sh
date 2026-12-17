@@ -7,6 +7,10 @@
 # next. Run again on a Mac which has Nova, it is a repair: it installs the code in this folder
 # over what is there, keeps the settings, and asks for no permission a second time.
 #
+# On a Mac whose Nova was installed under an earlier id (Nova.app's bundle id, which macOS
+# keeps its permissions under), it says so first and, at a yes, moves it to the id every
+# install now has: install.sh --move-id does the moving, and says how.
+#
 # What it does, in order: looks at what Nova needs of this Mac, before anything is written (an
 # Apple silicon Mac, python.org's Python 3.13 and Apple's Command Line Tools: each is named
 # with where to get it, and none is fetched); works out which commit of Nova this folder
@@ -481,6 +485,23 @@ if update_running; then
     stop_with "Nova is installing an update on this Mac right now. Give it a few minutes, then run this again. Nothing was changed."
 fi
 
+# A Mac whose Nova.app goes by an earlier id is moved to the one every install now has, which
+# only this installer does, as it costs Nova its permissions once and the user must be here
+# to give them again. Said first, and done only at a yes typed out: at anything else nothing
+# is changed, and Nova goes on working and updating under the id it has.
+moved=no
+installed_id=$(id_of_app "$bundle" || true)
+if [ -n "$installed_id" ] && [ "$installed_id" != "$nova_id" ]; then
+    step "Nova's id on this Mac"
+    echo "Nova on this Mac was installed under an earlier id, $installed_id. This installer moves it to the id every install now has, $nova_id."
+    echo "macOS keeps Nova's permissions under its id, so Nova will be asked for its three permissions once more: the microphone as it starts, Accessibility when you next ask it to close a window, and Automation when you next ask it to shut down or restart the Mac. Your settings, the password and Nova's signing certificate are kept."
+    ask "Move it now? [y/N]: "
+    case "$answer" in
+        [Yy] | [Yy][Ee][Ss]) moved=yes ;;
+        *) stop_with "Nothing was changed. Nova goes on working and updating as it is; run this again when you want to move it." ;;
+    esac
+fi
+
 step "The brain"
 ask_about_the_brain
 
@@ -492,7 +513,9 @@ if nova_running; then
         stop_with "Nova is still running and wouldn't stop. Choose Quit Nova from its menu-bar icon, then run this again. Nothing was installed."
     fi
 fi
-if ! bash "$source/scripts/mac/install.sh" --source "$source"; then
+# --move-id, always: this installer leaves a Mac under the id new installs get. It changes
+# nothing on a Mac which has that id or no Nova yet.
+if ! bash "$source/scripts/mac/install.sh" --source "$source" --move-id; then
     back_as_it_was
     stop_with "Nova couldn't be installed: the last lines above say why. Put that right and run this again."
 fi
@@ -523,8 +546,12 @@ if ! start_nova_checked "$bundle"; then
 fi
 
 echo ""
-if [ "$first_install" = yes ]; then
-    echo "Nova is installed and running: its icon is in the menu bar. Press Control+Option+N and speak."
+if [ "$first_install" = yes ] || [ "$moved" = yes ]; then
+    if [ "$moved" = yes ]; then
+        echo "Nova is running under its new id, which macOS takes for an app it hasn't met."
+    else
+        echo "Nova is installed and running: its icon is in the menu bar. Press Control+Option+N and speak."
+    fi
     echo ""
     echo "What macOS does next:"
     echo "  - It asks whether Nova may use the microphone. Allow it: Nova hears nothing until you do."

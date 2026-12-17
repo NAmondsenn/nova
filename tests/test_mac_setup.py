@@ -67,7 +67,13 @@ esac
     "pkill": 'if [ -z "${STUB_NEVER_STOPS:-}" ]; then rm -f "$STUB_STATE/nova"; fi\n',
     "sleep": "/bin/sleep 0.01\n",
     "curl": "exit 7\n",
-    "tccutil": 'if [ -n "${STUB_TCCUTIL_FAILS:-}" ]; then exit 1; fi\n',
+    # Notes which id the Nova.app in place carried as it was called; with STUB_LOCKS_APPLICATIONS
+    # it then closes ~/Applications, so the new Nova.app can't be moved into place.
+    "tccutil": r'''
+grep -A 1 CFBundleIdentifier "$HOME/Applications/Nova.app/Contents/Info.plist" 2> /dev/null | tail -n 1 >> "$STUB_STATE/tccutil-saw"
+if [ -n "${STUB_LOCKS_APPLICATIONS:-}" ]; then chmod 555 "$HOME/Applications"; fi
+if [ -n "${STUB_TCCUTIL_FAILS:-}" ]; then exit 1; fi
+''',
     "defaults": "",
     "osascript": "",
     # python.org's Python, which only ever makes the environment: its python3 is VENV_PYTHON.
@@ -110,7 +116,7 @@ def info_plist(bundle_id: str) -> str:
 class Mac:
     """A user's home on a Mac, the folder Nova's code was put in, and stand-ins for macOS's tools."""
 
-    def __init__(self, tmp_path: Path, clone: bool = False):
+    def __init__(self, tmp_path: Path, clone: bool = False, nova_id: str = NEW_ID):
         self.tmp = tmp_path
         self.home = tmp_path / "home"
         self.repo = tmp_path / "nova"
@@ -141,6 +147,7 @@ class Mac:
                 text = path.read_text().replace(PYTHON_ORG, str(self.stubs / "python3.13"))
                 text = text.replace("openssl=/usr/bin/openssl", f"openssl={self.stubs}/openssl")
                 (self.repo / "scripts" / "mac" / name).write_text(text)
+        self.code_gives(nova_id)
         (self.repo / "scripts" / "mac" / "icons" / "Nova.iconset" / "icon_16x16.png").write_text("png")
         (self.repo / "satellite.py").write_text("code\n")
         (self.repo / "requirements-mac.txt").write_text("numpy==1\n")
@@ -154,6 +161,13 @@ class Mac:
         else:
             # A release's download: no clone, and its commit filled in as git made the zip.
             (self.repo / "RELEASE_COMMIT").write_text(COMMIT + "\n")
+
+    def code_gives(self, nova_id: str):
+        """Has the code in the folder give a new install this id: code from before the id changed, or after."""
+        stop = self.repo / "scripts" / "mac" / "stop_nova.sh"
+        text = (MAC / "stop_nova.sh").read_text()
+        assert text.count(f'nova_id="{NEW_ID}"') == 1
+        stop.write_text(text.replace(f'nova_id="{NEW_ID}"', f'nova_id="{nova_id}"'))
 
     def git(self, *args) -> str:
         return subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True,
@@ -618,3 +632,161 @@ def test_settings_the_check_cant_read_are_said_and_nova_isnt_started(tmp_path):
     assert done.returncode == 1
     assert "Nova's settings can't be used: backend should be a section. Run the set-up again." in done.stdout
     assert not mac.running()
+
+
+# An id which isn't the one new installs get: what a Mac installed by earlier code goes by.
+OTHER_ID = "org.example.nova"
+
+MOVE_SAID = (f"Nova on this Mac was installed under an earlier id, {OTHER_ID}. This installer moves it to the id every "
+             f"install now has, {NEW_ID}.")
+
+
+def installed_before(tmp_path) -> Mac:
+    """A Mac whose Nova was installed, and is running, under another id, by code which gave that one - and
+    the code in the folder now, which gives the new."""
+    mac = Mac(tmp_path, nova_id=OTHER_ID)
+    done = mac.run(answers=f"\n\n{PASSWORD}\n")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert mac.app_id() == OTHER_ID and mac.agent_files() == [label + ".plist" for label in labels(OTHER_ID)]
+    assert mac.loaded() == [OTHER_ID + ".start", OTHER_ID + ".update"] and mac.running()
+    mac.code_gives(NEW_ID)
+    (mac.repo / "RELEASE_COMMIT").write_text("d" * 40 + "\n")
+    return mac
+
+
+def snapshot(mac) -> dict:
+    """Every file of Nova.app and of the LaunchAgents, by its bytes and the time it was written."""
+    return {str(path): (path.read_bytes(), path.stat().st_mtime_ns)
+            for folder in (mac.bundle, mac.agents) for path in sorted(folder.rglob("*")) if path.is_file()}
+
+
+@pytest.mark.parametrize("told", [["--from-update"], ["--from-update", "--move-id"], ["--move-id", "--from-update"]])
+def test_an_update_into_this_code_moves_nothing_on_a_mac_under_an_earlier_id(tmp_path, told):
+    # The heart of it: the update which brings the new id in the code is run by the old
+    # helper, unattended. It must find the Mac's own id and leave everything of it alone:
+    # the same Nova.app, unsigned again by nobody, the same three agents, nothing loaded or removed.
+    mac = installed_before(tmp_path)
+    before = snapshot(mac)
+    mac.log.write_text("")
+    update = subprocess.run(["bash", str(mac.repo / "scripts" / "mac" / "install.sh"), "--source", str(mac.repo), *told],
+                            env=mac.env(), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
+    assert update.returncode == 0, update.stdout + update.stderr
+    assert update.stdout.splitlines()[-1] == "Installed"
+    assert snapshot(mac) == before
+    assert mac.app_id() == OTHER_ID and mac.loaded() == [OTHER_ID + ".start", OTHER_ID + ".update"]
+    for never in ("codesign", "swiftc", "tccutil", "defaults"):
+        assert mac.calls(never) == []
+    assert not [call for call in mac.calls("launchctl") if " bootstrap " in call or " bootout " in call]
+    assert NEW_ID not in update.stdout + update.stderr + mac.log.read_text()
+    assert "Nova.app is as nova_launcher.swift, Info.plist, its icons and its signing say" in update.stdout
+
+
+def test_a_mac_under_an_earlier_id_is_told_what_moving_costs_and_nothing_moves_without_a_yes(tmp_path):
+    mac = installed_before(tmp_path)
+    before = snapshot(mac)
+    for answers in ("", "\n", "n\n", "maybe\n"):
+        refused = mac.run(answers=answers)
+        assert refused.returncode == 1
+        said = refused.stdout
+        assert MOVE_SAID in said
+        assert ("Nova will be asked for its three permissions once more: the microphone as it starts, Accessibility when "
+                "you next ask it to close a window, and Automation when you next ask it to shut down or restart the "
+                "Mac.") in said
+        assert refused.stderr.strip() == ("Nothing was changed. Nova goes on working and updating as it is; run this again "
+                                          "when you want to move it.")
+        # Not so much as stopped.
+        assert snapshot(mac) == before and mac.running()
+        assert mac.calls("pkill") == [] and mac.calls("tccutil") == [] and mac.calls("rsync") == []
+        assert "The brain's address" not in said and "Keep" not in said
+
+
+def test_at_a_yes_the_mac_is_moved_to_the_new_id_with_its_certificate_settings_and_password_kept(tmp_path):
+    mac = installed_before(tmp_path)
+    keychain = mac.data / "signing" / "nova-signing.keychain-db"
+    kept = {path: path.read_bytes() for path in (mac.config / "config.yaml", mac.config / ".env",
+                                                 mac.config / "signing-password")}
+    made = keychain.stat().st_mtime_ns
+    (mac.data / "update" / "previous" / "Nova.app").mkdir(parents=True)
+    moved = mac.run(answers="y\n\n\n")
+    assert moved.returncode == 0, moved.stdout + moved.stderr
+    assert mac.app_id() == NEW_ID
+    # One launcher: the new id's three agents and no other; launchd holds the new two and none of the old.
+    assert mac.agent_files() == [label + ".plist" for label in labels(NEW_ID)]
+    assert mac.loaded() == [NEW_ID + ".start", NEW_ID + ".update"]
+    # Signed with the Mac's own certificate, which was not made again.
+    assert any(f"--keychain {keychain} --sign Nova Code Signing" in call for call in mac.calls("codesign"))
+    assert not any(call.startswith("openssl req") for call in mac.calls()) and keychain.stat().st_mtime_ns == made
+    for path, was in kept.items():
+        assert path.read_bytes() == was
+    # What macOS kept under the old id is cleared while the old Nova.app is still the one in place.
+    assert f"tccutil reset All {OTHER_ID}" in mac.calls("tccutil") and f"defaults delete {OTHER_ID}" in mac.calls("defaults")
+    assert OTHER_ID in (mac.state / "tccutil-saw").read_text().splitlines()[0]
+    assert NEW_ID not in (mac.state / "tccutil-saw").read_text()
+    assert not (mac.data / "update" / "previous").exists()
+    # In order: Nova stopped, the new app signed, the old id forgotten, the new agents loaded,
+    # the old taken out of launchd, and Nova started by the new one.
+    calls = mac.calls()
+    uid = os.getuid()
+    order = [next(index for index, call in enumerate(calls) if call.startswith(start)) for start in (
+        "pkill", "codesign --force --keychain", f"tccutil reset All {OTHER_ID}",
+        f"launchctl bootstrap gui/{uid} {mac.agents}/{NEW_ID}.start.plist", f"launchctl bootout gui/{uid}/{OTHER_ID}",
+        f"launchctl kickstart gui/{uid}/{NEW_ID}.start")]
+    assert order == sorted(order)
+    assert sorted(call for call in calls if " bootout " in call) == sorted(
+        f"launchctl bootout gui/{uid}/{label}" for label in labels(OTHER_ID))
+    assert mac.running() and (mac.app / "COMMIT").read_text() == "d" * 40 + "\n"
+    said = moved.stdout
+    assert "Nova is running under its new id, which macOS takes for an app it hasn't met." in said
+    assert "It asks whether Nova may use the microphone." in said
+    # Run again, it is a repair like any other: nothing to move, nothing asked of macOS.
+    again = mac.run(answers="\n\n")
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert "earlier id" not in again.stdout and mac.calls("codesign") == [] and mac.calls("tccutil") == []
+    assert "Its settings and its permissions are as they were." in again.stdout
+
+
+def test_a_move_whose_new_app_cant_be_built_leaves_the_mac_whole_under_the_id_it_had(tmp_path):
+    mac = installed_before(tmp_path)
+    before = snapshot(mac)
+    (mac.stubs / "swiftc").write_text("#!/bin/bash\necho 'error: no such module' >&2\nexit 1\n")
+    failed = mac.run(answers="y\n\n\n")
+    assert failed.returncode == 1
+    assert (f"Nova.app couldn't be built under its new id, so Nova is as it was, under {OTHER_ID} with its LaunchAgents "
+            "and its permissions: nothing was moved.") in failed.stderr
+    assert snapshot(mac) == before and mac.app_id() == OTHER_ID
+    assert mac.loaded() == [OTHER_ID + ".start", OTHER_ID + ".update"]
+    assert mac.calls("tccutil") == [] and mac.calls("defaults") == []
+    # Started again by the agent it has, and told so.
+    assert mac.running() and "Nova was started again, as it was." in failed.stdout
+    assert mac.calls("launchctl")[-1] == f"launchctl kickstart gui/{os.getuid()}/{OTHER_ID}.start"
+
+
+def test_a_move_whose_new_app_cant_be_put_in_place_keeps_the_old_one_and_its_agents(tmp_path):
+    mac = installed_before(tmp_path)
+    before = snapshot(mac)
+    try:
+        failed = mac.run(answers="y\n\n\n", STUB_LOCKS_APPLICATIONS="1")
+    finally:
+        (mac.home / "Applications").chmod(0o755)
+    assert failed.returncode == 1
+    assert (f"Nova.app couldn't be put in place under its new id, so Nova is still under {OTHER_ID} with its LaunchAgents, "
+            "and nothing else was moved. macOS had already been told to forget its permissions, so it asks for them "
+            "again.") in failed.stderr
+    assert snapshot(mac) == before and mac.app_id() == OTHER_ID
+    assert mac.loaded() == [OTHER_ID + ".start", OTHER_ID + ".update"] and mac.running()
+
+
+def test_agents_left_by_another_id_are_cleared_by_the_next_run_of_the_installer(tmp_path):
+    # However they came to be there (a move cut short; code from before the id changed put
+    # on the Mac by a deploy), a Mac with two sets is mended by running the installer again.
+    mac = Mac(tmp_path)
+    assert mac.run(answers=f"\n\n{PASSWORD}\n").returncode == 0
+    nova = mac.bundle / "Contents" / "MacOS" / "Nova"
+    for label in labels(OTHER_ID):
+        (mac.agents / f"{label}.plist").write_text(f"<plist><string>{label}</string><string>{nova}</string></plist>\n")
+        (mac.state / "loaded" / label).write_text("")
+    mended = mac.run(answers="\n\n")
+    assert mended.returncode == 0, mended.stdout + mended.stderr
+    assert mac.agent_files() == [label + ".plist" for label in labels(NEW_ID)]
+    assert mac.loaded() == [NEW_ID + ".start", NEW_ID + ".update"]
+    assert mac.app_id() == NEW_ID and mac.calls("codesign") == []
