@@ -1701,7 +1701,7 @@ def test_the_safe_settings_are_on_the_page(files):
         "sounds.chime_enabled": ("The chime for done", NOW),
         "sounds.reminder_enabled": ("The sound before alerts and warnings", NOW),
         "web_search.enabled": ("Search the web when asked to", NOW),
-        "conversation.history_max_age": ("Seconds a conversation's thread is kept", NOW),
+        "conversation.history_max_age": ("Seconds Nova remembers what was just said", NOW),
         "spotify.pause_while_speaking": ("Pause Spotify while Nova talks", NOW),
         "mqtt.host": ("Home Assistant's MQTT host", LATER),
         "mqtt.port": ("Its port", LATER),

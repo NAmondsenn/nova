@@ -1965,7 +1965,7 @@ class Session:
             # Said out loud, rather than only logged, so it isn't taken for the
             # assistant not having heard. Only for something which went wrong
             # during a conversation.
-            logger.error(f"Interaction failed: {e}", exc_info=True)
+            logger.error(f"Request failed: {e}", exc_info=True)
             self._apologise()
             return None
         finally:
@@ -3335,7 +3335,7 @@ class Session:
         if not waited and not self._idle.wait(timeout=60):
             # One which became an open conversation meanwhile has gaps to wait for instead.
             if gap is None or not self._take_gap(gap == "words", still_wanted):
-                logger.warning("Announcing over an unusually long interaction")
+                logger.warning("Announcing over an unusually long request")
 
         # Talking to the assistant is often how something ringing gets dismissed, so
         # by the time the conversation it was waiting on has finished, it may well

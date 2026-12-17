@@ -31,7 +31,7 @@ def _reading(hour, rss, threads=21, restarts=0, pid=1324, interactions=0):
 
 def test_a_steady_run_says_nothing_grew():
     lines = soak_monitor.summarise([_reading(0, 400), _reading(12, 410, interactions=40)])
-    assert lines[0] == "2 readings over 12.0 hours, 40 interactions."
+    assert lines[0] == "2 readings over 12.0 hours, 40 requests."
     assert lines[-1] == "Nothing grew that shouldn't have."
 
 

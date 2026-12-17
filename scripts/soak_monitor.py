@@ -220,7 +220,7 @@ def summarise(rows: List[Dict], brain: bool = False) -> List[str]:
     hours = (datetime.fromisoformat(last["time"]) - datetime.fromisoformat(first["time"])).total_seconds() / 3600
     summary = f"{len(rows)} readings over {hours:.1f} hours"
     if not brain:
-        summary += f", {int(last['interactions']) - int(first['interactions'])} interactions"
+        summary += f", {int(last['interactions']) - int(first['interactions'])} requests"
     lines = [summary + "."]
     warnings = []
 

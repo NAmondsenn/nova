@@ -33,7 +33,7 @@ def main():
     # The file is started afresh as it grows, with the last one kept beside it - see timeline.py.
     timelines = (load(path + ".1") if os.path.exists(path + ".1") else []) + load(path)
     rows = summarise(timelines)
-    print(f"\n{len(timelines)} interactions from {path}\n")
+    print(f"\n{len(timelines)} requests from {path}\n")
     print(f"{'Stage':34} {'count':>6} {'p50 ms':>8} {'p95 ms':>8} {'max ms':>8}")
     print("-" * 68)
     for row in rows:

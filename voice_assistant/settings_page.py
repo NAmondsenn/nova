@@ -214,7 +214,7 @@ EDITABLE = [
     ("sounds", "chime_enabled", "The chime for done", "now"),
     ("sounds", "reminder_enabled", "The sound before alerts and warnings", "now"),
     ("web_search", "enabled", "Search the web when asked to", "now"),
-    ("conversation", "history_max_age", "Seconds a conversation's thread is kept", "now"),
+    ("conversation", "history_max_age", "Seconds Nova remembers what was just said", "now"),
     # Read as each turn and reply of a conversation is made, so a save is used at once.
     ("conversation", "enabled", "Conversations can be started", "now"),
     ("conversation", "pause_seconds", "Seconds of quiet which end your turn", "now"),
