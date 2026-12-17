@@ -506,6 +506,50 @@ UNITS = {"why": "The update changes the system's own service files.",
 PACKAGES = {"why": "The update needs system packages installed.", "command": "bash /home/nova/Home-Assistant/setup.sh"}
 
 
+# What the updater leaves when its take-back was refused: the clone still on the new code, and
+# previous kept, so the take-back unit can still go back if the new code won't start.
+NOT_TAKEN_BACK = {"why": "The new code couldn't be taken back. Run this on the brain, as root.",
+                  "command": f"runuser -u nova -- git -C /home/nova/Home-Assistant reset --keep {OLD}"}
+
+
+def refused_take_back(folder, needs):
+    (folder / "previous").write_text(OLD + "\n")
+    write_status(folder, "needs_you", error=NOT_TAKEN_BACK["why"], needs_you=needs)
+
+
+def test_new_code_which_holds_after_a_refused_take_back_drops_the_reset_note(folder, monkeypatch):
+    # The reset it named would now move a brain which works back to the code before.
+    monkeypatch.setattr(brain_update_module, "STARTED_AFTER", 0.2)
+    refused_take_back(folder, [NOT_TAKEN_BACK])
+    update = make(FakeBrain(), folder, version=NEW)
+    update.after_start()
+    assert wait_for(lambda: not (folder / "previous").exists())
+    outcome = update.outcome()
+    assert outcome["state"] == "done" and outcome["message"] == "Nova is updated."
+    assert outcome["needs_you"] == [] and outcome["reason"] is None and outcome["command"] is None
+
+
+def test_other_notes_stay_when_the_reset_note_goes(folder, monkeypatch):
+    monkeypatch.setattr(brain_update_module, "STARTED_AFTER", 0.2)
+    refused_take_back(folder, [NOT_TAKEN_BACK, UNITS])
+    update = make(FakeBrain(), folder, version=NEW)
+    update.after_start()
+    assert wait_for(lambda: not (folder / "previous").exists())
+    outcome = update.outcome()
+    assert outcome["state"] == "done" and outcome["needs_you"] == [UNITS]
+    assert outcome["reason"] == UNITS["why"] and outcome["command"] == UNITS["command"]
+    assert outcome["message"] == "Nova is updated. One thing needs you on the settings page, under Updates."
+
+
+def test_the_reset_note_stays_until_the_new_code_has_held(folder, monkeypatch):
+    # Until then the take-back unit may still move it back, and the note is still true.
+    monkeypatch.setattr(brain_update_module, "STARTED_AFTER", 30)
+    refused_take_back(folder, [NOT_TAKEN_BACK])
+    update = make(FakeBrain(), folder, version=NEW)
+    update.after_start()
+    assert update.outcome()["needs_you"] == [NOT_TAKEN_BACK]
+
+
 def test_root_having_done_the_work_clears_its_note_after_the_restart(folder):
     back_from(folder, needs=[UNITS, PACKAGES])
     update = make(FakeBrain(), folder, version=NEW)

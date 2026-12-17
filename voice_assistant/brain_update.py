@@ -57,6 +57,9 @@ PAGE_UPDATED = "Nova is updated."
 ON_THE_BRAIN = "Run this on the brain, as root."
 TAKEN_BACK = "The new code didn't start, so it was taken back."
 UPDATER_STOPPED = "The brain's updater was stopped part way, so Nova is still on the code it had."
+# How update_brain.sh's note begins when its take-back was refused: the clone was left on the new
+# code, with previous kept, and the note names the reset back.
+NOT_TAKEN_BACK = "The new code couldn't be taken back."
 NOT_INSTALLED = f"The brain's updater isn't installed yet. {ON_THE_BRAIN}"
 NOT_A_SERVICE = f"Nova isn't running as a service, so it can't restart itself. {ON_THE_BRAIN}"
 RESTART_COMMAND = "systemctl restart nova-backend"
@@ -578,19 +581,21 @@ class BrainUpdate:
         return [entry for entry in needs
                 if not any(_runs(entry["command"], name) and what in done for name, what in settled.items())]
 
-    def _settle_done(self, kept: Dict) -> None:
+    def _settle_done(self, kept: Dict, needs: Optional[List[Dict]] = None,
+                     said: str = "What the brain's update needed root for has been done") -> None:
         """
-        Takes off a kept "done" outcome the notes root has since dealt with, leaving its
-        time as it was and logging nothing as an update.
+        Takes off a kept "done" outcome the notes root has since dealt with - or, if given,
+        leaves it only the notes given - leaving its time as it was and logging nothing as an
+        update.
         """
-        needs = self._still_needed(kept["needs_you"])
+        if needs is None:
+            needs = self._still_needed(kept["needs_you"])
         if needs == kept["needs_you"]:
             return
         first = needs[0] if needs else {}
         kept.update(needs_you=needs, reason=first.get("why"), command=first.get("command"),
                     message=PAGE_UPDATED + (UPDATED_NEEDS_YOU if needs else ""))
-        logger.info("What the brain's update needed root for has been done" + (", apart from the rest" if needs
-                                                                              else ""))
+        logger.info(said + (", apart from the rest" if needs else ""))
         try:
             storage.save_json(self._path("outcome.json"), kept)
         except (OSError, TypeError) as e:
@@ -602,6 +607,13 @@ class BrainUpdate:
         the same one - and the note of where he asked with it, as nothing can now be taken back.
         """
         if self._read("previous") == previous:
+            # A take-back which was refused left a note naming the reset back, which would now
+            # move a brain that works back to the code before - so it goes, and any other stays.
+            kept = self.outcome()
+            if kept["state"] == "done" and kept["to"] == self.version:
+                self._settle_done(kept, [entry for entry in kept["needs_you"]
+                                         if not entry["why"].startswith(NOT_TAKEN_BACK)],
+                                  "The brain's new code held, so the note to take it back by hand is gone")
             self._remove("previous")
             self._remove("asked.json")
             logger.info(f"The brain's new code has run for {STARTED_AFTER} seconds, so it is no longer taken "
