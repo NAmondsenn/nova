@@ -1108,7 +1108,13 @@ say_whats_next() {
     else
         echo "Watch it working:           journalctl --user-unit ${SERVICE_NAME} -f"
     fi
-    echo "Later, to update:           bash ${PROJECT_DIRECTORY}/update.sh"
+    # A satellite is updated by its brain, which puts its own version back on one updated
+    # by hand - so update.sh is offered on the brain alone.
+    if [ "$ROLE" = "brain" ]; then
+        echo "Later, to update:           press Update Nova on the settings page, under Updates - or run: $([ "$(id -u)" = 0 ] || echo "sudo ")bash ${PROJECT_DIRECTORY}/update.sh"
+    else
+        echo "Later, to update:           press Update Nova on the settings page, under Updates - the brain updates each satellite itself"
+    fi
 }
 
 main() {

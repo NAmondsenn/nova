@@ -1273,6 +1273,24 @@ def test_a_zone_other_than_utc_is_only_said(tmp_path):
     assert not any("set-timezone" in call for call in asked)
 
 
+def test_a_satellites_closing_line_says_updates_come_from_its_brain(tmp_path):
+    # It said "bash .../update.sh", whose pull the brain undoes at the next connection.
+    closing = run_setup(tmp_path, "say_whats_next")
+
+    assert closing.returncode == 0, closing.stderr
+    last = closing.stdout.splitlines()[-1]
+    assert "the brain updates each satellite itself" in last and "Update Nova" in last
+    assert "update.sh" not in closing.stdout
+
+
+def test_the_brains_closing_line_names_update_nova_first_and_the_script_second(tmp_path):
+    closing = run_setup(tmp_path, "say_whats_next", role="brain")
+
+    assert closing.returncode == 0, closing.stderr
+    last = closing.stdout.splitlines()[-1]
+    assert last.index("press Update Nova on the settings page, under Updates") < last.index("update.sh")
+
+
 def test_the_brains_install_puts_the_updater_in_place(tmp_path):
     # As root, with runuser stood in for (the test is no root), and the units written to a
     # scratch folder rather than /etc/systemd/system.
