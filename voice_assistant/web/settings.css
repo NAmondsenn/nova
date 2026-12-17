@@ -2295,14 +2295,16 @@ input[type="range"].warmth::-moz-range-progress { background: transparent; }
   transform: translate(-50%, 0);
 }
 
-/* Nova out of reach (showReach in settings.js): the sections dimmed, as what they show is only
-   what Nova last said - still there to be read and changed - and a line where the toasts sit,
-   which stays until Nova answers again, the toasts and their Undos moved up above it. Above the
-   save bar too while that's shown. The dimming makes the board the glass's backdrop, so the
-   panels show the sky behind the board only, unblurred, as they fade. */
-.board { transition: opacity 0.3s ease; }
+/* Nova out of reach (showReach in settings.js): the sections dimmed, and the list of them, as
+   what they show is only what Nova last said - still there to be read and changed - and a line
+   where the toasts sit, which stays until Nova answers again, the toasts and their Undos moved up
+   above it. Above the save bar too while that's shown. The dimming makes the board the glass's
+   backdrop, so the panels show the sky behind the board only, unblurred, as they fade. */
+.board,
+#list { transition: opacity 0.3s ease; }
 
-body.offline .board { opacity: 0.5; }
+body.offline .board,
+body.offline #list { opacity: 0.5; }
 
 body.offline { --toasts-at: calc(max(24px, env(safe-area-inset-bottom)) + 56px); }
 body.offline.save-bar-shown { --toasts-at: calc(var(--save-bar, 84px) + 68px); }
@@ -2491,6 +2493,7 @@ p.login { color: var(--moon); }
   .star span::after,
   .toast,
   .board,
+  #list,
   .found,
   .found-songs .spinner,
   input[type="checkbox"],
