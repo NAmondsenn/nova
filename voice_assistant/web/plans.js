@@ -234,7 +234,7 @@
       // Said below.
     }
     if (mine !== current) return null;
-    say("Nova couldn't open your plans just now. Try again in a moment.");
+    say("Nova couldn't open your plans right now. Try again in a moment.");
     return null;
   }
 

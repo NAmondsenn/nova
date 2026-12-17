@@ -377,3 +377,10 @@ test("a plan which isn't there is said, with the way back to the list", async ()
   assert.equal(page.link, "See your plans");
   assert.equal(page.linkTo, "#");
 });
+
+test("an answer which can't be read is said as something which will pass", async () => {
+  const unread = await drawn(async () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError("not JSON"); } }));
+  assert.equal(unread.message, "Nova couldn't open your plans right now. Try again in a moment.");
+  assert.equal(unread.link, null);
+  assert.equal((await drawn(answering({ success: false }, 500))).message, "Nova couldn't open your plans right now. Try again in a moment.");
+});
