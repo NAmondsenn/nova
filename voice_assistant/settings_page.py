@@ -160,8 +160,7 @@ EDITABLE = [
     # Read when an update starts - see brain_update.py - so straight away.
     ("updates", "idle_wait_minutes", "Minutes to wait for Nova to be free before updating", "now"),
     # The whole clean songs feature's switch, read at each use - see clean_store.switched_on.
-    ("clean_check", "enabled",
-     "Keep clean songs out of the library (sends each song's artist and title to Deezer and LRCLIB)", "now"),
+    ("clean_check", "enabled", "Keep clean songs out of the library", "now"),
     # Read at each song, so straight away - see docs/decisions/0022. The thresholds were set
     # from a test on real songs, so they stay in config.yaml.
     ("clean_check", "swap_tries", "Tries to swap a clean song", "now"),
@@ -189,7 +188,7 @@ EDITABLE = [
     # Sent with each "mute the mic" at a computer.
     ("computer", "mic_mute_minutes", "Minutes a computer's microphone stays muted", "now"),
     # Sent to a computer with its state, which tells the brain whenever it's away - see whereabouts.py.
-    ("computer", "home_network", "Home network, for telling when a computer is away (blank for the brain's own)", "now"),
+    ("computer", "home_network", "Home network, for telling when a computer is away", "now"),
     # Sent to a push-to-talk satellite with its state, so a save reaches it at once - see Session.send_state.
     ("computer", "screen_orb", "Show Nova on the computer's screen while it listens and speaks", "now"),
     ("computer", "screen_orb_place", "Where on the screen", "now"),
@@ -209,7 +208,7 @@ EDITABLE = [
     ("thresholds", "wake_word_confidence", "How sure Nova must be it heard its wake word", "now"),
     ("thresholds", "media_wake_word_confidence",
      "How sure Nova must be it heard its wake word while something's playing in the room", "now"),
-    ("thresholds", "voice_check", "How sure Nova must be it's your voice (0 for no check)", "now"),
+    ("thresholds", "voice_check", "How sure Nova must be it's your voice", "now"),
     ("logging", "log_transcripts", "Keep what's said in the logs", "now"),
     ("sounds", "listening_enabled", "The blip when Nova's listening", "now"),
     ("sounds", "chime_enabled", "The chime for done", "now"),
@@ -240,9 +239,8 @@ EDITABLE = [
     ("mqtt", "username", "Nova's MQTT user", "restart"),
     ("display", "port", "Port the clock displays connect on", "restart"),
     # Read as each computer is sent its state, and as each notification is sent - see page_address.py.
-    ("settings_page", "address", "This page's address (for links in notifications and the computer apps' menu)",
-     "now"),
-    ("usage", "daily_limit", "Daily spending alert, in pounds (0 for none)", "now"),
+    ("settings_page", "address", "This page's address", "now"),
+    ("usage", "daily_limit", "Daily spending alert, in pounds", "now"),
     ("usage", "pounds_per_dollar", "Pounds per dollar, for what Claude costs", "now"),
     ("usage", "input_price", "Claude's price per million input tokens, in dollars", "now"),
     ("usage", "output_price", "Claude's price per million output tokens, in dollars", "now"),
@@ -251,10 +249,9 @@ EDITABLE = [
     ("usage", "search_price", "Claude's price per 1,000 web searches, in dollars", "now"),
     ("wrapped", "enabled", "Make a Wrapped of your listening", "now"),
     ("wrapped", "monthly", "A smaller one each month", "now"),
-    ("wrapped", "yearly_month", "Month the yearly one is ready, on the 1st (12 for December)", "now"),
-    ("new_music", "follow_top_artists",
-     "How many of your top artists to follow for new releases, once a month (0 for none; a change is used at the "
-     "next following)", "now"),
+    ("wrapped", "yearly_month", "Month the yearly one is ready, on the 1st", "now"),
+    ("new_music", "follow_top_artists", "How many of your top artists to follow for new releases, once a month",
+     "now"),
     ("new_music", "playlist", "Playlist for 'find me something new', which Nova makes each morning", "now"),
     ("new_music", "days", "Days of new music it holds", "now"),
     # Read at each approval asked for - see approvals.py. Raising one needs an approval - see save_settings.
@@ -262,6 +259,18 @@ EDITABLE = [
     ("approvals", "wait_minutes", "Minutes to wait for an answer", "now"),
     ("approvals", "album_count", "Albums that make a download need approval", "now"),
 ]
+# What a label alone doesn't say - what leaves the house, what a blank or a 0 means - which the page
+# draws as a small line under the label, so the label only names the setting. Keyed as CHOICES is.
+HELP = {
+    ("clean_check", "enabled"): "Sends each song's artist and title to Deezer and LRCLIB",
+    ("computer", "home_network"): "Blank for the brain's own",
+    ("thresholds", "voice_check"): "0 for no check",
+    ("settings_page", "address"): "For links in notifications and the computer apps' menu",
+    ("usage", "daily_limit"): "0 for none",
+    ("wrapped", "yearly_month"): "12 for December",
+    # Followed once a month, so a change after this month's is used at next month's.
+    ("new_music", "follow_top_artists"): "0 for none; a change is used at the next following",
+}
 # How the page says which each is.
 NOW = "Used straight away"
 LATER = "Used once Nova restarts"
@@ -1070,6 +1079,9 @@ class SettingsPage:
                 value = saved.section(OLD_PAGE_ADDRESS[0]).get(OLD_PAGE_ADDRESS[1]) or value
             setting = {"key": f"{section}.{name}", "label": label, "kind": _kind(default), "value": value,
                        "used": NOW if used == "now" else LATER}
+            # What its label leaves unsaid, whatever its value.
+            if (section, name) in HELP:
+                setting["help"] = HELP[(section, name)]
             # What the page says under it, if there's something to know of it as things are now.
             if (section, name) == VOICE_CHECK and self._no_voice_check():
                 setting["note"] = NO_VOICE_CHECK

@@ -343,6 +343,29 @@ test("a setting with a note says it under its label, and one without says nothin
   assert.equal(said, "setting-thresholds.voice_check-note");
 });
 
+test("a setting's help is a small line under its label, before when it's used and what Nova says of it now", async () => {
+  const help = "0 for no check";
+  const note = "No connected satellite has a trained voice check, so this does nothing yet.";
+  const settings = [{ ...number("thresholds.voice_check", 0.2), help, note, used: "Used once Nova restarts" },
+                    { ...number("thresholds.silence_duration", 1), help: "Made up" },
+                    number("thresholds.wake_word_confidence", 0.5)];
+  const shown = page({ state: { ...STATE, settings } });
+  await arrived(shown);
+  const field = (key) => descendants(shown.block("sound")).find((one) => one.children.includes(shown.input(key)));
+  const lines = (key) => descendants(field(key)).filter((one) => one.classes.has("detail")).map((one) => one.textContent).join("|");
+  assert.equal(lines("thresholds.voice_check"), `${help}|Used once Nova restarts|${note}`);
+  assert.equal(lines("thresholds.silence_duration"), "Made up");
+  assert.equal(lines("thresholds.wake_word_confidence"), "");
+  // The label holds none of it: it is the label alone which names the field.
+  const label = descendants(field("thresholds.voice_check")).find((one) => one.tag === "label");
+  assert.equal(label.textContent, "Label of thresholds.voice_check");
+  // Read out with the field, in the order they are shown.
+  const said = (key) => shown.input(key).attributes.get("aria-describedby");
+  assert.equal(said("thresholds.voice_check"), ["help", "used", "note"].map((kind) => `setting-thresholds.voice_check-${kind}`).join(" "));
+  assert.equal(said("thresholds.silence_duration"), "setting-thresholds.silence_duration-help");
+  assert.equal(said("thresholds.wake_word_confidence"), undefined);
+});
+
 test("a section with no settings on this Nova has no block drawn and no sub-heading", async () => {
   const shown = page();
   await arrived(shown);

@@ -2459,7 +2459,7 @@ def test_the_spending_alert_and_claudes_prices_are_on_the_page_and_used_straight
     page = _page()
     shown = {setting["key"]: setting for setting in page.state()["settings"]}
     labels = {
-        "usage.daily_limit": "Daily spending alert, in pounds (0 for none)",
+        "usage.daily_limit": "Daily spending alert, in pounds",
         "usage.pounds_per_dollar": "Pounds per dollar, for what Claude costs",
         "usage.input_price": "Claude's price per million input tokens, in dollars",
         "usage.output_price": "Claude's price per million output tokens, in dollars",
@@ -2474,7 +2474,7 @@ def test_the_spending_alert_and_claudes_prices_are_on_the_page_and_used_straight
 
     # A limit below nothing means nothing, so it's refused, and 0 - no alert - is let through.
     assert page.save_settings({"usage.daily_limit": -1}, LOGIN) == {
-        "success": False, "message": "Daily spending alert, in pounds (0 for none) should be from 0 to 100."}
+        "success": False, "message": "Daily spending alert, in pounds should be from 0 to 100."}
     assert not (files / "config.yaml").exists()
     assert page.save_settings({"usage.daily_limit": 0}, LOGIN)["success"]
 
@@ -2485,7 +2485,7 @@ def test_the_wrapped_settings_are_on_the_page_and_used_straight_away(files):
     labels = {
         "wrapped.enabled": "Make a Wrapped of your listening",
         "wrapped.monthly": "A smaller one each month",
-        "wrapped.yearly_month": "Month the yearly one is ready, on the 1st (12 for December)",
+        "wrapped.yearly_month": "Month the yearly one is ready, on the 1st",
     }
     for key, label in labels.items():
         assert shown[key]["label"] == label and shown[key]["used"] == NOW, key
@@ -2504,7 +2504,7 @@ def test_the_wrapped_settings_are_on_the_page_and_used_straight_away(files):
     assert running.section("wrapped")["yearly_month"] == 11
 
 
-PAGE_ADDRESS = "This page's address (for links in notifications and the computer apps' menu)"
+PAGE_ADDRESS = "This page's address"
 
 
 def test_the_pages_address_is_a_setting_of_its_own_and_not_wrappeds(files):
@@ -2609,8 +2609,8 @@ def test_the_new_music_settings_are_on_the_page_and_used_straight_away(files):
     shown = {setting["key"]: setting for setting in page.state()["settings"]}
     # Followed once a month, so a change after this month's is used at next month's.
     assert shown["new_music.follow_top_artists"]["label"] == (
-        "How many of your top artists to follow for new releases, once a month (0 for none; a change is used at the "
-        "next following)")
+        "How many of your top artists to follow for new releases, once a month")
+    assert shown["new_music.follow_top_artists"]["help"] == "0 for none; a change is used at the next following"
     assert shown["new_music.playlist"]["label"] == "Playlist for 'find me something new', which Nova makes each morning"
     assert shown["new_music.days"]["label"] == "Days of new music it holds"
     assert shown["new_music.follow_top_artists"]["used"] == NOW and shown["new_music.playlist"]["used"] == NOW
@@ -2677,6 +2677,30 @@ def test_a_spending_alert_saved_is_used_with_no_restart(files):
     assert (running.section("usage")["daily_limit"], running.section("usage")["input_price"]) == (0.5, 0.2)
 
 
+def test_what_a_label_alone_doesnt_say_is_a_help_line_of_its_own_and_not_in_brackets_in_the_label(files):
+    # In brackets inside the label, the longest ran to three lines on a phone and pushed its neighbours
+    # down. Each is now a line for the page to draw under a label which only names the setting.
+    helps = {
+        "clean_check.enabled": ("Keep clean songs out of the library",
+                                "Sends each song's artist and title to Deezer and LRCLIB"),
+        "computer.home_network": ("Home network, for telling when a computer is away", "Blank for the brain's own"),
+        "thresholds.voice_check": ("How sure Nova must be it's your voice", "0 for no check"),
+        "settings_page.address": ("This page's address", "For links in notifications and the computer apps' menu"),
+        "usage.daily_limit": ("Daily spending alert, in pounds", "0 for none"),
+        "wrapped.yearly_month": ("Month the yearly one is ready, on the 1st", "12 for December"),
+        "new_music.follow_top_artists": ("How many of your top artists to follow for new releases, once a month",
+                                         "0 for none; a change is used at the next following"),
+    }
+    shown = {setting["key"]: setting for setting in _page().state()["settings"]}
+    for key, (label, said) in helps.items():
+        assert (shown[key]["label"], shown[key].get("help")) == (label, said), key
+    # No other setting has one, and the one bracket left in a label holds a unit.
+    assert sorted(key for key, setting in shown.items() if "help" in setting) == sorted(helps)
+    assert [setting["key"] for setting in shown.values() if "(" in setting["label"]] == ["thresholds.press_voice_drop_db"]
+    # What Nova says of a setting as things are is still its note, beside the help and not in its place.
+    assert shown["settings_page.address"]["note"] == page_module.NO_PAGE_ADDRESS
+
+
 def _voice_check_note(*sessions):
     """What the page says under the voice check's setting, with these satellites connected - None for nothing."""
     page = _page(sessions={f"satellite-{number}": session for number, session in enumerate(sessions)})
@@ -2704,7 +2728,7 @@ def test_the_voice_check_setting_says_nothing_more_once_a_satellite_has_a_check(
 
 
 def test_the_voice_check_is_on_the_page_from_0_to_0_95(files):
-    label = "How sure Nova must be it's your voice (0 for no check)"
+    label = "How sure Nova must be it's your voice"
     page = _page()
     (shown,) = [setting for setting in page.state()["settings"] if setting["key"] == "thresholds.voice_check"]
     assert shown["label"] == label and shown["value"] == 0.2 and shown["used"] == "Used straight away"
@@ -4509,9 +4533,9 @@ def test_keeping_clean_songs_out_is_one_switch_under_music_off_by_default_and_us
     shown = {setting["key"]: setting for setting in settings}
     switch = shown["clean_check.enabled"]
 
-    assert switch["label"].startswith("Keep clean songs out of the library")
-    # It says what leaves the house when it's on.
-    assert "artist and title" in switch["label"] and "Deezer" in switch["label"] and "LRCLIB" in switch["label"]
+    assert switch["label"] == "Keep clean songs out of the library"
+    # It says what leaves the house when it's on, in the line under its label.
+    assert "artist and title" in switch["help"] and "Deezer" in switch["help"] and "LRCLIB" in switch["help"]
     assert (switch["kind"], switch["value"], switch["used"]) == ("yes/no", False, NOW)
     # The first of the clean songs' settings, as it switches the rest.
     keys = [setting["key"] for setting in settings]

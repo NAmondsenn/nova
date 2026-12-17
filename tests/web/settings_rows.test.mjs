@@ -225,6 +225,8 @@ const LABELS = {
   "conversation.enabled": "Conversations can be started",
   "conversation.talk_over": "What cuts in on a reply",
   "wrapped.enabled": "Make a Wrapped of your listening",
+  "clean_check.enabled": "Keep clean songs out of the library",
+  "usage.daily_limit": "Daily spending alert, in pounds",
 };
 const labelOf = (key) => LABELS[key] || assert.fail(`No label for ${key}: copy it from EDITABLE`);
 
@@ -845,6 +847,28 @@ test("a button with no words of its own is found by its accessible name", async 
   shown.node("section-music").append(next);
   shown.type("next song");
   assert.equal(`${shown.rows().join(",")}: ${shown.hits().map((one) => one.textContent).join("|")}`, "music: Next song");
+});
+
+test("a setting is found by the words of its help line too, and the hit is its label alone", async () => {
+  // The words were in brackets in the label, which a search read: moved under it, they still find it.
+  const settings = [{ ...yesNo("clean_check.enabled", false), help: "Sends each song's artist and title to Deezer and LRCLIB" },
+                    { ...number("usage.daily_limit", 0), help: "0 for none" }, yesNo("wrapped.enabled", true)];
+  const shown = page({ state: { ...STATE, settings } });
+  await shown.loadAll();
+  const found = (words) => {
+    shown.type(words);
+    return `${shown.rows().join(",")}: ${shown.hits().map((one) => one.textContent).join("|")}`;
+  };
+  assert.equal(found("deezer"), "music: Keep clean songs out of the library");
+  assert.equal(found("artist and title"), "music: Keep clean songs out of the library");
+  // By its label and its help together, and still by its key.
+  assert.equal(found("clean songs lrclib"), "music: Keep clean songs out of the library");
+  assert.equal(found("for none"), "claude: Daily spending alert, in pounds");
+  assert.equal(found("clean check enabled"), "music: Keep clean songs out of the library");
+  // The hit is the field itself.
+  shown.type("deezer");
+  await shown.click(shown.hits()[0]);
+  assert.equal(shown.node("setting-clean_check.enabled").closest(".field").classes.has("found"), true);
 });
 
 test("a found setting is marked by its field, and a switch takes the focus", async () => {

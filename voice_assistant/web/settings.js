@@ -3914,8 +3914,8 @@ function settingsGroup(name, members) {
   return group;
 }
 
-// A setting, with under its label when it's used if that is not straight away, and what Nova
-// has to say of it as things are, if anything.
+// A setting, with under its label what the label leaves unsaid, if Nova sends any help for it, when
+// it's used if that is not straight away, and what Nova has to say of it as things are, if anything.
 function settingField(setting) {
   const id = `setting-${setting.key}`;
   const field = element("div", undefined, setting.kind === "yes/no" ? "field switch" : "field");
@@ -3932,11 +3932,19 @@ function settingField(setting) {
   // file becoming 1.1 - so it's what's saved that it's compared with, and the moved one
   // shows as a change rather than as what the file says.
   input.dataset.saved = input.type === "range" ? String(setting.value) : valueOf(input);
+  // First, as it is about the setting itself, whatever its value or how things are. Read out with the
+  // field, as the other two lines are.
+  if (setting.help) {
+    const help = element("span", setting.help, "detail");
+    help.id = `${id}-help`;
+    about.append(help);
+    input.setAttribute("aria-describedby", help.id);
+  }
   if (setting.used !== USED_NOW) {
     const used = element("span", setting.used, "detail");
     used.id = `${id}-used`;
     about.append(used);
-    input.setAttribute("aria-describedby", used.id);
+    input.setAttribute("aria-describedby", [input.getAttribute("aria-describedby"), used.id].filter(Boolean).join(" "));
     input.dataset.used = "yes";
   }
   if (setting.note) {
@@ -4425,8 +4433,8 @@ function isHidden(one, section) {
 // What a search looks through, as NovaList.search has it: each section's name and line, each
 // setting's label with its input as the target, and each section's own words as the page stands,
 // with the element as the target (a label's control, where it has one, as a label can be hidden
-// from sight). A setting is found by its label and by the words of its key too, "quiet hours
-// start at ntfy quiet from", though only the label is shown. A button with no words of its own -
+// from sight). A setting is found by its label, by the help line under it and by the words of its
+// key too, "quiet hours start at ntfy quiet from", though only the label is shown. A button with no words of its own -
 // Previous song, a remove button - is found by its accessible name. A hidden or empty element is
 // passed over, as is a setting's own label, which is listed once with its setting; the same words
 // twice in a section, once.
@@ -4451,8 +4459,9 @@ function searchEntries() {
       } else if (typeof one.htmlFor === "string" && one.htmlFor.startsWith("setting-")) {
         const input = document.getElementById(one.htmlFor);
         const label = labelWords(one);
+        const help = document.getElementById(`${one.htmlFor}-help`);
         const key = one.htmlFor.slice("setting-".length).replace(/[._]/g, " ");
-        add(section.id, "setting", `${label} ${key}`, input || one, label);
+        add(section.id, "setting", [label, help ? help.textContent : "", key].filter(Boolean).join(" "), input || one, label);
       } else if (typeof one.htmlFor === "string") {
         const control = one.htmlFor ? document.getElementById(one.htmlFor) : null;
         add(section.id, "control", labelWords(one), control || one);
