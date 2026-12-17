@@ -50,8 +50,9 @@ class Node {
 const bytes = (...values) => Uint8Array.from(values).buffer;
 
 // The script over a stand-in page at `path`, with Nova saying `request` of it and the phone's
-// passkey prompt doing `prompt` (a function of the options it was given).
-async function page({ path = `/approve/${ID}`, search = "", request = null, prompt = null } = {}) {
+// passkey prompt doing `prompt` (a function of the options it was given). What Nova says of the
+// request can be changed as it goes, through the `nova` handed back.
+async function page({ path = `/approve/${ID}`, search = "", request = null, prompt = null, down = false } = {}) {
   const nodes = new Map();
   const document = {
     getElementById(id) {
@@ -63,6 +64,8 @@ async function page({ path = `/approve/${ID}`, search = "", request = null, prom
   const posted = [];
   const answers = { "/api/approvals/answer": { success: true, message: "Approved." },
                     "/api/approvals/refuse": { success: true, message: "Refused." } };
+  // `down`: Nova can't be reached at all, as when the phone is off the tailnet.
+  const nova = { request, down };
   const answer = (body) => ({ ok: true, status: 200, json: async () => body });
   const prompts = [];
   const context = vm.createContext({
@@ -82,24 +85,30 @@ async function page({ path = `/approve/${ID}`, search = "", request = null, prom
       },
     },
     async fetch(url, options = {}) {
+      if (nova.down) throw new TypeError("Failed to fetch");
       if (options.method === "POST") {
         posted.push({ url, headers: options.headers, body: JSON.parse(options.body) });
         return answer(answers[url]);
       }
       asked.push(url);
-      return answer(request);
+      return answer(nova.request);
     },
   });
   vm.runInContext(BASE64URL, context, { filename: "base64url.js" });
   vm.runInContext(SCRIPT, context, { filename: "approve.js" });
   await context.NovaApprove.ready;
   const node = (id) => document.getElementById(id);
-  return { context, node, asked, posted, prompts, answers,
+  return { context, node, asked, posted, prompts, answers, nova,
+           // The heading's words.
+           heading: () => node("title").textContent,
            // What the page shows, in words: the description if shown, the buttons if shown, and what it said.
            shows: () => [node("description").hidden ? "" : node("description").textContent,
                          node("buttons").hidden ? "" : "buttons", node("said").hidden ? "" : node("said").textContent]
              .filter(Boolean).join(" | ") };
 }
+
+const SIGNED = () => ({ id: "AQID", rawId: bytes(1, 2, 3),
+                        response: { clientDataJSON: bytes(1), authenticatorData: bytes(2), signature: bytes(3) } });
 
 const OPEN = { state: "open", description: "Remove 'Dentist', Tue 25 Nov 10:00", challenge: "AAEC_w",
                credentials: ["AQID", "BAUG"], rp_id: "nova.example.ts.net" };
@@ -123,6 +132,7 @@ test("an open request shows its description and both buttons", async () => {
   assert.deepEqual(shown.asked, [`/api/approvals/request?id=${ID}`]);
   // As text, never as markup.
   assert.equal(shown.shows(), "<b>Remove</b> 'Dentist' | buttons");
+  assert.equal(shown.heading(), "Approve?");
   assert.equal(shown.node("approve").disabled, false);
   assert.equal(shown.node("refuse").disabled, false);
 });
@@ -148,7 +158,8 @@ test("approving posts the assertion as base64url with the page's header", async 
   assert.equal(headers["Content-Type"], "application/json");
   assert.deepEqual(body, { id: ID, credential_id: "AQID", client_data: "e30", authenticator_data: "BQYH-g",
                            signature: "MEUCIf4" });
-  assert.equal(shown.shows(), "Remove 'Dentist', Tue 25 Nov 10:00 | Approved.");
+  assert.equal(shown.shows(), "Remove 'Dentist', Tue 25 Nov 10:00 | Nova is doing it now. You can close this page.");
+  assert.equal(shown.heading(), "Approved");
 });
 
 test("refusing posts the id alone, with no passkey asked for", async () => {
@@ -157,26 +168,81 @@ test("refusing posts the id alone, with no passkey asked for", async () => {
   assert.equal(shown.prompts.length, 0);
   assert.deepEqual(shown.posted.map((one) => [one.url, one.headers["X-Nova"], JSON.stringify(one.body)]),
                    [["/api/approvals/refuse", "page", JSON.stringify({ id: ID })]]);
-  assert.equal(shown.shows(), "Remove 'Dentist', Tue 25 Nov 10:00 | Refused.");
+  assert.equal(shown.shows(), "Remove 'Dentist', Tue 25 Nov 10:00 | Nova won't do it. You can close this page.");
+  assert.equal(shown.heading(), "Refused");
 });
 
-test("an answered request shows only Already answered.", async () => {
-  const answered = await page({ request: { state: "answered", description: "Remove 'Dentist'", credentials: [], rp_id: null } });
-  assert.equal(answered.shows(), "Already answered.");
-  const expired = await page({ request: { state: "expired", description: "Remove 'Dentist'", credentials: [], rp_id: null } });
-  assert.equal(expired.shows(), "This has run out.");
+// What Recent approvals on the settings page calls each ending, and the line under it here.
+const ENDINGS = {
+  approved: ["answered", "Approved", "Already answered, so Nova went ahead. You can close this page."],
+  refused: ["answered", "Refused", "Already answered, so Nova won't do it. You can close this page."],
+  timeout: ["expired", "No answer", "This ran out, so nothing was done. Ask Nova again if you still want it."],
+  unreached: ["expired", "Couldn't reach your phone",
+              "Nova couldn't send this to your phone, so it stopped waiting and nothing was done. Ask again if you still want it."],
+  stopped: ["expired", "Nova restarted",
+            "Nova restarted before it was answered, so nothing was done. Ask again if you still want it."],
+  no_way: ["expired", "No way to approve", "Nothing could approve this, so nothing was done."],
+};
+
+test("a request already ended shows what it was for, under how it ended as Recent approvals names it", async () => {
+  for (const [outcome, [state, heading, line]] of Object.entries(ENDINGS)) {
+    const shown = await page({ request: { state, outcome, description: "Remove 'Dentist'", credentials: [], rp_id: null } });
+    assert.equal(shown.heading(), heading, outcome);
+    assert.equal(shown.shows(), `Remove 'Dentist' | ${line}`, outcome);
+  }
+  // An ending this page doesn't know yet still says it's over, with no buttons.
+  const other = await page({ request: { state: "expired", outcome: "new", description: "Remove 'Dentist'", credentials: [] } });
+  assert.equal(other.heading(), "Closed");
+  assert.equal(other.shows(), "Remove 'Dentist' | This can't be answered any more. You can close this page.");
+});
+
+test("a request Nova doesn't know, or an address which is no request's, says there's no such request", async () => {
+  const line = "The link may be broken, or the request ended over an hour ago or before Nova restarted.";
   const unknown = await page({ request: { state: "unknown", description: "", credentials: [], rp_id: null } });
-  assert.equal(unknown.shows(), "There's no such request.");
+  assert.equal(unknown.heading(), "No such request");
+  assert.equal(unknown.shows(), line);
   // Nor is Nova asked of an address which is no request's.
   const nowhere = await page({ path: "/approve/nonsense" });
   assert.deepEqual(nowhere.asked, []);
-  assert.equal(nowhere.shows(), "There's no such request.");
-  // Answered elsewhere while the page was open: Nova says so, and only that is shown.
-  const late = await page({ request: OPEN, prompt: () => ({ id: "AQID", rawId: bytes(1, 2, 3),
-    response: { clientDataJSON: bytes(1), authenticatorData: bytes(2), signature: bytes(3) } }) });
-  late.answers["/api/approvals/answer"] = { success: false, message: "Already answered." };
+  assert.equal(nowhere.heading(), "No such request");
+  assert.equal(nowhere.shows(), line);
+});
+
+test("an answer not taken is drawn as Nova says the request is now, whatever the answer's words", async () => {
+  // Answered at the PC while the page was open: the page asks again and says how it ended.
+  const late = await page({ request: OPEN, prompt: SIGNED });
+  late.answers["/api/approvals/answer"] = { success: false, message: "Something Nova says." };
+  late.nova.request = { state: "answered", outcome: "refused", description: OPEN.description, credentials: [] };
   await late.node("approve").click();
-  assert.equal(late.shows(), "Already answered.");
+  assert.equal(late.heading(), "Refused");
+  assert.equal(late.shows(), "Remove 'Dentist', Tue 25 Nov 10:00 | Already answered, so Nova won't do it. You can close this page.");
+  // Run out before Refuse was tapped.
+  const run = await page({ request: OPEN });
+  run.answers["/api/approvals/refuse"] = { success: false, message: "Something Nova says." };
+  run.nova.request = { state: "expired", outcome: "timeout", description: OPEN.description, credentials: [] };
+  await run.node("refuse").click();
+  assert.equal(run.heading(), "No answer");
+  assert.equal(run.shows().startsWith("Remove 'Dentist', Tue 25 Nov 10:00 | This ran out"), true, run.shows());
+  // Still open: what Nova said, with the buttons, under a heading which says it wasn't done.
+  const open = await page({ request: OPEN });
+  open.answers["/api/approvals/refuse"] = { success: false, message: "That passkey can't answer this." };
+  await open.node("refuse").click();
+  assert.equal(open.heading(), "Not refused yet");
+  assert.equal(open.shows(), "Remove 'Dentist', Tue 25 Nov 10:00 | buttons | That passkey can't answer this.");
+});
+
+test("Nova out of reach is said, as the page opens and as it answers", async () => {
+  const down = await page({ request: OPEN, down: true });
+  assert.equal(down.heading(), "Couldn't reach Nova");
+  assert.equal(down.shows(), "Open the notification again in a moment.");
+  const shown = await page({ request: OPEN, prompt: SIGNED });
+  shown.nova.down = true;
+  await shown.node("approve").click();
+  assert.equal(shown.heading(), "Not approved yet");
+  assert.equal(shown.shows(), "Remove 'Dentist', Tue 25 Nov 10:00 | buttons | Couldn't reach Nova. Try again in a moment.");
+  await shown.node("refuse").click();
+  assert.equal(shown.heading(), "Not refused yet");
+  assert.equal(shown.shows(), "Remove 'Dentist', Tue 25 Nov 10:00 | buttons | Couldn't reach Nova. Try again in a moment.");
 });
 
 test("an open request missing its description or challenge says so plainly, with no buttons", async () => {
@@ -208,6 +274,7 @@ test("a cancelled passkey prompt keeps the buttons", async () => {
   });
   await shown.node("approve").click();
   assert.equal(shown.posted.length, 0);
+  assert.equal(shown.heading(), "Not approved yet");
   assert.equal(shown.shows().startsWith("Remove 'Dentist', Tue 25 Nov 10:00 | buttons"), true, shown.shows());
   assert.equal(shown.node("approve").disabled, false);
   assert.equal(shown.node("refuse").disabled, false);
@@ -231,15 +298,13 @@ test("the page has each id the script asks for, exactly once, and loads its look
   assert.equal(HTML.includes('<script src="/base64url.js" defer></script>'), true);
 });
 
-const SIGNED = () => ({ id: "AQID", rawId: bytes(1, 2, 3),
-                        response: { clientDataJSON: bytes(1), authenticatorData: bytes(2), signature: bytes(3) } });
-
 test("opened from the notification, the page approves by itself, once", async () => {
   const shown = await page({ search: "?go=1", request: OPEN, prompt: SIGNED });
   // The passkey prompt came with no tap, and its answer was sent.
   assert.equal(shown.prompts.length, 1);
   assert.deepEqual(shown.posted.map((one) => one.url), ["/api/approvals/answer"]);
-  assert.equal(shown.shows(), "Remove 'Dentist', Tue 25 Nov 10:00 | Approved.");
+  assert.equal(shown.shows(), "Remove 'Dentist', Tue 25 Nov 10:00 | Nova is doing it now. You can close this page.");
+  assert.equal(shown.heading(), "Approved");
   // Refuse is never done by itself.
   assert.equal(shown.posted.some((one) => one.url === "/api/approvals/refuse"), false);
 });
@@ -277,12 +342,13 @@ test("a browser which won't ask without a tap leaves Approve, asking for one", a
   // The tap then approves as ever.
   refused = false;
   await shown.node("approve").click();
-  assert.equal(shown.shows(), "Remove 'Dentist', Tue 25 Nov 10:00 | Approved.");
+  assert.equal(shown.shows(), "Remove 'Dentist', Tue 25 Nov 10:00 | Nova is doing it now. You can close this page.");
+  assert.equal(shown.heading(), "Approved");
 });
 
 test("a request no longer open never asks for a passkey, go=1 or not", async () => {
-  const shown = await page({ search: "?go=1", request: { state: "answered", description: "x", credentials: [] },
-                             prompt: SIGNED });
+  const shown = await page({ search: "?go=1", request: { state: "answered", outcome: "approved", description: "x",
+                                                         credentials: [] }, prompt: SIGNED });
   assert.equal(shown.prompts.length, 0);
-  assert.equal(shown.shows(), "Already answered.");
+  assert.equal(shown.shows(), "x | Already answered, so Nova went ahead. You can close this page.");
 });

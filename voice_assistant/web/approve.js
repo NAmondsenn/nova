@@ -3,9 +3,10 @@
 // His phone's notification opens it at /approve/<request id>. It asks Nova for that request
 // and shows what it is for, with Approve and Refuse. Approve asks the phone for his passkey,
 // which needs his fingerprint, face or PIN, against the request's own challenge, and sends
-// Nova what the phone signed; Nova checks it. Refuse needs no passkey. A request already
-// answered, or run out, is said as that and nothing else. It sets one global, NovaApprove,
-// for the tests, with base64url.js's helpers, which it uses.
+// Nova what the phone signed; Nova checks it. Refuse needs no passkey. Once the request has
+// ended - here, elsewhere first, or run out - the heading says how, as the settings page's
+// Recent approvals names it, over what it was for and what happens next. It sets one global,
+// NovaApprove, for the tests, with base64url.js's helpers, which it uses.
 //
 // The notification's address ends ?go=1, and then the page starts Approve by itself, once,
 // as it opens: a tap on the notification goes straight to his fingerprint. A browser which
@@ -14,9 +15,26 @@
 "use strict";
 
 (() => {
-  // What Nova says for a request it doesn't know, or an address which is no request's.
-  const NO_SUCH = "There's no such request.";
-  const SAID = { answered: "Already answered.", expired: "This has run out.", unknown: NO_SUCH };
+  // How each way a request ends is shown, by approvals.py's name for it: the heading, as Recent
+  // approvals on the settings page names it, and the line under it, for one found already ended.
+  const ENDED = {
+    approved: ["Approved", "Already answered, so Nova went ahead. You can close this page."],
+    refused: ["Refused", "Already answered, so Nova won't do it. You can close this page."],
+    timeout: ["No answer", "This ran out, so nothing was done. Ask Nova again if you still want it."],
+    // The phone was the only way asked and Nova couldn't send the notification, so it stopped waiting.
+    unreached: ["Couldn't reach your phone",
+                "Nova couldn't send this to your phone, so it stopped waiting and nothing was done. "
+                + "Ask again if you still want it."],
+    stopped: ["Nova restarted", "Nova restarted before it was answered, so nothing was done. Ask again if you still want it."],
+    no_way: ["No way to approve", "Nothing could approve this, so nothing was done."],
+  };
+  // Any other ending a newer Nova might send.
+  const CLOSED = ["Closed", "This can't be answered any more. You can close this page."];
+  // Said instead, under Approved or Refused, when the answer was given here just now.
+  const JUST = { approved: "Nova is doing it now. You can close this page.",
+                 refused: "Nova won't do it. You can close this page." };
+  // An address which is no request's, or a request Nova doesn't know.
+  const NO_SUCH = ["No such request", "The link may be broken, or the request ended over an hour ago or before Nova restarted."];
   // How long the phone's passkey prompt may wait for him, in milliseconds.
   const PROMPT_WAIT = 120000;
 
@@ -45,6 +63,7 @@
 
   // The page, once it's in the browser: what's shown and what the buttons do.
   const start = async () => {
+    const title = document.getElementById("title");
     const description = document.getElementById("description");
     const buttons = document.getElementById("buttons");
     const approve = document.getElementById("approve");
@@ -57,58 +76,85 @@
       window.addEventListener("resize", () => NovaSky.draw(sky));
     }
 
-    // Shows only what's said - for a request which can no longer be answered here.
-    const only = (text) => {
-      description.hidden = true;
-      buttons.hidden = true;
-      said.textContent = text;
-      said.hidden = false;
-    };
-    // Says something under the request, keeping it in view, with the buttons or without them.
-    const say = (text, keepButtons) => {
-      buttons.hidden = !keepButtons;
+    // What Nova last said of the request.
+    let request = null;
+
+    // Shows a heading and the line under it, with the request's description if `described`, and
+    // whichever buttons are asked for.
+    const show = (heading, line, { described = false, buttons: shown = false } = {}) => {
+      title.textContent = heading;
+      // As text: a description names his own events and albums, which could hold anything.
+      const text = described && request && typeof request.description === "string" ? request.description : "";
+      description.textContent = text;
+      description.hidden = !text;
+      buttons.hidden = !shown;
       approve.disabled = refuse.disabled = false;
-      said.textContent = text;
-      said.hidden = !text;
+      said.textContent = line || "";
+      said.hidden = !line;
     };
-    // What Nova said of an answer. Once it's settled - here, or elsewhere first - the buttons go.
-    const answered = (result) => {
-      const message = (result && result.message) || "That didn't work.";
-      if (message === SAID.answered || message === SAID.expired || message === NO_SUCH) only(message);
-      else say(message, !(result && result.success));
+    // Still open, with the buttons, under a heading which says how the last try went.
+    const again = (heading, line) => show(heading, line, { described: true, buttons: true });
+
+    // Draws the request as Nova says it is now - `here` once it was answered on this page, just now.
+    const draw = (answer, here) => {
+      request = answer;
+      if (!answer || !["open", "answered", "expired"].includes(answer.state)) {
+        show(...NO_SUCH);
+        return;
+      }
+      if (answer.state !== "open") {
+        const [heading, line] = ENDED[answer.outcome] || CLOSED;
+        show(heading, (here && JUST[answer.outcome]) || line, { described: true });
+        return;
+      }
+      // Open, but missing what it needs to be shown or answered: said plainly, rather than an empty
+      // request with buttons which can't work.
+      if (typeof answer.description !== "string" || !answer.description
+          || typeof answer.challenge !== "string" || !answer.challenge) {
+        show("Not approved yet", "Nova didn't send this request properly. Open the notification again.");
+        return;
+      }
+      again("Approve?", "");
     };
 
-    description.hidden = true;
-    buttons.hidden = true;
-    said.hidden = true;
+    // What Nova says of the request now, or null if it can't be reached.
+    const ask = async () => {
+      try {
+        const response = await fetch(`/api/approvals/request?id=${id}`);
+        return await response.json();
+      } catch (error) {
+        return null;
+      }
+    };
+
+    // What Nova said of an answer given here. Done, it's drawn as that; not done, Nova is asked how
+    // the request stands - it may have ended elsewhere first, or run out - and that is drawn, so no
+    // sentence of Nova's is matched here. Still open, the buttons stay, under why it wasn't done.
+    const answered = async (result, outcome, notYet) => {
+      if (result && result.success) {
+        draw({ ...request, state: "answered", outcome }, true);
+        return;
+      }
+      const now = await ask();
+      if (now && now.state !== "open") {
+        draw(now);
+        return;
+      }
+      again(notYet, (result && result.message) || "That didn't work.");
+    };
+
+    show("Approve?", "");
     const id = idFromPath(location.pathname);
     if (!id) {
-      only(NO_SUCH);
+      show(...NO_SUCH);
       return;
     }
-    let request;
-    try {
-      const response = await fetch(`/api/approvals/request?id=${id}`);
-      request = await response.json();
-    } catch (error) {
-      only("Couldn't reach Nova. Open the notification again in a moment.");
+    const first = await ask();
+    if (first === null) {
+      show("Couldn't reach Nova", "Open the notification again in a moment.");
       return;
     }
-    if (!request || request.state !== "open") {
-      only(SAID[request && request.state] || NO_SUCH);
-      return;
-    }
-    // Open, but missing what it needs to be shown or answered: said plainly, rather than an empty
-    // request with buttons which can't work.
-    if (typeof request.description !== "string" || !request.description
-        || typeof request.challenge !== "string" || !request.challenge) {
-      only("Nova didn't send this request properly. Open the notification again.");
-      return;
-    }
-    // As text: a description names his own events and albums, which could hold anything.
-    description.textContent = request.description;
-    description.hidden = false;
-    buttons.hidden = false;
+    draw(first);
 
     // Asks the phone for his passkey and sends Nova what it signed. By itself (`automatic`, as
     // the page opens) a browser may refuse without a tap of his, so a failure then asks for one.
@@ -130,34 +176,41 @@
         if (!credential) throw new Error("no passkey");
       } catch (error) {
         // Cancelled, or timed out, or refused without a tap: the buttons stay, to try again or to refuse.
-        say(automatic ? "Tap Approve to continue." : "Not approved yet. Try again, or Refuse.", true);
+        if (automatic) again("Approve?", "Tap Approve to continue.");
+        else again("Not approved yet", "Try again, or Refuse.");
         return;
       }
+      let result;
       try {
-        answered(await post("/api/approvals/answer", {
+        result = await post("/api/approvals/answer", {
           id,
           credential_id: bytesToB64url(credential.rawId),
           client_data: bytesToB64url(credential.response.clientDataJSON),
           authenticator_data: bytesToB64url(credential.response.authenticatorData),
           signature: bytesToB64url(credential.response.signature),
-        }));
+        });
       } catch (error) {
-        say("Couldn't reach Nova, so it isn't approved yet. Try again.", true);
+        again("Not approved yet", "Couldn't reach Nova. Try again in a moment.");
+        return;
       }
+      await answered(result, "approved", "Not approved yet");
     };
     approve.addEventListener("click", () => approveNow(false));
 
     refuse.addEventListener("click", async () => {
       approve.disabled = refuse.disabled = true;
+      let result;
       try {
-        answered(await post("/api/approvals/refuse", { id }));
+        result = await post("/api/approvals/refuse", { id });
       } catch (error) {
-        say("Couldn't reach Nova, so it isn't refused yet. Try again.", true);
+        again("Not refused yet", "Couldn't reach Nova. Try again in a moment.");
+        return;
       }
+      await answered(result, "refused", "Not refused yet");
     });
 
     // Opened from the notification: Approve, once, with no second tap. Refuse stays a button.
-    if (goFrom(location.search)) await approveNow(true);
+    if (!buttons.hidden && goFrom(location.search)) await approveNow(true);
   };
 
   // Only in a browser's page - the tests also run this with no page at all.

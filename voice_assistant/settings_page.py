@@ -3561,7 +3561,8 @@ class SettingsPage:
     def approval_request(self, id) -> Dict:
         """
         A request, for the phone's approval page: what it's for, and while it's open, its
-        challenge, the passkeys which may answer it and their relying party id.
+        challenge, the passkeys which may answer it and their relying party id; once it has
+        ended, how it ended.
 
         Args:
             id: The request's id, from the page's address.
@@ -3573,10 +3574,12 @@ class SettingsPage:
         request = approvals.lookup(id)
         if request is None:
             return unknown
+        # Settled: what it was for and how it ended, as approvals.py names it, so the page can say which
+        # request this was and what came of it - never its challenge or the passkeys which could answer it.
         if request.outcome in ("approved", "refused"):
-            return {**unknown, "state": "answered", "description": request.description}
+            return {**unknown, "state": "answered", "outcome": request.outcome, "description": request.description}
         if request.outcome is not None:
-            return {**unknown, "state": "expired", "description": request.description}
+            return {**unknown, "state": "expired", "outcome": request.outcome, "description": request.description}
         keys = [each for each in (passkeys.get(credential) for credential in request.credentials) if each]
         try:
             # The newest's, as the notification opens the page at its origin.

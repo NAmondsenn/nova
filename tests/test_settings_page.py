@@ -6411,6 +6411,24 @@ def test_an_answered_one_says_answered_and_gives_no_challenge(approving):
     assert said["state"] == "expired" and "challenge" not in said
 
 
+def test_a_settled_request_says_how_it_ended_so_the_page_can_name_it(approving):
+    refused = approving.approvals.request("Remove 'Gym'")
+    approving.refuse(refused.id)
+    run_out = approving.approvals.request("Remove 'Swim'")
+    approving.clock.move(3 * 60)
+    approving.approvals.wait(run_out)
+    # Approved last, as an approval would cover any asked after it.
+    approved = approving.approvals.request("Remove 'Dentist'")
+    approving.approve_with(approving.phones[0])(approved.id)
+    for request, state, outcome in ((approved, "answered", "approved"), (refused, "answered", "refused"),
+                                    (run_out, "expired", "timeout")):
+        said = json.loads(_ask(approving.page, f"/api/approvals/request?id={request.id}")[2])
+        assert (said["state"], said.get("outcome"), said["description"]) == (state, outcome, request.description)
+        assert "challenge" not in said and said["credentials"] == []
+    # Nor is anything said of how a request nobody knows ended.
+    assert "outcome" not in json.loads(_ask(approving.page, f"/api/approvals/request?id={REQUEST_ID}")[2])
+
+
 def test_approving_through_the_page_settles_it(approving, caplog):
     caplog.set_level(logging.DEBUG)
     ran = []
