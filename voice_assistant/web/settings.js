@@ -3544,6 +3544,8 @@ function lightRow(light) {
     if (!result.success) {
       toast(result.message || "Couldn't switch the light.", false);
       toggle.checked = current.on;
+      // The row's look with it, as the next look at Home Assistant is 0.7 seconds off, or fails with Nova gone.
+      row.classList.toggle("on", current.on);
     }
     // Home Assistant takes a moment to say it's changed.
     setTimeout(loadHome, 700);
