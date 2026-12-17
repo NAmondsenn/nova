@@ -16,6 +16,7 @@ const web = (name) => readFileSync(new URL(`../../voice_assistant/web/${name}`, 
 const LIST = web("settings_list.js");
 const SCRIPT = web("settings.js");
 const HTML = web("settings.html");
+const STYLE = web("settings.css");
 
 const BLOCKS = [...HTML.matchAll(/<div class="settings-of" data-settings="([a-z]+)"/g)].map((one) => one[1]);
 const SECTION_IDS = ["status", "music", "clock", "devices", "batteries", "displays", "journeys", "football",
@@ -1709,6 +1710,17 @@ test("the page says its public address and spells Nginx Proxy Manager out once, 
   // No word a person reads in the script has it either: only its notes do.
   const read = SCRIPT.split("\n").filter((line) => !line.trim().startsWith("//")).join("\n");
   assert.equal(/NPM|Nginx/.test(read), false);
+});
+
+test("every Remove is marked as taking something away, a team's too, and is ember before it's touched", async () => {
+  // The ember showed only under a pointer, which a phone hasn't got, and a team's Remove wasn't marked at all.
+  const shown = page({ state: { ...STATE, satellites: NAMED, satellite: "pc" }, football: TEAMS });
+  await shown.loadAll();
+  const removes = (list) => shown.node(list).children.flatMap((row) => row.querySelectorAll("button"))
+    .filter((one) => one.textContent === "Remove").map((one) => one.classes.has("danger")).join(",");
+  assert.equal(removes("football"), "true,true,true");
+  assert.equal(removes("satellites"), "true,true,true");
+  assert.match(STYLE, /\n\.button\.quiet\.danger:not\(:disabled\) \{ color: var\(--ember\); \}\n/);
 });
 
 test("each removal with no Undo asks the same way: what goes, that it can't be undone, and what is lost", async () => {

@@ -3382,7 +3382,7 @@ function footballRow(team) {
   }
   row.append(switches);
 
-  const remove = element("button", "Remove", "button quiet");
+  const remove = element("button", "Remove", "button quiet danger");
   remove.type = "button";
   remove.setAttribute("aria-label", `Remove ${team.name}`);
   remove.addEventListener("click", () => changeFootball("/api/football/unfollow", { name: team.name }));
@@ -3395,7 +3395,7 @@ function footballRow(team) {
 function unknownTeamRow(entry) {
   const row = element("li");
   const top = element("div", undefined, "top");
-  const remove = element("button", "Remove", "button quiet");
+  const remove = element("button", "Remove", "button quiet danger");
   remove.type = "button";
   remove.setAttribute("aria-label", `Remove ${entry}`);
   remove.addEventListener("click", () => changeFootball("/api/football/unfollow", { name: entry }));

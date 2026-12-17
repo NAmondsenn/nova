@@ -1972,6 +1972,9 @@ input[type="range"].warmth::-moz-range-progress { background: transparent; }
 /* Delete stands apart from the rest, on the far side. */
 .editor-buttons .danger { margin-right: auto; }
 
+/* One which takes something away is ember before it's touched, as a phone has no hover to say so. */
+.button.quiet.danger:not(:disabled) { color: var(--ember); }
+
 .button.quiet.danger:hover {
   box-shadow: inset 0 0 0 1px rgba(255, 144, 119, 0.5);
   color: var(--ember);
