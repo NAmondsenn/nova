@@ -1831,7 +1831,8 @@ def test_the_pages_script_and_style_are_served_with_its_safety_headers(served, p
         assert b'id="satellite-name"' in _ask(served, "/")[2] and b'maxlength="63"' in _ask(served, "/")[2]
         # A new password for a satellite is asked for with its name typed, saying what it stops.
         assert b"Give ${spoken} a new password? It is shown next, and Nova stops answering on ${spoken} until you " in body
-        assert b"run `bash setup.sh --new-password` there and paste it in" in body and b"confirm(`Give" not in body
+        # Never in the browser's own question box, which a clock's new password is asked in ("Give the ... clock").
+        assert b"run `bash setup.sh --new-password` there and paste it in" in body and b"confirm(`Give ${" not in body
         assert b'id="renew-name"' in _ask(served, "/")[2] and b'id="renew-go" disabled' in _ask(served, "/")[2]
         assert b"Give it a new password</button>" in _ask(served, "/")[2]
         # The password is only ever put on the page as text.
@@ -3914,7 +3915,7 @@ def test_add_display_shows_the_key_once(files, caplog):
     result = page.add_display("Desk", "bedroom", LOGIN)
 
     key = result["key"]
-    assert result["success"] and result["message"] == "Added the Desk clock. Its key is shown only this once."
+    assert result["success"] and result["message"] == "Added the Desk clock. Its password is shown only this once."
     assert result["display"] == {"id": "desk", "name": "Desk", "satellite": "bedroom", "brightness": 70,
                                  "home_after": 60}
     # Only the part after the address, which the page doesn't know - it's the brain's on the Wi-Fi.
@@ -3941,10 +3942,10 @@ def test_a_new_display_key_is_shown_once_and_the_old_one_refused(files, caplog):
 
     result = page.new_display_key("desk", LOGIN)
 
-    assert result["success"] and result["message"] == "The Desk clock has a new key. It's shown only this once."
+    assert result["success"] and result["message"] == "The Desk clock has a new password. It's shown only this once."
     assert result["path"] == "/display#key=" + result["key"] and result["display"]["id"] == "desk"
     assert displays.find(old) is None and displays.find(result["key"])["id"] == "desk"
-    assert result["key"] not in caplog.text and f"Settings page: {LOGIN} gave the Desk clock a new key" in caplog.text
+    assert result["key"] not in caplog.text and f"Settings page: {LOGIN} gave the Desk clock a new password" in caplog.text
     assert page.new_display_key("ghost", LOGIN) == {"success": False, "message": "There is no such clock."}
 
 

@@ -3327,7 +3327,8 @@ class SettingsPage:
     @staticmethod
     def _with_key(message: str, display: Optional[Dict], key: str) -> Dict:
         """
-        An answer with a clock's key, for the page to show once with where the clock's
+        An answer with a clock's key - its password, as the page and these answers call it, as a
+        satellite's is - for the page to show once with where the clock's
         kiosk app opens it - only the path, as the brain's address on the Wi-Fi isn't
         one the page can know.
         """
@@ -3359,7 +3360,7 @@ class SettingsPage:
         except OSError as e:
             return self._displays_unsaved(e)
         logger.info(f"Settings page: {who} added the {display['name']} clock")
-        return self._with_key(f"Added the {display['name']} clock. Its key is shown only this once.", display, key)
+        return self._with_key(f"Added the {display['name']} clock. Its password is shown only this once.", display, key)
 
     def new_display_key(self, display_id, who: str) -> Dict:
         """
@@ -3381,8 +3382,8 @@ class SettingsPage:
         display = self._display_named(display_id)
         # Removed on another device since, its name's no longer known - and the key is no use.
         name = display["name"] if display else display_id
-        logger.info(f"Settings page: {who} gave the {name} clock a new key")
-        return self._with_key(f"The {name} clock has a new key. It's shown only this once.", display, key)
+        logger.info(f"Settings page: {who} gave the {name} clock a new password")
+        return self._with_key(f"The {name} clock has a new password. It's shown only this once.", display, key)
 
     def change_display(self, display_id, changes, who: str) -> Dict:
         """

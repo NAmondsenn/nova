@@ -258,7 +258,7 @@ let lookedAfter;
 let satelliteSaid = false;
 
 // The port the brain serves the clock displays on, as /api/state last said - 0 while it
-// doesn't - for the address a clock's new key is opened at.
+// doesn't - for the address a clock's new password is opened at.
 let displaysPort = 0;
 
 // The timers on the page, ticked down every second, as [where it's shown, when it's due].
@@ -1200,7 +1200,7 @@ function changedField(field) {
 // Whether anything's being typed or changed which a reload would lose: a field with the
 // focus, anything in a form always on show, an editor or question open, a sign-in half
 // done, a key or the page password half put in, settings not yet saved, the login form -
-// or a satellite's password or a clock's key, each shown only the once, on its way or on show.
+// or a satellite's or a clock's password, each shown only the once, on its way or on show.
 function editingSomething() {
   if (passwordComing || displayKeyComing || passkeyComing) return true;
   if (TYPED.has(document.activeElement && document.activeElement.type)) return true;
@@ -1784,7 +1784,9 @@ function closePassword() {
 // Each clock's brightness slider as last drawn - for whether one has a step on its way,
 // which a redraw would set back.
 let displaySenders = [];
-// Whether a clock's key's been asked for and not yet shown - as passwordComing.
+// Whether a clock's password's been asked for and not yet shown - as passwordComing. What the page calls a
+// clock's password is its `key` in what Nova answers and in the address the clock opens, "#key=": those
+// names stay as they are.
 let displayKeyComing = false;
 
 // The satellites a clock can hear through, as a select's options: the default first, as
@@ -1817,16 +1819,16 @@ function showDisplays(displays) {
   return true;
 }
 
-// A clock: its name, "New key" and "Remove", then the satellite it hears through, its
+// A clock: its name, "New password" and "Remove", then the satellite it hears through, its
 // brightness and how soon it goes back to Home - each sent as it's changed.
 function displayRow(display) {
   const row = element("li");
   const top = element("div", undefined, "top");
   const what = element("span", display.name, "what");
   const actions = element("span", undefined, "actions");
-  const renew = element("button", "New key", "button quiet");
+  const renew = element("button", "New password", "button quiet");
   renew.type = "button";
-  renew.setAttribute("aria-label", `Give the ${display.name} clock a new key`);
+  renew.setAttribute("aria-label", `Give the ${display.name} clock a new password`);
   renew.addEventListener("click", () => newDisplayKey(display));
   const remove = element("button", "Remove", "button quiet danger");
   remove.type = "button";
@@ -1889,10 +1891,10 @@ function displayRow(display) {
   return row;
 }
 
-// The old key stops working at once, so the clock shows nothing until its kiosk app
+// The old password stops working at once, so the clock shows nothing until its kiosk app
 // opens the new address - asked first, as a tap too many would leave it blank.
 async function newDisplayKey(display) {
-  if (!confirm(`A new key for the ${display.name} clock? Its old one stops working now, so it shows nothing `
+  if (!confirm(`Give the ${display.name} clock a new password? Its old one stops working now, so it shows nothing `
     + "until its kiosk app opens the new address.")) return;
   displayKeyComing = true;
   try {
@@ -1908,14 +1910,14 @@ async function removeDisplay(display) {
   await change("/api/displays/remove", { id: display.id });
 }
 
-// A clock's key, just made, and the address its kiosk app opens - as a satellite's
-// password, put straight into the panel's text and kept nowhere else, the key and the
+// A clock's password, just made, and the address its kiosk app opens, which holds it - as a
+// satellite's, put straight into the panel's text and kept nowhere else, the password and the
 // address both taken off the page as the panel's closed. The brain's address on the
 // Wi-Fi isn't one the page can know, so it's said in words.
 function showDisplayKey(name, result, added) {
   document.getElementById("display-key-about").textContent = added
-    ? `The ${name} clock's key, shown only this once:`
-    : `The ${name} clock's new key, shown only this once:`;
+    ? `The ${name} clock's password, shown only this once:`
+    : `The ${name} clock's new password, shown only this once:`;
   document.getElementById("display-key-text").textContent = result.key;
   document.getElementById("display-key-how").replaceChildren(...(displaysPort
     ? ["Open ", element("code", `http://<the brain's address>:${displaysPort}${result.path}`),

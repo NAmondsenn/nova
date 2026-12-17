@@ -1712,6 +1712,34 @@ test("the page says its public address and spells Nginx Proxy Manager out once, 
   assert.equal(/NPM|Nginx/.test(read), false);
 });
 
+test("a clock's secret is its password on the page, as a satellite's is, while the address it opens still carries key", async () => {
+  // It was a "key" on a clock's row, in its question and in its panel, beside a satellite's "password" for the same thing.
+  const displays = { port: 8767, list: [{ id: "d1", name: "Desk", satellite: null, brightness: 50, home_after: 60 }] };
+  const shown = page({ state: { ...STATE, displays } });
+  await shown.context.load();
+  const buttons = shown.node("displays").children[0].querySelectorAll("button");
+  assert.equal(buttons.map((one) => `${one.textContent}: ${one.getAttribute("aria-label")}`).join("|"),
+               "New password: Give the Desk clock a new password|Remove: Remove the Desk clock");
+  const asked = [];
+  shown.context.confirm = (question) => {
+    asked.push(question);
+    return true;
+  };
+  const posts = posting(shown, { success: true, message: "The Desk clock has a new password. It's shown only this once.",
+                                 key: "made-up", path: "/display#key=made-up" });
+  await shown.click(buttons[0]);
+  assert.equal(asked.join("|"), "Give the Desk clock a new password? Its old one stops working now, so it shows nothing until "
+    + "its kiosk app opens the new address.");
+  // What Nova is asked, and what it answers with, are named as they were.
+  assert.equal(posts.map((one) => `${one.path} ${one.id}`).join("|"), "/api/displays/key d1");
+  assert.equal(shown.node("display-key-about").textContent, "The Desk clock's new password, shown only this once:");
+  assert.equal(shown.node("display-key-text").textContent, "made-up");
+  assert.equal(withTicks(shown.node("display-key-how")), "Open `http://<the brain's address>:8767/display#key=made-up` in the "
+    + "clock's kiosk app, with the brain's address on your Wi-Fi.");
+  shown.context.showDisplayKey("Hall", { key: "made-up", path: "/display#key=made-up" }, true);
+  assert.equal(shown.node("display-key-about").textContent, "The Hall clock's password, shown only this once:");
+});
+
 test("every Remove is marked as taking something away, a team's too, and is ember before it's touched", async () => {
   // The ember showed only under a pointer, which a phone hasn't got, and a team's Remove wasn't marked at all.
   const shown = page({ state: { ...STATE, satellites: NAMED, satellite: "pc" }, football: TEAMS });
