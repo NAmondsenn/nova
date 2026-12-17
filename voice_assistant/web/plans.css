@@ -1,7 +1,7 @@
 /* The plans page - see plans.js and voice_assistant/plan_notes.py.
 
-   The settings page's night: the dark sky, Outfit, and the one green. A list of plans with
-   the day on the right, and a note read in a column narrow enough to read. */
+   The settings page's night: the dark sky, Outfit, Nova's star at the top. A list of plans
+   with the day on the right, and a note read in a column narrow enough to read. */
 
 /* Outfit, by The Outfit Project Authors, under the SIL Open Font License - see
    Outfit-OFL.txt. The one file has every weight. */
@@ -17,7 +17,9 @@
   --deep: #000000;
   --moon: #ececec;
   --dusk: #a3a3a8;
-  /* The one accent. */
+  /* Nova's own light: its star, and the ring round what the keyboard is on. */
+  --starlight: #f3d6a0;
+  /* The links, a note's headings and bullets, and a task done. */
   --aurora: #79d9b9;
   --hairline: rgba(255, 255, 255, 0.07);
   --field: rgba(255, 255, 255, 0.045);
@@ -49,30 +51,108 @@ body {
   padding: max(28px, env(safe-area-inset-top)) 20px max(48px, env(safe-area-inset-bottom));
 }
 
-header { margin-bottom: 22px; }
+/* The top of the page, as the settings and approval pages have it: Nova's star, its name, and
+   under it this page's own name where theirs says what Nova is doing. From here to the star's
+   core these are settings.css's own rules (:focus-visible, .masthead, .identity, .name, .doing
+   and .star at rest, with their sizes on a phone), copied rather than loaded: that file's
+   .list, .note and .message are other things than this page's. Change them there and here. */
 
-.kicker {
-  margin: 0;
-  color: var(--aurora);
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+:focus-visible {
+  outline: 2px solid var(--starlight);
+  outline-offset: 2px;
 }
 
-/* "Nova" leads back to the settings page, and looks as it did before it led anywhere. */
-.kicker a {
+.masthead { margin-bottom: 44px; }
+
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  min-width: 0;
+}
+
+.identity > div { min-width: 0; }
+
+.masthead .name {
+  margin: 0;
+  font-weight: 200;
+  font-size: 64px;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+/* This page's own: "Nova" leads back to the settings page. */
+.masthead .name a {
   color: inherit;
   text-decoration: none;
 }
 
-.kicker a:hover, .kicker a:focus-visible { text-decoration: underline; }
+.masthead .name a:hover { color: var(--starlight); }
 
-h1 {
-  margin: 2px 0 0;
-  font-size: 34px;
-  font-weight: 700;
-  line-height: 1.15;
+/* The page's heading, in the place and the look of the settings page's quiet line. */
+.masthead .doing {
+  margin: 8px 0 0;
+  color: var(--dusk);
+  font-weight: 400;
+  font-size: 16px;
+}
+
+.star {
+  --size: 88px;
+  position: relative;
+  flex: none;
+  width: var(--size);
+  height: var(--size);
+}
+
+.star span {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+}
+
+.star .glow {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(243, 214, 160, 0.5), rgba(243, 214, 160, 0.14) 34%, rgba(243, 214, 160, 0) 68%);
+}
+
+/* Four long points and four short ones, as a bright star looks through a lens. */
+.star .spike {
+  width: 84%;
+  height: 84%;
+  background:
+    linear-gradient(90deg, transparent, rgba(255, 241, 216, 0.85), transparent) center / 100% 1px no-repeat,
+    linear-gradient(180deg, transparent, rgba(255, 241, 216, 0.85), transparent) center / 1px 100% no-repeat;
+}
+
+.star .spike.crossed {
+  width: 40%;
+  height: 40%;
+  opacity: 0.55;
+  transform: rotate(45deg);
+}
+
+.star .core {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #fff8ec;
+  box-shadow: 0 0 6px 2px rgba(255, 245, 228, 0.9), 0 0 22px 6px rgba(243, 214, 160, 0.45);
+}
+
+@media (max-width: 719px) {
+  .masthead { margin-bottom: 32px; }
+  .identity { gap: 12px; }
+  .star { --size: 56px; }
+  .masthead .name { font-size: 44px; }
+
+  .masthead .doing {
+    margin-top: 4px;
+    font-size: 14px;
+  }
 }
 
 /* The list: a plan to a row, its title on the left and its day on the right. */

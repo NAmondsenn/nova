@@ -14,10 +14,22 @@
      The list and each note are made by plans.js from /api/plans; until then, or instead, the message says why not. -->
 <body>
   <main class="plans">
-    <header>
-      <!-- Back to the settings page, which has the row that leads here. -->
-      <p class="kicker"><a href="/">Nova</a></p>
-      <h1>Plans</h1>
+    <!-- The settings page's own top: Nova's star, its name, and this page's name where the
+         settings page says what Nova is doing. -->
+    <header class="masthead">
+      <div class="identity">
+        <div class="star" aria-hidden="true">
+          <span class="glow"></span>
+          <span class="spike"></span>
+          <span class="spike crossed"></span>
+          <span class="core"></span>
+        </div>
+        <div>
+          <!-- Back to the settings page, which has the row that leads here. -->
+          <p class="name"><a href="/">Nova</a></p>
+          <h1 class="doing">Plans</h1>
+        </div>
+      </div>
     </header>
 
     <!-- Over the list: what is wrong with plans while there are some to show. -->
