@@ -8,13 +8,13 @@ the PC and the Mac each give it their state and put the answer on their own tray
 
 from typing import Dict, Iterable, List, NamedTuple, Optional
 
+# The most characters of a hover which Windows shows: it cuts a longer one off where it stands.
+HOVER_MOST = 127
+
 # The one place for what is wrong: each thing which can be, by its kind, as the hover says it
 # after "Nova: " and the menu's first line says it with a capital. Their order here is the order
 # which wins when more than one holds - what stops Nova answering first, and of those what never
 # mends itself before what may - so a new one is given its place here and nothing else changes.
-# The most characters of a hover which Windows shows: it cuts a longer one off where it stands.
-HOVER_MOST = 127
-
 # {computer} is "Mac" on a Mac and "computer" anywhere else, and {detail} and {file} are AppState's.
 REASONS: Dict[str, str] = {
     # A microphone which became the default during Nova's mute and can't be muted: before
@@ -43,13 +43,17 @@ REASONS: Dict[str, str] = {
     # macOS has been told not to run one of Nova's LaunchAgents in the background (Login Items),
     # so it doesn't start at login, or can't be started for an update: it stops those, not Nova.
     "background_off": "not allowed to run in the background. Allow Nova in System Settings, General, Login Items",
-    # The brain knows no address for the settings page, so Settings is greyed - which stops one line
+    # The brain knows no address for the settings page, so its line is greyed - which stops one line
     # of the menu, not Nova. Opening the page at the brain's Tailscale address teaches it one.
     "no_page": "no address for the settings page yet. Open it once at the brain's Tailscale address",
     # Nothing wrong, so last: where the brain takes this computer to be, which decides where
     # what is set at it rings.
     "away": "away from home",
 }
+
+# The line which starts the app again, in the menu and in the menu of a Nova which can't start. It
+# says where, as the settings page's "Restart Nova" restarts the brain and this one only the app here.
+RESTART = "Restart Nova on this computer"
 
 # The reasons whose line of the menu can be chosen, as there is a place on the computer where
 # each is put right, with the id the app is given when it is: it opens that place.
@@ -69,7 +73,7 @@ class AppState(NamedTuple):
         at_logon: Whether the app starts when he signs in: his own choice, and on a Mac
             that macOS hasn't been told not to run what starts it.
         music: Whether the app has media controls, without which the brain ignores a press of
-            Play / Pause or Next from it.
+            Play or pause, or Next song, from it.
         mac: Whether this is the Mac's app, which says "Start at login" where Windows says
             "Start with Windows".
         reason: The one thing wrong, as one of REASONS' kinds - first_reason picks it - or None
@@ -186,7 +190,7 @@ def items(state: AppState) -> List[Item]:
         that is "cant_start", only restart and quit follow, as nothing else could work.
     """
     if state.playing is None:
-        play_pause = "Play / Pause"
+        play_pause = "Play or pause"
     else:
         play_pause = "Pause" if state.playing else "Play"
     music = state.connected and state.music
@@ -194,16 +198,16 @@ def items(state: AppState) -> List[Item]:
     first = [] if wrong is None else [Item(OPENS.get(state.reason, "reason"), wrong[0].upper() + wrong[1:],
                                            enabled=state.reason in OPENS), SEPARATOR]
     if state.reason == "cant_start":
-        return first + [Item("restart", "Restart Nova"), Item("quit", "Quit")]
+        return first + [Item("restart", RESTART), Item("quit", "Quit")]
     return first + [
         Item("listen", "Listen", keys=state.shortcut or ""),
         Item("play_pause", play_pause, enabled=music),
-        Item("next", "Next", enabled=music),
-        Item("mute", "Mute microphone", ticked=state.mic_muted is True, enabled=state.mic_muted is not None),
+        Item("next", "Next song", enabled=music),
+        Item("mute", "Mute the microphone", ticked=state.mic_muted is True, enabled=state.mic_muted is not None),
         SEPARATOR,
-        Item("settings", "Settings", enabled=state.page),
+        Item("settings", "Open the settings page", enabled=state.page),
         Item("at_logon", "Start at login" if state.mac else "Start with Windows", ticked=state.at_logon),
-        Item("restart", "Restart Nova"),
+        Item("restart", RESTART),
         Item("quit", "Quit"),
     ]
 

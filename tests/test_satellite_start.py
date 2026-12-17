@@ -261,7 +261,7 @@ def test_a_computer_which_cant_start_shows_its_grey_icon_saying_why_until_restar
     assert icon.shown == [(os.path.join(satellite.ICONS_FOLDER, "nova-offline.ico"),
                            f"Nova: can't start. No password in {PC_SECRETS}")]
     assert icon.menus == [[Item("reason", f"Can't start. No password in {PC_SECRETS}", enabled=False), SEPARATOR,
-                           Item("restart", "Restart Nova"), Item("quit", "Quit")]]
+                           Item("restart", "Restart Nova on this computer"), Item("quit", "Quit")]]
     # The reason is in the satellite's own log, in one line, with what to do next.
     assert _errors(caplog) == [
         f"A satellite needs its password, as NOVA_BACKEND_TOKEN in {PC_SECRETS}. Nova hasn't started: "

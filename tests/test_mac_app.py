@@ -144,12 +144,12 @@ def test_the_menu_is_built_from_the_items(made, monkeypatch):
     assert appkit.lines == [
         ("Listen", None, False, True),
         ("Play", None, False, True),
-        ("Next", None, False, True),
-        ("Mute microphone", None, True, True),
+        ("Next song", None, False, True),
+        ("Mute the microphone", None, True, True),
         None,
-        ("Settings", None, False, False),
+        ("Open the settings page", None, False, False),
         ("Start at login", None, True, True),
-        ("Restart Nova", None, False, True),
+        ("Restart Nova on this computer", None, False, True),
         ("Quit", None, False, True),
     ]
     # The menu holds the main thread for as long as it is open, so it is waited for.

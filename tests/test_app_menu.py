@@ -11,8 +11,9 @@ def by_id(state):
 
 def test_the_menu_as_he_approved_it():
     menu = items(ready)
-    assert [item.label for item in menu] == ["Listen", "Play / Pause", "Next", "Mute microphone", "", "Settings",
-                                             "Start with Windows", "Restart Nova", "Quit"]
+    assert [item.label for item in menu] == ["Listen", "Play or pause", "Next song", "Mute the microphone", "",
+                                             "Open the settings page", "Start with Windows",
+                                             "Restart Nova on this computer", "Quit"]
     assert [item.id for item in menu] == ["listen", "play_pause", "next", "mute", "", "settings", "at_logon",
                                           "restart", "quit"]
     assert menu[4] == SEPARATOR
@@ -24,7 +25,7 @@ def test_the_menu_as_he_approved_it():
 def test_play_pause_reads_what_it_will_do():
     assert by_id(ready._replace(playing=True))["play_pause"].label == "Pause"
     assert by_id(ready._replace(playing=False))["play_pause"].label == "Play"
-    assert by_id(ready._replace(playing=None))["play_pause"].label == "Play / Pause"
+    assert by_id(ready._replace(playing=None))["play_pause"].label == "Play or pause"
 
 
 def test_not_connected_greys_only_the_music():
@@ -130,7 +131,7 @@ def test_a_nova_which_cant_start_says_why_and_offers_only_restart_and_quit():
     assert (icon(stopped), hover(stopped)) == ("offline", f"Nova: can't start. No password in {file}")
     # Nothing else in the menu could work, so only what starts it again or ends it is there.
     assert items(stopped) == [Item("reason", f"Can't start. No password in {file}", enabled=False), SEPARATOR,
-                              Item("restart", "Restart Nova"), Item("quit", "Quit")]
+                              Item("restart", "Restart Nova on this computer"), Item("quit", "Quit")]
     # It never mends itself, so it comes before everything the link can say.
     order = list(REASONS)
     assert order.index("mic_live") < order.index("cant_start") < order.index("password")

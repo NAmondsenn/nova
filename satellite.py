@@ -3845,7 +3845,7 @@ class Satellite:
     def _on_connected(self, connected: bool):
         """Called on the link's own thread each time the brain is reached, or lost."""
         if not connected:
-            # Nobody is left to say whether the music still plays, so the menu says Play / Pause.
+            # Nobody is left to say whether the music still plays, so the menu says Play or pause.
             self._music_playing = None
             # Nothing the brain was doing will end now, so the orb can't wait for it to.
             self._orb_states.lost()
