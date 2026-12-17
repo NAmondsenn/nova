@@ -472,3 +472,11 @@ test("on a wide screen the three answers sit side by side, and no colour is the 
   assert.equal(own.length > 500, true);
   assert.equal(/#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(own), false);
 });
+
+test("the box to add a satellite by is the width of its row, its button as tall as a thumb needs", () => {
+  const rule = (selector) => STYLE.match(new RegExp(`\\n${selector.replace(/\./g, "\\.")} \\{([^}]*)\\}`))[1];
+  assert.match(rule(".set-up.answers .ask,\n.set-up.answers .password"), /flex: 1 1 100%;/);
+  assert.match(rule(".set-up.answers .ask .button"), /min-height: 44px;/);
+  // On a wide screen a password on show runs the width of the section, under the address and the name.
+  assert.match(STYLE, /\n  \.set-up\.answers li:has\(> \.password:not\(\[hidden\]\)\) \{ grid-column: 1 \/ -1; \}/);
+});

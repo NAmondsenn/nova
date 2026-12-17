@@ -2724,6 +2724,24 @@ p.login { color: var(--moon); }
   min-height: 44px;
 }
 
+/* Adding the satellite from its row: Satellites' own box and button, the width of the row, with no
+   panel of their own inside it - and its password, once made, the same way. */
+.set-up.answers .ask,
+.set-up.answers .password {
+  flex: 1 1 100%;
+  margin-top: 0;
+  padding: 0;
+}
+
+.set-up.answers .ask { flex-wrap: wrap; }
+
+.set-up.answers .ask input { flex: 1 1 240px; }
+
+.set-up.answers .ask .button {
+  flex: 1 0 auto;
+  min-height: 44px;
+}
+
 /* On a wide screen the three answers sit side by side, each a tile of its own as Status's are. */
 @media (min-width: 1180px) {
   .set-up.answers {
@@ -2749,6 +2767,10 @@ p.login { color: var(--moon); }
 
   /* In a tile a third of the section wide, Copy goes under its box. */
   .set-up.answers .command { flex-wrap: wrap; }
+
+  /* A password on show has the whole width, under the address and the name: it is long, and is read
+     off the screen by whoever has no clipboard. */
+  .set-up.answers li:has(> .password:not([hidden])) { grid-column: 1 / -1; }
 }
 
 .wrapped-link {
