@@ -362,7 +362,7 @@ check_time_zone() {
     fi
     echo "  This machine's time zone is ${zone}, which every alarm and spoken time uses."
     while true; do
-        answer=$(ask "Your time zone, e.g. Europe/London or America/New_York - Enter keeps ${zone}" "$zone")
+        answer=$(ask "Your time zone, e.g. Europe/London or America/New_York" "$zone")
         if [ "$answer" = "$zone" ]; then
             done_ "Keeping ${zone}"
             return
