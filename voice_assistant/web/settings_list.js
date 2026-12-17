@@ -291,6 +291,10 @@
   const attention = (view, now) => {
     const found = [];
     if (!view) return found;
+    // A status tile gone wrong first, as the Status line says it: without speech to text Nova hears nothing.
+    for (const tile of view.tiles || []) {
+      if (!tile.good) found.push({ section: "status", text: tile.words || `${tile.name} isn't right` });
+    }
     if (view.restart) found.push({ section: "status", text: "Nova needs a restart to use what's been saved" });
     // In words of the page's own: what Nova says of the file is a parser's message or a path to it,
     // which the top of each section's settings says in full.

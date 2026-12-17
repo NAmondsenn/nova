@@ -401,6 +401,14 @@ test("nothing needs attention when nothing is the matter", () => {
   assert.deepEqual(attention({}), []);
 });
 
+test("a status tile which isn't good is Status's, first, in the tile's own words", () => {
+  // Nova hears nothing without speech to text, yet the list's line was plain grey and nothing was raised.
+  const tiles = [{ name: "Speech to text", good: false, words: "Speech to text is missing" },
+                 { name: "Notifications", good: false, words: "Can't reach ntfy" }, { name: "Claude", good: true, words: "" }];
+  assert.deepEqual(attention({ tiles, restart: true }), ["status: Speech to text is missing", "status: Can't reach ntfy",
+                                                         "status: Nova needs a restart to use what's been saved"]);
+});
+
 test("a restart needed is Status's", () => {
   assert.deepEqual(attention({ restart: true }), ["status: Nova needs a restart to use what's been saved"]);
 });
