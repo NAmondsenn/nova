@@ -6365,11 +6365,16 @@ def test_an_open_listen_stops_nothing_and_plays_nothing(brain, make):
 
     brain.say("listen", recording="listen-1", open=True)
     assert wait_for(lambda: len(brain.recordings()) >= 2)
-    # Not what a wake word or a press does: the reply carries on, the music isn't paused,
-    # nothing is played for it, and the brain isn't told of any of it.
-    assert not reply.done and not music.paused and not music.done
-    assert made.speaker.files() == []
-    assert brain.messages("played") == [] and brain.messages("wake") == []
+    # Not what a wake word or a press does: neither the reply nor the music is stopped or
+    # silenced, the music isn't paused, nothing is played for it, and the brain is told of no
+    # stop and no wake. Judged by what was done to them, not by whether the reply happens to
+    # be still under way at this moment: a reply may play out by itself, on a busy machine,
+    # and that is no stop.
+    assert not reply.stopped and not music.stopped and not music.paused
+    assert "reply" not in made.speaker.silenced and "music" not in made.speaker.silenced
+    assert made.speaker.files() == [] and len(made.speaker.streams()) == 2
+    assert [played for played in brain.messages("played") if played.get("stopped") or played.get("id") == "music-1"] == []
+    assert brain.messages("wake") == []
     brain.say("stop_listening", recording="listen-1")
 
 
