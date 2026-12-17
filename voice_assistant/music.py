@@ -233,7 +233,8 @@ def _missing(config, choice: str, spoken: bool = True) -> Optional[str]:
         if not os.getenv("SPOTIFY_CLIENT_ID") or not os.getenv("SPOTIFY_CLIENT_SECRET"):
             return f"Add its client ID and secret {page}under Keys."
         if not os.getenv("SPOTIFY_REDIRECT_URI"):
-            return "SPOTIFY_REDIRECT_URI isn't set. setup.sh puts it in Nova's .env - add it there, then restart Nova."
+            # Set-up writes it, so only a brain set up by hand meets this. It has a tile of its own under Keys.
+            return f"Spotify's redirect address isn't set. Add it {page}under Keys."
         return None
     settings = config.section("navidrome")
     if not (settings.get("url") or "").strip():

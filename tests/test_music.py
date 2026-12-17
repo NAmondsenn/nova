@@ -117,8 +117,12 @@ def test_why_theres_no_music_is_said(make_config, monkeypatch):
     assert why_no_player(spotify) == "Music needs Spotify, which isn't set up. Add its client ID and secret under Keys."
     monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "client-secret")
     monkeypatch.delenv("SPOTIFY_REDIRECT_URI", raising=False)
-    assert why_no_player(spotify) == ("Music needs Spotify, which isn't set up. SPOTIFY_REDIRECT_URI isn't set. "
-                                      "setup.sh puts it in Nova's .env - add it there, then restart Nova.")
+    # It named a variable and sent the reader to a file ("SPOTIFY_REDIRECT_URI isn't set. setup.sh puts it in
+    # Nova's .env - add it there, then restart Nova."), from before the settings page had anywhere to give it.
+    assert why_no_player(spotify) == ("Music needs Spotify, which isn't set up. Spotify's redirect address isn't set. "
+                                      "Add it under Keys.")
+    assert why_no_music(spotify) == ("Music needs Spotify, which isn't set up. Spotify's redirect address isn't set. "
+                                     "Add it on the settings page, under Keys.")
     monkeypatch.setenv("SPOTIFY_REDIRECT_URI", "http://127.0.0.1:8888/callback")
     assert why_no_player(spotify) == "Spotify couldn't be set up. Recent problems, under Status, says why."
 
