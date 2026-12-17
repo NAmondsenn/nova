@@ -382,7 +382,7 @@ def test_the_weather_choice_is_only_offered_with_more_than_one(choices):
 
     # Only a weather entity Home Assistant has.
     for made_up in ("weather.made_up", "light.kitchen", ""):
-        with pytest.raises(ValueError, match="Home Assistant isn't showing that weather just now."):
+        with pytest.raises(ValueError, match="Home Assistant isn't showing that weather right now."):
             weather.choose(made_up)
     assert choices.get("entity") == "weather.other_place"
 

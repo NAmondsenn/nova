@@ -80,6 +80,8 @@ HALL = "the-hall-satellites-password"
 
 # What a satellite says as it connects when nothing rang or was dismissed while it was away.
 NOTHING_AWAY = {"rang": [], "dismissed": []}
+# What's said when the satellites' file can't be read: what is wrong and where to look, never "just now".
+CANT_READ_SATELLITES = "I can't read my list of satellites. Recent problems, on the settings page, under Status, says why."
 
 
 def wait_for(condition, seconds=5):
@@ -603,7 +605,7 @@ def test_here_needs_no_satellites_to_be_read(named, monkeypatch):
     monkeypatch.setattr(named, "satellites", unreadable)
     assert named.find_satellite("here", here="pc") == ("pc", None)
     # Other words still need them.
-    assert named.find_satellite("the PC", here="pc") == (None, "I can't tell which satellites there are just now.")
+    assert named.find_satellite("the PC", here="pc") == (None, CANT_READ_SATELLITES)
 
 
 def test_find_satellite_has_no_here_without_one_given(named):
@@ -674,7 +676,7 @@ def test_find_satellite_when_the_satellites_cant_be_read(named, monkeypatch, cap
     monkeypatch.setattr(named, "satellites", unreadable)
     # Neither raises, as a voice command shouldn't fail for it.
     with caplog.at_level(logging.WARNING, logger="voice_assistant.brain"):
-        assert named.find_satellite("the study PC") == (None, "I can't tell which satellites there are just now.")
+        assert named.find_satellite("the study PC") == (None, CANT_READ_SATELLITES)
         assert named.names_satellite("the study PC") is False
     # Said, but without the words he said, which the switch for transcripts would otherwise have to keep out.
     # The brain's own lines only: caplog catches every thread's, another test's left running included.

@@ -425,7 +425,7 @@ def test_only_a_list_home_assistant_has_can_be_the_main_one(make_lists):
     assert lists.choices.get("main") == "todo.notepad" and lists.main()["name"] == "notepad"
     # A list which isn't there, or isn't a list, is refused and the choice is kept.
     for made_up in ("todo.made_up", "light.kitchen", ""):
-        with pytest.raises(ValueError, match="Home Assistant isn't showing that list just now."):
+        with pytest.raises(ValueError, match="Home Assistant isn't showing that list right now."):
             lists.choose_main(made_up)
     assert lists.choices.get("main") == "todo.notepad"
 

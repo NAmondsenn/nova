@@ -243,7 +243,7 @@ def test_whether_the_pc_is_on_is_said(tmp_path):
 
 def test_without_a_snapshot_or_a_pc_nothing_is_pressed(tmp_path):
     power, home = _power(tmp_path, None)
-    assert power.act("lock") == {"success": False, "message": "I can't check your PC's buttons just now."}
+    assert power.act("lock") == {"success": False, "message": "I can't check your PC's buttons right now."}
 
     power, home = _power(tmp_path, _snapshot())
     assert power.act("status") == {"success": False, "message": "I can't find your PC in Home Assistant."}
@@ -359,7 +359,7 @@ def test_a_pc_command_without_the_registry_says_when_an_administrator_is_what_it
         "message": "Home Assistant only lets an administrator do that. My user there needs to be one."}
     # While Home Assistant answers and it's only the registry's read that's failing, it's as before.
     home.not_administrator = False
-    assert power.act("lock") == {"success": False, "message": "I can't check your PC's buttons just now."}
+    assert power.act("lock") == {"success": False, "message": "I can't check your PC's buttons right now."}
     assert home.pressed == []
 
 
@@ -404,7 +404,7 @@ def test_the_pcs_choice_is_only_offered_with_more_than_one_of_either(tmp_path):
     # Only a HASS.Agent PC, and a Wake-on-LAN button, which Home Assistant has.
     for device, button in (("made_up", "button.wake_nas"), ("desk", "button.made_up"),
                            ("desk", "button.desk_off"), ("", "")):
-        with pytest.raises(ValueError, match="Home Assistant isn't showing that PC or button just now."):
+        with pytest.raises(ValueError, match="Home Assistant isn't showing that PC or button right now."):
             power.choose_wake(device, button)
     assert power.choices.get("wake") == {"desk": "button.wake_desk_pc"}
 

@@ -3462,7 +3462,7 @@ def test_find_new_music_spotify_player(make_executor, make_config):
     spotify.play_playlist = lambda name: spotify.calls.append(("play_playlist", name))
     result = make_executor(spotify, config=config).execute(FIND_NEW)
     assert result.ok is False
-    assert result.say == "New music plays from Navidrome, and Spotify is your music player right now."
+    assert result.say == "New music plays from Navidrome, and your music player is Spotify."
     assert spotify.calls == []
 
 
@@ -4486,7 +4486,19 @@ def test_without_an_updater_the_tool_isnt_offered():
     assert "update_nova" not in offered(ActionExecutor(approvals=FakeApprovals()))
     assert "update_nova" in offered(ActionExecutor(updater=_updater([]), approvals=FakeApprovals()))
     result = ActionExecutor(approvals=FakeApprovals()).execute(Action("update_nova"))
-    assert (result.ok, result.say) == (False, "Updating isn't available right now.")
+    assert (result.ok, result.say) == (
+        False, "I started without a way to update. Restart Nova on the settings page, under Status.")
+
+
+def test_a_part_nova_started_without_is_said_as_that_and_never_as_passing():
+    # The clock, the volume and the memory are made as Nova starts: one missing won't mend by itself, so
+    # "right now" would promise what doesn't come. Each says what is wrong and what to do.
+    restart = "Restart Nova on the settings page, under Status."
+    for tool, said in (("list_timers", f"I started without timers and alarms. {restart}"),
+                       ("set_volume", f"I started without volume control. {restart}"),
+                       ("remember", f"I started without my memory. {restart}")):
+        result = ActionExecutor().execute(Action(tool))
+        assert (result.ok, result.say) == (False, said), tool
 
 
 # Plans

@@ -209,7 +209,7 @@ def _refused(message):
 # What it says of something which acts that the registry hasn't got, by its name - and of
 # anything which acts, without a read of the registry.
 NOT_YET = "I can't work {} by voice yet. It's either new to Home Assistant, or needs a unique id there."
-CANT_VOUCH = "I can't tell what's safe to work by voice just now."
+CANT_VOUCH = "I can't tell what's safe to work by voice right now."
 
 
 def _entry(entity, platform="demo", device=None, original_name=None, aliases=(), exposed=True, registry_id="",
@@ -2125,7 +2125,7 @@ def test_without_the_registry_no_script_is_run_by_voice(make_home):
     home = _scripted(make_home, {"script.goodnight": ("Goodnight", GOODNIGHT)}, LAMP, PORCH)
     home.registry.read = None
     assert home.run_script("goodnight") == {"success": False,
-                                            "message": "I can't tell which scripts can be run by voice just now."}
+                                            "message": "I can't tell which scripts can be run by voice right now."}
     assert _paths(home) == ["/api/states"] and _ran(home) == []
 
 

@@ -289,7 +289,7 @@ class Lists:
         if seen is None:
             seen = self.overview()
         if not any(each["id"] == list_id for each in seen):
-            raise ValueError("Home Assistant isn't showing that list just now.")
+            raise ValueError("Home Assistant isn't showing that list right now.")
         self.choices.change(lambda state: state.update(main=list_id))
 
     def find(self, said: Optional[str]) -> Tuple[Optional[Dict], Optional[str]]:

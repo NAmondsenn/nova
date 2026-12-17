@@ -274,7 +274,7 @@ DIDNT_UNDERSTAND = "Home Assistant didn't understand that."
 # or a YAML switch with no unique id, as the two can't be told apart...
 NOT_YET = "I can't work {} by voice yet. It's either new to Home Assistant, or needs a unique id there."
 # ...anything which acts, while the registry can't be read to vouch for it...
-CANT_VOUCH = "I can't tell what's safe to work by voice just now."
+CANT_VOUCH = "I can't tell what's safe to work by voice right now."
 # ...and a script, scene or group whose contents can't be seen: by Assist as by Claude's tool.
 # A scene an integration brings in - a Hue scene, say - has no list of members to check, so
 # it's never set, which is said for what it is rather than as if it might mend.
@@ -2339,7 +2339,7 @@ class HomeAssistant:
                 # good, with a token which isn't an administrator's. Had it not answered, why
                 # is said below as it is for the lights.
                 return {"success": False, "message": NOT_ADMINISTRATOR if self.needs_administrator()
-                        else "I can't tell which scripts can be run by voice just now."}
+                        else "I can't tell which scripts can be run by voice right now."}
             wanted = _script_name(name)
             found = {}
             for state in states:

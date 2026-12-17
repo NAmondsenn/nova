@@ -56,14 +56,17 @@ UNMUTE_UNKNOWN = 50
 
 # What's said when a tool is asked for but the part of the assistant it needs
 # isn't set up, keyed by the ActionExecutor attribute it needs: what needs what, and
-# where on the settings page it's set up.
+# where on the settings page it's set up. The clock, the volume, the memory and the updater
+# are made as Nova starts and need no setting up, so one missing is a start which went wrong:
+# never "right now", as it won't mend until Nova starts again.
+RESTART = "Restart Nova on the settings page, under Status."
 UNAVAILABLE = {
     "music": NOT_CHOSEN,
-    "clock": "Timers aren't available right now.",
-    "volume": "Volume control isn't available right now.",
+    "clock": f"I started without timers and alarms. {RESTART}",
+    "volume": f"I started without volume control. {RESTART}",
     "weather": f"The weather needs Home Assistant, which isn't set up. {SET_UP_HOME}",
     "home": f"That needs Home Assistant, which isn't set up. {SET_UP_HOME}",
-    "memory": "I can't remember things right now.",
+    "memory": f"I started without my memory. {RESTART}",
     "ntfy": ("Notifications need ntfy, which isn't set up. "
              "Add your ntfy server on the settings page, under Notifications."),
     "batteries": f"Battery levels need Home Assistant, which isn't set up. {SET_UP_HOME}",
@@ -90,7 +93,7 @@ UNAVAILABLE = {
     # Which only a race can reach too: the tool is offered only while it can move up.
     "think_harder": "I can't move up to the bigger model right now.",
     # Nothing to start an update with, as in a test or a brain without one.
-    "updater": "Updating isn't available right now.",
+    "updater": f"I started without a way to update. {RESTART}",
 }
 
 # What's said of plans while the vault is set up but they're switched off - see _plans_unready.
@@ -124,7 +127,7 @@ LET_ME_THINK = "Let me think about that."
 # see new_music.py - or isn't set, and when Spotify, which has none of it, is the player.
 NEW_MUSIC_MISSING = "Your new-music playlist isn't made yet. I make it each morning from what's arrived."
 NO_NEW_MUSIC_PLAYLIST = "New music needs a playlist, which isn't set up. Name one on the settings page, under Music."
-NEW_MUSIC_NOT_ON_SPOTIFY = "New music plays from Navidrome, and Spotify is your music player right now."
+NEW_MUSIC_NOT_ON_SPOTIFY = "New music plays from Navidrome, and your music player is Spotify."
 
 # What's said for a song Feishin plays which Nova's library hasn't got - Feishin signed in to
 # another server - rather than changing another song (0046).

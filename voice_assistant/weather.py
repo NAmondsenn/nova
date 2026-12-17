@@ -207,7 +207,7 @@ class Weather:
         if seen is None:
             seen = self.entities()
         if not any(each["id"] == entity_id for each in seen):
-            raise ValueError("Home Assistant isn't showing that weather just now.")
+            raise ValueError("Home Assistant isn't showing that weather right now.")
         self.choices.change(lambda state: state.update(entity=entity_id))
 
     def _entity(self, entities: List[Dict]) -> Dict:

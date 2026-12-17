@@ -299,7 +299,7 @@ NO_PLAYER = "Music needs a music player, which isn't set up. Choose Navidrome or
 # What the page says of the parts which need Home Assistant, before it is set up, and to their buttons -
 # the page's own words for it too, in settings.js. "This" is the section, or what was pressed in it.
 NO_HOME = "This needs Home Assistant, which isn't set up. Add its address under Everything else, and its token under Keys."
-CANT_REACH_HOME = "Nova can't reach Home Assistant just now."
+CANT_REACH_HOME = "Nova can't reach Home Assistant right now."
 # What a sign-in to Spotify is answered with when Spotify isn't the player, or hasn't its keys - only
 # a race meets it, as the page offers no sign-in then.
 NO_SPOTIFY = "Signing in needs Spotify, which isn't set up. Choose it under Music, and add its client ID and secret under Keys."
@@ -308,7 +308,7 @@ NO_SATELLITES = "This needs a satellite, and none has been added. Add one under 
 # What the page says when Google no longer takes Nova's sign-in, or its client.
 SIGN_IN_AGAIN = "Google needs signing in again."
 CHECK_GOOGLES_KEYS = "Google didn't accept the client ID or secret - check both under Keys."
-GOOGLE_OUT_OF_REACH = "Nova can't reach Google just now."
+GOOGLE_OUT_OF_REACH = "Nova can't reach Google right now."
 # What a change is answered with when it couldn't be written - a file, most often - with where the page shows
 # why: each is logged as an error, which Recent problems lists.
 SAYS_WHY = "Recent problems, under Status, says why."
@@ -1219,7 +1219,7 @@ class SettingsPage:
             return NO_SATELLITES
         if satellite and names is not None and satellite not in names:
             return f"There's no satellite called {satellite}."
-        return "No satellite is connected just now."
+        return "No satellite is connected right now."
 
     def _why_no_player(self) -> str:
         """Why the satellite has no player, or - with Nova's config not known - that it hasn't."""
@@ -2489,9 +2489,9 @@ class SettingsPage:
             battery = next((b for b in watcher.read() if b.id == str(battery_id)), None)
         except HOME_FAILURES as e:
             logger.warning(f"Settings page: couldn't read the batteries: {e}")
-            return {"success": False, "message": "Nova can't reach Home Assistant just now."}
+            return {"success": False, "message": CANT_REACH_HOME}
         if battery is None:
-            return {"success": False, "message": "Home Assistant isn't showing that battery just now."}
+            return {"success": False, "message": "Home Assistant isn't showing that battery right now."}
         with self._saving:
             try:
                 if reset:
@@ -2549,7 +2549,7 @@ class SettingsPage:
             return {"success": False, "message": str(e)}
         team = next((each for each in reading.teams if each.id == team_id), None)
         if team is None:
-            return {"success": False, "message": "Home Assistant isn't showing that team just now."}
+            return {"success": False, "message": "Home Assistant isn't showing that team right now."}
         with self._saving:
             try:
                 watcher.choices.set(team.id, team.name, kind, on)

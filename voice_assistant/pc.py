@@ -244,7 +244,7 @@ class PCPower:
             seen = self.overview()
         if (not any(pc["device"] == device for pc in seen["pcs"])
                 or not any(each["id"] == button for each in seen["buttons"])):
-            raise ValueError("Home Assistant isn't showing that PC or button just now.")
+            raise ValueError("Home Assistant isn't showing that PC or button right now.")
         taken_from = []
 
         def choose(state):
@@ -280,7 +280,7 @@ class PCPower:
             # Home Assistant answers, so it's only its registry there's no read of - for good,
             # with a token which isn't an administrator's.
             return None, None, {"success": False, "message": NOT_ADMINISTRATOR if self.home.needs_administrator()
-                                else "I can't check your PC's buttons just now."}
+                                else "I can't check your PC's buttons right now."}
         pcs = find_pcs(states, snapshot, self._wake())
         if not pcs:
             return None, None, {"success": False, "message": "I can't find your PC in Home Assistant."}

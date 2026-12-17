@@ -773,7 +773,7 @@ def test_the_devices_section_says_why_it_has_nothing(files):
     assert _page(sessions={}, known=[], home=home).home_state() == {"available": False, "message": NO_SATELLITES}
     # Added, but away - not that Home Assistant is missing.
     assert _page(sessions={}, known=["bedroom"], home=home).home_state() == {
-        "available": False, "message": "No satellite is connected just now."}
+        "available": False, "message": "No satellite is connected right now."}
     assert _page(sessions={}, known=["bedroom"], home=home).home_state("kitchen") == {
         "available": False, "message": "There's no satellite called kitchen."}
     assert _page().home_state() == {"available": False, "message": page_module.NO_HOME}
@@ -791,7 +791,7 @@ def test_without_novas_config_the_page_says_theres_no_player_the_same_way_everyw
 def test_the_page_tells_a_satellite_which_is_away_from_one_which_doesnt_exist(spotify):
     page = _page(running=spotify, sessions={"bedroom": FakeSession()}, known=["bedroom", "garage"])
     # Away, with no sign of a player to blame.
-    away = {"available": False, "why": "No satellite is connected just now.", "spotify": {"signed_in": False}}
+    away = {"available": False, "why": "No satellite is connected right now.", "spotify": {"signed_in": False}}
     assert page.music_state("garage") == away
     assert page.music_state("ghost") == {"available": False, "why": "There's no satellite called ghost.",
                                          "spotify": {"signed_in": False}}
@@ -799,7 +799,7 @@ def test_the_page_tells_a_satellite_which_is_away_from_one_which_doesnt_exist(sp
 
 def test_the_spotify_sign_in_is_offered_with_no_satellite_connected(spotify, make_config):
     page = _page(running=spotify, sessions={}, known=["bedroom"])
-    assert page.music_state() == {"available": False, "why": "No satellite is connected just now.",
+    assert page.music_state() == {"available": False, "why": "No satellite is connected right now.",
                                   "spotify": {"signed_in": False}}
     # Connected, with Spotify not signed in to.
     assert _page(running=spotify).music_state()["spotify"] == {"signed_in": False}
@@ -1160,7 +1160,7 @@ def test_the_page_shows_each_calendar_with_its_choices(signed_in, monkeypatch, c
         for body in ({"id": 7}, {}):
             assert change("/api/calendars/new-events", body) == nonsense, body
         assert change("/api/calendars", {"id": "calendar-made-up", "activity": True}) == {
-            "success": False, "message": "Google isn't showing that calendar just now."}
+            "success": False, "message": "Google isn't showing that calendar right now."}
         assert change("/api/calendars/new-events", {"id": "calendar-uni"}) == {
             "success": False, "message": "Nova can only add to your own calendars."}
         assert signed_in.left_out() == {"calendar-uni", "calendar-work"}
@@ -1168,7 +1168,7 @@ def test_the_page_shows_each_calendar_with_its_choices(signed_in, monkeypatch, c
         # Google out of reach, once the list is five minutes old.
         signed_in._known_at -= 301
         signed_in.sign_in._session.listed = requests.ConnectionError("www.googleapis.com/calendar-personal")
-        assert shown() == {"available": True, "signed_in": True, "message": "Nova can't reach Google just now."}
+        assert shown() == {"available": True, "signed_in": True, "message": "Nova can't reach Google right now."}
 
         # A calendar's name or id - the primary's is the user's address - is never logged
         # where the journal keeps it.
@@ -1205,7 +1205,7 @@ def test_a_calendar_google_no_longer_lists_keeps_its_choice(signed_in):
 
 def test_the_first_choice_after_a_restart_reads_googles_list_first(signed_in):
     # Nothing's known of Google's list until it's read - the page open across a restart
-    # said "Google isn't showing that calendar just now." at the first tap.
+    # said "Google isn't showing that calendar right now." at the first tap.
     page = _page(calendar=signed_in)
     read = signed_in.calendars
     held = []
@@ -1225,7 +1225,7 @@ def test_the_first_choice_after_a_restart_reads_googles_list_first(signed_in):
     assert signed_in.left_out() == {"calendar-work"} and signed_in.choices.get("new_events") == "calendar-work"
     # Only one Google really hasn't got is turned away.
     assert page.choose_calendar("calendar-made-up", LOGIN, activity=True) == {
-        "success": False, "message": "Google isn't showing that calendar just now."}
+        "success": False, "message": "Google isn't showing that calendar right now."}
 
 
 @pytest.mark.parametrize("answer, said", [
@@ -1236,7 +1236,7 @@ def test_the_first_choice_after_a_restart_reads_googles_list_first(signed_in):
      "Google didn't accept the client ID or secret - check both under Keys."),
 ])
 def test_a_sign_in_google_no_longer_takes_is_never_shown_as_signed_in(signed_in, answer, said):
-    # Shown as signed in, beside "Nova can't reach Google just now.", it sent the user to the network.
+    # Shown as signed in, beside "Nova can't reach Google right now.", it sent the user to the network.
     signed_in.sign_in._session.answers = [answer, answer, answer]
     page = _page(calendar=signed_in)
     assert page.calendars_state() == {"available": True, "signed_in": False, "message": said}
@@ -2952,7 +2952,7 @@ def test_a_satellite_which_isnt_connected_is_said_so(files):
     # The default is named in the same way when it's the one which isn't connected.
     away = _page(sessions={}, known=["bedroom"])
     assert away.set_volume("general", 20, LOGIN) == {"success": False, "message": "Bedroom isn't connected."}
-    assert away.music_state() == {"available": False, "why": "No satellite is connected just now."}
+    assert away.music_state() == {"available": False, "why": "No satellite is connected right now."}
     assert away.home_state() == {"available": False, "message": page_module.NO_HOME}
     assert away.cover() is None and away.state()["volumes"] == {}
 
@@ -4358,7 +4358,7 @@ def test_a_football_change_which_makes_no_sense_is_refused(files, tmp_path, monk
     refused = page.set_football("285", "corners", False, LOGIN)
     assert refused["success"] is False and "corners" in refused["message"]
     assert page.set_football("999", "goals", False, LOGIN) == {
-        "success": False, "message": "Home Assistant isn't showing that team just now."}
+        "success": False, "message": "Home Assistant isn't showing that team right now."}
     # Nor is one changed while football can't be read, which is said as the section says it.
     football.fails = FootballUnavailable(CANT_GET)
     assert page.set_football("285", "goals", False, LOGIN) == {"success": False, "message": CANT_GET}
@@ -4947,7 +4947,7 @@ def test_a_choice_which_cant_be_saved_or_read_says_so(files, monkeypatch):
     monkeypatch.setattr(page.brain.lists.choices, "change", full)
     assert page.choose_main_list("todo.todo", LOGIN) == {"success": False, "message": COULDNT_SAVE}
     home.fails = requests.ConnectionError("down")
-    gone = {"success": False, "message": "Nova can't reach Home Assistant just now."}
+    gone = {"success": False, "message": "Nova can't reach Home Assistant right now."}
     assert page.choose_main_list("todo.todo", LOGIN) == gone
     assert page.choose_weather("weather.cabin", LOGIN) == gone
     assert page.choose_wake("desk", "button.wake_nas", LOGIN) == gone
@@ -4963,7 +4963,7 @@ def test_home_choices_without_home_assistant_say_so(files):
     # Unreachable is said as the batteries say it.
     page, home = _home_page(files)
     home.fails = requests.ConnectionError("down")
-    assert page.home_choices_state() == {"available": False, "message": "Nova can't reach Home Assistant just now."}
+    assert page.home_choices_state() == {"available": False, "message": "Nova can't reach Home Assistant right now."}
 
 
 def test_the_weather_and_pcs_are_left_out_without_a_choice(files):

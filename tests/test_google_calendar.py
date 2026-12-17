@@ -1026,7 +1026,7 @@ def test_an_activity_chosen_on_the_page_is_heard_at_the_next_request(make_calend
     calendar.choose("calendar-personal", whats_on=True)
     assert calendar.left_out() == {"calendar-work"}
     # Only a calendar Google's showing.
-    with pytest.raises(ValueError, match="^Google isn't showing that calendar just now.$"):
+    with pytest.raises(ValueError, match="^Google isn't showing that calendar right now.$"):
         calendar.choose("calendar-made-up", activity=True)
     assert "calendar-made-up" not in calendar.choices.get("activities")
 
@@ -1801,7 +1801,7 @@ def test_new_events_only_go_to_a_calendar_nova_can_add_to(for_adding):
     calendar.calendars()
     with pytest.raises(ValueError, match="^Nova can only add to your own calendars.$"):
         calendar.set_new_events("calendar-uni")
-    with pytest.raises(ValueError, match="^Google isn't showing that calendar just now.$"):
+    with pytest.raises(ValueError, match="^Google isn't showing that calendar right now.$"):
         calendar.set_new_events("calendar-made-up")
     assert calendar.choices.get("new_events") is None
 

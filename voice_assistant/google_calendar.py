@@ -792,7 +792,7 @@ class GoogleCalendar:
             OSError: If calendars.json couldn't be saved. Nothing is changed.
         """
         if not any(calendar["id"] == calendar_id for calendar in self.known()):
-            raise ValueError("Google isn't showing that calendar just now.")
+            raise ValueError("Google isn't showing that calendar right now.")
 
         def change(state: Dict):
             for key, value in (("whats_on", whats_on), ("activities", activity)):
@@ -821,7 +821,7 @@ class GoogleCalendar:
         """
         calendar = next((each for each in self.known() if each["id"] == calendar_id), None)
         if calendar is None:
-            raise ValueError("Google isn't showing that calendar just now.")
+            raise ValueError("Google isn't showing that calendar right now.")
         if not calendar["writable"]:
             raise ValueError("Nova can only add to your own calendars.")
         self.choices.change(lambda state: state.update(new_events=calendar_id))

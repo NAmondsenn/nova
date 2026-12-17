@@ -1046,7 +1046,8 @@ class Brain:
                 return here, None
             # Not the words he said: a warning is kept whether transcripts are or not.
             logger.warning(f"Couldn't read the satellites to find which one was named: {e}")
-            return None, "I can't tell which satellites there are just now."
+            return None, ("I can't read my list of satellites. Recent problems, on the settings page, under Status, "
+                          "says why.")
         found = satellite_names.matching(said, satellites)
         if len(found) == 1:
             return found[0], None
