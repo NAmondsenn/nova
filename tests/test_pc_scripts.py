@@ -923,3 +923,131 @@ def test_every_string_and_bracket_of_a_script_closes(name):
 
 def test_the_deploys_own_powershell_closes_too():
     assert unclosed(deploy_powershell()) is None
+
+
+# The installer a person runs: setup.ps1.
+
+SETUP = os.path.join(WINDOWS, "setup.ps1")
+
+
+def setup_code() -> str:
+    """setup.ps1 without its comments, one statement per line."""
+    return "\n".join(statements(read(SETUP)))
+
+
+def test_setup_is_plain_ascii():
+    with open(SETUP, "rb") as file:
+        assert all(byte < 128 for byte in file.read())
+
+
+def test_setup_takes_nothing_on_its_command_line():
+    """Whatever is typed on a command line stays in PowerShell's history, and other programs can read it."""
+    code = setup_code()
+    assert "param(" not in code.replace(" ", "") and "[Parameter" not in code
+    assert "$args" not in code and "$PSBoundParameters" not in code
+    # It is run from the folder the code is in, and installs that folder.
+    assert "$source = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)" in code
+    assert os.path.dirname(os.path.dirname(os.path.dirname(SETUP))) == ROOT
+
+
+def test_setup_installs_with_install_ps1_and_notes_the_commit_only_once_that_ended_well():
+    """Without the COMMIT file a PC can never be updated, and install.ps1 by hand never wrote one."""
+    code = setup_code()
+    install = "& (Join-Path $source 'scripts\\windows\\install.ps1') -Source $source"
+    noted = "Set-Content -LiteralPath (Join-Path $app 'COMMIT') -Value $commit -Encoding ASCII"
+    # An install, never an update's: the tasks, the logon start and the entry are an install's alone.
+    assert install + "\n" in code and "-FromUpdate" not in code
+    # Nova is stopped first, by the stop every install uses, from the code being installed.
+    before(code, ". (Join-Path $source 'scripts\\windows\\stop_nova.ps1')", "    Stop-Nova\n")
+    before(code, "$wasRunning = @(Find-Running).Count -gt 0", "    Stop-Nova\n")
+    before(code, "    Stop-Nova\n", install)
+    before(code, install, noted)
+    # In one try: a failure of any of them writes no commit, and is said in a sentence.
+    tried = re.search(r"\ntry \{\n(.*?)\n\}\ncatch \{\n(.*?)\n\}\n", code[code.index("$wasRunning = "):], re.DOTALL)
+    assert install in tried.group(1) and noted in tried.group(1)
+    failed = tried.group(2)
+    # A Nova which was running is started again as it was, never over one still running.
+    before(failed, "if ($wasRunning) {", "if (@(Find-Running).Count -eq 0) { Start-ScheduledTask -TaskName 'Nova start' }")
+    assert 'Stop-Setup "$why $after Once that is put right, run this again: $again"' in failed
+    assert assigned_in(code, "$again") == "$again = 'powershell -ExecutionPolicy Bypass -File scripts\\windows\\setup.ps1'"
+
+
+def assigned_in(code: str, variable: str) -> str:
+    """The one statement in this code which gives the variable its value at the start of a line."""
+    found = [line for line in code.splitlines() if line.startswith(f"{variable} = ")]
+    assert len(found) == 1, variable
+    return found[0]
+
+
+def test_setup_learns_the_commit_from_the_archives_own_file_or_from_git_before_it_writes_anything():
+    code = setup_code()
+    shape = "-cmatch '^[0-9a-f]{40}$'"
+    read_file = "$written = \"$([System.IO.File]::ReadAllText($stamped))\".Trim()"
+    assert "$stamped = Join-Path $source 'RELEASE_COMMIT'" in code and os.path.exists(os.path.join(ROOT, "RELEASE_COMMIT"))
+    before(code, read_file, "$commit = Get-GitHead")
+    assert f"if ($written {shape}) {{ $commit = $written }}" in code
+    # Git is asked only of a clone, and only where there is a git to ask.
+    assert ("if (-not $commit -and (Test-Path -LiteralPath (Join-Path $source '.git')) -and "
+            "(Get-Command git -ErrorAction SilentlyContinue)) {") in code
+    asked = function_body(read(SETUP), "Get-GitHead")
+    assert "& git -C $source rev-parse HEAD 2>$null" in asked and f"if ($said {shape}) {{ return $said }}" in asked
+    assert "$ErrorActionPreference = 'Continue'" in asked
+    # With neither, it stops, saying where the release is - before the first thing is written.
+    stopped = re.search(r'if \(-not \$commit\) \{\s*Stop-Setup "([^"]*)"', code)
+    assert stopped and "Releases, then Source code (zip)" in stopped.group(1)
+    assert stopped.group(1).endswith("Nothing was installed.")
+    assert stopped.start() < first_write(code)
+    # The file the shape is read from is the one git fills in.
+    with open(os.path.join(ROOT, ".gitattributes"), encoding="utf-8") as file:
+        assert "RELEASE_COMMIT export-subst\n" in file.read()
+
+
+def first_write(code: str) -> int:
+    """Where setup.ps1 first writes anything on the PC: its settings folder, or the install itself."""
+    places = [code.find(text) for text in ("New-Item ", "Unblock-File", "install.ps1') -Source", "WriteAllText(",
+                                           "Set-Content ", "Save-Settings $", "Stop-Nova\n")]
+    return min(place for place in places if place != -1)
+
+
+def test_setup_clears_the_mark_of_a_download_from_its_own_folder_alone():
+    code = setup_code()
+    cleared = code[code.index("$ownGit = "):code.index(". (Join-Path $source 'scripts\\windows\\stop_nova.ps1')")]
+    assert "Get-ChildItem -LiteralPath $source -Recurse -File -Force" in cleared
+    assert cleared.rstrip().endswith("catch { }") and "Unblock-File -ErrorAction SilentlyContinue" in cleared
+    assert code.count("Unblock-File") == 1
+    # Before the copy, which would otherwise take the mark along to every file of the install.
+    before(code, "Unblock-File", "install.ps1') -Source $source")
+
+
+def test_setup_starts_nova_and_says_what_is_on_the_pc_now():
+    code = setup_code()
+    last = code[code.index("Write-Host 'Starting Nova'"):]
+    # By the task an update starts it with, or straight from its program where that is refused.
+    started = re.search(r"try \{ Start-ScheduledTask -TaskName 'Nova start' \}\ncatch \{\n(.*?)\n\}\n", last, re.DOTALL)
+    assert started and "Start-Process -FilePath $program" in started.group(1)
+    assert "'venv\\Scripts\\Nova.exe'" in started.group(1) and "'scripts\\windows\\launcher.pyw'" in started.group(1)
+    # It waits for the new Nova's own mark, having taken the stopped one's away.
+    before(last, "Remove-Item -LiteralPath $mark -Force", "Start-ScheduledTask")
+    assert "$mark = Join-Path $data 'running'" in last
+    assert "$try -lt 60 -and -not (Test-Path -LiteralPath $mark)" in last
+    said = "\n".join(re.findall(r"Write-Host ['\"](.*)['\"]", last))
+    for words in ("Nova is installed and running.", "system tray", "behind the arrow", "Ctrl+Alt+N",
+                  '"Nova" in the Start menu', '"Start with Windows"', "Update Nova on the settings page, under Updates",
+                  "Installed apps", "Uninstall beside Nova"):
+        assert words in said, words
+    assert code.rstrip().endswith("exit 0")
+
+
+def test_setup_says_every_failure_in_one_sentence_and_never_as_powershells_own_report():
+    code = setup_code()
+    stop = function_body(read(SETUP), "Stop-Setup")
+    assert "Write-Host $Sentence" in stop and "exit 1" in stop
+    trapped = re.search(r"\ntrap \{\n(.*?)\n\}\n", code, re.DOTALL)
+    assert trapped and "exit 1" in trapped.group(1)
+    assert "Nova's installer stopped: $($_.Exception.Message)" in trapped.group(1) and "$again" in trapped.group(1)
+    # Nothing is thrown for the user to read, and nothing asks for an administrator.
+    assert not re.search(r"^\s*throw ", code, re.MULTILINE)
+    assert "-Verb" not in code and "runas" not in code.lower()
+    # Every sentence it stops on says where things stand or what to run.
+    for sentence in re.findall(r'Stop-Setup "([^"]*)"', code):
+        assert "Nothing was installed" in sentence or "run this again" in sentence, sentence
