@@ -17,9 +17,10 @@
   --deep: #000000;
   --moon: #ececec;
   --dusk: #a3a3a8;
-  /* Nova's own light: its star, and the ring round what the keyboard is on. */
+  /* Nova's own light: its star, whatever is there to press, and the ring round what the
+     keyboard is on. */
   --starlight: #f3d6a0;
-  /* The links, a note's headings and bullets, and a task done. */
+  /* A note's headings and bullets, and a task done. */
   --aurora: #79d9b9;
   --hairline: rgba(255, 255, 255, 0.07);
   --field: rgba(255, 255, 255, 0.045);
@@ -193,7 +194,7 @@ body {
 .back {
   display: inline-block;
   margin-bottom: 14px;
-  color: var(--aurora);
+  color: var(--starlight);
   font-weight: 500;
   text-decoration: none;
 }
@@ -309,12 +310,24 @@ body {
   color: var(--dusk);
 }
 
+/* Where to go from a message: the settings page's button (settings.css's .button, copied as
+   the masthead is), as tall as a thumb needs, which its Log in is too. */
 .link {
-  display: inline-block;
-  padding: 11px 20px;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 10px 20px;
   border-radius: 999px;
-  color: var(--deep);
-  background: var(--aurora);
-  font-weight: 600;
+  background: var(--starlight);
+  color: #21180a;
+  font-weight: 500;
+  font-size: 14px;
+  line-height: 1.2;
   text-decoration: none;
+  transition: background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.link:hover {
+  background: #f7e1b9;
+  box-shadow: 0 0 20px rgba(243, 214, 160, 0.3);
 }
