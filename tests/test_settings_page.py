@@ -446,6 +446,23 @@ def test_the_page_shows_whats_set_and_never_a_key(files):
     assert player["choices"] == ["navidrome", "spotify"]
 
 
+def _price_notes(page):
+    shown = {setting["key"]: setting for setting in page.state()["settings"]}
+    return shown["usage.bigger_input_price"].get("note"), shown["usage.bigger_output_price"].get("note")
+
+
+def test_the_planning_models_price_boxes_say_the_price_in_use_for_the_model_chosen(files):
+    # Nova costs Sonnet and Opus at their own list prices, so with either chosen the boxes did nothing, unsaid.
+    page, _ = _running(files)
+    assert _price_notes(page) == (
+        "Nova uses $2.00, Anthropic's list price for the chosen planning model on 21 Nov 2026. "
+        "This box is used only for a model Nova has no price for.",
+        "Nova uses $10.00, Anthropic's list price for the chosen planning model on 21 Nov 2026. "
+        "This box is used only for a model Nova has no price for.")
+    assert page.save_settings({"conversation.bigger_model": "claude-opus-5-5"}, LOGIN)["success"]
+    assert [note.split(",")[0] for note in _price_notes(page)] == ["Nova uses $4.00", "Nova uses $20.00"]
+
+
 def test_the_page_is_told_the_most_nova_remembers_to_count_against(files):
     # At the limit Nova stops remembering, with nothing on the page saying why.
     assert _page().state()["memory_limit"] == memory_module.MOST_FACTS == 100

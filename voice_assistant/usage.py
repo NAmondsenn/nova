@@ -153,10 +153,13 @@ def _cache_writes(usage) -> float:
 
 
 # Anthropic's list prices for the models the settings page offers for planning, in dollars per million input
-# and output tokens, as config.yaml's usage section has them (taken from the claude-api skill on 21 Nov 2026).
+# and output tokens, as config.yaml's usage section has them, taken on PLANNING_PRICES_TAKEN.
 # A planning call answered by one of these is costed at its own, so they follow conversation.bigger_model; one
 # by any other model at the settings' bigger_input_price and bigger_output_price.
 PLANNING_PRICES = {"claude-sonnet-5-5": (2.00, 10.00), "claude-opus-5-5": (4.00, 20.00)}
+# When they were taken from the claude-api skill, as config.yaml says: the settings page gives it with the price
+# in use. Change it with the prices.
+PLANNING_PRICES_TAKEN = "21 Nov 2026"
 
 
 def cost_in_dollars(usage, settings: Dict, bigger: bool = False, model: Optional[str] = None) -> float:

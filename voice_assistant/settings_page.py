@@ -76,6 +76,7 @@ from voice_assistant.passkeys import LONGEST_NAME, MOST_PASSKEYS, Passkey
 from voice_assistant.satellite_rooms import MUSIC_IN
 from voice_assistant.spotify_controller import SpotifySignIn, SpotifySignInError, brains_speaker, spotify_oauth
 from voice_assistant.undo import UndoShelf
+from voice_assistant.usage import PLANNING_PRICES, PLANNING_PRICES_TAKEN
 from voice_assistant.webauthn import NotVerified, b64url, check_registration, from_b64url, rp_id
 
 # Logger setup
@@ -280,6 +281,11 @@ LATER = "Used once Nova restarts"
 # How sure the voice check must be, and what's said under it while it does nothing: a new
 # install has no check, and the setting alone read as if one were running.
 VOICE_CHECK = ("thresholds", "voice_check")
+# Said under the planning model's two price boxes while the model chosen is one Nova has a price for, which
+# it uses in their place - see usage.PLANNING_PRICES.
+PLANNING_PRICE_BOXES = {("usage", "bigger_input_price"): 0, ("usage", "bigger_output_price"): 1}
+PLANNING_PRICE_IN_USE = ("Nova uses ${price:.2f}, Anthropic's list price for the chosen planning model on {taken}. "
+                         "This box is used only for a model Nova has no price for.")
 NO_VOICE_CHECK = ("No connected satellite has a trained voice check, so this does nothing yet and any voice can "
                   "wake Nova. One is trained on the satellite, from recordings of you saying its wake word.")
 
@@ -1097,6 +1103,12 @@ class SettingsPage:
             # What the page says under it, if there's something to know of it as things are now.
             if (section, name) == VOICE_CHECK and self._no_voice_check():
                 setting["note"] = NO_VOICE_CHECK
+            if (section, name) in PLANNING_PRICE_BOXES:
+                planning = (saved.section("conversation") if saved else {}).get(
+                    "bigger_model", self.defaults["conversation"]["bigger_model"])
+                if planning in PLANNING_PRICES:
+                    setting["note"] = PLANNING_PRICE_IN_USE.format(
+                        price=PLANNING_PRICES[planning][PLANNING_PRICE_BOXES[(section, name)]], taken=PLANNING_PRICES_TAKEN)
             if (section, name) == PAGE_ADDRESS and not value:
                 worked_out = self.brain.page_address()
                 if not worked_out:

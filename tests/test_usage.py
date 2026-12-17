@@ -11,9 +11,11 @@ local dates and pass in London and under UTC.
 import json
 import threading
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+from voice_assistant import usage as usage_module
 from voice_assistant.usage import UsageLog, cost_in_dollars, kind_of
 
 SETTINGS = {"input_price": 1.0, "output_price": 5.0, "search_price": 10.0,
@@ -143,6 +145,15 @@ def test_the_planning_models_prices_follow_the_model_chosen(tmp_path):
     prices.update(bigger_input_price=7.0, bigger_output_price=0.0)
     log.record(both_ways, "claude-next-model")
     assert log.summary()["today_pounds"] == 43.0
+
+
+def test_the_planning_prices_are_dated_as_config_yaml_says_they_were_taken():
+    # The settings page says the price in use is Anthropic's list price on that date.
+    text = (Path(__file__).resolve().parent.parent / "config.yaml").read_text()
+    assert f"taken from the claude-api skill on {usage_module.PLANNING_PRICES_TAKEN}" in text
+    assert usage_module.PLANNING_PRICES_TAKEN == "21 Nov 2026"
+    for model, (input_price, output_price) in usage_module.PLANNING_PRICES.items():
+        assert f"{model}" in text and f"${input_price:.2f}" in text and f"${output_price:.2f}" in text
 
 
 def test_without_a_usual_model_every_call_is_costed_at_the_usual_prices(tmp_path):
