@@ -17,6 +17,7 @@ import colorsys
 import functools
 import hashlib
 import logging
+import os
 import threading
 import time
 from datetime import date, datetime
@@ -27,7 +28,7 @@ from voice_assistant.batteries import HOME_FAILURES
 from voice_assistant.google_calendar import READ_FAILURES
 from voice_assistant.ha_registry import HomeSocketError
 from voice_assistant.home_assistant import _dims
-from voice_assistant.settings_page import volume_levels
+from voice_assistant.settings_page import WEB_FOLDER, volume_levels
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +76,31 @@ COVER = "/display/api/cover?kind={kind}&id={id}"
 
 # What a read gives back when it failed, as None is a real answer - no weather entity, say.
 _FAILED = object()
+
+# The files the clock's page is made of, whose hash tells a clock left running across an
+# update that it's out of date - see page_version.
+PAGE_FILES = ("display.html", "display.js", "display-gestures.js", "display.css")
+
+
+def page_version() -> Optional[str]:
+    """
+    A short hash of the clock page's own files, as the settings page has of its own - so a
+    clock left running for weeks reloads the page once the brain has been updated.
+
+    Returns:
+        Twelve hex digits, the same for the same files - or None if one couldn't be read,
+        which leaves every clock on the page it has.
+    """
+    digest = hashlib.sha256()
+    try:
+        for name in PAGE_FILES:
+            with open(os.path.join(WEB_FOLDER, name), "rb") as file:
+                # Each file's own hash, so a byte moved from one to the next still makes a different version.
+                digest.update(hashlib.sha256(file.read()).digest())
+    except OSError as e:
+        logger.warning(f"Couldn't read the clock page's files, so clocks won't reload after an update: {e}")
+        return None
+    return digest.hexdigest()[:12]
 
 
 def _settled(state: Dict) -> Dict:
@@ -209,6 +235,9 @@ class DisplayFeed:
         self._pass_failing: Optional[type] = None
         self._stopping = threading.Event()
         self._thread: Optional[threading.Thread] = None
+        # Worked out once, as the brain starts, rather than each time - an update is used
+        # from the restart after it, so that's when the clocks are told.
+        self._page = page_version()
 
     def start(self):
         """Starts the daemon thread which keeps every satellite's state up to date."""
@@ -630,7 +659,8 @@ class DisplayFeed:
                 "lights": self._lights_of(satellite),
                 # Which sources Nova has at all, so a clock can tell "none today" from "not set up".
                 "set_up": {"weather": self._brain.weather is not None,
-                           "calendar": self._brain.calendar is not None}}
+                           "calendar": self._brain.calendar is not None},
+                "page": self._page}
 
     def _lights_of(self, satellite: Optional[str]) -> List[Dict]:
         """

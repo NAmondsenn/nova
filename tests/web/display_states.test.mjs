@@ -65,7 +65,7 @@ const EVENT = { title: "Lab session", start: "2026-11-17T10:00", all_day: false 
 const nova = (changes = {}) => ({
   version: 1, now: 1795010880, utc_offset: 0, connected: true, nova: "idle", heard: "", muted: false,
   weather: null, events: [], music: null, volume: null, background: null, brightness: 80, home_after: 60,
-  lights: [], set_up: { weather: true, calendar: true },
+  lights: [], set_up: { weather: true, calendar: true }, page: "0123456789ab",
   ...changes,
 });
 
@@ -73,6 +73,7 @@ const nova = (changes = {}) => ({
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 // The page over a stand-in, Nova's first state being `first` - or never coming, for null.
+// Each element starts hidden or not as the page's HTML has it.
 // `answer(path, body)` is what Nova says to anything the page sends - {status, data}, or
 // an Error for Nova out of reach.
 //
@@ -91,7 +92,13 @@ async function clock({ first = nova(), answer = () => ({ status: 200, data: {} }
   const document = {
     hidden: false,
     getElementById(id) {
-      if (!nodes.has(id)) nodes.set(id, new Node(id));
+      if (!nodes.has(id)) {
+        const made = new Node(id);
+        // Hidden from the start as the page's own HTML has it.
+        const tag = new RegExp(`<[^>]*id="${id}"[^>]*>`).exec(HTML);
+        made.hidden = Boolean(tag && / hidden[ >]/.test(tag[0]));
+        nodes.set(id, made);
+      }
       return nodes.get(id);
     },
     createElement: () => new Node(""),
@@ -159,9 +166,8 @@ async function clock({ first = nova(), answer = () => ({ status: 200, data: {} }
     sent,
     node,
     later,
-    // What an element says, or null while it's hidden or says nothing - the stand-in's
-    // nodes aren't hidden until the page hides them, as the page's own HTML has it.
-    says: (id) => (node(id).hidden ? null : node(id).textContent || null),
+    // What an element says, or null while it's hidden.
+    says: (id) => (node(id).hidden ? null : node(id).textContent),
     reloads: () => reloads,
     // A volume button pressed, as the kiosk app passes it to the page.
     volume: (direction) => context.novaVolume(direction),
@@ -321,4 +327,80 @@ test("a password Nova turns down says what to do", async () => {
 
 test("Nova out of reach is said as the settings page says it", () => {
   assert.match(HTML, /<span id="offline"[^>]*>Can't reach Nova<\/span>/);
+});
+
+// A page left running across an update
+
+// A light, for a finger to be down on.
+const LIGHT = { id: "light.desk", name: "Desk light", on: false, brightness: null, dims: true, reachable: true };
+
+test("a page Nova's been updated since reloads itself, once", async () => {
+  const page = await clock();
+  await page.push({});
+  assert.equal(page.reloads(), 0);
+  await page.push({ page: "ba9876543210" });
+  assert.equal(page.reloads(), 1);
+  await page.push({ page: "ba9876543210", heard: "again" });
+  page.later(1100);
+  assert.equal(page.reloads(), 1);
+});
+
+test("it never reloads mid-hold, and does once the finger lifts", async () => {
+  const page = await clock({ answer: () => ({ status: 200, data: { listening: true } }) });
+  page.down();
+  page.later(500);
+  await settle();
+  assert.deepEqual(page.sent.map((each) => each.action), ["start"]);
+  await page.push({ page: "ba9876543210" });
+  page.later(1100);
+  assert.equal(page.reloads(), 0);
+  page.up();
+  await settle();
+  page.later(1100);
+  assert.equal(page.reloads(), 1);
+});
+
+test("it never reloads with a finger on a light, nor before the light's answer", async () => {
+  let answered;
+  const page = await clock({ first: nova({ lights: [LIGHT] }), answer: () => new Promise((resolve) => {
+    answered = resolve;
+  }) });
+  page.down(page.node("light-0"));
+  await page.push({ lights: [LIGHT], page: "ba9876543210" });
+  assert.equal(page.reloads(), 0);
+  page.later(80);
+  page.up(page.node("light-0"));
+  page.later(1100);
+  assert.deepEqual(page.sent.map((each) => each.on), [true]);
+  assert.equal(page.reloads(), 0);
+  answered({ status: 200, data: { on: true, brightness: null } });
+  await settle();
+  page.later(1100);
+  assert.equal(page.reloads(), 1);
+});
+
+test("it never reloads while Nova's on it, or a line says why", async () => {
+  const page = await clock({ first: nova({ nova: "speaking" }) });
+  await page.push({ nova: "speaking", page: "ba9876543210" });
+  page.later(1100);
+  assert.equal(page.reloads(), 0);
+  await page.push({ page: "ba9876543210" });
+  assert.equal(page.reloads(), 1);
+  const refused = await clock({ answer: () => ({ status: 409, data: null }) });
+  refused.volume("up");
+  await settle();
+  await refused.push({ page: "ba9876543210" });
+  assert.equal(refused.reloads(), 0);
+  refused.later(2000);
+  refused.later(1100);
+  assert.equal(refused.reloads(), 1);
+});
+
+test("a brain which doesn't say its page's hash never reloads it", async () => {
+  const before = nova();
+  delete before.page;
+  const page = await clock({ first: before });
+  await page.push({ page: undefined });
+  page.later(1100);
+  assert.equal(page.reloads(), 0);
 });

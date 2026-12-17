@@ -141,6 +141,13 @@ let novaHiding = null;
 // The brightness last given to the kiosk app, 0 to 100.
 let brightness = null;
 
+// The hash of the page's own files Nova's first state named, and whether a later one has
+// named another - Nova's been updated since, and this page is out of date - and whether
+// it's been reloaded for it, so it's only ever asked once.
+let pageVersion = null;
+let outOfDate = false;
+let reloading = false;
+
 // The finger on the screen, if any: where it's been, whether it's become a hold, and
 // whether a second finger made it nothing at all.
 let touch = null;
@@ -318,6 +325,31 @@ function show(next) {
   drawMarks();
   followMusic(last, next);
   setBrightness(next.brightness);
+  noticePage(next.page);
+}
+
+// A page left running across an update
+
+// Notes the hash of the page's files a state names: the first is this page's own, and any
+// other means Nova's been updated since. A brain which names none never has the page reload.
+function noticePage(version) {
+  if (typeof version !== "string" || !version) return;
+  pageVersion = pageVersion || version;
+  if (version !== pageVersion) outOfDate = true;
+  reloadIfUpdated();
+}
+
+// Reloads a page Nova's been updated since, so a clock left on for weeks has the page that
+// came with the update - once, and only with nothing on it under way: Nova idle on it, no
+// finger down, no light's change waiting on its answer, no message or line showing. Asked
+// with each state and each second, so one put off happens as soon as all that's over. The
+// key is kept in localStorage, so the page loads again with it.
+function reloadIfUpdated() {
+  if (!outOfDate || reloading) return;
+  if (novaShown !== "idle" || touch || holdSent || lightSending.some(Boolean)) return;
+  if (!$("message").hidden || !$("why").hidden) return;
+  reloading = true;
+  location.reload();
 }
 
 // Nova's time now, in milliseconds since 1970 - the clock's own, set right by Nova's
@@ -397,7 +429,8 @@ function minutes(seconds) {
 let eventsDrawn = null;
 
 // Once a second, on the second: the time, and the music's progress, which Nova only
-// sends as it changes - its position at a moment, which the page moves on from itself.
+// sends as it changes - its position at a moment, which the page moves on from itself -
+// and a reload for an update put off until nothing was under way.
 // The next second is set going first, and each drawn on its own, so a mistake drawing
 // one - a state Nova sent that the page can't read, say - never stops the clock.
 function tick() {
@@ -411,6 +444,11 @@ function tick() {
     drawProgress();
   } catch (error) {
     console.error("Couldn't draw the music's progress:", error);
+  }
+  try {
+    reloadIfUpdated();
+  } catch (error) {
+    console.error("Couldn't reload the page for an update:", error);
   }
 }
 

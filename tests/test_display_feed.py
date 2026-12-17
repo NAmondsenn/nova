@@ -16,7 +16,7 @@ from voice_assistant.ha_registry import HomeSocketError
 TEN = datetime(2026, 11, 9, 10, 0).astimezone().timestamp()
 
 KEYS = {"version", "connected", "nova", "heard", "muted", "now", "utc_offset", "weather", "events", "music", "volume",
-        "background", "lights", "set_up"}
+        "background", "lights", "set_up", "page"}
 LIGHT_KEYS = {"id", "name", "on", "brightness", "dims", "reachable", "colour"}
 MUSIC_KEYS = {"source", "room", "title", "artist", "album", "playing", "position", "duration", "at", "cover"}
 
@@ -218,6 +218,25 @@ def test_state_has_the_contract_keys():
     assert isinstance(state["version"], int) and isinstance(state["utc_offset"], int)
     assert set(state["weather"]) == {"temperature", "condition", "high", "low"}
     assert set(state["volume"]) == {"category", "percent"}
+
+
+def test_the_state_carries_a_hash_of_the_clock_pages_own_files_worked_out_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(display_feed, "WEB_FOLDER", str(tmp_path))
+    for name in display_feed.PAGE_FILES:
+        (tmp_path / name).write_text(f"the {name} a clock loaded")
+    rig = Rig()
+    first = rig.feed.state("pi")["page"]
+    assert len(first) == 12 and int(first, 16) >= 0
+    # An update changes the script on disk: this brain still says what it started with, as
+    # it serves what it read at the restart after - the next brain says the new one.
+    (tmp_path / "display.js").write_text("the script an update brought")
+    assert rig.later(1)["page"] == first
+    assert Rig().feed.state("pi")["page"] != first
+
+
+def test_the_page_hash_is_of_the_clocks_own_files():
+    assert set(display_feed.PAGE_FILES) == {"display.html", "display.js", "display-gestures.js", "display.css"}
+    assert len(Rig().feed.state("pi")["page"]) == 12
 
 
 def test_an_unknown_satellite_isnt_connected():
