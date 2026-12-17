@@ -1,0 +1,164 @@
+# Sets up Nova's brain from nothing, on GitHub's machine, in a debian:13 container: what a
+# stranger does with a new Debian 13 machine and the README. The commands a new container needs
+# first (git, a user of Nova's own, the clone), then setup.sh as the README gives it, with
+# --no-service as a container has no systemd; then what it made is looked at, the settings check
+# every update runs is run, and a satellite is added. Beside it, two short jobs check that setup
+# stops with one sentence, before anything is installed, where the brain can't run: on Debian
+# 12's Python, and without systemd unless told --no-service.
+#
+# Setting the brain up downloads about 0.7 GB of models, so this runs only when a file it tests
+# changes, and when started by hand (Actions, Bare brain, Run workflow): not at every push.
+#
+# Nova is never started, and nothing is reached but GitHub's machine, Debian's packages and the
+# sources setup.sh names and pins. The token can only read, the only action is checks.yml's own
+# checkout at its pin, and nothing a job prints is more than setup.sh prints on a new machine:
+# the satellite's password is looked at, never shown.
+name: Bare brain
+
+on:
+  push:
+    paths:
+      - setup.sh
+      - update.sh
+      - uninstall.sh
+      - "requirements*"
+      - "nova-*.service"
+      - "nova-*.path"
+      - .github/workflows/bare-brain.yml
+  # The same list.
+  pull_request:
+    paths:
+      - setup.sh
+      - update.sh
+      - uninstall.sh
+      - "requirements*"
+      - "nova-*.service"
+      - "nova-*.path"
+      - .github/workflows/bare-brain.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  debian-13-brain:
+    runs-on: ubuntu-latest
+    container: debian:13
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: What the README has a new container install first
+        timeout-minutes: 10
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends git ca-certificates
+
+      - uses: actions/checkout@v7
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+
+      - name: A user of its own for Nova, and the clone, as the README has them
+        timeout-minutes: 5
+        run: |
+          useradd --create-home --shell /bin/bash nova
+          cd /
+          # The README clones from GitHub; this clones the commit being tested, from the checkout.
+          runuser -u nova -- git -c safe.directory='*' clone --quiet --no-local "$GITHUB_WORKSPACE" /home/nova/Home-Assistant
+          runuser -u nova -- git -C /home/nova/Home-Assistant log --oneline -1
+
+      - name: Without python3, setup.sh says how to install it, and installs nothing
+        timeout-minutes: 5
+        run: |
+          status=0
+          said=$(bash /home/nova/Home-Assistant/setup.sh --brain --yes --no-service < /dev/null 2>&1) || status=$?
+          printf '%s\n' "$said"
+          if [ "$status" != 1 ] || ! printf '%s\n' "$said" | grep -qF "python3 isn't installed. Install it with 'apt install python3', then run this again."; then
+              echo "::error::setup.sh didn't stop at the first check with its sentence for a machine with no python3"
+              exit 1
+          fi
+          if dpkg -s ffmpeg > /dev/null 2>&1; then echo "::error::setup.sh installed packages before it stopped"; exit 1; fi
+
+      - name: python3, as setup.sh said
+        timeout-minutes: 5
+        run: |
+          apt-get install -y -qq --no-install-recommends python3
+
+      - name: setup.sh sets up the brain, with no service, as a container has no systemd
+        timeout-minutes: 45
+        run: |
+          bash /home/nova/Home-Assistant/setup.sh --brain --yes --no-service < /dev/null
+
+      - name: The settings and keys files are Nova's user's alone
+        timeout-minutes: 1
+        run: |
+          config=/home/nova/.config/nova
+          check() {
+              local got
+              got=$(stat -c '%U %a' "$1")
+              if [ "$got" != "$2" ]; then echo "::error::$1 is '$got', not '$2'"; exit 1; fi
+              echo "$1: $got"
+          }
+          check "$config" "nova 700"
+          check "$config/config.yaml" "nova 600"
+          check "$config/.env" "nova 600"
+          if [ "$(cat "$config/role")" != brain ]; then echo "::error::The role kept isn't brain"; exit 1; fi
+
+      - name: Every model is in its folder
+        timeout-minutes: 1
+        run: |
+          cd /home/nova/Home-Assistant
+          # The names from setup.sh itself, which update.sh takes them from too.
+          . ./setup.sh
+          for file in "$MODELS_DIRECTORY/piper/piper" "$MODELS_DIRECTORY/$VOICE_MODEL.onnx" "$MODELS_DIRECTORY/$VOICE_MODEL.onnx.json"; do
+              if [ ! -f "$file" ]; then echo "::error::There's no $file"; exit 1; fi
+          done
+          for folder in "$MODELS_DIRECTORY/$NEMOTRON_NAME" "$MODELS_DIRECTORY/$PARAKEET_NAME"; do
+              if [ ! -d "$folder" ] || [ -z "$(ls -A "$folder")" ]; then echo "::error::$folder isn't there, or holds nothing"; exit 1; fi
+          done
+          du -sh "$MODELS_DIRECTORY"
+
+      - name: The settings check update.sh runs passes
+        timeout-minutes: 5
+        run: |
+          cd /home/nova/Home-Assistant
+          # update.sh's own check, between its BEGIN and END lines as the tests read it, with
+          # setup.sh's steps as update.sh has them: run as Nova's user, on Nova's settings.
+          sed -n '/^# BEGIN settings check$/,/^# END settings check$/p' update.sh > "$RUNNER_TEMP/settings_check.sh"
+          if [ ! -s "$RUNNER_TEMP/settings_check.sh" ]; then echo "::error::update.sh has no settings check between its BEGIN and END lines"; exit 1; fi
+          . ./setup.sh
+          take_back() { echo "::error::$1"; }
+          failed_at() { echo "::error::Failed at: $1"; }
+          . "$RUNNER_TEMP/settings_check.sh"
+          settings_check
+          echo "Nova's settings start its code"
+
+      - name: backend.py add-satellite gives a password, which is never shown
+        timeout-minutes: 2
+        run: |
+          cd /home/nova/Home-Assistant
+          said=$(runuser -u nova -- env HOME=/home/nova venv/bin/python backend.py add-satellite ci-check)
+          first=$(printf '%s\n' "$said" | sed -n 1p)
+          password=$(printf '%s\n' "$said" | sed -n 2p)
+          if [ "$first" != "Added ci-check. Its password, which is not shown again, is:" ]; then
+              echo "::error::add-satellite didn't say it added the satellite and give its password"
+              exit 1
+          fi
+          if [ "${#password}" -lt 16 ]; then echo "::error::add-satellite's password is under 16 characters"; exit 1; fi
+          got=$(stat -c '%U %a' /home/nova/.config/nova/satellites.json)
+          if [ "$got" != "nova 600" ]; then echo "::error::The satellites' passwords file is '$got', not 'nova 600'"; exit 1; fi
+          echo "add-satellite gave a password of ${#password} characters, kept where only Nova's user can read it"
+
+      - name: setup.sh again changes no setting and no key
+        timeout-minutes: 15
+        run: |
+          cd /home/nova/.config/nova
+          before=$(sha256sum config.yaml .env role)
+          bash /home/nova/Home-Assistant/setup.sh --brain --no-service < /dev/null
+          after=$(sha256sum config.yaml .env role)
+          if ! [ "$before" = "$after" ]; then echo "::error::A second run of setup.sh changed the settings, the keys or the role"; exit 1; fi
+          echo "The second run left the settings, the keys and the role as they were"

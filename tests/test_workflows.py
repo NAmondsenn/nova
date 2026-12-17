@@ -7,6 +7,7 @@ real paths, so that a script renamed or a check dropped is found by the suite an
 on GitHub after a push.
 """
 
+import fnmatch
 import re
 from pathlib import Path
 
@@ -15,7 +16,7 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = ROOT / ".github" / "workflows"
 # Every workflow there is, each known by this test, so a new one is never let in unread.
-KNOWN = {"checks.yml", "installers.yml"}
+KNOWN = {"checks.yml", "installers.yml", "bare-brain.yml"}
 # The workflows written for the installers and the release: held to more than checks.yml is.
 NEW = KNOWN - {"checks.yml"}
 
@@ -303,3 +304,88 @@ def test_the_mac_uninstall_is_answered_yes_twice_and_must_leave_nothing():
     again = step(found, "uninstall.sh again finds nothing to remove")["run"]
     nothing = "Nova isn't installed for this user, so there is nothing to remove."
     assert nothing in (ROOT / "scripts/mac/uninstall.sh").read_text() and nothing in again
+
+
+
+# The bare brain's jobs.
+
+def test_the_bare_brain_runs_only_when_a_file_it_tests_changes_or_by_hand():
+    # It downloads about 0.7 GB of models, so not at every push.
+    triggers = load("bare-brain.yml")["on"]
+    assert set(triggers) == {"push", "pull_request", "workflow_dispatch"} and triggers["workflow_dispatch"] is None
+    paths = triggers["push"]["paths"]
+    assert triggers["pull_request"] == {"paths": paths} and triggers["push"] == {"paths": paths}
+    tested = ["setup.sh", "update.sh", "uninstall.sh", ".github/workflows/bare-brain.yml",
+              *(path.name for path in ROOT.glob("requirements*")),
+              *(path.name for path in ROOT.glob("nova-*") if path.suffix in (".service", ".path", ".timer"))]
+    assert len(tested) >= 13
+    for name in tested:
+        assert any(fnmatch.fnmatchcase(name, pattern) for pattern in paths), name
+    # Nothing else: not Nova's code, which the other workflows test at every push.
+    assert not any(fnmatch.fnmatchcase("voice_assistant/brain.py", pattern) for pattern in paths)
+
+
+def test_the_debian_13_brain_starts_from_a_bare_image_with_what_the_readme_gives():
+    found = job("bare-brain.yml", "debian-13-brain")
+    assert found["runs-on"] == "ubuntu-latest" and found["container"] == "debian:13"
+    assert found["defaults"]["run"]["shell"] == "bash"
+    first, checkout = steps(found)[:2]
+    # git first, as actions/checkout needs it to make a clone the README's clone is taken from.
+    assert "apt-get install -y -qq --no-install-recommends git ca-certificates" in first["run"]
+    assert "python3" not in first["run"]
+    assert checkout["uses"].startswith("actions/checkout@")
+    user = step(found, "A user of its own for Nova, and the clone, as the README has them")["run"]
+    assert "useradd --create-home --shell /bin/bash nova" in user
+    assert 'runuser -u nova -- git -c safe.directory=\'*\' clone --quiet --no-local "$GITHUB_WORKSPACE" /home/nova/Home-Assistant' in user
+
+
+SETUP_BRAIN = "bash /home/nova/Home-Assistant/setup.sh --brain --yes --no-service"
+
+
+def test_the_debian_13_brain_is_set_up_by_setup_sh_with_no_service():
+    found = job("bare-brain.yml", "debian-13-brain")
+    no_python = step(found, "Without python3, setup.sh says how to install it, and installs nothing")["run"]
+    sentence = "python3 isn't installed. Install it with 'apt install python3', then run this again."
+    assert sentence in no_python and sentence.replace("'apt", "'$([ \"$(id -u)\" = 0 ] || echo \"sudo \")apt") in (ROOT / "setup.sh").read_text()
+    assert SETUP_BRAIN in no_python and "dpkg -s ffmpeg" in no_python
+    assert step(found, "python3, as setup.sh said")["run"].strip() == "apt-get install -y -qq --no-install-recommends python3"
+    assert step(found, "setup.sh sets up the brain, with no service, as a container has no systemd")["run"].strip() == SETUP_BRAIN + " < /dev/null"
+
+
+def test_the_debian_13_brain_checks_what_setup_made_by_setup_shs_own_names():
+    found = job("bare-brain.yml", "debian-13-brain")
+    files = step(found, "The settings and keys files are Nova's user's alone")["run"]
+    for line in ('check "$config" "nova 700"', 'check "$config/config.yaml" "nova 600"', 'check "$config/.env" "nova 600"'):
+        assert line in files
+    models = step(found, "Every model is in its folder")["run"]
+    setup = (ROOT / "setup.sh").read_text()
+    assert ". ./setup.sh" in models
+    for name in ("MODELS_DIRECTORY", "VOICE_MODEL", "NEMOTRON_NAME", "PARAKEET_NAME"):
+        assert "$" + name in models and re.search(rf"^{name}=", setup, re.M), name
+    # setup.sh is only borrowed when sourced: its main runs only when it is run.
+    assert setup.rstrip().endswith('if [ "${BASH_SOURCE[0]}" = "$0" ]; then\n    main "$@"\nfi')
+
+
+def test_the_settings_check_is_update_shs_own_between_its_markers():
+    check = step(job("bare-brain.yml", "debian-13-brain"), "The settings check update.sh runs passes")["run"]
+    assert "sed -n '/^# BEGIN settings check$/,/^# END settings check$/p' update.sh" in check
+    update = (ROOT / "update.sh").read_text()
+    assert "\n# BEGIN settings check\nsettings_check() {\n" in update and "\n# END settings check\n" in update
+    # What it calls only when the check fails, which update.sh has from its take-back.
+    assert "take_back() {" in check and "failed_at() {" in check and check.rstrip().endswith('echo "Nova\'s settings start its code"')
+
+
+def test_add_satellite_gives_a_password_and_the_job_never_shows_it():
+    add = step(job("bare-brain.yml", "debian-13-brain"), "backend.py add-satellite gives a password, which is never shown")["run"]
+    said = "Added ci-check. Its password, which is not shown again, is:"
+    assert said in add and "Its password, which is not shown again, is:" in (ROOT / "backend.py").read_text()
+    assert 'said=$(runuser -u nova -- env HOME=/home/nova venv/bin/python backend.py add-satellite ci-check)' in add
+    for line in add.splitlines():
+        if re.match(r"\s*(echo|printf)\b", line) and "| sed" not in line:
+            assert "$said" not in line and "$password" not in line, line
+
+
+def test_setup_run_again_changes_no_setting():
+    again = step(job("bare-brain.yml", "debian-13-brain"), "setup.sh again changes no setting and no key")["run"]
+    assert "bash /home/nova/Home-Assistant/setup.sh --brain --no-service < /dev/null" in again
+    assert '[ "$before" = "$after" ]' in again
