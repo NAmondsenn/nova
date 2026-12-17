@@ -280,6 +280,7 @@ function setOnline(now) {
   online = now;
   drawOverlays();
   drawMarks();
+  drawLights();
 }
 
 // Showing a state
@@ -729,6 +730,8 @@ function drawLight(index, light) {
 
 // A button for each light Nova's state names, and Home's tiles moved over for them only
 // while there's one - a button a finger is dragging along is left as the finger has it.
+// Greyed, as a light Home Assistant can't reach is, while Nova's out of reach, keeping the
+// words it last had.
 function drawLights() {
   let shown = 0;
   for (let index = 0; index < LIGHTS; index += 1) {
@@ -739,7 +742,7 @@ function drawLights() {
     shown += 1;
     setText($(`light-${index}-name`), light.name);
     button.classList.toggle("lamp", /lamp/i.test(light.name));
-    button.classList.toggle("away", !light.reachable);
+    button.classList.toggle("away", !light.reachable || online === false);
     if (touch && touch.dragging && touch.light === index && touch.lightId === light.id) continue;
     drawLight(index, light);
   }

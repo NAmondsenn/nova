@@ -164,6 +164,7 @@ async function clock({ first = nova(), answer = (body) => ({ status: 200, data: 
   return {
     sent,
     button,
+    later,
     // Any other node of the page, by its id.
     node: (id) => document.getElementById(id),
     // What a button shows: whether it's there, its words, how full it is and how it's drawn.
@@ -450,6 +451,20 @@ test("with Nova out of reach the buttons do nothing, and turn no page", async ()
   page.lift(707.5);
   assert.equal(page.sent.length, 0);
   assert.equal(page.page(), "home");
+});
+
+test("with Nova out of reach the buttons are greyed, keep their words, and come back with it", async () => {
+  const page = await clock({ first: nova({ lights: [light(), light(LAMP)] }) });
+  assert.equal(page.button(0).classes.has("away"), false);
+  await page.drop();
+  assert.deepEqual([page.button(0).classes.has("away"), page.button(1).classes.has("away")], [true, true]);
+  assert.equal(page.shown(0).says, "On · 60%");
+  assert.equal(page.shown(1).says, "Off");
+  // Asked again after the first wait, and answered.
+  page.later(2000);
+  await settle();
+  await page.push({ lights: [light(), light(LAMP)] });
+  assert.deepEqual([page.button(0).classes.has("away"), page.button(1).classes.has("away")], [false, false]);
 });
 
 test("while Nova's blob shows, a touch on a button is the page's", async () => {
