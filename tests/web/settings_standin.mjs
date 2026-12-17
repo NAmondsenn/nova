@@ -401,8 +401,9 @@ export function page({ answers = {}, wired = false, navigator = {}, protocol = "
       for (const listener of field.listeners.keydown || []) listener({ key, target: field });
     },
     // The page's clock stepped on by the milliseconds given, each timer due by then run in turn as it
-    // falls due, with what it begins let run.
+    // falls due, with what it begins let run. What has been answered already is let run first.
     async advance(milliseconds) {
+      await settle();
       const until = clock.now + milliseconds;
       for (;;) {
         const due = clock.timers.filter((one) => one.live && one.at <= until).sort((a, b) => a.at - b.at)[0];
@@ -414,6 +415,9 @@ export function page({ answers = {}, wired = false, navigator = {}, protocol = "
       }
       clock.now = until;
     },
+    // Whether the text given is anywhere in the page: in a node's words, a field's value or an attribute.
+    holds: (text) => everything().some((one) => one.text.includes(text) || one.held.includes(text)
+      || [...one.attributes.values()].some((value) => value.includes(text))),
     // How many timers are waiting.
     waiting: () => clock.timers.filter((one) => one.live).length,
     // The page's own variables and what it makes from them.
