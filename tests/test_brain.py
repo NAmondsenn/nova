@@ -3594,7 +3594,9 @@ def test_a_computer_finding_headphones_on_or_off_sends_every_satellite_its_state
     pc.say("echo_ready", ready=True, unheard=True)
     pc.say("echo_ready", ready=True)
     assert wait_for(lambda: len(bedroom.messages("state")) == 4)
-    assert len(pc.messages("state")) == 3
+    # Each satellite is sent its state over its own link, one after another, so the PC's own may
+    # still be on its way when the bedroom's has come.
+    assert wait_for(lambda: len(pc.messages("state")) == 3)
 
 
 def test_a_removed_satellite_sends_the_others_their_state(brain, connect, passwords):
