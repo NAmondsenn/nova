@@ -427,6 +427,11 @@ def _ids(device):
             for control, settings in device.discovery()["cmps"].items() if len(settings) > 1}
 
 
+def _names(device):
+    """Each control's name as Home Assistant shows it, as announced - none for one being removed."""
+    return {control: settings["name"] for control, settings in device.discovery()["cmps"].items() if len(settings) > 1}
+
+
 def _whole(nova, player, push_to_talk):
     """Every control a satellite's session gives its device: the boxes, the switch and the music."""
     return dataclasses.replace(player.controls(nova), ask=lambda text: None, say=lambda text: None,
@@ -461,6 +466,17 @@ OLD_PI_IDS = {
 }
 
 
+# What Home Assistant shows each of them as, which it took when it first met the satellite: the tiles are
+# named after their playlists, so they aren't here.
+OLD_PI_NAMES = {
+    "status": "Status", "volume": "Volume", "alarm_volume": "Alarm volume", "music_volume": "Music volume",
+    "next_alarm": "Next alarm", "timers": "Timers", "stop": "Stop", "restart": "Restart", "speak": "Speak",
+    "backend": "Backend", "muted": "Microphone muted", "conversation": "Conversation", "playing": "Playing",
+    "cover": "Cover", "play_pause": "Play or pause", "next_track": "Next track", "previous_track": "Previous track",
+    "playlist": "Playlist", "ask": "Ask Nova", "say": "Say on Nova", "add_timer": "Add timer", "add_alarm": "Add alarm",
+}
+
+
 def test_a_satellite_home_assistant_already_has_keeps_every_id_it_was_given(monkeypatch, make_config, nova, player):
     # His dashboard reads these, so his satellites' devices, unique ids, client ids and entity ids
     # stay exactly as they are, whatever new satellites are given.
@@ -473,6 +489,8 @@ def test_a_satellite_home_assistant_already_has_keeps_every_id_it_was_given(monk
     pi._client_factory = lambda client_id: made.append(FakeClient(client_id)) or made[-1]
     pi.refresh_playlists()
     assert _ids(pi) == OLD_PI_IDS
+    # And every name, the four a satellite it has never met is given new ones for included.
+    assert {control: name for control, name in _names(pi).items() if not control.startswith("playlist_")} == OLD_PI_NAMES
     announced = pi.discovery()
     assert announced["dev"]["ids"] == [OLD_PI] and announced["dev"]["name"] == "Nova"
     assert announced["availability_topic"] == f"nova/{OLD_PI}/availability"
@@ -487,6 +505,33 @@ def test_a_satellite_home_assistant_already_has_keeps_every_id_it_was_given(monk
     pc.refresh_playlists()
     assert _ids(pc) == {control: (unique.replace(OLD_PI, "nova_desktop_pc"), entity)
                         for control, (unique, entity) in OLD_PI_IDS.items() if not control.startswith("playlist_")}
+    assert _names(pc) == OLD_PI_NAMES
+
+
+def test_a_new_satellites_controls_are_named_as_the_page_names_them(monkeypatch, make_config, nova, player):
+    # "Track" where everything else says "song", "Backend" for the brain, and a "Restart" which doesn't say
+    # of what. Only for a satellite Home Assistant has never met: a name it already shows stays.
+    monkeypatch.setattr(ha_device, "MUSIC_EVERY", 3600)
+    settings = {"host": "192.168.1.20", "port": 1883, "username": "nova", "name": "Nova"}
+    kitchen = NovaDevice.from_config(make_config(mqtt=settings), "pw", _whole(nova, player, False),
+                                     hostname="raspberrypi", satellite="kitchen")
+    kitchen.refresh_playlists()
+    names = _names(kitchen)
+    renamed = {"next_track": "Next song", "previous_track": "Previous song", "backend": "Brain",
+               "restart": "Restart this satellite"}
+    assert {control: names[control] for control in renamed} == renamed
+    assert {control: name for control, name in names.items()
+            if control not in renamed and not control.startswith("playlist_")} == {
+        control: name for control, name in OLD_PI_NAMES.items() if control not in renamed}
+    # Only the names: each control's own id, and the topics made from it, are the old satellites' with its name in.
+    ids = _ids(kitchen)
+    assert ids["next_track"] == ("nova_raspberrypi_next_track", "button.nova_kitchen_next_track")
+    assert ids["backend"] == ("nova_raspberrypi_backend", "binary_sensor.nova_kitchen_backend")
+    assert ids["restart"] == ("nova_raspberrypi_restart", "button.nova_kitchen_restart")
+    announced = kitchen.discovery()["cmps"]
+    assert announced["next_track"]["command_topic"] == "nova/nova_raspberrypi/playing/next"
+    assert announced["backend"]["state_topic"] == "nova/nova_raspberrypi/backend"
+    assert announced["restart"]["command_topic"] == "nova/nova_raspberrypi/restart"
 
 
 def test_a_new_satellites_entity_ids_name_it_so_two_never_race(monkeypatch, make_config, nova, player):

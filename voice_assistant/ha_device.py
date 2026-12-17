@@ -89,6 +89,13 @@ OWN_IDS = {"status": "status", "volume": "volume", "alarm_volume": "alarm_volume
            "next_alarm": "next_alarm", "timers": "timers", "stop": "stop", "restart": "restart", "speak": "speak",
            "backend": "backend", "muted": "microphone_muted", "conversation": "conversation"}
 
+# The names four controls have on a satellite whose entities are named after it, in place of the ones
+# they were first given: "song" as the page and the voice say it, "Brain" for the machine which runs
+# Nova, and a restart which says what it restarts. A satellite Home Assistant already has keeps the
+# names it shows there. Only names: each control's id and topics are made from its key, as before.
+OWN_NAMES = {"next_track": "Next song", "previous_track": "Previous song", "backend": "Brain",
+             "restart": "Restart this satellite"}
+
 # What each kind of machine a satellite can say it is - machine.MACHINES - is called as a device's
 # model in Home Assistant.
 MODELS = {"pi": "Raspberry Pi", "pc": "Windows PC", "mac": "Mac", "linux": "Linux computer"}
@@ -249,9 +256,10 @@ class NovaDevice:
                 satellite's, for the device the brain runs for it.
             satellite: The satellite whose name every entity id it asks Home Assistant for is
                 built from, "text.nova_kitchen_ask", so two satellites never race for one - for a
-                satellite Home Assistant has never seen. None asks for the ids every satellite
-                asked for before, from the name alone, which Home Assistant gave out in the order
-                they first connected ("text.nova_ask", "text.nova_ask_2") and keeps.
+                satellite Home Assistant has never seen, four of whose controls are also named as
+                OWN_NAMES has them. None asks for the ids every satellite asked for before, from the
+                name alone, which Home Assistant gave out in the order they first connected
+                ("text.nova_ask", "text.nova_ask_2") and keeps, with the names they had.
             named: What the id is made from in place of the machine's name - a satellite's own
                 name, for one on a machine with the same hostname as another satellite's.
             machine: What kind of machine it is, one of machine.MACHINES, shown as its model -
@@ -452,6 +460,9 @@ class NovaDevice:
             for control, own in OWN_IDS.items():
                 if len(controls.get(control, {})) > 1:
                     controls[control]["default_entity_id"] = f"{controls[control]['p']}.{self._entity_slug}_{own}"
+            for control, name in OWN_NAMES.items():
+                if len(controls.get(control, {})) > 1:
+                    controls[control]["name"] = name
         for control, settings in controls.items():
             # A component sent as its platform alone is being removed, and must stay so.
             if len(settings) == 1:
