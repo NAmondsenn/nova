@@ -156,9 +156,12 @@ async function clock({ first = nova(), answer = () => ({ status: 200, data: {} }
     sent,
     node,
     later,
-    // What an element says, or null while it's hidden.
-    says: (id) => (node(id).hidden ? null : node(id).textContent),
+    // What an element says, or null while it's hidden or says nothing - the stand-in's
+    // nodes aren't hidden until the page hides them, as the page's own HTML has it.
+    says: (id) => (node(id).hidden ? null : node(id).textContent || null),
     reloads: () => reloads,
+    // A volume button pressed, as the kiosk app passes it to the page.
+    volume: (direction) => context.novaVolume(direction),
     // A finger put down on the page and left there, and lifted again.
     down(target = node("time")) {
       fire("touchstart", target);
@@ -202,7 +205,7 @@ test("with the weather and the calendar set up but empty, Home says so once", as
   assert.equal(page.says("no-weather"), "No weather");
   assert.equal(page.says("no-next"), "Nothing coming up");
   // Later doesn't say it again.
-  assert.equal(page.says("no-later"), null);
+  assert.equal(page.node("no-later").hidden, true);
   assert.equal(page.says("no-events"), "Nothing coming up.");
   assert.equal(page.node("nothing-playing").hidden, false);
 });
@@ -217,7 +220,7 @@ test("with no Home Assistant or calendar, each tile says what isn't set up, in p
   const page = await clock({ first: nova({ set_up: { weather: false, calendar: false } }) });
   assert.equal(page.says("no-weather"), "Not set up");
   assert.equal(page.says("no-next"), "No calendar");
-  assert.equal(page.says("no-later"), null);
+  assert.equal(page.node("no-later").hidden, true);
   assert.equal(page.says("no-events"), "No calendar is set up.");
   // And back to the usual words once they are.
   await page.push({});
@@ -231,4 +234,68 @@ test("a brain from before it said what's set up is taken to have both", async ()
   const page = await clock({ first: before });
   assert.equal(page.says("no-weather"), "No weather");
   assert.equal(page.says("no-next"), "Nothing coming up");
+});
+
+// Why a touch did nothing
+
+test("a hold Nova turns down says why for two seconds, then goes", async () => {
+  const page = await clock({ answer: () => ({ status: 200, data: { listening: false } }) });
+  await page.hold();
+  assert.deepEqual(page.sent.map((each) => each.action), ["start", "end"]);
+  assert.equal(page.says("why"), "Nova's busy right now.");
+  page.later(1900);
+  assert.equal(page.says("why"), "Nova's busy right now.");
+  page.later(200);
+  assert.equal(page.says("why"), null);
+});
+
+test("a hold that starts Nova listening says nothing", async () => {
+  const page = await clock({ answer: () => ({ status: 200, data: { listening: true } }) });
+  await page.hold();
+  assert.equal(page.says("why"), null);
+});
+
+test("a hold with the satellite away, or Nova out of reach, says that", async () => {
+  const away = await clock({ first: nova({ connected: false }), answer: () => ({ status: 200, data: { listening: false } }) });
+  await away.hold();
+  assert.equal(away.says("why"), "The satellite isn't connected.");
+  const gone = await clock({ answer: () => new Error("gone") });
+  await gone.hold();
+  assert.equal(gone.says("why"), "Couldn't reach Nova.");
+});
+
+test("a volume press Nova turns down says why, by what Nova answered", async () => {
+  const said = [[409, "The satellite isn't connected."], [429, "Too many tries. Try again in a minute."],
+    [401, "Nova didn't accept this clock's password."], [500, "Nova couldn't do that."]];
+  for (const [status, why] of said) {
+    const page = await clock({ answer: () => ({ status, data: null }) });
+    page.volume("up");
+    await settle();
+    assert.equal(page.says("why"), why);
+  }
+  const gone = await clock({ answer: () => new Error("gone") });
+  gone.volume("down");
+  await settle();
+  assert.equal(gone.says("why"), "Couldn't reach Nova.");
+});
+
+test("a volume press that works shows the volume and says nothing", async () => {
+  const page = await clock({ answer: () => ({ status: 200, data: { category: "general", percent: 40 } }) });
+  page.volume("up");
+  await settle();
+  assert.equal(page.says("why"), null);
+  assert.equal(page.node("volume").hidden, false);
+});
+
+test("why is never said over Nova's blob, and goes when the blob comes", async () => {
+  const over = await clock({ first: nova({ nova: "speaking" }), answer: () => ({ status: 409, data: null }) });
+  over.volume("up");
+  await settle();
+  assert.equal(over.says("why"), null);
+  const page = await clock({ answer: () => ({ status: 409, data: null }) });
+  page.volume("up");
+  await settle();
+  assert.equal(page.says("why"), "The satellite isn't connected.");
+  await page.push({ nova: "listening" });
+  assert.equal(page.says("why"), null);
 });

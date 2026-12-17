@@ -179,6 +179,9 @@ async function clock({ first = nova(), answer = (body) => ({ status: 200, data: 
       };
     },
     home: () => [...document.getElementById("home").classes].sort().join(" "),
+    // The line saying why a touch did nothing, or null while there's none - the stand-in's
+    // nodes aren't hidden until the page hides them, as the page's own HTML has it.
+    why: () => (document.getElementById("why").hidden ? null : document.getElementById("why").textContent || null),
     // Which page is open.
     page: () => ["home", "coming-up", "now-playing"].find((id) => !document.getElementById(id).hidden),
     // A quick tap on a node, a button or anything else.
@@ -300,14 +303,28 @@ test("Nova's answer never undoes a newer state", async () => {
   assert.equal(page.shown().says, "On · 45%");
 });
 
-test("a tap Nova or Home Assistant turns down, or can't hear, is put back", async () => {
-  for (const said of [{ status: 502, data: null }, { status: 404, data: null }, { status: 409, data: null }, new Error("gone")]) {
+test("a tap Nova or Home Assistant turns down, or can't hear, is put back, saying why for two seconds", async () => {
+  const answers = [[{ status: 502, data: null }, "Couldn't reach Home Assistant."],
+    [{ status: 404, data: null }, "Nova couldn't do that."], [{ status: 409, data: null }, "Home Assistant isn't set up."],
+    [new Error("gone"), "Couldn't reach Nova."]];
+  for (const [said, why] of answers) {
     const page = await clock({ answer: () => said });
     page.tap();
     assert.equal(page.shown().says, "Off");
+    assert.equal(page.why(), null);
     await settle();
     assert.deepEqual(page.shown(), { hidden: false, name: "Desk light", says: "On · 60%", fill: "scaleX(0.6)", on: true });
+    assert.equal(page.why(), why);
+    page.later(2000);
+    assert.equal(page.why(), null);
   }
+});
+
+test("a light change that works says nothing", async () => {
+  const page = await clock();
+  page.tap();
+  await settle();
+  assert.equal(page.why(), null);
 });
 
 test("a second tap waits for the first's answer, so they reach Home Assistant in order", async () => {

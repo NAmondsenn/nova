@@ -122,6 +122,9 @@ async function clock({ first = nova(), answer = (body) => ({ status: 200, data: 
     sent,
     // Whether the button shows the microphone muted, and is shown at all.
     shown: () => ({ hidden: mic.hidden, muted: mic.classes.has("muted"), pressed: mic.attributes.get("aria-pressed") }),
+    // The line saying why a touch did nothing, or null while there's none - the stand-in's
+    // nodes aren't hidden until the page hides them, as the page's own HTML has it.
+    why: () => (document.getElementById("why").hidden ? null : document.getElementById("why").textContent || null),
     // Whether the marks for the satellite away and for Nova away are shown.
     away: () => !document.getElementById("satellite-away").hidden,
     offline: () => !document.getElementById("offline").hidden,
@@ -173,17 +176,26 @@ test("two taps say what each wants, and the last one's answer counts", async () 
   assert.equal(page.shown().muted, false);
 });
 
-test("a tap Nova turns down, or can't hear, is put back as Nova has it", async () => {
+test("a tap Nova turns down, or can't hear, is put back as Nova has it, saying why", async () => {
   const refused = await clock({ answer: () => ({ status: 409, data: null }) });
   refused.tap();
   assert.equal(refused.shown().muted, true);
   await settle();
   assert.equal(refused.shown().muted, false);
+  assert.equal(refused.why(), "The satellite isn't connected.");
   const away = await clock({ first: nova({ muted: true }), answer: () => new Error("gone") });
   away.tap();
   assert.equal(away.shown().muted, false);
   await settle();
   assert.equal(away.shown().muted, true);
+  assert.equal(away.why(), "Couldn't reach Nova.");
+});
+
+test("a tap Nova takes says nothing", async () => {
+  const page = await clock();
+  page.tap();
+  await settle();
+  assert.equal(page.why(), null);
 });
 
 test("a tap anywhere else still turns the page, and mutes nothing", async () => {

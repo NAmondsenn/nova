@@ -51,6 +51,21 @@ const QUICKEST = 1000;
 // How long the volume shows after a button's pressed, in milliseconds.
 const VOLUME_SHOWN = 1500;
 
+// How long the line saying why a touch did nothing stays, in milliseconds.
+const WHY_SHOWN = 2000;
+
+// The clock's own words for why something it asked of Nova didn't happen - see sayWhy.
+const WHY = {
+  nova: "Couldn't reach Nova.",
+  away: "The satellite isn't connected.",
+  busy: "Nova's busy right now.",
+  home: "Couldn't reach Home Assistant.",
+  noHome: "Home Assistant isn't set up.",
+  tries: "Too many tries. Try again in a minute.",
+  password: "Nova didn't accept this clock's password.",
+  other: "Nova couldn't do that.",
+};
+
 // How long the microphone button stays shrunk once tapped, in milliseconds.
 const MIC_PRESSED = 150;
 
@@ -104,6 +119,7 @@ let utcOffset = null;
 let page = HOME;
 let goingHome = null;
 let volumeHiding = null;
+let whyHiding = null;
 
 // The last press counted, as {direction, at} in performance.now() milliseconds.
 let lastPress = null;
@@ -630,6 +646,7 @@ function drawOverlays() {
       setText($("heard"), "");
     }, NOVA_GOES);
   } else {
+    hideWhy();
     if (blob.hidden) {
       blob.hidden = false;
       // Laid out once without "on", so the change to it is a transition.
@@ -817,12 +834,20 @@ function askLight(index, wanted) {
 function sendLight(index, wanted) {
   lightSending[index] = true;
   ask(API + "light", { body: wanted }).then((answer) => {
-    if (lightWaiting[index] || answer.status !== 200 || !state || !Array.isArray(state.lights)) return;
+    // Only the last ask says why it failed - one which waited behind it says for itself.
+    if (lightWaiting[index]) return;
+    if (answer.status !== 200) {
+      sayWhy(answer, "light");
+      return;
+    }
+    if (!state || !Array.isArray(state.lights)) return;
     const light = state.lights.find((each) => each.id === wanted.id);
     if (!light) return;
     light.on = answer.data.on;
     if (answer.data.brightness !== null) light.brightness = answer.data.brightness;
     else if (!light.on) light.brightness = null;
+  }, () => {
+    if (!lightWaiting[index]) sayWhy(null, "light");
   }).catch(() => {}).finally(() => {
     lightSending[index] = false;
     const next = lightWaiting[index];
@@ -834,6 +859,41 @@ function sendLight(index, wanted) {
     lightAsked[index] = null;
     drawLights();
   });
+}
+
+// Why a touch did nothing
+
+// Says on the clock for a moment why a hold, a tap on the microphone, a volume press or a
+// light change did nothing - after it's put itself back - in the clock's own words, chosen
+// by what Nova answered. Never Nova's own sentence: ask() reads none for a refusal, and
+// Home Assistant's failure, which a light's can be, may be long. Never over Nova's blob,
+// whose own look says what Nova's doing - a hold turned down while it shows is said by it.
+//
+// Args:
+//   answer: What Nova answered, as ask() gives it, or null for Nova not reached at all.
+//   what: "hold", "mute", "volume" or "light" - a 409 is the satellite away for the
+//     first three, and no Home Assistant for a light.
+function sayWhy(answer, what) {
+  if (novaShown !== "idle") return;
+  let why = WHY.other;
+  if (!answer) why = WHY.nova;
+  else if (answer.status === 200) why = state && state.connected === false ? WHY.away : WHY.busy;
+  else if (answer.status === 409) why = what === "light" ? WHY.noHome : WHY.away;
+  else if (answer.status === 502) why = WHY.home;
+  else if (answer.status === 429) why = WHY.tries;
+  else if (answer.status === 401) why = WHY.password;
+  setText($("why"), why);
+  $("why").hidden = false;
+  // It sits where the volume shows, so only one at a time.
+  $("volume").hidden = true;
+  clearTimeout(whyHiding);
+  whyHiding = setTimeout(hideWhy, WHY_SHOWN);
+}
+
+function hideWhy() {
+  clearTimeout(whyHiding);
+  whyHiding = null;
+  $("why").hidden = true;
 }
 
 // Pages
@@ -875,7 +935,9 @@ function checkHold() {
 function startHold() {
   if (online !== true) return;
   holdSent = true;
-  holding = holding.then(() => ask(API + "hold", { body: { action: "start" } })).catch(() => {});
+  holding = holding.then(() => ask(API + "hold", { body: { action: "start" } })).then((answer) => {
+    if (answer.status !== 200 || !answer.data.listening) sayWhy(answer, "hold");
+  }, () => sayWhy(null, "hold")).catch(() => {});
 }
 
 // Ends a hold Nova was told of, with keepalive, so it's sent even if the page is hidden
@@ -978,7 +1040,11 @@ function tapMic() {
   mic.classList.add("pressed");
   setTimeout(() => mic.classList.remove("pressed"), MIC_PRESSED);
   ask(API + "mute", { body: { muted } }).then((answer) => {
-    if (tap === micTaps && answer.status === 200 && state) state.muted = answer.data.muted;
+    if (tap !== micTaps) return;
+    if (answer.status !== 200) sayWhy(answer, "mute");
+    else if (state) state.muted = answer.data.muted;
+  }, () => {
+    if (tap === micTaps) sayWhy(null, "mute");
   }).catch(() => {}).finally(() => {
     if (tap !== micTaps) return;
     micAsked = null;
@@ -1000,11 +1066,13 @@ function novaVolume(direction) {
   lastPress = { direction, at: now };
   ask(API + "volume", { body: { direction } }).then((answer) => {
     if (answer.status === 200) showVolume(answer.data);
-  }).catch(() => {});
+    else sayWhy(answer, "volume");
+  }, () => sayWhy(null, "volume")).catch(() => {});
 }
 window.novaVolume = novaVolume;
 
 function showVolume(volume) {
+  hideWhy();
   setText($("volume-what"), volume.category === "music" ? "Music" : "Voice");
   $("volume-level").style.transform = `scaleX(${volume.percent / 100})`;
   setText($("volume-percent"), `${volume.percent}%`);
