@@ -80,6 +80,16 @@ _sign_ins = 0
 _token_lock = threading.RLock()
 # The count of sign-ins each thread's refresh began at - None while it isn't refreshing.
 _refreshing = threading.local()
+# The count of sign-ins the last refresh Spotify refused began at, or None - so the settings page
+# offers the sign-in again once Spotify has withdrawn it, as the voice already says it's needed.
+# A new sign-in, counted past it, or a refresh Spotify takes, ends it - see sign_in_refused.
+_refused: Optional[int] = None
+
+
+def sign_in_refused() -> bool:
+    """Whether Spotify refused the latest sign-in's token at its last refresh, with none taken since."""
+    refused = _refused
+    return refused is not None and refused == _sign_ins
 
 
 class SpotifySignInError(ValueError):
@@ -248,9 +258,9 @@ class SpotifySignIn:
     def signed_in(self) -> bool:
         """
         Returns:
-            Whether there's a token in the cache.
+            Whether there's a token in the cache which Spotify hasn't refused since - see sign_in_refused.
         """
-        return bool(self.oauth.cache_handler.get_cached_token())
+        return bool(self.oauth.cache_handler.get_cached_token()) and not sign_in_refused()
 
 
 class _RefreshingAuth:
@@ -271,14 +281,22 @@ class _RefreshingAuth:
     def get_access_token(self, as_dict: bool = False):
         # Noted before the cache is read, so a sign-in made while the token's refreshed
         # keeps the refresh from being saved over it - see _TokenFile.
-        _refreshing.began = _sign_ins
+        global _refused
+        began = _refreshing.began = _sign_ins
         try:
             # Reads the cache and refreshes the token if it's run out.
             token_info = self.oauth.get_cached_token()
+        except SpotifyOauthError:
+            # Kept for the settings page, against the sign-in this refresh began with, so one made
+            # since isn't shown as refused.
+            _refused = began
+            raise
         finally:
             _refreshing.began = None
         if not token_info:
             raise RuntimeError(SIGN_IN_AGAIN)
+        if _refused == began:
+            _refused = None
         return token_info if as_dict else token_info["access_token"]
 
 

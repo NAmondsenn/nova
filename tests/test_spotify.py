@@ -522,6 +522,44 @@ def test_a_session_uses_a_sign_in_made_after_it_started(make_controller, monkeyp
     assert controller.play("Halo")["success"]
 
 
+class RefusedRefresh:
+    """Stands in for SpotifyOAuth refreshing a token Spotify refuses - a sign-in withdrawn in the account - or, not refusing, takes."""
+
+    def __init__(self):
+        self.refuse = True
+
+    def get_cached_token(self):
+        if self.refuse:
+            raise spotify_controller.SpotifyOauthError("error: invalid_grant", error="invalid_grant")
+        return {"access_token": "refreshed", "refresh_token": "refresh"}
+
+
+def test_a_sign_in_spotify_has_withdrawn_is_offered_again_on_the_settings_page(tmp_path, monkeypatch):
+    monkeypatch.setattr(spotify_controller, "_refused", None)
+    oauth = FakeSignInOAuth(tmp_path / "spotify_token.json")
+    page = spotify_controller.SpotifySignIn(oauth)
+    page.finish(f"{CALLBACK}?code=the-code&state={_state(page.start())}")
+    refresh = RefusedRefresh()
+    auth = spotify_controller._RefreshingAuth(refresh)
+
+    with pytest.raises(spotify_controller.SpotifyOauthError):
+        auth.get_access_token()
+    # The token is still in the file, but the voice says Spotify needs signing in again: so does the page.
+    assert not page.signed_in()
+
+    # A refresh Spotify takes, after one it refused for a while, shows it signed in again.
+    refresh.refuse = False
+    assert auth.get_access_token() == "refreshed"
+    assert page.signed_in()
+
+    # As does a new sign-in.
+    refresh.refuse = True
+    with pytest.raises(spotify_controller.SpotifyOauthError):
+        auth.get_access_token()
+    page.finish(f"{CALLBACK}?code=the-code&state={_state(page.start())}")
+    assert page.signed_in()
+
+
 def test_nova_says_spotify_is_signed_in_to_on_the_settings_page(make_controller):
     assert spotify_controller.SIGN_IN_AGAIN == "Spotify needs signing in again. That's done on the settings page, under Music."
     controller = make_controller(cached=SAVED, refreshed=None)

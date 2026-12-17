@@ -812,6 +812,17 @@ def _finish_spotify(page, address="http://127.0.0.1:8888/callback?code=the-code"
     return page.finish_spotify_sign_in(f"{address}&state={state}", LOGIN)
 
 
+def test_a_spotify_sign_in_spotify_has_withdrawn_is_offered_again(spotify, monkeypatch):
+    monkeypatch.setattr(spotify_controller, "_refused", None)
+    page = _page(running=spotify, sessions={})
+    assert _finish_spotify(page)["success"]
+    # Refused at a satellite's refresh, which the voice says needs signing in again: the page offers it.
+    monkeypatch.setattr(spotify_controller, "_refused", spotify_controller._sign_ins)
+    assert page.music_state()["spotify"] == {"signed_in": False}
+    assert _finish_spotify(page)["success"]
+    assert page.music_state()["spotify"] == {"signed_in": True}
+
+
 def test_a_spotify_sign_in_without_spotify_set_up_says_where_to_set_it_up(make_config):
     # Only a race reaches it, as the page offers no sign-in then.
     page = _page(running=make_config(music={"player": "navidrome"}), sessions={})
