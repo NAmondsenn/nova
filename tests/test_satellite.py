@@ -349,11 +349,12 @@ class FakeSpeaker:
 class FakePress:
     """Stands in for the press listener, which would take a real port of this machine."""
 
-    def __init__(self, port, on_press, on_open=None, on_quit=None):
+    def __init__(self, port, on_press, on_open=None, on_quit=None, on_removal=None):
         self.port = port
         self.on_press = on_press
         self.on_open = on_open
         self.on_quit = on_quit
+        self.on_removal = on_removal
         self.quit_key = "k" * 64 if on_quit is not None else None
         self.started = False
         self.closed = False
@@ -2631,6 +2632,8 @@ def test_on_a_pc_the_listener_can_be_asked_to_end_nova_with_the_key_in_the_runni
     monkeypatch.setattr(satellite, "_on_windows", lambda: True)
     made = pressable(brain, make)
     assert made.press_listener.on_quit == made._end_as_asked
+    # And Nova's removal from the PC asks the same way, for an end which is his Quit.
+    assert made.press_listener.on_removal == made._end_for_removal
     mark = json.loads((tmp_path / "running").read_text())
     assert mark["quit_key"] == made.press_listener.quit_key == "k" * 64
 
@@ -2639,7 +2642,7 @@ def test_elsewhere_the_listener_cant_be_asked_to_end_nova(brain, make, tmp_path,
     # A Mac's update and deploy stop Nova with a signal, which it ends cleanly on: no need, so no way in.
     monkeypatch.setattr(satellite, "_on_windows", lambda: False)
     made = pressable(brain, make)
-    assert made.press_listener.on_quit is None
+    assert made.press_listener.on_quit is None and made.press_listener.on_removal is None
     assert "quit_key" not in json.loads((tmp_path / "running").read_text())
 
 
@@ -2667,7 +2670,8 @@ def test_a_satellite_which_cant_have_its_press_port_stops_before_reaching_the_br
 def test_a_press_through_the_real_listener_starts_a_recording(brain, make, monkeypatch):
     # Port 0, as the setting can't be, so the test takes whichever port is free.
     monkeypatch.setattr(satellite, "PressListener",
-                        lambda port, on_press, on_open=None, on_quit=None: PressListener(0, on_press, on_open, on_quit))
+                        lambda port, on_press, on_open=None, on_quit=None, on_removal=None:
+                        PressListener(0, on_press, on_open, on_quit, on_removal))
     made = pressable(brain, make)
     assert wait_for(lambda: made.press_listener is not None and made.press_listener.port)
     port = made.press_listener.port
@@ -5772,7 +5776,8 @@ def test_the_start_menu_ask_does_nothing_where_a_page_cant_be_opened(brain, make
     # Answered all the same, so a second launch of the app isn't told of a failure.
     pc.loads = False
     monkeypatch.setattr(satellite, "PressListener",
-                        lambda port, on_press, on_open=None, on_quit=None: PressListener(0, on_press, on_open, on_quit))
+                        lambda port, on_press, on_open=None, on_quit=None, on_removal=None:
+                        PressListener(0, on_press, on_open, on_quit, on_removal))
     made = tray_pressable(brain, make)
     assert made.opens is False
     brain.say("state", volumes={}, muted=False, app={"page": "https://nova.example"})
@@ -5815,7 +5820,8 @@ def test_a_page_windows_cant_open_is_logged_and_goes_no_further(brain, make, pc,
 def test_the_start_menu_ask_opens_the_page(brain, make, pc, monkeypatch):
     # A second launch of the app posts /open, which the real listener answers.
     monkeypatch.setattr(satellite, "PressListener",
-                        lambda port, on_press, on_open=None, on_quit=None: PressListener(0, on_press, on_open, on_quit))
+                        lambda port, on_press, on_open=None, on_quit=None, on_removal=None:
+                        PressListener(0, on_press, on_open, on_quit, on_removal))
     made = pressable(brain, make)
     opened = []
     monkeypatch.setattr(made, "_open_in_browser", opened.append)
@@ -5984,6 +5990,23 @@ def test_quit_ends_a_mute_of_the_microphone_by_nova_with_its_sound(brain, make, 
     assert made.system_volume.mic_muted is False and made.system_volume.mic_unmutes == 1
     assert not os.path.exists(satellite.MIC_MUTE_FILE)
     assert mic_on_sounds(made) == [os.path.join(made.sounds_folder, "mic_on.wav")]
+    assert "Quitting during Nova's mute of the computer's microphone, so it's back on" in caplog.text
+
+
+def test_novas_removal_ends_a_mute_of_the_microphone_by_nova_as_quit_does(brain, make, pc, caplog):
+    # Removed during a mute, Nova left Windows' microphone muted with nothing left to turn it back on.
+    caplog.set_level("INFO")
+    made = tray_pressable(brain, make)
+    tray = made.tray
+    ask_computer(brain, "computer-1", action="mic", mute=True, minutes=60)
+    assert made.system_volume.mic_muted is True and os.path.exists(satellite.MIC_MUTE_FILE)
+    made._end_for_removal()
+    assert wait_for(lambda: made.exited)
+    # The launcher ends too, the icon is taken away, and the brain is told as for a Quit.
+    assert made.exited == [satellite.QUIT_CODE] and tray.closes == 2
+    assert made.system_volume.mic_muted is False and made.system_volume.mic_unmutes == 1
+    assert not os.path.exists(satellite.MIC_MUTE_FILE)
+    assert "Quitting, as Nova's removal from this computer asked" in caplog.text
     assert "Quitting during Nova's mute of the computer's microphone, so it's back on" in caplog.text
 
 

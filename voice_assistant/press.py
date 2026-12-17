@@ -17,6 +17,9 @@ account's programs among them: the request must also carry this run's own key
 its running mark in its own data folder. So the asker has proved it can read this
 account's own files - which makes it this account, or an administrator, who could end
 Nova anyway - and that it read them during this run.
+
+Nova's removal from a PC asks to end it the same way, with the same key, and says Nova
+isn't coming back (X-Nova-For-Good): that end is the user's own Quit in all but the menu.
 """
 
 import hmac
@@ -40,6 +43,9 @@ PRESS_HEADER = "X-Nova-Press"
 
 # The header a request to end Nova must carry as well, holding this run's key.
 QUIT_HEADER = "X-Nova-Quit"
+
+# The header, with the value 1, by which a request to end Nova says it is ending for good.
+FOR_GOOD_HEADER = "X-Nova-For-Good"
 
 # How soon after one press the next is taken for a bounce of the same key rather than
 # another press, in seconds. A key held down repeats far quicker than anyone presses
@@ -94,7 +100,10 @@ class _Handler(BaseHTTPRequestHandler):
                 listener.refused_an_end()
                 self._answer(403)
                 return
-            action, failure = listener.asked_to_end, "A request to end Nova"
+            if self.headers.get(FOR_GOOD_HEADER) == "1" and listener.has_removal:
+                action, failure = listener.asked_to_end_for_good, "A request to end Nova for good"
+            else:
+                action, failure = listener.asked_to_end, "A request to end Nova"
         elif self.path == "/open":
             if not listener.has_open:
                 # Nothing to open on this satellite, so it's refused like anything else.
@@ -132,7 +141,7 @@ class PressListener:
     """Calls a function whenever a press, a request to open or one to end is posted to it, from a thread of its own."""
 
     def __init__(self, port: int, on_press: Callable[[], None], on_open: Optional[Callable[[], None]] = None,
-                 on_quit: Optional[Callable[[], None]] = None):
+                 on_quit: Optional[Callable[[], None]] = None, on_removal: Optional[Callable[[], None]] = None):
         """
         Args:
             port: Where to listen on this machine, or 0 for any free port - see port.
@@ -144,11 +153,14 @@ class PressListener:
             on_quit: Called, on one of the listener's threads, for each request to end Nova
                 which carries quit_key. Without it there is no key, and every such request
                 is refused.
+            on_removal: Called in place of on_quit for such a request which says Nova is
+                ending for good. Without it, that request is taken as any other to end Nova.
         """
         self._port = port
         self._on_press = on_press
         self._on_open = on_open
         self._on_quit = on_quit
+        self._on_removal = on_removal
         # This run's own, never written anywhere by the listener - see the module's note.
         self._quit_key = secrets.token_hex(32) if on_quit is not None else None
         self._server: Optional[_Server] = None
@@ -179,6 +191,11 @@ class PressListener:
     def has_open(self) -> bool:
         """Whether there is anything to call for a request to open the page."""
         return self._on_open is not None
+
+    @property
+    def has_removal(self) -> bool:
+        """Whether there is anything to call for a request to end Nova for good."""
+        return self._on_removal is not None
 
     def start(self):
         """
@@ -242,3 +259,8 @@ class PressListener:
         """Passes on one request which has been accepted as asking Nova to end."""
         if self._on_quit is not None:
             self._on_quit()
+
+    def asked_to_end_for_good(self):
+        """Passes on one request which has been accepted as asking Nova to end for good."""
+        if self._on_removal is not None:
+            self._on_removal()

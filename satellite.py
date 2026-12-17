@@ -930,7 +930,8 @@ class Satellite:
                 # Only a PC's can be asked to end Nova: a Mac's update and deploy stop it with a signal,
                 # which it ends cleanly on.
                 self.press_listener = PressListener(self.press_port, self._pressed, on_open=self._open_page,
-                                                    on_quit=self._end_as_asked if _on_windows() else None)
+                                                    on_quit=self._end_as_asked if _on_windows() else None,
+                                                    on_removal=self._end_for_removal if _on_windows() else None)
                 self.press_listener.start()
             self.link = SatelliteLink(self.address, self.name, self.hostname, self.password, self.sample_rate,
                                       self._note_start(), self._on_message, self._on_connected,
@@ -2464,6 +2465,15 @@ class Satellite:
         kept, as for a restart, and the next Nova carries it on.
         """
         self._leave(QUIT_CODE, "Ending, as an update or a deploy asked", chosen=False)
+
+    def _end_for_removal(self):
+        """
+        Ends the app, and its launcher, for Nova's removal from a PC, which asks over the press
+        port as an update's stop does but says Nova isn't coming back (see uninstall.ps1). So
+        it is his Quit in all but the menu: a mute of the microphone by Nova is ended as it
+        goes, as once Nova has been removed nothing would turn it back on.
+        """
+        self._leave(QUIT_CODE, "Quitting, as Nova's removal from this computer asked")
 
     def _open_page(self):
         """

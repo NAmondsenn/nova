@@ -524,6 +524,10 @@ def test_the_stop_asks_nova_to_end_with_this_runs_key_before_ending_it_by_force(
     assert "$request.Method = 'POST'" in code
     assert f"$request.Headers.Add('{press.PRESS_HEADER}', '1')" in code
     assert f"$request.Headers.Add('{press.QUIT_HEADER}', $key)" in code
+    # Only Nova's removal says the end is for good, which an update's and a deploy's never is.
+    assert code.startswith("function Request-NovaEnd([switch]$ForGood) {")
+    assert f"if ($ForGood) {{ $request.Headers.Add('{press.FOR_GOOD_HEADER}', '1') }}" in code
+    assert "-ForGood" not in function_body(stop, "Stop-Nova")
     # Never through a proxy, never for long, and the key is never shown.
     assert "$request.Proxy = $null" in code and "$request.Timeout = 5000" in code
     assert "Write-Host" not in code

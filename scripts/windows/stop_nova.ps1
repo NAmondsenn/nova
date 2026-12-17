@@ -19,6 +19,8 @@
 # passes over it. The ask carries the key that run of Nova wrote in its running mark, in this
 # account's own data folder, which no other account can read; Nova refuses it without. It ends
 # Nova and its launcher as Quit does, but keeps a mute of the microphone, as a restart does.
+# Only Nova's removal (uninstall.ps1) asks with -ForGood, which says Nova isn't coming back:
+# Nova then ends as for the user's own Quit, turning back on a microphone it had muted.
 #
 # Plain ASCII, and nothing newer than Windows PowerShell 5.1.
 
@@ -38,7 +40,7 @@ function Find-Running {
 # Asks the running Nova to end, as above. True if it said yes; false, having done nothing else,
 # for a Nova with no key in its mark (one from before this, or not on a PC), one not running,
 # or one which didn't answer within five seconds. Never throws, and never shows the key.
-function Request-NovaEnd {
+function Request-NovaEnd([switch]$ForGood) {
     try {
         $mark = Get-Content -LiteralPath (Join-Path $base 'data\running') -Raw | ConvertFrom-Json
         $port = [int]$mark.press_port
@@ -53,6 +55,7 @@ function Request-NovaEnd {
         $request.ServicePoint.Expect100Continue = $false
         $request.Headers.Add('X-Nova-Press', '1')
         $request.Headers.Add('X-Nova-Quit', $key)
+        if ($ForGood) { $request.Headers.Add('X-Nova-For-Good', '1') }
         $request.GetResponse().Close()
         return $true
     }

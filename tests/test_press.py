@@ -135,6 +135,46 @@ def test_requests_to_end_nova_refused_again_and_again_are_logged_once(ending, ca
     assert caplog.text.count("A request to end Nova was refused") == 1
 
 
+def test_asked_to_end_for_good_with_this_runs_key_it_ends_as_a_removal(ending):
+    # Nova's removal from a PC: the same ask and the same key, saying Nova isn't coming back.
+    removed = []
+    ending._on_removal = lambda: removed.append(1)
+    headers = {"X-Nova-Press": "1", "X-Nova-Quit": ending.quit_key, "X-Nova-For-Good": "1"}
+    assert ask(ending, path="/quit", headers=headers) == 204
+    assert removed == [1] and ending.ended == []
+    # Any other value is the plain ask, as an update's is.
+    assert ask(ending, path="/quit", headers=dict(headers, **{"X-Nova-For-Good": "0"})) == 204
+    assert removed == [1] and ending.ended == [True]
+
+
+def test_asked_to_end_for_good_without_this_runs_key_nothing_ends(ending):
+    removed = []
+    ending._on_removal = lambda: removed.append(1)
+    for headers in ({"X-Nova-Press": "1", "X-Nova-For-Good": "1"},
+                    {"X-Nova-Press": "1", "X-Nova-Quit": "0" * 64, "X-Nova-For-Good": "1"}):
+        assert ask(ending, path="/quit", headers=headers) == 403
+    assert removed == [] and ending.ended == []
+
+
+def test_a_listener_with_no_removal_to_call_ends_as_an_update_asks(ending):
+    # Never refused for it: whoever asked has the key, and an end is what they asked for.
+    headers = {"X-Nova-Press": "1", "X-Nova-Quit": ending.quit_key, "X-Nova-For-Good": "1"}
+    assert ask(ending, path="/quit", headers=headers) == 204
+    assert ending.ended == [True]
+
+
+def test_a_removal_is_passed_on_from_what_the_listener_was_made_with():
+    removed = []
+    made = PressListener(0, lambda: None, on_quit=lambda: None, on_removal=lambda: removed.append(1))
+    made.start()
+    try:
+        headers = {"X-Nova-Press": "1", "X-Nova-Quit": made.quit_key, "X-Nova-For-Good": "1"}
+        assert ask(made, path="/quit", headers=headers) == 204
+    finally:
+        made.close()
+    assert removed == [1]
+
+
 def test_each_run_has_a_key_of_its_own_and_one_with_nothing_to_end_has_none(listener):
     keys = {PressListener(0, lambda: None, on_quit=lambda: None).quit_key for _ in range(3)}
     assert len(keys) == 3 and all(len(key) == 64 for key in keys)
