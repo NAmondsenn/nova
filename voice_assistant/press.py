@@ -2,7 +2,7 @@
 Press.
 
 How a key press reaches a push-to-talk satellite, such as the PC: a small web server on
-this machine's loopback address, which the key's script (flow100.ahk's Numpad 3) posts
+this machine's loopback address, which a key script of your own (AutoHotkey, say) posts
 to. It answers three requests only - POST /press, POST /open, which a second launch of
 the app makes to have the running one show its page, and on a PC POST /quit, which an
 update's or a deploy's stop makes so Nova takes its icon away before it is ended by force -
