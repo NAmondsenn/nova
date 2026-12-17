@@ -111,7 +111,7 @@ const TYPED = new Set(["text", "password", "number", "time", "url", "search", "e
 // The forms always on show, which empty themselves once sent - so anything in one which
 // differs from how the page drew it is half done, wherever the focus has gone since: a
 // time picked for an alarm, then its Repeats tapped, say.
-const ALWAYS_SHOWN = ["add-alarm", "add-satellite", "add-display", "play-something", "follow-team", "add-passkey"];
+const ALWAYS_SHOWN = ["add-alarm", "add-satellite", "setup-add", "add-display", "play-something", "follow-team", "add-passkey"];
 
 // The colours offered as swatches on a light which can be set to one, as a hue in
 // degrees and a saturation in percent.
@@ -1243,8 +1243,8 @@ function editingSomething() {
   if (passwordComing || displayKeyComing || passkeyComing) return true;
   if (TYPED.has(document.activeElement && document.activeElement.type)) return true;
   if (ALWAYS_SHOWN.some((id) => [...document.getElementById(id).elements].some(changedField))) return true;
-  const open = ["routine-editor", "renew-panel", "password-panel", "display-key-panel", "spotify-finish", "google-finish",
-                "login"];
+  const open = ["routine-editor", "renew-panel", "password-panel", "setup-password-panel", "display-key-panel",
+                "spotify-finish", "google-finish", "login"];
   if (open.some((id) => !document.getElementById(id).hidden)) return true;
   return Boolean(document.getElementById("keys").querySelector(".key.open")
     || document.getElementById("page-password").querySelector(".key.open")
@@ -1834,6 +1834,10 @@ const SET_UP_KINDS = [["pi", "Raspberry Pi"], ["pc", "PC"], ["mac", "Mac"]];
 // visit: the brain is never told, and nothing remembers it.
 let setUpKind = null;
 
+// The name of the satellite added in this section whose password is on show in it, or null. Its name and
+// no more: the password is in the panel's text alone.
+let setUpAdded = null;
+
 // The satellites seen here while they had never been heard from, by name: each is listed under "See it
 // connect" until the page is closed, so it is still there to be seen once it has connected.
 const setUpWatched = new Set();
@@ -2045,8 +2049,9 @@ function showSetUp(state) {
   for (const satellite of waiting) setUpWatched.add(satellite.name);
   for (const name of [...setUpWatched]) if (!known.some((one) => one.name === name)) setUpWatched.delete(name);
   const watched = known.filter((one) => setUpWatched.has(one.name));
-  // The one name the page can be sure is meant: the only satellite still to connect.
-  const only = waiting.length === 1 ? waiting[0] : null;
+  // The one name the page can be sure is meant: the one just added here, or the only satellite still to connect.
+  const added = waiting.find((one) => one.name === setUpAdded) || null;
+  const only = added || (waiting.length === 1 ? waiting[0] : null);
 
   drawIfChanged("setup-note", [waiting.map((one) => [one.name, spokenOf(one)]), known.length, state.satellites_unreadable], () => {
     const note = document.getElementById("setup-note");
@@ -2098,19 +2103,24 @@ function showSetUp(state) {
         + "Tailscale name and it is shown here.", "detail")));
   });
 
-  drawIfChanged("setup-called", [kind, only && only.name], () => {
+  drawIfChanged("setup-called", [kind, only && only.name, Boolean(added)], () => {
     document.getElementById("setup-called").replaceChildren(setUpWhat("Its name", ...(only
-      ? [commandLine(only.name), element("span", "Added already under this name.", "detail")]
+      ? [commandLine(only.name), element("span", `Added ${added ? "just now" : "already"} under this name.`, "detail")]
       : [element("span", SET_UP_NAMES[kind], "detail")])));
   });
 
-  // Its password is never here: it is shown once, where the satellite is added, under Satellites.
+  // Its password: the box to add it by, which is Satellites' own - or, for the only one still to connect, that
+  // it has one, and where another comes from. While one just made here is on show, the panel has the row.
+  const showing = setUpAdded !== null;
+  document.getElementById("setup-secret-what").hidden = showing;
+  document.getElementById("setup-add").hidden = showing;
+  document.getElementById("setup-password-panel").hidden = !showing;
+  document.getElementById("setup-to-satellites").hidden = showing || !only;
   drawIfChanged("setup-secret", only && [only.name, spokenOf(only)], () => {
     document.getElementById("setup-secret-how").textContent = only
       ? `${nameOf(only)} has one already, shown when it was added. If it has gone, New password, beside ${nameOf(only)} `
         + "under Satellites, gives another."
-      : "Shown once, when the satellite is added under Satellites by that name. Paste it in: nothing shows as it's typed.";
-    document.getElementById("setup-to-satellites").textContent = only ? "Open Satellites" : "Add a satellite";
+      : "Add the satellite by that name, and its password is shown here once.";
   });
 
   drawIfChanged("setup-waiting", watched.map((one) => [one.name, spokenOf(one), neverHeardFrom(one), one.machine]), () => {
@@ -2127,12 +2137,25 @@ function showSetUp(state) {
   document.getElementById("setup-stuck").hidden = !waiting.length;
 }
 
-// Step 3's way to the password: Satellites, where a satellite is added and its password shown once - with
-// the cursor in the name box, unless the one meant is added already.
-function setUpToSatellites() {
-  const adding = document.getElementById("setup-to-satellites").textContent !== "Open Satellites";
-  openSection("satellites");
-  if (adding) document.getElementById("satellite-name").focus();
+// A satellite's password, just made by adding it in this section: as Satellites' own panel has one (see
+// showPassword), put straight into the panel's text and kept nowhere else once this returns, and taken off
+// the page as the panel is closed. Only its name is kept meanwhile, to show beside it.
+function showSetUpPassword(name, password) {
+  setUpAdded = name;
+  document.getElementById("setup-password-about").textContent = `The password for ${name}, shown only this once:`;
+  document.getElementById("setup-password-text").textContent = password;
+  const copy = document.getElementById("setup-password-copy");
+  copy.textContent = "Copy";
+  if (stateSaid) showSetUp(stateSaid);
+  document.getElementById("setup-password-panel").hidden = false;
+  copy.focus();
+}
+
+function closeSetUpPassword() {
+  document.getElementById("setup-password-text").textContent = "";
+  document.getElementById("setup-password-panel").hidden = true;
+  setUpAdded = null;
+  if (stateSaid) showSetUp(stateSaid);
 }
 
 // The clock displays
@@ -5127,36 +5150,45 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   tick();
 
-  document.getElementById("add-satellite").addEventListener("submit", async (event) => {
+  // A satellite is added the one way from either of the two places which can: the name in that place's
+  // box, the one ask of Nova, and its password shown once in the place which asked.
+  const addsSatellite = (form, box, show) => document.getElementById(form).addEventListener("submit", async (event) => {
     event.preventDefault();
-    const field = document.getElementById("satellite-name");
+    const field = document.getElementById(box);
     const name = field.value.trim();
     if (!name) return;
     const result = await change("/api/satellites/add", { name });
     if (result.success && result.password) {
       field.value = "";
-      showPassword(name, result.password, true);
+      show(name, result.password);
     }
   });
+  addsSatellite("add-satellite", "satellite-name", (name, password) => showPassword(name, password, true));
+  addsSatellite("setup-add", "setup-name", showSetUpPassword);
   // Copied from the panel's own text, the only place it's kept. Without the clipboard
   // - which a browser only offers over HTTPS - it's selected, to be copied from there.
-  const copy = document.getElementById("password-copy");
-  copy.addEventListener("click", async () => {
-    const shown = document.getElementById("password-text");
-    try {
-      await navigator.clipboard.writeText(shown.textContent);
-      copy.textContent = "Copied";
-    } catch (error) {
-      const range = document.createRange();
-      range.selectNodeContents(shown);
-      const selection = window.getSelection();
-      selection.removeAllRanges();
-      selection.addRange(range);
-      toast("Couldn't copy it, so it's selected - copy it from there.", false);
-    }
-  });
+  const copiesPassword = (button, text) => {
+    const copy = document.getElementById(button);
+    copy.addEventListener("click", async () => {
+      const shown = document.getElementById(text);
+      try {
+        await navigator.clipboard.writeText(shown.textContent);
+        copy.textContent = "Copied";
+      } catch (error) {
+        const range = document.createRange();
+        range.selectNodeContents(shown);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        toast("Couldn't copy it, so it's selected - copy it from there.", false);
+      }
+    });
+  };
+  copiesPassword("password-copy", "password-text");
+  copiesPassword("setup-password-copy", "setup-password-text");
   document.getElementById("password-close").addEventListener("click", closePassword);
-  document.getElementById("setup-to-satellites").addEventListener("click", setUpToSatellites);
+  document.getElementById("setup-password-close").addEventListener("click", closeSetUpPassword);
+  document.getElementById("setup-to-satellites").addEventListener("click", () => openSection("satellites"));
 
   document.getElementById("add-display").addEventListener("submit", async (event) => {
     event.preventDefault();

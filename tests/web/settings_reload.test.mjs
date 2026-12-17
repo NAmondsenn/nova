@@ -98,6 +98,11 @@ test("a satellite's or a clock's password on show holds the reload back until it
   await look(shown);
   assert.equal(shown.reloads.length, 0);
   shown.context.closeDisplayKey();
+  // And one made by adding a satellite under Set-up, which has a panel of its own.
+  shown.context.showSetUpPassword("study", "made-up-password");
+  await look(shown);
+  assert.equal(shown.reloads.length, 0);
+  shown.context.closeSetUpPassword();
   await look(shown);
   assert.equal(shown.reloads.length, 1);
 });

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { HTML, STATE, descendants, page } from "./settings_standin.mjs";
+import { HTML, STATE, descendants, made, page } from "./settings_standin.mjs";
 
 const STYLE = readFileSync(new URL("../../voice_assistant/web/settings.css", import.meta.url), "utf8");
 
@@ -205,17 +205,119 @@ test("what to call it is said for each kind, and shown once only one satellite w
   assert.equal(two.querySelectorAll(".command").length, 0);
 });
 
-test("the password is made by adding the satellite under Satellites, which the row leads to", async () => {
+// What the brain answers when a satellite is added: its password, once - and the state from then lists it.
+const PASSWORD = "made-up-made-up-made-up-made-up-123";
+function adding(shown, told = RELEASED) {
+  shown.given["/api/satellites/add"] = ({ body }) => {
+    shown.given["/api/state"] = { ...STATE, set_up: told, satellites: [...shown.given["/api/state"].satellites, satellite(body.name)] };
+    return { success: true, message: `Added ${body.name}. Its password is shown only this once.`, password: PASSWORD };
+  };
+}
+
+// The name typed into the section's own box, and its form sent.
+async function add(shown, name) {
+  shown.input(shown.node("setup-name"), name);
+  await shown.submit(shown.node("setup-add"));
+}
+
+test("a satellite is added in the section itself, and its password is shown there once, by the address and the name", async () => {
+  const shown = await setUp({ wired: true, kind: "PC" });
+  assert.equal(shown.node("setup-secret-how").textContent, "Add the satellite by that name, and its password is shown here once.");
+  assert.equal(`${shown.node("setup-add").hidden}|${shown.node("setup-password-panel").hidden}|${shown.node("setup-to-satellites").hidden}`,
+               "false|true|true");
+  adding(shown);
+  await add(shown, " study ");
+  // Asked of Nova as Satellites asks it: the one action, once, with the name alone.
+  assert.equal(shown.sentTo("/api/satellites/add").map((one) => Object.keys(one).sort().join(",") + "=" + one.name).join("|"),
+               "name,path=study");
+  assert.equal(shown.node("toast").textContent, "Added study. Its password is shown only this once.");
+  // The three answers the installer asks for, on the one screen.
+  assert.equal(boxes(shown.node("setup-address")), "brain.example.ts.net:10400");
+  assert.equal(boxes(shown.node("setup-called")), "study");
+  assert.equal(shown.node("setup-called").textContent.endsWith("Added just now under this name."), true);
+  assert.equal(shown.node("setup-password-panel").hidden, false);
+  assert.equal(shown.node("setup-password-about").textContent, "The password for study, shown only this once:");
+  assert.equal(shown.node("setup-password-text").textContent, PASSWORD);
+  assert.equal(shown.focused() === shown.node("setup-password-copy"), true);
+  // In place of the row's own words and the box, which is empty again.
+  assert.equal(`${shown.node("setup-secret-what").hidden}|${shown.node("setup-add").hidden}`, "true|true");
+  assert.equal(shown.node("setup-name").value, "");
+  // And under "See it connect".
+  assert.equal(shown.node("setup-waiting").textContent, "Study" + "Added, not connected yet");
+  // Not under Satellites too: a password is shown in the one place which made it.
+  assert.equal(shown.node("password-text").textContent, "");
+});
+
+test("a password shown in the section is in its panel's text alone, and gone from the page at Done", async () => {
+  const copied = [];
+  const shown = await setUp({ wired: true, navigator: { clipboard: { writeText: async (text) => copied.push(text) } } });
+  adding(shown);
+  await add(shown, "study");
+  // In no variable of the page's, nothing the browser keeps, and no other node.
+  assert.equal(shown.get("JSON.stringify([setUpAdded, stateSaid, drawn])").includes(PASSWORD), false);
+  assert.equal(shown.node("setup-password-text").textContent, PASSWORD);
+  shown.node("setup-password-text").textContent = "";
+  assert.equal(shown.holds(PASSWORD), false);
+  shown.node("setup-password-text").textContent = PASSWORD;
+  await shown.click(shown.node("setup-password-copy"));
+  assert.equal(copied.join("|"), PASSWORD);
+  assert.equal(shown.node("setup-password-copy").textContent, "Copied");
+  // A look at Nova while it is on show leaves it there.
+  await shown.context.load();
+  assert.equal(`${shown.node("setup-password-panel").hidden}|${shown.node("setup-password-text").textContent === PASSWORD}`, "false|true");
+  await shown.click(shown.node("setup-password-close"));
+  assert.equal(shown.holds(PASSWORD), false);
+  assert.equal(`${shown.node("setup-password-panel").hidden}|${shown.node("setup-secret-what").hidden}|${shown.node("setup-add").hidden}`,
+               "true|false|false");
+  // It is still to connect, under the name it was added by; its password is not asked for again here.
+  assert.equal(boxes(shown.node("setup-called")), "study");
+  assert.equal(shown.node("setup-called").textContent.endsWith("Added already under this name."), true);
+  assert.equal(shown.node("setup-secret-how").textContent, "Study has one already, shown when it was added. "
+    + "If it has gone, New password, beside Study under Satellites, gives another.");
+});
+
+test("a name the brain turns down is said as the brain says it, and no password is shown", async () => {
   const shown = await setUp({ wired: true });
-  const row = shown.node("setup-secret");
-  assert.equal(shown.node("setup-secret-how").textContent,
-    "Shown once, when the satellite is added under Satellites by that name. Paste it in: nothing shows as it's typed.");
-  const button = shown.node("setup-to-satellites");
-  assert.equal(button.textContent, "Add a satellite");
-  await shown.click(button);
-  assert.equal(shown.body.dataset.open, "satellites");
-  assert.equal(shown.focused() === shown.node("satellite-name"), true);
-  assert.equal(row.textContent.includes("made-up"), false);
+  shown.given["/api/satellites/add"] = { success: false, message: "There's already a satellite called study." };
+  await add(shown, "study");
+  assert.equal(shown.node("toast").textContent, "There's already a satellite called study.");
+  assert.equal(`${shown.node("setup-password-panel").hidden}|${shown.node("setup-add").hidden}`, "true|false");
+  // What was typed is still there to put right.
+  assert.equal(shown.node("setup-name").value, "study");
+  // Nothing is sent for an empty box.
+  shown.input(shown.node("setup-name"), "   ");
+  await shown.submit(shown.node("setup-add"));
+  assert.equal(shown.sentTo("/api/satellites/add").length, 1);
+});
+
+test("the page isn't reloaded for an update while a name is half typed in the section, or a password is on show", async () => {
+  const shown = await setUp({ wired: true });
+  // What the page hides until it's wanted, as the HTML has it, which the stand-in doesn't read.
+  for (const id of ["routine-editor", "renew-panel", "password-panel", "display-key-panel", "spotify-finish", "google-finish",
+                    "login"]) shown.node(id).hidden = true;
+  // The box is in its form, as the HTML has it.
+  shown.node("setup-add").append(made("input", { id: "setup-name", type: "text", defaultValue: "" }));
+  assert.equal(shown.get("editingSomething()"), false);
+  shown.input(shown.node("setup-name"), "stu");
+  assert.equal(shown.get("editingSomething()"), true);
+  adding(shown);
+  await add(shown, "study");
+  assert.equal(shown.get("editingSomething()"), true);
+  await shown.click(shown.node("setup-password-close"));
+  assert.equal(shown.get("editingSomething()"), false);
+});
+
+test("a satellite added under Satellites has its password shown there, as before, and not in the section", async () => {
+  const shown = await setUp({ wired: true });
+  adding(shown);
+  shown.input(shown.node("satellite-name"), "study");
+  await shown.submit(shown.node("add-satellite"));
+  assert.equal(shown.node("password-text").textContent, PASSWORD);
+  assert.equal(shown.node("password-about").textContent, "The password for study, shown only this once:");
+  assert.equal(`${shown.node("setup-password-panel").hidden}|${shown.node("setup-password-text").textContent}`, "true|");
+  // The section still knows it is to connect, by its name.
+  assert.equal(boxes(shown.node("setup-called")), "study");
+  assert.equal(shown.node("setup-called").textContent.endsWith("Added already under this name."), true);
 });
 
 test("one which waits to connect has its password already, and the row says where another comes from", async () => {
@@ -223,11 +325,22 @@ test("one which waits to connect has its password already, and the row says wher
   assert.equal(shown.node("setup-secret-how").textContent, "Garage has one already, shown when it was added. "
     + "If it has gone, New password, beside Garage under Satellites, gives another.");
   const button = shown.node("setup-to-satellites");
-  assert.equal(button.textContent, "Open Satellites");
+  assert.equal(button.hidden, false);
   await shown.click(button);
   assert.equal(shown.body.dataset.open, "satellites");
-  // Nothing is put in the name box for it: it is added already.
-  assert.equal(shown.focused() === shown.node("satellite-name"), false);
+  // Another can still be added from here.
+  assert.equal(shown.node("setup-add").hidden, false);
+});
+
+test("the second of two added here is the one whose name is shown, though two now wait", async () => {
+  const shown = await setUp({ satellites: [satellite("garage")], wired: true });
+  adding(shown);
+  await add(shown, "study");
+  assert.equal(boxes(shown.node("setup-called")), "study");
+  await shown.click(shown.node("setup-password-close"));
+  // With two waiting and neither just added, the page can't tell which is meant.
+  assert.equal(shown.node("setup-called").querySelectorAll(".command").length, 0);
+  assert.equal(shown.node("setup-secret-how").textContent, "Add the satellite by that name, and its password is shown here once.");
 });
 
 test("the note says what a satellite is before there is one, names those which wait, and goes once all have connected", async () => {
@@ -323,6 +436,8 @@ test("the section's own words are in the page: its head, its four steps, and the
   for (const words of [">Set-up</h2>", "Satellites are set up only at the page's Tailscale address.", "The kind of machine",
                        "1. Before you start", "2. Get Nova and run its set-up", "3. Answer its questions", "4. See it connect",
                        "The installer tries the address, the name and the password before it finishes, and says which is wrong.",
+                       'placeholder="Its machine\'s name, e.g. bedroom"', ">Add a satellite</button>", ">Open Satellites</button>",
+                       "Paste it in when the set-up asks for its password: nothing shows as it's typed.", ">Done</button>",
                        "Not connecting? Its set-up's last lines say why, and Recent problems, under Status, shows what the brain saw.",
                        "To set a machine up again, run its set-up again from the same folder: its settings and its password are kept."]) {
     assert.equal(section.includes(words), true, words);

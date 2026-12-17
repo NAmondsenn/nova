@@ -395,10 +395,27 @@
             <ul class="list set-up answers" aria-labelledby="setup-answers-title">
               <li id="setup-address"></li>
               <li id="setup-called"></li>
-              <!-- Its password is made by adding it, under Satellites, which this leads to. -->
+              <!-- Its password is made by adding it: here, as under Satellites, by the same one action.
+                   Just made, it is put straight into the text here and nowhere else, in place of the
+                   row's own words, and gone from the page once Done is pressed. -->
               <li id="setup-secret">
-                <span class="what">Its password<span class="detail" id="setup-secret-how"></span></span>
-                <button type="button" class="button quiet" id="setup-to-satellites">Add a satellite</button>
+                <span class="what" id="setup-secret-what">Its password<span class="detail" id="setup-secret-how"></span></span>
+                <button type="button" class="button quiet" id="setup-to-satellites" hidden>Open Satellites</button>
+                <form class="ask" id="setup-add">
+                  <label class="visually-hidden" for="setup-name">The new satellite's machine name</label>
+                  <input type="text" id="setup-name" placeholder="Its machine's name, e.g. bedroom" autocomplete="off"
+                         autocapitalize="none" spellcheck="false" maxlength="63">
+                  <button type="submit" class="button quiet">Add a satellite</button>
+                </form>
+                <div class="password" id="setup-password-panel" hidden>
+                  <p class="about" id="setup-password-about"></p>
+                  <div class="entry">
+                    <code class="secret" id="setup-password-text"></code>
+                    <button type="button" class="button" id="setup-password-copy">Copy</button>
+                  </div>
+                  <p class="how">Paste it in when the set-up asks for its password: nothing shows as it's typed.</p>
+                  <button type="button" class="button quiet" id="setup-password-close">Done</button>
+                </div>
               </li>
             </ul>
             <p class="hint" id="setup-tries" hidden>The installer tries the address, the name and the password before it finishes, and says which is wrong.</p>
