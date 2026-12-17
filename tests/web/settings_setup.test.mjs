@@ -133,6 +133,15 @@ test("between releases the lines fetch the newest code, and say to update the br
     "Download Nova's newest code -> https://github.com/example/nova/archive/refs/heads/main.zip");
 });
 
+test("a new install's lines fetch Nova from its own address on GitHub, into a folder called nova", async () => {
+  // The default in config.yaml, as a brain with no setting of its own sends it. The repository was
+  // called Home-Assistant once, and a folder by that name read as Home Assistant itself.
+  const config = readFileSync(new URL("../../config.yaml", import.meta.url), "utf8");
+  const repository = /^  repository: "([^"]*)"$/m.exec(config)[1];
+  const lines = (await setUp({ told: { ...RELEASED, repository }, kind: "Raspberry Pi" })).node("setup-lines");
+  assert.equal(boxes(lines), "git clone --branch v1.0.1 https://github.com/NAmondsenn/nova.git|cd nova && bash setup.sh");
+});
+
 test("a brain which can't tell its release says so, and its lines fetch the newest code", async () => {
   const shown = await setUp({ told: { ...RELEASED, release: null, tag: null }, kind: "Mac" });
   const lines = shown.node("setup-lines");

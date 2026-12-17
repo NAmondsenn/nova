@@ -9,8 +9,8 @@ Run on the Pi alongside the assistant's service, from the repo, and use the assi
     nohup venv/bin/python scripts/soak_monitor.py --hours 72 > ~/soak-pi.out 2>&1 &
 Run on the brain too, as the service's own user with its own home, so the logs folder is its.
 That home is closed to other users, so the paths are full ones, and setsid -f detaches it:
-    sudo -u nova -H setsid -f /home/nova/Home-Assistant/venv/bin/python \
-        /home/nova/Home-Assistant/scripts/soak_monitor.py --hours 72 --brain < /dev/null > ~/soak-brain.out 2>&1
+    sudo -u nova -H setsid -f /home/nova/nova/venv/bin/python \
+        /home/nova/nova/scripts/soak_monitor.py --hours 72 --brain < /dev/null > ~/soak-brain.out 2>&1
 It samples every 10 minutes into soak.csv in the logs folder, and says at the end (or on Ctrl+C)
 whether anything grew that shouldn't have, or any errors were logged - into the .out file when
 started as above. docs/release-checklist.md has the rest.

@@ -5,7 +5,7 @@
 # This is a template. Installed as root, with the user it runs as and where the
 # project is filled in:
 #
-#   sed -e "s|__PROJECT_DIRECTORY__|/home/nova/Home-Assistant|g" -e "s|__USER__|nova|g" \
+#   sed -e "s|__PROJECT_DIRECTORY__|/home/nova/nova|g" -e "s|__USER__|nova|g" \
 #       -e "s|__HOME__|/home/nova|g" \
 #       nova-backend.service > /etc/systemd/system/nova-backend.service
 #   systemctl daemon-reload

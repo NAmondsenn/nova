@@ -2,7 +2,7 @@
 
 By symptom. Nova is in two parts (see [0006](decisions/0006-the-pi-as-a-satellite.md)): each **satellite** - the Pi - hears the wake word and plays what it's sent, and the **brain** - the `nova` container on PVE2 - hears what's said, works out the answer, speaks it and rings the timers and alarms. Each section says which to look on.
 
-On the brain, the commands below are run from its clone, `/home/nova/Home-Assistant`. Anything which reads or writes Nova's settings, keys or data is run as the brain's user, with `runuser -u nova -- ` in front, and its files are edited that way too, e.g. `runuser -u nova -- nano /home/nova/.config/nova/.env` - root's own folders are never looked in. Only `systemctl`, `journalctl` and `tailscale` are root's. On a satellite, everything is run as its own user.
+On the brain, the commands below are run from its clone, `/home/nova/nova`. Anything which reads or writes Nova's settings, keys or data is run as the brain's user, with `runuser -u nova -- ` in front, and its files are edited that way too, e.g. `runuser -u nova -- nano /home/nova/.config/nova/.env` - root's own folders are never looked in. Only `systemctl`, `journalctl` and `tailscale` are root's. On a satellite, everything is run as its own user.
 
 The places to look first are the brain's log, which says what Nova heard and decided at each step, and the satellite's, which says what it heard of the wake word and whether it can reach the brain:
 

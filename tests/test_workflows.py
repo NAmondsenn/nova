@@ -349,7 +349,7 @@ def test_the_debian_13_brain_starts_from_a_bare_image_with_what_the_readme_gives
     assert checkout["uses"].startswith("actions/checkout@")
     user = step(found, "A user of its own for Nova, and the clone, as the README has them")["run"]
     assert "useradd --create-home --shell /bin/bash nova" in user
-    assert 'runuser -u nova -- git clone --quiet --no-local "$GITHUB_WORKSPACE" /home/nova/Home-Assistant' in user
+    assert 'runuser -u nova -- git clone --quiet --no-local "$GITHUB_WORKSPACE" /home/nova/nova' in user
 
 
 # git serves a clone of a folder another user owns only if that folder is named as safe in a
@@ -361,7 +361,7 @@ def test_each_bare_brain_job_lets_nova_clone_roots_checkout_and_nothing_wider():
     readme = "A user of its own for Nova, and the clone, as the README has them"
     for job_name in ("debian-13-brain", "debian-12-refused", "no-systemd-refused"):
         user = step(job("bare-brain.yml", job_name), readme)["run"]
-        clone = 'runuser -u nova -- git clone --quiet --no-local "$GITHUB_WORKSPACE" /home/nova/Home-Assistant'
+        clone = 'runuser -u nova -- git clone --quiet --no-local "$GITHUB_WORKSPACE" /home/nova/nova'
         assert user.index(SAFE) < user.index(clone), job_name
     text = (WORKFLOWS / "bare-brain.yml").read_text()
     # The one checkout's .git, once a job, and no other folder, user or file made safe.
@@ -369,7 +369,7 @@ def test_each_bare_brain_job_lets_nova_clone_roots_checkout_and_nothing_wider():
     assert "safe.directory '*'" not in text and "safe.directory=" not in text and "--global" not in text
 
 
-SETUP_BRAIN = "bash /home/nova/Home-Assistant/setup.sh --brain --yes --no-service"
+SETUP_BRAIN = "bash /home/nova/nova/setup.sh --brain --yes --no-service"
 
 
 def test_the_debian_13_brain_is_set_up_by_setup_sh_with_no_service():
@@ -417,7 +417,7 @@ def test_add_satellite_gives_a_password_and_the_job_never_shows_it():
 
 def test_setup_run_again_changes_no_setting():
     again = step(job("bare-brain.yml", "debian-13-brain"), "setup.sh again changes no setting and no key")["run"]
-    assert "bash /home/nova/Home-Assistant/setup.sh --brain --no-service < /dev/null" in again
+    assert "bash /home/nova/nova/setup.sh --brain --no-service < /dev/null" in again
     assert '[ "$before" = "$after" ]' in again
 
 
@@ -444,7 +444,7 @@ def test_on_debian_12_the_brains_setup_stops_with_its_python_sentence():
 
 
 def test_without_systemd_the_brains_setup_stops_with_its_sentence_unless_told_no_service():
-    _refusal("no-systemd-refused", "debian:13", "bash /home/nova/Home-Assistant/setup.sh --brain --yes",
+    _refusal("no-systemd-refused", "debian:13", "bash /home/nova/nova/setup.sh --brain --yes",
              "The brain runs as a systemd service, and systemd isn't running this machine")
 
 

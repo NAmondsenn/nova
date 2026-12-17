@@ -178,7 +178,7 @@ settings_page:
   # the page fetch a new satellite's code from, and nothing else. Update Nova never reads it:
   # an update comes from the clone's own origin. Change it only for a fork of your own. Used
   # once Nova restarts.
-  repository: "https://github.com/NAmondsenn/Home-Assistant"
+  repository: "https://github.com/NAmondsenn/nova"
 
 display:
   # The port the clock displays connect on, e.g. 8767, on every address, as a clock is on

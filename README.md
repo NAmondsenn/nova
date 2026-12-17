@@ -67,8 +67,8 @@ The brain is a container (or any machine) running Debian, with Python 3.13 and a
 The brain never runs as root. Make it a user of its own (here `nova`, with no sudo), clone the repository as that user, and run the setup as root, from outside or inside the container - root does only the system steps (packages, the service), and everything else, including the packages in `venv/`, the models, and the settings and keys in that user's `~/.config/nova`, is done as the user who owns the clone. It refuses a clone owned by root.
 
 ```bash
-runuser -u nova -- git clone https://github.com/NAmondsenn/Home-Assistant.git /home/nova/Home-Assistant
-cd /home/nova/Home-Assistant
+runuser -u nova -- git clone https://github.com/NAmondsenn/nova.git /home/nova/nova
+cd /home/nova/nova
 bash setup.sh --brain          # as root
 ```
 
@@ -84,7 +84,7 @@ In order, it:
 Then let each satellite in, by its machine's name: on the settings page (see [The settings page](#the-settings-page)), under Satellites, type it in and Add a satellite. The page shows a password for it once, so keep it for the satellite's setup. Without the page, `add-satellite` does the same, printing the password - run it as the brain's user, not root, as the passwords are kept in that user's `~/.config/nova/satellites.json`, which is where the service reads them.
 
 ```bash
-cd /home/nova/Home-Assistant
+cd /home/nova/nova
 runuser -u nova -- venv/bin/python backend.py add-satellite kitchen
 ```
 
@@ -105,8 +105,8 @@ The brain's log is `journalctl -u nova-backend -f`, and `systemctl restart nova-
 You'll need a Raspberry Pi with Raspberry Pi OS (64-bit), a USB microphone and a speaker, on the same tailnet as the brain, and the password the settings page (or `add-satellite`) gave for it. There's no standalone mode: without its brain a satellite can only ring its timers and alarms, and say it can't reach it. The speaker and the microphone have to be two separate sound cards, and not the Pi's own HDMI or headphone output, which setup's shared audio step leaves out. For "Hey Nova" itself you'll need a wake word model of your own - see [The wake word model](#the-wake-word-model) - or the satellite answers to "Hey Jarvis" instead.
 
 ```bash
-git clone https://github.com/NAmondsenn/Home-Assistant.git
-cd Home-Assistant
+git clone https://github.com/NAmondsenn/nova.git
+cd nova
 bash setup.sh
 ```
 
@@ -128,7 +128,7 @@ Each satellite is named by its own machine's name, which the brain knows its pas
 To give a satellite a new password - one turned away, or a password that may have got out - press New password beside it on the settings page, under Satellites. The brain lets it go straight away, and turns it away until it has the new one, which the page shows once. Then, on the Pi, as its user:
 
 ```bash
-cd Home-Assistant
+cd nova
 bash setup.sh --new-password
 ```
 

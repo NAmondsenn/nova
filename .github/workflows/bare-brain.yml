@@ -73,14 +73,14 @@ jobs:
           # root's and the clone nova's, so this one .git is named, in the system's file, as the
           # container is thrown away when the job ends.
           git config --system --add safe.directory "$GITHUB_WORKSPACE/.git"
-          runuser -u nova -- git clone --quiet --no-local "$GITHUB_WORKSPACE" /home/nova/Home-Assistant
-          runuser -u nova -- git -C /home/nova/Home-Assistant log --oneline -1
+          runuser -u nova -- git clone --quiet --no-local "$GITHUB_WORKSPACE" /home/nova/nova
+          runuser -u nova -- git -C /home/nova/nova log --oneline -1
 
       - name: Without python3, setup.sh says how to install it, and installs nothing
         timeout-minutes: 5
         run: |
           status=0
-          said=$(bash /home/nova/Home-Assistant/setup.sh --brain --yes --no-service < /dev/null 2>&1) || status=$?
+          said=$(bash /home/nova/nova/setup.sh --brain --yes --no-service < /dev/null 2>&1) || status=$?
           printf '%s\n' "$said"
           if [ "$status" != 1 ] || ! printf '%s\n' "$said" | grep -qF "python3 isn't installed. Install it with 'apt install python3', then run this again."; then
               echo "::error::setup.sh didn't stop at the first check with its sentence for a machine with no python3"
@@ -96,7 +96,7 @@ jobs:
       - name: setup.sh sets up the brain, with no service, as a container has no systemd
         timeout-minutes: 45
         run: |
-          bash /home/nova/Home-Assistant/setup.sh --brain --yes --no-service < /dev/null
+          bash /home/nova/nova/setup.sh --brain --yes --no-service < /dev/null
 
       - name: The settings and keys files are Nova's user's alone
         timeout-minutes: 1
@@ -116,7 +116,7 @@ jobs:
       - name: Every model is in its folder
         timeout-minutes: 1
         run: |
-          cd /home/nova/Home-Assistant
+          cd /home/nova/nova
           # The names from setup.sh itself, which update.sh takes them from too.
           . ./setup.sh
           for file in "$MODELS_DIRECTORY/piper/piper" "$MODELS_DIRECTORY/$VOICE_MODEL.onnx" "$MODELS_DIRECTORY/$VOICE_MODEL.onnx.json"; do
@@ -130,7 +130,7 @@ jobs:
       - name: The settings check update.sh runs passes
         timeout-minutes: 5
         run: |
-          cd /home/nova/Home-Assistant
+          cd /home/nova/nova
           # update.sh's own check, between its BEGIN and END lines as the tests read it, with
           # setup.sh's steps as update.sh has them: run as Nova's user, on Nova's settings.
           sed -n '/^# BEGIN settings check$/,/^# END settings check$/p' update.sh > "$RUNNER_TEMP/settings_check.sh"
@@ -145,7 +145,7 @@ jobs:
       - name: backend.py add-satellite gives a password, which is never shown
         timeout-minutes: 2
         run: |
-          cd /home/nova/Home-Assistant
+          cd /home/nova/nova
           said=$(runuser -u nova -- env HOME=/home/nova venv/bin/python backend.py add-satellite ci-check)
           first=$(printf '%s\n' "$said" | sed -n 1p)
           password=$(printf '%s\n' "$said" | sed -n 2p)
@@ -163,7 +163,7 @@ jobs:
         run: |
           cd /home/nova/.config/nova
           before=$(sha256sum config.yaml .env role)
-          bash /home/nova/Home-Assistant/setup.sh --brain --no-service < /dev/null
+          bash /home/nova/nova/setup.sh --brain --no-service < /dev/null
           after=$(sha256sum config.yaml .env role)
           if ! [ "$before" = "$after" ]; then echo "::error::A second run of setup.sh changed the settings, the keys or the role"; exit 1; fi
           echo "The second run left the settings, the keys and the role as they were"
@@ -200,15 +200,15 @@ jobs:
           # root's and the clone nova's, so this one .git is named, in the system's file, as the
           # container is thrown away when the job ends.
           git config --system --add safe.directory "$GITHUB_WORKSPACE/.git"
-          runuser -u nova -- git clone --quiet --no-local "$GITHUB_WORKSPACE" /home/nova/Home-Assistant
-          runuser -u nova -- git -C /home/nova/Home-Assistant log --oneline -1
+          runuser -u nova -- git clone --quiet --no-local "$GITHUB_WORKSPACE" /home/nova/nova
+          runuser -u nova -- git -C /home/nova/nova log --oneline -1
 
       # Debian 12's Python is 3.11, and the brain's pinned packages are for 3.13.
       - name: setup.sh stops with one sentence, before anything is installed
         timeout-minutes: 5
         run: |
           status=0
-          said=$(bash /home/nova/Home-Assistant/setup.sh --brain --yes --no-service < /dev/null 2>&1) || status=$?
+          said=$(bash /home/nova/nova/setup.sh --brain --yes --no-service < /dev/null 2>&1) || status=$?
           printf '%s\n' "$said"
           if [ "$status" != 1 ] || ! printf '%s\n' "$said" | grep -qF "The brain needs Python 3.13, which Debian 13 has; this has "; then
               echo "::error::setup.sh didn't stop at its first check with its sentence for a Python older than 3.13"
@@ -252,15 +252,15 @@ jobs:
           # root's and the clone nova's, so this one .git is named, in the system's file, as the
           # container is thrown away when the job ends.
           git config --system --add safe.directory "$GITHUB_WORKSPACE/.git"
-          runuser -u nova -- git clone --quiet --no-local "$GITHUB_WORKSPACE" /home/nova/Home-Assistant
-          runuser -u nova -- git -C /home/nova/Home-Assistant log --oneline -1
+          runuser -u nova -- git clone --quiet --no-local "$GITHUB_WORKSPACE" /home/nova/nova
+          runuser -u nova -- git -C /home/nova/nova log --oneline -1
 
       # A container has no systemd, which the brain runs under unless told --no-service.
       - name: setup.sh stops with one sentence, before anything is installed
         timeout-minutes: 5
         run: |
           status=0
-          said=$(bash /home/nova/Home-Assistant/setup.sh --brain --yes < /dev/null 2>&1) || status=$?
+          said=$(bash /home/nova/nova/setup.sh --brain --yes < /dev/null 2>&1) || status=$?
           printf '%s\n' "$said"
           if [ "$status" != 1 ] || ! printf '%s\n' "$said" | grep -qF "The brain runs as a systemd service, and systemd isn't running this machine"; then
               echo "::error::setup.sh didn't stop at its first check with its sentence for a machine without systemd"

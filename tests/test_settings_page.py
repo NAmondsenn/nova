@@ -2736,7 +2736,7 @@ def test_the_set_up_section_is_told_the_release_the_code_and_where_the_brain_is(
     page.start()
     try:
         assert _set_up(page) == {"release": "1.0.1", "tag": "v1.0.1",
-                                 "repository": "https://github.com/NAmondsenn/Home-Assistant",
+                                 "repository": "https://github.com/NAmondsenn/nova",
                                  "brain_address": "brain.example.ts.net:10400"}
         # The address is the name the page is being viewed at and nothing else: not a name which isn't a
         # machine's on a tailnet, not one with a port, and not one which didn't come over https.
