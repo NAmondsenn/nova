@@ -1127,7 +1127,12 @@ class HomeAssistant:
                     whys = "; ".join(f"{target} is {why}" for target, why in barred.items())
                     logger.warning(f"Refused a Home Assistant request Assist would act on {list(barred)} ({whys}) "
                                    f"with: '{request}'", extra=TRANSCRIPT)
-                    return {**refused, "message": _target_refusal(barred, by_id, snapshot)}
+                    said = _target_refusal(barred, by_id, snapshot)
+                    if said == CANT_VOUCH and self.needs_administrator():
+                        # No read of the registry for good, with a token which isn't an administrator's:
+                        # "right now" would promise what doesn't come, so it's said as run_script says it.
+                        said = NOT_ADMINISTRATOR
+                    return {**refused, "message": said}
             # A script or scene is only run once what it does has been checked - one Assist
             # would act on, and one the request names, as a light sentence can while the
             # debugging isn't answering: "turn on the porch light", with a script called

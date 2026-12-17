@@ -753,6 +753,16 @@ def test_a_button_the_registry_cant_vouch_for_is_refused(make_home):
     assert home.command("turn on the hall chime") == _refused(CANT_VOUCH)
 
 
+def test_a_token_which_can_never_read_the_registry_is_told_so_and_not_that_it_will_pass(make_home):
+    # An ordinary user's token never reads the registry, so "right now" promised what doesn't come.
+    chime = _thing("button.hall_chime", "Hall chime")
+    home = _assisted(make_home, [chime], [_entry("button.hall_chime")], _match("HassTurnOn", "button.hall_chime"))
+    home.registry.read = None
+    home.registry.needs_administrator = True
+    assert home.command("turn on the hall chime") == _refused(NOT_ADMINISTRATOR)
+    assert "/api/conversation/process" not in _paths(home)
+
+
 @pytest.mark.parametrize("entity", ["switch.pve3_vm_101", "update.pve3", "light.desk_pc_restart", "cover.new",
                                     "siren.desk_pc_shutdown", "number.new", "select.new"])
 def test_anything_acting_the_registry_cant_vouch_for_is_refused(make_home, entity):
