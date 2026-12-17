@@ -12,8 +12,8 @@
 # what it's built from or how it's signed changed, data/lib/libspeexdsp.1.dylib (the echo
 # canceller's library) is fetched again only if it isn't the pinned one, the settings file is
 # left alone if there is one, and a LaunchAgent's file is written only if it differs. It never
-# writes .env: the password the brain's `add-satellite mac` gave goes in config/.env by hand, as
-# NOVA_BACKEND_TOKEN=<password>. Nova's folder, its config and its data are closed to every
+# writes .env: Nova's installer, setup.sh, asks for the password the brain gave this Mac and
+# writes it to config/.env, as NOVA_BACKEND_TOKEN=<password>. Nova's folder, its config and its data are closed to every
 # other account on the Mac, and that file and the settings file with them. It never touches the
 # logon choice (data/no_logon_start), and starts and stops nothing.
 #
@@ -652,6 +652,6 @@ label="$bundle_id.update"
 load_agent "$label" "$(write_agent "$label" write_update_plist)"
 
 if [ ! -f "$config/.env" ]; then
-    echo "No password yet: put NOVA_BACKEND_TOKEN=<the password add-satellite mac gave> in $config/.env"
+    echo "No password for the brain yet: Nova's installer, scripts/mac/setup.sh, asks for it"
 fi
 echo "Installed"

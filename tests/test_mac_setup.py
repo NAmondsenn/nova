@@ -90,6 +90,7 @@ if [ "$1" = -m ] && [ "$2" = pip ]; then
 fi
 if [ "$1" = -m ] && [ "$2" = voice_assistant.pairing ]; then
     printf '%s|%s|%s\n' "$PWD" "${NOVA_CONFIG:-}" "$#" >> "$STUB_STATE/tried"
+    env >> "$STUB_STATE/environment"
     if [ -s "$STUB_STATE/pairing" ]; then
         line=$(head -n 1 "$STUB_STATE/pairing")
         tail -n +2 "$STUB_STATE/pairing" > "$STUB_STATE/pairing.rest"; mv "$STUB_STATE/pairing.rest" "$STUB_STATE/pairing"
@@ -162,6 +163,22 @@ class Mac:
         """The password file, as an install wrote it."""
         self.config.mkdir(parents=True, exist_ok=True)
         (self.config / ".env").write_text(f"NOVA_BACKEND_TOKEN={password}\n")
+
+    def settings(self) -> dict:
+        """What Nova makes of the settings file the installer wrote, as the satellite reads it."""
+        from voice_assistant.config import Config
+
+        section = Config(path=str(self.config / "config.yaml")).section
+        return {"address": section("backend")["address"], "satellite": section("backend")["satellite"],
+                "trigger": section("satellite")["trigger"]}
+
+    def brain_says(self, *answers):
+        """What the brain's address and password being tried answers, in turn, as "<status> <sentence>"."""
+        (self.state / "pairing").write_text("".join(answer + "\n" for answer in answers))
+
+    def tried(self) -> list:
+        path = self.state / "tried"
+        return path.read_text().splitlines() if path.exists() else []
 
     def env(self, **extra) -> dict:
         return {"HOME": str(self.home), "PATH": f"{self.stubs}:{os.environ['PATH']}", "STUB_LOG": str(self.log),
@@ -376,3 +393,228 @@ def test_the_checks_come_before_the_code_is_looked_at_or_anything_is_stopped():
     assert run.index("\ncheck_mac\n") < run.index("\nfind_code\n") < run.index("stop_nova") < run.index("install.sh")
     # python.org's 3.13 by its own path, as install.sh has it: never whichever python3 is first on the PATH.
     assert f"python={PYTHON_ORG}\n" in script and f"python={PYTHON_ORG}\n" in (MAC / "install.sh").read_text()
+
+
+NEW_MAC = f"brain.example.ts.net:10400\nstudy-mac\n{PASSWORD}\n"
+
+
+def mode(path) -> int:
+    return path.stat().st_mode & 0o777
+
+
+def test_a_new_mac_is_asked_where_the_brain_is_what_to_call_itself_and_its_password(tmp_path):
+    # install.sh wrote "nova:10400" and "mac" unasked, and never the password: a brain of
+    # another name, or a second Mac, meant editing two files by hand.
+    mac = Mac(tmp_path)
+    done = mac.run(answers=NEW_MAC)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert mac.settings() == {"address": "brain.example.ts.net:10400", "satellite": "study-mac", "trigger": "push_to_talk"}
+    assert (mac.config / ".env").read_text() == f"NOVA_BACKEND_TOKEN={PASSWORD}\n"
+    # His alone, as install.sh closes them: the folders 700, the two files 600.
+    assert [mode(mac.base), mode(mac.config)] == [0o700, 0o700]
+    assert [mode(mac.config / ".env"), mode(mac.config / "config.yaml")] == [0o600, 0o600]
+    # The address and the password are tried once, by the one command for it, as its report
+    # says to call it: from the code folder, with the settings folder named, and no arguments.
+    assert mac.tried() == [f"{mac.app}|{mac.config}|2"]
+    assert mac.calls("python3")[-1] == "python3 -m voice_assistant.pairing"
+    said = done.stdout
+    assert said.index("Installed\n") < said.index("The brain at nova:10400 knows the mac satellite and its password.") < said.index(
+        "Nova is installed and running")
+    # Said before the questions: what has to be true of the brain and of this Mac first.
+    assert said.index("press Update Nova on the settings page first") < said.index("The brain's address")
+    assert "Tailscale must be on and signed in on this Mac." in said
+    assert mac.running()
+
+
+def test_the_password_is_never_shown_handed_to_a_program_or_left_anywhere_but_its_file(tmp_path):
+    mac = Mac(tmp_path)
+    mac.brain_says("7 This satellite's password isn't the one the brain has for it. Press New password beside mac.")
+    other = "Another-password_9876543210"
+    done = mac.run(answers=f"\n\n{PASSWORD}\n{other}\n")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (mac.config / ".env").read_text() == f"NOVA_BACKEND_TOKEN={other}\n"
+    for password in (PASSWORD, other):
+        assert password not in done.stdout and password not in done.stderr
+        # Every stand-in notes its whole command line, and the check its whole environment.
+        assert password not in mac.log.read_text()
+        assert password not in (mac.state / "environment").read_text()
+    # Nothing under the home folder or beside the code holds it but the one file.
+    holding = [str(path) for folder in (mac.home, mac.repo, mac.state) for path in folder.rglob("*")
+               if path.is_file() and (PASSWORD.encode() in path.read_bytes() or other.encode() in path.read_bytes())]
+    assert holding == [str(mac.config / ".env")]
+    assert sorted(path.name for path in mac.config.iterdir()) == [".env", "config.yaml", "signing-password"]
+    # In the script itself the password is only ever in a variable of the shell's own: read
+    # by read -s, weighed by case and test, and written by printf, none of which is a program.
+    script = "\n".join(line for line in SETUP.read_text().splitlines() if not line.lstrip().startswith("#"))
+    used = [line.strip() for line in script.splitlines() if "$password" in line or "${password" in line or "${#password" in line]
+    assert used and all(line.startswith(("printf 'NOVA_BACKEND_TOKEN=%s\\n' \"$password\"", 'line="NOVA_BACKEND_TOKEN=$password"',
+                                         'case "$password" in', 'if [ -z "$password" ]', "if [ ${#password} -ge 16 ]",
+                                         "password=${password"))
+                        for line in used), used
+    assert "read -rs password" in script and "umask 077" in script
+    for never in ("set -x", "export ", "tee ", "history"):
+        assert never not in script
+
+
+def test_a_password_which_isnt_whole_is_asked_again_and_return_alone_leaves_it_for_later(tmp_path):
+    mac = Mac(tmp_path)
+    done = mac.run(answers="\n\nshort\n\n")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stdout.count("That isn't the whole password: it's at least 16 letters, digits, '-' and '_', as the "
+                             "settings page shows it.") == 1
+    # The defaults, said in the questions, are what Return alone takes.
+    assert mac.settings() == {"address": "nova:10400", "satellite": "mac", "trigger": "push_to_talk"}
+    assert not (mac.config / ".env").exists()
+    assert "Nova is installed, but it isn't started: this Mac has no password for the brain yet." in done.stdout
+    assert mac.tried() == [] and not mac.running()
+
+
+def test_an_address_or_a_name_which_couldnt_be_one_is_asked_again(tmp_path):
+    # Each is written between quotes into the settings file, so nothing which could end the
+    # quotes is ever written.
+    mac = Mac(tmp_path)
+    done = mac.run(answers=f'nova" :10400\nnova:10400\nMy Mac\n-mac\nmac-2\n{PASSWORD}\n')
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stdout.count("An address is the brain's name and port, like nova:10400.") == 1
+    assert done.stdout.count("A name is lower-case letters, digits and hyphens, like mac or study-mac.") == 2
+    assert mac.settings() == {"address": "nova:10400", "satellite": "mac-2", "trigger": "push_to_talk"}
+
+
+OWN_SETTINGS = """# Settings of this Mac's own.
+backend:
+    # Where the brain is.
+    address: "nova:10400"
+    satellite: mac
+computer:
+    home_network: "192.0.2.0/24"
+satellite:
+    trigger: "push_to_talk"
+"""
+
+
+def test_settings_and_a_password_already_there_are_kept_at_return(tmp_path):
+    mac = Mac(tmp_path)
+    mac.config.mkdir(parents=True)
+    (mac.config / "config.yaml").write_text(OWN_SETTINGS)
+    (mac.config / ".env").write_text(f"FEISHIN_REMOTE_PASSWORD=another-secret\nNOVA_BACKEND_TOKEN={PASSWORD}\n")
+    done = mac.run(answers="\n\n")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "This Mac is set to reach the brain at nova:10400, as mac. Keep that? [Y/n]" in done.stdout
+    assert "This Mac already has a password for the brain. Keep it? [Y/n]" in done.stdout
+    assert (mac.config / "config.yaml").read_text() == OWN_SETTINGS
+    assert (mac.config / ".env").read_text() == f"FEISHIN_REMOTE_PASSWORD=another-secret\nNOVA_BACKEND_TOKEN={PASSWORD}\n"
+    assert "The brain's address" not in done.stdout and "not shown" not in done.stdout
+    # Tried all the same, so a repair says whether the brain still knows this Mac.
+    assert len(mac.tried()) == 1 and mac.running()
+
+
+def test_new_ones_asked_for_change_only_their_own_lines(tmp_path):
+    mac = Mac(tmp_path)
+    mac.config.mkdir(parents=True)
+    (mac.config / "config.yaml").write_text(OWN_SETTINGS)
+    (mac.config / ".env").write_text("FEISHIN_REMOTE_PASSWORD=another-secret\nNOVA_BACKEND_TOKEN=the-old-one-0123456789\n")
+    other = "Another-password_9876543210"
+    done = mac.run(answers=f"n\nbrain:10400\n\nn\n{other}\n")
+    assert done.returncode == 0, done.stdout + done.stderr
+    # The address is new, the name kept at Return, and every other line as it was, laid out as it was.
+    assert (mac.config / "config.yaml").read_text() == OWN_SETTINGS.replace(
+        '    address: "nova:10400"\n    satellite: mac\n', '    address: "brain:10400"\n    satellite: "mac"\n')
+    assert mac.settings() == {"address": "brain:10400", "satellite": "mac", "trigger": "push_to_talk"}
+    assert (mac.config / ".env").read_text() == f"FEISHIN_REMOTE_PASSWORD=another-secret\nNOVA_BACKEND_TOKEN={other}\n"
+    assert mode(mac.config / ".env") == 0o600 and mode(mac.config / "config.yaml") == 0o600
+    assert sorted(path.name for path in mac.config.iterdir()) == [".env", "config.yaml", "signing-password"]
+
+
+@pytest.mark.parametrize("before, after", [
+    ('computer:\n  home_network: "192.0.2.0/24"\n',
+     'computer:\n  home_network: "192.0.2.0/24"\nbackend:\n  address: "brain:10400"\n  satellite: "study-mac"\n'),
+    ('backend:\n   address: nova:10400\n   port: 10400\n',
+     'backend:\n   satellite: "study-mac"\n   address: "brain:10400"\n   port: 10400\n'),
+    ("backend:\n", 'backend:\n  address: "brain:10400"\n  satellite: "study-mac"\n')])
+def test_settings_which_lack_the_address_or_the_name_are_given_them_where_they_belong(tmp_path, before, after):
+    mac = Mac(tmp_path)
+    mac.config.mkdir(parents=True)
+    (mac.config / "config.yaml").write_text(before)
+    done = mac.run(answers=f"brain:10400\nstudy-mac\n{PASSWORD}\n")
+    assert done.returncode == 0, done.stdout + done.stderr
+    # Nothing whole to keep, so nothing is offered to be kept.
+    assert "Keep that?" not in done.stdout
+    assert (mac.config / "config.yaml").read_text() == after
+    assert mac.settings()["address"] == "brain:10400" and mac.settings()["satellite"] == "study-mac"
+
+
+def test_settings_the_shell_cant_rewrite_are_left_alone_and_said(tmp_path):
+    mac = Mac(tmp_path)
+    mac.config.mkdir(parents=True)
+    one_line = 'backend: {address: "nova:10400", satellite: "mac"}\n'
+    (mac.config / "config.yaml").write_text(one_line)
+    done = mac.run(answers=f"brain:10400\nmac\n{PASSWORD}\n")
+    assert done.returncode == 1
+    assert (mac.config / "config.yaml").read_text() == one_line
+    assert done.stderr.strip() == (f"{mac.config}/config.yaml isn't laid out as Nova writes it, so the brain's address and this "
+                                   "Mac's name weren't written. Put them there by hand, under backend, as address and "
+                                   "satellite, then run this again. Nothing was installed.")
+    assert not mac.app.exists()
+
+
+NO_ANSWER = "4 Nothing answers at nvoa:10400. Check the address, and that Tailscale is on and signed in on this computer."
+UNKNOWN = ("6 The brain doesn't know a satellite called mac. Add it on the settings page, under Satellites, or give the "
+           "name it was added as.")
+WRONG = ("7 This satellite's password isn't the one the brain has for it. Press New password beside study-mac on the "
+         "settings page, under Satellites, and give the one it shows.")
+
+
+def test_what_the_brain_makes_of_each_answer_is_shown_and_that_question_asked_again(tmp_path):
+    # Nothing tried the address or the password: a typing slip was found out only by Nova
+    # sitting grey in the menu bar.
+    mac = Mac(tmp_path)
+    mac.brain_says(NO_ANSWER, UNKNOWN, WRONG)
+    other = "Another-password_9876543210"
+    done = mac.run(answers=f"nvoa:10400\n\n{PASSWORD}\nnova:10400\nstudy-mac\n{other}\n")
+    assert done.returncode == 0, done.stdout + done.stderr
+    said = done.stdout
+    places = [said.index(words) for words in (
+        NO_ANSWER[2:], "The brain's address (Return alone leaves it as it is)", UNKNOWN[2:],
+        "This Mac's name for the brain (Return alone leaves it as it is)", WRONG[2:],
+        "The password (not shown as it's typed; Return alone leaves it as it is)",
+        "The brain at nova:10400 knows the mac satellite and its password.", "Nova is installed and running")]
+    assert places == sorted(places)
+    assert len(mac.tried()) == 4
+    assert mac.settings() == {"address": "nova:10400", "satellite": "study-mac", "trigger": "push_to_talk"}
+    assert (mac.config / ".env").read_text() == f"NOVA_BACKEND_TOKEN={other}\n"
+    # Started once, after the last try.
+    assert [call for call in mac.calls("launchctl") if " kickstart " in call] == [
+        f"launchctl kickstart gui/{os.getuid()}/{NEW_ID}.start"]
+    assert mac.calls().index("python3 -m voice_assistant.pairing") < mac.calls().index(
+        f"launchctl kickstart gui/{os.getuid()}/{NEW_ID}.start")
+
+
+def test_return_alone_at_a_question_asked_again_leaves_it_and_nova_is_started(tmp_path):
+    # The brain may only be switched off: Nova keeps trying it, and says so on its icon.
+    mac = Mac(tmp_path)
+    mac.brain_says(NO_ANSWER)
+    done = mac.run(answers=NEW_MAC + "\n")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "Left as it is. Nova keeps trying the brain, and its icon says so while it can't reach it." in done.stdout
+    assert len(mac.tried()) == 1 and mac.running()
+    assert mac.settings()["address"] == "brain.example.ts.net:10400"
+
+
+@pytest.mark.parametrize("answer", ["1 Couldn't try the brain's address and password (ImportError).", "1 ", "99 something new"])
+def test_a_try_which_couldnt_be_made_never_stops_an_install(tmp_path, answer):
+    # Code from before the check was written has no such command: Python then exits 1.
+    mac = Mac(tmp_path)
+    mac.brain_says(answer)
+    done = mac.run(answers=NEW_MAC)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "Couldn't try the brain's address and the password, so they are left as they were given." in done.stdout
+    assert len(mac.tried()) == 1 and mac.running()
+
+
+def test_settings_the_check_cant_read_are_said_and_nova_isnt_started(tmp_path):
+    mac = Mac(tmp_path)
+    mac.brain_says("3 Nova's settings can't be used: backend should be a section. Run the set-up again.")
+    done = mac.run(answers=NEW_MAC)
+    assert done.returncode == 1
+    assert "Nova's settings can't be used: backend should be a section. Run the set-up again." in done.stdout
+    assert not mac.running()

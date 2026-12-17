@@ -1018,3 +1018,6 @@ def test_every_mac_script_parses(name):
     # No apostrophe in the words given for an unset variable, which the Mac's bash 3.2 takes
     # for the start of a quoted string even between double quotes.
     assert not re.search(r"\$\{\w+:?[-=+?][^}\n]*'", code(os.path.join(MAC, name)))
+    # Nor a quoted pattern inside a quoted expansion, "${name#"$other"}", whose inner quotes
+    # the two read differently: it is taken apart into a line of its own instead.
+    assert not re.search(r'"\$\{\w+[#%]{1,2}"', code(os.path.join(MAC, name)))

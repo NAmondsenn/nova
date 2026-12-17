@@ -10,9 +10,18 @@
 # What it does, in order: looks at what Nova needs of this Mac, before anything is written (an
 # Apple silicon Mac, python.org's Python 3.13 and Apple's Command Line Tools: each is named
 # with where to get it, and none is fetched); works out which commit of Nova this folder
-# holds; stops Nova if it is running; runs install.sh, beside it, which does the installing (and is what an update runs,
-# so the two can't drift); notes the commit for the settings page and for updates; and starts
+# holds; asks where the brain is, what the brain is to call this Mac, and for the password the
+# brain gave it, keeping what an earlier install has unless a new one is asked for; stops Nova
+# if it is running; runs install.sh, beside it, which does the installing (and is what an
+# update runs, so the two can't drift); notes the commit for the settings page and for
+# updates; tries the address and the password against the brain, with the one command for it
+# (voice_assistant/pairing.py), and asks again for whichever the brain turned down; and starts
 # Nova. Nothing is downloaded but what install.sh already pins.
+#
+# The password is read without being shown, kept only in a variable of this shell, and written
+# by the shell itself to config/.env, which only this user can read: it is never an argument
+# to any program, where ps would show it, never in the environment, and never printed. Nothing
+# here is logged, and a script's lines are in no history.
 #
 # The code it installs is the commit itself: from a git clone, git's own copy of that commit,
 # so nothing changed or left lying in the folder is installed, and the clone's .git never
@@ -36,6 +45,7 @@ nova="$bundle/Contents/MacOS/Nova"
 uid=$(id -u)
 # python.org's Python 3.13, by its own path, as install.sh has it: the one Nova is built for.
 python=/Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13
+settings="$config/config.yaml"
 
 # Removed however this ends: the copy of the commit a clone is installed from.
 work=""
@@ -124,6 +134,316 @@ find_code() {
     fi
 }
 
+# Asks a question at the Terminal and sets answer to what was typed, without the spaces a copy
+# can bring at either end. Nothing typed, or no Terminal to type at, is an empty answer.
+trim_answer() {
+    answer=${answer#"${answer%%[![:space:]]*}"}
+    answer=${answer%"${answer##*[![:space:]]}"}
+}
+ask() {
+    answer=""
+    printf '%s' "$1"
+    IFS= read -r answer || true
+    trim_answer
+}
+
+# Asks a question whose answer is yes or no; true for yes, which Return alone gives too.
+yes_unless_no() {
+    ask "$1 [Y/n]: "
+    case "$answer" in
+        [Nn] | [Nn][Oo]) return 1 ;;
+    esac
+    return 0
+}
+
+# What may be written, between quotes, into the settings file as the brain's address and as
+# this Mac's name there: nothing which could end the quotes. A name is as the settings page
+# takes one. Bytes, rather than whatever letters the locale counts as a to z.
+good_address() {
+    local LC_ALL=C
+    case "$1" in
+        "" | *[!]A-Za-z0-9._:[-]*) return 1 ;;
+    esac
+}
+good_name() {
+    local LC_ALL=C
+    case "$1" in
+        "" | -* | *- | *[!a-z0-9-]*) return 1 ;;
+    esac
+}
+
+# What the settings file has under backend for the setting given (address or satellite),
+# without its quotes; nothing, and 1, if the file or the setting isn't there.
+setting_now() {
+    local key="$1" line section="" value
+    [ -f "$settings" ] || return 1
+    while IFS= read -r line || [ -n "$line" ]; do
+        # A line which starts at the margin and isn't a comment starts a section.
+        case "$line" in
+            backend:*) section=backend; continue ;;
+            "" | " "* | "#"*) ;;
+            *) section=other; continue ;;
+        esac
+        if [ "$section" = backend ]; then
+            value=${line#"${line%%[! ]*}"}
+            case "$value" in
+                "$key":*)
+                    value=${value#"$key":}
+                    value=${value#"${value%%[![:space:]]*}"}
+                    value=${value%"${value##*[![:space:]]}"}
+                    case "$value" in
+                        \"*\") value=${value#\"}; value=${value%\"} ;;
+                        \'*\') value=${value#\'}; value=${value%\'} ;;
+                    esac
+                    printf '%s' "$value"
+                    [ -n "$value" ]
+                    return ;;
+            esac
+        fi
+    done < "$settings"
+    return 1
+}
+
+# Writes the brain's address and this Mac's name for it into the settings file. With no file,
+# the whole of it, as install.sh would: those two and a key press instead of a wake word. With
+# one, only those two lines change, each where it stands, or are added under backend, laid
+# out as the lines there are, so every other setting of this Mac's stays as it was. Returns 2,
+# writing nothing, for a file whose backend is all on one line, which the shell can't rewrite.
+write_settings() {
+    local address="$1" name="$2" temporary line section="" lead rest indent="" has_address=no has_name=no has_backend=no
+    if [ ! -f "$settings" ]; then
+        (
+            umask 077
+            printf 'backend:\n  address: "%s"\n  satellite: "%s"\nsatellite:\n  trigger: "push_to_talk"\n' "$address" "$name" > "$settings"
+        ) || return 1
+        return 0
+    fi
+    if grep '^backend:[[:space:]]*[^[:space:]#]' "$settings" > /dev/null; then return 2; fi
+    # How backend's lines are laid out, and which of the two it has.
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            backend:*) section=backend; has_backend=yes; continue ;;
+            "" | " "* | "#"*) ;;
+            *) section=other; continue ;;
+        esac
+        if [ "$section" = backend ]; then
+            lead=${line%%[! ]*}
+            if [ -z "$indent" ] && [ -n "$lead" ] && [ "$lead" != "$line" ]; then indent="$lead"; fi
+            rest=${line#"$lead"}
+            case "$rest" in
+                address:*) has_address=yes ;;
+                satellite:*) has_name=yes ;;
+            esac
+        fi
+    done < "$settings"
+    if [ -z "$indent" ]; then indent="  "; fi
+    temporary=$(mktemp "$settings.XXXXXX") || return 1
+    section=""
+    {
+        while IFS= read -r line || [ -n "$line" ]; do
+            case "$line" in
+                backend:*)
+                    section=backend
+                    printf '%s\n' "$line"
+                    if [ "$has_address" = no ]; then printf '%saddress: "%s"\n' "$indent" "$address"; fi
+                    if [ "$has_name" = no ]; then printf '%ssatellite: "%s"\n' "$indent" "$name"; fi
+                    continue ;;
+                "" | " "* | "#"*) ;;
+                *) section=other ;;
+            esac
+            if [ "$section" = backend ]; then
+                lead=${line%%[! ]*}
+                rest=${line#"$lead"}
+                case "$rest" in
+                    address:*) printf '%saddress: "%s"\n' "$lead" "$address"; continue ;;
+                    satellite:*) printf '%ssatellite: "%s"\n' "$lead" "$name"; continue ;;
+                esac
+            fi
+            printf '%s\n' "$line"
+        done < "$settings"
+        if [ "$has_backend" = no ]; then printf 'backend:\n  address: "%s"\n  satellite: "%s"\n' "$address" "$name"; fi
+    } > "$temporary" || { rm -f "$temporary"; return 1; }
+    chmod 600 "$temporary" && mv -f "$temporary" "$settings" || { rm -f "$temporary"; return 1; }
+}
+
+# Writes the password, which is in the variable password and nowhere else, into the password
+# file as the satellite reads it: in place of the one there, if there is one, every other line
+# kept (Feishin's remote control keeps its own password in the same file). By the shell
+# itself, with printf, which is no program, so the password is on no command line; to a file
+# beside it which only this user can read, moved into place, and removed however this ends.
+write_password() {
+    (
+        umask 077
+        temporary=""
+        trap 'rm -f "$temporary"' EXIT
+        trap 'exit 1' HUP INT TERM
+        temporary=$(mktemp "$secrets.XXXXXX") || exit 1
+        written=no
+        if [ -f "$secrets" ]; then
+            while IFS= read -r line || [ -n "$line" ]; do
+                case "$line" in
+                    NOVA_BACKEND_TOKEN=*)
+                        # Only the first, so there is just the one.
+                        if [ "$written" = yes ]; then continue; fi
+                        line="NOVA_BACKEND_TOKEN=$password"
+                        written=yes ;;
+                esac
+                printf '%s\n' "$line"
+            done < "$secrets" > "$temporary" || exit 1
+        fi
+        if [ "$written" = no ]; then
+            printf 'NOVA_BACKEND_TOKEN=%s\n' "$password" >> "$temporary" || exit 1
+        fi
+        mv -f "$temporary" "$secrets"
+    )
+}
+
+# Asks for the password, without showing it, until what is typed could be one or nothing is
+# typed, and writes it. The page makes them of letters, digits, - and _, at least 16, so a
+# quote can't break the file and a copy which lost most of it is caught here rather than by
+# the brain. Sets has_password. The words asked with are the argument.
+ask_password() {
+    local LC_ALL=C
+    while :; do
+        password=""
+        printf '%s' "$1"
+        IFS= read -rs password || true
+        echo ""
+        password=${password#"${password%%[![:space:]]*}"}
+        password=${password%"${password##*[![:space:]]}"}
+        if [ -z "$password" ]; then return 1; fi
+        case "$password" in
+            *[!A-Za-z0-9_-]*) ;;
+            *)
+                if [ ${#password} -ge 16 ]; then
+                    if ! write_password; then
+                        password=""
+                        stop_with "Couldn't write the password to $secrets. Nothing else was changed: run this again."
+                    fi
+                    password=""
+                    has_password=yes
+                    return 0
+                fi ;;
+        esac
+        echo "  That isn't the whole password: it's at least 16 letters, digits, '-' and '_', as the settings page shows it."
+    done
+}
+
+# Asks for the brain's address, and for this Mac's name for the brain, until each could be
+# one; Return alone takes the one given, which is what is there now or what most have. Sets
+# address and name.
+ask_address() {
+    while :; do
+        ask "  The brain's address, as name:port on your tailnet [$1]: "
+        address="${answer:-$1}"
+        if good_address "$address"; then return 0; fi
+        echo "  An address is the brain's name and port, like nova:10400."
+    done
+}
+ask_name() {
+    while :; do
+        ask "  This Mac's name for the brain, which no other computer of yours has [$1]: "
+        name="${answer:-$1}"
+        if good_name "$name"; then return 0; fi
+        echo "  A name is lower-case letters, digits and hyphens, like mac or study-mac."
+    done
+}
+
+# Writes address and name, or ends the install saying why they weren't.
+save_settings() {
+    local status=0
+    write_settings "$address" "$name" || status=$?
+    if [ "$status" = 2 ]; then
+        stop_with "$settings isn't laid out as Nova writes it, so the brain's address and this Mac's name weren't written. Put them there by hand, under backend, as address and satellite, then run this again. $1"
+    elif [ "$status" != 0 ]; then
+        stop_with "Couldn't write the brain's address and this Mac's name to $settings. $1"
+    fi
+}
+
+# The questions: where the brain is, what it is to call this Mac, and the password it gave.
+# What an earlier install has is kept at Return, and a new one taken only if asked for.
+ask_about_the_brain() {
+    echo "Nova on this Mac works through your brain. Two things first:"
+    echo "  - The brain must be running Nova at least as new as this code. If it may be older, press Update Nova on the settings page first."
+    echo "  - Tailscale must be on and signed in on this Mac."
+    echo ""
+    address=$(setting_now address || true)
+    name=$(setting_now satellite || true)
+    if [ -n "$address" ] && [ -n "$name" ] && yes_unless_no "This Mac is set to reach the brain at $address, as $name. Keep that?"; then
+        :
+    else
+        ask_address "${address:-nova:10400}"
+        ask_name "${name:-mac}"
+        if ! mkdir -p "$config" || ! chmod 700 "$base" "$config"; then
+            stop_with "Couldn't make Nova's settings folder, $config. Nothing was installed."
+        fi
+        save_settings "Nothing was installed."
+    fi
+    has_password=no
+    if grep '^NOVA_BACKEND_TOKEN=.' "$secrets" > /dev/null 2>&1; then has_password=yes; fi
+    if [ "$has_password" = yes ] && yes_unless_no "This Mac already has a password for the brain. Keep it?"; then
+        return 0
+    fi
+    has_password=no
+    echo "This Mac's password comes from the brain. On the settings page, under Satellites, add a satellite called $name: the page shows its password once. For one the brain already knows, press New password beside it."
+    if ! mkdir -p "$config" || ! chmod 700 "$base" "$config"; then
+        stop_with "Couldn't make Nova's settings folder, $config. Nothing was installed."
+    fi
+    ask_password "  The password (not shown as it's typed; Return alone leaves it for later): " || true
+}
+
+# Tries the brain's address and this Mac's password against the brain, with the one command
+# for it, run as its own report says: by the install's own Python, from the code folder, with
+# the settings folder named as the launcher names it, and no arguments. It prints one sentence,
+# shown as it is, and its exit status says which of the three the brain turned down: that one
+# is asked for again and tried again, until the brain takes it or Return alone leaves it.
+# A status it doesn't name (code from before the command was written has none, and ends 1)
+# never stops an install.
+try_the_brain() {
+    local said status
+    while :; do
+        status=0
+        said=$(cd "$app" && NOVA_CONFIG="$config" "$app/venv/bin/python3" -m voice_assistant.pairing 2> /dev/null) || status=$?
+        case "$status" in
+            0)
+                echo "$said"
+                return 0 ;;
+            3)
+                echo "$said"
+                stop_with "Nova is installed, but it isn't started, as its settings or its password couldn't be read back: the line above says which."
+                ;;
+            4 | 5)
+                echo "$said"
+                while :; do
+                    ask "  The brain's address (Return alone leaves it as it is): "
+                    if [ -z "$answer" ]; then break 2; fi
+                    if good_address "$answer"; then break; fi
+                    echo "  An address is the brain's name and port, like nova:10400."
+                done
+                address="$answer"
+                save_settings "Nova is installed, and looks for the brain where it did." ;;
+            6)
+                echo "$said"
+                while :; do
+                    ask "  This Mac's name for the brain (Return alone leaves it as it is): "
+                    if [ -z "$answer" ]; then break 2; fi
+                    if good_name "$answer"; then break; fi
+                    echo "  A name is lower-case letters, digits and hyphens, like mac or study-mac."
+                done
+                name="$answer"
+                save_settings "Nova is installed, under the name it had." ;;
+            7)
+                echo "$said"
+                ask_password "  The password (not shown as it's typed; Return alone leaves it as it is): " || break
+                ;;
+            *)
+                echo "Couldn't try the brain's address and the password, so they are left as they were given."
+                return 0 ;;
+        esac
+    done
+    echo "Left as it is. Nova keeps trying the brain, and its icon says so while it can't reach it."
+}
+
 # Whether an update the brain sent is being installed right now, by the update agent of the
 # id the Nova.app here goes by.
 update_running() {
@@ -161,6 +481,9 @@ if update_running; then
     stop_with "Nova is installing an update on this Mac right now. Give it a few minutes, then run this again. Nothing was changed."
 fi
 
+step "The brain"
+ask_about_the_brain
+
 step "Installing"
 was_running=no
 if nova_running; then
@@ -184,13 +507,17 @@ if ! printf '%s\n' "$commit" > "$app/COMMIT"; then
     stop_with "Couldn't note which version was installed, in $app/COMMIT, so Nova can't be updated from the settings page. Run this again."
 fi
 
-step "Starting Nova"
-# Read as the satellite reads it: a line which gives the password, and isn't empty.
-if ! grep '^NOVA_BACKEND_TOKEN=.' "$secrets" > /dev/null 2>&1; then
+if [ "$has_password" != yes ]; then
+    echo ""
     echo "Nova is installed, but it isn't started: this Mac has no password for the brain yet."
     echo "Run this again when you have it."
     exit 0
 fi
+
+step "Trying the brain"
+try_the_brain
+
+step "Starting Nova"
 if ! start_nova_checked "$bundle"; then
     stop_with "Nova is installed, but it didn't start. Open Nova in your Applications folder; if nothing happens, $base/data/logs/launcher.log says why."
 fi
