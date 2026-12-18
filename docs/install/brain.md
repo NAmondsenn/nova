@@ -1,39 +1,102 @@
 # The brain
 
-Nova is installed in two roles, from the same clone of the repository. Set the brain up first, then each satellite. Both are done with `setup.sh`, which asks a few questions as it goes and is safe to run again - anything already set up is left alone, and each step says whether it was done (✓), skipped (–) or needs you (✗). The role is kept in `~/.config/nova/role`, so `update.sh` and a later `setup.sh` know which it is.
+This page takes a new Debian 13 machine to a running brain with its settings page open on your phone or laptop.
 
-The brain is a container (or any machine) running Debian, with Python 3.13 and about 4GB of memory, on your tailnet. It needs an [Anthropic API key](https://console.anthropic.com/) and, for Spotify, Spotify Premium and a [Spotify app](https://developer.spotify.com/dashboard) for its client ID and secret, with `http://127.0.0.1:8888/callback` as its redirect URI. It has no microphone or speaker, and nothing outside your tailnet can reach it - unless you serve the settings page through Nginx Proxy Manager, which opens a port on the brain to your whole network: anything there but NPM gets a bare 403, and through NPM the page needs its password (see [At an address of your own, through Nginx Proxy Manager](../settings-page.md#at-an-address-of-your-own-through-nginx-proxy-manager)).
+## Before you start
 
-The brain never runs as root. Make it a user of its own (here `nova`, with no sudo), clone the repository as that user, and run the setup as root, from outside or inside the container - root does only the system steps (packages, the service), and everything else, including the packages in `venv/`, the models, and the settings and keys in that user's `~/.config/nova`, is done as the user who owns the clone. It refuses a clone owned by root.
+- A machine that fits [What you need](../requirements.md): Debian 13 on x86-64, with systemd, and a way to be root on it.
+- [Tailscale](tailscale.md) installed and signed in on it, with HTTPS certificates switched on for your tailnet.
+- Your Claude API key, and the login you signed in to Tailscale with.
 
-```bash
-runuser -u nova -- git clone https://github.com/NAmondsenn/nova.git /home/nova/nova
-cd /home/nova/nova
-bash setup.sh --brain          # as root
-```
+Everything here is typed on the brain, as root.
 
-In order, it:
+## Steps
 
-1. Checks this is Debian with Python 3.11 or newer - though the exact versions in step 2 are for Python 3.13, which Debian 13 has.
-2. Installs the system packages (ffmpeg among them), makes a Python environment in `venv/`, and installs the Python packages - the exact versions in `requirements-backend.txt`.
-3. Asks for the assistant's name, wake word and Spotify speaker name, saving any you change to `~/.config/nova/config.yaml`.
-4. Asks for your API keys and writes them to `~/.config/nova/.env`, readable only by you. An existing one is left as it is.
-5. Downloads Piper, the voice (`en_US-hfc_female-medium`), the Nemotron speech-to-text model and Parakeet (a second, small one, asked when Nemotron hears nothing in a lone word such as "Pause.") into `models/`. They're checked against pinned SHA-256 hashes, so a tampered download stops setup rather than being run. Nemotron needs about 1.5GB free, and Parakeet about 400MB more - without room for Parakeet, or the internet to fetch it, setup carries on without it. `models/` can be a link to a folder somewhere with more room, and everything follows it. openWakeWord's own models (the brain uses one for its voice activity check) are fetched by its package, into `venv/`, with no hash check of Nova's.
-6. Installs the brain as the `nova-backend` system service, which runs as that user and starts at boot, and starts it.
+1. Become root: log in as root, or run `su -` or `sudo -i`.
+2. Install what the next steps need:
 
-Then let each satellite in, by its machine's name: on the settings page (see [The settings page](../settings-page.md)), under Satellites, type it in and Add a satellite. The page shows a password for it once, so keep it for the satellite's setup. Without the page, `add-satellite` does the same, printing the password - run it as the brain's user, not root, as the passwords are kept in that user's `~/.config/nova/satellites.json`, which is where the service reads them.
+   ```bash
+   apt-get update
+   apt-get install -y --no-install-recommends git ca-certificates python3
+   ```
+3. Make a user for Nova to run as. The brain never runs as root.
 
-```bash
-cd /home/nova/nova
-runuser -u nova -- venv/bin/python backend.py add-satellite kitchen
-```
+   ```bash
+   useradd --create-home --shell /bin/bash nova
+   ```
+4. Fetch Nova as that user, from a folder that user can enter (root's own is closed to it):
 
-`remove-satellite NAME` stops letting one in, run the same way, and lets it go straight away if it's connected - as Remove does, under Satellites on the settings page. Its timers, alarms and routines move to the default satellite (the first added, unless another is made the default on the page), and its copy of the alarms is emptied if it's connected. One that isn't keeps its copy for a week, so wipe it or connect it before switching it on.
+   ```bash
+   cd /
+   runuser -u nova -- git clone --branch v1.0.0 https://github.com/NAmondsenn/nova.git /home/nova/nova
+   ```
 
-From here on, anything this README has you run on the brain which reads or writes its settings, keys or data - a `venv/bin/...` command, or a file in `~/.config/nova` or `~/.local/share/nova` - is for the brain's user, not root, whose own folders the service never looks in. Run commands with `runuser -u nova -- `, as above, and edit its files as that user, e.g. `runuser -u nova -- nano /home/nova/.config/nova/.env`. Only `systemctl`, `journalctl`, `tailscale` and the setup and update scripts are for root. Put the brain on your tailnet, where it's reached by its name and port 10400, as `nova:10400` - as root:
+   `v1.0.0` is a release. Put the newest one from [the releases list](https://github.com/NAmondsenn/nova/releases) in its place. git then says "You are in 'detached HEAD' state", which is how fetching a release looks: nothing is wrong. Without `--branch` and the release, the clone gets Nova's newest code, work in progress included.
+5. Run set-up:
 
-```bash
-tailscale serve --bg --tcp 10400 tcp://localhost:10400
-```
+   ```bash
+   cd /home/nova/nova
+   bash setup.sh --brain
+   ```
+6. Answer its questions, which are listed below. Each step it finishes is marked ✓, one it skipped –, and one that needs you ✗.
+7. Run the two lines it prints at the end, which let your tailnet reach Nova:
 
-The brain itself only listens on its own machine, so that's the one way in. The brain's own settings and keys, and everything it saves, are in `~/.config/nova` and `~/.local/share/nova` on its machine, and are where the rest of this README says "the brain".
+   ```bash
+   tailscale serve --bg --tcp 10400 tcp://localhost:10400
+   tailscale serve --bg --https=443 http://127.0.0.1:8765
+   ```
+
+   The first is the way in for satellites. The second puts the settings page at the brain's https address. If Tailscale answers either with a link in place of doing it, it is asking you to switch something on for your tailnet: open the link, allow it, and run the line again.
+8. Open the settings page: on a phone or laptop that is on your tailnet, go to the address set-up printed after "The settings page:". It is `https://` and the brain's full name on your tailnet, such as `https://nova.example.ts.net`. Use the full name: the page's certificate is for that, not for the short one. `tailscale serve status` shows it too.
+
+## What set-up asks
+
+Set-up first checks the machine and installs nothing until it passes. Then it asks these, in this order. Pressing Enter takes the answer in square brackets.
+
+| It asks | What to answer |
+|---|---|
+| `Your time zone, e.g. Europe/London or America/New_York` | Asked only on a machine still on UTC. Type your zone, as `timedatectl list-timezones` spells it, and set-up sets it. Enter keeps UTC. On any other zone set-up asks nothing and says which it found: check that it is yours. |
+| `Assistant name` | Enter, for Nova. Another name only changes what Nova calls itself. |
+| `Spotify Connect speaker name` | Enter. It matters only if a Pi is going to be a Spotify speaker, which [Music](../music.md) covers. |
+| `Your Tailscale login` | The login you signed in to Tailscale with: an email address, or `name@github` if you sign in with GitHub. This is who the settings page lets in. Left blank, it lets in nobody yet. |
+| `Anthropic API key` | Paste your Claude API key. Nothing shows as you type or paste. |
+| `Spotify client ID` and `Spotify client secret` | Enter for both, unless you already have a Spotify app. [Music](../music.md) covers it. |
+
+After the time zone it installs the system packages and the Python packages. After the last question it downloads the voice and the speech models, installs the brain as the `nova-backend` service, which starts at boot, and starts it.
+
+It ends with "Done.", where your settings and keys are kept, the two lines of step 7, the settings page's address, how to let a satellite in, and how to watch Nova working. If you left the key or the login blank, a ✗ line there says so and how to add it.
+
+## How to tell it worked
+
+- `systemctl is-active nova-backend` prints `active`.
+- The settings page opens, and above its list is the line "No satellite yet: set one up".
+
+Then add something to talk to: [a Raspberry Pi](pi.md), [a PC](pc.md) or [a Mac](mac.md).
+
+## If something stops you
+
+- **Set-up stops at "Checking this machine".** Its ✗ line says why: it was not run as root, the clone belongs to root (step 4 makes it `nova`'s), python3 is missing (step 2), the Python is not 3.13 or the processor is not x86-64 (the machine is not what Nova needs), or systemd is not running (a Docker container: use a virtual machine or an LXC container). Nothing has been installed yet. Put it right and run step 5 again. A ✗ line that ends in "carrying on" is a warning, not a stop: the machine is not the kind Nova is promised on, and a later step may fail.
+- **Set-up stops at "Models".** It says whether there was too little room or a download failed. Free some room, or check the internet, and run step 5 again: it carries on from what it already has.
+- **The end says Tailscale isn't set up on this machine.** Do [Tailscale](tailscale.md) on the brain, then run step 5 again. The second time it asks nothing and prints the closing lines.
+- **The page says "Tailscale says you are" and a login that "isn't let in".** The page saw you, and that login is not on its list. Add the login it names to the brain's settings, as the `nova` user, then restart Nova:
+
+  ```bash
+  runuser -u nova -- nano /home/nova/.config/nova/config.yaml
+  ```
+  ```yaml
+  settings_page:
+    allow: ["you@example.com"]
+  ```
+  ```bash
+  systemctl restart nova-backend
+  ```
+- **The page does not open at all.** See [Troubleshooting](../troubleshooting.md).
+
+## Good to know
+
+- Set-up is safe to run again. It leaves the settings and keys it already wrote and does not ask for them again.
+- Nova's settings, keys and data belong to the `nova` user, in `/home/nova/.config/nova` and `/home/nova/.local/share/nova`. Edit those files, and run anything under `venv/`, as that user, with `runuser -u nova -- ` in front. Only `systemctl`, `journalctl`, `tailscale` and the set-up and update scripts are root's.
+- `journalctl -u nova-backend -f` shows the brain working.
+- A Claude key left blank at set-up goes in on the settings page, under Keys.
+- A new install follows releases: Update Nova, on the settings page under Updates, brings the newest release and nothing in between. [Updating and removing](../updating-and-removing.md) has the rest.
+- Set-up also runs for an ordinary user with sudo, in a clone that user owns, and Nova then runs as that user. `bash setup.sh --brain --yes` asks nothing and takes every default, which leaves the time zone, the login and the key to you.
