@@ -60,7 +60,6 @@ Smaller fixes from the same review: matching a request against a computer's list
 
 - A satellite given a room-like name ("Bedroom") would take "set the bedroom to 30" as a volume for it.
 - Windows mute at the PC silences Nova's own PC sounds too; alarms ring on the Pi (0026), so they are still heard.
-- Several smaller points were left, listed in the ledger (for example a stale "Also called" name still claiming "go to <name>.com").
 
 **The reason for Windows volume going through the satellite, corrected by check 62.** On 20 November 2026 check 62 read HASS.Agent's `media_player.windows_pc` with the PC on: `volume_level` 0.46, not muted, while Windows was at 47 percent. So HASS.Agent's reading is right now; the 0.0 of 19 November was most likely taken while the PC was asleep or waking. (An earlier read at 01:53 that day, with the PC off, showed `unavailable` and settled nothing.) The satellite path is kept because it works, reads and sets in one step, and does not depend on HASS.Agent or MQTT being up.
 
