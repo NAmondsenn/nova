@@ -494,7 +494,7 @@ def test_proxmox_is_refused_whatever_its_called(make_home):
 
 
 def test_a_machine_is_refused_in_words_of_its_own(make_home):
-    # "I don't lock, unlock or open anything" was said for shutting down PVE2 as well - the
+    # "I don't lock, unlock or open anything" was said for shutting down a Proxmox node as well - the
     # user's call: a machine has its own sentence, and anything with a lock in it the lock's.
     states, registry = _desk_pc("Restart")
     states += [_thing("button.pve2_shutdown", "PVE2 Shutdown"), _thing("lock.shed", "Shed"),
@@ -2767,7 +2767,7 @@ PVE2_SHUTDOWN_ENTRY = _entry("button.pve2_shutdown", "proxmoxve")
 
 
 def test_a_script_refused_for_working_a_machine_says_so(make_home):
-    # The user's call: the lock's sentence is no answer for a script that shuts PVE2 down.
+    # The user's call: the lock's sentence is no answer for a script that shuts a Proxmox node down.
     shuts_down = _config("Lab off", _step("button.press", entity_id="button.pve2_shutdown"))
     home = _scripted(make_home, {"script.lab_off": ("Lab off", shuts_down)}, PVE2_SHUTDOWN,
                      entries=[PVE2_SHUTDOWN_ENTRY])

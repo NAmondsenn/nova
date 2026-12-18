@@ -305,7 +305,7 @@ def test_the_worker_is_closed_once_idle(tmp_path, listeners):
 
 
 def test_onnxruntimes_gpu_search_is_only_logged_as_info(tmp_path, listeners, caplog):
-    # pve2 has no GPU, so onnxruntime says so each time the worker starts. That's expected.
+    # On a machine with no GPU onnxruntime says so each time the worker starts. That's expected.
     gpu = ('[W:onnxruntime:Default, device_discovery.cc:285 GetGpuDevices] Failed to detect '
            'devices under "/sys/class/drm/card1": device_discovery.cc:94 ReadFileContents '
            'Failed to open file: "/sys/class/drm/card1/device/vendor"')

@@ -701,7 +701,7 @@ def test_a_library_out_of_reach_is_listed_again_each_minute_then_carried_on_next
 
 
 class FileOutOfReach(FakeLibrary):
-    """Navidrome which can list its albums but, for a while, not give a song's file: as it starts after pve2 does."""
+    """Navidrome which can list its albums but, for a while, not give a song's file: as it starts after the machine it runs on restarts."""
 
     def __init__(self, albums, failures):
         super().__init__(albums)
@@ -774,7 +774,7 @@ def test_a_song_heard_while_navidrome_is_out_of_reach_is_heard_again_each_minute
 
 
 def test_a_check_with_navidrome_gone_pauses_with_its_queue_and_carries_on_next_time(make_check, store):
-    # As after pve2 restarts, with the brain up before Navidrome: no song is used up, and the
+    # As after the home server restarts, with the brain up before Navidrome: no song is used up, and the
     # check isn't called finished.
     ears = FakeEars({song: UNREACHABLE for song in ("a1", "b1", "c1", "d1", "e1")})
     check = make_check(ears=ears)
