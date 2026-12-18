@@ -1,7 +1,7 @@
 # What the tests and ruff need, and nothing else: tests/conftest.py stands in for the
 # hardware and network packages, so the whole of requirements.txt isn't wanted. GitHub's
-# checks (.github/workflows/checks.yml) install exactly this file, and the README's
-# "Developing" section points here, so there is one list to keep.
+# checks (.github/workflows/checks.yml) install exactly this file, and docs/development.md
+# points here, so there is one list to keep.
 #
 # pytest and ruff apart, pinned to what the brain and the Pi run (requirements-backend.txt,
 # requirements.lock).

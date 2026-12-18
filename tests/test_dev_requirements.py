@@ -70,7 +70,7 @@ def test_every_package_the_tests_import_is_listed_or_stood_in_for():
     assert REAL_ONE_NEEDED <= listed, f"Not in requirements-dev.txt: {REAL_ONE_NEEDED - listed}"
 
 
-def test_the_checks_on_github_and_the_readme_install_from_the_one_list():
+def test_the_checks_on_github_and_the_development_guide_install_from_the_one_list():
     command = "pip install -r requirements-dev.txt"
     assert command in (ROOT / ".github" / "workflows" / "checks.yml").read_text()
-    assert command in (ROOT / "README.md").read_text()
+    assert command in (ROOT / "docs" / "development.md").read_text()
