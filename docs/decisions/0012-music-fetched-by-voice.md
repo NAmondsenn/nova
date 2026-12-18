@@ -80,3 +80,14 @@ What the user wants, in his words: "hey nova play ...., then if its not download
 **Tests** fake SoulSync and Navidrome, as they fake Home Assistant now. Nothing in the repository names the user's hosts or holds a key.
 
 **Hardware.** None. The brain only sends a few small HTTP requests while a download is waiting.
+
+## Hand checks
+
+The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.
+
+- "Download" a song, by its artist: a beep and that it's requested, later that it has been downloaded, and it isn't played: failed 12 November 2026 (the songs never reached the library), mended, and seen working in use the same evening. Kept in the release checklist as M3.
+- "Play" something Navidrome doesn't have: Nova offers to download it; "thanks" requests nothing, and "yes" requests it: never run. Kept in the release checklist as M3.
+- A song you already have is not requested again; an album you have some of downloads the rest, and one you have whole says so; an album you have only clean offers the explicit one: never run.
+- "Download everything by" an artist is refused: never run.
+- An album downloads, or says how many of its songs came down within 30 minutes: never run.
+- With the satellite switched off before a download ends, its outcome comes to your phone: never run.

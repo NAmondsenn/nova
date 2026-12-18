@@ -182,3 +182,15 @@ The user picked the second on 13 November. For the wording, Claude says every an
 **Hardware.** None. The brain reads one sensor every 30 seconds, and a football answer is one more call to Claude.
 
 **Order of work.** Two plans: Home Assistant's side (2 and 3), kept with the user's Home Assistant configuration, and Nova's side (4 to 10), here. Home Assistant's is deployed first; then the brain; then the hand checks, which need a match in play.
+
+## Hand checks
+
+The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.
+
+- A followed team's next match, the table and a result, answered from Home Assistant in your own time: not on record.
+- Who's left in a cup, next week's matches, the stadium, and the odds or that none are listed: not on record; the odds' words were seen working on 16 November 2026.
+- Following and unfollowing a team by voice, shown on the settings page within a minute: not on record.
+- Adding and removing a team on the settings page, and switching its Goals off and on: seen in use on 16 November 2026, not run as written.
+- The 15-minute warning, goals, half time, the second half and full time, each said within about two minutes: partly run: on 16 November 2026 each came once, but no goal has been heard said on record.
+- "Is" a followed team "playing?" is answered by Nova, with nothing sent to Assist: not on record.
+- With Home Assistant's football sensor unavailable for six minutes, a question says football can't be had right now, and nothing is announced: never run.

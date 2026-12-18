@@ -30,3 +30,10 @@ What a look on 16 November showed, all read-only:
 - A match to come in an answer to a question (never the sensor), taken from a day's scoreboard, carries `odds` where ESPN lists them or `no_odds: true` where it lists none; a match from a team's schedule alone carries neither.
 
 **Not in this round.** The Women's Super League's name; a match that ended past midnight with no team named; BBC Sport's older months.
+
+## Hand checks
+
+The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.
+
+- "Who won the Euros?": the last European Championship's final and who won it: passed 16 November 2026.
+- Who's left in a cup asked for by another of its names: passed 16 November 2026.

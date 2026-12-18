@@ -65,3 +65,18 @@
 - **Stale Unsure entries.** A song which gets a verdict that isn't clean or unsure (explicit, too few swears, a settled not judged), or his word, is taken off the Unsure list, and a check does the same for a song whose stored verdict is already explicit or too few (Love Bomb and Different Species were re-judged explicit but stayed listed).
 - **Another version or mix.** A gapped explicit release beside an edited release which is related but doesn't match (Ice Melts) says nothing, so the ear decides, rather than clean (section 1 and Builder's choices).
 - **Put back leaves a trace.** A put back song always gets an entry on the page, "put back on his word", with the tries' copies named when there are any.
+
+## Hand checks
+
+The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.
+
+- A download that lands clean is judged before anything is said, its clean copy is held, and the explicit copy is announced; one that lands explicit is announced about half a minute after it lands: not on record.
+- A song that only ever comes down clean is left out with its reason, and no copy of it stays in the library: not on record.
+- A fetch again that never lands leaves the song out with its reason, the original held and the request off SoulSync's wishlist: not on record.
+- The brain restarted in the middle of a swap carries the swap on: not on record.
+- Put back returns a left-out song and its lyrics to the library, and the next check leaves it there; Put back over a file already in its place moves nothing: not on record.
+- A song left out for 30 days is asked for again by the nightly check: not on record.
+- A song listed as unsure, then judged explicit, leaves the Unsure list at the next check: not on record.
+- Another version or mix of a song is no longer judged clean by the comparison: not on record.
+- Put back on a song none of whose tries brought a copy lists it as put back on your word, and the weekly note doesn't count it: not on record.
+- The first check after this release compares the songs heard before, a few seconds each, without listening to them again: not on record.

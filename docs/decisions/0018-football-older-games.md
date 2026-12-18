@@ -39,3 +39,11 @@ What a look on 16 November showed, all read-only:
 - `shell_command.football_ask` takes `against` (a team's name), for `what` = `match` only. The `match` answer, asked with `against`, carries `seasons` (an integer from 1 to 6: how many seasons were looked through) and `against` (the other team as found, shaped as `team` is: `id`, `name`, `full_name` where it differs, `followed`), with `match` only where one was found; `unknown` lists `against` where that team isn't found. Asked with a `date`, `against` is not used.
 
 **Not in this round.** Head-to-head records ("how many times have they won"); seasons further back than five; BBC Sport's older months.
+
+## Hand checks
+
+The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.
+
+- When two teams last played, and what happened that time: seen working on 16 November 2026.
+- A match on a named day well in the past, with its year said: seen working on 16 November 2026.
+- Two teams that haven't met in six seasons, a national side, and the same team named twice: seen working on 16 November 2026.

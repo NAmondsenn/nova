@@ -66,3 +66,35 @@ The rest was left to me and is his to overturn.
 **Since.** [0041](0041-nova-on-the-mac-as-an-app.md) makes the Mac's menu-bar app to this shape: the same menu (with "Start at login"), icon states and shortcut, through `app_menu.py` and `shortcut.py`, drawn by Mac modules of its own.
 
 **Since** (14 December 2026, before 1.0.0). "No icon when it can't start" is gone: for a stranger installing it, a Nova with no password yet is the first thing that can go wrong, and it showed nothing at all, for ever. His ruling: "a grey icon's fine". A satellite stopped by its settings (no password, no address for its brain, a mistake in the settings file) now puts up the grey icon in the satellite's place: the hover and the menu's first line say what and name the file ("Can't start. No password in ..."), and the menu is only that, Restart Nova and Quit. It stays up until one is chosen, so the launcher is never part way through its five-minute wait when the file has been put right. The tray still lives in the satellite, not the launcher: the stand-in is a few lines beside the satellite's start (`CantStart` in `satellite.py`), drawn by the same `Tray` and `app_menu.py`. The one sentence is in the satellite's own log too. A message box is kept only for where no icon can be drawn: when the satellite stops because its icon couldn't be shown (exit code 78), or fails fast three times in a row (a broken install, which dies before any of Nova's code runs), the launcher shows one box in its whole run (`MessageBoxW` on the PC, CoreFoundation's alert on the Mac; never a notification, which macOS would show as a script's and ask permission for): the last line the satellite wrote, where its log is, and that Nova tries again within five minutes. It is shown from a thread of its own, so the launcher never waits for OK, and it is not brought to the front, so it takes no key meant for a game or for typing.
+
+## Hand checks
+
+The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.
+
+- The first deploy of the app: passed 21 November 2026; run once at the build, and the installer has replaced it.
+- "Shortcut to listen" on the page, and what it refuses: never run.
+- The tray icon, sharp on a dark taskbar and a light one: passed 26 November 2026 for the icon; another scaling and the light taskbar are not on record.
+- The menu, opened by either click and closed by Escape: passed 26 November 2026. Kept in the release checklist as C1.
+- Listen from the menu: passed 26 November 2026.
+- Play or pause and Next song from the menu: passed 26 November 2026.
+- Mute the microphone from the menu, by hand, and its time running out: partly run: the menu passed 26 November 2026; the hour's test found a fault, which was mended, and it hasn't been run again.
+- The icon's three states: not on record.
+- Open the settings page from the menu: not on record.
+- Restart Nova on this computer: not on record.
+- Quit, after which nothing starts it again: not on record. Kept in the release checklist as C7.
+- The icon back after Windows Explorer restarts: never run.
+- Ctrl+Alt+N with Notepad in front: passed 26 November 2026. Kept in the release checklist as C2.
+- Changing the shortcut on the page, with no restart: never run.
+- The shortcut inside a game: never run.
+- A shortcut another program holds is said so on the page: never run.
+- The volume mixer says Nova: passed 26 November 2026.
+- Task Manager says Nova: passed 26 November 2026.
+- Windows' media pop-up says Nova: seen on 19 November 2026, before the app; not run as written.
+- The microphone notice says Nova: not on record.
+- The Start menu's Nova while it runs opens the settings page: never run.
+- The Start menu's Nova after Quit starts it: never run. Kept in the release checklist as C7.
+- Start with Windows off and on, across a sign-out: never run. Kept in the release checklist as C8.
+- A deploy over a running Nova and over one that was quit: partly run: over a running Nova many times; over one that was quit, never. The installer has replaced the deploy.
+- The PC's log after a day and a sleep: never run.
+- One approval at the PC from inside the app: passed 22 November 2026.
+- The approval's polish: one tap on the phone, the PC's prompt closing when the phone answers, Hello's Cancel, a failed finger, and the log's short ids: partly run: the phone's one tap passed 22 November 2026; the rest are not on record.

@@ -66,3 +66,12 @@ For the card, the window is a number in Home Assistant's package (see 6), not a 
 **Not in this round.** Tables, rounds or "who's left" for a competition only BBC carries (the National League North table, who is left in the FA Trophy); asking about such a competition by name; odds, grounds and line-ups for BBC matches; BBC for anything ESPN already lists; scorers.
 
 **Must not happen.** A followed team going quiet, being called unavailable, or the card emptying, because BBC is down. A match listed twice. A BBC score said as current from an old copy. Nova announcing half time or full time from a BBC label nobody has seen.
+
+## Hand checks
+
+The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.
+
+- A team's starting eleven within an hour of kick-off, and earlier in the day when they usually come: never run by voice.
+- A lower-league team's next match from BBC Sport, a league match as well as cup ties: seen working on 15 November 2026, not run as written.
+- A live lower-league match on the card, and a goal in it announced: never run.
+- The card shows a match within 14 days when there's none today or tomorrow: never run.

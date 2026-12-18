@@ -19,3 +19,9 @@
 **Hardware.** None of this is shaped by hardware.
 
 **Since.** [0031](0031-windows-media-controls.md) shows Nova's music in Windows' media controls, so HASS.Agent's player showed it too and Nova's own music at the PC raised the wake word for the satellites in its room; music in Feishin ([0046](0046-music-in-feishin.md)) did the same. A player showing the song a satellite's own player has (Nova's or Feishin's, playing or paused), or the song Spotify's player on a satellite's speaker shows, is now Nova's own music too, compared by title. A film or a video on that computer still counts. One thing can't be told apart: HASS.Agent's player follows one of Windows' media sessions at a time, so while a film and Nova's music play on the computer together and it follows the music, the film isn't seen.
+
+## Hand checks
+
+The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.
+
+- With something playing in the satellite's room, the brain's log says its wake word needs the higher confidence, and the usual one once it stops; "Hey Nova, what time is it?" and "Hey Nova, stop" still work, and a line from the video that wakes it is ignored without a word: passed 8 November 2026, apart from the ignored line, which wasn't seen, as the voice check stopped the film's words first. Kept in the release checklist as S8.

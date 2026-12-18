@@ -77,3 +77,23 @@ For the calendar there was one sensible way: Google's own `events.delete` and `e
 - With repeat-all on, the first song of the queue has no "last song", though the last one plays before it.
 
 **Hardware.** None shapes this.
+
+## Hand checks
+
+The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.
+
+- "Add this to" a playlist, to two at once, by a name said slightly wrong, with the song paused, "the last song", and with nothing playing: passed 20 November 2026. Kept in the release checklist as M4.
+- Adding a song already on the playlist says so: passed 20 November 2026.
+- Adding to a playlist you don't have offers to make it, with the song that was playing when asked: passed 20 November 2026.
+- Playlists SoulSync remakes are refused, and nothing is changed with SoulSync off: passed 20 November 2026; the half for a playlist SoulSync mirrors can't be run without one.
+- "Take this off" a playlist takes every copy off: passed 20 November 2026. Kept in the release checklist as M4.
+- "Make a playlist called" a name, and adding to a new one: passed 20 November 2026.
+- "Like this" and "unlike this": passed 20 November 2026. Kept in the release checklist as M4.
+- "Undo that" after each, and across two satellites in one room: passed 20 November 2026. Kept in the release checklist as M4.
+- Cancelling an event (which asks your OK since decision 0037), the refusals for a calendar Nova may only read and for someone else's invite, and a cancel heard run together: passed 20 November 2026, apart from the run-together cancel, which added an event, was mended the same day, and hasn't been run again.
+- Two events of one name: Nova lists both and asks which: passed 20 November 2026.
+- Moving an event keeps its length, its day when only a time is said, and an all-day event all day: passed 20 November 2026. Kept in the release checklist as H3.
+- Renaming an event keeps its time and reminders: passed 20 November 2026.
+- "All of them" on a repeating event and on separate events of one name, with their limits: failed 20 November 2026 on separate events, mended, and passed the same day.
+- "Undo that" after each calendar change puts it back as the same event: passed 20 November 2026. Kept in the release checklist as H3.
+- Adding events that repeat, by weekday, count, end date and month: passed 20 November 2026.

@@ -29,3 +29,9 @@ What a look on 16 November showed, all read-only:
 - The `match` answer asked with `against` or a `date`, for a followed team whose league matches come from BBC Sport, may carry `bbc_since` (YYYY-MM): BBC Sport's month pages were read back to that month.
 
 **Not in this round.** Nothing of the seven is left.
+
+## Hand checks
+
+The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.
+
+- "What happened in the match?" the morning after a followed team's evening match, with no team named: never run by voice.

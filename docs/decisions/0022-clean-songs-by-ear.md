@@ -93,3 +93,12 @@ What the user wants, in his words: the explicit versions in his library, judged 
 **Tests** fake Navidrome, SoulSync, LRCLIB, the worker and the file system (temporary folders), as 0012's tests do. Nothing in the repository names the user's hosts or holds a key. The model itself isn't loaded in tests.
 
 **Hardware.** pve2 has no GPU, so listening runs on its processor: about 35 s for a 2-minute song on two cores, so a first library check of about 400 songs takes three to four hours, and each download is about half a minute later to be called downloaded. A GPU in the planned AI machine would make both a matter of seconds. The worker's own Nemotron needs about 1 GB of memory while it runs; the brain's container has 4 GB, about 2.8 GB free.
+
+## Hand checks
+
+The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.
+
+- On the settings page, under Music, Check the library counts up with nothing said aloud; Stop ends it after the song it's on; a second run checks only new or changed songs; clean songs are sorted into their lists with a reason; with Navidrome off part way it pauses, and Carry on goes on from there: partly run: the check ran on 17 November and 1 December 2026; Stop, the pause and Carry on are not on record. Kept in the release checklist as M7.
+- The holding folder's count on the page, and once you empty it by hand, that nothing waits: never run.
+- The nightly check runs at its time with nothing said or sent, and a time set over an hour gone starts none that night: partly run: the nightly check has run since 20 November 2026; the time over an hour gone was never run.
+- The weekly note comes once to your phone at its time, and a tap opens the settings page: never run.

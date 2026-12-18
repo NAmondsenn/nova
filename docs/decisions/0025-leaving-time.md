@@ -99,3 +99,9 @@ Made during the build, which the design didn't have:
 **Tests** fake Home Assistant and the calendar, with a clock the tests set: each answer and each reason for refusing one, the apostrophe, the place begun "my ", a word for an activity with no zone, an entity's id as a place, a day asked about, the cap across a month's end, the forecast, the reminder and a yes, each of the watcher's moves and each reason for ending it, a clock change, a restart mid-watch, and the guard's refusals. Nothing in the repository names a real place or holds a key.
 
 **Hardware.** None shapes this: a lookup is one call to Home Assistant and a pass of the watcher is a read of a file. A misheard place name is the speech model's, which pve2's lack of a GPU limits; zone names are few and a mishearing is said back, so it is caught by ear.
+
+## Hand checks
+
+The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.
+
+- "What time do I leave for work?": the next event, the drive and a time to leave by, and "yes" sets the reminder; the walk to a place; a place with no zone; the Journeys settings; Google's count of requests: partly run: the leaving time and its reminder passed 18 November 2026; the rest are not on record. Kept in the release checklist as H7.

@@ -43,3 +43,19 @@
 **Deploying.** Pushing main, the brain's pull and the restart of `nova-backend` wait for his word, each as a named job. Only the brain needs the new code. List the brain's Wrapped folder first (check 230). The first Wrapped which can have days and hours is December's, made at Nova's first look after 00:35 on 1 January (it looks once an hour), and only if this is on the brain by then: SoulSync's windows move on, and filling in later only reaches what Navidrome has, the covers and the songs.
 
 **By hand.** The checks are in the release checklist, under The Wrapped (230 to 240). Before deploying, the brain's folder of Wrapped is listed, and each one's pictures run from 0 to n-1 with no twins. On his phone, from the notification's link: the opening card waits for a tap and nothing sounds before it; each card's song plays and changes with a short fade; the guess is silent until answered, then the top song plays; mute is remembered after a reload, and pause stops the story and the sound at once; a back tap and a swipe both go back, and quick taps hand over with no flash; Save image opens the share sheet, closing it shows no message, and on a computer it downloads; an old Wrapped plays through with its covers; the other Wrapped on the summary scroll by finger; and the motion is smooth. In Safari on his Mac, a clip plays.
+
+## Hand checks
+
+The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.
+
+- The saved Wrapped's pictures are numbered with no gap or twin before the change: not on record.
+- It opens on its first card and waits, with nothing sounding, until a tap starts it: not on record. Kept in the release checklist as M9.
+- Each card's song plays and changes with a short fade: not on record. Kept in the release checklist as M9.
+- The guess card waits for an answer and says whether it was right: not on record.
+- Mute and pause, and pausing by itself when you switch away: not on record.
+- Going back a card, and quick taps forward: not on record.
+- Save image on a phone and on a computer: not on record.
+- The other saved Wrapped listed on the summary, and scrolled by finger: not on record.
+- A Wrapped made before this change, filled in with its covers: not on record.
+- Safari plays its songs: not on record.
+- The motion stays smooth on a phone: not on record.

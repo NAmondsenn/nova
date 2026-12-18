@@ -53,3 +53,26 @@ Feishin 1.16 and later has a remote control (Settings, Window, Remote): a WebSoc
 **His hands.** Turning on Remote control in Feishin on the PC and the Mac with a username and password, and putting those in each satellite's `.env` (the set-up section says how). Updating Feishin on the Mac to 1.16 or later if it is older. Switching each computer to Feishin on the page once it is live.
 
 **Hardware.** None: Feishin decodes on the computer, so the brain no longer decodes or streams music for those satellites.
+
+## Hand checks
+
+The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.
+
+- Each computer's "Play music in" row, and what it says when Feishin's password is missing: not on record.
+- Music asked for by voice plays in Feishin's own queue, and Nova's player stays silent: not on record. Kept in the release checklist as M8.
+- The media keys act on Feishin, and the tray's Play or pause and Next song are greyed: not on record.
+- "What's playing", "skip", "pause" and "go back" for a song started in Feishin by hand: not on record.
+- Adding to a playlist, taking off and liking a song playing in Feishin: not on record.
+- Asking Nova something pauses Feishin and brings it back: not on record.
+- A conversation keeps Feishin paused until it ends: not on record.
+- Moving music between a satellite and Feishin, both ways: not on record.
+- Moving a long queue: not on record.
+- Feishin closed is opened by itself: not on record.
+- Feishin's remote control off, or a wrong password, is said plainly: not on record.
+- Music asked for just after Nova starts: not on record.
+- "Skip" and "go back" while Nova is talking: not on record.
+- "Turn the music down" sets Feishin's volume: not on record.
+- The same on the Mac, with its media keys: not on record.
+- Two computers on Feishin play only where asked: not on record.
+- Switching back to Nova's own player: not on record.
+- Feishin's login is in no log: not on record.

@@ -48,3 +48,9 @@ The page was thirteen sections stacked in one scroll, with no menu, no search an
 - Arriving by a link to a section, or after a reload inside one, Chrome skips the list on the browser's Back until the page has been tapped: its own rule for history entries made without a tap. "All of Nova" always works.
 
 **Hardware.** None shapes this.
+
+## Hand checks
+
+The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.
+
+- The settings page as a list on a phone: a tap opens a section and the back gesture returns; two changes in two sections are saved by one Save; a search marks what it found; `#music` opens Music; a wide screen shows the list beside the section: passed 19 November 2026 for the list and the save bar on a phone; the search's mark, `#music` and the wide screen are not on record. Kept in the release checklist as P1.

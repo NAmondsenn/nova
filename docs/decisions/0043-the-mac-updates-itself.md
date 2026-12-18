@@ -57,3 +57,24 @@
 **Anti-goals** (a failure even if it works). All of 0040's, and: Nova on the Mac left connected but deaf because macOS dropped the microphone grant, with nothing on the page saying so; a dialog on the Mac (keychain, signing, Allow) while nobody is there, stalling an update; the signing key or its keychain password in the repo, the log, a command line or the chat; a Mac which flips between the certificate and an ad hoc signature without him there.
 
 **Setting it up (his named jobs, in order).** Push `mac-self-update` merged into main, then press Update Nova (the brain, the Pi and the PC go onto it; the Mac still says "Updated by its own deploy"). Then, with him at the Mac, `bash scripts/deploy_mac.sh` from CT 109: it makes the certificate, rebuilds Nova.app with it, and loads the update agent. He allows the microphone, Accessibility and Automation once more; from then on a rebuild keeps them. Then the hand checks, 199 onwards in [the release checklist](../release-checklist.md).
+
+## Hand checks
+
+The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.
+
+- The deploy that set the Mac up to update itself: passed 1 December 2026; run once at the build, and the installer has replaced it.
+- An update with Nova running on the Mac, asking nothing: passed 1 December 2026.
+- The Mac asleep at the press updates itself when it wakes: passed 1 December 2026. Kept in the release checklist as U3.
+- The note for a Mac that has to be allowed its permissions again: never needed, as the Mac never fell back to it.
+- Nova quit at the press updates once it is opened again: passed 1 December 2026.
+- A conversation at the Mac holds its update: passed 1 December 2026 by the brain's hold; the Mac's own marker wasn't seen.
+- The Mac's row in each of its states: passed 1 December 2026.
+- No secret in the Mac's update log, the brain's log or the Mac's list of processes: passed 1 December 2026.
+- A deploy afterwards, which rebuilds nothing and asks nothing: passed 1 December 2026; the installer has replaced the deploy.
+- A deploy after a take-back: passed 1 December 2026; the installer has replaced the deploy.
+
+**Before changing the updater.** Each of these breaks an update on purpose, on a throwaway branch, so run them on a Mac you can spare, not in every release:
+
+- An update that stops the Mac reconnecting: it takes its code back within about four minutes, says why, and the microphone and "close this" still work with no prompt: passed 1 December 2026.
+- An update that rebuilds Nova.app keeps the microphone and Accessibility with no prompt: failed at first, then passed 1 December 2026 with a copy signed again.
+- Signing from the update agent with nobody at the Mac, and with signing broken on purpose the update taken back with no unsigned copy: passed 1 December 2026.

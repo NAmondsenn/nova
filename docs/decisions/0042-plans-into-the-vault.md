@@ -46,3 +46,14 @@
 - Found 30 Nov in his live test, fixed with his OK: "let's make a plan" started a conversation, Claude never offered to write it up, and nothing was written. A conversation started by a plan phrase ("make a plan", "let's plan" and the rest, decision 0039) is now marked from the start, as if he'd said "write that up", and Nova says "Go ahead. I'll write it up as we go." (the local-only tool `start_plan`). With plans off or not set up it starts anyway and says only "Go ahead.". Started any other way ("let's talk", Claude's `start_conversation`, the Home Assistant switch), nothing changes.
 - Found 30 Nov in the same test: his first real turn, "I want to make a bridge", was swallowed, as Claude called `start_conversation` again in the conversation already on and said only "Okay.". The tool is no longer offered to Claude while a conversation is on at that satellite; "let's talk" said in one still says "Go ahead." again.
 - Found 30 Nov in review: with a conversation marked (by a plan phrase or his "write that up") Claude was still offered `write_up_plan` and, told to offer once, would ask "Want me to write that up?", a yes getting only "I'm already writing it up.". The tool is no longer offered while that conversation is being written (`Plans.writing`); said by him it still answers.
+
+## Hand checks
+
+The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.
+
+- A plan talked through, offered, written up as it goes and pushed when it ends; "no" to the offer; "let's make a plan": failed twice on 30 November 2026, mended, and passed the same day; ending it failed, and was mended; the "no" and a made-up password said aloud are not on record. Kept in the release checklist as T6.
+- The brain restarted mid-plan: the note reaches the vault late, and your phone is told once: not on record.
+- The vault's key path set wrong: your phone is told once, and again once it's put right: not on record.
+- The plans page on a phone: newest first, drawn with headings and lists, and Back to the list: passed 30 November 2026. Kept in the release checklist as P3.
+- "What plans do I have?" reads the latest three: passed 30 November 2026.
+- "Write that up" outside a conversation writes nothing: not on record.

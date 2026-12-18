@@ -49,3 +49,11 @@ What a look on 16 November showed, all read-only:
 - `shell_command.football_ask` takes `what` = `match`, with `name` the team and `date` (YYYYMMDD) if a day was asked about. The answer: `team` (as for `lineups`), `match`? (with `events`), `notes`? (each `minute` and `text`, ESPN's sentence), with `stale`, `error` and `unknown` as every answer has them.
 
 **Not in this round.** Old seasons; yellow cards; line-ups of players who came on; commentary beyond the listed kinds; a judgement of mistakes of Nova's own.
+
+## Hand checks
+
+The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.
+
+- What happened in a past match, in order, each with its minute and the score after each goal, and nothing called a mistake unless a note says so: seen working on 16 November 2026.
+- A competition's day as a round-up, a line for each match with its scorers: seen working on 16 November 2026.
+- A score is never said with the word "dash", and a shoot-out is said "on penalties": failed 16 November 2026, mended, and not run again since.

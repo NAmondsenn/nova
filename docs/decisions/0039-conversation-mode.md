@@ -127,3 +127,39 @@
 | Brain: the voice's real-time factor with and without Nemotron, and its longest gap | | |
 
 **Setting it up (his named jobs, in order).** Push to GitHub main; pull as nova and restart `nova-backend`; the Pi's `update.sh`; then the PC's `scripts/deploy_pc.sh` (which unpacks the library, adding `zstandard`). Then the measurements, then the checks in the release checklist (113 onwards), warning before sound.
+
+## Hand checks
+
+The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.
+
+- The Conversation section's settings, their limits, the row's words and the planning model's prices: partly run: the row's words were checked on 28 November 2026 by running the page's code, not in a browser; the limits and the other wordings were never run by hand.
+- The PC's first install of the echo canceller: passed 26 November 2026; run once at the build. The check before it can't be run again.
+- Starting one at the Pi, by each phrase, and a routine refused: passed 28 November 2026 by the log, and "can we make a plan" on 30 November 2026; the routine half is not on record. Kept in the release checklist as T1.
+- Starting one at the PC, and a second refused: passed 26 November 2026.
+- Five turns and more with no wake word: passed 26 November 2026 at the PC, and 28 November 2026 at the Pi by the log. Kept in the release checklist as T1.
+- Cutting in by voice mid-reply: passed 26 November 2026, then rebuilt; as built now, passed 28 November 2026 with headphones. Kept in the release checklist as T2.
+- A cough mid-reply only dips it: passed 26 November 2026, before the rebuild; not run since.
+- "Yeah" mid-reply carries on, and "stop" stops it: passed 26 November 2026, before the rebuild; not run since.
+- A one-word "no" mid-reply stops it and is heard: passed 26 November 2026, before the rebuild; not run since.
+- "Hey Nova" mid-reply at the Pi, and a press at the PC: the PC half passed 26 November 2026; the Pi half fails on a microphone whose clock doesn't keep time with its speaker (the release checklist's S9).
+- A ten-second pause to think is one turn: passed 26 November 2026.
+- A 40-second turn, and one begun over a reply: passed 26 November 2026 at the PC; one begun at the Pi by the wake word over a reply can't pass on such a microphone.
+- Commands mid-conversation: passed 26 November 2026.
+- "Think harder" after a plain answer: passed 26 November 2026. Kept in the release checklist as T3.
+- "Think harder" after a command, and "quick answers": passed 26 November 2026. Kept in the release checklist as T3.
+- A timer going off mid-conversation rings in a gap: passed 26 November 2026.
+- Music asked for mid-conversation plays quietly under it, and waits on Spotify: passed 26 November 2026; the Spotify half is not on record.
+- "That's all" and the other ways to end it: passed 26 November 2026 at the PC and 28 November 2026 at the Pi; the phrases added since are tried only in use. Kept in the release checklist as T4.
+- Five minutes of quiet ends it: passed 26 November 2026. Kept in the release checklist as T5.
+- The Conversation switch in Home Assistant: passed 28 November 2026; two quick taps are not on record.
+- The other satellite in the room stays quiet: passed 26 November 2026.
+- Muting the microphone ends it: passed 26 November 2026 at the PC; the Pi's half is not on record.
+- Someone else talking, and a video playing: not run as written; in use on 28 November 2026 a conversation stayed open for five minutes answering a video.
+- An ordinary request afterwards is as before: passed 28 November 2026 at the Pi by the log; the wake word over an ordinary reply at the Pi can't pass on such a microphone.
+- The bigger model's turns are costed at its prices: not on record.
+- Your voice cutting in at the Pi, set by hand: stood in for by the measurements of 22 and 26 November 2026.
+- An approval asked in a conversation, refused, then approved: not on record.
+- Shutting down or restarting a computer in a conversation asks first, and only a yes does it: proved by `test_in_a_conversation_shutting_down_asks_first_and_only_a_yes_does_it` in `tests/test_conversation.py` and the tests beside it; never said as a check.
+- "Stop" with Nova silent ends a conversation; over a reply it only stops the reply: not on record.
+- The PC playing aloud, where only a press cuts in, then with headphones: passed 28 November 2026.
+- With headphones, five talk-overs in a row each stop the reply: passed 28 November 2026; muting by the microphone's own button is not on record.

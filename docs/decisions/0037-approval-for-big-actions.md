@@ -78,3 +78,18 @@
 - **The Hello prompt shows in the middle, in front.** It showed in the top-left corner, as its owner was a hidden window at 0,0. The owner is now an invisible one-pixel window put in the middle of the main screen and brought to the front before each prompt. The tray's window from 0038 lives on another thread, so Hello keeps a window of its own thread.
 - **One tap on the notification goes to the fingerprint.** Its address ends `?go=1`, and the page then starts Approve by itself as it opens. A browser which won't ask for a passkey without a tap says "Tap Approve to continue." and leaves the buttons. Refuse is always a tap.
 - **Where the passkey is saved decides how quick approving is.** When Android asks where to save the passkey on the settings page, pick Google Password Manager (the phone's own screen lock), not a password manager app: then approving is one fingerprint. A passkey in a password manager app brings up its picker and its own unlock first. One saved the wrong way can be removed on the page and added again.
+
+## Hand checks
+
+The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.
+
+- The packages approvals need are installed on the brain and the PC: seen at the deploy, 21 November 2026.
+- Adding a passkey on the phone, a second asking first, and the section refused at the page's public address: partly run: a passkey was added on 21 and 22 November 2026; the public address half is not on record.
+- Approving a calendar removal from the phone, and "undo that" needing none: passed 22 November 2026; the undo half is not on record. Kept in the release checklist as A1.
+- Approving at the PC with Windows Hello, in front of what is open: passed 22 November 2026; with a full-screen game in front is not on record. Kept in the release checklist as A2.
+- Two at once, the five minutes one approval lasts, and a late answer: partly run: later asks went through by trust on 26 November 2026; the rest are not on record.
+- Refusing, cancelling Windows Hello, answering nothing for two minutes, and the third album asking: never run. Kept in the release checklist as A3 and A4.
+- The five minutes running out, and each loosening of the settings asking afresh: never run.
+- Locking the PC and turning its screen off chime and act, and "turn my PC on" chimes; shutting down and restarting are proved by `test_shutting_down_and_restarting_press_straight_away_with_the_chime` in `tests/test_pc.py` and the tests beside it, never by saying them: never run as now worded.
+- The brain's log holds nothing of a challenge, an assertion or a key: never run.
+- Finding your phone and a tracker tag through Find My, and stopping each: never run.

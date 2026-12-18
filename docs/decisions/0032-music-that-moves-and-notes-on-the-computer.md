@@ -42,3 +42,21 @@ Numbered 0032: 0029 (quiet while another speaks), 0030 (changing playlists and t
 - A long "write me notes on ..." shares Claude's 1,024-token reply limit with its thinking, so a note of about 400 words may not fit. When it does not, the log says Claude stopped short (or gave no reply), nothing is saved, and Nova says "Sorry, that didn't work. Try asking again." Tests cannot say how often that happens (a live check).
 
 **Setting it up (his named jobs).** Merge `music-and-notes` and deploy the brain; update the Pi (so it says it is a Pi) and the PC with `scripts/deploy_pc.sh` (so it says it saves notes). Until a satellite is updated it is still found by its own name or a name on the page, and it saves no notes. Then his checks, in the release checklist's section 35 onwards: music from the Pi to the PC and back mid-song, new music on the other satellite, the PC asleep, "the computer" with page names, a note at the PC, and the page's "Also called" box.
+
+## Hand checks
+
+The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.
+
+- Under Satellites each row says what machine it is: seen working on 19 November 2026, not run as written.
+- Moving music mid-song from the Pi to the PC and back, carrying on from where it was; Spotify refused: the move seen working both ways on 19 November 2026; the Spotify half is not on record. Kept in the release checklist as M5.
+- "Play it on" the Pi carries on where it was paused, and says when it's already there: not on record.
+- New music asked for at another satellite plays there, and the room's own music pauses: failed 19 November 2026, mended, and passed 20 November 2026.
+- Moving music to a PC that is asleep (put to sleep from its own Start menu) says it isn't connected and the music stays: never run.
+- "The computer" and the names in a satellite's "Also called" box; with a PC and a Mac, "the computer" asks which: partly run: "Also called" passed 19 November 2026; asking which was never run.
+- The "Also called" box's limits, and a name kept after the browser's Back: never run.
+- A note made at the PC is saved to its Downloads, found as Windows finds that folder: seen working on 19 November 2026. Kept in the release checklist as C6.
+- A long note isn't cut short, has Windows' line endings, and keeps an accent: never run.
+- A note's words never reach the log, only its length: never run.
+- "Add milk to my notes" still goes on the list: not on record.
+- A note asked for at the Pi is saved on the PC, and on the notepad list when the PC is off: failed 20 November 2026 as then built, mended, and passed the same day.
+- Music asked for on the PC straight after the brain restarts says there's no music to move: never run.

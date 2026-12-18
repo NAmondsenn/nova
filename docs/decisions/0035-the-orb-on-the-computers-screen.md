@@ -43,3 +43,16 @@
 - The look is his to judge. A check over ssh runs in another session and can't put a window on his desktop, so on 20 November the two modules were only run on the PC that way, with the satellite's own Python: the window was made, about 30 frames a second went up through every state and for the top right at the large size, a frame took 2.5 ms to draw and 0.06 ms to hand to Windows, it closed at once, and nothing was logged. What shows over a game, with a moved taskbar or at 150% scaling is for his hand checks.
 
 **Setting it up (his named jobs, in order).** Push to GitHub main and restart `nova-backend` (the brain sends the settings); the PC's `scripts/deploy_pc.sh`. The Pi needs nothing. Then the checks in the release checklist (63 to 70), warning before sound.
+
+## Hand checks
+
+The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.
+
+- The orb's three settings on the page, saved with no restart: never run.
+- A press: the orb grows in, shows thinking and speaking, fades, takes no keys, lets clicks through, and is in a screenshot: seen in daily use since 20 November 2026; the screenshot, Alt-Tab and clicks are not on record. Kept in the release checklist as C2.
+- A question with a follow-up keeps the orb up; a press with nothing said doesn't leave it on thinking: seen in daily use, not on record as run.
+- A reply over music, and music alone showing no orb: seen in daily use, not on record as run.
+- A spoken reminder shows the orb, and a locked PC breaks nothing: never run.
+- Over a game in windowed full screen, with its anti-cheat: never run.
+- Each of the six places and three sizes: never run.
+- A moved taskbar, another scaling, the first press after Nova starts, and the processor while it shows: never run.

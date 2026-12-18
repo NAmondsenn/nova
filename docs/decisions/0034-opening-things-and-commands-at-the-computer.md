@@ -76,3 +76,24 @@ Smaller fixes from the same review: matching a request against a computer's list
 **Setting it up (his named jobs, in order).** Push to GitHub main and restart `nova-backend`; the Pi's `bash update.sh`; the PC's `scripts/deploy_pc.sh`. Then the checks below, warning before sound.
 
 **Power commands act at once, 20 Nov (his ruling, [0037](0037-approval-for-big-actions.md)).** "Shut down" and "restart" no longer ask "Shut down the PC?": they press the button straight away, and every PC power command confirms a success with the chime instead of words. Sleep, screen off and lock play the chime and then press. Failures still speak. A press which fails after the chime is only logged, not spoken. They are not big actions: no approval is asked. Hand checks 53 and 54 above are superseded by 0037's (76 to 85).
+
+## Hand checks
+
+The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.
+
+- The PC's row has its "Opens apps and pages" switch and how many apps it found, the search site, and "Also called" names for apps: partly run: the count was seen on 20 November 2026; the rest are not on record.
+- Opening a game, a Steam game and a Store app by name at the PC, in front: passed 20 November 2026. Kept in the release checklist as C3.
+- Opening an app on the PC from the Pi, and with the PC asleep: passed 20 November 2026; the asleep half is not on record.
+- Opening a website, and an app for a site where the PC has one: passed 20 November 2026; the app half is not on record.
+- Searching the web, another search site chosen on the page, and only the site's name in the log: partly run: searching passed 20 November 2026; the rest are not on record.
+- Closing an app by name and "close this", tray apps to the tray, and a game: passed 20 November 2026. Its line that Notepad asks to save was untrue: Windows 11's Notepad asks nothing. Kept in the release checklist as C3.
+- "Restart" or "shut down" inside a longer request never reaches the PC: proved by `test_power_words_only_whole` in `tests/test_intents.py`; never said as a check.
+- Volume at the PC and on a named satellite: passed 20 November 2026. Kept in the release checklist as C4.
+- "Mute" and "unmute" at the PC and the Pi: passed 20 November 2026 as then built, and changed the same day: a plain "mute" at a computer now asks "The microphone or the sound?". Kept in the release checklist as C5.
+- Volume at the PC leaves the Pi's music in the same room alone: not on record.
+- What mustn't open anything still does what it did, and an app that isn't installed is said so: not on record.
+- Claude's own wording opens things the patterns miss, and asks which of two: not on record.
+- "Opens apps and pages" switched off, with no restart: never run.
+- No traceback from the volume calls, and the volume still works after a sleep: never run.
+- Home Assistant's reading of Windows' volume: run once on 20 November 2026; it read the real level, which corrected this record. It can't be run again to any purpose.
+- "Hide" an app, and "hide this", which minimise without closing anything: not on record. Kept in the release checklist as C3.

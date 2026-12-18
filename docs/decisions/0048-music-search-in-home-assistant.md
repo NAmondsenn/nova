@@ -43,3 +43,18 @@
 **Deploying.** Pushing main, the brain's pull and the restart of `nova-backend` wait for his word, each as a named job, and so does saving the dashboards live. Only the brain needs the new code. Whichever of this, the unmerged `feishin` branch and polish wave 1 merges second rebases onto the first: `navidrome.py`, `settings_page.py` and `settings.js` are the files to watch.
 
 **By hand.** The checks are in the release checklist, under Music search (241 to 250).
+
+## Hand checks
+
+The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.
+
+- A search from away from home over Tailscale, with covers, labels for other versions, and a best match: not on record. Kept in the release checklist as M6.
+- Get on another version's row gets that version: not on record.
+- A song with a credit or a remaster in its title: not on record.
+- A song already in the library says In library, with no Get: not on record.
+- A note comes to your phone when a Get lands, and nothing is spoken: not on record. Kept in the release checklist as M6.
+- More and Clear: not on record.
+- The same on the desktop dashboard and on the settings page: not on record.
+- A second search while one song is Getting: not on record.
+- A song asked for by voice shows Getting in the search: not on record.
+- Nothing is requested without a Get, and SoulSync stopped is said plainly: not on record.

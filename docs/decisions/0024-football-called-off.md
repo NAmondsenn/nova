@@ -12,3 +12,9 @@
 **The contract, round eight.** Rounds one to seven stand, with this addition, word for word the same in both plans:
 
 - A followed team's called-off match (phase "off") which kicks off today or tomorrow is in the sensor, as the team's `now` (today) or at the head of its `next` (tomorrow), and in `rows`, with its `clock` the source's word for it ("Postponed", "Cancelled", "Abandoned"); one further off or past is not.
+
+## Hand checks
+
+The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.
+
+- On the day a followed team's match is postponed, a question says so plainly, and Nova says it once by itself at the time its warning would have come: never run, as it needs a real postponement.

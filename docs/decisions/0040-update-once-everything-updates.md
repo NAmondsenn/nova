@@ -71,3 +71,29 @@
 **Hand checks so far (28 November 2026).** Passed: 142, 143, 144, 145, 147's install, 148 (in effect: the Pi's detached install outlived its satellite every time), 149, 150, 151 (the Pi refused and said why; the page showed it as failed without its command, now fixed: a result carrying a note for him is "needs you" with its command, installed or refused), 146 (30 November: a ringing timer held the update and it gave up after the one-minute wait, saying so), 152, 154, 155, 156 and 159. 158 is covered by the automated tests: by hand the timer must start ringing in the few seconds between the new code being ready and the restart. Check 157 (root ran the brain's "needs you" command) passed but showed two flaws, now fixed: the brain's note came back after the restart (root's setup.sh and update.sh now note in the update folder what they installed, as the service user, and the restarted brain takes that note off), and a brain restarted in its first minute reported the same update again, moving "Last updated". A taken-back brain update also now reads from the new code to the version it went back to. The first real update found the PC's update task needed to run elevated (fixed by running it with highest privileges). 149 and 150 also showed a satellite ahead of the brain is moved back to it, playing the ready sound as it restarts.
 
 **Since** (13 December 2026, before 1.0.0). Choice 10's elevated task is gone. "Nova update" ran with highest privileges over files any program running as the user can write (the helper, `stop_nova.ps1`, `job.json`, the new code's `install.ps1`, the venv's Python and its packages), so any such program, or whoever held the brain, could run as administrator on the PC with no prompt; keeping the helper where only administrators can write would not have closed it, as the install it runs is the user's too. Now an update needs nothing an ordinary token lacks: `install.ps1 -FromUpdate` registers no task, and an install registers all three with one principal at the ordinary level (RunLevel Limited). What the tasks run is fixed until the next install, so the last known limit above no longer applies (an update never touches the tasks), and an update which is the first to build `Nova.exe` moves only the shortcut to it. A PC which already has the elevated task keeps it, and its updates keep working, until an install from an administrator's session, which a deploy is, registers it again at the ordinary level and says so; nothing an update runs tries to, as an ordinary token can't. `check_app.ps1` shows each task's run level and what to run while "Nova update" is anything but Limited, and the README's removal names all three tasks. A PC whose update task is Limited can't be taken back by an update to code from before this (that code's `-FromUpdate` registers tasks, which is refused): it needs a deploy.
+
+## Hand checks
+
+The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.
+
+- After the first install of the updater, the units and the Updates section: passed 28 November 2026; run once at the build.
+- Update Nova with nothing new: passed 28 November 2026. Kept in the release checklist as U1.
+- A real update with music playing: passed 28 November 2026. Kept in the release checklist as U2.
+- "Hey Nova, update yourself", with your OK: passed 28 November 2026.
+- A ringing timer holds an update, and one busy too long says so: passed 30 November 2026.
+- A PC asleep during an update catches up when it wakes: seen on 30 November 2026, when it woke before the brain restarted. Kept in the release checklist as U3.
+- The Pi's install outlives its satellite's stop: seen at every update.
+- The log holds no proof, password or nonce: passed 28 and 29 November 2026.
+- A conversation holds a satellite's install until it ends: passed 30 November 2026.
+- The PC's update task, and its rollback: passed 28 November 2026. The task has run at the ordinary level since, as "Since" above says.
+- The brain's wait to restart under a ringing timer: left out on purpose, as it can't be timed by hand; tests stand in.
+
+**Before changing the updater.** Each of these breaks an update on purpose and restarts the brain or a satellite, so run them on a brain you can spare, not in every release:
+
+- Stop the brain for four minutes just after a satellite starts updating: each satellite takes its code back and its row says it failed, and the next press updates it: passed 28 and 29 November 2026.
+- Start the brain's take-back by hand: the brain comes back on the code before, and the next press brings it forward: passed 28 and 29 November 2026.
+- A local change on a Pi: its row says it needs you, with the command to look: passed 28 and 29 November 2026; the page's fault it showed was mended, and it hasn't been run again.
+- Stop a Pi's install part way: it takes the code back and says so: passed 28 and 29 November 2026.
+- Update to a commit that stops the brain starting: after five failed starts it takes itself back: passed 28 and 29 November 2026.
+- A commit that needs root on the brain: the page names the command to run: passed 28 and 29 November 2026; two flaws it showed were mended, and it hasn't been run again.
+- The update's own restart isn't taken for a failure: passed 28 November 2026.

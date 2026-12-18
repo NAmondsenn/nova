@@ -13,3 +13,9 @@
 **The contract, round seven.** Rounds one to six stand, with this addition, word for word the same in both plans:
 
 - A `match` answer asked with `against` which found no meeting may carry `nearest`: a list of one to three names (non-empty text), the team's opponents in the matches looked through whose names are closest to the other team as asked, closest first.
+
+## Hand checks
+
+The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.
+
+- A team's name misheard is asked back as "Did you mean" the nearest, and "yes" answers it: passed 17 November 2026.

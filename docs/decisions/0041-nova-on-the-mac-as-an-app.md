@@ -57,3 +57,37 @@
 - A shortcut macOS itself holds may be accepted, though macOS keeps it (see the shortcut above).
 
 **Setting it up (his named jobs, in order).** Push main and restart `nova-backend` (the brain sends `home_network`, takes `at_home`, and sends power words said at the Mac to the Mac). On the brain, `add-satellite mac`, which gives the password. Then, from CT 109, `bash scripts/deploy_mac.sh`, whose first run makes `~/Library/Application Support/Nova/config` and compiles the Swift launcher on the Mac (watch its output for "Built"); without a password it doesn't start Nova. He puts the password in that folder's `.env` as `NOVA_BACKEND_TOKEN=<password>` and opens `Nova.app` (or makes the folder with `mkdir -p` and writes `.env` before the deploy, which then starts Nova itself). Then `ssh mac bash -s < scripts/mac/check_app.sh`, shown through the mask. Before the away checks, compare the house Wi-Fi's range with the brain's own networks and, if they differ, set `computer.home_network` to both; and check at home that `route -n get` to the home network goes out through the Wi-Fi, not `utun`, as a Tailscale subnet route for the home network would make the Mac look away in the house. The Pi and the PC need nothing. Then the checks in the release checklist (164 to 192), warning before sound.
+
+## Hand checks
+
+The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.
+
+- The first deploy to the Mac: passed by 1 December 2026; run once at the build, and the installer has replaced it.
+- macOS's background items notice, and Nova on under Login Items: passed by 1 December 2026.
+- The Mac's shortcut in its own key names on the page: passed by 1 December 2026. Its line on the Updates row has been untrue since decision 0043.
+- The icon and its three states: passed by 1 December 2026.
+- The menu: passed by 1 December 2026. Kept in the release checklist as C1.
+- Listen from the menu: passed by 1 December 2026.
+- Control+Option+N with TextEdit in front, and no permission asked: passed by 1 December 2026. Kept in the release checklist as C2.
+- A changed shortcut, and one already taken: passed by 1 December 2026.
+- The orb over a full-screen app: passed by 1 December 2026.
+- The microphone asked for Nova, and Nova named where macOS lists it: passed by 1 December 2026.
+- Music on the Mac, in Now Playing and on its media keys: passed by 1 December 2026.
+- Opening, searching and closing an app at the Mac: passed by 1 December 2026. Kept in the release checklist as C3.
+- "Hide this", and "close this" asking for Accessibility first: passed by 1 December 2026.
+- Volume and mute at the Mac: passed by 1 December 2026. Kept in the release checklist as C4.
+- "Mute the mic", a press during the muted time, and a mute kept through Restart Nova: passed by 1 December 2026. Kept in the release checklist as C5.
+- Locking the Mac and turning its screen off chime and act, and "the computer" means the one it is said at: passed by 1 December 2026.
+- "Turn on my Mac" at the Pi says it can't: passed by 1 December 2026.
+- Shutting down and restarting the Mac: proved by `test_power_at_the_mac_chimes_then_asks_it` in `tests/test_computers.py`, `test_each_kind_runs_its_command` in `tests/test_mac_power.py` and the tests beside them; never said as a check.
+- An approval with Touch ID, a cancel, and the phone answering instead: passed by 1 December 2026. Kept in the release checklist as A2.
+- A note at the Mac is saved to its Downloads: passed by 1 December 2026. Kept in the release checklist as C6.
+- The home network set so the Mac at home is never taken for away: passed by 1 December 2026.
+- Away from home, a timer set at the Mac rings on the Mac: passed by 1 December 2026.
+- Home again, it rings on the Pi as the PC's do: passed by 1 December 2026.
+- Start at login off and on, across a log out: passed by 1 December 2026. Kept in the release checklist as C8.
+- Quit, and opening Nova again from Spotlight: failed in part on 30 November 2026, mended, and passed by 1 December 2026. Kept in the release checklist as C7.
+- Opening Nova from Spotlight while it runs opens the settings page: passed by 1 December 2026.
+- Restart Nova on this computer: passed by 1 December 2026.
+- A deploy while Nova runs and after Quit: passed by 1 December 2026; the installer has replaced the deploy.
+- A deploy while the Mac sleeps: left out on purpose.
