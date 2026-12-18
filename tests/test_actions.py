@@ -2215,6 +2215,9 @@ def test_find_device_is_offered_with_home_assistant():
                  "tablet ring', 'where's my wallet'). What's found is said for you, so just reply 'Okay.'")
     schemas = {s["name"]: s for s in ActionExecutor(home=FakeAppHome([])).tool_schemas()}
     assert schemas["find_device"]["description"] == described
+    # The device's examples are plain ones, not one owner's own phone.
+    assert schemas["find_device"]["input_schema"]["properties"]["device"]["description"] == (
+        "Which device, as the user said it, e.g. 'phone', 'tablet', 'mac', 'galaxy s24' or 'wallet'.")
     # Stopping it is offered with it.
     assert "stop_finding" in schemas
     # What Find My has is told, by the names said aloud, in order - and a Home Assistant which can't say isn't

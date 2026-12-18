@@ -3166,7 +3166,7 @@ class ActionExecutor:
         private=True,
         device={
             "type": "string",
-            "description": "Which device, as the user said it, e.g. 'phone', 'tablet', 'mac', 's25 ultra' or 'wallet'.",
+            "description": "Which device, as the user said it, e.g. 'phone', 'tablet', 'mac', 'galaxy s24' or 'wallet'.",
         },
         ring={"type": "boolean", "description": "True to ring it as well, wherever it is."},
     )
