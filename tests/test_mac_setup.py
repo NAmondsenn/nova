@@ -360,10 +360,10 @@ def test_it_waits_for_an_update_which_is_being_installed(tmp_path):
     assert (mac.app / "satellite.py").read_text() == "the update's\n" and mac.calls("pkill") == []
 
 
-NO_PYTHON = ("Nova needs Python 3.13 from python.org, and this Mac hasn't got it. Download the macOS installer for Python "
+NO_PYTHON = ("Nova needs Python 3.13 from python.org, and this Mac doesn't have it. Download the macOS installer for Python "
              "3.13 (3.13 itself, not a newer one) from https://www.python.org/downloads/macos/ and run it, then run this "
              "again. Nothing was installed.")
-NO_TOOLS = ("Nova needs Apple's Command Line Tools, and this Mac hasn't got them. Nothing was installed. Run this line, "
+NO_TOOLS = ("Nova needs Apple's Command Line Tools, and this Mac doesn't have them. Nothing was installed. Run this line, "
             "wait for its window to finish, then run this installer again: xcode-select --install")
 
 
