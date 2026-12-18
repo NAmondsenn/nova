@@ -9,7 +9,7 @@
 # Keys and passwords go in ~/.config/nova/.env. See voice_assistant/paths.py.
 #
 # None of these has to be set before Nova works: what it needs, a Claude key and
-# Tailscale, aren't settings - see docs/install/brain.md.
+# Tailscale, aren't settings - see docs/requirements.md.
 
 assistant:
   # What Nova calls itself.
