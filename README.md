@@ -8,6 +8,7 @@ The guides are in [docs/](docs/):
 
 - [What it can do](docs/what-it-can-do.md)
 - [How it works](docs/how-it-works.md)
+- [Updating and removing](docs/updating-and-removing.md)
 
 ## Installing
 
@@ -51,8 +52,6 @@ tailscale serve --bg --tcp 10400 tcp://localhost:10400
 
 The brain itself only listens on its own machine, so that's the one way in. The brain's own settings and keys, and everything it saves, are in `~/.config/nova` and `~/.local/share/nova` on its machine, and are where the rest of this README says "the brain".
 
-The brain's log is `journalctl -u nova-backend -f`, and `systemctl restart nova-backend` (as root) restarts it. To update it, run `bash update.sh` there, as root, from its clone - or `bash update.sh --no-pull` to use the code as it is, after switching branch, say, instead of fetching first.
-
 ### A satellite
 
 You'll need a Raspberry Pi with Raspberry Pi OS (64-bit), a USB microphone and a speaker, on the same tailnet as the brain, and the password the settings page (or `add-satellite`) gave for it. There's no standalone mode: without its brain a satellite can only ring its timers and alarms, and say it can't reach it. The speaker and the microphone have to be two separate sound cards, and not the Pi's own HDMI or headphone output, which setup's shared audio step leaves out. For "Hey Nova" itself you'll need a wake word model of your own - see [The wake word model](#the-wake-word-model) - or the satellite answers to "Hey Jarvis" instead.
@@ -87,20 +86,6 @@ bash setup.sh --new-password
 
 It asks for the new password (not shown as it's typed), puts it in `~/.config/nova/.env` in place of the old one, leaving the rest of the file as it was, and restarts the satellite. A Pi with a new machine, or a new SD card, is set up as above with the same name, after New password - adding it again isn't needed, and removing it would move its timers, alarms and routines to the default satellite.
 
-Once the updater is installed (by the next `update.sh` on each machine), the easiest way is the settings page's Update Nova button, or "Hey Nova, update yourself" (which asks for your OK): it brings GitHub's `main` to the brain, the Pi, the PC and the Mac in one go (the Mac once it has had one deploy with its update agent, see [The Mac](#the-mac)), waits until Nova is free, and takes any machine back to its old code if the new one won't start. See [docs/decisions/0040](docs/decisions/0040-update-once-everything-updates.md). The by-hand way below is still for a branch other than `main`, or when a machine says it needs you. The page shows each machine's Nova version (the `VERSION` file) beside its commit.
-
-To update to the latest code later - it never touches your settings, keys or saved data - run this on the brain (as root) and on each satellite (as its user), adding `--no-pull` to use the code as it is rather than fetching first - after switching branch by hand, say, or to go back to a tag, which can't be pulled:
-
-```bash
-bash update.sh
-```
-
-and to take a satellite off the Pi, asking before removing anything which can't be got back:
-
-```bash
-bash uninstall.sh
-```
-
 ### The PC
 
 A Windows PC can be a satellite too, in the same room as a Pi: it listens only when a key is pressed (Numpad 3, from the user's AutoHotkey script, or Nova's own shortcut, Ctrl+Alt+N until it is changed on the settings page), plays replies and music on its own speakers, and hands the timers and alarms set at it to the Pi, which is always on. It has no wake word, so it needs no model, and its microphone and speaker are open only while it's in use. See [docs/decisions/0026](docs/decisions/0026-the-pc-as-a-push-to-talk-satellite.md).
@@ -132,8 +117,6 @@ Nova's own shortcut, which needs no script, is set per computer on the settings 
 
 Everything is under `%LOCALAPPDATA%\nova`: `app` (the code and its `venv`), `config` (`config.yaml` and `.env`) and `data`, whose `logs` folder has `smart_assistant.log`, the launcher's `launcher.log` and `satellite-stderr.log`, what the satellite writes to stderr (an error before its own log starts, say) along with a copy of its log, kept to about 2 MB (the launcher moves it to `satellite-stderr.log.1` each time it reaches 1 MB, as the satellite runs). To restart the satellite, choose Restart Nova in the tray menu (or end its `Nova.exe`, the one running `satellite.py`, or its `pythonw.exe` if `Nova.exe` couldn't be built) and the launcher starts it again; to stop it for good, choose Quit in the tray menu, which ends the launcher too and leaves nothing to start it until the next logon or the Start menu's `Nova`. Start with Windows in the menu is Nova's own note (the file `no_logon_start` in `data`): the logon task stays, and starts nothing while it is there. Windows never tells a program it's shutting down, so the launcher takes away the satellite's running mark as it starts, after a logon or a deploy: only a crash while it runs reaches the brain as an unclean stop.
 
-To remove it, in an administrator's PowerShell, as the tasks were registered from an administrator's session: `Unregister-ScheduledTask 'Nova satellite' -Confirm:$false` and the same for `'Nova start'` and `'Nova update'`, delete the Start-menu shortcut `Nova`, then delete the folder. Never leave `'Nova update'` behind: an earlier version's install registered it with highest privileges, and `scripts/windows/check_app.ps1` says so while it is still there.
-
 ### The Mac
 
 A Mac can be a satellite as the PC is, with a menu-bar app around it: it listens on a shortcut of its own (Ctrl+Option+N until it is changed on the settings page, where "alt" is Option and "win" is Command), shows the orb on its screen, plays replies and music on its own speakers with Now Playing and the media keys, opens, closes and hides apps, sets its volume and mutes its microphone for an hour, approves big actions with Touch ID, and saves notes in its Downloads. Said at the Mac, "lock", "sleep", "turn off the screen", "shut down" and "restart" are done by the Mac itself, and so are they with "the computer" said ("lock the computer"), as "the computer" is the one you're at; "my PC" is always the PC, wherever it's said; "turn on my Mac" can't be, as a Mac isn't woken over Wi-Fi. It reaches the brain over Tailscale wherever it is, and tells the brain whether it is at home: away, the timers and alarms set at it ring on it, not on the Pi. See [docs/decisions/0041](docs/decisions/0041-nova-on-the-mac-as-an-app.md).
@@ -149,8 +132,6 @@ It needs python.org's Python 3.13 (installed from python.org, in `/Library/Frame
    The first deploy brings macOS's "Background item added" notice, and the update agent may be listed there as `/bin/bash` rather than Nova; both must stay allowed under "Allow in the Background" in System Settings, General, Login Items and Extensions, or launchd starts none of the LaunchAgents. With the update agent switched off there, the page says the Mac has no update agent yet and asks for a deploy, which won't mend it: switch it back on there instead.
 
 Everything is under `~/Library/Application Support/Nova`: `app` (the code and its `venv`), `config` (`config.yaml` and `.env`) and `data`, whose `logs` folder has the satellite's log, the launcher's `launcher.log` and `satellite-stderr.log`. Quit in the menu ends it until the next login or until Nova is opened again (from Spotlight, say); opening it while it runs opens the settings page.
-
-To remove it: `launchctl bootout gui/$(id -u)/uk.amondsen.nova` and the same for `uk.amondsen.nova.start` and `uk.amondsen.nova.update`, delete their three files in `~/Library/LaunchAgents`, `~/Applications/Nova.app` and the folder, which takes the signing keychain (`data/signing`) and its password (`config/signing-password`) with it; the keychain was never added to the Mac's list, so nothing else holds it.
 
 ### Playing music in Feishin
 

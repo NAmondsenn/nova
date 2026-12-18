@@ -369,8 +369,8 @@ def test_the_helper_and_the_stop_change_no_task():
         assert "runas" not in code.lower()
 
 
-def test_the_readme_removal_unregisters_every_task_the_install_registers():
-    with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as file:
+def test_the_documented_removal_unregisters_every_task_the_install_registers():
+    with open(os.path.join(ROOT, "docs", "updating-and-removing.md"), encoding="utf-8") as file:
         removal = [line for line in file.read().splitlines() if "Unregister-ScheduledTask" in line]
     assert len(removal) == 1
     steps = removal[0][removal[0].index("To remove it"):]
