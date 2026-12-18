@@ -46,13 +46,13 @@ class AppDevice:
 
     Attributes:
         id: The Home Assistant device id.
-        name: The spoken name, e.g. "S25 Ultra".
+        name: The spoken name, e.g. "Galaxy S24".
         kind: "mobile" or "other", as batteries.kind_of sorts it.
         phone: Whether it's a phone for certain, rather than a tablet, as batteries.is_phone
             has it - which is what's sent to by ntfy, where any other device is sent to itself.
         computer: Whether it's a Mac.
         apple: Whether Apple made it, whose app rings another way.
-        notify: Its notify service, e.g. "mobile_app_s25_ultra", or None if it hasn't got one.
+        notify: Its notify service, e.g. "mobile_app_galaxy_s24", or None if it hasn't got one.
         tracker: Its tracker's state, e.g. "home", "not_home" or a zone's name, or None
             with no tracker.
         reported: When its tracker last reported, in epoch seconds, or None.
@@ -115,9 +115,9 @@ class FindMyDevice:
 
     Attributes:
         id: The Home Assistant device id.
-        name: Its name in Home Assistant, e.g. "Galaxy S25 Ultra" or "Sam's Wallet".
+        name: Its name in Home Assistant, e.g. "Galaxy S24" or "Sam's Wallet".
         said: What it's called aloud: the name without an owner's name before it, e.g. "Wallet".
-        play: Its Play sound button, e.g. "button.galaxy_s25_ultra_play_sound", or None.
+        play: Its Play sound button, e.g. "button.galaxy_s24_play_sound", or None.
         stop: Its Stop sound button, or None.
         tracker: Its tracker's state, e.g. "home", or None with no tracker, or one which
             can't tell.
@@ -170,16 +170,16 @@ def _said_name(name: str) -> str:
 
 
 def _plain_words(name: str) -> List[str]:
-    """A name's words in lower case, letters and digits only - "Galaxy S25 Ultra" is ["galaxy", "s25", "ultra"]."""
+    """A name's words in lower case, letters and digits only - "Galaxy S24" is ["galaxy", "s24"]."""
     return re.findall(r"[a-z0-9]+", name.lower())
 
 
 def same_device(app: "AppDevice", find_my: FindMyDevice) -> bool:
     """
     Whether a device of the Home Assistant app's and one of Find My's are the same
-    phone or tablet - when every word of one's name is in the other's, as "S25 Ultra" is
-    in "Galaxy S25 Ultra", and the shorter name has two words or one with a digit, so a tag
-    called "Ultra" is never the phone. Never the Mac, which Google doesn't find.
+    phone or tablet - when every word of one's name is in the other's, as "S24" is
+    in "Galaxy S24", and the shorter name has two words or one with a digit, so a tag
+    called "Galaxy" is never the phone. Never the Mac, which Google doesn't find.
     """
     if app.computer:
         return False

@@ -799,7 +799,7 @@ class ActionExecutor:
     def _find_my_told(self) -> str:
         """
         The devices Google's Find My has, to end find_device's description - " Home Assistant's Find
-        My has: Galaxy S25 Ultra and Wallet." - or nothing while it has none. Their names as said
+        My has: Galaxy S24 and Wallet." - or nothing while it has none. Their names as said
         aloud, without an owner's (see devices.FindMyDevice), in order, so the tools, and the API's
         cache, don't change with the order Home Assistant gives them in. From the registry's snapshot
         alone, so a request isn't held up - and read with every request to Claude, so nothing here
@@ -3231,7 +3231,7 @@ class ActionExecutor:
         The devices some words mean, each as the app's device and Find My's for the same
         phone or tablet - either of them None where there's only the other.
 
-        The app's devices are found first, by kind ("phone") or name ("s25 ultra"), as the
+        The app's devices are found first, by kind ("phone") or name ("galaxy s24"), as the
         batteries are; else Find My's alone, by their names ("wallet"). Find My being
         unreadable only means there's none of its devices to go by.
 

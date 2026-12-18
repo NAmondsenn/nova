@@ -836,7 +836,7 @@ class Session:
         you?" has an answer, and "here" means this one.
 
         Returns:
-            e.g. "You're speaking through Nathaniel's PC (push-to-talk). Also in this room:
+            e.g. "You're speaking through Alex's PC (push-to-talk). Also in this room:
             the bedroom Pi." - or, for something typed in Home Assistant, that it was typed
             and where the reply is said. None if it can't be worked out.
         """

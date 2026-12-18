@@ -135,7 +135,7 @@ DEFAULT_AGENT = "conversation.home_assistant"
 # Home Assistant, where it can be put back - so todo.remove_item and remove_completed_items
 # aren't here.
 # The Home Assistant app's own notify services, one for each phone, tablet or Mac, are
-# allowed by name - mobile_app_s25_ultra - and given no target, as each already names its
+# allowed by name - mobile_app_galaxy_s24 - and given no target, as each already names its
 # device. Not notify.notify or notify.send_message, which could reach anything.
 # A button is only ever the PC's: one of HASS.Agent's in PC_KINDS, or a Wake-on-LAN one, as
 # the registry's snapshot shows it (see _pressable) - never Proxmox's, whose buttons shut
@@ -334,9 +334,9 @@ LIGHTS_TEMPLATE = """
 """
 
 # Renders every battery sensor as JSON, with what its device says of it - e.g.
-# [{"entity_id": "sensor.s25_ultra_battery_level", "state": "46", "unit": "%", "changed":
-# 1761200000.0, "friendly_name": "S25 Ultra Battery level", "device": "abc123", "device_name":
-# "SM-S938B", "device_name_by_user": "s25-ultra", "maker": "samsung", "model": "SM-S938B",
+# [{"entity_id": "sensor.galaxy_s24_battery_level", "state": "46", "unit": "%", "changed":
+# 1761200000.0, "friendly_name": "Galaxy S24 Battery level", "device": "abc123", "device_name":
+# "SM-S921B", "device_name_by_user": "galaxy-s24", "maker": "samsung", "model": "SM-S921B",
 # "charging": "discharging", "app": true}]. Only what Home Assistant has is rendered: whether the state is
 # a level, and in percent, is left to batteries(). A sensor made by a template has no device,
 # so those come out as null. The charging entity is the device's binary_sensor of device class
@@ -375,7 +375,7 @@ BATTERIES_TEMPLATE = """
 {{ found.batteries | tojson }}
 """
 
-# Renders every person as JSON - e.g. [{"entity_id": "person.nathaniel", "name": "Nathaniel",
+# Renders every person as JSON - e.g. [{"entity_id": "person.alex", "name": "Alex",
 # "state": "home", "devices": ["abc123"]}] - with the device ids of the trackers which say
 # where they are.
 # A tracker with no device, such as one made in YAML, has none to name and is left out.
@@ -400,7 +400,7 @@ PEOPLE_TEMPLATE = """
 """
 
 # Renders every media player that is playing as JSON - e.g. [{"entity_id":
-# "media_player.spotify_nathan", "name": "Spotify Nathan", "area": null, "device": null,
+# "media_player.spotify_alex", "name": "Spotify Alex", "area": null, "device": null,
 # "source": "Voice-Assistant", "title": "Song"}] - for media_watch.py, which decides in Python which of
 # them is in each satellite's room and isn't Nova's own, so nothing of Nova's is
 # written in here. A player with no area of its own is in its device's, which
@@ -485,8 +485,8 @@ BACKGROUND_TYPES = ("image/jpeg", "image/png", "image/webp")
 
 # Renders every device of the Home Assistant app - a phone, tablet or Mac - as JSON, with
 # where its tracker says it is and the place its geocoded location sensor names, e.g.
-# [{"device": "abc123", "own_name": "s25-ultra", "name_by_user": null, "maker": "samsung",
-# "model": "SM-S938B", "tracker": {"state": "not_home", "reported": 1761200000.0}, "place":
+# [{"device": "abc123", "own_name": "galaxy-s24", "name_by_user": null, "maker": "samsung",
+# "model": "SM-S921B", "tracker": {"state": "not_home", "reported": 1761200000.0}, "place":
 # {"state": "1 Example Road, Sometown, ...", "attributes": [["thoroughfare", "Example Road"],
 # ["locality", "Sometown"]]}}]. Only the place's street and town are rendered, as pairs under
 # whichever case the app gives them - the Mac's are "Thoroughfare" and "Locality" - never
@@ -1403,7 +1403,7 @@ class HomeAssistant:
 
         Returns:
             One dict for each sensor of device class battery that reads in percent and
-            has a level, with "id" (e.g. "sensor.s25_ultra_battery_level"), "name" (the
+            has a level, with "id" (e.g. "sensor.galaxy_s24_battery_level"), "name" (the
             name the user gave the device, else its own name, else the sensor's friendly
             name), "level" (a float), "changed" (when Home Assistant last heard the
             level, in epoch seconds, even if the level did not move), "device" (its id,
@@ -1449,8 +1449,8 @@ class HomeAssistant:
             timeout: Seconds to wait for Home Assistant, or None for REQUEST_TIMEOUT.
 
         Returns:
-            One dict for each, with "id" (e.g. "person.nathaniel"), "name" (e.g.
-            "Nathaniel", else the id), "state" (e.g. "home", "not_home" or the name of
+            One dict for each, with "id" (e.g. "person.alex"), "name" (e.g.
+            "Alex", else the id), "state" (e.g. "home", "not_home" or the name of
             a zone) and "devices" (the ids of the devices of the trackers which tell
             where they are).
 
@@ -1637,7 +1637,7 @@ class HomeAssistant:
             One dict for each, with "device" (its id), "name" (the name the user gave it,
             else its own), "maker" and "model" (or None), "notify" (its notify service,
             "mobile_app_" and its own name as Home Assistant slugified it, e.g.
-            "mobile_app_s25_ultra" - or None if Home Assistant hasn't got one which fits,
+            "mobile_app_galaxy_s24" - or None if Home Assistant hasn't got one which fits,
             see _notify_service), "tracker" ({"state", "reported"}:
             e.g. "home", "not_home" or a zone's name, and when it last reported, in epoch
             seconds - or None with no tracker) and "place" ({"state", "thoroughfare",
@@ -1672,8 +1672,8 @@ class HomeAssistant:
 
     def find_my_names(self) -> List[str]:
         """
-        The names of Google Find My Device's devices which can be rung, e.g. ["Galaxy S25
-        Ultra", "Sam's Wallet"] - from the registry's snapshot alone, so it's quick enough
+        The names of Google Find My Device's devices which can be rung, e.g. ["Galaxy
+        S24", "Sam's Wallet"] - from the registry's snapshot alone, so it's quick enough
         to ask with every request a local rule might take. Empty without a snapshot.
         """
         snapshot = self.snapshot()
@@ -1737,7 +1737,7 @@ class HomeAssistant:
         ring a phone, for devices.py.
 
         Args:
-            service: The service, e.g. "mobile_app_s25_ultra".
+            service: The service, e.g. "mobile_app_galaxy_s24".
             message: The message, e.g. "TTS" for the Android app to say data's tts_text aloud.
             title: Its title, or None for none.
             data: What else the app is given, e.g. {"push": {"sound": "default"}}, or None.
@@ -2795,7 +2795,7 @@ def _seconds(value) -> Optional[float]:
 
 
 def _slug(name: str) -> str:
-    """A name as Home Assistant slugifies it for a service, e.g. "s25-ultra" or "S25 Ultra" -> "s25_ultra"."""
+    """A name as Home Assistant slugifies it for a service, e.g. "galaxy-s24" or "Galaxy S24" -> "galaxy_s24"."""
     return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
 
 
@@ -2821,7 +2821,7 @@ def _notify_service(own_name: str, services: Iterable[str]) -> Optional[str]:
         services: Every notify service Home Assistant has.
 
     Returns:
-        The one "mobile_app_" service which fits, e.g. "mobile_app_s25_ultra" - or None
+        The one "mobile_app_" service which fits, e.g. "mobile_app_galaxy_s24" - or None
         with none. With several, which only their underscores tell apart, the one named
         just as _slug names it if the name is plain letters, which _slug has right - else
         None, rather than a guess at whose it is.

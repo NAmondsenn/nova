@@ -218,10 +218,10 @@ def spoken_name(name: str) -> str:
     Turns a Home Assistant name into words to say.
 
     Args:
-        name: The name, e.g. "macbook-pro" or "s25-ultra".
+        name: The name, e.g. "macbook-pro" or "galaxy-s24".
 
     Returns:
-        The words - "MacBook Pro", "S25 Ultra". A word with a digit is upper-cased
+        The words - "MacBook Pro", "Galaxy S24". A word with a digit is upper-cased
         as it is, a known spelling is used, and an all-lower-case word is capitalised.
         Any other keeps the capitals the user gave it ("TV remote" is "TV Remote").
     """
@@ -267,8 +267,8 @@ def find(batteries: List[Battery], asked: str) -> List[Battery]:
         The batteries meant, in their given order. A word matches the start of
         any word in a name ("mac" finds "MacBook Pro"), or is a kind word:
         phone, tablet, laptop, computer or mac. Only the batteries matching the
-        most asked words are kept, so "s25 ultra" doesn't also find the Tab S11
-        Ultra. A possessive or plural is understood - "mac's" or "phones". Empty if
+        most asked words are kept, so "galaxy s24" doesn't also find the Galaxy
+        Tab S9. A possessive or plural is understood - "mac's" or "phones". Empty if
         nothing matches.
     """
     words = [w for w in map(_asked_word, asked.lower().split()) if w != "all"]
@@ -298,7 +298,7 @@ def said(battery: Battery, now: float, stale_after: float) -> str:
 
     Returns:
         "Your MacBook Pro's on 72%, and not charging." for a fresh reading, or
-        "Your Tab S11 Ultra was on 88%, 3 days ago." for an old one.
+        "Your Galaxy Tab S9 was on 88%, 3 days ago." for an old one.
     """
     level = f"{round(battery.level)}%"
     age = now - battery.changed

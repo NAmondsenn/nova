@@ -76,12 +76,12 @@ JOURNEY_MODES = {"drive": "driving", "walk": "walking", "cycle": "cycling"}
 JOURNEY_BY = r"(?:by (?:bus|train|public transport)|on public transport)"
 
 # The devices a battery is asked about by - the kind words batteries.find knows. A
-# device with a name of its own ("the S25 Ultra") is left to Claude.
+# device with a name of its own ("the Galaxy S24") is left to Claude.
 BATTERY_DEVICE = "mac|phone|tablet|laptop|computer"
 # And the devices found or rung by - those the Home Assistant app is on.
 FOUND_DEVICE = "phone|tablet|mac|laptop"
 # A device of Google's Find My, or one of the above, said by up to four words of its name -
-# "wallet", "galaxy s25 ultra" - taken only when they are its name's (see _names_a_device),
+# "wallet", "galaxy s24" - taken only when they are its name's (see _names_a_device),
 # so "ring my mum" and "where's my phone charger" are left alone. As few words as will do,
 # so "stop my phone ringing" is the phone.
 NAMED_DEVICE = r"(?P<device>[a-z0-9']+(?: [a-z0-9']+){0,3}?)"
