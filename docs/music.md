@@ -33,7 +33,7 @@ Switch the computer back to Nova on the page to go back to Nova's own player: wh
 
 Navidrome or Spotify - `music.player` in `config.yaml` says which, and it's Spotify unless you change it. Both are set up on the brain, which plays the music through each satellite's speaker.
 
-**Navidrome.** Make a Navidrome user for Nova (or use your own), then put its password under Keys on the settings page (at `https://` and the brain's name on your tailnet - see [The settings page](../README.md#the-settings-page)), and its address and user in the page's Music section. Or, on the brain, add the password to `~/.config/nova/.env` yourself:
+**Navidrome.** Make a Navidrome user for Nova (or use your own), then put its password under Keys on the settings page (at `https://` and the brain's name on your tailnet - see [The settings page](settings-page.md)), and its address and user in the page's Music section. Or, on the brain, add the password to `~/.config/nova/.env` yourself:
 
 ```
 NAVIDROME_PASSWORD=the-password
