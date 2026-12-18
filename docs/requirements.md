@@ -25,7 +25,7 @@ The steps are in [The brain](install/brain.md).
 
 A satellite is a machine you speak to and hear Nova from. You need at least one, of any kind:
 
-- **A Raspberry Pi**, which sits in a room and listens for a wake word. Promised to work: a Raspberry Pi 5 with Raspberry Pi OS (64-bit), with a USB speaker and a USB microphone, or one USB speakerphone. The Pi's own HDMI and headphone outputs are not used. The steps are in [A Raspberry Pi](install/pi.md).
+- **A Raspberry Pi**, which sits in a room and listens for a wake word. Promised to work: a Raspberry Pi 5 with Raspberry Pi OS (64-bit). It needs a USB speaker and a USB microphone, or one USB device that is both, such as a speakerphone. The Pi's own HDMI and headphone outputs are not used. The steps are in [A Raspberry Pi](install/pi.md).
 - **A PC** with Windows 11 and Python 3.13 (64-bit), running Nova's app. The steps are in [The PC](install/pc.md).
 - **A Mac** with Apple silicon, Python 3.13 from python.org and Apple's Command Line Tools, running Nova's app. The steps are in [The Mac](install/mac.md).
 
@@ -44,7 +44,7 @@ Nothing below has to be set up before Nova works. Each row is one thing you can 
 | Downloading music by voice | SoulSync. See [Music](music.md). | "Downloading music needs SoulSync, which isn't set up. Add its address on the settings page, under Music, and its key under Keys." |
 | Your calendar | A Google account and a Google Cloud project of your own. See [Calendar and journeys](calendar-and-journeys.md). | "The calendar needs Google, which isn't set up. Add its client ID and secret on the settings page, under Keys." |
 | Journeys and when to leave | Home Assistant with Google Maps Travel Time. See [Calendar and journeys](calendar-and-journeys.md). | "Journeys need Home Assistant, which isn't set up. Add its address on the settings page, under Everything else, and its token under Keys." |
-| Football scores and alerts | Home Assistant with the football sensor. See [Football](football.md). | "Football needs Home Assistant's football sensor, which isn't set up." |
+| Football scores and alerts | Home Assistant with the football sensor. See [Football](football.md). | "Football needs Home Assistant, which isn't set up. Add its address on the settings page, under Everything else, and its token under Keys." |
 | Alerts read out, and things sent to your phone | An ntfy server. See [Notifications and approvals](notifications-and-approvals.md). | "Notifications need ntfy, which isn't set up. Add your ntfy server on the settings page, under Notifications." |
 | Plans written into your notes | A git repository for your notes. See [What it can do](what-it-can-do.md). | "Plans need your notes vault, which isn't set up. Add its git address and my key for it on the settings page, under Plans." |
 | A satellite's room, and Nova as devices in Home Assistant | Home Assistant, an MQTT broker and an administrator's token. See [Home Assistant](home-assistant.md). | Nothing: every satellite is treated as a room of its own. |
