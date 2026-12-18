@@ -68,7 +68,7 @@ Before the first question it installs the system packages and the Python package
 
 - **A second Pi** is set up the same way. What differs is its name: give it one of its own, add it under that name, and paste its own password.
 - **Rooms.** Nova learns which room a satellite is in from Home Assistant, which needs MQTT and an administrator's token: [Home Assistant](../home-assistant.md) has the steps. Until then each satellite is a room of its own.
-- **What works as a speaker and microphone.** Any USB speaker with any USB microphone, or one USB device that is both: a speakerphone or a headset. Where there is a separate microphone, set-up prefers it.
+- **What set-up takes as a speaker and a microphone.** A USB speaker and a USB microphone, or one USB device that is both, such as a speakerphone or a headset. Where there is a separate microphone, set-up uses that one. It writes the sound settings for what each device says it can take, mono or stereo.
 - A satellite has no mode without its brain: with the brain out of reach it rings its timers and alarms and says it can't reach the server.
 - The only secret a Pi holds is its own password. Your keys stay on the brain.
 - The brain updates each satellite: press Update Nova on the settings page, under Updates. [Updating and removing](../updating-and-removing.md) has the rest, and [The wake word](../wake-word.md) says how to change the word later.
