@@ -2083,6 +2083,13 @@ def test_batteries_are_only_offered_with_home_assistant():
     assert ActionExecutor().execute(Action("get_batteries")).say == f"Battery levels need Home Assistant, {NO_HOME}"
 
 
+def test_claude_is_told_a_plain_phone_as_the_example_of_a_battery_asked_about():
+    # The example was one owner's own phone, told to Claude with every request in every house.
+    device = ActionExecutor.tools()["get_batteries"].tool["parameters"]["device"]["description"]
+    assert device == ("Which device, as the user said it, e.g. 'mac', 'phone', 'tablet' or 'galaxy s24'. "
+                      "Leave out for every battery.")
+
+
 def test_the_weather_without_home_assistant_says_where_to_set_it_up():
     assert ActionExecutor().execute(Action("get_weather")).say == f"The weather needs Home Assistant, {NO_HOME}"
 

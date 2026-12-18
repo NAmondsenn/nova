@@ -3132,7 +3132,7 @@ class ActionExecutor:
         device={
             "type": "string",
             "description": ("Which device, as the user said it, e.g. 'mac', 'phone', 'tablet' or "
-                            "'s25 ultra'. Leave out for every battery."),
+                            "'galaxy s24'. Leave out for every battery."),
         },
     )
     def get_batteries(self, device: Optional[str] = None):
