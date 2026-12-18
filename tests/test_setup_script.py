@@ -269,7 +269,7 @@ def test_a_satellites_setup_offers_each_stock_wake_word_by_name(tmp_path):
     # Shown where the questions are, so only the answer is what the step takes.
     for number, phrase in enumerate(STOCK, 1):
         assert f"{number}) {phrase}" in done.stderr
-    assert "5) A model of your own" in done.stderr
+    assert "5) A model of your own (see the wake-word guide)" in done.stderr
     assert saved_settings(tmp_path)["assistant"]["wake_word"] == "Alexa"
 
 
@@ -2105,3 +2105,11 @@ def test_a_long_list_of_microphones_beside_the_speakers_own_still_gives_the_firs
 
     assert result.returncode == 0, result.stderr
     assert slave(conf, "shared_in")["pcm"] == '"hw:CARD=Zz00000,DEV=0"'
+
+
+def test_once_raspotify_is_in_setup_sends_the_reader_to_the_music_guide_to_sign_it_in():
+    # Installing raspotify needs curl, apt and sudo, which no stand-in here gives it, so the
+    # step's last line is read rather than run. It named a heading of the README, which is
+    # now a page of guides.
+    said = [line.strip() for line in SETUP.read_text().splitlines() if "signing in to Spotify once" in line]
+    assert said == ["echo \"  It needs signing in to Spotify once - see 'Spotify on a satellite' in the music guide.\""]

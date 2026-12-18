@@ -1216,7 +1216,7 @@ test("a satellite's row says the wake word it listens for, and a stand-in says w
   assert.equal(first("pc"), "Waiting for a press");
   const standIn = (name) => detailsOf(satelliteRow(shown, name)).filter((line) => /standing in/.test(line)).join("|");
   assert.equal(standIn("kitchen"), "“Hey Jarvis” is standing in, as this satellite has no model for the wake word it was "
-    + "set up with. Add its model or choose a stock wake word: the README's “The wake word model” says how.");
+    + "set up with. Add its model or choose a stock wake word: the wake-word guide says how.");
   assert.equal(`${standIn("home-assistant")}|${standIn("study")}|${standIn("older")}|${standIn("pc")}`, "|||");
 });
 

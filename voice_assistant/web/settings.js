@@ -1506,8 +1506,8 @@ function showSatellites(state) {
     // Said whatever it's doing, as saying the wake word it was set up with does nothing there.
     if (satellite.wake_word && satellite.wake_stand_in) {
       what.append(element("span", `“${satellite.wake_word}” is standing in, as this satellite has no model for the `
-        + "wake word it was set up with. Add its model or choose a stock wake word: the README's “The wake word "
-        + "model” says how.", "detail"));
+        + "wake word it was set up with. Add its model or choose a stock wake word: the wake-word guide says how.",
+        "detail"));
     }
     // What it said is wrong with its microphone, with what to do: it looks connected and ready, and can't hear.
     if (satellite.connected && MIC_PROBLEMS[satellite.microphone]) {
@@ -1948,8 +1948,8 @@ const NO_REPOSITORY = "This Nova has no address for its code. Fetch it from wher
 // git's own paragraph after a clone at a tag, which reads as something gone wrong.
 const DETACHED = "git says “You are in 'detached HEAD' state”, which is how fetching a release looks: nothing is wrong.";
 
-// Where the wake-word guide is, under the repository's address at the release the lines fetch.
-const WAKE_WORD_GUIDE = "#the-wake-word-model";
+// Where the wake-word guide is in the repository, opened at the release the lines fetch.
+const WAKE_WORD_GUIDE = "docs/wake-word.md";
 
 // How step 3 says what to call each kind, while the page doesn't know the name itself.
 const A_FREE_NAME = "A name no other machine of yours has, in lower-case letters, digits and hyphens.";
@@ -2031,7 +2031,7 @@ function setUpLines(kind, facts) {
         + "Added”: leave Nova's switched on."],
     };
   }
-  const guide = github ? [["The wake-word guide", `${repository}/tree/${tag || "main"}${WAKE_WORD_GUIDE}`], " says how to make one."]
+  const guide = github ? [["The wake-word guide", `${repository}/blob/${tag || "main"}/${WAKE_WORD_GUIDE}`], " says how to make one."]
     : ["The wake-word guide says how to make one."];
   return {
     first, download: null, unpack: null, where: "On the Pi, as its own user (not root):",

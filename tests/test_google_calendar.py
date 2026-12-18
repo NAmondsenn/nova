@@ -1101,7 +1101,8 @@ def test_the_calendar_is_off_without_googles_keys(monkeypatch, make_config, capl
     monkeypatch.delenv("GOOGLE_CLIENT_SECRET", raising=False)
     with caplog.at_level("INFO"):
         assert GoogleCalendar.from_env(make_config()) is None
-    assert len([record for record in caplog.records if "GOOGLE_CLIENT_ID" in record.getMessage()]) == 1
+    [off] = [record.getMessage() for record in caplog.records if "GOOGLE_CLIENT_ID" in record.getMessage()]
+    assert off.endswith("see the calendar guide")
 
     monkeypatch.setenv("GOOGLE_CLIENT_ID", CLIENT_ID)
     monkeypatch.setenv("GOOGLE_CLIENT_SECRET", CLIENT_SECRET)

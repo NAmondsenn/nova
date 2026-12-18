@@ -671,7 +671,7 @@ ask_wake_word() {
         for number in "${!stock[@]}"; do
             echo "    $((number + 1))) ${stock[$number]}"
         done
-        echo "    $((${#stock[@]} + 1))) A model of your own (see \"The wake word model\" in the README)"
+        echo "    $((${#stock[@]} + 1))) A model of your own (see the wake-word guide)"
     } >&2
     while true; do
         choice=$(ask "Wake word, by its number" "1")
@@ -1129,7 +1129,7 @@ install_raspotify() {
     sudo systemctl enable --now raspotify-restart.timer
     sudo systemctl restart raspotify
     done_ "raspotify plays as '${speaker}'"
-    echo "  It needs signing in to Spotify once - see 'Spotify on a satellite' in the README."
+    echo "  It needs signing in to Spotify once - see 'Spotify on a satellite' in the music guide."
 }
 
 # The satellite's unit as this install has it: the old name while that is still a file of its

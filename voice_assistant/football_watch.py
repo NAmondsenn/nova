@@ -730,7 +730,7 @@ class FootballWatcher:
         except FootballUnavailable as e:
             if str(e) == NOT_SET_UP:
                 if not self._not_set_up:
-                    logger.info(f"Football is off: Home Assistant has no {FOOTBALL_TEAMS}. See the README's Football.")
+                    logger.info(f"Football is off: Home Assistant has no {FOOTBALL_TEAMS}. See the football guide.")
                 self._not_set_up = self._down = True
                 return
             self._not_set_up = False

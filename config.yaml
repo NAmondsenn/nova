@@ -9,15 +9,15 @@
 # Keys and passwords go in ~/.config/nova/.env. See voice_assistant/paths.py.
 #
 # None of these has to be set before Nova works: what it needs, a Claude key and
-# Tailscale, aren't settings - see the README.
+# Tailscale, aren't settings - see docs/install/brain.md.
 
 assistant:
   # What Nova calls itself.
   name: "Nova"
   # What a satellite listens for, which is each satellite's own, in its own settings: one
   # of openWakeWord's stock wake words ("Hey Jarvis", "Alexa", "Hey Mycroft", "Hey
-  # Rhasspy"), or the words of a model of your own in models/ (see the README). On the
-  # brain it only stands for a satellite which doesn't say what it listens for.
+  # Rhasspy"), or the words of a model of your own in models/ (see docs/wake-word.md).
+  # On the brain it only stands for a satellite which doesn't say what it listens for.
   wake_word: "Hey Nova"
 
 llm:
@@ -469,7 +469,7 @@ home_assistant:
   # phone, the PC's own buttons, reading how things are for Claude, and the scripts and
   # scenes run from the settings page or by Claude, and never anything which locks,
   # unlocks or opens. Assist, for the requests passed on in plain words, only reaches
-  # the devices exposed to it. See the README.
+  # the devices exposed to it. See docs/home-assistant.md.
   url: ""
 
 batteries:

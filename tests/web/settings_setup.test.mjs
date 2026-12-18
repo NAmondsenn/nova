@@ -77,7 +77,7 @@ test("a Raspberry Pi's needs and lines, on a release: a clone at the release's t
   assert.equal(lines.textContent.includes("On the Pi, as its own user (not root):"), true);
   assert.equal(boxes(lines), "git clone --branch v1.0.1 https://github.com/example/nova.git|cd nova && bash setup.sh");
   assert.equal(lines.textContent.includes("git says “You are in 'detached HEAD' state”"), true);
-  assert.equal(links(lines), "The wake-word guide -> https://github.com/example/nova/tree/v1.0.1#the-wake-word-model");
+  assert.equal(links(lines), "The wake-word guide -> https://github.com/example/nova/blob/v1.0.1/docs/wake-word.md");
   // Nothing tries a Pi's answers, so nothing says so.
   assert.equal(shown.node("setup-tries").hidden, true);
 });
@@ -127,7 +127,7 @@ test("between releases the lines fetch the newest code, and say to update the br
     + "Press Update Nova first, under Updates, so the brain isn't behind it.");
   assert.equal(boxes(lines), "git clone https://github.com/example/nova.git|cd nova && bash setup.sh");
   assert.equal(lines.textContent.includes("detached HEAD"), false);
-  assert.equal(links(lines), "The wake-word guide -> https://github.com/example/nova/tree/main#the-wake-word-model");
+  assert.equal(links(lines), "The wake-word guide -> https://github.com/example/nova/blob/main/docs/wake-word.md");
   const pc = await setUp({ told, kind: "PC" });
   assert.equal(links(pc.node("setup-lines")),
     "Download Nova's newest code -> https://github.com/example/nova/archive/refs/heads/main.zip");

@@ -123,8 +123,8 @@ class WakeWordDetector:
                 logger.warning(f"No wake word model for '{self.wake_word_phrase}': there's none at {model_path}, "
                                f"and it isn't one of openWakeWord's own, so listening for "
                                f"'{STAND_IN_WAKE_WORD}' until its model's copied in. Or choose {', '.join(stock[:-1])} "
-                               f"or {stock[-1]} as the wake word, which need no model of their own (see \"The wake "
-                               f"word model\" in the README)")
+                               f"or {stock[-1]} as the wake word, which need no model of their own (see the wake-word "
+                               "guide)")
                 self.stand_in = True
                 self.wake_word_phrase = STAND_IN_WAKE_WORD
                 self.wake_word_key = model_path = STAND_IN_MODEL

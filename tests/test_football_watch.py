@@ -1497,6 +1497,7 @@ def test_home_assistant_without_football_is_logged_once_as_off_and_asked_less_of
         rig.watcher.check(NOW + 600)
         off = [record for record in caplog.records if "Football is off" in record.getMessage()]
         assert len(off) == 1 and off[0].levelno == logging.INFO and FOOTBALL_TEAMS in off[0].getMessage()
+        assert off[0].getMessage().endswith("See the football guide.")
         assert not any(record.levelno >= logging.WARNING for record in caplog.records)
         assert "home.example" not in caplog.text
         # Set up later, it's watched as often as ever from the first good read.

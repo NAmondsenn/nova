@@ -578,7 +578,7 @@ class GoogleCalendar:
         client_secret = os.environ.get("GOOGLE_CLIENT_SECRET", "").strip()
         if not client_id or not client_secret:
             logger.info("The calendar is off until GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are set - see the "
-                        "README's Google Calendar")
+                        "calendar guide")
             return None
         # The paths are looked up now, not when this module was imported, as paths.DATA_DIR can be moved first.
         return cls(GoogleSignIn(client_id, client_secret, paths.GOOGLE_TOKEN_FILE),

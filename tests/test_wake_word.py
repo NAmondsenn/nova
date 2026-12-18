@@ -345,6 +345,8 @@ def test_a_wake_word_with_no_model_anywhere_stands_in_and_the_warning_names_the_
     [warning] = warnings(caplog)
     assert "'Hey Nova'" in warning and "listening for 'Hey Jarvis'" in warning
     assert "Hey Jarvis, Alexa, Hey Mycroft or Hey Rhasspy" in warning
+    # The guide it names is a page of its own, not a heading of the README.
+    assert warning.endswith("(see the wake-word guide)")
 
 
 def test_a_model_of_the_users_own_is_what_loads_even_under_a_stock_wake_words_name(make_config, models, caplog):
