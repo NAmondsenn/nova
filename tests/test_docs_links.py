@@ -30,9 +30,6 @@ OWN_ANCHOR = re.compile(r"<a\s+(?:id|name)=\"([^\"]+)\"", re.IGNORECASE)
 # A page named by its path from the top of the checkout, as any file names one: not part of
 # a longer path or an address ("main/docs/..."), though a path climbing to it ("../docs/...") is.
 NAMED = re.compile(r"(?<![\w./-])(?:\.\./)*(docs/[\w./-]+?\.(?:md|html))(?![\w-])")
-# The plans and specs each piece of work was built from: history, which names the records
-# they were about to write by names some of them never took.
-HISTORY = ROOT / "docs" / "superpowers"
 
 
 def _ours(path):
@@ -48,7 +45,7 @@ def _files():
 
 def _pages():
     """The README and every page under docs/."""
-    return [ROOT / "README.md", *sorted(path for path in (ROOT / "docs").rglob("*.md") if HISTORY not in path.parents)]
+    return [ROOT / "README.md", *sorted((ROOT / "docs").rglob("*.md"))]
 
 
 def _text(path):
@@ -123,8 +120,6 @@ def test_every_link_in_the_readme_and_the_docs_leads_to_a_file_and_heading_there
 def test_every_page_a_file_names_by_its_path_is_there():
     dead = set()
     for path in _files():
-        if HISTORY in path.parents:
-            continue
         text = _text(path)
         for named in NAMED.findall(text or ""):
             if not (ROOT / named).is_file():
