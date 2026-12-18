@@ -6,6 +6,10 @@ The clock's background is the picture behind your Home Assistant dashboard. Nova
 
 The brain's side is built and tested, the page was checked in a desktop browser at the clock's size, and the clock is flashed and running. The last section lists what to try by hand.
 
+## A clock display
+
+A small touchscreen clock can sit beside a satellite as Nova's face: the time and weather, your next events, and what's playing, with a glowing orb while Nova listens and a sound wave while it speaks. Hold a finger on it to talk, swipe or tap for the next page, and its volume buttons change Nova's volume. Its first page also has a button for each light in the satellite's room, two at most: a tap switches one, and sliding along it sets how bright. The brain serves the page, on a port of its own (`display.port`, off until you set one), to a kiosk app on the clock with a key made on the settings page. See [docs/clock-display.md](clock-display.md) to set one up.
+
 ## What you need
 
 - A Xiaomi Mi Smart Clock (X04G), flashed - see "Flashing" in [decisions/0013](decisions/0013-the-clock-display.md). Do that first, by hand, with the backup made. This guide starts once the clock boots into the flashed system, on your Wi-Fi.
