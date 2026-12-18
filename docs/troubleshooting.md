@@ -19,6 +19,43 @@ The brain's log is also kept in `~/.local/share/nova/logs/backend.log` (`runuser
 aplay -l && arecord -l
 ```
 
+## Running it
+
+As a service (the usual way, once `setup.sh` has installed it). On a satellite:
+
+```bash
+systemctl --user restart voice-assistant
+```
+```bash
+journalctl --user-unit voice-assistant -f
+```
+
+and on the brain, as root:
+
+```bash
+systemctl restart nova-backend
+```
+```bash
+journalctl -u nova-backend -f
+```
+
+Or by hand, to watch what it's doing - `satellite.py` on a satellite, and `backend.py` on the brain (as its user, from root, with the service stopped):
+
+```bash
+venv/bin/python satellite.py                         # a satellite
+runuser -u nova -- venv/bin/python backend.py        # the brain
+```
+
+Logs are in `~/.local/share/nova/logs/` - `smart_assistant.log` on a satellite and `backend.log` on the brain - trimmed at 5 MB, each with a `latency.jsonl` beside it. The brain's has how long each stage of every interaction takes, summarised by (on the brain, as its user, with `runuser -u nova -- ` in front):
+
+```bash
+venv/bin/python scripts/latency_report.py
+```
+
+A satellite's has, for each wake word, how long until the first of the reply reached it - the whole wait, as the user hears it - a line of JSON each, which the report doesn't summarise.
+
+If something isn't working, [docs/troubleshooting.md](troubleshooting.md) goes through it by symptom.
+
 ## Nova says it can't reach its server
 
 The satellite says "Sorry, I can't reach Nova right now" when it can't reach the brain - for the wake word, or when the brain goes part way through a request. Until it can, it still rings the timers and alarms from its own copy, and the wake word stops them.
