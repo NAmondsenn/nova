@@ -1,6 +1,6 @@
 # Tailscale, before you start
 
-This page gets Tailscale ready for Nova: on every machine, signed in to one account, with the three things Nova needs switched on.
+This page gets Tailscale ready for Nova: on every machine, signed in to one account, and set the way Nova needs it.
 
 [Tailscale](https://tailscale.com/kb/1151/what-is-tailscale) joins your own devices into one private network, called a tailnet, wherever each of them is. A machine on your tailnet can reach another by its name, and nothing outside the tailnet can reach either. Nova uses it for everything that crosses between machines: a satellite talking to the brain, and your phone or laptop opening the settings page.
 
