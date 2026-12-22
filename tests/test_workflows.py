@@ -481,6 +481,22 @@ def test_without_systemd_the_brains_setup_stops_with_its_sentence_unless_told_no
 
 # The release.
 
+def test_a_failed_test_is_named_where_anyone_can_read_it_and_still_fails_the_job(tmp_path):
+    """The log needs a GitHub login: one failure there could not be told from another."""
+    command = step(job("checks.yml", "tests"), "Tests")["run"]
+    pytest_stand_in = tmp_path / "pytest"
+    env = {"PATH": f"{tmp_path}:{os.environ['PATH']}", "RUNNER_TEMP": str(tmp_path)}
+    for said, status, notices in (("3 passed", 0, []),
+                                  ("FAILED tests/test_x.py::test_y - assert 1 == 2", 1,
+                                   ["::error title=A test failed::FAILED tests/test_x.py::test_y - assert 1 == 2"])):
+        pytest_stand_in.write_text(f"#!/bin/bash\necho '{said}'\nexit {status}\n")
+        pytest_stand_in.chmod(0o755)
+        ran = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", command], env=env,
+                             capture_output=True, text=True, timeout=30)
+        assert ran.returncode == status
+        assert [line for line in ran.stdout.splitlines() if line.startswith("::error")] == notices
+
+
 def test_checks_yml_can_be_called_by_another_workflow_and_is_otherwise_started_as_before():
     triggers = load("checks.yml")["on"]
     assert set(triggers) == {"push", "pull_request", "schedule", "workflow_call"}
