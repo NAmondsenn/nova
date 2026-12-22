@@ -2607,6 +2607,33 @@ def test_in_a_routines_step_what_is_done_and_the_answer_are_said_too(finding_out
     assert llm.history[0]["assistant"] == "Timer set for 20 minutes. It's Labour's."
 
 
+def test_thinking_harder_again_doesnt_do_again_what_was_done_as_it_failed(finding_out):
+    # The bigger model's answer never came, so the exchange it was to replace went back, still marked as one which ran
+    # nothing and could be asked again.
+    conversation, actions, llm, _ = finding_out(
+        ("It depends.",), ("", TIMER, STATUS), anthropic.APIConnectionError.__new__(anthropic.APIConnectionError), ("Monday.",),
+        intents=FakeIntents({"think harder": _bigger()}))
+    conversation.handle("which day should I go to the gym, and time me")
+    assert conversation.handle("think harder").say.startswith("Timer set for 20 minutes. Sorry")
+    assert conversation.handle("think harder").say == "Okay."
+    assert _done(actions).count("set_timer") == 1 and len(llm.client.requests) == 3
+    assert llm.history[-1]["assistant"] == "It depends."
+
+
+def test_what_was_held_before_claude_thinks_harder_is_the_bigger_models_to_ask_for(finding_out):
+    talk = OpenConversation(lambda: {"enabled": True})
+    talk.start("pc")
+    calls = ("", TIMER, STATUS)
+    conversation, actions, llm, first = finding_out(calls, ("", ("think_harder", {})), calls, ("Monday.",))
+    llm.open_conversation, llm.satellite = talk, "pc"
+    reply = conversation.handle("set a timer for twenty minutes, and plan my week")
+    assert (reply.say, _done(actions)) == ("Timer set for 20 minutes. Monday.", ["set_timer"])
+    assert first == ["Let me think about that."] and len(llm.history) == 1
+    # Asked from the start, and told of nothing done.
+    asked, _, again, _ = llm.client.requests
+    assert again["messages"] == asked["messages"] and again["system"] == asked["system"] and again["model"] != asked["model"]
+
+
 # The same when Claude only asks for the thing to do once it has found out
 
 @pytest.mark.parametrize("call, result, said, sounds", [

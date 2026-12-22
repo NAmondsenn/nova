@@ -420,6 +420,9 @@ class Conversation:
             result = self._ask_claude(text, in_routine=in_routine)
             # A turn nobody answered leaves the exchange it was to replace as it was.
             if earlier is not None and (not result.get("success") or result.get("not_for_me")):
+                # A failure may still have something to run, which asking the same again would run twice.
+                if result.get("actions"):
+                    earlier["plain"] = False
                 self.llm.put_back(earlier)
                 # Its reply, talked over, still stands, so Claude is told so after all - see
                 # _asked_of_the_bigger_model.
