@@ -1,6 +1,6 @@
 # 0043: The Mac updates itself
 
-30 November 2026 · Asked for by the user in chat (0040's one press left the Mac out, and it still needed `bash scripts/deploy_mac.sh` from CT 109 by hand) · Live; his named bootstrap and hand checks (199 to 211) to come
+30 November 2026 · Status: In use · Asked for by the user in chat (0040's one press left the Mac out, and it still needed updating by hand)
 
 **Context.** Decision 0040 made "Update Nova" bring the brain, the Pi and the PC to the brain's commit, each taking itself back if the new code won't reconnect. The Mac was left out: its satellite said it couldn't be updated, the brain listed it as "own deploy", and the page said "Updated by its own deploy". The only way to update it was the deploy script, a separate job to remember, run while the Mac is often asleep. He wanted the Mac in the same scheme: one press, and the Mac updates when it next can. One thing stood in the way. macOS ties the microphone, Accessibility and Automation grants to the app's signature, and an ad hoc signature changes with every build, so every update which rebuilt Nova.app would have cost him the grants.
 

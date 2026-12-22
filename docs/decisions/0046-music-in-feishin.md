@@ -1,6 +1,6 @@
 # 0046: Music in Feishin on the computers
 
-10 December 2026 · Asked for by the user in chat (on the PC and the Mac, music asked of Nova plays in the music app he already uses, not in Nova) · Builds on 0031 (the media controls), 0041 (the Mac app) · Release 0.9.9
+10 December 2026 · Status: In use · Asked for by the user in chat (on the PC and the Mac, music asked of Nova plays in the music app he already uses, not in Nova) · Builds on 0031 (the media controls), 0041 (the Mac app) · Release 0.9.9
 
 **Context.** On the PC and the Mac the user listens to Navidrome in Feishin. Nova plays its own music on those satellites: the brain streams it, the satellite app plays it and shows it in Windows' media controls or the Mac's Now Playing. So two players run side by side. Ask Nova for a song while Feishin plays and both sound; press the pause key and it may pause either; what Nova plays never shows in Feishin's queue. He likes asking for music by voice and wants to keep that, but the music should land in Feishin, so the keys, the queue and what's playing live in one app.
 

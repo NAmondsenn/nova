@@ -1,6 +1,6 @@
 # 0047: The Wrapped as a story to watch, with his songs
 
-10 December 2026 · Asked for by the user in chat (the Wrapped "just looks really basic and boring": he wants it animated, "like Spotify's") · Builds on 0017 · Release 0.9.9
+10 December 2026 · Status: In use · Asked for by the user in chat (the Wrapped "just looks really basic and boring": he wants it animated, "like Spotify's") · Builds on 0017 · Release 0.9.9
 
 **Context.** 0017 made a Wrapped for each month, and one for the year, kept as made and opened from a notification on his phone. Its page was a black story of text cards fading up, with the top artists' pictures: right, but flat. Spotify's works because it feels like an event: bold type, colour, things moving, a guess before a reveal, and your own songs playing. He wanted that, made only from what Nova already knows, and never at the cost of a true figure.
 

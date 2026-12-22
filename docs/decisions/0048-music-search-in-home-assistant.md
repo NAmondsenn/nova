@@ -1,6 +1,6 @@
 # 0048: Music search, in Home Assistant and on Nova's page
 
-13 December 2026 · Agreed with the user in chat · Built · Builds on 0012 and 0044 · Release 0.9.10
+13 December 2026 · Status: In use · Agreed with the user in chat · Builds on 0012 and 0044 · Release 0.9.10
 
 **Context.** 0012 has Nova fetch a song through SoulSync when he says its title. That works at home, and when Nova's pick is the song he meant. Out of the house there is no Nova to talk to, and for a specific song he often wants to see the versions and choose one. He said it plainly: "I search for a song, tap a result (or just type the name) and Nova downloads it into Navidrome." He will mostly use it on his phone, over Tailscale. [0005](0005-nova-in-home-assistant.md) says nothing anyone says to Nova, and none of its answers, goes to Home Assistant. A search needs the brain to send Home Assistant a list of songs, so how far that touches 0005 had to be settled.
 

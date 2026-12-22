@@ -1,6 +1,6 @@
 # 0041: Nova on the Mac as an app
 
-26 November 2026 · Asked for by the user in chat ("I want it like the PC app"), with every how left to the designer · Built; his named deploys and hand checks (164 to 192) to come
+26 November 2026 · Status: In use (changed by [0043](0043-the-mac-updates-itself.md), [0046](0046-music-in-feishin.md)) · Asked for by the user in chat ("I want it like the PC app"), with every how left to the designer
 
 **Context.** The PC has the whole of Nova: push-to-talk (0026), its media controls (0031), opening things and commands (0034), the microphone's mute, the orb (0035), approvals (0037) and the app around it all (0038). 0038 left the Mac's menu-bar app as the last piece, to be made to the same shape. The MacBook is for uni and travel, so unlike the PC it is often away from home, asleep in a bag and woken somewhere else. Before this, Nova didn't run on it at all, and the only Python on it was Apple's 3.9, too old for Nova.
 

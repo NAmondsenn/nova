@@ -1,6 +1,6 @@
 # 0044: No clean songs in the library, ever
 
-1 December 2026 · Asked for by the user in chat ("no clean versions in my library, ever. Just simply filter out every clean song, however that needs to be done ... pick the way that does it reliably") · Builds on 0022 · Release 0.9.5
+1 December 2026 · Status: In use · Asked for by the user in chat ("no clean versions in my library, ever. Just simply filter out every clean song, however that needs to be done ... pick the way that does it reliably") · Builds on 0022 · Release 0.9.5
 
 **Context.** Decision 0022 judges a song by ear: Nemotron listens and counts the lyric swears it hears. On 20 Nov 2026 a hand check showed the ear is wrong on sung and autotuned swears: of 46 songs it called clean or unsure, 3 were clean. And 0022 keeps a clean song in two cases: when no explicit copy comes down ("only came down clean, so I've kept it", the original put back), and when the ear can't judge it (lyrics with fewer than 3 swears, censored lyrics such as "f**k" counting as none, or no lyrics). He wants neither: no clean song stays in, and he left the how to the builder.
 
