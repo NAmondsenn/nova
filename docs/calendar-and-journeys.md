@@ -1,45 +1,94 @@
 # The calendar and journeys
 
+This page connects Nova to your Google calendars, and sets up journey times and "when do I leave?" through Home Assistant.
+
+## Before you start
+
+- [The brain](install/brain.md) running, with its settings page open.
+- For the calendar: a Google account, and a few minutes in Google Cloud's console. It costs nothing.
+- For journeys: [Home Assistant](home-assistant.md) connected to Nova, and a Google Cloud project with billing switched on. Google gives a number of free requests each month and Nova stops itself well short of it.
+
+The two are separate. The calendar works without Home Assistant, and journey times work without the calendar. Both are optional: until the calendar is set up, Nova says "The calendar needs Google, which isn't set up. Add its client ID and secret on the settings page, under Keys."
+
 ## Google Calendar
 
-Nova reads your calendars straight from Google, not through Home Assistant, with a sign-in of its own kept on the brain - readable by Nova's user only, and never on a satellite. It asks Google for only what it uses: the list of your calendars, reading their events, and adding, moving, renaming and removing events on your own.
+Nova reads your calendars straight from Google with a sign-in of its own. The sign-in is kept on the brain, readable by Nova's user only, and never on a satellite. Nothing of your calendar is kept on the brain.
 
-1. In [Google Cloud's console](https://console.cloud.google.com/), make a project for Nova, and under APIs & Services > Library switch on the Google Calendar API.
-2. Under the OAuth consent screen, make it External, and add the three scopes Nova asks for: `calendar.calendarlist.readonly`, `calendar.events.readonly` and `calendar.events.owned`. Then publish it, so it's In production - in Testing, Google ends the sign-in after a week. Google may warn that the app isn't verified; it's your own, so carry on.
-3. Under Credentials, make an OAuth client ID of type Desktop app. Its client ID and secret go under Keys on the settings page, or in the brain's `~/.config/nova/.env` yourself - the secret is a password, so don't paste it anywhere else:
+Google's console changes its labels from time to time, so each step says what it does. The labels in brackets are the ones at the time of writing.
 
-   ```
-   GOOGLE_CLIENT_ID=the-client-id
-   GOOGLE_CLIENT_SECRET=the-client-secret
-   ```
+1. In [Google Cloud's console](https://console.cloud.google.com/), make a project for Nova.
+2. **Switch on the Google Calendar API for that project** (APIs & Services > Library, search for Google Calendar API, Enable). The sign-in works without this, so it is easy to miss: if Nova later says "The Google Calendar API isn't switched on in your Google Cloud project. Switch it on there, then ask again.", this is the step.
+3. Set up the project's sign-in screen (OAuth consent screen, or Google Auth Platform) for users outside an organisation (External).
+4. Add the three permissions Nova asks for (its scopes): `calendar.calendarlist.readonly`, `calendar.events.readonly` and `calendar.events.owned`.
+5. Publish the sign-in screen, so that it is in production and not in testing. In testing, Google ends the sign-in after a week.
+6. Make a client for Nova to sign in with (Credentials, or Clients > Create OAuth client ID) of the type Desktop app. Google shows a client ID and a client secret.
+7. On the settings page, under Keys, paste them at "Google client ID" and "Google client secret" and save each. The secret is a password: paste it nowhere else.
+8. Press Restart Nova when the page offers it.
+9. Under Calendars and lists, press Sign in to Google. Google's page opens in a new tab. It may warn that the app isn't verified: it is your own, so carry on. Tick every box it offers.
+10. Google then sends the tab to an address that does not load. That is expected. Copy that address from the browser's address bar and paste it into the box on the settings page, then press Sign in.
 
-   Then restart the brain, which makes the calendar as it starts - the settings page can.
-4. Sign in on the settings page, under Calendars and lists: "Sign in to Google" opens Google's page in a new tab. Google then sends that tab to an address which won't load; that's expected, and you paste that address back on the settings page. It's used from the next question, with no restart. "Sign in again" there signs in as a different account, or after the sign-in was removed in your Google account. Every box on Google's page needs ticking - a sign-in without one of them isn't kept, and says which.
+**How to tell it worked:** the section says "Signed in to Google" and lists your calendars by name. Ask "what's on tomorrow?"
 
 ## What Nova does with your calendar
 
-Every calendar in your Google account's own list is read - one added there later turns up by itself, within five minutes - with each repeating event on each of its days. On the settings page, under Calendars and lists, each is shown by its name in Google, with a switch for whether it's in what's on: one switched off isn't read for "what's on" or "when's my MOT?", but is still read when it's asked about as an activity. Nothing of it is kept on the brain: with Google out of reach, Nova says "I can't reach Google's calendar right now", and once the sign-in needs doing again, it says so. `home_assistant.calendars` isn't used any more, and can be deleted from the brain's `config.yaml`.
+- **Reads** every calendar in your Google account's list, repeating events included. A calendar added in Google later turns up by itself within five minutes. "What's on today?", "when's my MOT?".
+- **Adds** an event: "put the dentist on Thursday at 3". It lasts an hour unless you say when it ends, and a day with no time is all day.
+- **Moves and renames** an event: "move the dentist to Friday", "change gym to 6".
+- **Removes** an event: "cancel the dentist on Thursday". **Removing asks for your approval first**, on your phone or at a computer, and nothing is removed until you say yes. [Notifications and approvals](notifications-and-approvals.md) has how to set that up; until it is, Nova says so and removes nothing.
 
-Each calendar but your own - Google's primary one - Google's own (holidays, your contacts' birthdays) and one named by an email address, as a person's own shared with you is, is an activity, by its name: with a Work calendar, "what time do I have work tomorrow?" reads that calendar alone, and every event on it is work, whatever it's called - bar an all-day one, which "what's on" says by its own name. A Gym calendar is "when's gym tomorrow?" once Nova has read Google's list with it in - at start, and when the calendar's asked about once the list is five minutes old. "Working" and "shifts" mean Work, and "lectures" and "classes" Uni; a name of two words is heard by its first too - "uni" for "Uni timetable" - unless another starts with it, and in "when's uni?" or "am I at uni?" only with a day after it. A calendar named like one of Nova's own things, such as Timer or Music, is left to Claude, so it never takes over Nova's own command. Which are activities can be switched on the settings page - each calendar's "An activity" - and it's used straight away: heard from the next question, and told to Claude from its next request. Each choice is kept by the calendar, in the brain's `calendars.json` in Nova's data folder, so one Google stops listing for a while is as it was when it's back. A calendar named by an email address is never said by it, or told to Claude: your own, which Google names by yours, is "your calendar", and any other "a shared calendar" - switched on as an activity, it's said that way too, but can't be asked about by name. `home_assistant.activities` isn't used any more either, and can be deleted.
+Nova only changes events on calendars you own, never an invite from someone else, and no guest is emailed. "Undo that", said straight afterwards, puts back the change Nova just made.
 
-Adding by voice - "put the dentist on Thursday at 3" - goes to your own, primary calendar unless you name another, and lasts an hour unless you say when it ends; a day without a time is all day. Nova says back what it added - "Added Dentist, Thursday the 29th at 3 PM." - only once Google has taken it, and names the calendar when it's not the one new events go to. Google only lets Nova add to calendars you own, so a shared one such as Uni says so. Nova never changes or deletes an event, and never sends one twice: if Google doesn't answer in time, or has trouble of its own, it says it can't tell whether it was added, so you can check before asking again. "New events go to", on the settings page, sends them to another of your own calendars instead, from the next one added - back to the primary if that one's deleted or no longer yours.
+A change is sent to Google once. If Google does not answer in time, Nova says it cannot tell whether the change was made, so you can look before asking again.
+
+### Which calendar counts as what
+
+On the settings page, under Calendars and lists, each calendar has two switches and there is one choice below them:
+
+- **"In what's on"**: whether its events are read out for "what's on".
+- **"An activity"**: whether the calendar is something you do, asked about by its name. With a calendar called Work, "what time do I have work tomorrow?" reads that calendar alone, and every event on it counts as work whatever it is called. A calendar called Gym answers "when's gym tomorrow?".
+- **"New events go to"**: the calendar a new event is added to when you name none. It starts as your own main calendar.
+
+Every extra calendar starts as an activity. Your own main calendar, Google's own (holidays, birthdays) and a calendar named by an email address (someone's own, shared with you) do not. Switch any of them either way.
+
+"Working" and "shifts" also mean a calendar called Work, and "lectures" and "classes" one called Uni.
 
 ## Journeys and leaving time
 
-With Home Assistant set up, ask "what time do I leave for work?" (or "when should I set off for uni?") and Nova finds that activity's next timed event within the next day on your Google calendar, works out the journey with Google Maps through Home Assistant, and says when to leave: "Work starts at 9:00 AM. The drive is 24 minutes, so leave by 8:26 AM." The leave-by time has a buffer taken off (10 minutes), and is, for a drive, the journey as it is now, or, for a leave-by time 45 minutes or more away, as Google expects it at the time of leaving, said as "about" (a walk or a cycle is always from the journey as it is now). With no such event Nova says so and gives the journey time. Name a day - "what time do I leave for work tomorrow?", which Claude takes - and it is that day's first event not yet begun, however far off ("Work starts at 9:00 AM tomorrow."), or "You've no work tomorrow." with the journey time. Say a time to be there - "what time do I leave to be at my gran's for 6?" - and that is used instead of the calendar; for a place with no calendar and no time said, Nova gives the journey time and asks "When do you need to be there?". "How long's the drive to Work?", "how long to walk to Uni?", "how long to cycle to the Metrocentre?" and "how long to get to Work by bus?" say the time and the distance, driving unless you name another way, with "Traffic's heavy: that's 12 minutes more than on a clear road." when a drive is over its time on a clear road by 5 minutes and a fifth. Public transport gets a journey time only, as Google doesn't say which one to catch.
+With Home Assistant connected, Nova works out journeys with Google Maps through Home Assistant: "how long's the drive to Work?", "how long to walk to the station?", and "what time do I leave for work?", which takes the start of your next work event from the calendar. A leaving time ends with "Want a reminder?", and a yes sets one.
 
-A leave-by answer ends "Want a reminder?", and a plain yes sets "Leave for Work" a few minutes before the time to leave (5, on the settings page) on the satellite you asked from. For a drive from home Nova then looks at the traffic every 5 minutes through the 45 minutes before the time to leave, and if the time has moved by 5 minutes or more, moves the reminder and says so on the satellite and on your phone (through ntfy, whatever the hour): "Traffic to Work is heavier now. Leave by 8:15 AM, not 8:26 AM." Once Home Assistant has shown you at home in those 45 minutes, and then shows you away, you've left and the reminder is dropped; before them, where you are isn't asked, so popping out earlier in the day keeps it. Naming an accident or roadworks isn't possible, as Google through Home Assistant gives only times; a walk or a cycle has a reminder but no watch, and neither has one set from a satellite which travels with you.
+1. In [Google Cloud's console](https://console.cloud.google.com/), in a project with **billing switched on**, switch on the Routes API and make an API key. Google's free allowance was 5,000 requests a month at the time of writing. Nova counts its own and stops at 3,000 a month ("Most journeys Nova asks Google for in a month", on the settings page under Journeys).
+2. In Home Assistant, add the [Google Maps Travel Time](https://www.home-assistant.io/integrations/google_travel_time/) integration with that key (Settings > Devices & services > Add integration). It asks for an origin and a destination: any will do, such as `zone.home` for both, because Nova gives its own each time.
+3. Switch off polling for that integration (its three-dot menu > System options). Left on, its sensor asks Google every few minutes and uses up most of the free requests. Nova does not need the sensor.
+4. Add your places as zones in Home Assistant (Settings > Areas, labels & zones > Zones), named as you say them: Work, Uni, Gran's. Name a zone the same as its calendar, so that "what time do I leave for work?" finds both.
 
-Places are Home Assistant's zones, found at each ask: add Work, Uni and Gran's on Home Assistant's map, named as your calendars are for work and uni, and "what time do I leave for work?" finds both. The calendar's own words work too: "my shift" is the zone named Work, and "lectures" the one named Uni. "My gran's" which matches no zone isn't guessed at: Nova says to add it as a zone, and so it does for "work" or "my shift" with no zone for Work, as the calendar would still give a start for a place Google could only guess at. A place said as an entity's id ("person.sam") is never looked up or sent. Anything else you say - a shop, an address, a postcode - goes to Google as said, and Nova says it back as it heard it, so a misheard one is caught by ear. Journeys start from the Home zone; on the settings page, "Travels with me" beside a satellite makes that satellite start them from your phone's position, which Home Assistant works out and Nova never sees; such an answer says how far you are from somewhere, so Claude only hears that it was said. "How long to get home?" from a satellite at home is "You're already there." The settings page's Journeys group has the buffer, the reminder's heads-up, the checks, the traffic threshold, the units and the monthly limit, and each is used straight away.
+**How to tell it worked:** ask "how long's the drive to Work?" Nova says a time and a distance. Without the integration it says "Journeys need Google Maps Travel Time, which isn't set up in Home Assistant."
 
-To set it up (the Google and Home Assistant steps are yours; Nova does none of them):
+### Places
 
-1. In [Google Cloud's console](https://console.cloud.google.com/), make a project, switch on the Routes API under APIs & Services > Library, enable billing on the project, and make an API key. Google gives 5,000 free requests a month; Nova counts its own and stops at `journeys.monthly_requests` (3,000 by default), saying so.
-2. In Home Assistant, add the Google Maps Travel Time integration (Settings > Devices & services) with that key, and then switch its sensor's polling off in the integration's System options. The sensor alone would ask every 10 minutes, about 4,300 requests a month, most of the free ones; Nova asks through the integration's actions and doesn't need it. The integration's setup also asks for an origin and a destination: any will do, such as `zone.home` for both, as Nova gives its own each time it asks.
-3. Add the places as zones in Home Assistant (Settings > Areas, labels & zones > Zones), named as the calendars are: Work, Uni, Gran's.
+- **A zone is found by its name.** Home Assistant always has a Home zone, and journeys start from it.
+- **"Work" and "home" need a zone.** With a Work calendar and no Work zone, Nova does not guess: "I don't know where work is. Add it as a zone in Home Assistant." The same goes for anything said as "my ...", such as "my gran's".
+- **With no Work calendar and no Work zone, "work" is sent to Google as a word**, and Google answers for wherever it takes that to be. Add the zone before you ask.
+- **Anything else**, such as a shop, an address or a postcode, goes to Google as you said it, and Nova says it back so a misheard one is caught by ear.
 
-Without the integration, Nova says journeys need Google Maps Travel Time set up in Home Assistant. [docs/decisions/0025](decisions/0025-leaving-time.md) has the design and what it doesn't do.
+### Who "you" are
+
+Nova takes the first person Home Assistant lists as you. That person's place decides when you have left the house, which drops a leave reminder, and is where a journey starts from with "Travels with me" below. With more than one person in Home Assistant the first may not be you, and there is no setting to choose another.
+
+### Travels with me
+
+On the settings page, under Satellites, "Travels with me" beside a satellite makes journeys asked from it start from where you are, not from home. This is for a laptop that leaves the house. Home Assistant works out your position from your person there. Nova never reads, keeps or logs it: it tells Home Assistant only which person to start from.
+
+An answer worked out from where you are says how far you are from somewhere, so it is kept from Claude: Claude is told only that a journey time was said, or that one could not be worked out, and a leave reminder set this way is known to Claude by its name and not its time.
 
 ## Good to know
 
-Distances are said in miles unless you change it on the settings page, under Journeys.
+- Distances are said in miles. "Distances said in", on the settings page under Journeys, changes that to kilometres. Other units are British for everyone: see [What it can do](what-it-can-do.md).
+- The leaving time has ten minutes to spare taken off, and the reminder rings five minutes before it. Both are settings under Journeys.
+- For a drive from home, Nova looks at the traffic through the 45 minutes before the time to leave, and if the time moves by five minutes or more it moves the reminder and tells you, on the satellite and on your phone.
+- Public transport gets a journey time only. Google does not say which one to catch, so Nova gives no time to leave.
+- Nova cannot name an accident or roadworks: Google through Home Assistant gives only times.
+- Name a time to be there ("what time do I leave to be at Gran's for 6?") and that is used in place of the calendar.
+- A calendar named by an email address is never said by that address or told to Claude. Yours is "your calendar" and any other "a shared calendar".
+- If Google needs the sign-in done again, Nova says so. "Sign in again", under Calendars and lists, does it, and also signs in as a different account.
+- With Google out of reach Nova says "I can't reach Google's calendar right now."
+- The designs are in decisions [0008](decisions/0008-home-assistant-first.md) (the calendar), [0030](decisions/0030-changing-playlists-and-the-calendar.md) (changing events), [0037](decisions/0037-approval-for-big-actions.md) (approvals) and [0025](decisions/0025-leaving-time.md) (journeys, and what they do not do).
