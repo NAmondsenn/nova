@@ -1,31 +1,113 @@
 # Nova
 
-A self-hosted voice assistant, with a Raspberry Pi in each room to talk to. Say "Hey Nova", ask for something, and it answers out loud - timers, reminders, alarms, music from your own Navidrome server or Spotify, the lights through Home Assistant, your calendar from Google, the weather, and general questions through Claude. Everything stays on your own network except what goes to Claude - your words, what Nova remembers about you, your timers and lights, and what it reads from Home Assistant for you - and Spotify, your calendar, which is read from Google, and the notifications and rings sent to the Mac, tablet and phone through the Home Assistant app, which go by its push service.
+Self-hosted voice assistant: a brain on your home server, with Raspberry Pi, Windows and Mac satellites. Home Assistant, your own music, and Claude for the thinking.
 
-It's built in two halves - see [docs/decisions/0006](docs/decisions/0006-the-pi-as-a-satellite.md). The **brain** runs on a home server (a container on PVE2) and does everything which thinks: speech-to-text, Claude, the voice, music, Home Assistant, timers, memory and the settings page. A **satellite** is a Raspberry Pi in a room, which only hears and speaks: its microphone, speaker and wake word. One brain looks after any number of satellites.
+<p>
+  <img src="docs/pictures/settings-page.png" width="230" alt="Nova's settings page on a phone: a row each for status, music, timers, devices and more.">
+  <img src="docs/pictures/clock-home.png" width="540" alt="Nova's clock display: the time, the weather, what is next in the calendar, and two lights.">
+</p>
 
-The guides are in [docs/](docs/):
+## What you need
+
+- **A brain**: a small always-on machine with Debian 13 (x86-64) and about 4 GB of memory. No graphics card.
+- **Something to talk to**: a Raspberry Pi 5 with a USB microphone and speaker in each room you want a wake word in, or Nova's app on a Windows 11 PC or an Apple silicon Mac. At a computer there is no wake word: you press a key.
+- **Tailscale** on each of them, and on the phone or laptop you open the settings page from.
+- **A Claude API key.**
+
+That is what is promised to work. Home Assistant, a music server, Google Calendar and the rest are optional: [What you need](docs/requirements.md).
+
+## What it costs
+
+The hardware is yours. Claude is paid per use, from an Anthropic account with credit on it, not a Claude subscription. Nova counts what it spends: the settings page has "Daily spending alert, in pounds" under Claude, and Home Assistant can show the figures, on the device Nova usage.
+
+Most of a first set-up is waiting for downloads: Debian's and Python's packages, then about 0.7 GB of voice and speech models.
+
+## Quick start
+
+First put [Tailscale](docs/install/tailscale.md) on the brain and your phone. Then, as root on a new Debian 13 machine:
+
+```bash
+apt-get update
+apt-get install -y --no-install-recommends git ca-certificates python3
+useradd --create-home --shell /bin/bash nova
+cd /
+runuser -u nova -- git clone --branch v1.0.0 https://github.com/NAmondsenn/nova.git /home/nova/nova
+cd /home/nova/nova
+bash setup.sh --brain
+```
+
+`v1.0.0` is a release: use the newest from [the releases list](https://github.com/NAmondsenn/nova/releases). Set-up asks a few questions, then prints two `tailscale serve` lines to run and the settings page's address. Open the page: its Set-up section has the lines for [a Raspberry Pi](docs/install/pi.md), [a PC](docs/install/pc.md) or [a Mac](docs/install/mac.md). [The brain](docs/install/brain.md) has every step.
+
+## What it can do
+
+- **Timers, alarms, reminders and questions**, which need nothing else set up.
+- **Music** from your own Navidrome server, or from Spotify Premium.
+- **Lights, lists and the weather**, through Home Assistant.
+- **Your calendar** from Google, and journeys: how long, and when to leave.
+- **Your phone**: find it, or have an answer sent to it.
+- **Football**: scores, and a word when a team you follow plays.
+- **Routines, conversations and plans**: several things from a few words, and a talk with no wake word between turns.
+- **At a computer**: open and close apps, and put a PC to sleep or wake it.
+
+The examples say "Hey Nova". Yours is the wake word you choose at set-up, and [The wake word](docs/wake-word.md) says how to make "Hey Nova" itself. The rest is in [What it can do](docs/what-it-can-do.md).
+
+## Privacy
+
+Your voice is turned into words on the brain, and speech is made there: no recording of your voice is sent to any outside service. Claude is sent your request as text with what it needs to answer, and each optional service you switch on is sent what its feature needs. What leaves your network, and what Nova trusts, is on one page: [Privacy](docs/privacy.md).
+
+## The pages
+
+**Installing**
+
+- [What you need](docs/requirements.md)
+- [Tailscale, before you start](docs/install/tailscale.md)
+- [The brain](docs/install/brain.md)
+- [A Raspberry Pi](docs/install/pi.md) and [The wake word](docs/wake-word.md)
+- [The PC](docs/install/pc.md) and [The Mac](docs/install/mac.md)
+- [Setting up the clock display](docs/clock-display.md)
+
+**Using it**
 
 - [What it can do](docs/what-it-can-do.md)
-- [How it works](docs/how-it-works.md)
-- [The brain](docs/install/brain.md)
-- [A satellite](docs/install/pi.md)
-- [The PC](docs/install/pc.md)
-- [The Mac](docs/install/mac.md)
-- [The wake word model](docs/wake-word.md)
 - [Music](docs/music.md)
 - [Home Assistant](docs/home-assistant.md)
 - [The calendar and journeys](docs/calendar-and-journeys.md)
-- [ntfy, for alerts and your phone](docs/notifications-and-approvals.md)
+- [Notifications and approvals](docs/notifications-and-approvals.md)
 - [Football](docs/football.md)
+
+**The settings page**
+
 - [The settings page](docs/settings-page.md)
-- [Configuring](docs/configuration.md)
+- [Settings reference](docs/configuration.md)
+
+**Keeping it running**
+
 - [Updating and removing](docs/updating-and-removing.md)
 - [Troubleshooting](docs/troubleshooting.md)
-- [Setting up the clock display](docs/clock-display.md)
-- [Development](docs/development.md)
+- [Privacy](docs/privacy.md) and [Security](SECURITY.md)
+- [What has changed](CHANGELOG.md)
+
+**How it is built**
+
+- [How it works](docs/how-it-works.md)
+- [Decision records](docs/decisions/README.md)
+- [Development](docs/development.md) and the [Release checklist](docs/release-checklist.md)
 - [Licences](docs/licences.md)
+
+## What's next
+
+Parked, with no date and no promise:
+
+- Your voice cutting in on a reply at a Pi: it needs a microphone whose clock keeps time with the speaker's.
+- A local model and a more expressive voice: both wait for a brain with a graphics card.
+- Jellyfin through Home Assistant's media players, so Nova can play to the TV.
+- A mode without Tailscale, and one machine as both brain and satellite.
+- A name of your own for the assistant, and units and money other than British ones.
+
+## How it was built
+
+Nova is one person's project. I designed it, decided what it does and checked it by hand, and an AI coding assistant wrote the code with me. Every change is tested, and the reason for each decision is kept in the [decision records](docs/decisions/README.md).
 
 ## Licence
 
-Nova's own code is under the [MIT licence](LICENSE).
+Nova's own code is under the [MIT licence](LICENSE). The voice and openWakeWord's wake words are for non-commercial use only: see [Licences](docs/licences.md).
