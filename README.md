@@ -3,8 +3,7 @@
 Self-hosted voice assistant: a brain on your home server, with Raspberry Pi, Windows and Mac satellites. Home Assistant, your own music, and Claude for the thinking.
 
 <p>
-  <img src="docs/pictures/settings-page.png" width="230" alt="Nova's settings page on a phone: a row each for status, music, timers, devices and more.">
-  <img src="docs/pictures/clock-home.png" width="540" alt="Nova's clock display: the time, the weather, what is next in the calendar, and two lights.">
+  <img src="docs/pictures/front-page.png" width="860" alt="Nova's settings page on a phone, with a row each for status, music, timers, devices and more, beside its clock display: the time, the weather, what is next in the calendar, and two lights.">
 </p>
 
 ## What you need
