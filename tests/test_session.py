@@ -2439,6 +2439,22 @@ def test_an_alert_is_said_like_a_timer_and_can_then_be_sent_on(make_session):
     assert session.actions.last_answer == ("Backup failed", "Backup failed. Error 5.")
 
 
+@pytest.mark.parametrize("title, said", [
+    ("Homelab: 1 issue", "Homelab: 1 issue"),
+    ("homelab backup failed", "homelab backup failed"),
+    ("Homelabs compared", "Homelab: Homelabs compared"),
+])
+def test_an_alert_which_names_its_topic_already_doesnt_have_it_said_twice(make_session, title, said):
+    from voice_assistant.ntfy import Alert
+
+    session = make_session()
+    announced = []
+    session.announce = lambda message, **kwargs: announced.append(message)
+    session.alert(Alert("homelab", title, "Error 5."))
+
+    assert announced == [said]
+
+
 def test_a_routine_run_by_itself_waits_its_turn_and_is_said_as_an_announcement(brain, make_session):
     # So the wake word stops it, as it does a timer's.
     session = make_session()
