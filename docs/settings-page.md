@@ -1,38 +1,112 @@
 # The settings page
 
-Nova serves a page for looking after it from a phone or a laptop. It opens on a list of Nova's sections in four groups - Now (Status, Music, Timers and alarms), Home (Devices, Batteries, Clock displays), Daily (Journeys, Football, Calendars and lists, Routines) and Nova (Satellites, Sound and voice, Claude, Notifications, Memory, Keys, Everything else) - each row with a line on how it is now ("Nothing playing", "Tablet at 14%"), left empty when Nova can't say. A tap opens one section alone; the phone's back gesture or All of Nova returns to the list where you were, and an address ending `#music` opens Music. What needs attention - a restart waiting, Nova's settings file unreadable, the default satellite away, a battery under its mark, Google or Spotify to sign in to, a problem in the last hour - is listed above the list, each row opening its section. The search box narrows the list to the sections which have every word you type, in a setting or a button, and lists what matched; a tap opens it, marked. On a wide screen the list stays down the left with the open section beside it.
+The brain serves one page for looking after Nova from a phone or a laptop: how it is doing, what is playing, and every setting you are likely to change. This page says how to open it, what is on it, how a change is saved, and how to put it at a public address.
 
-Each feature's settings are in its own section, under what it shows (Home Assistant's, MQTT's and privacy's, and any Nova doesn't place, under Everything else), all under one save bar, which shows wherever you are while anything's changed and unsaved and keeps the changes as you move between sections. The star by Nova's name shows whether it's waiting, listening, thinking or speaking, and as a volume's dragged, Nova beeps on its speaker at each new level. Music shows what's playing, and plays something else; Devices switches and dims your lights, sets their colour and warmth, groups them by room, and runs your scripts and scenes - never one whose name says it locks or opens anything, and a script asks first where a scene is one tap; Batteries sets when each warns you and whether it's sent to your phone; Football follows and removes teams; Journeys sets how it works out when to leave; and Satellites mutes the microphone and has a "Travels with me" switch for each, which makes its journeys start from your phone instead of from home. Calendars and lists chooses which of your calendars are in what's on, which are activities and which one new events go to, your main to-do list, the weather entity and which Wake-on-LAN button wakes each PC; Spotify is signed in to under Music, and Google under Calendars and lists. Stop silences whatever rings and what Nova's saying, on every satellite, and a removed alarm, timer or reminder, or a forgotten memory, can be undone for ten seconds. Keys are only ever saved, never shown back. It's on the brain, not the satellites - one page for the whole house - and listens there alone, and only your own Tailscale login gets in:
+## Before you start
 
-1. In Tailscale's admin page, turn on HTTPS certificates - under DNS.
-2. On the brain, have Tailscale pass the tailnet's requests on to the page, with a certificate for the brain's name (as root, which the brain's setup is run as; anyone else puts `sudo` in front):
+- The brain is set up and Tailscale passes its page on: steps 7 and 8 of [The brain](install/brain.md).
+- The device you open it on is on your tailnet: see [Tailscale](install/tailscale.md).
+
+## Opening it
+
+Go to `https://` and the brain's full name on your tailnet, such as `https://nova.example.ts.net`. Set-up printed the address when it finished.
+
+Only the Tailscale logins you named get in. Set-up asked for yours. If the page says your login "isn't let in", [The brain](install/brain.md#if-something-stops-you) says how to add it. There is no password at this address: Tailscale has already said who you are.
+
+It is one page for the whole house, served by the brain. A satellite has no page of its own.
+
+## What is on it
+
+The page opens on a list of sections in four groups. Each row has a line on how that part is now, and a tap opens the section. The search box finds a setting or a button by its words.
+
+**Now**
+
+- **Status**: whether each part of Nova is working, and recent problems.
+- **Music**: what is playing, Find music, the player and its sign-in, downloads and clean songs, and under Wrapped, your listening's Wrapped.
+- **Timers and alarms**: what is set, and removing one.
+
+**Home**
+
+- **Devices**: your lights by room, and Home Assistant's scripts and scenes.
+- **Batteries**: each device's level, and when it warns.
+- **Clock displays**: the clocks that show Nova, and their passwords.
+
+**Daily**
+
+- **Journeys**: how leaving times are worked out.
+- **Football**: the teams you follow and what is said for each.
+- **Calendars and lists**: the Google sign-in, which calendars count, your main list, and where the weather comes from.
+- **Routines**: making, changing and running them.
+
+**Nova**
+
+- **Satellites**: each one's microphone, names and room, and adding or removing one.
+- **Set-up**: the lines to type on a new Pi, PC or Mac to make it a satellite.
+- **Approvals**: your passkeys, which computers may approve, and recent approvals.
+- **Updates**: how each machine's last update went, Update Nova, and "Updates follow".
+- **Sound and voice**: under Voice, how fast Nova speaks; under Sounds, its blips and chimes; under Listening, how long it waits and how sure it must be of the wake word.
+- **Claude**: web search, and what Nova spends.
+- **Conversation**: how a conversation listens, and the bigger model.
+- **Plans**: your plans, and the notes vault they go to.
+- **Notifications**: your ntfy server, its topics and the quiet hours.
+- **Memory**: what Nova remembers about you, and forgetting it.
+- **Keys**: each service's key or password, and the page password.
+- **Everything else**: under Home, Home Assistant's and MQTT's addresses; under Privacy, "Keep what's said in the logs"; under Other, this page's own address.
+
+Above the list the page names what needs you, each row opening its section: a part of Nova that is not working, a restart that is waiting, a satellite that is not connected, a battery under its mark, Google or Spotify to sign in to, an update that needs you, or a problem in the last hour.
+
+## How a change is saved
+
+1. Change a setting. A bar appears at the foot of the page, and it stays while you move between sections.
+2. Press "Save settings". Most settings are used straight away.
+3. A setting that says "Used once Nova restarts" under its label waits. After a save the bar offers "Restart Nova", which takes about half a minute.
+
+Settings are saved to the brain's own settings file, with the one before kept beside it: [Settings reference](configuration.md) says where. A key under Keys is saved on its own, is never shown back, and is used once Nova restarts.
+
+**Check the address before you save a key.** Nova sends each key to whatever address is saved for its service, so a wrong address gets the key. If you change a service's address later, Nova forgets that service's keys and asks you to type them again.
+
+<a id="at-an-address-of-your-own-through-nginx-proxy-manager"></a>
+
+## At a public address, through a reverse proxy
+
+The page can also be served through a reverse proxy of your own, such as Nginx Proxy Manager, at an address like `https://nova.example.com`. It then opens on devices that are not on your tailnet. Tailscale is not there to say who you are, so this address has a password of its own. The Tailscale address stays as it is, with no password.
+
+"Public" here means outside your tailnet. Who can reach the address is your proxy's business: keep it to your own network unless you mean otherwise.
+
+1. Set the page password first. At the page's Tailscale address, under Keys, fill in "Page password (for the public address)": at least 12 characters. It is kept only as a salted hash.
+2. In the brain's settings file, give the page a second port and say which address may use it. As root on the brain:
 
    ```bash
-   tailscale serve --bg --https=443 http://127.0.0.1:8765
+   runuser -u nova -- nano /home/nova/.config/nova/config.yaml
    ```
-3. Say who's let in, in the brain's `~/.config/nova/config.yaml`:
-
-   ```yaml
-   settings_page:
-     allow: ["you@example.com"]
-   ```
-
-Then restart the brain, and open `https://` and its name on your tailnet - `tailscale status` shows it - on any of your devices. A change has to come from the page itself, so another website can't make one in your name; settings are saved to the brain's `~/.config/nova/config.yaml`, the one before kept as `config.yaml.bak`. Most are used straight away; under each, the page says whether it's used straight away or once Nova restarts, and when a save waits for a restart, it offers one. A satellite's own settings are changed on the satellite: the brain's address by hand, and its password with `bash setup.sh --new-password`, once New password, under Satellites, has made one.
-
-## At an address of your own, through Nginx Proxy Manager
-
-The page can also be served through Nginx Proxy Manager (NPM), at `https://nova.<your domain>`, so it opens at home on any of your devices without Tailscale on - behind a password of its own, as NPM's requests carry no Tailscale login. The tailnet address stays as it is, with no password.
-
-1. Set the page password first, on the page at its tailnet address: under Keys, Page password (for NPM) - at least 12 characters. It's kept only as a salted hash, never shown again, and a new one logs out every device using the old.
-2. In the brain's `~/.config/nova/config.yaml`, give the page a second port and say that only NPM's address may use it, then restart Nova:
-
    ```yaml
    settings_page:
      proxy_port: 8766
-     proxy_from: ["NPM's address"]
+     proxy_from: ["192.168.1.30"]
    ```
 
-   That port listens on every address of the brain's, but anything but NPM gets a bare 403. With `proxy_from` empty, the port isn't opened at all.
-3. In NPM, add a proxy host: domain `nova.<your domain>`, scheme `http`, forward to the brain's address and port 8766, with your wildcard certificate, Force SSL on, and the "LAN + Tailscale" access list. No websockets are needed.
+   `proxy_from` is your proxy's own address. The port listens on every address of the brain's, and anything that is not the proxy is refused.
+3. Restart Nova: `systemctl restart nova-backend`.
+4. In the proxy, add a host for your address that forwards to the brain's address and port 8766 over plain `http`, with a certificate so that the public side is `https`, and an access list that allows your network. Have it pass the visitor's address on in the `X-Real-IP` header, which Nginx Proxy Manager does by default.
+5. Open the address. It shows a login form and nothing of Nova's until you log in.
 
-Then open `https://nova.<your domain>`. Until you log in, it shows only a login form, and none of Nova's own is served - only the page's files, which are all in this repository. A login lasts 30 days on that device and can do everything the tailnet address can - keys and settings included. Keys are never shown, but a login can change where Nova finds Home Assistant, Navidrome, ntfy or MQTT, and Nova would send that service's token or password to the new address once it restarts, so a login is worth as much as the keys. On a shared or lost device, use Log out (under Keys, on that address) or Log out everywhere, which ends every login made with the page password, whichever device - from the tailnet address too. Replacing the page password at the NPM address asks for the current one as well. After 5 wrong passwords in a row, a device's tries are refused for a minute; NPM says which device each try is from, in the `X-Real-IP` header it sends by default. A forgotten page password is set again at the tailnet address.
+A login lasts 30 days on that device. After five wrong passwords in a row a device's tries are refused for a minute.
+
+**What is not offered there.** A password is weaker proof than your Tailscale login, so these work only at the Tailscale address, whatever the login:
+
+- Approvals: passkeys, which computers may approve, the approval settings, and where your phone's approval requests go (the ntfy server and the phone's topic).
+- Adding or removing a satellite, giving one a new password, and the Set-up section.
+- The addresses Nova sends a key to (Home Assistant's, Navidrome's, SoulSync's, MQTT's and ntfy's), the plans vault's address, this page's own address, and Spotify's redirect address.
+
+Everything else can be changed there, keys included, so treat the page password as you would the keys.
+
+On a shared or lost device, use "Log out" under Keys, or "Log out everywhere", which ends every login made with the page password. Replacing the password at the public address asks for the current one. A forgotten one is set again at the Tailscale address, and a new password logs out every other device.
+
+The reasons, and what else was considered, are in [decision 0049](decisions/0049-the-pages-password.md).
+
+## Good to know
+
+- A change has to come from the page itself, so another website cannot make one in your name.
+- A removed alarm, timer or reminder, or a forgotten memory, can be put back for ten seconds.
+- An address ending in a section's name, such as `#music`, opens that section.
+- A satellite's own settings (its brain's address, its wake word) are changed on the satellite: see its install page.
