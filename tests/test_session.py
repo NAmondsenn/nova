@@ -4994,6 +4994,14 @@ def test_a_sessions_actions_read_football_from_the_brain(brain, make_session):
     assert asked and tools["get_football"]["description"].endswith(" The user follows: Stevenage.")
 
 
+def test_a_sessions_actions_read_the_news_from_the_brain(brain, make_session):
+    # One for the brain, so a site which refused a search is left out for every satellite.
+    brain.news = object()
+    session = make_session()
+    assert session.actions.news is brain.news
+    assert "get_news" in {tool["name"] for tool in session.llm.tools}
+
+
 def test_a_sessions_actions_read_the_brains_calendar(brain, make_session):
     # One Google calendar for the brain, rather than one for each satellite - and its
     # activities are what the local rules hear.

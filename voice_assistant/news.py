@@ -101,10 +101,9 @@ def fetch_feed(url: str, clock: Callable[[], float] = time.monotonic) -> bytes:
     so a gzip body could trickle, or swell past both limits, without control coming back here.
 
     What a feed can still hold past FEED_WAIT is the wait for its headers, or a chunk's size line
-    trickled in; that only keeps its own daemon thread, and ALL_FEEDS_WAIT is what bounds the
-    answer. A redirect is not like that: requests reads a redirect's body whole, before this
-    function sees the answer, so its size and time are not limited here, only by its own daemon
-    thread and ALL_FEEDS_WAIT.
+    trickled in. A redirect's body is limited by nothing at all, neither its size nor its time:
+    requests reads it whole before this function sees the answer. Either goes on in the feed's own
+    daemon thread: ALL_FEEDS_WAIT only bounds how long the answer waits for it.
 
     Raises:
         requests.RequestException: The feed couldn't be reached or answered with an error.
