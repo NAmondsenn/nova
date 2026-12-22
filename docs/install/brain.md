@@ -6,7 +6,7 @@ This page takes a new Debian 13 machine to a running brain with its settings pag
 
 - A machine that fits [What you need](../requirements.md): Debian 13 on x86-64, with systemd, and a way to be root on it.
 - [Tailscale](tailscale.md) installed and signed in on it, with HTTPS certificates switched on for your tailnet.
-- Your Claude API key, and the login you signed in to Tailscale with.
+- Your Claude API key ([What you need](../requirements.md) says where it comes from), and the login you signed in to Tailscale with.
 
 Everything here is typed on the brain, as root.
 
@@ -74,7 +74,7 @@ Then add something to talk to: [a Raspberry Pi](pi.md), [a PC](pc.md) or [a Mac]
 
 ## If something stops you
 
-- **Set-up stops at "Checking this machine".** Its ✗ line says why: it was not run as root, the clone belongs to root (step 4 makes it `nova`'s), python3 is missing (step 2), the Python is not 3.13 or the processor is not x86-64 (the machine is not what Nova needs), or systemd is not running (a Docker container: use a virtual machine or an LXC container). Nothing has been installed yet. Put it right and run step 5 again. A ✗ line that ends in "carrying on" is a warning, not a stop: the machine is not the kind Nova is promised on, and a later step may fail.
+- **Set-up stops at "Checking this machine", or before it.** Its ✗ line says why: it was not run as root, the clone belongs to root (step 4 makes it `nova`'s), python3 is missing (step 2), the Python is not 3.13 or the processor is not x86-64 (the machine is not what Nova needs), or systemd is not running (a Docker container: use a virtual machine or an LXC container). Nothing has been installed yet. Put it right and run step 5 again. A ✗ line that ends in "carrying on" is a warning, not a stop: the machine is not the kind Nova is promised on, and a later step may fail.
 - **Set-up stops at "Models".** It says whether there was too little room or a download failed. Free some room, or check the internet, and run step 5 again: it carries on from what it already has.
 - **The end says Tailscale isn't set up on this machine.** Do [Tailscale](tailscale.md) on the brain, then run step 5 again. The second time it asks nothing and prints the closing lines.
 - **The page says "Tailscale says you are" and a login that "isn't let in".** The page saw you, and that login is not on its list. Add the login it names to the brain's settings, as the `nova` user, then restart Nova:

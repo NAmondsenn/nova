@@ -16,7 +16,7 @@ Nova installs for the user you are logged in as. Everything is typed in Terminal
 
 1. On the settings page, open Set-up and choose Mac. It shows these same steps in short, with the two lines for the release your brain is on and the brain's address. It is the quickest route.
 2. Still under Set-up, at "Its password", type the Mac's name and press Add a satellite. The page shows the password for it once. Leave it on the screen, or copy it: you paste it in at step 6.
-3. Install Python 3.13 with the macOS installer from [python.org's downloads for a Mac](https://www.python.org/downloads/macos/). It has to be 3.13 itself, not a newer one. Apple's own Python is not used.
+3. Install Python 3.13 from [python.org's downloads for a Mac](https://www.python.org/downloads/macos/): find the newest release numbered 3.13, press "Download macOS installer" under it, and run what it downloads. The Python at the top of that page is newer, and Nova does not use it. Apple's own Python is not used.
 4. Install Apple's Command Line Tools. This line in Terminal opens their installer. Wait for it to finish:
 
    ```bash
@@ -72,6 +72,8 @@ macOS also says "Background Items Added" for Nova. Leave Nova's lines switched o
 - The installer ends with "Nova is installed and running: its icon is in the menu bar."
 - On the settings page, under Set-up, "See it connect" lists the Mac as "Connected. Its settings are under Satellites."
 - You press Control+Option+N, ask "what time is it?", and Nova answers.
+
+Next: [What it can do](../what-it-can-do.md).
 
 The icon has three states. Rest the pointer on it to read which:
 

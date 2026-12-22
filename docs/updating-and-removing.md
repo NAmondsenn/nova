@@ -11,7 +11,7 @@ This page is for after the first day: updating Nova, what to do when an update g
 
 1. On the settings page, open Updates and press Update Nova. Or say "Hey Nova, update yourself": Nova asks for your OK first, which needs [approvals](notifications-and-approvals.md#approvals) set up.
 2. Wait. Nova waits until it is free, so it never cuts in on you, then updates the brain, restarts it, and updates every satellite. Nothing is run on a satellite by hand.
-3. Read the rows under Updates. Each machine has one, with its version and a state: "Up to date", "Behind", "Updating", "Failed" or "Needs you".
+3. Read the rows under Updates. Each machine has one, with its version and a state: "Up to date", "Behind", "Updating", "Failed", "Didn't start" or "Needs you", or that it is too old to update itself.
 
 **How to tell it worked:** every row says "Up to date". A satellite that was asleep or switched off says "Behind" with "Not connected", and updates itself when it next connects.
 
@@ -52,7 +52,7 @@ The brain takes its code from one place: the repository its own clone was made f
 | What you see | What it means, and what to do |
 |---|---|
 | "Failed", and a line such as "The update failed at the Python packages." | A step failed, the new code was taken back out, and Nova is running what it ran before. On the brain, `journalctl -u nova-update` shows the step's own words. Put it right, or wait for the next release, and press Update Nova again. |
-| "The new code didn't start, so it was taken back." | The brain is on the code from before, but with the newer Python packages: this take-back puts back code only. If Nova misbehaves afterwards, run `bash update.sh --no-pull` on the brain, as root, which installs the packages the old code asks for. The same holds for a Pi that was taken back because it did not reconnect: run it there as the Pi's user. |
+| "The new code didn't start, so it was taken back." | The brain is on the code from before, but with the newer Python packages: this take-back puts back code only. If Nova misbehaves afterwards, run `cd /home/nova/nova && bash update.sh --no-pull` on the brain, as root, which installs the packages the old code asks for and restarts Nova. The same holds for a Pi that was taken back because it did not reconnect: there it is `cd ~/nova && bash update.sh --no-pull`, as the Pi's user. |
 | "Didn't start", and that Nova was busy | Something was playing or ringing for longer than the wait, ten minutes unless you changed it under Updates. Press again when Nova is free. |
 | A machine lost power, or was logged off, part way through its own install | A Pi and a Mac have no take-back for this: they come back on whichever code was in place. If one does not connect afterwards, run its set-up again ([a Pi](install/pi.md), [the Mac](install/mac.md)). A PC puts the old code back when Nova next starts. |
 | A Mac does not update | A Mac updates only while you are logged in at it. If its row says Nova's updates are switched off on the Mac, switch Nova on in System Settings, General, Login Items, under Allow in the Background, and press Update Nova again. |
@@ -110,7 +110,7 @@ Keep the brain's Tailscale name. Every satellite reaches the brain by that name,
 3. On the new machine, follow [The brain](install/brain.md) as far as making the `nova` user.
 4. Copy the two folders from the old brain to the same paths on the new one, and make them the `nova` user's: `chown -R nova:nova /home/nova/.config /home/nova/.local`. Then delete `/home/nova/.local/share/nova/update` on the new machine: it records the old machine's updates, and set-up makes it again.
 5. In Tailscale, give the old machine another name or remove it, and give the new machine the name the old one had.
-6. Carry on with [The brain](install/brain.md) from fetching Nova. Set-up finds your settings and keys, and does not ask for them again.
+6. Carry on with [The brain](install/brain.md) from fetching Nova. Set-up finds your settings and keys, and does not ask for them again. If a ✗ line says the machine's time zone is UTC, set your own with the line it gives, or every alarm will be out.
 7. Run the two `tailscale serve` lines set-up prints.
 
 **How to tell it worked:** the settings page opens at the address it always had, and each satellite's row under Satellites says it is connected. Then remove Nova from the old machine, as below.

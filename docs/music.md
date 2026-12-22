@@ -88,7 +88,7 @@ To tell it worked, ask the Pi to play something. The Pi's row under Satellites o
 
 ## Downloads by voice
 
-With SoulSync, which finds music on Soulseek and files it into the folder Navidrome scans, Nova can fetch a song or an album your library does not have. Nova is built and used on SoulSync 3.5.9. Soulseek is a peer-to-peer network, so the people you download from see your address: that is SoulSync's doing, and worth knowing before you set this up.
+With [SoulSync](https://github.com/Nezreka/SoulSync), which finds music on Soulseek and files it into the folder Navidrome scans, Nova can fetch a song or an album your library does not have. Nova is built and used on SoulSync 3.5.9. Soulseek is a peer-to-peer network, so the people you download from see your address: that is SoulSync's doing, and worth knowing before you set this up.
 
 1. In SoulSync's own settings, make an API key with admin scope, and switch its API on. A key that can only read can't request anything.
 2. For albums, switch on SoulSync's MCP server too, the one that answers at `/mcp`.

@@ -56,6 +56,8 @@ Before the first question it installs the system packages and the Python package
 - On the settings page, under Set-up, "See it connect" lists the Pi as "Connected. Its settings are under Satellites."
 - You say the wake word, hear a short blip, ask "what time is it?", and Nova answers.
 
+Next: [What it can do](../what-it-can-do.md).
+
 ## If something stops you
 
 - **Set-up stops at "Checking this machine".** Its ✗ line says why. The usual one is running it as root or with `sudo`: run it as the Pi's own user.

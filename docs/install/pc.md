@@ -60,7 +60,7 @@ Enter alone tries the same again, and `skip` finishes without it.
 ## What Windows asks
 
 - **`-ExecutionPolicy Bypass`** lets Windows run this one script, this once. Without it Windows runs no script at all. A PC whose PowerShell policy is fixed by its administrator refuses the installer in PowerShell's own words, and Nova cannot be installed there.
-- **Nova is not signed.** No program is downloaded: `Nova.exe` is built on your PC from the code you unpacked. Windows may still ask before it runs something it does not know. If it does, that is why.
+- **Nova is not signed.** Nova's own program is not downloaded: `Nova.exe` is built on your PC from the code you unpacked. The installer does fetch Python's packages and one library, which [Privacy](../privacy.md#what-leaves-your-network) lists. Windows may still ask before it runs something it does not know. If it does, that is why.
 
 ## How to tell it worked
 
@@ -68,6 +68,8 @@ Enter alone tries the same again, and `skip` finishes without it.
 - Nova's icon is in the system tray, by the clock. Windows tucks a new icon behind the arrow there until it is dragged out once.
 - On the settings page, under Set-up, "See it connect" lists the PC as "Connected. Its settings are under Satellites."
 - You press Ctrl+Alt+N, ask "what time is it?", and Nova answers.
+
+Next: [What it can do](../what-it-can-do.md).
 
 The icon has three states. Rest the pointer on it to read which:
 

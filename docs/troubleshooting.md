@@ -6,8 +6,8 @@ This page goes through what can go wrong, by what you see or hear. Find your hea
 
 - Nova is in two parts. The **brain** is Nova on your home server: it hears what's said, works out the answer, speaks it and keeps the timers. A **satellite** is a Pi, a PC or a Mac: it listens for you and plays what it's sent. Each entry says which one to look on.
 - On the brain, `systemctl`, `journalctl` and `tailscale` are run as root. Anything that reads Nova's settings, keys or data is run as the `nova` user, with `runuser -u nova -- ` in front, from Nova's folder (`/home/nova/nova` on an install that followed [The brain](install/brain.md)).
-- On a Pi, everything is run as the Pi's own user, never with `sudo`.
-- Where an entry names a setting like `thresholds.vad_threshold`, it goes in that machine's own `config.yaml`, which is `~/.config/nova/config.yaml` on the brain and on a Pi. [Configuring](configuration.md) says how.
+- On a Pi, everything is run as the Pi's own user, never with `sudo`, from Nova's folder (`cd ~/nova` on an install that followed [A Raspberry Pi](install/pi.md)).
+- Where an entry names a setting like `thresholds.vad_threshold`, it goes in that machine's own `config.yaml`, which is `~/.config/nova/config.yaml` on the brain and on a Pi. [Settings reference](configuration.md) says how.
 
 ## Where to look first
 
@@ -100,7 +100,10 @@ Rest the pointer on Nova's icon. When something is wrong it says the one thing t
 
 On the settings page, under Updates, each machine has a row. A row that is not "Up to date" says why in a sentence.
 
-- **"Needs you".** The row has a command to run, with a Copy button, and says where: on the brain as root, or on a satellite as its own user. Usually the new code is already in, and the command does what only root or set-up can. If the sentence is about the code itself (it is on another branch, it is a shallow clone, or it "has gone its own way"), nothing was updated: run the command, then press Update Nova again.
+- **"Needs you".** The row has a command to run, with a Copy button, and says where: on the brain as root, or on a satellite as its own user. Usually the new code is already in, and the command does what only root or set-up can. If the sentence is about the code itself, nothing was updated:
+  - **It is a shallow clone, or on another branch.** Run the command, then press Update Nova again.
+  - **It "has local changes".** The command only shows which file of Nova's was edited. Put it back (on the brain, `runuser -u nova -- git -C /home/nova/nova checkout` and the file's name), then press Update Nova again.
+  - **It "has gone its own way".** Somebody made a commit there, and the command only shows it. The update will not go over it: keep it on a branch of its own, and put `main` back to GitHub's.
 - **"Failed", with a step.** The new code was taken back out, and Nova is running what it ran before. `journalctl -u nova-update` on the brain shows what the step printed.
 - **"Failed", at the settings check.** The new code would refuse one of your settings, and the sentence names it. Nova was left running as it was. Put the setting right, then press Update Nova again.
 - **"The new code didn't start, so it was taken back."** The brain is on the code from before. A Pi's row says "The new code didn't reconnect to the brain within 3 minutes, so it was taken back." If either misbehaves afterwards, see [If an update goes wrong](updating-and-removing.md#if-an-update-goes-wrong).
