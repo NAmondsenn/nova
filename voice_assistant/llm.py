@@ -933,8 +933,10 @@ class LLMHandler:
             played, with no response or actions. An answer from Claude has 'answers' too:
             True if it looked something up, read the headlines, or called something to do beside
             something to find out, so the response is what the user asked to know - or that it
-            couldn't be found out - to be said whatever the actions say - and 'news', True if it was from the news about
-            something looked up. (The headlines are marked by the conversation, as a read of them which worked.) A failure has 'answers' as well, for what's held.
+            couldn't be found out - to be said whatever the actions say. 'news' is True if it was
+            from the news about something looked up. (The headlines are marked by the
+            conversation, as a read of them which worked.) A failure has 'answers' as well, for
+            what's held.
         """
         logger.info(f"Processing query: '{text}'", extra=TRANSCRIPT)
         # While a film plays, the keyword parser would run "pause the music, Jack" from it -

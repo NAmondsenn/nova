@@ -1074,9 +1074,9 @@ class Session:
 
     def _open_answer(self):
         """
-        Notes that Nova has asked the user something, so what's typed from now on is the
-        answer - even while the question is still being said, as a long one can be typed
-        back before it's finished. Ended by _close_answer or _await_typed_answer.
+        Notes that Nova has asked the user something, or given the news, so what's typed from
+        now on is the answer, or a request for more of it - even while it is still being said,
+        as a long one can be typed back before it's finished. Ended by _close_answer or _await_typed_answer.
         """
         with self._typed_lock:
             self._answer_open = True
@@ -2552,7 +2552,8 @@ class Session:
 
         Args:
             text: What was typed, already trimmed and not blank - see ask.
-            follow_up: True when it answers a question the assistant just asked.
+            follow_up: True when it answers a question the assistant just asked, or asks for more of the
+                news it just gave.
             timeline: The Timeline to mark each stage on. The caller saves it.
 
         Returns:
