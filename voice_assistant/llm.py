@@ -116,8 +116,8 @@ NOT_FOR_ME = {
 
 # Claude's way to say the answer has to be looked up on the web. Every search costs money and seconds, so
 # the search isn't attached to a request until Claude asks for it with this: it's then answered SEARCH_NOW,
-# with the search in its place. Never an Action, and offered with every request while the search is switched
-# on, whatever was said, so the API's cache holds.
+# with the search in its place. Never an Action, and offered with every request, whatever was said, so the API's
+# cache holds - and with the search switched off too, see SEARCH_OFF.
 LOOK_UP = {
     "name": "look_up",
     "description": ("Look something up on the web, and answer from what's found. Use it, without asking first, whenever "
@@ -180,7 +180,8 @@ CANT_SEARCH = {
     "is_error": True,
 }
 
-# And with the web search switched off. It isn't offered then, but may be called all the same, as the history has it.
+# And with the web search switched off. Not offered look_up then, Claude did what else it was asked for and said nothing
+# of the rest in about half of a trial's tries, whatever its instructions said. Offered it, and told this, it said so.
 SEARCH_OFF = {
     "content": ("The web search is switched off, so this can't be looked up. Tell the user so, and that they can switch it "
                 "on, on the settings page, under Claude: never answer it from memory."),
@@ -260,7 +261,7 @@ class Turn:
         began: When it began, by time.monotonic() - afresh, as all of this is, once the bigger model is asked instead.
         system: The instructions it was first asked with, as blocks.
         tools: The tools it was first offered.
-        can_look_up: Whether look_up was one of them.
+        can_look_up: Whether the web search is switched on, or a look_up is only answered that it isn't.
         reads: How many rounds of reading there have been, not counting one which attached the search.
         read_so_far: What was read, as the history keeps it: each call and its answer. And any look_up called with
             the web search switched off, which is only answered that it is.
@@ -729,15 +730,12 @@ class LLMHandler:
         unit = self.config.section("journeys").get("distance_unit") if self.config else None
         return "kilometres" if unit == "km" else "miles"
 
-    def _system_prompt(self, can_look_up: bool) -> str:
+    def _system_prompt(self) -> str:
         """
         What the model is told about itself and how to answer. Nothing in it changes
         from one request to the next - the time, what's on the clock and the lights come
         with the user's message instead (see _situation) - so the API can cache it along
         with the tools, which together are several thousand tokens.
-
-        Args:
-            can_look_up: Whether the web search is switched on, so look_up is offered.
 
         Returns:
             The system prompt.
@@ -849,21 +847,12 @@ class LLMHandler:
                     + " ".join(facts) + " Use it naturally where it helps, without reciting it. "
                 )
 
-        # The cutoff wording depends on whether anything can be looked up, so the model neither
-        # says it can't check while it's able to, nor is told to call what it isn't offered.
-        if can_look_up:
-            system_prompt += (
-                "Your training data has a cutoff, so what you know may be out of date. When that matters, or you "
-                "don't recognise something the user mentions, call look_up: never say you can't check, and never "
-                "give something as current from memory."
-            )
-        else:
-            system_prompt += (
-                "You can't search the web, as that's switched off on the settings page, under Claude, and your "
-                "training data has a cutoff. If the user asks for something recent, say that, and don't give it "
-                "from memory as if it were current. If they mention something you don't recognise, don't insist "
-                "it didn't happen."
-            )
+        # The same with the web search switched off, as calling look_up is how Claude finds out that it is.
+        system_prompt += (
+            "Your training data has a cutoff, so what you know may be out of date. When that matters, or you "
+            "don't recognise something the user mentions, call look_up: never say you can't check, and never "
+            "give something as current from memory."
+        )
         return system_prompt
 
     @staticmethod
@@ -973,9 +962,9 @@ class LLMHandler:
             # the model would sometimes say it straight back despite being asked not to,
             # and Piper reads that out as "nineteen thirty-six" - more like a year than a time.
             now = datetime.now().astimezone()
-            # Read once, so what Claude is told and what it's offered agree.
+            # Read once, so every look_up of the turn is answered alike.
             turn.can_look_up = self.web_search_enabled
-            system_prompt = self._system_prompt(turn.can_look_up)
+            system_prompt = self._system_prompt()
 
             # Whether a conversation is on here is asked once, so what Claude is told and what
             # it's sent are of the same one through every round of this request.
@@ -1018,7 +1007,7 @@ class LLMHandler:
             # What moves a conversation up is only offered to one which can still, whatever the tools
             # given were made for - the turn which moved it up asks again with the same ones.
             offered = [tool for tool in self.tools if can_move_up or tool["name"] != THINK_HARDER]
-            offered += [NOT_FOR_ME, LOOK_UP] if turn.can_look_up else [NOT_FOR_ME]
+            offered += [NOT_FOR_ME, LOOK_UP]
             # Everything one request is made of. The rounds below add to it - see _as_it_stands.
             request = {"model": model, "messages": messages, "max_tokens": self._most_tokens(model), "tools": offered,
                        "thinking": {"type": "adaptive"}, "output_config": {"effort": self.effort}}

@@ -699,33 +699,33 @@ def test_whats_playing_reaches_claude_with_the_message(llm):
 
 def test_with_no_name_set_claude_is_told_it_is_nova(llm, make_config):
     # An install's own settings file can have an assistant section with no name in it.
-    assert llm.assistant_name == "Nova" and llm._system_prompt(False).startswith("You are Nova, ")
+    assert llm.assistant_name == "Nova" and llm._system_prompt().startswith("You are Nova, ")
     named = LLMHandler(config=make_config(assistant={"name": "Jarvis"}), api_key=None)
-    assert named._system_prompt(False).startswith("You are Jarvis, ")
+    assert named._system_prompt().startswith("You are Jarvis, ")
 
 
 def test_claude_isnt_told_it_runs_locally_which_its_answers_dont(llm):
     # "Running locally" invited Claude to tell a user that what they say stays in the house.
-    prompt = llm._system_prompt(False)
+    prompt = llm._system_prompt()
     assert prompt.startswith("You are Nova, a voice assistant for the home, with smart home and utility features. ")
     assert "locally" not in prompt and "the assistant" not in prompt
 
 
 def test_claude_is_told_distances_in_the_unit_the_settings_page_has(llm, make_config):
     # It was told miles "only", whatever "Distances said in" was set to.
-    assert "miles for distance and road speeds" in llm._system_prompt(False)
+    assert "miles for distance and road speeds" in llm._system_prompt()
     config = make_config(journeys={"distance_unit": "miles"})
     set_up = LLMHandler(config=config, api_key=None)
-    assert "miles for distance and road speeds" in set_up._system_prompt(False)
+    assert "miles for distance and road speeds" in set_up._system_prompt()
     # Read at each request, as a journey reads it, so a save on the page is used by the next one.
     config.apply({("journeys", "distance_unit"): "km"})
-    told = set_up._system_prompt(False)
+    told = set_up._system_prompt()
     assert "kilometres for distance and road speeds" in told and "miles" not in told
     # Everything else stays British.
     assert "degrees Celsius" in told and "pounds sterling for money" in told and "Use British spelling." in told
     # Anything else it holds is read as miles, as a journey reads it.
     config.apply({("journeys", "distance_unit"): "furlongs"})
-    assert "miles for distance and road speeds" in set_up._system_prompt(False)
+    assert "miles for distance and road speeds" in set_up._system_prompt()
 
 
 def test_claude_is_always_told_about_not_for_me_so_the_cache_holds(llm):
@@ -948,7 +948,7 @@ def test_an_ordinary_request_isnt_given_the_search_or_its_longer_wait(llm, said)
 
 
 def test_claude_is_told_when_to_look_something_up(llm):
-    assert llm._system_prompt(True).endswith(
+    assert llm._system_prompt().endswith(
         "Your training data has a cutoff, so what you know may be out of date. When that matters, or you don't recognise "
         "something the user mentions, call look_up: never say you can't check, and never give something as current from "
         "memory.")
@@ -1184,25 +1184,26 @@ def test_a_failed_search_runs_no_keyword_action(llm):
     assert llm._fallback_actions("play the latest song by Adele") != [] and llm.history == []
 
 
-def test_with_the_search_off_claude_is_told_so(make_config):
+def test_look_up_is_offered_with_the_search_off_too_and_answered_that_it_is(make_config):
+    # Without it, the real one set the timer and said nothing of the news in half of the tries, whatever it was told.
     config = make_config(web_search={"enabled": True})
     llm = LLMHandler(config=config, api_key=None)
-    llm.client = FakeClient(_reply("It's sunny."))
-    llm.process_query("search for the weather in Bristol")
-    config.apply({("web_search", "enabled"): False})
-    llm.process_query("search for the weather in Bristol")
+    llm.client = FakeClient([_reply("It's sunny."), _reply("", _tool("set_timer", use_id="t1", duration_seconds=300),
+                                                           _tool("look_up", use_id="t2", news=True)),
+                             _reply("The web search is off.")])
+    llm.process_query("is it sunny in Bristol")
     # Used at the next request, not only after a restart.
-    first, second = llm.client.requests
-    assert "look_up" in _names(first) and "look_up" not in _names(second)
-    assert "switched off" not in first["system"][0]["text"]
-    assert second["system"][0]["text"].endswith(
-        "You can't search the web, as that's switched off on the settings page, under Claude, and your training data has "
-        "a cutoff. If the user asks for something recent, say that, and don't give it from memory as if it were current. "
-        "If they mention something you don't recognise, don't insist it didn't happen.")
+    config.apply({("web_search", "enabled"): False})
+    result = llm.process_query("set a timer for five minutes, and what's the news about Apple")
+    on, off, answered = llm.client.requests
+    assert "look_up" in _names(off) and (off["tools"], off["system"]) == (on["tools"], on["system"])
+    assert _results(answered["messages"][-1]) == [("t1", HELD), ("t2", SEARCH_OFF)]
+    assert result["response"] == "The web search is off."
+    assert result["actions"] == [Action("set_timer", {"duration_seconds": 300}, from_model=True)]
+    assert not any("web_search" in _names(request) for request in llm.client.requests)
 
 
-def test_with_the_search_off_a_look_up_called_anyway_is_answered_that_it_is(make_config):
-    # As it may be from the history, which has it called before. Nothing answered it, so the turn ended with no word of why.
+def test_with_the_search_off_a_look_up_answered_changes_nothing_else_of_the_request(make_config):
     llm = LLMHandler(config=make_config(web_search={"enabled": False}), api_key=None)
     said = []
     llm.say_first = said.append

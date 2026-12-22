@@ -2661,8 +2661,7 @@ def test_the_news_is_read_for_claude_to_answer_from():
     executor = ActionExecutor(news=news)
     schema = {tool["name"]: tool for tool in executor.tool_schemas()}["get_news"]
     assert schema["description"].startswith("Read the main headlines now")
-    # The same whether the search is on or off, as it's cached, though look_up is only offered while it's on.
-    assert "use look_up if you have it. For football, use get_football." in schema["description"]
+    assert "use look_up" in schema["description"] and "use get_football" in schema["description"]
     assert schema["input_schema"].get("properties", {}) == {}
     assert "get_news" in executor.read_tools()
     result = executor.execute(Action("get_news", {}, from_model=True))

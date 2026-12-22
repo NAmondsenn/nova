@@ -58,7 +58,7 @@ For news on a topic, Nova says "Let me check." and searches the web, but only on
 
 After the news, Nova listens once more without the wake word, so you can ask for more about a headline, such as "tell me more about the first one". A Pi whose microphone has been muted meanwhile does not.
 
-If you switch the web search off, under Claude, Nova can still read the headlines, but it can no longer give the news on a topic or tell you more about a headline.
+If you switch the web search off, under Claude, Nova can still read the headlines, but it can no longer give the news on a topic or tell you more about a headline. Asked for either, it says that the search is off and where to switch it on.
 
 You can switch each feed off, change how many stories, and change the sites on [the settings page](settings-page.md), under News. Needs nothing beyond the Claude key Nova was set up with.
 

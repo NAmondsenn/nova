@@ -411,8 +411,7 @@ def test_describe():
     assert "- No date" in lines
     assert "- Storm hits (30 minutes ago)" in lines and "- Old news (1 day ago)" in lines
     assert "Tell the user the 6 biggest of these at most" in said["message"]
-    # Which isn't offered with the web search off.
-    assert said["message"].endswith("use look_up instead, if you have it.")
+    assert said["message"].endswith("use look_up instead.")
 
 
 def test_describe_when_nothing_answers():
