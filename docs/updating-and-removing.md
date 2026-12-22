@@ -17,6 +17,15 @@ This page is for after the first day: updating Nova, what to do when an update g
 
 An update changes the code, its Python packages and any new models. It never touches your settings, keys or saved data. If the new code will not start on the brain, or a satellite's new code does not reach the brain within three minutes, that machine is taken back to the code it had.
 
+### What an update brings
+
+"Updates follow", under Updates, has two choices:
+
+- **Releases**: the newest release, and nothing in between. A new install follows releases.
+- **Every change**: the newest code on GitHub's `main`, work in progress included.
+
+An install made before Nova had releases follows every change until you switch it.
+
 ### By hand
 
 On the brain, as root, `cd /home/nova/nova && bash update.sh` does what the button does for the brain alone, and follows the same choice. `bash update.sh --no-pull` uses the code as it is, which is for a version you checked out yourself.
