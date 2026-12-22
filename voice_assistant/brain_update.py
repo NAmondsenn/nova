@@ -62,6 +62,7 @@ PAGE_UPDATED = "Nova is updated."
 ON_THE_BRAIN = "Run this on the brain, as root."
 TAKEN_BACK = "The new code didn't start, so it was taken back."
 UPDATER_STOPPED = "The brain's updater was stopped part way, so Nova is still on the code it had."
+UNFINISHED = f"The update was stopped part way, so it may not be finished. {ON_THE_BRAIN}"
 # How update_brain.sh's note begins when its take-back was refused: the clone was left on the new
 # code, with previous kept, and the note names the reset back.
 NOT_TAKEN_BACK = "The new code couldn't be taken back."
@@ -349,7 +350,12 @@ class BrainUpdate:
                 message = said.format(joined([self.brain.spoken_name(name) for name in names]))
             else:
                 message = NO_RELEASE if no_release else CURRENT
-            self._keep("current", None, source=source, target=target, message=message, updating=names,
+            # What the update before still needs root for stays on the page until it's done.
+            before = self.outcome()
+            left = (self._still_needed(before["needs_you"])
+                    if before["state"] in ("done", "current") and before["to"] == self.version else [])
+            message += UPDATED_NEEDS_YOU if left else ""
+            self._keep("current", None, left, source=source, target=target, message=message, updating=names,
                        no_release=no_release)
             self._say(asked_at, message)
             return False
@@ -509,6 +515,11 @@ class BrainUpdate:
             said = FAILED
             said_already = False
         elif previous is not None:
+            if status.get("state") == "checking":
+                # A power cut or a kill after the code moved: it runs, but a package, a model or
+                # root's part may be missing, and the next press finds nothing newer to install.
+                needs = [{"why": UNFINISHED,
+                          "command": f"bash {os.path.join(self.project, 'update.sh')} --no-pull"}] + needs
             needs = self._still_needed(needs)
             kept = self.outcome()
             if kept["state"] == "done" and kept["to"] == self.version and kept["from"] == previous:
@@ -531,7 +542,7 @@ class BrainUpdate:
             # root may be settled since, though: root's own run restarts the brain, usually
             # after previous has gone.
             kept = self.outcome()
-            if kept["state"] == "done" and kept["to"] == self.version:
+            if kept["state"] in ("done", "current") and kept["to"] == self.version:
                 self._settle_done(kept)
             self._remove("asked.json")
             return
@@ -604,7 +615,7 @@ class BrainUpdate:
     def _settle_done(self, kept: Dict, needs: Optional[List[Dict]] = None,
                      said: str = "What the brain's update needed root for has been done") -> None:
         """
-        Takes off a kept "done" outcome the notes root has since dealt with - or, if given,
+        Takes off a kept "done" or "current" outcome the notes root has since dealt with - or, if given,
         leaves it only the notes given - leaving its time as it was and logging nothing as an
         update.
         """
@@ -614,7 +625,8 @@ class BrainUpdate:
             return
         first = needs[0] if needs else {}
         kept.update(needs_you=needs, reason=first.get("why"), command=first.get("command"),
-                    message=PAGE_UPDATED + (UPDATED_NEEDS_YOU if needs else ""))
+                    message=(PAGE_UPDATED if kept["state"] == "done" else CURRENT)
+                    + (UPDATED_NEEDS_YOU if needs else ""))
         logger.info(said + (", apart from the rest" if needs else ""))
         try:
             storage.save_json(self._path("outcome.json"), kept)
@@ -630,7 +642,7 @@ class BrainUpdate:
             # A take-back which was refused left a note naming the reset back, which would now
             # move a brain that works back to the code before - so it goes, and any other stays.
             kept = self.outcome()
-            if kept["state"] == "done" and kept["to"] == self.version:
+            if kept["state"] in ("done", "current") and kept["to"] == self.version:
                 self._settle_done(kept, [entry for entry in kept["needs_you"]
                                          if not entry["why"].startswith(NOT_TAKEN_BACK)],
                                   "The brain's new code held, so the note to take it back by hand is gone")
