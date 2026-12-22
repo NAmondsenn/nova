@@ -1,0 +1,38 @@
+# Changelog
+
+What changed in each release of Nova, newest first.
+
+## 1.0.0
+
+The first release. Nova is a voice assistant you run yourself: a brain on a home server, and a Raspberry Pi, a Windows PC or a Mac wherever you want to talk to it.
+
+- **Each machine has an installer and a page of its own.** The installer checks the machine first and says in a sentence what is missing. The settings page has a Set-up section with the lines to run for each kind of satellite.
+- **Update Nova goes from release to release** on a new install, so work in progress never reaches it. If the new code does not start, the machine goes back to the code it had.
+- **Nova can be removed** from every kind of machine by a script which asks before it deletes anything of yours.
+- **A new install starts quiet.** No music player is chosen, what you say is kept out of the logs, no artists are followed, and no downloaded song is checked with Deezer or LRCLIB until you switch that on.
+- **When something fails, Nova says what and where to put it right**, aloud and on the settings page.
+- **The guides are in [docs](https://github.com/NAmondsenn/nova/tree/main/docs)**, one page for each part of Nova, with [a list of everything that leaves your network](https://github.com/NAmondsenn/nova/blob/main/docs/privacy.md). The pieces football needs in Home Assistant are in the repository too.
+
+### If you are updating from 0.9
+
+Press Update Nova as usual. Then do whichever of these are yours, once each:
+
+- **On the brain.** Its row under Updates says "Needs you" and shows one line to run there as root, because this release changes the system's own service files. If you are root already, leave out the `sudo` at its start.
+- **To follow releases.** An install from before goes on following every change to Nova's code. To get releases only, set "Updates follow" to Releases on the settings page, under Updates.
+- **On each clock display.** Reload its page by hand in the kiosk app. After that it reloads itself after an update.
+- **On a PC.** Run Nova's installer, from [step 4 of the PC's page](https://github.com/NAmondsenn/nova/blob/main/docs/install/pc.md#steps). An install from before has an update task with administrator's rights, which Nova no longer needs. If Windows will not let the installer replace the old tasks, it gives you one line for an administrator's PowerShell: run that, then the installer again.
+- **On a Mac.** Nova goes on working and updating as it is. To move it to the id every install now has, run its installer, from [step 5 of the Mac's page](https://github.com/NAmondsenn/nova/blob/main/docs/install/mac.md#steps), and answer `y` to "Move it now?". macOS then asks for Nova's three permissions once more.
+- **Settings nothing reads any more.** The log names any you still have, and they can be deleted from `~/.config/nova/config.yaml`: the `speech_to_text`, `moonshine` and `whisper` sections, `weather.location`, `home_assistant.calendars` and `home_assistant.activities`.
+
+Nothing to do for these, but good to know:
+
+- Where a default has changed, your install keeps what it had: Spotify as the player, 25 artists followed, clean songs kept out if they were, and what you say kept in the logs. To stop that last one, turn off "Keep what's said in the logs", under Everything else.
+- A Pi's service is now called `nova-satellite`, and its log `satellite.log`. The update moves both, and `voice-assistant` still works as a name for the service.
+- The brain no longer needs to be told a satellite's wake word: each satellite tells it.
+- The repository is now called `nova`. A clone made under its old name keeps its folder, `Home-Assistant`, and updates as before.
+- Satellites already in Home Assistant keep their entities and the names of their controls. A new one's have clearer names, such as "Restart this satellite".
+- Set-up on a brain now needs Python 3.13, which Debian 13 has.
+
+## Before 1.0.0
+
+The versions numbered 0.9 were the author's own and were never released, so there is no list of them here. The reasons behind what was built in them are in [the decision records](https://github.com/NAmondsenn/nova/blob/main/docs/decisions/README.md).

@@ -13,6 +13,9 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
+# A page of Nova's own by its address on GitHub, as CHANGELOG.md links them: a release's notes are
+# its section word for word, and there a link relative to the file would lead nowhere.
+ON_GITHUB = re.compile(r"https://github\.com/NAmondsenn/nova/(?:blob|tree)/main/")
 # Folders of the checkout which aren't Nova's own files: git's, the packages, the models,
 # what Python and the tests leave behind. Every other folder whose name starts with a dot is
 # left out too, as a tool's own, apart from .github.
@@ -44,8 +47,9 @@ def _files():
 
 
 def _pages():
-    """The README, every page under docs/ and the steps beside Home Assistant's own files."""
-    return [ROOT / "README.md", *sorted((ROOT / "docs").rglob("*.md")), *sorted((ROOT / "home-assistant").rglob("*.md"))]
+    """The pages at the top, every page under docs/ and the steps beside Home Assistant's own files."""
+    return [ROOT / "README.md", ROOT / "CHANGELOG.md",
+            *sorted((ROOT / "docs").rglob("*.md")), *sorted((ROOT / "home-assistant").rglob("*.md"))]
 
 
 def _text(path):
@@ -87,16 +91,18 @@ def _anchors(page):
 
 
 def _links(page):
-    """Every link of a page's which leads within the checkout, as written."""
+    """Every link of a page's which leads within the checkout, as written, by a path or by its address on GitHub."""
     text = _prose(page.read_text())
     targets = INLINE.findall(text) + DEFINED.findall(text)
-    return [target for target in targets if not re.match(r"[a-z][a-z0-9+.-]*:", target, re.IGNORECASE)]
+    return [target for target in targets
+            if ON_GITHUB.match(target) or not re.match(r"[a-z][a-z0-9+.-]*:", target, re.IGNORECASE)]
 
 
 def _dead(page, target):
     """What is wrong with one of a page's links, or None if it leads to something there."""
-    path, _, anchor = target.partition("#")
-    found = (page.parent / path).resolve() if path else page
+    from_the_top = ON_GITHUB.match(target)
+    path, _, anchor = (target[from_the_top.end():] if from_the_top else target).partition("#")
+    found = ((ROOT if from_the_top else page.parent) / path).resolve() if path else page
     if found != ROOT and ROOT not in found.parents:
         return "outside the checkout"
     if not found.exists():
