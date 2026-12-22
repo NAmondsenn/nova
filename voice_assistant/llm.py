@@ -263,7 +263,7 @@ class Turn:
         searching_for: The ids of the calls to look_up which that is for.
         search_before: The search it took the place of, for the news, or None.
         may_call: Whether Claude has to be let call something next, whatever the round: that is still to be made for
-            its last response (see LLMHandler._search_waits), or it was told to call something again.
+            its last response (see LLMHandler._waiting_search), or it was told to call something again.
         no_news: Whether Claude was told that the news can't be searched for, which stays so.
         searched: Whether it has searched in what it's now saying: its last response, or the paused one
             that carries on.
@@ -1176,7 +1176,7 @@ class LLMHandler:
         if turn.reads >= MOST_READS:
             return False
         return (self._gets_the_search(turn, called) or read is not None and bool(called & set(self.read_tools))
-                or bool(called) and self._search_waits(response))
+                or bool(called and self._waiting_search(response)))
 
     @staticmethod
     def _gets_the_search(turn: Turn, called: Set[str]) -> bool:
@@ -1185,13 +1185,15 @@ class LLMHandler:
         return turn.can_look_up and turn.times_looked_up < MOST_LOOK_UPS and LOOK_UP["name"] in called
 
     @staticmethod
-    def _search_waits(response) -> bool:
+    def _waiting_search(response) -> Optional[object]:
         """
-        Whether a response called the web search and it's still to be made. With one of Nova's own tools beside it,
-        Anthropic leaves the search until that has been answered: the next response starts with what it found.
+        The web search a response called which is still to be made, as its block, or None. With one of Nova's own
+        tools beside it, Anthropic leaves the search until that has been answered: the next response starts with what
+        it found.
         """
         made = {getattr(block, "tool_use_id", None) for block in response.content}
-        return any(getattr(block, "type", None) == SEARCH_CALL and block.id not in made for block in response.content)
+        return next((block for block in response.content
+                     if getattr(block, "type", None) == SEARCH_CALL and block.id not in made), None)
 
     def _without_an_answer(self, turn: Turn, response, called: Set[str], words: str, acts: bool, whole: bool) -> str:
         """
@@ -1211,7 +1213,7 @@ class LLMHandler:
             The words.
         """
         # What it was still to find out isn't, whatever it did beside asking for it.
-        if whole and (called & {LOOK_UP["name"], "get_news"} or self._search_waits(response)):
+        if whole and (called & {LOOK_UP["name"], "get_news"} or self._waiting_search(response)):
             return COULDNT_FIND_OUT
         # What was done speaks for itself, unless the user asked to be told something too.
         if acts or turn.held and whole and not turn.asked_to_know:
@@ -1254,7 +1256,7 @@ class LLMHandler:
             # Any other is, or a model which went on calling the same things would be answered for ever.
             turn.reads += 1
         sent_later = [use for use in uses if self._needs_the_answer(use)]
-        turn.may_call = bool(sent_later) or self._search_waits(response)
+        turn.may_call = bool(sent_later or self._waiting_search(response))
         held = self._called(turn, [use for use in uses if use not in sent_later])
         answers = []
         for use in uses:
@@ -1622,8 +1624,8 @@ class LLMHandler:
         about searching. An answer from the web comes in pieces, cut wherever something it cites
         begins or ends - even inside a word - each with its own spaces, so neighbours are joined as
         they are, but for a sentence begun right against the end of another (see _runs_on). Those with
-        something else between them, such as thinking, get a space. With a search
-        still to be made they're all about searching.
+        something else between them, such as thinking, get a space. Those before a search which is still
+        to be made are the answer from one already made, or else about searching.
 
         Args:
             response: What Anthropic returned.
@@ -1631,18 +1633,22 @@ class LLMHandler:
         Returns:
             The words, or "" if there are none.
         """
-        if self._search_waits(response):
-            return ""
-        words = ""
+        waiting = self._waiting_search(response)
+        words, found = "", False
         for block in response.content:
             kind = getattr(block, "type", None)
+            if block is waiting:
+                break
             if kind == SEARCH_RESULT:
-                words = ""
+                words, found = "", True
             elif kind == "text":
                 words += f" {block.text}" if self._runs_on(words, block.text) else block.text
             else:
                 words += " "
 
+        # Said before a search which is still to be made, with none made yet, they were about looking.
+        if waiting and not found:
+            return ""
         # Strips any URLs, since a spoken web address is unusable and Piper
         # reads them out character by character.
         words = re.sub(r"https?://\S+", "", words)

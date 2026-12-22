@@ -1333,6 +1333,19 @@ def _waiting(*tools):
                   *tools, stop_reason="tool_use")
 
 
+def test_what_was_found_before_a_search_which_waits_is_still_said():
+    # Claude can see it has said it, so what follows may only be the rest - and with all of a response whose search
+    # waits taken to be about searching, it was neither said nor kept as what the pages said.
+    llm = LLMHandler(api_key=None)
+    waiting = _searched("It's Keir Starmer.", before="I'll look.", pages=[_page("Who runs it", "https://npr.org/1")])
+    waiting.content += [SimpleNamespace(type="server_tool_use", id="s2", name="web_search", input={"query": "y"}),
+                        _tool("set_timer", duration_seconds=60)]
+    llm.client = FakeClient([_reply("", _tool("look_up")), waiting, _searched("And it's sunny in Lisbon.")])
+    result = llm.process_query("who's the prime minister, is it sunny in Lisbon, and set a timer")
+    assert (result["response"], len(result["actions"])) == ("It's Keir Starmer. And it's sunny in Lisbon.", 1)
+    assert "What they say: It's Keir Starmer. And it's sunny in Lisbon." in llm.history[-1]["reads"][0]["answer"]["content"]
+
+
 def test_a_search_always_beside_something_to_do_doesnt_go_on_for_ever(llm):
     llm.client = FakeClient([_reply("", _tool("look_up"))] + [_waiting(_tool("set_timer", duration_seconds=60))] * 12)
     result = llm.process_query("set a timer, and who won")
