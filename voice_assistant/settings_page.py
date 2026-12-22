@@ -501,6 +501,10 @@ NO_PAGE_ADDRESS = ("Left blank, Nova works it out itself once this page is opene
 WORKED_OUT_PAGE_ADDRESS = "Left blank, Nova uses {address}, which it worked out itself."
 WORKED_OUT_PAGE_ADDRESS_UNNAMED = "Left blank, Nova uses the address it worked out itself."
 SERVER_ADDRESSES_ONLY_TAILNET = "Server addresses are changed at the page's Tailscale address."
+# What an update brings, changed at the page's Tailscale address only: through NPM, whoever had the
+# page's password could otherwise have Nova bring in unfinished code. Update Nova itself works there.
+UPDATES_FOLLOW = "updates.follow"
+UPDATES_FOLLOW_ONLY_TAILNET = "What updates follow is changed at the page's Tailscale address."
 # The phone's page, at the address its notification opens: /approve/ and the request's id. Any other
 # address under it gets the page as well, whose script says there's no such request, so a link which
 # lost a character is told so on Nova's page rather than in a line of JSON.
@@ -715,6 +719,14 @@ def _names_approvals(body: Any) -> bool:
     if not isinstance(changes, (dict, list)):
         return False
     return any(_guarded_setting(key) for key in changes)
+
+
+def _names_updates_follow(body: Any) -> bool:
+    """Whether a save of settings sent by the page names what updates follow - see UPDATES_FOLLOW."""
+    changes = body.get("changes") if isinstance(body, dict) else None
+    if not isinstance(changes, (dict, list)):
+        return False
+    return any(str(key).strip().lower() == UPDATES_FOLLOW for key in changes)
 
 
 def _names_address_key(body: Any) -> bool:
@@ -4341,6 +4353,9 @@ class _Handler(BaseHTTPRequestHandler):
                     (self.path == "/api/settings" and _names_server_address(body))
                     or (self.path == "/api/keys" and _names_address_key(body))):
                 self._send_json({"success": False, "message": SERVER_ADDRESSES_ONLY_TAILNET}, 403)
+                return
+            if self.server.route == "npm" and self.path == "/api/settings" and _names_updates_follow(body):
+                self._send_json({"success": False, "message": UPDATES_FOLLOW_ONLY_TAILNET}, 403)
                 return
             if self.path in self._OWN_ACTIONS:
                 result = action(self, page, body)

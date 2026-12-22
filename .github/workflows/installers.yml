@@ -81,7 +81,7 @@ jobs:
           # install.ps1 falls back to csc.exe when Add-Type fails; a PC would then still have Nova.exe.
           if ($compiler -ne 'Add-Type') { Write-Host "::warning::Add-Type didn't build Nova.exe, so csc.exe did, as install.ps1 falls back to" }
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         timeout-minutes: 5
         with:
           python-version: "3.13"
@@ -138,7 +138,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         timeout-minutes: 5
         with:
           python-version: "3.13"
@@ -318,7 +318,7 @@ jobs:
           file "$RUNNER_TEMP/Nova"
           if ! lipo -archs "$RUNNER_TEMP/Nova" | grep -qw arm64; then echo "::error::Nova.app's program isn't built for arm64"; exit 1; fi
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         timeout-minutes: 5
         with:
           python-version: "3.13"
@@ -375,7 +375,7 @@ jobs:
 
       # The runner's Python 3.13 is python.org's own build, installed as a framework in
       # /Library/Frameworks, which is where install.sh looks; the next step says if it isn't.
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         timeout-minutes: 5
         with:
           python-version: "3.13"
@@ -396,20 +396,60 @@ jobs:
           fi
           "$python" --version
 
+      # What it warned of, and how Nova.app was signed, is said as a notice too: a job's log can
+      # be read only by someone signed in to GitHub, a notice by anyone.
       - name: install.sh installs Nova from this checkout
         timeout-minutes: 20
         run: |
-          /bin/bash scripts/mac/install.sh --source "$GITHUB_WORKSPACE" < /dev/null
+          /bin/bash scripts/mac/install.sh --source "$GITHUB_WORKSPACE" < /dev/null 2>&1 | tee "$RUNNER_TEMP/first-install.txt"
+          { grep -E '^(Warning: |Nova\.app )' "$RUNNER_TEMP/first-install.txt" || true; } | while IFS= read -r line; do
+              echo "::notice title=The first install::$line"
+          done
+
+      # Never red: what macOS says to Nova's own certificate, asked of a copy of Nova.app - as
+      # install.sh asks it, then by the certificate's fingerprint, then with Nova's keychain in the
+      # search list, then with the certificate trusted, none of which install.sh does. One notice
+      # each, as GitHub shows only ten of a step's.
+      - name: What macOS says to Nova's signing certificate
+        timeout-minutes: 5
+        run: |
+          base="$HOME/Library/Application Support/Nova"
+          keychain="$base/data/signing/nova-signing.keychain-db"
+          tell() { echo "::notice title=$1::$(printf '%s' "$2" | tr -s '\n ' '  ')"; }
+          tell "This Mac" "macOS $(sw_vers -productVersion)"
+          if [ ! -f "$keychain" ]; then tell "Signing" "There's no keychain of Nova's"; exit 0; fi
+          security unlock-keychain -p "$(cat "$base/config/signing-password")" "$keychain" || tell "Signing" "The keychain won't unlock"
+          tell "The certificate" "$(security find-identity -p codesigning "$keychain" 2>&1 || true)"
+          print=$(security find-certificate -c "Nova Code Signing" -Z "$keychain" | awk '/^SHA-1 hash:/ { print $3; exit }')
+          cp -R "$HOME/Applications/Nova.app" "$RUNNER_TEMP/Nova.app"
+          sign() { codesign --force --keychain "$keychain" --sign "$1" "$RUNNER_TEMP/Nova.app" 2>&1 && echo "signed" || true; }
+          tell "Signed as install.sh does" "$(sign "Nova Code Signing")"
+          tell "By its fingerprint" "$(sign "$print")"
+          security list-keychains -d user > "$RUNNER_TEMP/search-list.txt"
+          xargs security list-keychains -d user -s "$keychain" < "$RUNNER_TEMP/search-list.txt" || true
+          tell "In the search list" "$(sign "Nova Code Signing")"
+          tell "In the search list, by its fingerprint" "$(sign "$print")"
+          xargs security list-keychains -d user -s < "$RUNNER_TEMP/search-list.txt" || true
+          security find-certificate -c "Nova Code Signing" -p "$keychain" > "$RUNNER_TEMP/nova.pem" || true
+          trusted=$(sudo -n security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/nova.pem" 2>&1 && echo "trusted" || true)
+          tell "Trusted" "$trusted; then: $(sign "Nova Code Signing")"
+          sudo -n security remove-trusted-cert -d "$RUNNER_TEMP/nova.pem" || true
+          sudo -n security delete-certificate -c "Nova Code Signing" /Library/Keychains/System.keychain || true
+          security lock-keychain "$keychain" || true
+          rm -rf "$RUNNER_TEMP/Nova.app" "$RUNNER_TEMP/nova.pem"
 
       - name: install.sh again, as a repair, installs nothing twice
         timeout-minutes: 10
         run: |
-          if ! said=$(/bin/bash scripts/mac/install.sh --source "$GITHUB_WORKSPACE" < /dev/null); then
+          if ! said=$(/bin/bash scripts/mac/install.sh --source "$GITHUB_WORKSPACE" < /dev/null 2>&1); then
               printf '%s\n' "$said"
               echo "::error::install.sh stopped the second time"
               exit 1
           fi
           printf '%s\n' "$said"
+          { printf '%s\n' "$said" | grep -E '^(Warning: |Nova\.app )' || true; } | while IFS= read -r line; do
+              echo "::notice title=The second install::$line"
+          done
           for line in "The packages are as requirements-mac.txt says" \
                   "Nova.app is as nova_launcher.swift, Info.plist, its icons and its signing say" \
                   "libspeexdsp.1.dylib is the one pinned"; do
@@ -420,6 +460,7 @@ jobs:
           done
 
       - name: What the install made is there
+        if: ${{ !cancelled() }}
         timeout-minutes: 2
         run: |
           . scripts/mac/stop_nova.sh
@@ -448,6 +489,7 @@ jobs:
           echo "Nova.app under $nova_id, signed, its three LaunchAgents, the code, its environment, the settings and the echo canceller are there, closed to other accounts"
 
       - name: check_app.sh sees Nova.app and its three LaunchAgents, and no others
+        if: ${{ !cancelled() }}
         timeout-minutes: 2
         run: |
           if ! said=$(/bin/bash scripts/mac/check_app.sh 2>&1); then
@@ -463,11 +505,13 @@ jobs:
           fi
 
       - name: uninstall.sh removes it, told to remove everything
+        if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: |
           printf 'y\ny\n' | /bin/bash scripts/mac/uninstall.sh
 
       - name: Nothing of Nova's is left, and Python 3.13 is
+        if: ${{ !cancelled() }}
         timeout-minutes: 2
         run: |
           . scripts/mac/stop_nova.sh
@@ -482,6 +526,7 @@ jobs:
           /Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13 --version
 
       - name: uninstall.sh again finds nothing to remove
+        if: ${{ !cancelled() }}
         timeout-minutes: 2
         run: |
           said=$(/bin/bash scripts/mac/uninstall.sh < /dev/null)

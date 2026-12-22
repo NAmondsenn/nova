@@ -441,6 +441,35 @@ def test_back_on_the_previous_code_is_taken_for_taken_back(folder):
     assert not (folder / "previous").exists()
 
 
+def test_an_update_killed_after_it_moved_the_code_says_it_may_not_be_finished(folder):
+    # A power cut or a kill while the packages went in: the new code runs, and the page said
+    # "Nova is updated." and, at the next press, "Already up to date."
+    (folder / "previous").write_text(OLD + "\n")
+    write_status(folder, "checking", to="")
+    brain = FakeBrain()
+    update = make(brain, folder, version=NEW)
+    update.after_start()
+    outcome = update.outcome()
+    note = {"why": "The update was stopped part way, so it may not be finished. Run this on the brain, as root.",
+            "command": "bash /home/nova/Home-Assistant/update.sh --no-pull"}
+    assert outcome["state"] == "done" and outcome["needs_you"] == [note]
+    assert outcome["message"] == "Nova is updated. One thing needs you on the settings page, under Updates."
+    # A press with nothing newer keeps the note.
+    updater(folder, "checking", "current", to=NEW)
+    update.start(None)
+    assert wait_for(lambda: update.outcome()["state"] == "current")
+    assert update.outcome()["needs_you"] == [note]
+    assert update.outcome()["message"] == ("Already up to date. "
+                                           "One thing needs you on the settings page, under Updates.")
+    # And it goes once root has run it, which restarts the brain.
+    (folder / "previous").unlink()
+    (folder / "rooted").write_text(NEW + " units\n")
+    again = make(FakeBrain(), folder, version=NEW)
+    again.after_start()
+    assert again.outcome()["needs_you"] == []
+    assert again.outcome()["message"] == "Already up to date."
+
+
 def test_an_update_stopped_before_it_moved_the_code_isnt_taken_for_a_take_back(folder):
     # The updater notes where to go back to before it moves the code, so a power cut or a kill
     # in between leaves previous naming the commit the brain runs, with nothing taken back.

@@ -115,7 +115,11 @@ if [ "$ROLE" = "brain" ]; then
     units=(nova-update.path "${BRAIN_SERVICE_NAME}.service" nova-update.service nova-takeback.service)
     removed=false
     for unit in "${units[@]}"; do
-        if [ -e "${unit_directory}/${unit}" ]; then
+        # Asked of systemd as well: a unit whose file was deleted by hand still runs until it's
+        # stopped, holding Nova's ports and its user.
+        runs=$(systemctl is-active "$unit" 2> /dev/null) || true
+        case "$runs" in active | activating | reloading | deactivating) removed=true ;; *) runs="" ;; esac
+        if [ -n "$runs" ] || [ -e "${unit_directory}/${unit}" ]; then
             systemctl disable -q --now "$unit" 2> /dev/null || systemctl stop "$unit" 2> /dev/null || true
         fi
     done

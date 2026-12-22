@@ -8,7 +8,9 @@ on GitHub after a push.
 """
 
 import fnmatch
+import os
 import re
+import subprocess
 from pathlib import Path
 
 import yaml
@@ -308,6 +310,35 @@ def test_the_mac_install_wants_the_python_install_sh_insists_on_and_runs_the_rea
     assert not re.search(r"(^|[;&|]|then|do)\s*open\s", text, re.M)
 
 
+def test_both_mac_installs_say_as_a_notice_what_they_warned_of_and_how_nova_app_was_signed(tmp_path):
+    """A job's log can be read only by someone signed in to GitHub; a notice by anyone."""
+    found = job("installers.yml", "mac-install")
+    install = (ROOT / "scripts/mac/install.sh").read_text()
+    assert 'echo "Nova.app rebuilt, signed: $signed"' in install and 'echo "Warning: couldn\'t build Nova.app' in install
+    (tmp_path / "scripts/mac").mkdir(parents=True)
+    (tmp_path / "scripts/mac/install.sh").write_text(
+        "echo 'Warning: signed ad hoc' >&2; echo 'Building Nova.app'; echo 'Nova.app rebuilt, signed: adhoc'\n")
+    env = {"PATH": os.environ["PATH"], "GITHUB_WORKSPACE": str(tmp_path), "RUNNER_TEMP": str(tmp_path)}
+    for title, which in (("install.sh installs Nova from this checkout", "first"),
+                         ("install.sh again, as a repair, installs nothing twice", "second")):
+        ran = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step(found, title)["run"]],
+                             cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30)
+        said = [line for line in ran.stdout.splitlines() if line.startswith("::notice")]
+        assert said == [f"::notice title=The {which} install::Warning: signed ad hoc",
+                        f"::notice title=The {which} install::Nova.app rebuilt, signed: adhoc"]
+    (tmp_path / "scripts/mac/install.sh").write_text("exit 3\n")
+    first = step(found, "install.sh installs Nova from this checkout")["run"]
+    assert subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", first], cwd=tmp_path, env=env,
+                          capture_output=True, timeout=30).returncode == 3
+
+
+def test_a_fault_in_the_macs_repair_doesnt_hide_the_checks_after_it():
+    """The first runs on GitHub stopped at the repair, so nothing was learnt of the removal."""
+    names = [found.get("name") for found in steps(job("installers.yml", "mac-install"))]
+    after = steps(job("installers.yml", "mac-install"))[names.index("install.sh again, as a repair, installs nothing twice") + 1:]
+    assert len(after) == 5 and all(found["if"] == "${{ !cancelled() }}" for found in after)
+
+
 def test_the_mac_uninstall_is_answered_yes_twice_and_must_leave_nothing():
     found = job("installers.yml", "mac-install")
     assert "printf 'y\\ny\\n' | /bin/bash scripts/mac/uninstall.sh" in step(found, "uninstall.sh removes it, told to remove everything")["run"]
@@ -449,6 +480,22 @@ def test_without_systemd_the_brains_setup_stops_with_its_sentence_unless_told_no
 
 
 # The release.
+
+def test_a_failed_test_is_named_where_anyone_can_read_it_and_still_fails_the_job(tmp_path):
+    """The log needs a GitHub login: one failure there could not be told from another."""
+    command = step(job("checks.yml", "tests"), "Tests")["run"]
+    pytest_stand_in = tmp_path / "pytest"
+    env = {"PATH": f"{tmp_path}:{os.environ['PATH']}", "RUNNER_TEMP": str(tmp_path)}
+    for said, status, notices in (("3 passed", 0, []),
+                                  ("FAILED tests/test_x.py::test_y - assert 1 == 2", 1,
+                                   ["::error title=A test failed::FAILED tests/test_x.py::test_y - assert 1 == 2"])):
+        pytest_stand_in.write_text(f"#!/bin/bash\necho '{said}'\nexit {status}\n")
+        pytest_stand_in.chmod(0o755)
+        ran = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", command], env=env,
+                             capture_output=True, text=True, timeout=30)
+        assert ran.returncode == status
+        assert [line for line in ran.stdout.splitlines() if line.startswith("::error")] == notices
+
 
 def test_checks_yml_can_be_called_by_another_workflow_and_is_otherwise_started_as_before():
     triggers = load("checks.yml")["on"]

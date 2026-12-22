@@ -83,7 +83,7 @@ The package makes two more things a dashboard or an automation can use: `binary_
 - **Other installs.** Where Home Assistant does not keep its configuration in `/config`, change the script's path in `football.yaml`, in both places it appears. `python3` there has to be Python 3.9 or newer.
 - **A team it finds wrongly, or a women's side.** The box takes ESPN's number for a team as well as a name. It is in the address of the team's page on ESPN's site. A name finds a men's side first where there is one.
 - **How often it asks.** The sensor runs every minute, but the script goes back to ESPN each time only while a match is on or about to start. In between it uses what it kept, in `/config/scripts/.football_cache.json`.
-- **What is sent.** The names you type or ask about go to ESPN. BBC Sport is asked only for the pages of teams you follow. Every request says it comes from Nova, with the address of this project. The author's own copy differs in that one line, and this form of it has not been run against either site yet.
+- **What is sent.** The names you type or ask about go to ESPN. BBC Sport is asked only for the pages of teams you follow. Every request says it comes from Nova, with the address of this project.
 - **Updating.** Updating Nova does not touch the files in Home Assistant. When a release changes them, copy `football.py` and `football.yaml` across again; a new `football.yaml` needs a restart, a new `football.py` does not.
 - **Taking it out.** Delete the files, the sensor's line under `recorder:` and `.football_cache.json`, and restart Home Assistant.
 - **Tests.** Nova's own tests run the script on a few made-up matches. The author's fuller tests use saved pages of ESPN's and the BBC's, so they are not published.

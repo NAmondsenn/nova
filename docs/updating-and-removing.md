@@ -24,7 +24,7 @@ An update changes the code, its Python packages and any new models. It never tou
 - **Releases**: the newest release, and nothing in between. A new install follows releases.
 - **Every change**: the newest code on GitHub's `main`, work in progress included.
 
-An install made before Nova had releases follows every change until you switch it.
+An install made before Nova had releases follows every change until you switch it. It is changed only at the page's Tailscale address, never at a public one.
 
 ### By hand
 
@@ -54,6 +54,7 @@ The brain takes its code from one place: the repository its own clone was made f
 | "Failed", and a line such as "The update failed at the Python packages." | A step failed, the new code was taken back out, and Nova is running what it ran before. On the brain, `journalctl -u nova-update` shows the step's own words. Put it right, or wait for the next release, and press Update Nova again. |
 | "The new code didn't start, so it was taken back." | The brain is on the code from before, but with the newer Python packages: this take-back puts back code only. If Nova misbehaves afterwards, run `cd /home/nova/nova && bash update.sh --no-pull` on the brain, as root, which installs the packages the old code asks for and restarts Nova. The same holds for a Pi that was taken back because it did not reconnect: there it is `cd ~/nova && bash update.sh --no-pull`, as the Pi's user. |
 | "Didn't start", and that Nova was busy | Something was playing or ringing for longer than the wait, ten minutes unless you changed it under Updates. Press again when Nova is free. |
+| "The update was stopped part way, so it may not be finished." | The brain lost power, or was stopped, while it updated. It runs the new code, but a package or a model may be missing. Run the command under the line on the brain, as root: it finishes the update and restarts Nova. |
 | A machine lost power, or was logged off, part way through its own install | A Pi and a Mac have no take-back for this: they come back on whichever code was in place. If one does not connect afterwards, run its set-up again ([a Pi](install/pi.md), [the Mac](install/mac.md)). A PC puts the old code back when Nova next starts. |
 | A Mac does not update | A Mac updates only while you are logged in at it. If its row says Nova's updates are switched off on the Mac, switch Nova on in System Settings, General, Login Items, under Allow in the Background, and press Update Nova again. |
 

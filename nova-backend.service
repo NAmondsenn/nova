@@ -21,8 +21,8 @@ Wants=network-online.target
 # code back to what it was before the last update and starts the brain again. The default
 # limit never trips here - Restart=on-failure with RestartSec=10 makes six starts a minute
 # at most, and the default allows five in ten seconds - so without these lines OnFailure=
-# would never run. Five rather than three so that two recent restarts from the settings
-# page can't make an update's own restart trip a take-back of good code. An ordinary crash
+# would never run. systemd counts every start, good ones too, so ExecStopPost= below clears
+# the count when the brain ended well: only starts which failed add up. An ordinary crash
 # loop is carried on afterwards as before, after one extra pause. RestartMode=direct,
 # below, is what keeps OnFailure= for the limit alone.
 StartLimitIntervalSec=600
@@ -72,6 +72,13 @@ RestartSec=10
 # (RESTART_EXIT_STATUS in voice_assistant/brain.py), as the nova user can't ask
 # systemd itself.
 RestartForceExitStatus=75
+# A stop, a restart by hand and the page's Restart (75) clear systemd's count of starts, or
+# five of them in ten minutes would have the next update's good code taken back, or a start by
+# hand refused. A crash, a hang and status 78 leave it. Not cleared for those also because
+# reset-failed forgets why the brain ended, which OnFailure= goes by. "+" is root's, as only
+# root may ask it, "-" that a failure here is never the brain's, and "$$" is systemd's "$".
+ExecStopPost=+-/bin/sh -c '[ "$$SERVICE_RESULT" = success ] || [ "$$EXIT_STATUS" = 75 ] || exit 0; \
+    systemctl reset-failed nova-backend.service'
 # A start which can't work until something is put right - a setting, or something setup.sh
 # installs - says what in the log and exits with this status (NOT_STARTED_EXIT_STATUS in
 # backend.py), and isn't tried again: it would only fail the same way. nova-takeback.service
