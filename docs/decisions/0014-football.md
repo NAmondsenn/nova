@@ -183,6 +183,8 @@ The user picked the second on 13 November. For the wording, Claude says every an
 
 **Order of work.** Two plans: Home Assistant's side (2 and 3), kept with the user's Home Assistant configuration, and Nova's side (4 to 10), here. Home Assistant's is deployed first; then the brain; then the hand checks, which need a match in play.
 
+**Since.** Football grew in seven more rounds, each its own record: BBC Sport, line-ups and a fortnight on the card ([0015](0015-football-round-two.md)), what happened in a match ([0016](0016-football-what-happened.md)), older games ([0018](0018-football-older-games.md)), the known gaps ([0019](0019-football-gaps.md)), the last gaps ([0021](0021-football-last-gaps.md)), "did you mean" ([0023](0023-football-did-you-mean.md)) and a called-off match ([0024](0024-football-called-off.md)). The contract between Home Assistant's half and Nova's is this record's with their additions.
+
 ## Hand checks
 
 The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.

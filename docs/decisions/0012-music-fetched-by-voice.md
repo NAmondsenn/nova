@@ -83,6 +83,8 @@ What the user wants, in his words: "hey nova play ...., then if its not download
 
 **Hardware.** None. The brain only sends a few small HTTP requests while a download is waiting.
 
+**Since.** How a song is judged clean, and what becomes of a clean one, is [0022](0022-clean-songs-by-ear.md)'s and then [0044](0044-no-clean-songs-ever.md)'s: a clean copy is never kept, so none is left in the library to be replaced by hand. [0048](0048-music-search-in-home-assistant.md) adds a search, on the settings page and in Home Assistant, which shows what there is and lets you choose the version, beside asking out loud.
+
 ## Hand checks
 
 The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.

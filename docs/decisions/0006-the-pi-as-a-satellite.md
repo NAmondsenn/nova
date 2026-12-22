@@ -216,3 +216,5 @@ Nova's part of this design adds nothing to `local-lvm`.
 - A second satellite, or a Phase 6 client, joins the brain rather than copying it.
 - With PVE2 down, Nova only rings, stops and says it can't reach the server. The user accepted that ("idrc if that means the pi is offline").
 - 0004's standalone mode, and its "the clock never leaves the Pi", are replaced: the brain holds the clock, and the satellite holds a copy to ring from.
+
+**Since.** A satellite needn't be a Pi or listen for a wake word: [0026](0026-the-pc-as-a-push-to-talk-satellite.md) makes one of a Windows PC and [0041](0041-nova-on-the-mac-as-an-app.md) of a Mac, each spoken to by a press. [0029](0029-quiet-while-another-speaks.md) has the others stop listening while one speaks, [0032](0032-music-that-moves-and-notes-on-the-computer.md) moves music between them, and [0040](0040-update-once-everything-updates.md) updates them all with their brain at one press.
