@@ -150,6 +150,9 @@ NEWS_SEARCH_PROMPT = (
 # list at once, as they were sent: "... not accessible to our user agent: ['bbc.co.uk', 'bbc.com']. Read more: ...".
 SITES_REFUSED = re.compile(r"not accessible to our user agent: \[([^\]]*)\]")
 
+# The kind of block which holds what a search found, or the error it met, in Claude's response.
+SEARCH_RESULT = "web_search_tool_result"
+
 # How many times a search is asked for again without the sites which refused it, as someone is waiting.
 MOST_REFUSALS = 2
 
@@ -1261,7 +1264,7 @@ class LLMHandler:
         for block in response.content:
             # A search which went wrong has an error in place of the list of what it found.
             found = getattr(block, "content", None)
-            if getattr(block, "type", None) != "web_search_tool_result" or not isinstance(found, list):
+            if getattr(block, "type", None) != SEARCH_RESULT or not isinstance(found, list):
                 continue
             for page in found:
                 site = re.sub(r"^https?://(?:www\.)?", "", getattr(page, "url", None) or "").split("/")[0]
@@ -1298,7 +1301,8 @@ class LLMHandler:
         Only its blocks which say they're text, so Claude's thinking is never spoken, and of one
         which searched the web only those after what its last search found, as the ones before are
         about searching. An answer from the web comes in pieces, cut wherever something it cites
-        begins or ends, so one can start with a full stop - which gets no space before it.
+        begins or ends - even inside a word - each with its own spaces, so neighbours are joined as
+        they are. Those with something else between them, such as thinking, get a space.
 
         Args:
             response: What Anthropic returned.
@@ -1306,13 +1310,13 @@ class LLMHandler:
         Returns:
             The words, or "" if there are none.
         """
-        kinds = [getattr(block, "type", None) for block in response.content]
-        found = "web_search_tool_result"
-        begins = len(kinds) - kinds[::-1].index(found) if found in kinds else 0
         words = ""
-        for kind, block in zip(kinds[begins:], response.content[begins:]):
-            piece = block.text.strip() if kind == "text" else ""
-            words += piece if piece.startswith((".", ",", ";", ":", "!", "?")) else f" {piece}"
+        for block in response.content:
+            kind = getattr(block, "type", None)
+            if kind == SEARCH_RESULT:
+                words = ""
+            else:
+                words += block.text if kind == "text" else " "
 
         # Strips any URLs, since a spoken web address is unusable and Piper
         # reads them out character by character.

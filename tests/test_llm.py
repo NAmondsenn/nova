@@ -925,6 +925,23 @@ def test_only_what_follows_the_search_is_said(llm):
     assert llm.history[-1]["assistant"] == 'Nvidia\'s boss said "sorry".'
 
 
+@pytest.mark.parametrize("pieces, said", [
+    (["Microsoft has released", " .NET 10", "."], "Microsoft has released .NET 10."),
+    (["Nvidia", "'s boss", " said sorry."], "Nvidia's boss said sorry."),
+    (["It's ", "sunny", ", and warm."], "It's sunny, and warm."),
+])
+def test_the_pieces_of_a_cited_answer_are_joined_as_they_are(llm, pieces, said):
+    llm.client = FakeClient([_reply("", _tool("look_up")), _searched(pieces)])
+    assert llm.process_query("look that up")["response"] == said
+
+
+def test_words_with_something_between_them_are_kept_apart(llm):
+    apart = _reply("It's sunny.")
+    apart.content += [_thinking("And the wind..."), SimpleNamespace(type="text", text="And windy.")]
+    llm.client = FakeClient(apart)
+    assert llm.process_query("what's it like out")["response"] == "It's sunny. And windy."
+
+
 def test_only_what_follows_the_last_search_is_said(llm):
     twice = _searched("Now the reaction.")
     twice.content += _searched("Shares fell, but only a little.").content
