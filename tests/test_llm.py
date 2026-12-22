@@ -923,10 +923,11 @@ def test_claude_is_told_when_to_look_something_up(llm):
         "Your training data has a cutoff, so what you know may be out of date. When that matters, or you don't recognise "
         "something the user mentions, call look_up: never say you can't check, and never give something as current from "
         "memory.")
-    # Nor to tell the user what a tool did, which says so itself, as its answer is said with it.
+    # Nor to tell the user what a tool did, which says so itself, as its answer is said with it - or to do again what
+    # it has just been told is done.
     assert llm_module.SEARCH_PROMPT.endswith(
-        "If they asked for anything else as well, call its tool too, and say only what you found: what the tool does "
-        "speaks for itself.")
+        "If they asked for anything else which isn't done yet, call its tool too, and say only what you found: what the "
+        "tool does speaks for itself.")
     look_up = llm_module.LOOK_UP
     # As tried with the real one, word for word.
     assert look_up["description"] == (
