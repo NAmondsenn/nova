@@ -288,6 +288,9 @@ class Conversation:
         after_news, self.after_news = self.after_news, False
         if after_news and follow_up:
             follow_up = False
+            # Nor is the wake word's being said over a reply, or a press, still what's going on: nobody is
+            # talking over anything, so "Stop." and "Mute." are commands, and a film's line may be heard.
+            self.talked_over = self.pressed = False
         if asked_first is not None:
             chosen, answer = _answer_to(asked_first, text) if follow_up else (None, None)
             if answer is not None:

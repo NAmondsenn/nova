@@ -429,6 +429,30 @@ def test_nova_stops_listening_after_so_many():
     assert conversation.follow_ups == 2
 
 
+@pytest.mark.parametrize("said, tool", [("Stop.", "control_playback"), ("Mute.", "mute_microphone")])
+def test_stop_and_mute_after_the_news_work_though_the_wake_word_was_said_over_a_reply(said, tool):
+    # "Hey Nova, tell me more", said over the headlines: the user's next "Mute." is to an open microphone, no longer
+    # over a reply, so it isn't only "stop talking".
+    llm = FakeLLM(_news())
+    actions = FakeActions({"control_playback": ActionResult(True, "Paused", confirm="chime"),
+                           "mute_microphone": ActionResult(True, "Muted", confirm="chime")})
+    conversation = _conversation(intents=LocalIntents(names_satellite=lambda said: False), llm=llm, actions=actions)
+    conversation.start(talked_over=True)
+    conversation.handle("tell me the news")
+    assert conversation.handle(said, follow_up=True).sounds == [("success_chime.wav", "general")]
+    assert actions.run == [tool] and llm.asked == ["tell me the news"]
+
+
+def test_what_is_heard_after_the_news_is_not_taken_for_a_press_or_a_film():
+    # Nobody pressed anything for that listen, and a film's line may be heard in it as in any.
+    llm = FakeLLM(_news(), _answer("Okay."))
+    conversation = _conversation(llm=llm, playing=FakePlaying(["Bedroom TV"]))
+    conversation.start(pressed=True)
+    conversation.handle("tell me the news")
+    conversation.handle("and the sport", follow_up=True)
+    assert llm.playing == [[], ["Bedroom TV"]]
+
+
 def test_in_an_open_conversation_the_news_is_listened_after_as_every_reply_is():
     # The conversation's own turn follows, so this one doesn't ask for another listen of its own.
     conversation = _conversation(llm=FakeLLM(_news()), conversing=lambda: True)
