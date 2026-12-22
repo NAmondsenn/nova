@@ -467,9 +467,7 @@ write_settings() {
         skipped "${SETTINGS_FILE} already exists, so it's left as it is"
         return
     fi
-    local name wake_word="Hey Nova" speaker address="" login=""
-    echo "  The name only changes what Nova calls itself."
-    name=$(ask "Assistant name" "Nova")
+    local wake_word="Hey Nova" speaker address="" login=""
     # Each satellite's own, which it tells the brain: the brain listens for nothing.
     if [ "$ROLE" = "satellite" ]; then
         wake_word=$(ask_wake_word)
@@ -487,8 +485,8 @@ write_settings() {
     {
         echo "# This install's own settings, on top of the defaults in the repository's"
         echo "# config.yaml - see there for every setting and what it's for."
-        if [ "$name" != "Nova" ] || [ "$wake_word" != "Hey Nova" ]; then
-            printf 'assistant:\n  name: "%s"\n  wake_word: "%s"\n' "${name//\"/}" "${wake_word//\"/}"
+        if [ "$wake_word" != "Hey Nova" ]; then
+            printf 'assistant:\n  wake_word: "%s"\n' "${wake_word//\"/}"
         fi
         if [ "$speaker" != "Voice-Assistant" ]; then
             printf 'spotify:\n  device_name: "%s"\n' "${speaker//\"/}"

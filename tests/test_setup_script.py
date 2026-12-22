@@ -263,8 +263,8 @@ def saved_settings(tmp_path):
 
 def test_a_satellites_setup_offers_each_stock_wake_word_by_name(tmp_path):
     # It asked "Wake word [Hey Nova]" as free text, having said the answer only changes what
-    # Nova says. The name, the second stock word, then the speaker and the brain's address.
-    done = run_setup(tmp_path, WITH_PYTHON + "write_settings", "\n2\n\n\n")
+    # Nova says. The second stock word, then the speaker and the brain's address.
+    done = run_setup(tmp_path, WITH_PYTHON + "write_settings", "2\n\n\n")
     assert done.returncode == 0, done.stderr
     # Shown where the questions are, so only the answer is what the step takes.
     for number, phrase in enumerate(STOCK, 1):
@@ -274,13 +274,13 @@ def test_a_satellites_setup_offers_each_stock_wake_word_by_name(tmp_path):
 
 
 def test_a_model_of_your_own_is_asked_its_wake_word(tmp_path):
-    done = run_setup(tmp_path, WITH_PYTHON + "write_settings", "\n5\nHey Zebra\n\n\n")
+    done = run_setup(tmp_path, WITH_PYTHON + "write_settings", "5\nHey Zebra\n\n\n")
     assert done.returncode == 0, done.stderr
     assert saved_settings(tmp_path)["assistant"]["wake_word"] == "Hey Zebra"
 
 
 def test_an_answer_which_is_no_choice_is_asked_again_and_a_stock_word_may_be_typed_out(tmp_path):
-    done = run_setup(tmp_path, WITH_PYTHON + "write_settings", "\n9\nhey mycroft\n\n\n")
+    done = run_setup(tmp_path, WITH_PYTHON + "write_settings", "9\nhey mycroft\n\n\n")
     assert done.returncode == 0, done.stderr
     assert "isn't one of the choices" in done.stderr
     assert saved_settings(tmp_path)["assistant"]["wake_word"] == "Hey Mycroft"
@@ -293,10 +293,19 @@ def test_under_yes_a_new_satellite_listens_for_the_first_stock_wake_word(tmp_pat
     assert saved_settings(tmp_path)["assistant"]["wake_word"] == "Hey Jarvis"
 
 
+@pytest.mark.parametrize("role", ["brain", "satellite"])
+def test_setup_doesnt_ask_what_nova_is_called(tmp_path, role):
+    # Nova is Nova everywhere it's written, so the question offered a name nothing else used.
+    done = run_setup(tmp_path, WITH_PYTHON + "write_settings", "\n\n\n\n", role=role)
+    assert done.returncode == 0, done.stderr
+    assert "Assistant name" not in done.stdout + done.stderr
+    assert "name" not in saved_settings(tmp_path).get("assistant", {})
+
+
 def test_the_brains_setup_asks_no_wake_word(tmp_path):
-    # The wake word is each satellite's own, which says what it listens for. So the second
+    # The wake word is each satellite's own, which says what it listens for. So the first
     # answer is the speaker's name, here the one it has anyway, and nothing is left to save.
-    done = run_setup(tmp_path, WITH_PYTHON + "write_settings", "\nVoice-Assistant\n", role="brain")
+    done = run_setup(tmp_path, WITH_PYTHON + "write_settings", "Voice-Assistant\n", role="brain")
     assert done.returncode == 0, done.stderr
     assert "1) Hey Jarvis" not in done.stdout + done.stderr
     assert "assistant" not in saved_settings(tmp_path) and "spotify" not in saved_settings(tmp_path)
@@ -1345,8 +1354,8 @@ def test_the_brains_closing_lines_say_again_when_it_has_no_claude_key(tmp_path, 
 # brain's setup, as the page lets nobody in until settings_page.allow names a login.
 
 def test_the_brains_setup_asks_whose_tailscale_login_the_settings_page_lets_in(tmp_path):
-    # The name and the speaker as they are, then the login.
-    done = run_setup(tmp_path, WITH_PYTHON + "write_settings", "\n\nyou@example.com\n", role="brain")
+    # The speaker as it is, then the login.
+    done = run_setup(tmp_path, WITH_PYTHON + "write_settings", "\nyou@example.com\n", role="brain")
 
     assert done.returncode == 0, done.stderr
     assert "admin page shows for you, under Users" in done.stderr
@@ -1356,7 +1365,7 @@ def test_the_brains_setup_asks_whose_tailscale_login_the_settings_page_lets_in(t
 
 def test_a_login_with_a_space_a_quote_or_no_at_sign_is_asked_again_rather_than_written(tmp_path):
     typed = ["you @example.com", 'you"@example.com', "you'@example.com", "you\\@example.com", "you", " you@github \r"]
-    done = run_setup(tmp_path, WITH_PYTHON + "write_settings", "\n\n" + "\n".join(typed) + "\n", role="brain")
+    done = run_setup(tmp_path, WITH_PYTHON + "write_settings", "\n" + "\n".join(typed) + "\n", role="brain")
 
     assert done.returncode == 0, done.stderr
     assert done.stderr.count("isn't a Tailscale login") == 5
@@ -1364,7 +1373,7 @@ def test_a_login_with_a_space_a_quote_or_no_at_sign_is_asked_again_rather_than_w
     assert saved_settings(tmp_path)["settings_page"]["allow"] == ["you@github"]
 
 
-@pytest.mark.parametrize("command, typed", [("write_settings", "\n\n\n"), ("ASSUME_YES=true; write_settings", "")])
+@pytest.mark.parametrize("command, typed", [("write_settings", "\n\n"), ("ASSUME_YES=true; write_settings", "")])
 def test_no_login_lets_nobody_in_yet(tmp_path, command, typed):
     done = run_setup(tmp_path, WITH_PYTHON + command, typed, role="brain")
 

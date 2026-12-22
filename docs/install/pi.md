@@ -39,7 +39,6 @@ Set-up first checks the Pi and names the speaker and the microphone it found. Th
 
 | It asks | What to answer |
 |---|---|
-| `Assistant name` | Enter, or the name you gave on the brain. |
 | `Wake word, by its number` | The number of the word this Pi listens for. 1 to 4 are ready to use: Hey Jarvis, Alexa, Hey Mycroft and Hey Rhasspy. 5 is a model of your own, and set-up then asks for the words it listens for. Nova comes with no model for "Hey Nova" itself, so that is choice 5: [The wake word](../wake-word.md) says how to make one. |
 | `Spotify Connect speaker name` | Enter. |
 | `The brain's address, as name:port on your tailnet` | Enter, if the brain is called `nova` on your tailnet. Otherwise the address Set-up shows under "The brain's address". |

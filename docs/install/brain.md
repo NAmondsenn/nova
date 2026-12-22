@@ -56,7 +56,6 @@ Set-up first checks the machine and installs nothing until it passes. Then it as
 | It asks | What to answer |
 |---|---|
 | `Your time zone, e.g. Europe/London or America/New_York` | Asked only on a machine still on UTC. Type your zone, as `timedatectl list-timezones` spells it, and set-up sets it. Enter keeps UTC. On any other zone set-up asks nothing and says which it found: check that it is yours. |
-| `Assistant name` | Enter, for Nova. Another name only changes what Nova calls itself. |
 | `Spotify Connect speaker name` | Enter. It matters only if a Pi is going to be a Spotify speaker, which [Music](../music.md) covers. |
 | `Your Tailscale login` | The login you signed in to Tailscale with: an email address, or `name@github` if you sign in with GitHub. This is who the settings page lets in. Left blank, it lets in nobody yet. |
 | `Anthropic API key` | Paste your Claude API key. Nothing shows as you type or paste. |
