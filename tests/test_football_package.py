@@ -203,3 +203,10 @@ def test_the_package_has_the_names_and_the_fields_nova_uses():
     refresh, = package["automation"]
     assert refresh["triggers"][0]["entity_id"] == FOOTBALL_BOX
     assert refresh["actions"][0]["target"]["entity_id"] == FOOTBALL_TEAMS
+
+
+def test_the_script_says_what_it_is_to_the_sites_it_reads(script):
+    script("--tz", "UTC", "--teams", "Northtown")
+    hosts = {urllib.parse.urlsplit(request.full_url).netloc for request in script.requests}
+    assert {"site.api.espn.com", "www.bbc.co.uk"} <= hosts
+    assert {request.get_header("User-agent") for request in script.requests} == {"Nova (https://github.com/NAmondsenn/nova)"}

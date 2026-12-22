@@ -41,6 +41,8 @@ STANDINGS = "https://site.api.espn.com/apis/v2/sports/soccer"
 SEARCH = "https://site.web.api.espn.com/apis/common/v3/search"
 LEAGUE_LIST = "https://site.api.espn.com/apis/site/v2/leagues/dropdown?sport=soccer&limit=500"
 BBC = "https://www.bbc.co.uk/sport/football"
+# Each site is told what is reading it, and where that comes from
+USER_AGENT = "Nova (https://github.com/NAmondsenn/nova)"
 # BBC's pages are an extra: each read gives up after BBC_TIMEOUT seconds, and none starts once BBC_BUDGET seconds have passed since the script started
 BBC_TIMEOUT = 6
 BBC_BUDGET = 20
@@ -138,7 +140,7 @@ STARTED = time.monotonic()
 
 def get_body(url, timeout=12):
     """What the address answers with, un-gzipped."""
-    request = urllib.request.Request(url, headers={"Accept-Encoding": "gzip", "User-Agent": "Mozilla/5.0 (Home Assistant)"})
+    request = urllib.request.Request(url, headers={"Accept-Encoding": "gzip", "User-Agent": USER_AGENT})
     with urllib.request.urlopen(request, timeout=timeout) as reply:
         body = reply.read()
         if reply.headers.get("Content-Encoding") == "gzip":
