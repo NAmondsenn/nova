@@ -22,6 +22,8 @@
 
 **Since.** [0031](0031-windows-media-controls.md) shows Nova's music in Windows' media controls, so HASS.Agent's player showed it too and Nova's own music at the PC raised the wake word for the satellites in its room; music in Feishin ([0046](0046-music-in-feishin.md)) did the same. A player showing the song a satellite's own player has (Nova's or Feishin's, playing or paused), or the song Spotify's player on a satellite's speaker shows, is now Nova's own music too, compared by title. A film or a video on that computer still counts. One thing can't be told apart: HASS.Agent's player follows one of Windows' media sessions at a time, so while a film and Nova's music play on the computer together and it follows the music, the film isn't seen.
 
+**Since** (22 December 2026, before 1.0.0). Each satellite now has a wake word of its own, asked when it is set up and told to the brain as it connects: one of openWakeWord's stock words (Hey Jarvis, Alexa, Hey Mycroft, Hey Rhasspy), or a phrase with a model of your own, as "Hey Nova" is. With the model for it missing, "Hey Jarvis" stands in, and the page says so. The higher confidence while something plays is the same whichever word it is. [The wake word's page](../wake-word.md) has how to get a model.
+
 ## Hand checks
 
 The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.

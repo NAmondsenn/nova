@@ -79,6 +79,8 @@
 - **One tap on the notification goes to the fingerprint.** Its address ends `?go=1`, and the page then starts Approve by itself as it opens. A browser which won't ask for a passkey without a tap says "Tap Approve to continue." and leaves the buttons. Refuse is always a tap.
 - **Where the passkey is saved decides how quick approving is.** When Android asks where to save the passkey on the settings page, pick Google Password Manager (the phone's own screen lock), not a password manager app: then approving is one fingerprint. A passkey in a password manager app brings up its picker and its own unlock first. One saved the wrong way can be removed on the page and added again.
 
+**Since** (22 December 2026, before 1.0.0). The phone's page says more than Approve and Refuse. While a request is open it says how long is left to answer it. Once it has ended the heading says how ("Approved", "Refused", "No answer"), over what was asked and what became of it, whether it ended there, at a computer or by running out, and a page left open finds that out by itself. On a page or a browser where a passkey can't work it says so before asking for a fingerprint, and leaves only Refuse. At the page's public address `/approve/<id>` is still refused, now with a small page that says so rather than a line of JSON; the API there answers as it did. [Notifications and approvals](../notifications-and-approvals.md) has the settings.
+
 ## Hand checks
 
 The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.

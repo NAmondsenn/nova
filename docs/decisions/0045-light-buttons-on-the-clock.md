@@ -22,3 +22,5 @@
 **Must not happen.** A touch on a button turning the page or starting a recording. A clock's key switching anything but a light in its room. Home's tiles moving about while Home Assistant blips. A light's or a room's name in the code.
 
 **Hardware.** The clock's chip is slow, so the fill is a transform, never a width, and the lights are asked for every five seconds rather than pushed as they change.
+
+**Since** (22 December 2026, before 1.0.0). A clock reloads its own page after an update, about a minute after Nova is back and only while nothing is under way on it, so new buttons no longer wait for someone to refresh it. The update which brings that still needs one refresh by hand, and a kiosk app set to keep nothing never reloads by itself. [The clock's page](../clock-display.md) has the settings.

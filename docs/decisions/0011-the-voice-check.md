@@ -19,3 +19,5 @@ A trial on the Pi trained openWakeWord's verifier (a logistic regression on the 
 **New voices.** It learns the user only. Anyone else saying "Hey Nova" is likely to be stopped; setting it to 0 lets them through. Retraining means recording again with `scripts/record_wake_samples.py`.
 
 **Hardware.** None. The check adds a few multiplications per 80 ms on the Pi.
+
+**Since** (22 December 2026, before 1.0.0). The check goes with the wake word model it was trained on, so a satellite given another wake word stops using it until one is trained for that word. A new install has none: it wakes for anyone's voice until its owner trains one.
