@@ -295,7 +295,9 @@
       if (!news) return { text: "" };
       const on = [news.bbc && "BBC", news.sky && "Sky News", news.guardian && "the Guardian"].filter(Boolean);
       if (!on.length) return { text: "No headlines on" };
-      return { text: on.length > 1 ? `${on.slice(0, -1).join(", ")} and ${on[on.length - 1]}` : on[0] };
+      const said = on.length > 1 ? `${on.slice(0, -1).join(", ")} and ${on[on.length - 1]}` : on[0];
+      // "The Guardian" when it's the only one.
+      return { text: said[0].toUpperCase() + said.slice(1) };
     },
     // Everything else is a place to look in, not a state to show.
     else: () => ({ text: "" }),

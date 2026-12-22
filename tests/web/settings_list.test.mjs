@@ -422,6 +422,8 @@ test("the news line names the outlets switched on, as they'd be said", () => {
   assert.equal(said("news"), "BBC, Sky News and the Guardian");
   assert.equal(said("news", { news: { bbc: true, sky: false, guardian: true } }), "BBC and the Guardian");
   assert.equal(said("news", { news: { bbc: false, sky: true, guardian: false } }), "Sky News");
+  // A line starts with a capital, whichever outlet is first in it.
+  assert.equal(said("news", { news: { bbc: false, sky: false, guardian: true } }), "The Guardian");
   assert.equal(said("news", { news: { bbc: false, sky: false, guardian: false } }), "No headlines on");
   // Settings which can't be read give no line.
   assert.equal(said("news", { news: null }), "");
