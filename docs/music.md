@@ -111,7 +111,7 @@ The reasons for all of this are in [decision 0012](decisions/0012-music-fetched-
 
 Under Music, the Find music box searches SoulSync without a word said. Type a title, or a title "by" an artist, and press Search. Up to 24 songs come up, eight at a time, with Nova's own best match first. Each row says Get, Getting, In library or Couldn't get. Only a tap on Get downloads anything, and how it went is sent to your phone, never spoken.
 
-Clean and edited versions are never listed, whether or not the clean-songs option below is on.
+Clean and edited versions are never listed, whether or not the clean-songs option below is on. To do that, each search sends the words you type to Deezer, to learn which versions are edited, and the covers shown are fetched from Deezer by the brain: this happens whatever the "Keep clean songs out of the library" switch says.
 
 Home Assistant gets the same search, on its "Nova music" device: see [Home Assistant](home-assistant.md) and [decision 0048](decisions/0048-music-search-in-home-assistant.md).
 
