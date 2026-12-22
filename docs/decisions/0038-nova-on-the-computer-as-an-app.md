@@ -59,7 +59,7 @@ The rest was left to me and is his to overturn.
 - `scripts/windows/check_app.ps1` shows how Nova stands after a deploy (each Nova process, `Nova.exe`, both tasks, the shortcut, the logon mark) and only looks.
 - The shortcut's brain side (`shortcut`, the page's address, the mute's minutes) needs the brain restarted before the PC shows them; until then the PC uses the defaults.
 
-**Setting it up (his named jobs, in order).** Push to GitHub main and restart `nova-backend` (the brain sends the shortcut, the page's address and the mute's minutes, and takes `shortcut_taken`); the PC's `scripts/deploy_pc.sh`, then `scripts/windows/check_app.ps1`. The Pi needs nothing. Then the checks in the release checklist (86 to 111), warning before sound.
+**How it went live.** On 21 November 2026, on the brain, which sends the shortcut, the page's address and the mute's minutes, then the PC; the Pi needed nothing.
 
 **Since.** [0037](0037-approval-for-big-actions.md) brings fingerprint approval, and once this app is deployed its Windows Hello prompts are asked from inside `Nova.exe`: check 111 tries one there.
 

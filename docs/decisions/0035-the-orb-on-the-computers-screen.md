@@ -42,7 +42,7 @@
 - Whether Windows draws it over every borderless game is only known by trying: the first game, Fortnite, is his check.
 - The look is his to judge. A check over ssh runs in another session and can't put a window on his desktop, so on 20 November the two modules were only run on the PC that way, with the satellite's own Python: the window was made, about 30 frames a second went up through every state and for the top right at the large size, a frame took 2.5 ms to draw and 0.06 ms to hand to Windows, it closed at once, and nothing was logged. What shows over a game, with a moved taskbar or at 150% scaling is for his hand checks.
 
-**Setting it up (his named jobs, in order).** Push to GitHub main and restart `nova-backend` (the brain sends the settings); the PC's `scripts/deploy_pc.sh`. The Pi needs nothing. Then the checks in the release checklist (63 to 70), warning before sound.
+**How it went live.** On 20 November 2026, on the brain, which sends the settings, then the PC; the Pi needed nothing.
 
 ## Hand checks
 

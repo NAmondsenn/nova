@@ -56,7 +56,7 @@
 
 **Anti-goals** (a failure even if it works). All of 0040's, and: Nova on the Mac left connected but deaf because macOS dropped the microphone grant, with nothing on the page saying so; a dialog on the Mac (keychain, signing, Allow) while nobody is there, stalling an update; the signing key or its keychain password in the repo, the log, a command line or the chat; a Mac which flips between the certificate and an ad hoc signature without him there.
 
-**Setting it up (his named jobs, in order).** Push `mac-self-update` merged into main, then press Update Nova (the brain, the Pi and the PC go onto it; the Mac still says "Updated by its own deploy"). Then, with him at the Mac, `bash scripts/deploy_mac.sh` from CT 109: it makes the certificate, rebuilds Nova.app with it, and loads the update agent. He allows the microphone, Accessibility and Automation once more; from then on a rebuild keeps them. Then the hand checks, 199 onwards in [the release checklist](../release-checklist.md).
+**How it went live.** On 1 December 2026, by Update Nova on the other machines and then by one last deploy to the Mac, which made its certificate; the microphone, Accessibility and Automation were allowed once more, and the updates tried that day, once mended, asked for none of them again.
 
 ## Hand checks
 

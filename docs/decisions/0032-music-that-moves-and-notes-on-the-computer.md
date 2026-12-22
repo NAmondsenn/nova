@@ -41,7 +41,7 @@ Numbered 0032: 0029 (quiet while another speaks), 0030 (changing playlists and t
 - The Windows lookup of the Downloads folder (`SHGetKnownFolderPath` through ctypes) has never run on real Windows: a test replaces it. It falls back to `%USERPROFILE%\Downloads`, and any failure there means no notes rather than a crash, but only the PC can say it works (a live check).
 - A long "write me notes on ..." shares Claude's 1,024-token reply limit with its thinking, so a note of about 400 words may not fit. When it does not, the log says Claude stopped short (or gave no reply), nothing is saved, and Nova says "Sorry, that didn't work. Try asking again." Tests cannot say how often that happens (a live check).
 
-**Setting it up (his named jobs).** Merge `music-and-notes` and deploy the brain; update the Pi (so it says it is a Pi) and the PC with `scripts/deploy_pc.sh` (so it says it saves notes). Until a satellite is updated it is still found by its own name or a name on the page, and it saves no notes. Then his checks, in the release checklist's section 35 onwards: music from the Pi to the PC and back mid-song, new music on the other satellite, the PC asleep, "the computer" with page names, a note at the PC, and the page's "Also called" box.
+**How it went live.** On 19 November 2026, the brain first, then the Pi and the PC, as each has to say what machine it is and that it saves notes: until a satellite is updated it is found by its own name or a name on the page, and saves no notes.
 
 ## Hand checks
 

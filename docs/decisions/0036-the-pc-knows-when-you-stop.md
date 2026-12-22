@@ -59,7 +59,7 @@ So it is something audible around the PC then - a game, a video, Discord, voices
 
 **Anti-goals** (a failure even if it works). Cutting him off mid-sentence: a quiet word or a pause under 0.6 s must not end a request, which is why both rules compare against his own loudness in this recording and need 0.6 s of sound well below it, as today's rule needs 0.6 s of quiet, and why "no new words" also waits for 1.5 s without a new word and for the sound to be at least 6 dB below him, so that his own long "ummm" doesn't end it either. Changing anything at the Pi. Keeping any audio for this, or the words while `log_transcripts` is off.
 
-**Setting it up (his named job).** The brain only: push to GitHub main, pull as `nova`, restart `nova-backend`. The PC and the Pi need nothing. Then the checks in the release checklist (71 to 75), warning before sound, and read `long-recordings.jsonl` after a few days of normal use.
+**How it went live.** On the brain alone, and in use by 28 November 2026; the PC and the Pi needed nothing.
 
 ## Hand checks
 

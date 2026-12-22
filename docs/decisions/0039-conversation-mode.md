@@ -126,7 +126,7 @@
 | PC: his voice over a reply | | |
 | Brain: the voice's real-time factor with and without Nemotron, and its longest gap | | |
 
-**Setting it up (his named jobs, in order).** Push to GitHub main; pull as nova and restart `nova-backend`; the Pi's `update.sh`; then the PC's `scripts/deploy_pc.sh` (which unpacks the library, adding `zstandard`). Then the measurements, then the checks in the release checklist (113 onwards), warning before sound.
+**How it went live.** On the brain, then the Pi, then the PC, whose install unpacks the echo canceller's library; in use at the PC on 26 November 2026 and at the Pi by 28 November.
 
 ## Hand checks
 

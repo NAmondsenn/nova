@@ -64,7 +64,7 @@ For the calendar there was one sensible way: Google's own `events.delete` and `e
 - Spotify playlists; deleting a whole playlist (other than undoing one just made); renaming a playlist; adding a song by name which isn't playing.
 - Adding guests, changing an event's calendar, moving repeating events to other days, or changing past times of a repeating event.
 
-**The one-off, his named job at deploy.** After `add-and-remove` is on GitHub's main, pulled as the Nova user and `nova-backend` restarted: read SoulSync's three mirrors (`GET /api/mirrored-playlists`), check each `server_playlist_id` is his Navidrome playlist, and `DELETE /api/mirrored-playlists/<id>` for each. That deletes only SoulSync's own rows for it; the Navidrome playlist is left as it is and never synced again. Then read Navidrome's playlists to confirm all six are still there. SoulSync's database is backed up nightly. Until this is done the three are still mirrors, and Nova treats them as such: it sets one to append before adding, and refuses to remove.
+**How it went live.** On the brain alone, by 20 November 2026; SoulSync's own rows for the three playlists it mirrored were to be deleted once at the deploy, which leaves Navidrome's playlists as they are, since Nova sets a mirror to append before adding to it and refuses to remove from one.
 
 **Known limits.**
 

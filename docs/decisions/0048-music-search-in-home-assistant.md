@@ -40,7 +40,7 @@
 - Tests: `test_music_search.py` (new), and more in `test_soulsync.py`, `test_deezer.py`, `test_downloads.py`, `test_music_device.py`, `test_settings_page.py` and `test_brain.py`, with `tests/web/music_search.test.mjs`.
 - The README, the roadmap, troubleshooting and the release checklist. `VERSION` is 0.9.10.
 
-**Deploying.** Pushing main, the brain's pull and the restart of `nova-backend` wait for his word, each as a named job, and so does saving the dashboards live. Only the brain needs the new code. Whichever of this, the unmerged `feishin` branch and polish wave 1 merges second rebases onto the first: `navidrome.py`, `settings_page.py` and `settings.js` are the files to watch.
+**How it went live.** On the brain alone, in 0.9.10; the cards are on the author's own Home Assistant dashboards.
 
 **By hand.** The checks are in the release checklist, under Music search (241 to 250).
 

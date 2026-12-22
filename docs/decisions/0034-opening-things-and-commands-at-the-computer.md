@@ -73,7 +73,7 @@ Smaller fixes from the same review: matching a request against a computer's list
 
 **Anti-goals** (a failure even if it works). A spoken word becoming a shell command or a path; opening anything named Uninstall; "mute" silencing an alarm or timer, or the microphone (that stays the Pi's switch); force-killing, losing unsaved work, or closing Nova, Explorer or the desktop; "go to sleep", "restart" or "shut down" acting from inside a longer sentence ("I'm going to sleep after this match", "restart the song") or at the Pi without naming the PC; shutting down or restarting on the strength of a word inside a longer sentence (they used to need a question and a yes; see the note at the end). Not built: running commands, opening documents or folders, typing and clicking, waking a sleeping PC, the Mac.
 
-**Setting it up (his named jobs, in order).** Push to GitHub main and restart `nova-backend`; the Pi's `bash update.sh`; the PC's `scripts/deploy_pc.sh`. Then the checks below, warning before sound.
+**How it went live.** On 20 November 2026, on the brain, then the Pi, then the PC.
 
 **Power commands act at once, 20 Nov (his ruling, [0037](0037-approval-for-big-actions.md)).** "Shut down" and "restart" no longer ask "Shut down the PC?": they press the button straight away, and every PC power command confirms a success with the chime instead of words. Sleep, screen off and lock play the chime and then press. Failures still speak. A press which fails after the chime is only logged, not spoken. They are not big actions: no approval is asked. Hand checks 53 and 54 above are superseded by 0037's (76 to 85).
 
