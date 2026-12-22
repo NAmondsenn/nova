@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 from datetime import timezone
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
+from urllib.parse import urljoin, urlsplit
 from xml.parsers import expat
 
 import requests
@@ -45,6 +46,9 @@ ALL_FEEDS_WAIT = 4
 
 # The most a feed may be, in bytes. A real one is a few tens of thousands.
 MOST_BYTES = 2_000_000
+
+# How many times a feed may send Nova on to another address, as one which has moved does.
+MOST_REDIRECTS = 3
 
 # Past this a story is no longer news. One with no readable date is kept: it's the feed's own order
 # which says it is recent.
@@ -80,6 +84,10 @@ class FeedCompressed(Exception):
     """A feed answered in a compressed encoding, which is never unpacked."""
 
 
+class FeedRedirected(Exception):
+    """A feed sent Nova on more than MOST_REDIRECTS times, or to an address which isn't https."""
+
+
 class FeedRefused(Exception):
     """A feed declared a DOCTYPE or an ENTITY."""
 
@@ -93,6 +101,23 @@ class Headline:
     at: Optional[float]
 
 
+class _NotRedirected(requests.Session):
+    """
+    A session which takes no answer for a redirect, so fetch_feed can follow them itself: requests reads the whole of
+    a redirect's body, however long it is, even when told not to follow it.
+    """
+
+    def get_redirect_target(self, resp):
+        return None
+
+
+def _open_feed(url: str) -> requests.Response:
+    """Asks for a feed, for its answer with the body still to be read."""
+    with _NotRedirected() as session:
+        return session.get(url, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity"}, stream=True,
+                           timeout=FEED_WAIT)
+
+
 def fetch_feed(url: str, clock: Callable[[], float] = time.monotonic) -> bytes:
     """
     Reads a feed, stopping at MOST_BYTES and at FEED_WAIT seconds of reading its body. It reads what
@@ -104,20 +129,32 @@ def fetch_feed(url: str, clock: Callable[[], float] = time.monotonic) -> bytes:
     encoding before reading its body. urllib3 keeps reading the socket until a decoder has some output,
     so a gzip body could trickle, or swell past both limits, without control coming back here.
 
-    What a feed can still hold past FEED_WAIT is the wait for its headers, or a chunk's size line
-    trickled in. A redirect's body is limited by nothing at all, neither its size nor its time:
-    requests reads it whole before this function sees the answer. Either goes on in the feed's own
-    daemon thread: ALL_FEEDS_WAIT only bounds how long the answer waits for it.
+    A redirect is followed to an https address, MOST_REDIRECTS times at most, and its own body is
+    never read.
+
+    What a feed can still hold past FEED_WAIT is the wait for its headers, or a redirect's, or a
+    chunk's size line trickled in. Any goes on in the feed's own daemon thread: ALL_FEEDS_WAIT only
+    bounds how long the answer waits for it.
 
     Raises:
         requests.RequestException: The feed couldn't be reached or answered with an error.
         urllib3.exceptions.HTTPError: The body broke off, such as a ProtocolError for one cut short.
         FeedTooBig, FeedTooSlow, FeedCompressed: It went past a limit, or was compressed.
+        FeedRedirected: It was sent on too many times, or to an address which isn't https.
     """
     started = clock()
     body = bytearray()
-    headers = {"User-Agent": USER_AGENT, "Accept-Encoding": "identity"}
-    with requests.get(url, headers=headers, stream=True, timeout=FEED_WAIT) as response:
+    redirects = 0
+    response = _open_feed(url)
+    while response.is_redirect:
+        # With its body unread.
+        response.close()
+        redirects += 1
+        url = urljoin(url, response.headers["Location"])
+        if redirects > MOST_REDIRECTS or urlsplit(url).scheme != "https":
+            raise FeedRedirected(url)
+        response = _open_feed(url)
+    with response:
         response.raise_for_status()
         if response.headers.get("Content-Encoding", "identity").strip().casefold() not in ("", "identity"):
             raise FeedCompressed(url)

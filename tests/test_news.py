@@ -4,6 +4,7 @@ Checks the outlets' feeds are read into headlines, that a feed which is old, bro
 slow is dealt with without holding up or breaking the rest, and which sites a topic is searched on.
 """
 
+import io
 import logging
 import threading
 import time
@@ -159,6 +160,8 @@ class FakeRaw:
 
 
 class FakeReply:
+    is_redirect = False
+
     def __init__(self, reads, headers=None):
         self.raw = FakeRaw(reads)
         self.headers = headers or {}
@@ -182,10 +185,10 @@ def test_fetch_feed_stops_at_its_limit_and_its_time(monkeypatch):
             yield b"x" * 8192
     asked = {}
 
-    def get(url, **kwargs):
+    def get(session, url, **kwargs):
         asked.update(kwargs)
         return FakeReply(endless())
-    monkeypatch.setattr(news.requests, "get", get)
+    monkeypatch.setattr(requests.Session, "get", get)
     with pytest.raises(news.FeedTooBig):
         news.fetch_feed(SKY)
     assert news.MOST_BYTES < sum(sent) <= news.MOST_BYTES + 8192
@@ -205,7 +208,7 @@ def test_a_feed_trickling_a_byte_at_a_time_is_stopped_at_its_time(monkeypatch):
         while True:
             clock[0] += 0.5
             yield b"x"
-    monkeypatch.setattr(news.requests, "get", lambda url, **kwargs: FakeReply(trickle()))
+    monkeypatch.setattr(requests.Session, "get", lambda session, url, **kwargs: FakeReply(trickle()))
     with pytest.raises(news.FeedTooSlow):
         news.fetch_feed(SKY, clock=lambda: clock[0])
     assert clock[0] <= news.FEED_WAIT + 0.5
@@ -218,16 +221,16 @@ def test_a_compressed_answer_is_refused_before_its_body_is_read(monkeypatch, enc
     def body():
         reads.append(1)
         yield b"x"
-    monkeypatch.setattr(news.requests, "get",
-                        lambda url, **kwargs: FakeReply(body(), headers={"Content-Encoding": encoding}))
+    monkeypatch.setattr(requests.Session, "get",
+                        lambda session, url, **kwargs: FakeReply(body(), headers={"Content-Encoding": encoding}))
     with pytest.raises(news.FeedCompressed):
         news.fetch_feed(SKY)
     assert reads == []
 
 
 def test_an_answer_saying_identity_is_read(monkeypatch):
-    monkeypatch.setattr(news.requests, "get",
-                        lambda url, **kwargs: FakeReply(iter([b"ab"]), headers={"Content-Encoding": "identity"}))
+    monkeypatch.setattr(requests.Session, "get",
+                        lambda session, url, **kwargs: FakeReply(iter([b"ab"]), headers={"Content-Encoding": "identity"}))
     assert news.fetch_feed(SKY) == b"ab"
 
 
@@ -293,8 +296,69 @@ def test_a_real_server_trickling_a_byte_a_time_is_cut_off(monkeypatch):
 
 
 def test_fetch_feed_gives_the_body(monkeypatch):
-    monkeypatch.setattr(news.requests, "get", lambda url, **kwargs: FakeReply(iter([b"ab", b"cd"])))
+    monkeypatch.setattr(requests.Session, "get", lambda session, url, **kwargs: FakeReply(iter([b"ab", b"cd"])))
     assert news.fetch_feed(SKY) == b"abcd"
+
+
+def answering(monkeypatch, answers):
+    """
+    Has requests itself get these answers in place of the network: address to (status, headers, body). Gives the
+    addresses asked, and those whose body was read, each in order.
+    """
+    asked, read = [], []
+
+    class Body(io.BytesIO):
+        """What urllib3 gives as response.raw, noting whose it is as any of it is read."""
+
+        def __init__(self, url, body):
+            super().__init__(body)
+            self.url = url
+
+        def read(self, amount=-1, decode_content=False):
+            read.append(self.url)
+            return super().read(amount)
+
+        read1 = read
+
+        def release_conn(self):
+            pass
+
+    def send(adapter, request, **_):
+        asked.append(request.url)
+        response = requests.Response()
+        response.status_code, headers, body = answers[request.url]
+        response.headers.update(headers)
+        response.url, response.request, response.raw = request.url, request, Body(request.url, body)
+        return response
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+    return asked, read
+
+
+def test_a_feed_which_has_moved_is_followed_without_reading_the_redirects_body(monkeypatch):
+    # requests reads a redirect's body whole, following it or not, so one with no end to it could fill the memory.
+    here = "https://news.example.com/2"
+    asked, read = answering(monkeypatch, {
+        SKY: (301, {"Location": "https://news.example.com/1"}, b"Moved"),
+        "https://news.example.com/1": (302, {"Location": "/2"}, b"Moved again"),
+        here: (307, {"Location": "/3"}, b"And again"),
+        "https://news.example.com/3": (200, {}, feed(item("Fine")))})
+    stories = News(lambda: only("sky"), clock=lambda: NOW).headlines()
+    assert [story.title for story in stories] == ["Fine"]
+    assert asked == [SKY, "https://news.example.com/1", here, "https://news.example.com/3"]
+    assert set(read) == {"https://news.example.com/3"}
+
+
+@pytest.mark.parametrize("answers, asked", [
+    ({SKY: (302, {"Location": "http://news.example.com/"}, b""), "http://news.example.com/": (200, {}, feed(item("Bad")))},
+     [SKY]),
+    ({SKY: (302, {"Location": SKY}, b"")}, [SKY] * 4),
+], ids=["not https", "round and round"])
+def test_a_feed_sent_on_too_far_or_not_over_https_has_failed(monkeypatch, caplog, answers, asked):
+    caplog.set_level(logging.INFO)
+    were_asked, read = answering(monkeypatch, answers)
+    assert News(lambda: only("sky"), clock=lambda: NOW).headlines() == []
+    assert (were_asked, read) == (asked, [])
+    assert "News feed from Sky News failed: FeedRedirected" in caplog.text
 
 
 def test_an_outlet_switched_off_isnt_asked():
