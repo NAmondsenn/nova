@@ -120,13 +120,15 @@
 
 | Measurement | Result | Changes |
 |---|---|---|
-| Pi: leftover voice as speech, with and without music | | |
-| Pi: his voice over a reply (how soon a dip, how soon words) | | |
-| PC: leftover voice, and how long the canceller takes to be ready | | |
-| PC: his voice over a reply | | |
-| Brain: the voice's real-time factor with and without Nemotron, and its longest gap | | |
+| Pi: leftover voice as speech, with and without music | About 3 dB taken off Nova's own voice, and what was left read as speech in about 97% of frames; with and without music not noted apart | The voice cuts in only at a satellite pressed to talk (`talk_over`), not at the Pi |
+| Pi: his voice over a reply (how soon a dip, how soon words) | His words were drowned by Nova's, so there were no times to take | The same |
+| PC: leftover voice, and how long the canceller takes to be ready | Not run | None: talking over a reply there was checked by hand instead, below |
+| PC: his voice over a reply | Not run | The same |
+| Brain: the voice's real-time factor with and without Nemotron, and its longest gap | 0.28 with Nemotron listening, 0.18 without; the longest gap not noted | None: the voice keeps well ahead of what is being said |
 
 **How it went live.** On the brain, then the Pi, then the PC, whose install unpacks the echo canceller's library; in use at the PC on 26 November 2026 and at the Pi by 28 November.
+
+**Since** (22 December 2026, before 1.0.0). "Not done, and known" above opens by saying the measurements have not been run. The Pi's and the brain's were, on 22 November 2026, and the table has what was noted of them; the PC's never were, and what it says of the install step was settled by the PC's first install, below. A plan talked through in a conversation is now written up as a note ([0042](0042-plans-into-the-vault.md)).
 
 ## Hand checks
 
