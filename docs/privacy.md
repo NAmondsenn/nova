@@ -35,7 +35,7 @@ Services you run yourself (Home Assistant, Navidrome, SoulSync, an MQTT broker, 
 
 **At set-up and at an update**, a machine also downloads: Debian's or Raspberry Pi OS's packages; Python packages from PyPI; the voice from Hugging Face; the speech models and the speech program from GitHub; the stock wake words, which the openWakeWord package fetches from its own project; raspotify's package from its own site, if you choose it on a Pi; and on a PC or a Mac one library from conda-forge. Set-up checks the voice, the speech models, the speech program, raspotify's key and that library against a fixed hash before using them.
 
-Where your phone is, and a journey from where you are, are kept out of what Claude is sent. So is what Home Assistant knows of where people and things are, addresses, apps and windows in use, notifications and batteries.
+Where your phone is, and a journey from where you are, are kept out of what Claude is sent. When Claude reads how the house is, Nova leaves out where people and things are, network and hardware addresses, the apps and windows in use, and notification and battery sensors. What Nova has just told you is different: a battery level you asked for, or a notification it read out, is one of the last few exchanges and goes with the next request.
 
 ## What stays on the brain
 

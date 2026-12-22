@@ -22,14 +22,14 @@ The football comes from ESPN and BBC Sport, read without any agreement with eith
 | "Who's left in the Carabao Cup?" | The teams still in a cup |
 | "What's the starting eleven for Liverpool?" | The line-up, formation and bench, once they are out |
 | "What happened in the England match on Sunday?" | Goals, penalties and red cards, with who and when |
-| "When did Liverpool last play Newcastle?" | The last match between two teams |
+| "When did Liverpool last play Everton?" | The last match between two teams |
 | "What are the odds for Liverpool's next match?" | Bookmakers' prices as percentages, where ESPN lists any |
 
 You need not follow a team to ask about it. Claude answers all of these, from what Home Assistant returns and never from memory, so each one is a request to Claude. If Nova hears a name wrongly in the last-match question, it may offer the nearest of the team's opponents: say yes, or say the name again.
 
 ## Following teams
 
-- **By voice:** "follow Newcastle", "unfollow Newcastle".
+- **By voice:** "follow Arsenal", "unfollow Arsenal".
 - **On the settings page:** under Football, in the Daily group. Type a name and press Follow. Remove takes a team off, with an Undo for ten seconds.
 
 Either usually takes a few seconds, and can take up to a minute while Home Assistant looks the team up. Nova says the full name of the team it found, so you can tell if it is the wrong one.

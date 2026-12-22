@@ -12,7 +12,7 @@ The two are separate. The calendar works without Home Assistant, and journey tim
 
 ## Google Calendar
 
-Nova reads your calendars straight from Google with a sign-in of its own. The sign-in is kept on the brain, readable by Nova's user only, and never on a satellite. Nothing of your calendar is kept on the brain.
+Nova reads your calendars straight from Google with a sign-in of its own. The sign-in is kept on the brain, readable by Nova's user only, and never on a satellite. No event is kept on the brain, only which calendars you switched on.
 
 Google's console changes its labels from time to time, so each step says what it does. The labels in brackets are the ones at the time of writing.
 
