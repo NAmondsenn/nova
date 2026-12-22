@@ -1,15 +1,36 @@
 # How it works
 
-```
- on the satellite                                           over the tailnet                on the brain
-microphone ─► wake word ─► sends what you say ────────────────────────────────► Nemotron ─► local command, or Claude ─► action ─► Piper ─► speaker
-               (openWakeWord)                              <───── the voice ──────  (hears as you speak)                (timers, music, ...)
-                                                                                    (Silero says when you've stopped)
-```
+This page says what Nova is made of, what runs where, and the names you will meet in commands and logs.
 
-- `satellite.py` runs the satellite: it listens, sends the recording to the brain as it's made, and plays what comes back.
-- `backend.py` runs the brain: it hears each satellite's recording, works out the answer, and sends the speech back. Each satellite connects with a password of its own.
-- `voice_assistant/` holds everything else, one module per job. On the brain, `brain.py` holds what every satellite shares, and gives each one connected a session of its own (`session.py`), which answers it through `remote.py`, the satellite as the brain sees it. `conversation.py` works out each reply: `intents.py` the commands handled locally, `llm.py` Claude, and `actions.py` everything Nova can do - each tool Claude is offered, declared beside the code which carries it out. `vad.py`, `speech_to_text.py` and `text_to_speech.py` handle speech, and `clock.py`, `music.py` with `navidrome.py` and `spotify_controller.py`, `home_assistant.py`, `volume.py` and `weather.py` are the features themselves. On a satellite, `microphone.py` and `speaker.py` own the audio devices, `wake_word.py` hears "Hey Nova", and `fallback.py` rings the timers and alarms from its copy while the brain can't be reached. Between the two, `satellite_link.py` keeps the connection, and `protocol.py` says what goes over it and how each end proves the password.
-- The microphone is opened once and never closed, keeping the last few seconds of audio, so nothing said straight after "Hey Nova" is lost. Nemotron on the brain hears the recording as it's made, so it's mostly worked out the words by the time you stop talking. The speaker is opened once too, and everything that plays goes through it, so a timer or alarm can be stopped the moment you speak.
+## Two kinds of machine
 
-The reasons behind the bigger choices are in [docs/decisions/](decisions/).
+- **The brain** is one always-on machine, usually a small home server. It does all the work: it turns what you said into words, works out the answer, does it, and makes the speech that comes back. It also serves [the settings page](settings-page.md).
+- **A satellite** is where you talk to Nova: a Raspberry Pi with a microphone and speaker, a Windows PC or a Mac. It listens, sends what it hears to the brain as you speak, and plays what comes back. A house has one brain and as many satellites as you like.
+
+They talk over [Tailscale](install/tailscale.md), a private network between your own devices. Each satellite has a password of its own, which the brain made when you added it, and each end proves it holds that password before anything else is sent.
+
+## What happens when you speak
+
+1. **The satellite hears you start.** A Pi listens for its wake word all the time, on the Pi itself, so nothing leaves it until the wake word is heard. A PC or a Mac has no wake word: you press a shortcut.
+2. **Your voice goes to the brain as you speak**, so most of the words are worked out by the time you stop. The brain decides when you have stopped.
+3. **The brain looks for an everyday command first.** Timers, pause, skip, the volume, the time, the weather, the lights, the calendar and the lists are recognised by Nova's own rules, with no request to Claude, so they are quick and most of them work with the internet down.
+4. **Anything else goes to Claude**, Anthropic's model, with the list of things Nova can do. Claude either answers in words or picks one of those things, and the brain does it.
+5. **The brain makes the speech** and sends it to the satellite, which plays it.
+
+Speech to text, and text to speech, both run on the brain and nowhere else. The only part of a request that leaves your network is what goes to Claude, and what a feature you set up sends to its own service.
+
+Music, lights and the rest are other programs' jobs. Nova asks [Home Assistant](home-assistant.md) for anything in the house, and [Navidrome or Spotify](music.md) for music.
+
+## Names you will meet
+
+The pages say "the brain". Commands, files and settings made before that word was chosen say "backend". They are the same thing.
+
+- `nova-backend` is the brain's service: `systemctl status nova-backend` says how it is, and `journalctl -u nova-backend` shows its log.
+- `nova-satellite` is a Pi's service. It runs as your own user, so its commands take `--user`: `journalctl --user-unit nova-satellite`.
+- `backend.py` and `satellite.py` are the two programs those services run. On a PC or a Mac the satellite runs inside Nova's app.
+- `voice_assistant` is the Python package that holds everything else. Every log line names the part of it that wrote the line, such as `voice_assistant.brain`.
+- `backend.address` and `NOVA_BACKEND_TOKEN`, in a satellite's own files, are the brain's address and that satellite's password.
+
+## Why it is built this way
+
+Each bigger choice has a short record of what was decided and what else was considered: see [the decisions](decisions/README.md).
