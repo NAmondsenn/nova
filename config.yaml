@@ -434,6 +434,17 @@ sounds:
   # A short blip after the wake word (and before a follow-up answer) to say it's listening,
   # and the same blip backwards when it gave up without hearing anything.
   listening_enabled: true
+  # Which sound each of these is. Every one can be heard on the settings page.
+  # "wooden tune", "calm bell" or "digital clock".
+  alarm_sound: "wooden tune"
+  # "kitchen timer", "microwave tune" or "electronic bell".
+  timer_sound: "kitchen timer"
+  # Before a reminder, an alert or a message: "climbing bells", "soft swell" or "echoing bell".
+  announcement_sound: "climbing bells"
+  # The chime for done: "soft bell", "two quick notes" or "drop of water".
+  chime_sound: "soft bell"
+  # Played at a volume just set: "plain beep", "two pips" or "wooden note".
+  volume_sound: "plain beep"
   # How much "turn it up" or "down" changes the volume, in percentage points, from 1 to 50.
   volume_step: 10
 

@@ -1169,7 +1169,19 @@ input[type="range"]:focus-visible::-moz-range-thumb {
   font-variant-numeric: tabular-nums;
 }
 
-.speed .button { padding: 7px 16px; font-size: 13px; }
+.speed .button,
+.sound-choice .button { padding: 7px 16px; font-size: 13px; }
+
+/* A sound's choices and its "Hear it", the button beside them however narrow the page. */
+.sound-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sound-choice > :first-child { flex: 1 1 auto; min-width: 0; }
+
+.sound-choice .button { flex: none; }
 
 /* A setting changed but not saved yet, marked with a little of Nova's light. */
 .field.changed label { color: var(--starlight); }

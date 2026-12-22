@@ -457,6 +457,24 @@ test("the line under Update Nova follows what is saved for the row", async () =>
   assert.match(shown.node("updates-how").textContent, /to the newest code\./);
 });
 
+test("a sound is picked from its choices, and Hear it plays the one picked before it is saved", async () => {
+  const shown = page();
+  await arrived(shown);
+  shown.answers.state = { ...STATE, settings: [{ ...SETTINGS[0], key: "sounds.alarm_sound", label: "Alarm", kind: "text",
+    choices: ["wooden tune", "calm bell", "digital clock"], value: "wooden tune" }] };
+  await shown.context.load();
+  const select = shown.input("sounds.alarm_sound");
+  assert.deepEqual(select.children.map((option) => option.textContent), ["Wooden tune", "Calm bell", "Digital clock"]);
+  const sent = [];
+  shown.context.send = async (path, body) => { sent.push([path, { ...body }]); return { success: true, message: "Playing." }; };
+  select.value = "calm bell";
+  const hear = descendants(shown.block("sound")).find((one) => one.textContent === "Hear it");
+  assert.equal(hear.getAttribute("aria-label"), "Hear this sound");
+  await Promise.all(hear.listeners.click.map((listener) => listener()));
+  assert.deepEqual(sent, [["/api/sounds/hear", { sound: "alarm_sound", choice: "calm bell" }]]);
+  assert.equal(hear.disabled, false);
+});
+
 test("the bar is hidden while nothing is changed", async () => {
   const shown = page();
   await arrived(shown);

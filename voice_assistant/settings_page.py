@@ -58,7 +58,8 @@ from urllib.parse import parse_qs, urlsplit
 import requests
 import yaml
 
-from voice_assistant import code_version, page_address, paths, plan_notes, satellite_names, shortcut, storage, timeline
+from voice_assistant import (code_version, page_address, paths, plan_notes, satellite_names, shortcut, sounds, storage,
+                             timeline)
 from voice_assistant.approvals import CANT_ASK, DIDNT_CHECK, NO_SUCH
 from voice_assistant.batteries import HOME_FAILURES
 from voice_assistant.clean_store import switched_on
@@ -222,6 +223,12 @@ EDITABLE = [
     ("sounds", "listening_enabled", "The blip when Nova's listening", "now"),
     ("sounds", "chime_enabled", "The chime for done", "now"),
     ("sounds", "reminder_enabled", "The sound before alerts and warnings", "now"),
+    # Each with a "Hear it" - see hear_sound.
+    ("sounds", "alarm_sound", "Alarm", "now"),
+    ("sounds", "timer_sound", "Timer", "now"),
+    ("sounds", "announcement_sound", "Before reminders, alerts and messages", "now"),
+    ("sounds", "chime_sound", "Chime for done", "now"),
+    ("sounds", "volume_sound", "Volume beep", "now"),
     ("web_search", "enabled", "Search the web when asked to", "now"),
     ("conversation", "history_max_age", "Seconds Nova remembers what was just said", "now"),
     # Read as each turn and reply of a conversation is made, so a save is used at once.
@@ -1876,6 +1883,31 @@ class SettingsPage:
             return {"success": False, "message": "Nova's busy there. Try again in a moment."}
         logger.info(f"Settings page: {who} heard the speaking speed {speed:g} on the {name} satellite")
         return {"success": True, "message": f"That's being said on {self._said(name)}."}
+
+    def hear_sound(self, setting, option, who: str, satellite: Optional[str] = None) -> Dict:
+        """
+        Plays one choice of a sound on a satellite - before it's saved, so the user hears it
+        first. Only ever one of Nova's own - see Session.hear_sound.
+
+        Args:
+            setting: The setting which chooses it, e.g. "alarm_sound".
+            option: Which choice, e.g. "calm bell".
+            who: The Tailscale login asking, for the log.
+            satellite: Which satellite, or None for the default.
+
+        Returns:
+            Dict with 'success' and a 'message' saying where it's played, or why not.
+        """
+        name = sounds.of_setting(setting)
+        if name is None or option not in sounds.CHOICES[name].options:
+            return {"success": False, "message": "That didn't make sense."}
+        session, satellite_name = self._session(satellite)
+        if session is None:
+            return self._not_connected(satellite_name)
+        if not session.hear_sound(name, option):
+            return {"success": False, "message": "Nova's busy there. Try again in a moment."}
+        logger.info(f"Settings page: {who} heard the sound '{option}' on the {satellite_name} satellite")
+        return {"success": True, "message": f"That's playing on {self._said(satellite_name)}."}
 
     def set_muted(self, muted: bool, who: str, satellite: Optional[str] = None) -> Dict:
         """Mutes or unmutes a satellite's microphone - see Session.set_muted."""
@@ -4077,6 +4109,8 @@ ACTIONS: Dict[str, Callable[[SettingsPage, Dict, str], Dict]] = {
     "/api/stop": lambda page, body, who: page.press_stop(who),
     "/api/mute": lambda page, body, who: page.set_muted(body["muted"], who, body.get("satellite")),
     "/api/voice/hear": lambda page, body, who: page.hear_voice(body["speed"], who, body.get("satellite")),
+    "/api/sounds/hear": lambda page, body, who: page.hear_sound(body["sound"], body["choice"], who,
+                                                                body.get("satellite")),
     "/api/music": lambda page, body, who: page.play(
         body["action"], who, body.get("query", ""), body.get("playlist", ""), body.get("satellite")),
     "/api/spotify/start": lambda page, body, who: page.start_spotify_sign_in(who),

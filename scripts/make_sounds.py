@@ -1,21 +1,21 @@
 """
 Make Sounds.
 
-Makes candidates for five of Nova's sounds - what an alarm rings with, the sound before an
-announcement, the chime which stands in for "Okay.", the timer's beep and the volume beep -
-from sums alone: sine waves, their overtones, and the envelopes which shape them. No
+Makes five of Nova's sounds - what an alarm rings with, the sound before an announcement, the
+chime which stands in for "Okay.", the timer's beep and the volume beep - each in three kinds,
+which the settings page chooses between (see voice_assistant/sounds.py), from sums alone: sine waves, their overtones, and the envelopes which shape them. No
 recording and no other file goes into them, so Nova can say exactly how each was made.
 
-Run with a folder, one outside Nova's own, it writes two or three candidates of each sound
-there to choose between by ear, named so a letter picks one (timer_beep.a.wav), and
-candidates.txt beside them, which says what each is and what to listen for:
+Run with Nova's sounds folder, it writes every one of them there: the first kind of each, which
+a new install uses, under the sound's own name (timer_beep.wav), and the others beside it with
+their letters (timer_beep.b.wav):
+
+    python scripts/make_sounds.py sounds
+
+Run with any other folder, it writes them all there by letter, to hear side by side before one
+is changed, and candidates.txt beside them, which says what each is and what to listen for:
 
     python scripts/make_sounds.py ~/nova-sound-candidates
-
-Run with Nova's sounds folder and a letter for each sound chosen, it writes those under
-their real names, and nothing else. A sound left out is left as it is:
-
-    python scripts/make_sounds.py sounds alarm_sound=a announcement_sound=a success_chime=a timer_beep=a volume_beep=a
 
 It needs numpy and nothing else, and it plays nothing: the files are opened by hand. There
 is no clock and no chance in it, so a sound can be made again whenever it is wanted. (The
@@ -37,8 +37,7 @@ import numpy as np
 
 PROJECT_DIRECTORY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# Where the sounds in use are kept. Candidates are never written there: git ignores a .wav
-# anywhere else, but not in it.
+# Where the sounds in use are kept.
 SOUNDS_FOLDER = os.path.join(PROJECT_DIRECTORY, "sounds")
 
 # The file written beside the candidates, which says what each is.
@@ -518,13 +517,11 @@ def wav(samples: np.ndarray, title: str) -> bytes:
 def notes() -> str:
     """What candidates.txt says: what each sound is for, what to listen for, and each candidate in plain words."""
     lines = ["Candidates for five of Nova's sounds, made by scripts/make_sounds.py from sums alone: sine",
-             "waves, their overtones and envelopes. Open a file to hear it. None is in use until it is",
-             "chosen, which is done from Nova's own folder, with a letter for each sound:",
+             "waves, their overtones and envelopes. Open a file to hear it. A new install uses each one",
+             "lettered a, and the settings page chooses between them all.",
              "",
-             "    python scripts/make_sounds.py sounds " + " ".join(f"{name}=a" for name in SOUNDS),
-             "",
-             "Each is as long as the sound it would replace and measures as loud, so the volumes already",
-             "set should still suit it. Only an ear can say whether they do."]
+             "Those of one sound are as long as each other and measure as loud, so a volume already set",
+             "should suit whichever is chosen. Only an ear can say whether it does."]
     for name, sound in SOUNDS.items():
         lines += ["", "", f"{name}: {sound.job}", f"{sound.listen}"]
         for one in sound.candidates:
@@ -537,30 +534,24 @@ def _write(path: str, data: bytes) -> None:
         handle.write(data)
 
 
-def main(folder: str, choices: Optional[Dict[str, str]] = None) -> List[str]:
+def main(folder: str) -> List[str]:
     """
-    Writes every candidate and candidates.txt into the folder - or, given choices, only the
-    candidates chosen, under their sounds' real names.
+    Writes every candidate into the folder: into Nova's own sounds folder as the files she
+    plays, and into any other by letter, with candidates.txt.
 
     Args:
         folder: Where they go; it is made if it isn't there.
-        choices: The letter chosen for each sound to put in place, by the sound's name. A
-            sound left out is left alone.
 
     Returns:
         The names of the files written.
-
-    Raises:
-        ValueError: If a choice names a sound or a letter there isn't, or the candidates
-            are asked for in Nova's own sounds folder - before anything is written.
     """
-    if choices:
-        files = {f"{name}.wav": wav(candidate(name, letter), f"{name}.{letter}") for name, letter in choices.items()}
-    elif os.path.realpath(folder) == os.path.realpath(SOUNDS_FOLDER):
-        raise ValueError("The candidates don't go in Nova's own sounds folder. Name another folder for them.")
-    else:
-        files = {f"{name}.{one.letter}.wav": wav(candidate(name, one.letter), f"{name}.{one.letter}")
-                 for name, sound in SOUNDS.items() for one in sound.candidates}
+    own = os.path.realpath(folder) == os.path.realpath(SOUNDS_FOLDER)
+    files = {}
+    for name, sound in SOUNDS.items():
+        for place, one in enumerate(sound.candidates):
+            file = f"{name}.wav" if own and place == 0 else f"{name}.{one.letter}.wav"
+            files[file] = wav(candidate(name, one.letter), f"{name}.{one.letter}")
+    if not own:
         files[NOTES] = notes().encode("utf-8")
     os.makedirs(folder, exist_ok=True)
     for name, data in files.items():
@@ -568,25 +559,17 @@ def main(folder: str, choices: Optional[Dict[str, str]] = None) -> List[str]:
     return list(files)
 
 
-USAGE = """usage: python scripts/make_sounds.py <folder>
-           writes every candidate into the folder, with candidates.txt to say what each is
-       python scripts/make_sounds.py sounds <sound>=<letter> ...
-           writes the candidates chosen into Nova's sounds folder, under their real names"""
+USAGE = """usage: python scripts/make_sounds.py sounds
+           writes the sounds Nova plays into her own sounds folder
+       python scripts/make_sounds.py <folder>
+           writes them into another folder by letter, with candidates.txt to say what each is"""
 
 
 if __name__ == "__main__":
-    arguments = sys.argv[1:]
-    if not arguments or arguments[0].startswith("-") or "=" in arguments[0]:
+    if len(sys.argv) != 2 or sys.argv[1].startswith("-") or "=" in sys.argv[1]:
         sys.exit(USAGE)
-    if not all(argument.count("=") == 1 for argument in arguments[1:]):
-        sys.exit(USAGE)
-    chosen = dict(argument.split("=") for argument in arguments[1:])
-    try:
-        main(arguments[0], chosen)
-    except ValueError as error:
-        sys.exit(str(error))
-    if chosen:
-        for sound_name, chosen_letter in chosen.items():
-            print(f"{os.path.join(arguments[0], sound_name)}.wav is candidate {chosen_letter}.")
+    written = main(sys.argv[1])
+    if NOTES in written:
+        print(f"The candidates are in {sys.argv[1]}, and {NOTES} there says what each is.")
     else:
-        print(f"The candidates are in {arguments[0]}, and {NOTES} there says what each is.")
+        print(f"Nova's sounds are in {sys.argv[1]}: {len(written)} files.")

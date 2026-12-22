@@ -44,7 +44,7 @@ The page opens on a list of sections in four groups. Each row has a line on how 
 - **Set-up**: the lines to type on a new Pi, PC or Mac to make it a satellite.
 - **Approvals**: your passkeys, which computers may approve, and recent approvals.
 - **Updates**: how each machine's last update went, Update Nova, and "Updates follow".
-- **Sound and voice**: under Voice, how fast Nova speaks; under Sounds, its blips and chimes; under Listening, how long it waits and how sure it must be of the wake word.
+- **Sound and voice**: under Voice, how fast Nova speaks; under Sounds, its blips and chimes, and which alarm, timer, announcement, chime and volume beep it plays, each with a "Hear it" that plays it on the satellite you are looking at; under Listening, how long it waits and how sure it must be of the wake word.
 - **Claude**: web search, the daily spending alert, and the prices Nova counts with.
 - **Conversation**: how a conversation listens, and the bigger model.
 - **Plans**: your plans, and the notes vault they go to.

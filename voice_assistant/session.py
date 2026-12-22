@@ -27,7 +27,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 import numpy as np
 
-from voice_assistant import paths, storage
+from voice_assistant import paths, sounds, storage
 from voice_assistant.code_version import release, short
 from voice_assistant.actions import UNAVAILABLE, ActionExecutor
 from voice_assistant.app_menu import REASONS
@@ -174,6 +174,8 @@ DEVICE_LOOKUP_FOUND = 300
 # What the settings page's "Hear it" says, at the speed on its slider. Always this,
 # so the page can never have Nova say anything else.
 HEAR_IT = "This is how fast I'll talk."
+# The most of a sound the page's "Hear it" plays, in seconds: an alarm goes on for half a minute.
+HEAR_SECONDS = 5.0
 
 # How long Nova waits for a typed answer when its reply to something typed in Home
 # Assistant asks a question, in seconds - the microphone stays shut, so it's the only
@@ -3101,7 +3103,11 @@ class Session:
             volume = self.volume.get("general")
         # Never over an announcement begun in a gap of a conversation here - see _say.
         self._announcement_over()
-        self._wait_for(self.speaker.play_file(str(self.brain.sounds_folder / name), volume=volume))
+        self._wait_for(self.speaker.play_file(self._sound_file(name), volume=volume))
+
+    def _sound_file(self, name: str) -> str:
+        """Where one of Nova's sounds is, as the one chosen in the settings - see sounds.py."""
+        return str(self.brain.sounds_folder / sounds.chosen(name, self.brain.config))
 
     def _wait_for(self, playback):
         """Waits for a sound to finish - or stops it, once it's plainly never going to say it has."""
@@ -3257,7 +3263,7 @@ class Session:
             # A sound first, so the user knows the assistant is about to speak.
             if sound:
                 chimed = self._play_announcement(self.speaker.play_file(
-                    str(self.brain.sounds_folder / sound), volume=volume * level, kind="announcement",
+                    self._sound_file(sound), volume=volume * level, kind="announcement",
                     start=start, length=length), still_wanted)
             else:
                 chimed = True
@@ -3500,7 +3506,7 @@ class Session:
         with self._boop_lock:
             if self._last_boop is not None:
                 self._last_boop.stop()
-            self._last_boop = self.speaker.play_file(str(self.brain.sounds_folder / "volume_beep.wav"), volume=level)
+            self._last_boop = self.speaker.play_file(self._sound_file("volume_beep.wav"), volume=level)
 
     def hear_voice(self, speed: float) -> bool:
         """
@@ -3517,15 +3523,39 @@ class Session:
             something ringing - never an alarm - or the last "Hear it".
         """
         with self._hearing_lock:
-            hearing = self._last_hearing
-            if (not self._idle.is_set() or self._announcing.locked()
-                    or self.brain.clock.is_ringing(satellite=self.satellite.name)
-                    or (hearing is not None and not hearing.done)):
+            if self._busy_to_hear():
                 return False
             tts = self.brain.tts
             self._last_hearing = self.speaker.play_stream(tts.stream(HEAR_IT, speed=speed), tts.sample_rate,
                                                           volume=self.volume.get("general"))
             return True
+
+    def hear_sound(self, name: str, option: str) -> bool:
+        """
+        Plays one choice of a sound on the satellite, for the settings page's "Hear it" - at
+        the volume it's used at, and no more than HEAR_SECONDS of it, as an alarm goes on.
+
+        Args:
+            name: The sound's own name, e.g. "alarm_sound.wav".
+            option: Which of its choices, e.g. "calm bell" - the page's, saved or not.
+
+        Returns:
+            Whether it's being played - False when hear_voice would say nothing.
+        """
+        with self._hearing_lock:
+            if self._busy_to_hear():
+                return False
+            self._last_hearing = self.speaker.play_file(
+                str(self.brain.sounds_folder / sounds.file_of(name, option)),
+                volume=self.volume.get(sounds.CHOICES[name].volume), length=HEAR_SECONDS)
+            return True
+
+    def _busy_to_hear(self) -> bool:
+        """Whether a "Hear it" would play over something - see hear_voice. Called with _hearing_lock held."""
+        hearing = self._last_hearing
+        return (not self._idle.is_set() or self._announcing.locked()
+                or self.brain.clock.is_ringing(satellite=self.satellite.name)
+                or (hearing is not None and not hearing.done))
 
     def _make_device(self, config) -> Optional[NovaDevice]:
         """

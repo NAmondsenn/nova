@@ -31,7 +31,7 @@ import anthropic
 import numpy as np
 
 from voice_assistant import (code_version, logging_setup, page_address, paths, plan_writing, protocol, satellite_names,
-                             storage, watchdog)
+                             sounds, storage, watchdog)
 from voice_assistant.approvals import Approvals
 from voice_assistant.batteries import HOME_FAILURES, BatteryChoices, BatteryWatcher
 from voice_assistant.brain_update import BrainUpdate
@@ -2253,7 +2253,9 @@ class Brain:
                 session = self.sessions.get(satellite.name)
             if session is None or session.satellite is not satellite:
                 return
-            satellite.send_alarms(self.clock.copy_for(satellite.name))
+            # With the sounds as chosen in the settings, which only the brain has.
+            satellite.send_alarms([{**entry, "sound": sounds.chosen(entry["sound"], self.config)}
+                                   for entry in self.clock.copy_for(satellite.name)])
 
     def _send_alarms(self):
         """Sends each satellite connected its copy - see _send_alarm_copies."""

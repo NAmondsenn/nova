@@ -2718,6 +2718,38 @@ def test_hear_it_is_said_at_the_speed_given_unless_nova_is_in_a_conversation(bra
     assert brain.tts.said == [session_module.HEAR_IT]
 
 
+def test_each_sound_plays_as_chosen_in_the_settings(brain, connect, make_session):
+    satellite, pi = connect()
+    session = make_session(satellite)
+    brain.config.apply({("sounds", "alarm_sound"): "calm bell", ("sounds", "chime_sound"): "drop of water",
+                        ("sounds", "volume_sound"): "two pips"})
+    session.announce(None, "alarm_sound.wav", boost=True, start=4.0, length=2.0, ringing=True)
+    session._play_sound("success_chime.wav")
+    session.boop(0.5)
+    session._play_sound("listening.wav")
+    assert [message["name"] for message in pi.messages("play_sound")] == [
+        "alarm_sound.b.wav", "success_chime.c.wav", "volume_beep.b.wav", "listening.wav"]
+
+
+def test_a_sound_is_heard_from_the_page_before_its_saved_unless_nova_is_busy(brain, connect, make_session):
+    satellite, pi = connect()
+    session = make_session(satellite)
+    pi.held_sounds = {"alarm_sound.c.wav"}
+    assert session.hear_sound("alarm_sound.wav", "digital clock")
+    assert wait_for(lambda: pi.messages("play_sound"))
+    (played,) = pi.messages("play_sound")
+    # At the volume an alarm begins from, and only a few seconds of it.
+    assert (played["name"], played["volume"], played["length"]) == (
+        "alarm_sound.c.wav", session.volume.get("alarm"), session_module.HEAR_SECONDS)
+    # Not over the last one, nor a conversation.
+    assert not session.hear_sound("volume_beep.wav", "two pips") and not session.hear_voice(1.0)
+    pi.say("played", id=played["id"])
+    assert wait_for(lambda: session._last_hearing.done)
+    session._idle.clear()
+    assert not session.hear_sound("volume_beep.wav", "two pips")
+    assert len(pi.messages("play_sound")) == 1
+
+
 def test_hear_it_isnt_said_over_an_announcement(brain, connect, make_session):
     satellite, pi = connect()
     session = make_session(satellite)

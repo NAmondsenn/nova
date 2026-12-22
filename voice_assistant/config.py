@@ -23,7 +23,7 @@ from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 import yaml
 
-from voice_assistant import paths, whereabouts
+from voice_assistant import paths, sounds, whereabouts
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +45,7 @@ CHOICES = {
     ("conversation", "bigger_model"): ("claude-sonnet-5-5", "claude-opus-5-5"),
     # Read by scripts/update_target.sh too, which knows the same two words.
     ("updates", "follow"): ("releases", "every_change"),
+    **{("sounds", sound.setting): sound.options for sound in sounds.CHOICES.values()},
 }
 # Choices which may be left empty, for none chosen yet: no music player is, on a new install.
 UNCHOSEN = {("music", "player")}

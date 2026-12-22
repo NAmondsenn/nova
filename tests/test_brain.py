@@ -441,6 +441,16 @@ def test_a_brain_whose_port_another_program_holds_says_so_and_never_says_its_rea
     assert str(raised.value) == f"Port {brain.port} is already in use by another program, so satellites can't connect."
 
 
+def test_a_satellite_rings_by_itself_with_the_sounds_chosen(brain, connect):
+    # It only has the names it was sent, so the choice is looked up as they are.
+    brain.config.apply({("sounds", "timer_sound"): "electronic bell"})
+    brain.clock.set_timer(600, satellite="bedroom")
+    serving(brain)
+    satellite = connect(brain)
+    assert wait_for(lambda: satellite.copy())
+    assert [entry["sound"] for entry in satellite.copy()] == ["timer_beep.c.wav"]
+
+
 def test_a_satellite_which_connects_gets_its_state_alarms_and_phrase(brain, connect):
     brain.clock.set_timer(600, satellite="bedroom")
     brain.clock.set_timer(900, satellite="kitchen")

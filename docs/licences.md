@@ -30,4 +30,4 @@ Python packages come from PyPI, each under its own licence, which pip keeps besi
 
 ## Sounds
 
-In `sounds/`, `listening`, `not_heard`, `mic_on`, `mic_off` and `ready` were made for Nova, and `alarm_sound`, `announcement_sound`, `success_chime`, `timer_beep` and `volume_beep` are being remade for it, so do not take those five to be under Nova's licence yet.
+Everything in `sounds/` but the recording above was made for Nova. `scripts/make_sounds.py` makes the alarm, the timer, the announcement, the chime and the volume beep, in three kinds each, from sums alone: no recording goes into them.

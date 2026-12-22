@@ -4412,7 +4412,8 @@ function settingField(setting) {
     // Read out with the field, after when it's used.
     input.setAttribute("aria-describedby", [input.getAttribute("aria-describedby"), note.id].filter(Boolean).join(" "));
   }
-  field.append(about, setting.choices ? selectBox(input) : input.type === "range" ? speedControl(input) : input);
+  field.append(about, setting.key.startsWith("sounds.") && setting.choices ? soundControl(input)
+    : setting.choices ? selectBox(input) : input.type === "range" ? speedControl(input) : input);
   // Under the second of the night's two, so it's said once.
   if (setting.key === NIGHT[1]) {
     const none = element("span", "No quiet hours", "detail night");
@@ -4487,23 +4488,36 @@ function speedControl(slider) {
   };
   show();
   slider.addEventListener("input", show);
+  made.append(slider, output, hearButton("Hear it at this speed", "/api/voice/hear", () => ({ speed: Number(slider.value) })));
+  return made;
+}
+
+// One of the sounds, picked from its choices, with a button to hear the one picked before it's saved.
+function soundControl(select) {
+  const made = element("div", undefined, "sound-choice");
+  made.append(selectBox(select), hearButton("Hear this sound", "/api/sounds/hear",
+    () => ({ sound: select.name.slice("sounds.".length), choice: select.value })));
+  return made;
+}
+
+// A "Hear it": what it's for in full, for a screen reader, where it asks, and what it asks as it's pressed.
+function hearButton(label, path, asked) {
   const hear = element("button", "Hear it", "button quiet");
   hear.type = "button";
-  hear.setAttribute("aria-label", "Hear it at this speed");
+  hear.setAttribute("aria-label", label);
   hear.addEventListener("click", async () => {
     // Only one at a time - Nova says it's busy to another while one's being said.
     hear.disabled = true;
     let result;
     try {
-      result = await send("/api/voice/hear", { speed: Number(slider.value) });
+      result = await send(path, asked());
     } catch (error) {
       result = { success: false, message: "Couldn't reach Nova." };
     }
     hear.disabled = false;
     toast(result.message || (result.success ? "Done." : "That didn't work."), result.success);
   });
-  made.append(slider, output, hear);
-  return made;
+  return hear;
 }
 
 // Says under the night's second setting when there are no quiet hours, as the two are

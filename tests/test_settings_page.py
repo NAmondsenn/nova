@@ -32,7 +32,7 @@ import yaml
 
 from tests.fake_authenticator import ORIGIN as AUTH_ORIGIN, FakeAuthenticator
 from voice_assistant import approvals as approvals_module
-from voice_assistant import logging_setup, page_address, paths, storage
+from voice_assistant import logging_setup, page_address, paths, sounds, storage
 from voice_assistant.actions import Action, ActionExecutor
 from voice_assistant.approvals import Approvals
 from voice_assistant.batteries import BatteryChoices, BatteryWatcher
@@ -234,6 +234,7 @@ class FakeSession:
         self.booped = []
         # The speeds "Hear it" was said at, and whether it's in a conversation, so can't be.
         self.heard = []
+        self.sounds_heard = []
         self.busy = False
         # How many times Stop was pressed for it.
         self.stopped = 0
@@ -258,6 +259,12 @@ class FakeSession:
         if self.busy:
             return False
         self.heard.append(speed)
+        return True
+
+    def hear_sound(self, name, option):
+        if self.busy:
+            return False
+        self.sounds_heard.append((name, option))
         return True
 
     def boop(self, level):
@@ -2481,6 +2488,39 @@ def test_hear_it_is_said_on_the_satellite_looked_after(files, monkeypatch):
             "success": False, "message": "Nova's busy there. Try again in a moment."}
     finally:
         page.stop()
+
+
+def test_a_sound_is_heard_on_the_satellite_looked_after_before_its_saved(files, monkeypatch):
+    monkeypatch.setattr(page_module, "STOP_CHECK", 0.02)
+    page = _page(sessions=_two_satellites())
+    page.start()
+    try:
+        hear = {"sound": "alarm_sound", "choice": "calm bell", "satellite": "kitchen"}
+        assert _ask(page, "/api/sounds/hear", hear)[0] == 403
+        assert json.loads(_ask(page, "/api/sounds/hear", hear, X_Nova="page")[2]) == {
+            "success": True, "message": "That's playing on kitchen."}
+        assert page.brain.sessions["kitchen"].sounds_heard == [("alarm_sound.wav", "calm bell")]
+        # Only ever one of Nova's own sounds, by the names of its choices.
+        for wrong in ({"sound": "../../etc/passwd"}, {"choice": "../ready.wav"}, {"sound": "chime_enabled"},
+                      {"sound": ["alarm_sound"]}, {"choice": None}):
+            assert json.loads(_ask(page, "/api/sounds/hear", {**hear, **wrong}, X_Nova="page")[2]) == {
+                "success": False, "message": "That didn't make sense."}
+        page.brain.sessions["kitchen"].busy = True
+        assert json.loads(_ask(page, "/api/sounds/hear", hear, X_Nova="page")[2]) == {
+            "success": False, "message": "Nova's busy there. Try again in a moment."}
+        assert len(page.brain.sessions["kitchen"].sounds_heard) == 1
+    finally:
+        page.stop()
+
+
+def test_the_five_sounds_are_chosen_on_the_page_and_used_straight_away(files):
+    page = _page()
+    shown = {setting["key"]: setting for setting in page.state()["settings"]}
+    for name, choice in sounds.CHOICES.items():
+        row = shown[f"sounds.{choice.setting}"]
+        assert (row["value"], row["choices"], row["used"]) == (choice.options[0], list(choice.options), NOW)
+    assert page.save_settings({"sounds.alarm_sound": "digital clock"}, LOGIN)["success"]
+    assert not page.save_settings({"sounds.alarm_sound": "a brass band"}, LOGIN)["success"]
 
 
 def test_longest_request_is_on_the_page_from_5_to_30(files):

@@ -5,8 +5,8 @@ speaker plays, as long and as loud as the sound in use which it would replace, n
 clipped, silent at both ends and without a steady offset, and the same every time it is
 made - that the alarm is as loud at any point as at any other, and silent wherever Nova
 cuts it into bursts - that the script makes them from its own sums, reading no file - and
-what it writes: every candidate with a file saying what each is, or only the ones chosen,
-under their real names.
+what it writes: every candidate with a file saying what each is, or the files Nova plays,
+each of which is in sounds/ as the script makes it.
 
 Nothing here plays a sound: every check is on the numbers.
 """
@@ -23,6 +23,8 @@ import wave
 import zlib
 
 import pytest
+
+from voice_assistant import sounds
 
 np = pytest.importorskip("numpy")
 
@@ -299,40 +301,19 @@ def test_the_candidates_are_written_with_a_file_saying_what_each_is(tmp_path):
         assert sound.job in text and sound.listen in text
         for candidate in sound.candidates:
             assert f"{name}.{candidate.letter}.wav" in text and candidate.what in text and candidate.why in text
-    # And how the ones chosen are put in place.
-    assert "python scripts/make_sounds.py sounds " + " ".join(f"{name}=a" for name in sorted(OVER)) in text
 
 
-def test_choosing_writes_only_the_chosen_sounds_under_their_real_names(tmp_path):
-    written = make_sounds.main(str(tmp_path), {"timer_beep": "b", "success_chime": "c"})
-    assert sorted(os.listdir(tmp_path)) == ["success_chime.wav", "timer_beep.wav"] == sorted(written)
-    assert _same_file(tmp_path / "timer_beep.wav", _file_of("timer_beep", "b"))
-    assert _same_file(tmp_path / "success_chime.wav", _file_of("success_chime", "c"))
-
-
-def test_a_choice_of_a_letter_or_a_sound_there_isnt_is_refused_before_anything_is_written(tmp_path):
-    with pytest.raises(ValueError, match="no timer_beep z.*a, b, c"):
-        make_sounds.main(str(tmp_path), {"success_chime": "a", "timer_beep": "z"})
-    with pytest.raises(ValueError, match="no sound called doorbell"):
-        make_sounds.main(str(tmp_path), {"success_chime": "a", "doorbell": "a"})
-    assert os.listdir(tmp_path) == []
-
-
-def test_candidates_are_never_written_into_novas_own_sounds_folder(tmp_path, monkeypatch):
-    # Git ignores a .wav anywhere but there, so fifteen candidates in it would sit among the
-    # sounds in use, waiting to be committed by mistake.
+def test_novas_own_folder_gets_every_sound_as_she_plays_it(tmp_path, monkeypatch):
+    # Tried on a stand-in for it, so the real one isn't written to.
     assert os.path.samefile(make_sounds.SOUNDS_FOLDER, SOUNDS)
-    # Tried on a stand-in for it, so the real one isn't written to even when this fails.
     own = tmp_path / "sounds"
-    own.mkdir()
     monkeypatch.setattr(make_sounds, "SOUNDS_FOLDER", str(own))
-    for spelling in (str(own), str(own) + os.sep, str(tmp_path / "elsewhere" / ".." / "sounds")):
-        with pytest.raises(ValueError, match="Nova's own sounds folder"):
-            make_sounds.main(spelling)
-    assert os.listdir(own) == []
-    # The chosen ones are what it is for.
-    make_sounds.main(str(own), {"volume_beep": "b"})
-    assert os.listdir(own) == ["volume_beep.wav"]
+    written = make_sounds.main(str(own) + os.sep)
+    # Every file a choice on the settings page plays, and nothing else.
+    played = [sounds.file_of(name, option) for name, choice in sounds.CHOICES.items() for option in choice.options]
+    assert sorted(os.listdir(own)) == sorted(played) == sorted(written)
+    assert _same_file(own / "timer_beep.wav", _file_of("timer_beep", "a"))
+    assert _same_file(own / "timer_beep.c.wav", _file_of("timer_beep", "c"))
 
 
 def _run(*arguments):
@@ -340,30 +321,25 @@ def _run(*arguments):
     return subprocess.run([sys.executable, SCRIPT, *arguments], capture_output=True, text=True, timeout=120)
 
 
-def test_run_by_hand_with_choices_it_writes_them_and_says_so(tmp_path):
-    result = _run(str(tmp_path), "success_chime=b", "volume_beep=a")
-    assert result.returncode == 0 and result.stderr == ""
-    assert sorted(os.listdir(tmp_path)) == ["success_chime.wav", "volume_beep.wav"]
-    assert "success_chime.wav is candidate b" in result.stdout and "volume_beep.wav is candidate a" in result.stdout
+def test_run_by_hand_it_says_where_they_are(tmp_path):
+    result = _run(str(tmp_path / "out"))
+    assert result.returncode == 0 and result.stderr == "" and "candidates.txt there says what each is" in result.stdout
     # A second run, in a process of its own, made the same bytes as this one makes.
-    assert _same_file(tmp_path / "success_chime.wav", _file_of("success_chime", "b"))
+    assert _same_file(tmp_path / "out" / "success_chime.b.wav", _file_of("success_chime", "b"))
 
 
 def test_run_by_hand_wrongly_it_says_how_it_is_run_and_writes_nothing(tmp_path):
     out = str(tmp_path / "out")
-    for arguments in ([], ["success_chime=a"], [out, "success_chime"], [out, "success_chime=a=b"], ["--help"]):
+    for arguments in ([], ["success_chime=a"], [out, "success_chime"], [out, "success_chime=a"], ["--help"]):
         result = _run(*arguments)
         assert result.returncode != 0 and "usage: python scripts/make_sounds.py" in result.stderr
-    result = _run(out, "success_chime=z")
-    assert result.returncode != 0 and "There is no success_chime z. Its candidates are a, b, c." in result.stderr
-    assert "Traceback" not in result.stderr
     assert not os.path.exists(out)
 
 
-# Once a candidate has been chosen and put in place, its file says which it is (see wav), so
-# the sound in use can be held to the script: the script must go on making it.
+# Each file in sounds/ says which candidate it is (see wav), so it can be held to the script:
+# the script must go on making it.
 
-def _furthest_from_its_candidate(path, name):
+def _furthest_from_its_candidate(path, name, letter):
     """
     How far a sound file is from the candidate it says it is, in levels of the 65,536 - or
     None if it doesn't say the script made it. numpy's sums round one way on an ARM processor
@@ -376,26 +352,27 @@ def _furthest_from_its_candidate(path, name):
     if b"scripts/make_sounds.py\x00" not in told:
         return None
     title = told.split(b"INAM", 1)[1][4:].split(b"\x00", 1)[0].decode("ascii")
-    said, letter = title.split(".")
-    assert said == name
+    assert title == f"{name}.{letter}"
     made = make_sounds.candidate(name, letter).astype(int)
     samples = np.frombuffer(chunks[b"data"], "<i2").astype(int)
     assert len(samples) == len(made)
     return int(np.abs(samples - made).max())
 
 
-@pytest.mark.parametrize("name", list(OVER))
-def test_a_sound_in_use_which_says_the_script_made_it_is_what_the_script_makes(name):
-    furthest = _furthest_from_its_candidate(os.path.join(SOUNDS, f"{name}.wav"), name)
-    assert furthest is None or furthest <= 1
+@pytest.mark.parametrize("name, letter", CANDIDATES)
+def test_a_sound_in_use_is_what_the_script_makes(name, letter):
+    # Unmarked, or made by anything else, it is None, and nobody could say where it came from.
+    file = f"{name}.wav" if letter == "a" else f"{name}.{letter}.wav"
+    furthest = _furthest_from_its_candidate(os.path.join(SOUNDS, file), name, letter)
+    assert furthest is not None and furthest <= 1
 
 
-def test_a_chosen_sound_changed_since_it_was_made_is_noticed(tmp_path):
-    make_sounds.main(str(tmp_path), {"volume_beep": "c"})
-    path = tmp_path / "volume_beep.wav"
-    assert _furthest_from_its_candidate(path, "volume_beep") == 0
+def test_a_sound_changed_since_it_was_made_is_noticed(tmp_path):
+    make_sounds.main(str(tmp_path))
+    path = tmp_path / "volume_beep.c.wav"
+    assert _furthest_from_its_candidate(path, "volume_beep", "c") == 0
     data = bytearray(path.read_bytes())
     # Its last samples are silence: one of them becomes 300.
     data[-100:-98] = struct.pack("<h", 300)
     path.write_bytes(bytes(data))
-    assert _furthest_from_its_candidate(path, "volume_beep") == 300
+    assert _furthest_from_its_candidate(path, "volume_beep", "c") == 300
