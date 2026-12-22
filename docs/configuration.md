@@ -1,35 +1,112 @@
-# Configuring
+# Settings reference
 
-The repository's `config.yaml` has every setting, with its default and a comment saying what it's for - the wake word, how long to wait for you to talk, timer and alarm behaviour, the music player, and more. Don't change it there: put just the settings you want different in **`~/.config/nova/config.yaml`**, in the same sections, and they're used on top:
+Most settings are changed on [the settings page](settings-page.md), and that is the place to start. This page says where the settings are kept, and lists the ones the page does not offer, which are changed by hand in a file.
+
+## Where the settings are
+
+| What | Where, on the brain or a Pi | Changed by |
+|---|---|---|
+| Every setting, with its default and a comment saying what it is for | `config.yaml` at the top of Nova's code | Nobody: an update replaces it |
+| The settings you have changed | `~/.config/nova/config.yaml` | The settings page, or you |
+| Keys and passwords | `~/.config/nova/.env`, readable only by Nova's user | The settings page under Keys, or you |
+| What Nova keeps: timers, alarms, volumes, memory, sign-ins and logs | `~/.local/share/nova/` | Nova |
+
+On the brain, `~` is the `nova` user's home, `/home/nova`. On a PC the same two folders are `config` and `data` under `%LOCALAPPDATA%\nova`, and on a Mac under `~/Library/Application Support/Nova`.
+
+Your own file holds only what you want different, in the same sections as the defaults, and wins over them:
 
 ```yaml
-music:
-  player: "navidrome"
 thresholds:
-  silence_duration: 0.8
+  speech_timeout: 4.0
 ```
 
-That file is this install's own, outside the repository, so an update never touches it and your settings never end up on GitHub. It's checked as Nova starts: a misspelt setting, one of the wrong kind, or one out of its range (a 5-second silence, say) stops it with a message naming it - `journalctl -u nova-backend` shows it on the brain, `journalctl --user-unit voice-assistant` on a satellite - rather than being quietly ignored. `update.sh` checks them the same way before it stops Nova, and if the new code would refuse them, it says why, takes the code it pulled back out and leaves Nova running as it was. A setting Nova no longer has, such as `weather.location`, is only warned about, with where it's set now, and can be deleted. Almost everything is set on the brain; a satellite's file has little beyond its brain's address, its name and the wake word.
+The settings page writes that same file, and keeps the one before beside it as `config.yaml.bak`. It is outside the code, so an update never touches it.
 
-Keys and passwords go in **`~/.config/nova/.env`**, readable only by you, never in a settings file. Everything Nova saves - timers, alarms, volume levels, what it remembers about you, the Spotify sign-in and its logs - is in **`~/.local/share/nova/`**.
+## Changing a setting by hand
 
-The settings most likely to need changing:
+1. Find the setting in the code's `config.yaml`. Its comment is the reference: what it does, its range, and whether a change is used straight away.
+2. Open your own file. On the brain, as root: `runuser -u nova -- nano /home/nova/.config/nova/config.yaml`.
+3. Add the setting under its section, and save.
+4. Restart Nova: `systemctl restart nova-backend` on the brain, or `systemctl --user restart nova-satellite` on a Pi.
 
-| Setting | What it's for |
-| --- | --- |
-| `music.player` | `navidrome` or `spotify`. |
-| `music.offer_downloads`, `music.song_download_minutes`, `music.album_download_minutes`, `soulsync.url` | Whether Nova offers to download a song or album Navidrome hasn't got when you ask to play it, how many minutes it waits for one to appear in Navidrome (10 for a song, 30 for an album), and SoulSync's address - see "Fetching music by voice". On the settings page, under Music, and used straight away. SoulSync's key goes under Keys. |
-| `clean_check.nightly`, `clean_check.nightly_time`, `clean_check.weekly_note`, `clean_check.weekly_day`, `clean_check.weekly_time` | Whether Nova checks the library itself every night (default on) and at what time (default 05:30), and whether it sends a weekly note of what happened to clean songs (default on), on which day (default Monday) and at what time (default 09:30) - see "Clean songs, kept out of the library". On the settings page, under Music, as "Check new songs every night", "Nightly check at", "Send a weekly note", "Weekly note on" and "Weekly note at", and used straight away. |
-| `clean_check.swap_tries`, `clean_check.music_folder`, `clean_check.soulsync_admin` | How many more times Nova asks SoulSync for a song it heard clean (default 2), where the music folder is on the brain (default `/mnt/music`), and the SoulSync profile Nova signs in as - see "Clean songs, kept out of the library". On the settings page, under Music, and used straight away. The profile's password goes under Keys. The listening thresholds stay in `config.yaml`. |
-| `backend.address` | On a satellite, its brain, as `name:port`. |
-| `thresholds.vad_threshold` | How sure Nova must be that it's hearing speech. Raise it if noise keeps it listening; lower it if quiet speech is missed. |
-| `thresholds.silence_duration` | How long a pause ends what you're saying. |
-| `thresholds.wake_word_confidence` | How sure the wake word model must be. Raise it if Nova wakes by itself. The brain's setting, not the satellite's own: on the settings page, under Listening, as "How sure Nova must be it heard its wake word", and the brain sends it to each satellite. Used straight away. |
-| `thresholds.media_wake_word_confidence` | The same while a media player which Home Assistant puts in the satellite's room is playing, as a film's speech can sound like the wake word. Nova's own music doesn't count, and the higher of the two is used then. On the settings page, under Listening, and used straight away. |
-| `wake_clips.keep` | Whether the satellite keeps 3 seconds of audio around each wake (2 before the wake word was heard, 1 after), so that a voice check can be trained on real false wakes. Off unless you switch it on in the satellite's own settings, for as long as it's needed. The clips stay on the Pi, readable by you only, and are never sent anywhere. Used once the satellite restarts. |
-| `logging.log_transcripts` | Whether what's said is kept in the logs. |
-| `sounds.listening_enabled`, `sounds.chime_enabled`, `sounds.reminder_enabled`, `web_search.enabled`, `conversation.history_max_age`, `spotify.pause_while_speaking` | The blip, the chime for done, and the sound before alerts and warnings (alarms, timers and reminders always sound), searching the web, how long a conversation's thread is kept, and pausing Spotify while Nova talks. On the settings page, and used straight away. |
-| `conversation.enabled`, `conversation.pause_seconds`, `conversation.longest_turn`, `conversation.idle_minutes`, `conversation.ignore_lone_words`, `conversation.talk_over`, `conversation.dip_level`, `conversation.bigger_model`, `conversation.switch_itself`, `conversation.history_exchanges` | Conversations: whether one can be started (default on), the seconds of quiet which end your turn in one (1.5) and the longest turn (90), the minutes of quiet which end it (5), whether a lone word heard between turns is ignored as a likely mishearing (on; "stop", "yes", "no", a one-word question and the answer to a question Nova asked never are), what cuts in on a reply (`voice_at_computers`, your voice at a computer with headphones on, and the wake word or a press elsewhere; `voice`, anywhere; or `wake_word_or_press`), how far a reply turns down when you talk (0.3, from 0.1 to 0.8), the bigger model (`claude-sonnet-5-5` or `claude-opus-5-5`), whether Nova may move up to it by itself (on), and the most exchanges remembered (100). On the settings page, in Conversation, and used straight away, even in a conversation going on. Its prices are `usage.bigger_input_price` and `usage.bigger_output_price`, under Claude with the other usage prices. |
-| `ntfy.quiet_from`, `ntfy.quiet_until` | The night, when only the most urgent alerts are read out. |
-| `journeys.buffer_minutes`, `journeys.reminder_minutes`, `journeys.check_every_minutes`, `journeys.watch_minutes`, `journeys.change_minutes`, `journeys.heavy_minutes`, `journeys.heavy_percent`, `journeys.monthly_requests`, `journeys.distance_unit` | The minutes to spare (10), how long before the time to leave the reminder rings (5), how often traffic is looked at while a reminder waits (5), how long before leaving that looking starts (45), the move of the time to leave worth saying (5), what makes traffic heavy (5 minutes and 20%), the most journeys asked of Google in a month (3,000) and whether distances are in `miles` or `km`. All on the settings page, under Journeys. See "Journeys". |
-| `voice.speed` | How fast Nova speaks, from 0.75 to 1.5 times its usual speed. On the settings page, with a button to hear it first, and used from the next reply. |
+**How to tell it worked:** Nova starts. The file is checked as Nova starts, and a misspelt setting, one of the wrong kind or one out of its range stops it with a message that names the setting. `journalctl -u nova-backend` shows it on the brain, and `journalctl --user-unit nova-satellite` on a Pi.
+
+Almost everything is set on the brain. A satellite's own file has little beyond its brain's address, its name and its wake word.
+
+## Settings the page does not offer
+
+Each is a line here and a full comment in `config.yaml`. On the brain unless it says otherwise.
+
+**`assistant`**
+
+- `name`: leave it as Nova. Another name changes only what Claude is told it is called: every sentence, page and menu still says Nova.
+- `wake_word`: on a satellite, what it listens for. See [The wake word](wake-word.md).
+
+**`llm`**
+
+- `model`, `effort`, `max_tokens`, `max_tokens_search`, `temperature`: which Claude model answers, how hard it thinks and how long a reply may be. If you change the model, change its prices on the settings page, under Claude.
+- `timeout`, `search_timeout`, `max_retries`: how long Nova waits for Claude, and how often it tries again.
+
+**`audio`** and **`satellite`**, on a satellite
+
+- `audio.sample_rate`, `audio.pre_roll`, `audio.echo_cancellation`: the microphone's rate, how much sound from just before the wake word is kept, and whether Nova's own sound is taken out of what the microphone hears.
+- `satellite.trigger`, `satellite.press_port`: whether a wake word or a press starts a recording. The installers set these.
+
+**`backend`**
+
+- `address`, `satellite`: on a satellite, the brain's address as `name:port` and this satellite's name. Set-up writes both.
+- `port`, `model`, `fallback_model`: on the brain, the port satellites connect on and the speech models.
+
+**`spotify`**
+
+- `device_name`: the Spotify speaker music plays on. See [Music](music.md#spotify-on-a-satellite).
+
+**`settings_page`**
+
+- `port`, `allow`: the page's port, and the Tailscale logins let in. See [The brain](install/brain.md#if-something-stops-you).
+- `proxy_port`, `proxy_from`: the second port for a public address. See [The settings page](settings-page.md#at-a-public-address-through-a-reverse-proxy).
+- `repository`: where Nova's code is published, as a plain `https` address. It is what the lines in the page's Set-up section fetch a new satellite's code from, and nothing else. Update Nova never reads it: an update comes from where the brain's own code was cloned from. Change it only for a fork of your own.
+
+**`conversation`** and **`web_search`**
+
+- `conversation.history_length`: how many exchanges Nova remembers outside a conversation.
+- `web_search.max_uses`: the most searches Claude may make for one request.
+
+**`thresholds`**
+
+- `vad_threshold`, `silence_threshold`: how sure Nova must be that it is hearing speech. Raise the first if noise keeps it listening.
+- `speech_timeout`, `follow_up_timeout`, `max_follow_ups`: how long Nova waits for you to start, and to answer a question it asked, and how many questions in a row it listens after.
+
+**`timers`**
+
+- How often and how long a timer, a reminder and an alarm ring: thirteen settings, each with its comment. Read once, as Nova starts.
+
+**`sounds`** and **`wake_clips`**
+
+- `sounds.volume_step`: how much "turn it up" changes the volume.
+- `wake_clips.keep`, `wake_clips.most`: on a Pi, whether a few seconds of sound around each wake are kept for training a voice check. Off unless you turn it on, and the clips never leave the Pi. See [The wake word](wake-word.md).
+
+**`batteries`** and **`football`**
+
+- `batteries.mobile_marks`, `batteries.other_marks`: the levels a new device warns at. Each device's own are on the page.
+- `batteries.check_every`, `batteries.stale_after`, `football.check_every`, `football.stale_after`: how often each is read, and how old a reading may be.
+
+**`clean_check`**
+
+- `lyric_minimum`, `explicit_share`, `clean_share` and the five `compare_` settings: how a song is judged clean or explicit. They were set from a test on real songs: change them only with another. See [Music](music.md#keeping-clean-songs-out).
+
+**`mqtt`**
+
+- `name`: what Nova's device is called in Home Assistant. Changing it later makes a new device.
+
+## What Nova spends is shown in pounds
+
+Nova counts what each request to Claude costs in dollars, at the prices on the settings page under Claude, and shows it in pounds at "Pounds per dollar, for what Claude costs". The daily alert, "Daily spending alert, in pounds", is in pounds too.
+
+There is no setting for another currency in 1.0.0. To count in one, set "Pounds per dollar" to that currency's rate (1 for dollars), set the daily alert in it, and read "pounds" as that currency. Changing the rate changes the figure shown for past days too. Decision [0050](decisions/0050-what-nova-spends.md) has the reasons.
+
+The units Nova speaks in are British for everyone, with distances the one choice: see [What it can do](what-it-can-do.md#good-to-know).
+
+## Good to know
+
+- **A key saved by hand** is one line in `.env`, `NAME=value`, used once Nova restarts. It is easier on the page. The names are the `KEYS` list in `voice_assistant/settings_page.py`, and a satellite's password for its brain is `NOVA_BACKEND_TOKEN`.
