@@ -2612,6 +2612,22 @@ def test_music_which_stopped_by_itself_is_said_as_an_alert_is(make_session, monk
     assert wait_for(lambda: announced) and announced == ["I can't reach Navidrome, so the music has stopped."]
 
 
+@pytest.mark.parametrize("title, said", [
+    ("Homelab: 1 issue", "Homelab: 1 issue"),
+    ("homelab backup failed", "homelab backup failed"),
+    ("Homelabs compared", "Homelab: Homelabs compared"),
+])
+def test_an_alert_which_names_its_topic_already_doesnt_have_it_said_twice(make_session, title, said):
+    from voice_assistant.ntfy import Alert
+
+    session = make_session()
+    announced = []
+    session.announce = lambda message, **kwargs: announced.append(message)
+    session.alert(Alert("homelab", title, "Error 5."))
+
+    assert announced == [said]
+
+
 def test_a_routine_run_by_itself_waits_its_turn_and_is_said_as_an_announcement(brain, make_session):
     # So the wake word stops it, as it does a timer's.
     session = make_session()

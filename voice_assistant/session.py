@@ -3411,6 +3411,9 @@ class Session:
         """
         # "Send that to my phone" straight afterwards sends the whole of it.
         self.actions.last_answer = (alert.title or f"From {alert.topic}", alert.details)
+        # A title such as "Homelab: 1 issue" says where it's from already.
+        if re.match(rf"{re.escape(alert.topic)}\b", alert.headline, re.IGNORECASE):
+            return self.announce(alert.headline)
         return self.announce(f"{alert.topic.capitalize()}: {alert.headline}")
 
     def run_routine(self, routine):
