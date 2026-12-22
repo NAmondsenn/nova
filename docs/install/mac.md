@@ -115,6 +115,7 @@ Running the installer again is safe: it asks whether to keep the address, the na
 - **What Nova's permissions mean.** Nova's code lives in your own folder, so a permission you give Nova can be used by any program that runs as you, as with any app built this way.
 - **How far the Mac trusts the brain.** Update Nova on the settings page updates the Mac too, with nothing run on the Mac by hand. The code comes from your brain and runs as you, never as root. The Mac's password for the brain is kept in `~/Library/Application Support/Nova/config/.env`, which only you can read.
 - **Spotify.** Navidrome's music plays through Nova on the Mac. Spotify's does not: it plays on the Spotify speaker named in this Mac's settings, which is `Voice-Assistant` unless changed, and that is a Pi's speaker. To hear Spotify at the Mac, open the Spotify app there and add its name for this Mac to `~/Library/Application Support/Nova/config/config.yaml` as `device_name` under `spotify`, then restart Nova. The Mac's row under Satellites says which speaker Spotify plays on. [Music](../music.md) has the rest.
+- **Feishin.** Navidrome's music can play in the Feishin app on the Mac instead of in Nova itself. It is off until you switch it on: see [Feishin on a computer](../music.md#feishin-on-a-computer).
 - **Lock, sleep, shut down and restart**, said at the Mac, are done by the Mac itself. Big actions can ask for Touch ID first: see [Notifications and approvals](../notifications-and-approvals.md).
 
 ## Removing it
