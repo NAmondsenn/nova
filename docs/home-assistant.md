@@ -86,7 +86,7 @@ The brain has two devices of its own: Nova usage, with what Claude has cost, and
 
 ### What Home Assistant keeps of what you type
 
-Nothing said to Nova, and none of its answers, is sent to Home Assistant, and the two boxes always read as empty. But typing into Ask Nova or Say on Nova is an action inside Home Assistant, and Home Assistant's own recorder keeps every action with its data, the typed words included, for as long as it keeps events. To stop that, add this to Home Assistant's `configuration.yaml` and restart it:
+Nova's devices never show what you said or what Nova answered, and the two boxes always read as empty. (A request Nova hands to Assist is sent to your Home Assistant in your words, as any Assist request is.) But typing into Ask Nova or Say on Nova is an action inside Home Assistant, and Home Assistant's own recorder keeps every action with its data, the typed words included, for as long as it keeps events. To stop that, add this to Home Assistant's `configuration.yaml` and restart it:
 
 ```yaml
 recorder:
