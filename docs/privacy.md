@@ -1,0 +1,80 @@
+# Privacy: what leaves your network, and what Nova trusts
+
+This page lists every outside service Nova's code talks to, what is kept on the brain, what can reach Nova, and how far each machine trusts the next. It was written by reading the code, and it is meant to be complete: a service missing from it is a fault to report.
+
+## Before you start
+
+Two things hold for everything below.
+
+- Your voice is turned into words on the brain, and speech is made there. No recording of your voice is sent to any outside service.
+- Nova has no telemetry and no account of its own. It looks for an update only when you press Update Nova.
+
+## What leaves your network
+
+Services you run yourself (Home Assistant, Navidrome, SoulSync, an MQTT broker, your own ntfy server) are sent what their features need, at the addresses you gave. Those are yours, and are not in the table unless they pass something on.
+
+| Service | What is sent | When | What stops it |
+|---|---|---|---|
+| **Anthropic (Claude)** | The words of your request, as text. With them, every time: the date, time and time zone; your running timers and reminders; which satellite you spoke at and its room; your lights, with their names, rooms and whether they are on; the names of what is playing in the room; what Nova remembers about you, up to 100 facts; and the last few exchanges, five unless you changed it, including ones Claude was not asked about. When Claude uses one of Nova's tools, what the tool found goes back to it: calendar events, a list, what is on at home, your listening. In a conversation, the whole conversation. A plan is written by Claude from the conversation. | Every request that is not one of the everyday commands [How it works](how-it-works.md) lists | Nothing, short of leaving the Claude key out, which leaves only the everyday commands. Memory, on the settings page, shows and removes what Nova remembers. |
+| **Anthropic's web search** | Your question, to Anthropic, which runs the search | When you ask Nova to look something up | "Search the web when asked to" off, under Claude |
+| **GitHub** | A fetch of Nova's code: GitHub sees the brain's address and nothing of yours | At set-up, and at each press of Update Nova | Not updating |
+| **GitHub, for plans** | Each plan you ask Nova to write: a text file made from that conversation, pushed over ssh to the one repository you named | When a plan is written or changed | Not setting up a plans vault, under Plans |
+| **Google Calendar** | Sign-in to your own Google Cloud project; reads of your calendars and events; the events you ask Nova to add, move, rename or remove | When you ask, or a routine does | Not signing in to Google |
+| **Google Maps, through Home Assistant** | Where a journey starts and ends: a zone, the place as you said it, or, with "Travels with me", the position Home Assistant has for you | When you ask for a journey, and while a leaving-time reminder is watched | Not setting up journeys: see [Calendar and journeys](calendar-and-journeys.md) |
+| **Spotify** | Your sign-in, what you ask it to play (the words of a search), and the play, pause, skip and volume requests | With Spotify as the player | Choosing Navidrome: see [Music](music.md#choosing-a-player) |
+| **Deezer and LRCLIB, for clean songs** | The artist and title of each song judged; Deezer's 30 second previews of it are fetched | Each download as it lands, and each library check | "Keep clean songs out of the library" off, under Music. It is off on a new install. |
+| **Deezer, for Find music** | The words you type into Find music; covers are fetched from Deezer's picture hosts | Each search on the page or in Home Assistant | Not searching. The clean-songs switch does not change it. |
+| **Soulseek and others, through SoulSync** | SoulSync's own traffic. The peers a song comes from see your address. | Any download | Not setting up SoulSync |
+| **The Home Assistant app's push service** | "Nova's looking for your ...", or the text of an answer you asked to be sent to a phone or tablet. It goes by Home Assistant's own route, through Google or Apple. | When you ask Nova to ring a device or send it something | Not asking |
+| **Google Find My Device, through Home Assistant** | Nova presses that integration's buttons and reads its state. It sends Google nothing itself. | When you ask where a tracked thing is, or to ring it | Not adding the integration |
+| **ESPN and BBC Sport, through Home Assistant** | The teams and competitions you follow or ask about. The brain itself calls neither. | While you follow a team, and at each question | Not putting football in Home Assistant: see [Football](football.md) |
+| **Whatever else your Home Assistant uses** | Nova asks Home Assistant for the weather and for anything in the house. What an integration there sends out is that integration's. | When you ask | Home Assistant's own settings |
+| **ntfy** | What Nova sends your phone: reminders nobody answered, battery warnings, approval requests with what is to be approved, spending over the day's limit, leaving times, and notes that a download, a Wrapped or a restart happened | As each happens | No ntfy server set. Use a server of your own: on a public one, anyone who guesses a topic's name can read it. |
+| **A search site, from a computer** | "Search for ..." at a PC or a Mac opens Google, DuckDuckGo or Bing in that computer's browser, with your words in the address | When you ask | Not asking. "Search site for 'search for' on a computer", under Satellites, chooses the site. |
+| **Tailscale** | Tailscale carries everything between a satellite and its brain, and the settings page. What its service learns of your devices, and what an HTTPS certificate for the brain's name makes public, is Tailscale's to say: see [Tailscale](install/tailscale.md). | Always | Nothing: Nova needs it |
+
+**At set-up and at an update**, a machine also downloads: Debian's or Raspberry Pi OS's packages; Python packages from PyPI; the voice from Hugging Face; the speech models and the speech program from GitHub; the stock wake words, which the openWakeWord package fetches from its own project; raspotify's package from its own site, if you choose it on a Pi; and on a PC or a Mac one library from conda-forge. Set-up checks the voice, the speech models, the speech program, raspotify's key and that library against a fixed hash before using them.
+
+Where your phone is, and a journey from where you are, are kept out of what Claude is sent. So is what Home Assistant knows of where people and things are, addresses, apps and windows in use, notifications and batteries.
+
+## What stays on the brain
+
+All of it is in `~/.local/share/nova`, in the home of the user Nova runs as.
+
+- **What you say, and what Nova answers.** A conversation is held in memory and is gone when it ends. What reaches the disk is a plan you asked for, anything Nova remembered from it, and, only while "Keep what's said in the logs" is on, the words themselves: in the brain's log, the system journal, and at a PC or a Mac in `long-recordings.jsonl`, a record of the last 50 recordings that ran past five seconds.
+- **"Keep what's said in the logs"** is under Everything else, and is off on a new install. Turn it on while you are setting things up, and off again. The log is `logs/backend.log`; the system journal is readable by root and by the machine's log-reading groups. With the switch off the log still names songs, devices and errors.
+- **Memory.** What you asked Nova to remember, up to 100 facts, in `memory.json`.
+- **The usage record.** One line per request to Claude: when, which model, how many tokens, what kind of request and what it cost. No words.
+- **Sound.** Nova keeps no recording of you. One switch changes that, on a Pi, and is off unless you turn it on: keeping a few seconds around each wake to train a voice check. Those clips stay on the Pi: see [The wake word](wake-word.md#waking-only-for-your-voice).
+- **Home Assistant** keeps what you type into Ask Nova or Say on Nova in its own recorder: [Home Assistant](home-assistant.md#what-home-assistant-keeps-of-what-you-type) says how to stop it.
+
+[Updating and removing](updating-and-removing.md#backing-up) lists the folders on every machine.
+
+## What can reach Nova
+
+The brain listens on up to four ports.
+
+| Port | Listens on | Who gets in |
+|---|---|---|
+| 10400, for satellites | The brain itself only. `tailscale serve` passes your tailnet's connections to it. | A satellite that proves it holds its own password |
+| 8765, the settings page | The brain itself only. `tailscale serve` puts it at the brain's `https` address. | The Tailscale logins you listed |
+| The public address's port, off unless you set it | Every address of the brain's | Only the proxy's own address, and then only with the page's password. Some things are refused there whatever the login: [The settings page](settings-page.md#at-a-public-address-through-a-reverse-proxy). |
+| The clock displays' port, off unless you set it | Every address of the brain's | A clock with its key. The page is plain HTTP, so the key crosses your home Wi-Fi unencrypted: [the clock display](clock-display.md). |
+
+Nova's program on a satellite listens for nothing from the network: it connects out to its brain. raspotify, if you chose it on a Pi, is a Spotify speaker and announces itself on your Wi-Fi as one.
+
+**Tailscale is the only encryption between a satellite and its brain.** The password opens the connection and proves both ends. After that, your voice, Nova's replies and a computer's commands cross as they are, with no encryption of Nova's own. Over Tailscale nobody on the path can read them. Never carry port 10400 by anything else: not a port forward, a tunnel of your own, or a proxy.
+
+## What each machine trusts
+
+- **The brain trusts the repository its code was cloned from.** An update is whatever that repository publishes: a release, or with "Every change" any commit on its `main`. No signature is checked. [Updating](updating-and-removing.md#where-updates-come-from-and-what-is-trusted) has the rule.
+- **A satellite trusts its brain with everything its own user can do.** The brain sends each satellite its code, and that code runs as the user Nova runs as there: the Pi's user, your Windows account, your Mac login. Never as root or an administrator. Whoever controls the brain controls that much of every satellite.
+- **The brain trusts a computer's word for an approval.** A yes from a PC or a Mac is as strong as that computer's own sign-in: see [approvals](notifications-and-approvals.md#the-three-ways-to-say-yes).
+- **The brain trusts Home Assistant, and Home Assistant's administrator token is the brain's.** Anyone who can read the brain's keys can do what that token can.
+- **Install only from the repository's own address**, `https://github.com/NAmondsenn/nova`. Nothing Nova publishes is signed by a certificate your computer knows. Windows and macOS may therefore warn that Nova is from an unknown publisher, and that warning cannot tell the real Nova from a copy: where you fetched it from is the only check. [The PC](install/pc.md) and [The Mac](install/mac.md) say what each asks.
+
+## Good to know
+
+- The settings page fetches nothing from outside the brain: its fonts and scripts are the brain's own.
+- Navidrome is sent a salted hash of its password, never the password itself.
+- Removing a satellite from a machine does not stop the brain letting its password in: press Remove under Satellites as well.

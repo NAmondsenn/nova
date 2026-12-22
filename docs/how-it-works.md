@@ -17,7 +17,7 @@ They talk over [Tailscale](install/tailscale.md), a private network between your
 4. **Anything else goes to Claude**, Anthropic's model, with the list of things Nova can do. Claude either answers in words or picks one of those things, and the brain does it.
 5. **The brain makes the speech** and sends it to the satellite, which plays it.
 
-Speech to text, and text to speech, both run on the brain and nowhere else. The only part of a request that leaves your network is what goes to Claude, and what a feature you set up sends to its own service.
+Speech to text, and text to speech, both run on the brain and nowhere else. The only part of a request that leaves your network is what goes to Claude, and what a feature you set up sends to its own service: see [Privacy](privacy.md).
 
 Music, lights and the rest are other programs' jobs. Nova asks [Home Assistant](home-assistant.md) for anything in the house, and [Navidrome or Spotify](music.md) for music.
 

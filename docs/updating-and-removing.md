@@ -45,7 +45,7 @@ Two kinds of install are refused before anything moves. Following releases, a br
 
 ### Where updates come from, and what is trusted
 
-The brain takes its code from one place: the repository its own clone was made from, over git. Following releases, it moves only to a commit that is on that repository's `main`, carries a release tag there (`v` and three numbers), and says the same number in its own `VERSION` file, and only forwards. No signature is checked. Whoever can push both a commit and a tag to that repository can publish a release, and every brain following it takes that release at its next press. Each satellite then takes its code from its own brain, proved with that satellite's password. Following every change trusts the same people with any commit on `main`. Nothing runs as root by itself.
+The brain takes its code from one place: the repository its own clone was made from, over git. Following releases, it moves only to a commit that is on that repository's `main`, carries a release tag there (`v` and three numbers), and says the same number in its own `VERSION` file, and only forwards. No signature is checked. Whoever can push both a commit and a tag to that repository can publish a release, and every brain following it takes that release at its next press. Each satellite then takes its code from its own brain, proved with that satellite's password. Following every change trusts the same people with any commit on `main`. Nothing runs as root by itself. [Privacy](privacy.md#what-each-machine-trusts) says how far each machine trusts the next.
 
 ## If an update goes wrong
 
