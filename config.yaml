@@ -460,9 +460,11 @@ logging:
   log_transcripts: false
 
 home_assistant:
-  # Home Assistant's address, e.g. "http://homeassistant.local:8123". Nova signs in
-  # with a long-lived access token, as HA_TOKEN in ~/.config/nova/.env on the brain,
-  # made by a Home Assistant user of its own who is an administrator - Home Assistant
+  # Home Assistant's address with its port, e.g. "http://192.168.1.20:8123" - an IP
+  # address is the safe choice, as a name ending .local often doesn't resolve from a
+  # server or a container. Nova signs in with a long-lived access token, as HA_TOKEN
+  # in ~/.config/nova/.env on the brain, made by a Home Assistant user of its own who
+  # is an administrator - Home Assistant
   # only tells an administrator which room each device is in, which Nova's room and
   # Claude's lights need. An administrator's token can do anything in Home Assistant,
   # so it's Nova's own code which keeps it to the lights, finding and ringing your
@@ -626,15 +628,18 @@ new_music:
   days: 14
 
 mqtt:
-  # Home Assistant's MQTT broker - the Mosquitto add-on - through which Nova is a
-  # device of its own in Home Assistant, with its controls and its room there. See
-  # voice_assistant/ha_device.py. The host is Home Assistant's own address on the
-  # home network, e.g. "192.168.1.20", not its web address, which only passes on web
-  # requests. Left empty, Nova isn't in Home Assistant, and works as it does without.
+  # The MQTT broker Home Assistant uses - its Mosquitto add-on, or a broker of your
+  # own where Home Assistant has no add-ons - through which Nova is a device of its own
+  # in Home Assistant, with its controls and its room there. See docs/home-assistant.md
+  # and voice_assistant/ha_device.py. The host is the broker's address on the home
+  # network - with the add-on, Home Assistant's own, e.g. "192.168.1.20" - not Home
+  # Assistant's web address, which only passes on web requests. Left empty, Nova isn't
+  # in Home Assistant, and works as it does without.
   host: ""
   port: 1883
-  # A Home Assistant user of Nova's own, not an administrator. Its password goes in
-  # ~/.config/nova/.env as MQTT_PASSWORD.
+  # The broker's user for Nova: with the add-on, a Home Assistant user of Nova's own,
+  # not an administrator; with a broker of your own, a user made in it. Its password
+  # goes in ~/.config/nova/.env as MQTT_PASSWORD.
   username: ""
   # What Nova's device is called in Home Assistant. Its ids there come from this and
   # the machine's own name, so a second Nova is a second device. Changing it later
