@@ -2285,6 +2285,13 @@ def test_find_device_is_offered_with_home_assistant():
     assert "find_device" not in ActionExecutor().read_tools()
 
 
+def test_a_tool_which_uses_what_was_last_said_names_the_words_to_give_instead():
+    # So Claude is asked for them when it calls one before it has said what's to be sent - see LLMHandler.
+    assert ActionExecutor.last_answer_tools() == {"send_to_phone": "text"}
+    for name, words in ActionExecutor.last_answer_tools().items():
+        assert words in ActionExecutor.tools()[name].tool["parameters"]
+
+
 def _find_my(name="Galaxy Phone 9", key="phone", stop=True, tracker="home", ready=True):
     """One of HomeAssistant.find_my_devices()'s dicts."""
     return {"device": f"fm_{key}", "name": name, "play": f"button.{key}_play_sound",

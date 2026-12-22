@@ -2607,6 +2607,27 @@ def test_in_a_routines_step_what_is_done_and_the_answer_are_said_too(finding_out
     assert llm.history[0]["assistant"] == "Timer set for 20 minutes. It's Labour's."
 
 
+def test_what_goes_to_the_phone_is_the_answer_and_not_the_one_before_it(finding_out):
+    # With no words given it's what was last said which is sent. Held until the answer was in but run before it was
+    # said, that was the answer before: the wrong thing, with the chime of a success.
+    phone, words = ("send_to_phone", {}), ("send_to_phone", {"text": NEWS})
+    conversation, actions, llm, _ = finding_out(("", GET_NEWS, phone), (NEWS, words), ("", GET_NEWS, words), (NEWS,),
+                                                results={"send_to_phone": ActionResult(True, "Sent.", confirm="chime")})
+    reply = conversation.handle("what's the news, and send it to my phone")
+    assert (reply.say, reply.sounds, actions.run) == (NEWS, [CHIME], ["get_news", "send_to_phone"])
+    assert actions.params[-1] == {"text": NEWS}
+    first, second = llm.client.requests
+    assert [answer["content"] for answer in second["messages"][-1]["content"]] == [
+        "## BBC", "Not sent yet. Once you have the answer, call this again with the words to send."]
+    # Nothing is held, so nothing is said to be done.
+    assert second["system"] == first["system"]
+
+    # Given the words, it's held as anything else is.
+    conversation.handle("what's the news, and send that to my phone")
+    assert llm.client.requests[-1]["messages"][-1]["content"][1]["content"] == "The user has already been told that this is done."
+    assert actions.run.count("send_to_phone") == 2
+
+
 def test_thinking_harder_again_doesnt_do_again_what_was_done_as_it_failed(finding_out):
     # The bigger model's answer never came, so the exchange it was to replace went back, still marked as one which ran
     # nothing and could be asked again.

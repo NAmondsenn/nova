@@ -27,7 +27,7 @@ from datetime import datetime
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 import anthropic
 from anthropic import Anthropic
-from voice_assistant.actions import LET_ME_THINK, Action, bare_acknowledgement, said_in
+from voice_assistant.actions import LET_ME_THINK, Action, ActionExecutor, bare_acknowledgement, said_in
 from voice_assistant.clock import spoken_clock_time
 from voice_assistant.downloads import OFFERS
 from voice_assistant.intents import not_a_list, points_back
@@ -152,6 +152,10 @@ NEWS_SEARCH_PROMPT = (
 # answered: what does something isn't run until it has finished, as it may yet say it was all speech from a film,
 # but it's done and said to be before its own words are, so Claude neither calls it again nor speaks of it.
 HELD = "The user has already been told that this is done."
+
+# But for what would use the answer before this one, as Claude called it without the words - see
+# ActionExecutor.last_answer_tools. It isn't held.
+NOT_SENT = "Not sent yet. Once you have the answer, call this again with the words to send."
 
 # What every request ends its instructions with once something is held. In the answer above alone, Claude still
 # said what it had done half the time, for the user to hear twice.
@@ -1159,9 +1163,10 @@ class LLMHandler:
                   quiet: bool) -> Dict:
         """
         Answers every call of a response, for Claude to go on from: a read with what it gave, look_up with the
-        search, and what does something with that it's done, though it's held until Claude has finished. Claude
-        calls together what it was asked for together, and then waits for the answers: with only some of them
-        given, or the response dropped and the request asked again, it did the first thing and left the rest.
+        search, and what does something with that it's done, though it's held until Claude has finished. What needs
+        the words of the answer isn't: Claude is told to call it again with them. Claude calls together what it was
+        asked for together, and then waits for the answers: with only some of them given, or the response dropped and
+        the request asked again, it did the first thing and left the rest.
 
         Args:
             turn: What has come of the request so far, which this adds to.
@@ -1185,10 +1190,11 @@ class LLMHandler:
             # A round which attaches the search isn't counted: the last of these may call no tool, so it couldn't be used.
             # Any other is, or a model which went on calling the same things would be answered for ever.
             turn.reads += 1
-        held = self._called(turn, uses)
+        sent_later = [use for use in uses if self._needs_the_answer(use)]
+        held = self._called(turn, [use for use in uses if use not in sent_later])
         answers = []
         for use in uses:
-            answer = {"type": "tool_result", "tool_use_id": use.id, "content": HELD}
+            answer = {"type": "tool_result", "tool_use_id": use.id, "content": NOT_SENT if use in sent_later else HELD}
             if use.name == LOOK_UP["name"]:
                 answer.update(search_answer)
             elif use.name in self.read_tools:
@@ -1198,6 +1204,12 @@ class LLMHandler:
         turn.held += held
         request["messages"] += [{"role": "assistant", "content": response.content}, {"role": "user", "content": answers}]
         return self._as_it_stands(turn, request)
+
+    @staticmethod
+    def _needs_the_answer(use) -> bool:
+        """Whether a tool_use is of what sends the last answer, without the words: see ActionExecutor.last_answer_tools."""
+        words = ActionExecutor.last_answer_tools().get(use.name)
+        return words is not None and not (use.input or {}).get(words)
 
     def _called(self, turn: Turn, uses: Sequence) -> List[Action]:
         """

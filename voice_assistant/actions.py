@@ -435,7 +435,8 @@ def said_in(words: str, text: str) -> bool:
 
 def tool(description: str, needs: Union[str, Tuple[str, ...], None] = None, required: Sequence[str] = (),
          for_model: bool = True, reads: bool = False, private: bool = False, changes: bool = True,
-         not_in_routines: Optional[str] = None, **parameters: Dict[str, Any]) -> Callable:
+         not_in_routines: Optional[str] = None, last_answer: Optional[str] = None,
+         **parameters: Dict[str, Any]) -> Callable:
     """
     Declares an ActionExecutor method as a tool the model can call.
 
@@ -462,6 +463,8 @@ def tool(description: str, needs: Union[str, Tuple[str, ...], None] = None, requ
         not_in_routines: What's said in its place when a routine's step asks for it - for one which
             needs the user there, as a routine may run by itself - see routine_refusals. None for one
             a routine runs as any request does.
+        last_answer: The parameter which stands for what Nova last said when it's left out, for a tool which
+            then uses that - see last_answer_tools. None for one which doesn't.
         parameters: Each parameter's JSON schema, by name - the method's own
             keyword arguments, which it's called with.
 
@@ -471,7 +474,7 @@ def tool(description: str, needs: Union[str, Tuple[str, ...], None] = None, requ
     def declare(method: Callable) -> Callable:
         method.tool = {"description": description, "needs": needs, "required": list(required),
                        "for_model": for_model, "reads": reads, "private": private, "changes": changes,
-                       "not_in_routines": not_in_routines, "parameters": parameters}
+                       "not_in_routines": not_in_routines, "last_answer": last_answer, "parameters": parameters}
         return method
     return declare
 
@@ -860,6 +863,15 @@ class ActionExecutor:
         """
         return {name: method.tool["not_in_routines"] for name, method in cls.tools().items()
                 if method.tool["not_in_routines"]}
+
+    @classmethod
+    def last_answer_tools(cls) -> Dict[str, str]:
+        """
+        The tools which use what Nova last said unless they're given the words, each with the parameter those go
+        in. Called before Claude has its answer, one would use the answer before it - so it's asked to call it again
+        with the words, once it has them (see LLMHandler._answered).
+        """
+        return {name: method.tool["last_answer"] for name, method in cls.tools().items() if method.tool["last_answer"]}
 
     def read_tools(self) -> List[str]:
         """
@@ -3527,6 +3539,7 @@ class ActionExecutor:
         "detailed than a spoken reply. Leave text out to send exactly what you last said. "
         "Give device only when the user names one other than their phone, e.g. 'mac' or 'tablet'.",
         needs=("ntfy", "home"),
+        last_answer="text",
         text={"type": "string", "description": "What to send, written to be read."},
         title={"type": "string", "description": "A few words saying what it is, e.g. 'Pancake recipe'."},
         device={"type": "string", "description": "Which device, if not their phone, e.g. 'mac' or 'tablet'."},
