@@ -40,7 +40,7 @@ NOTHING_RINGING = {"insistent": False, "insistent_entries": [], "reminder": None
 # What start() sets afresh for each request: what was ringing as it began, how it began, and the
 # questions asked in it - kept aside by aside().
 TURN = ("ringing", "talked_over", "pressed", "ignore_lone_word", "follow_ups", "reminder_offered",
-        "reminder_answer_pending", "asked_first")
+        "reminder_answer_pending", "asked_first", "after_news")
 
 # Seconds to wait for Home Assistant's lights before asking Claude without them. Every
 # request to Claude includes the lights, so a Home Assistant which is slow or down must
@@ -229,6 +229,9 @@ class Conversation:
         # ("The microphone or the sound?"), or None. Only ever the very next thing said in the same
         # conversation answers it, so a new wake word drops it.
         self.asked_first: Union[Action, Choice, None] = None
+        # Whether the reply just given was the news, listened after for "tell me more" - which, as no
+        # question was asked, is no answer to one: what's said next is taken as after the wake word.
+        self.after_news = False
         # Earlier conversations are only remembered for a few minutes, so this
         # morning's "play that one" doesn't colour tonight's "yes".
         self.llm.forget_stale_history()
@@ -280,6 +283,11 @@ class Conversation:
         # never the model's. A question with set answers ("The microphone or the sound?") runs the
         # one said back.
         asked_first, self.asked_first = self.asked_first, None
+        # Only the turn straight after the news is heard so. It still counts towards max_follow_ups, which
+        # start() alone resets, so the microphone can't be kept open by what a television says.
+        after_news, self.after_news = self.after_news, False
+        if after_news and follow_up:
+            follow_up = False
         if asked_first is not None:
             chosen, answer = _answer_to(asked_first, text) if follow_up else (None, None)
             if answer is not None:
@@ -542,7 +550,16 @@ class Conversation:
         # after every reply anyway.
         listen_again = response_text.rstrip().endswith("?") and (self.follow_ups < self.max_follow_ups
                                                                  or self.conversing())
-        if listen_again:
+        # The news is listened after too, for more of it - not when it ends in a question, whose rules hold
+        # as they are, nor in a routine, whose next step would be taken for what's asked, nor in an open
+        # conversation, which listens after every reply anyway.
+        news = (not listen_again and bool(result.get("news")) and not in_routine and not self.conversing()
+                and self.follow_ups < self.max_follow_ups)
+        if news:
+            self.follow_ups += 1
+            self.after_news = True
+            listen_again = True
+        elif listen_again:
             self.follow_ups += 1
             # A question one of the actions asks first, answered by what's said next. Not one
             # nobody's listening for an answer to, nor one asked in a routine, whose next step

@@ -362,6 +362,96 @@ def test_in_an_open_conversation_every_question_is_listened_for():
     assert [conversation.handle("cancel it").listen_again for _ in range(3)] == [True, True, True]
 
 
+# Asking for more of the news without the wake word
+
+def _news(text="Nvidia's boss has apologised."):
+    return {**_answer(text), "news": True}
+
+
+def test_nova_listens_after_the_news():
+    conversation = _conversation(llm=FakeLLM(_news()))
+    assert conversation.handle("what's the news").listen_again is True
+
+
+def test_stop_after_the_news_is_novas_own_to_handle():
+    # What's said next isn't the answer to a question, so Nova's own commands are matched as after the wake word:
+    # as an answer, only the private tools and an open conversation's phrases would be.
+    pause = _answer("Okay.", Action("control_playback", {"action": "pause"}))
+    llm = FakeLLM(_news())
+    actions = FakeActions({"control_playback": ActionResult(True, "Paused", confirm="chime")})
+    conversation = _conversation(intents=FakeIntents({"pause the music": pause}), llm=llm, actions=actions)
+    conversation.handle("what's the news")
+    reply = conversation.handle("pause the music", follow_up=True)
+    assert actions.run == ["control_playback"] and llm.asked == ["what's the news"]
+    assert reply.sounds == [("success_chime.wav", "general")] and not reply.listen_again
+
+
+def test_a_routine_is_matched_after_the_news():
+    evening = FakeRoutines({"name": "Evening", "phrases": ["evening"], "steps": ["pause the music"]})
+    pause = _answer("Okay.", Action("control_playback", {"action": "pause"}))
+    llm = FakeLLM(_news())
+    actions = FakeActions({"control_playback": ActionResult(True, "Paused", confirm="chime")})
+    conversation = _conversation(intents=FakeIntents({"pause the music": pause}), llm=llm, actions=actions,
+                                 routines=evening)
+    conversation.handle("what's the news")
+    conversation.handle("evening", follow_up=True)
+    assert actions.run == ["control_playback"] and llm.asked == ["what's the news"]
+
+
+def test_what_is_said_after_the_news_is_asked_of_claude_when_nothing_of_novas_matches():
+    llm = FakeLLM(_news(), _news("It's about chips."))
+    conversation = _conversation(llm=llm)
+    conversation.handle("what's the news")
+    assert conversation.handle("tell me more about the first one", follow_up=True).listen_again is True
+    assert llm.asked == ["what's the news", "tell me more about the first one"]
+
+
+def test_a_question_after_the_news_is_still_a_question():
+    # Its answer is an answer: Nova's commands are only matched as they are for one, and it is counted as one.
+    pause = _answer("Okay.", Action("control_playback", {"action": "pause"}))
+    llm = FakeLLM(_news("Nvidia's boss has apologised. Want more on any of those?"), _answer("Sure."))
+    conversation = _conversation(intents=FakeIntents({"pause the music": pause}), llm=llm, max_follow_ups=1)
+    assert conversation.handle("what's the news").listen_again is True
+    conversation.handle("pause the music", follow_up=True)
+    assert llm.asked == ["what's the news", "pause the music"]
+    # The one listen was the question's, so the cap is reached and the news in the next doesn't add another.
+    llm.replies += [_news("Another.")]
+    assert conversation.handle("and the news again").listen_again is False
+
+
+def test_nova_stops_listening_after_so_many():
+    # The wake word starts the count afresh. What's said after the news counts, though matched as after one, so a
+    # television can't keep the microphone open for ever.
+    llm = FakeLLM(*[_news()] * 3)
+    pause = _answer("Okay.", Action("control_playback", {"action": "pause"}))
+    conversation = _conversation(intents=FakeIntents({"pause the music": pause}), llm=llm, max_follow_ups=2)
+    assert [conversation.handle("more", follow_up=n > 0).listen_again for n in range(3)] == [True, True, False]
+    assert conversation.follow_ups == 2
+
+
+def test_in_an_open_conversation_the_news_is_listened_after_as_every_reply_is():
+    # The conversation's own turn follows, so this one doesn't ask for another listen of its own.
+    conversation = _conversation(llm=FakeLLM(_news()), conversing=lambda: True)
+    assert conversation.handle("what's the news").listen_again is False
+
+
+def test_the_news_in_a_routine_doesnt_listen():
+    # Its next step would be taken for what was asked, and nobody is listening for it.
+    routine = FakeRoutines({"name": "Evening", "phrases": ["evening"], "steps": ["what's the news", "is it sunny"]})
+    llm = FakeLLM(_news(), _answer("It's sunny."))
+    conversation = _conversation(llm=llm, routines=routine)
+    reply = conversation.handle("evening")
+    assert not reply.listen_again and conversation.follow_ups == 0
+
+
+def test_the_wake_word_forgets_the_news_just_given():
+    # Said after one, with the wake word, it is a fresh request: the mark isn't carried into a new conversation.
+    conversation = _conversation(llm=FakeLLM(_news()))
+    conversation.handle("what's the news")
+    conversation.start()
+    assert conversation.after_news is False
+
+
 def test_in_an_open_conversation_its_end_is_heard_in_the_answer_to_a_question():
     # "That's all" said back to "Anything else?" is Nova's own to hear, as it is at any other turn.
     talk = OpenConversation(lambda: {"enabled": True})
