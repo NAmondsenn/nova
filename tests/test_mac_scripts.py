@@ -216,6 +216,13 @@ if [ "$1" = find-certificate ]; then
     printf 'SHA-256 hash: %s\nSHA-1 hash: %s\nkeychain: "%s"\n' "$(printf '%064d' 0)" "${STUB_CERT_SHA1:-1111111111111111111111111111111111111111}" "$5"
     exit 0
 fi
+if [ "$1" = list-keychains ]; then
+    list="$(dirname "$STUB_LOG")/keychains"
+    [ -f "$list" ] || printf '%s\n' "$HOME/Library/Keychains/login.keychain-db" "$HOME/Library/Keychains/his own.keychain-db" > "$list"
+    if [ "${4:-}" = -s ]; then shift 4; printf '%s\n' "$@" > "$list"; exit 0; fi
+    if [ -z "${LIST_FAILS:-}" ]; then sed 's/.*/    "&"/' "$list"; fi
+    exit 0
+fi
 if [ "$1" = -i ]; then
     while IFS= read -r line; do
         printf '%s\n' "$line" >> "$STUB_STDIN"
@@ -229,6 +236,10 @@ fi
     "codesign": r'''
 for arg in "$@"; do
     if [ "$arg" = --keychain ] && [ -n "${CODESIGN_FAILS:-}" ]; then exit 1; fi
+    if [ "$arg" = --keychain ] && [ -n "${NEEDS_LISTED:-}" ] \
+        && ! grep -qF nova-signing.keychain-db "$(dirname "$STUB_LOG")/keychains" 2> /dev/null; then
+        echo "Nova Code Signing: no identity found" >&2; exit 1
+    fi
 done
 ''',
     "openssl": r'''
@@ -568,9 +579,48 @@ def test_from_update_never_falls_back_to_ad_hoc(tmp_path):
 def test_every_codesign_that_signs_has_a_time_limit():
     # So no dialog can stall an install for ever, ad hoc or with the certificate.
     signing = [line for line in code(INSTALL).splitlines() if "codesign --force" in line]
-    assert len(signing) == 2
+    assert len(signing) == 3
     for line in signing:
         assert "limit 120 codesign --force" in line, line
+
+
+def _listed(mac):
+    """The keychains in the stand-in Mac's search list."""
+    return (mac.log.parent / "keychains").read_text().splitlines()
+
+
+@pytest.mark.parametrize("from_update", ["yes", "no"])
+def test_a_mac_which_signs_only_from_the_search_list_is_given_it_for_the_signing_alone(tmp_path, from_update):
+    # macOS 26.7 on GitHub's clean Mac: --keychain names Nova's, and codesign says "no identity
+    # found" until it is in the search list too. Every repair then rebuilt Nova.app, signed ad hoc.
+    mac = Mac(tmp_path)
+    mac.has_signing()
+    signed = mac.sign(from_update=from_update, NEEDS_LISTED="1")
+    assert signed.returncode == 0, signed.stderr
+    assert "Nova.app rebuilt, signed: certificate" in signed.stdout.splitlines()
+    assert "Warning" not in signed.stderr and not mac.adhoc.exists()
+    his = [str(mac.home / "Library/Keychains" / name) for name in ("login.keychain-db", "his own.keychain-db")]
+    assert f"security list-keychains -d user -s {' '.join(his)} {mac.keychain}" in mac.calls()
+    # His list is as it was, in its order, with a space in a name kept.
+    assert _listed(mac) == his
+
+
+def test_the_search_list_is_put_back_when_the_signing_fails_and_left_alone_when_it_cant_be_read(tmp_path):
+    mac = Mac(tmp_path / "fails")
+    mac.has_signing()
+    assert mac.sign(from_update="yes", CODESIGN_FAILS="1").returncode == 3
+    assert [os.path.basename(line) for line in _listed(mac)] == ["login.keychain-db", "his own.keychain-db"]
+    # Read as empty, putting it back would leave him with no keychain at all.
+    mac = Mac(tmp_path / "unread")
+    mac.has_signing()
+    assert mac.sign(from_update="yes", CODESIGN_FAILS="1", LIST_FAILS="1").returncode == 3
+    assert not any(call.startswith("security list-keychains -d user -s") for call in mac.calls())
+
+
+def test_a_mac_which_signs_without_it_never_has_its_search_list_changed(tmp_path):
+    mac = Mac(tmp_path)
+    assert mac.sign().returncode == 0
+    assert not any(call.startswith("security list-keychains") for call in mac.calls())
 
 
 def test_a_deploy_falls_back_to_ad_hoc_and_marks_it(tmp_path):

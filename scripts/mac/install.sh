@@ -234,7 +234,8 @@ chmod 600 "$settings"
 
 # Nova's signing certificate: a self-signed one, "Nova Code Signing", for code signing only,
 # in a keychain of Nova's own, data/signing/nova-signing.keychain-db, whose random password is
-# config/signing-password (mode 600). The keychain is never added to his search list, and
+# config/signing-password (mode 600). The keychain is in his search list only while Nova.app is
+# signed, and only on a Mac which won't sign otherwise (see sign_with_certificate), and
 # neither the login keychain nor the system's trust settings are touched. Only a deploy makes
 # them, and only when neither file is there: an update never does, as making a keychain
 # unattended could ask him something, and a Mac must never flip between two signatures. The
@@ -410,6 +411,36 @@ app_hash_for() {
 
 app_hash=$(app_hash_for "$identity")
 
+# Signs $build/Nova.app with Nova's certificate, from her keychain, which is unlocked. Some
+# Macs (macOS 26.7) find no identity in a keychain which isn't in the user's search list, though
+# codesign is told which keychain to look in. Only when that has failed is it signed again with
+# the keychain added to the list, which is put back as it was however this ends - in a subshell,
+# for its trap. A list which can't be read is left alone, as there would be nothing to put back.
+sign_with_certificate() {
+    local refused line
+    local listed=()
+    if refused=$(limit 120 codesign --force --keychain "$keychain" --sign "Nova Code Signing" \
+            "$build/Nova.app" 2>&1 < /dev/null); then
+        return 0
+    fi
+    while IFS= read -r line; do
+        # Each is said as spaces, then its path in quotes.
+        line="${line#*\"}"
+        line="${line%\"*}"
+        if [ -n "$line" ] && [ "$line" != "$keychain" ]; then listed+=("$line"); fi
+    done < <(limit 120 security list-keychains -d user < /dev/null 2> /dev/null)
+    if [ "${#listed[@]}" = 0 ]; then
+        printf '%s\n' "$refused" >&2
+        return 1
+    fi
+    (
+        trap 'limit 120 security list-keychains -d user -s "${listed[@]}" < /dev/null' EXIT
+        trap 'exit 1' HUP INT TERM
+        limit 120 security list-keychains -d user -s "${listed[@]}" "$keychain" < /dev/null || exit 1
+        limit 120 codesign --force --keychain "$keychain" --sign "Nova Code Signing" "$build/Nova.app" < /dev/null || exit 1
+    )
+}
+
 # Signs $build/Nova.app with the identity chosen, setting signed to the one it used. With the
 # certificate it unlocks the keychain, signs, and locks it again. If that fails, an update
 # returns 3, setting sign_failed, and never signs ad hoc, which would cost the grants with
@@ -419,8 +450,7 @@ signed=""
 sign_failed=no
 sign_bundle() {
     if [ "$identity" = certificate ]; then
-        if [ -f "$keychain" ] && unlock_keychain && limit 120 codesign --force --keychain "$keychain" --sign "Nova Code Signing" \
-                "$build/Nova.app" < /dev/null; then
+        if [ -f "$keychain" ] && unlock_keychain && sign_with_certificate; then
             lock_keychain
             rm -f "$adhoc_mark"
             signed=certificate

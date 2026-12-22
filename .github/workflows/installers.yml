@@ -406,38 +406,6 @@ jobs:
               echo "::notice title=The first install::$line"
           done
 
-      # Never red: what macOS says to Nova's own certificate, asked of a copy of Nova.app - as
-      # install.sh asks it, then by the certificate's fingerprint, then with Nova's keychain in the
-      # search list, then with the certificate trusted, none of which install.sh does. One notice
-      # each, as GitHub shows only ten of a step's.
-      - name: What macOS says to Nova's signing certificate
-        timeout-minutes: 5
-        run: |
-          base="$HOME/Library/Application Support/Nova"
-          keychain="$base/data/signing/nova-signing.keychain-db"
-          tell() { echo "::notice title=$1::$(printf '%s' "$2" | tr -s '\n ' '  ')"; }
-          tell "This Mac" "macOS $(sw_vers -productVersion)"
-          if [ ! -f "$keychain" ]; then tell "Signing" "There's no keychain of Nova's"; exit 0; fi
-          security unlock-keychain -p "$(cat "$base/config/signing-password")" "$keychain" || tell "Signing" "The keychain won't unlock"
-          tell "The certificate" "$(security find-identity -p codesigning "$keychain" 2>&1 || true)"
-          print=$(security find-certificate -c "Nova Code Signing" -Z "$keychain" | awk '/^SHA-1 hash:/ { print $3; exit }')
-          cp -R "$HOME/Applications/Nova.app" "$RUNNER_TEMP/Nova.app"
-          sign() { codesign --force --keychain "$keychain" --sign "$1" "$RUNNER_TEMP/Nova.app" 2>&1 && echo "signed" || true; }
-          tell "Signed as install.sh does" "$(sign "Nova Code Signing")"
-          tell "By its fingerprint" "$(sign "$print")"
-          security list-keychains -d user > "$RUNNER_TEMP/search-list.txt"
-          xargs security list-keychains -d user -s "$keychain" < "$RUNNER_TEMP/search-list.txt" || true
-          tell "In the search list" "$(sign "Nova Code Signing")"
-          tell "In the search list, by its fingerprint" "$(sign "$print")"
-          xargs security list-keychains -d user -s < "$RUNNER_TEMP/search-list.txt" || true
-          security find-certificate -c "Nova Code Signing" -p "$keychain" > "$RUNNER_TEMP/nova.pem" || true
-          trusted=$(sudo -n security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/nova.pem" 2>&1 && echo "trusted" || true)
-          tell "Trusted" "$trusted; then: $(sign "Nova Code Signing")"
-          sudo -n security remove-trusted-cert -d "$RUNNER_TEMP/nova.pem" || true
-          sudo -n security delete-certificate -c "Nova Code Signing" /Library/Keychains/System.keychain || true
-          security lock-keychain "$keychain" || true
-          rm -rf "$RUNNER_TEMP/Nova.app" "$RUNNER_TEMP/nova.pem"
-
       - name: install.sh again, as a repair, installs nothing twice
         timeout-minutes: 10
         run: |

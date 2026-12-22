@@ -1032,7 +1032,10 @@ def test_neither_takes_an_argument_so_a_password_can_never_be_given_on_a_command
     # install.sh, which the installer runs, takes a folder and two words, and neither asks for
     # the password nor writes it.
     install = (MAC / "install.sh").read_text()
-    assert "NOVA_BACKEND_TOKEN=$" not in install and "read -" not in install
+    assert "NOVA_BACKEND_TOKEN=$" not in install
+    # The one thing it reads line by line is what macOS says of the search list, never what is typed.
+    assert [line.strip() for line in install.splitlines() if "read -" in line] == ["while IFS= read -r line; do"]
+    assert "done < <(limit 120 security list-keychains" in install
 
 
 def test_stopped_part_way_it_says_so_and_leaves_no_copy_of_the_code_behind(tmp_path):
