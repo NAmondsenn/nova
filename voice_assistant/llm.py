@@ -244,7 +244,9 @@ class Turn:
         times_looked_up: How many responses which called look_up have had that answered.
         search: The web search attached for it, as the API is given it, or None.
         news: Whether that is for the news.
-        no_news: Whether Claude was told that the news can't be searched for.
+        searching_for: The ids of the calls to look_up which that is for.
+        search_before: The search it took the place of, for the news, or None.
+        no_news: Whether Claude was told that the news can't be searched for, which stays so.
         searched: Whether it has searched in what it's now saying: its last response, or the paused one
             that carries on.
         pages: The pages its searches found - see LLMHandler._pages.
@@ -260,6 +262,8 @@ class Turn:
     times_looked_up: int = 0
     search: Optional[Dict] = None
     news: bool = False
+    searching_for: Set[str] = field(default_factory=set)
+    search_before: Optional[Dict] = None
     no_news: bool = False
     searched: bool = False
     pages: List[str] = field(default_factory=list)
@@ -1247,15 +1251,20 @@ class LLMHandler:
         news = bool((call.input or {}).get("news"))
         turn.first_look_up = turn.first_look_up or call
         turn.times_looked_up += 1
+        # Not tried for again, as someone is waiting.
+        if news and turn.no_news:
+            return CANT_SEARCH
         if turn.search is None or news and not turn.news:
             try:
                 search = self._search_tool(news)
             except NoSites as e:
                 return self._no_news(turn, e)
             logger.info("Claude asked to look something up, so it goes on with the web search")
-            if turn.search is None and not quiet:
+            # Only once in a turn.
+            if not turn.searching_for and not quiet:
                 self._say_first(LET_ME_CHECK)
-            turn.search, turn.news, turn.no_news = search, news, False
+            turn.search_before, turn.search, turn.news, turn.searching_for = turn.search, search, news, set()
+        turn.searching_for |= {use.id for use in calls}
         return {"content": SEARCH_NOW}
 
     @staticmethod
@@ -1307,8 +1316,9 @@ class LLMHandler:
 
     def _ask_next(self, turn: Turn, request: Dict) -> Tuple[Dict, object]:
         """
-        Asks Claude to go on. When the sites chosen for the news all turn out to refuse the search, look_up is
-        answered that it can't be searched for after all, and Claude asked again without it.
+        Asks Claude to go on. When the sites chosen for the news all turn out to refuse the search, the look_up it
+        was for is answered that it can't be searched for after all, and Claude asked again without it - but with any
+        search there was before that, for something else, as if this had been known then.
 
         Args:
             turn: What has come of the request so far, which this adds to.
@@ -1323,13 +1333,13 @@ class LLMHandler:
             turn.search = turn.search and request["tools"][-1]
         except NoSites as e:
             cant = self._no_news(turn, e)
-            turn.search, turn.news = None, False
+            turn.search, turn.news = turn.search_before, False
             messages = [{**message, "content": [
-                {**block, **cant} if isinstance(block, dict) and block.get("content") == SEARCH_NOW else block
+                {**block, **cant} if isinstance(block, dict) and block.get("tool_use_id") in turn.searching_for else block
                 for block in message["content"]]} if isinstance(message["content"], list) else message
                 for message in request["messages"]]
             request = self._as_it_stands(turn, {**request, "messages": messages})
-            response = self._ask(request)
+            response = self._ask(request, searching=bool(turn.search))
         return request, response
 
     def _only_as_asked(self, text: str, actions: Sequence[Action]) -> List[Action]:

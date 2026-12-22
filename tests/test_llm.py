@@ -1304,6 +1304,44 @@ def test_a_look_up_beside_every_read_doesnt_go_on_for_ever(web_search, rounds):
     assert (result["response"], result["answers"]) == (llm_module.COULDNT_FIND_OUT, web_search)
 
 
+def _waiting(*tools):
+    """A response which calls the web search beside one of Nova's tools, so the search is still to be made."""
+    return _reply("I'll look.", SimpleNamespace(type="server_tool_use", id="s1", name="web_search", input={"query": "x"}),
+                  *tools, stop_reason="tool_use")
+
+
+def test_only_the_look_up_which_failed_is_changed_and_the_search_before_it_is_back():
+    # The first had been searched for and answered, and was then said to be news which couldn't be had. A search which is
+    # still waiting would be refused too, with no search attached to make it with.
+    llm, said = _news_searcher()
+    waiting = _waiting(_tool("look_up", use_id="t2", news=True))
+    llm.client = FakeClient([_reply("", _tool("look_up", use_id="t1")), waiting, _wont_be_searched(*SITES),
+                             _searched(f"It's Keir Starmer. {CANT_GET}")])
+    result = llm.process_query("who's the prime minister, and what's the news about Nvidia")
+    _, first, news, last = llm.client.requests
+    assert [_domains(request) for request in (first, news, last)] == [None, SITES, None]
+    assert [_results(message) for message in last["messages"][-3::2]] == [[("t1", SEARCH_NOW)], [("t2", CANT_SEARCH)]]
+    assert last["messages"][-2]["content"] == waiting.content
+    assert last["system"] == first["system"] and last["tools"] == first["tools"]
+    assert (result["response"], result["news"], said) == (f"It's Keir Starmer. {CANT_GET}", False, ["Let me check."])
+
+
+@pytest.mark.parametrize("again, answer, searches", [
+    ({"news": True}, CANT_SEARCH, 1),
+    # Something else may still be looked up.
+    ({}, SEARCH_NOW, 2),
+])
+def test_news_which_cant_be_had_isnt_tried_for_again_in_the_same_turn(again, answer, searches):
+    # Three refusals more might have been waited for, after another "Let me check.", though sites are left.
+    llm, said = _news_searcher(*[_wont_be_searched(site) for site in SITES[:3]], _reply("", _tool("look_up", use_id="t2", **again)),
+                               _reply(CANT_GET))
+    result = llm.process_query("what's the news about Nvidia")
+    assert _results(llm.client.requests[-1]["messages"][-1]) == [("t2", answer)]
+    assert (len(llm.client.options), said) == (searches, ["Let me check."])
+    assert (result["response"], result["news"], len(llm.news.sites())) == (CANT_GET, False, 2)
+    assert len(llm.client.requests) == 6
+
+
 def test_after_three_refusals_in_a_row_claude_is_told_the_news_cant_be_had(caplog):
     llm, _ = _news_searcher(*(_wont_be_searched(site) for site in SITES[:3]), _reply(CANT_GET))
     with caplog.at_level("WARNING"):
