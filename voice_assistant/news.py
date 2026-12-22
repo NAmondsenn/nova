@@ -33,6 +33,10 @@ FEEDS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
 }
 
 CANT_GET = "I couldn't get the news just now."
+# What Claude is told to do when there's none to be had, by the feeds or by a search (see llm.CANT_SEARCH). Given only the
+# sentence, it may well follow it with what it remembers.
+SAY_CANT_GET = f"Say \"{CANT_GET}\", and nothing else about it: never give any from memory."
+CANT_READ = f"The headlines can't be read just now. {SAY_CANT_GET}"
 NONE_ON = "No news outlets are switched on. Choose some on the settings page, under News."
 
 # Seconds one feed gets, and all of them together: a person is waiting to hear the answer.
@@ -294,7 +298,7 @@ class News:
             return {"success": False, "message": NONE_ON}
         stories = self.headlines()
         if not stories:
-            return {"success": False, "message": CANT_GET}
+            return {"success": False, "message": CANT_READ}
         # settings' limits keep this a whole number from 1 to 8.
         count = (self._settings() or {}).get("stories", 4)
         now = self._clock()

@@ -32,7 +32,7 @@ from voice_assistant.clock import spoken_clock_time
 from voice_assistant.downloads import OFFERS
 from voice_assistant.intents import not_a_list, points_back
 from voice_assistant.logging_setup import TRANSCRIPT
-from voice_assistant.news import CANT_GET, MOST_TITLE, News, plain
+from voice_assistant.news import CANT_READ, MOST_TITLE, SAY_CANT_GET, News, plain
 from voice_assistant.open_conversation import OpenConversation
 from voice_assistant import network
 from voice_assistant.usage import UsageLog, kind_of, looked_up, what_it_did
@@ -176,8 +176,7 @@ SEARCH_NOW = "You can search the web now. Search for it, then answer."
 
 # And when there's nowhere to search for the news - see NoSites - as a read which went wrong is.
 CANT_SEARCH = {
-    "content": (f"The news can't be searched for just now. Say \"{CANT_GET}\", and nothing else about it: never give any "
-                "from memory."),
+    "content": f"The news can't be searched for just now. {SAY_CANT_GET}",
     "is_error": True,
 }
 
@@ -917,7 +916,7 @@ class LLMHandler:
         rather than the sensor's own line. The last round may call no tool, and a read tool is
         never an action, so what's read is never said as it is. look_up is answered by attaching
         the web search - of only the sites chosen for it, for the news about something, and Claude
-        is told to say so (CANT_GET) when none can be searched, or that the search is switched off.
+        is told to say so (CANT_SEARCH) when none can be searched, or that the search is switched off.
 
         Whatever else that response calls does something, and is held: Claude is told that it's
         done, and it comes back with the actions of the last response, before them, once there is
@@ -1814,11 +1813,13 @@ class LLMHandler:
 
         Returns:
             The tool_result - marked as an error if the read went wrong, so Claude can say
-            so, rather than it failing the whole request.
+            so, rather than it failing the whole request, or if no headlines could be had.
         """
         try:
-            return {"type": "tool_result", "tool_use_id": use.id,
-                    "content": read(self._action_from_tool_use(use)) or "Done."}
+            said = read(self._action_from_tool_use(use)) or "Done."
+            answer = {"type": "tool_result", "tool_use_id": use.id, "content": said}
+            # Marked as the news which can't be searched for is.
+            return {**answer, "is_error": True} if said == CANT_READ else answer
         except Exception:
             logger.exception(f"Reading {use.name} for Claude failed")
             return {"type": "tool_result", "tool_use_id": use.id, "content": READ_FAILED, "is_error": True}

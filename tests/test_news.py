@@ -352,8 +352,11 @@ def test_describe():
 
 
 def test_describe_when_nothing_answers():
+    # With only the sentence to go on, Claude could put what it remembers after it.
     assert make({BBC[0]: requests.ConnectionError(), BBC[1]: b"", SKY: b"<html>", GUARDIAN[0]: feed()}
-                ).describe() == {"success": False, "message": CANT_GET}
+                ).describe() == {"success": False, "message": (
+                    "The headlines can't be read just now. Say \"I couldn't get the news just now.\", and nothing else about it: "
+                    "never give any from memory.")}
     off = {"bbc": False, "sky": False, "guardian": False, "stories": 4}
     assert make({}, off).describe() == {"success": False, "message": NONE_ON}
     assert CANT_GET == "I couldn't get the news just now."

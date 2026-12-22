@@ -20,7 +20,7 @@ from voice_assistant import llm as llm_module
 from voice_assistant.actions import Action, ActionExecutor
 from voice_assistant.home_assistant import CANT_REACH
 from voice_assistant.llm import LLMHandler
-from voice_assistant.news import CANT_GET, MOST_TITLE, News
+from voice_assistant.news import CANT_GET, MOST_TITLE, NONE_ON, News
 from voice_assistant.open_conversation import OpenConversation
 from voice_assistant.usage import UsageLog
 
@@ -893,6 +893,23 @@ def _reader_of_headlines():
 
 
 HEADLINES = "## BBC\n- Nvidia's boss apologises (2 hours ago)"
+
+
+@pytest.mark.parametrize("on, told, marked", [
+    (True, CANT_SEARCH.replace("The news can't be searched for", "The headlines can't be read"), True),
+    # Not a fault: the user switched them off, and is told where to switch them on.
+    (False, NONE_ON, False),
+], ids=["every feed failing", "every outlet off"])
+def test_headlines_which_cant_be_had_are_told_of_as_a_topics_news_is(on, told, marked):
+    def failing(url):
+        raise OSError("down")
+
+    executor = ActionExecutor(news=News(lambda: dict.fromkeys(("bbc", "sky", "guardian"), on), fetch=failing))
+    llm = _reader_of_headlines()
+    llm.client = FakeClient([_reply("", _tool("get_news", use_id="t1")), _reply(CANT_GET)])
+    llm.process_query("what's the news", read=lambda action: executor.execute(action).say)
+    answered, = llm.client.requests[1]["messages"][-1]["content"]
+    assert (answered["content"], answered.get("is_error", False)) == (told, marked)
 
 
 def test_a_look_up_is_answered_with_the_search(llm):
