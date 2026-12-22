@@ -4163,11 +4163,12 @@ def test_a_microphone_nova_muted_is_still_turned_back_on_within_the_seven_days(b
 
 def test_the_seven_days_run_out_while_nova_runs_too(brain, make, pc, monkeypatch):
     monkeypatch.setattr(satellite, "MIC_LOOK_EVERY", 0.02)
-    monkeypatch.setattr(satellite, "MIC_OWED_FOR", 0.3)
     owed_since(0)
     made = pressable(brain, make)
     time.sleep(0.1)
     assert made._mic_devices == ["headset"]
+    # They run out only now it has been seen owed, however long the satellite took to start.
+    monkeypatch.setattr(satellite, "MIC_OWED_FOR", 0.05)
     assert wait_for(lambda: not os.path.exists(satellite.MIC_MUTE_FILE))
     assert made._mic_devices == []
 
