@@ -63,13 +63,16 @@ test("the groups and sections are in the contract's order", () => {
   assert.equal(List.GROUPS.map((group) => `${group.id}:${group.name}`).join(" "), "now:Now home:Home daily:Daily nova:Nova");
   assert.equal(
     List.SECTIONS.map((section) => section.id).join(" "),
-    "status music clock devices batteries displays journeys football calendars routines satellites setup approvals updates sound claude conversation plans notifications memory keys else",
+    "status music clock devices batteries displays journeys football news calendars routines satellites setup approvals updates sound claude conversation plans notifications memory keys else",
   );
   const section = (id) => List.SECTIONS.find((one) => one.id === id);
   assert.equal(section("status").name, "Status");
   assert.equal(section("clock").name, "Timers and alarms");
   assert.equal(section("journeys").icon, "i-car");
   assert.equal(section("journeys").group, "daily");
+  assert.equal(section("news").name, "News");
+  assert.equal(section("news").icon, "i-news");
+  assert.equal(section("news").group, "daily");
   assert.equal(section("satellites").group, "nova");
   assert.equal(section("else").name, "Everything else");
   assert.equal(section("else").icon, "i-settings");
@@ -90,6 +93,7 @@ test("every key start in the table belongs to its section and sub-heading", () =
     ["display.brightness", "displays", null],
     ["journeys.cap", "journeys", null],
     ["football.teams", "football", null],
+    ["news.sites", "news", null],
     ["voice.speed", "sound", "Voice"],
     ["sounds.chime", "sound", "Sounds"],
     ["thresholds.wake", "sound", "Listening"],

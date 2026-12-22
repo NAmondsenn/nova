@@ -512,6 +512,42 @@ def test_the_minutes_before_kick_off_are_on_the_page_and_used_straight_away(file
     assert running.section("football")["kickoff_minutes"] == 30
 
 
+def test_the_news_settings_are_on_the_page_in_a_section_of_their_own_and_used_straight_away(files):
+    page, running = _running(files)
+    settings = {s["key"]: s for s in page.state()["settings"]}
+    assert {key for key in settings if key.startswith("news.")} == {
+        "news.bbc", "news.sky", "news.guardian", "news.stories", "news.sites"}
+    assert settings["news.sites"]["help"] == "Blank for any site; some, such as the BBC, don't allow it"
+    assert settings["web_search.enabled"]["help"] == "About a penny a search"
+    assert (settings["news.stories"]["min"], settings["news.stories"]["max"]) == (1, 8)
+    with open(os.path.join(page_module.WEB_FOLDER, "settings_list.js")) as file:
+        script = file.read()
+    assert re.search(r'id: "news", name: "News", group: "daily", icon: "i-news", starts: \["news\."\]', script)
+    assert script.index('id: "football"') < script.index('id: "news"') < script.index('id: "calendars"')
+    assert page.save_settings({"news.sky": False, "news.stories": "6"}, LOGIN)["success"]
+    assert (running.section("news")["sky"], running.section("news")["stories"]) == (False, 6)
+
+
+def test_the_sites_for_a_topics_news_are_saved_as_a_list_whatever_the_spacing(files):
+    page, running = _running(files)
+    assert page.save_settings({"news.sites": " npr.org ,  pbs.org,, cnn.com, "}, LOGIN)["success"]
+    assert running.section("news")["sites"] == ["npr.org", "pbs.org", "cnn.com"]
+    # Blank means any site, and is a list with nothing in it, not a blank name.
+    assert page.save_settings({"news.sites": ""}, LOGIN)["success"]
+    assert running.section("news")["sites"] == []
+    assert page.save_settings({"news.sites": " , "}, LOGIN)["success"]
+    assert running.section("news")["sites"] == []
+
+
+def test_a_site_with_http_in_front_is_refused_with_the_reason(files):
+    page, running = _running(files)
+    assert page.save_settings({"news.sites": "npr.org"}, LOGIN)["success"]
+    refused = page.save_settings({"news.sites": "https://bbc.co.uk"}, LOGIN)
+    assert not refused["success"]
+    assert "should be up to 60 site names such as bbc.co.uk, without http://" in refused["message"]
+    assert running.section("news")["sites"] == ["npr.org"]
+
+
 def test_soulsyncs_key_is_saved_and_never_shown(files):
     page = _page()
     assert "SOULSYNC_API_KEY" in {key["name"] for key in page.state()["keys"]}
@@ -1756,7 +1792,12 @@ def test_the_safe_settings_are_on_the_page(files):
         "sounds.listening_enabled": ("The blip when Nova's listening", NOW),
         "sounds.chime_enabled": ("The chime for done", NOW),
         "sounds.reminder_enabled": ("The sound before alerts and warnings", NOW),
-        "web_search.enabled": ("Search the web when asked to", NOW),
+        "web_search.enabled": ("Search the web when it needs to", NOW),
+        "news.bbc": ("Headlines from the BBC", NOW),
+        "news.sky": ("Headlines from Sky News", NOW),
+        "news.guardian": ("Headlines from the Guardian", NOW),
+        "news.stories": ("Most stories when you ask for the news", NOW),
+        "news.sites": ("Sites searched for a topic's news, separated by commas", NOW),
         "conversation.history_max_age": ("Seconds Nova remembers what was just said", NOW),
         "spotify.pause_while_speaking": ("Pause Spotify while Nova talks", NOW),
         "mqtt.host": ("Home Assistant's MQTT host", LATER),
@@ -2968,6 +3009,9 @@ def test_what_a_label_alone_doesnt_say_is_a_help_line_of_its_own_and_not_in_brac
         "computer.home_network": ("Home network, for telling when a computer is away", "Blank for the brain's own"),
         "thresholds.voice_check": ("How sure Nova must be it's your voice", "0 for no check"),
         "settings_page.address": ("This page's address", "For links in notifications and the computer apps' menu"),
+        "news.sites": ("Sites searched for a topic's news, separated by commas",
+                       "Blank for any site; some, such as the BBC, don't allow it"),
+        "web_search.enabled": ("Search the web when it needs to", "About a penny a search"),
         "updates.follow": ("Updates follow", "Every change brings work in progress too"),
         "usage.daily_limit": ("Daily spending alert, in pounds", "0 for none"),
         "wrapped.yearly_month": ("Month the yearly one is ready, on the 1st", "12 for December"),

@@ -168,7 +168,7 @@ const AWAITED = {
     { list: "own-routines", hides: ["new-routine"] },
     { list: "updates-machines", hides: ["update-now"] },
     // The sections which hold only settings.
-    ...["journeys", "claude", "conversation", "plans", "notifications", "else"].map((id) => ({ note: `${id}-awaiting` })),
+    ...["journeys", "news", "claude", "conversation", "plans", "notifications", "else"].map((id) => ({ note: `${id}-awaiting` })),
   ],
   music: [{ note: "music-awaiting", hides: ["music"] }],
   clean: [{ note: "clean-awaiting", shows: ["clean-title"] }],

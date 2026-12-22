@@ -30,6 +30,7 @@
     { id: "displays", name: "Clock displays", group: "home", icon: "i-display", starts: ["display."] },
     { id: "journeys", name: "Journeys", group: "daily", icon: "i-car", starts: ["journeys."] },
     { id: "football", name: "Football", group: "daily", icon: "i-football", starts: ["football."] },
+    { id: "news", name: "News", group: "daily", icon: "i-news", starts: ["news."] },
     { id: "calendars", name: "Calendars and lists", group: "daily", icon: "i-calendar", starts: [] },
     { id: "routines", name: "Routines", group: "daily", icon: "i-routine", starts: [] },
     { id: "satellites", name: "Satellites", group: "nova", icon: "i-microphone", starts: ["computer."] },
@@ -289,6 +290,8 @@
       return { text: keys ? `${keys.set} of ${keys.total} set` : "" };
     },
     // Everything else is a place to look in, not a state to show.
+    // Only settings, which the section shows itself, so there's no line to add.
+    news: () => ({ text: "" }),
     else: () => ({ text: "" }),
   };
 
