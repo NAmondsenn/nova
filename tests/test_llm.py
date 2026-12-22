@@ -1319,6 +1319,16 @@ def _waiting(*tools):
                   *tools, stop_reason="tool_use")
 
 
+def test_a_search_always_beside_something_to_do_doesnt_go_on_for_ever(llm):
+    llm.client = FakeClient([_reply("", _tool("look_up"))] + [_waiting(_tool("set_timer", duration_seconds=60))] * 12)
+    result = llm.process_query("set a timer, and who won")
+    # Two rounds after the look-up, as for reading. The second may still call tools, as a search is waiting for it.
+    assert len(llm.client.requests) == 4 and "tool_choice" not in llm.client.requests[-1]
+    # The timer is only set once, and what Claude said of looking is no answer.
+    assert (result["response"], len(result["actions"]), result["answers"]) == (llm_module.COULDNT_FIND_OUT, 1, True)
+    assert llm.history[-1]["reads"][0]["answer"]["content"] == "Nothing was read on the web."
+
+
 def test_only_the_look_up_which_failed_is_changed_and_the_search_before_it_is_back():
     # The first had been searched for and answered, and was then said to be news which couldn't be had. A search which is
     # still waiting would be refused too, with no search attached to make it with.

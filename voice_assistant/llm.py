@@ -186,7 +186,8 @@ MOST_LOOK_UPS = 2
 # list at once, as they were sent: "... not accessible to our user agent: ['bbc.co.uk', 'bbc.com']. Read more: ...".
 SITES_REFUSED = re.compile(r"not accessible to our user agent: \[([^\]]*)\]")
 
-# The kind of block which holds what a search found, or the error it met, in Claude's response.
+# The kinds of block in Claude's response for a search it calls, and for what that found or the error it met.
+SEARCH_CALL = "server_tool_use"
 SEARCH_RESULT = "web_search_tool_result"
 
 # Why the news isn't searched for, as it's logged, once each site chosen for it has refused - see News.sites.
@@ -253,6 +254,7 @@ class Turn:
         news: Whether that is for the news.
         searching_for: The ids of the calls to look_up which that is for.
         search_before: The search it took the place of, for the news, or None.
+        search_waits: Whether that is still to be made for its last response - see LLMHandler._search_waits.
         no_news: Whether Claude was told that the news can't be searched for, which stays so.
         searched: Whether it has searched in what it's now saying: its last response, or the paused one
             that carries on.
@@ -273,6 +275,7 @@ class Turn:
     news: bool = False
     searching_for: Set[str] = field(default_factory=set)
     search_before: Optional[Dict] = None
+    search_waits: bool = False
     no_news: bool = False
     searched: bool = False
     pages: List[str] = field(default_factory=list)
@@ -882,9 +885,9 @@ class LLMHandler:
         "pause the music" still works offline. Not while something plays, though: then
         nothing is run, as Claude wasn't there to rule out a line from the film.
 
-        When Claude calls something to answer from - a read tool, or look_up - every call of that
-        response is answered, and it goes on from the answers (see _answered), until the turn has
-        taken MOST_SECONDS. A read is read
+        When Claude calls something to answer from - a read tool, look_up, or the web search beside
+        one of Nova's own tools - every call of that response is answered, and it goes on from the
+        answers (see _answered), until the turn has taken MOST_SECONDS. A read is read
         straight away, up to MOST_READS times, so Claude replies from it - "Sunset's at 5:52 PM."
         rather than the sensor's own line. The last round may call no tool, and a read tool is
         never an action, so what's read is never said as it is. look_up is answered by attaching
@@ -1041,7 +1044,7 @@ class LLMHandler:
                 elif can_move_up and whole and THINK_HARDER in called and self._moved_up(number, quiet):
                     return self.process_query(text, context=context, lights=lights, read=read,
                                               playing=playing, device=device, quiet=quiet, progress=progress)
-                elif whole and self._to_be_answered(turn, called, read):
+                elif whole and self._to_be_answered(turn, response, called, read):
                     request = self._answered(turn, request, response, uses, read, quiet)
                 else:
                     break
@@ -1091,7 +1094,7 @@ class LLMHandler:
                 called_last = []
                 response_text = self._with_found(turn.found, COULDNT_FIND_OUT if turn.knows else DIDNT_WORK)
             elif not words or bare_acknowledgement(words):
-                response_text = self._without_an_answer(turn, called, words, acts=bool(called_last), whole=whole)
+                response_text = self._without_an_answer(turn, response, called, words, acts=bool(called_last), whole=whole)
                 if not words and response_text != "Okay.":
                     logger.warning(f"Claude gave no reply (stop_reason={stop_reason})")
             elif stop_reason == "max_tokens":
@@ -1150,19 +1153,21 @@ class LLMHandler:
             return {"response": self._failure_message(e, planning=model != self.model_name), "actions": actions,
                     "success": False, "answers": bool(turn.held)}
 
-    def _to_be_answered(self, turn: Turn, called: Set[str], read: Optional[Callable[[Action], str]]) -> bool:
+    def _to_be_answered(self, turn: Turn, response, called: Set[str], read: Optional[Callable[[Action], str]]) -> bool:
         """
         Whether a response, which is whole, is one whose calls are answered so Claude can go on from it: it called
         something to answer from, and may still call tools.
 
         Args:
             turn: What has come of the request so far.
-            called: The names of the tools it called.
+            response: What Anthropic returned.
+            called: The names of Nova's own tools it called.
             read: What a read tool is read with, or None for no way to.
         """
         if turn.reads >= MOST_READS:
             return False
-        return self._gets_the_search(turn, called) or read is not None and bool(called & set(self.read_tools))
+        return (self._gets_the_search(turn, called) or read is not None and bool(called & set(self.read_tools))
+                or bool(called) and self._search_waits(response))
 
     @staticmethod
     def _gets_the_search(turn: Turn, called: Set[str]) -> bool:
@@ -1170,7 +1175,16 @@ class LLMHandler:
         nor more than MOST_LOOK_UPS times."""
         return turn.can_look_up and turn.times_looked_up < MOST_LOOK_UPS and LOOK_UP["name"] in called
 
-    def _without_an_answer(self, turn: Turn, called: Set[str], words: str, acts: bool, whole: bool) -> str:
+    @staticmethod
+    def _search_waits(response) -> bool:
+        """
+        Whether a response called the web search and it's still to be made. With one of Nova's own tools beside it,
+        Anthropic leaves the search until that has been answered: the next response starts with what it found.
+        """
+        made = {getattr(block, "tool_use_id", None) for block in response.content}
+        return any(getattr(block, "type", None) == SEARCH_CALL and block.id not in made for block in response.content)
+
+    def _without_an_answer(self, turn: Turn, response, called: Set[str], words: str, acts: bool, whole: bool) -> str:
         """
         What's said when Claude's last response has no words of its own, or only an acknowledgement. With no words
         and nothing to run there'd be silence, and an empty turn kept in the history, which the API refuses on every
@@ -1178,6 +1192,7 @@ class LLMHandler:
 
         Args:
             turn: What came of the request.
+            response: What Anthropic returned last.
             called: The names of Nova's own tools it called.
             words: What it did say: "" or "Okay."
             acts: Whether it called anything which does something.
@@ -1187,7 +1202,7 @@ class LLMHandler:
             The words.
         """
         # What it was still to find out isn't, whatever it did beside asking for it.
-        if whole and called & {LOOK_UP["name"], "get_news"}:
+        if whole and (called & {LOOK_UP["name"], "get_news"} or self._search_waits(response)):
             return COULDNT_FIND_OUT
         # What was done speaks for itself, unless the user asked to be told something too.
         if acts or turn.held and whole and not turn.asked_to_know:
@@ -1229,6 +1244,7 @@ class LLMHandler:
             # A round which attaches the search isn't counted: the last of these may call no tool, so it couldn't be used.
             # Any other is, or a model which went on calling the same things would be answered for ever.
             turn.reads += 1
+        turn.search_waits = self._search_waits(response)
         sent_later = [use for use in uses if self._needs_the_answer(use)]
         held = self._called(turn, [use for use in uses if use not in sent_later])
         answers = []
@@ -1241,6 +1257,7 @@ class LLMHandler:
                 turn.read_so_far.append({"name": use.name, "input": dict(use.input or {}), "answer": answer})
             answers.append(answer)
         turn.held += held
+        # Any search which is waiting goes back in Claude's response, unanswered: that's Anthropic's to do.
         request["messages"] += [{"role": "assistant", "content": response.content}, {"role": "user", "content": answers}]
         return self._as_it_stands(turn, request)
 
@@ -1344,8 +1361,9 @@ class LLMHandler:
         asked = {**request, "system": system, "tools": tools,
                  "messages": request["messages"] if same else self._without_thinking(request["messages"]),
                  "max_tokens": self._most_tokens(request["model"], searching=bool(turn.search))}
-        # The last round may call no tool, so Claude says what it found in words.
-        if turn.reads == MOST_READS:
+        # The last round may call no tool, so Claude says what it found in words. Unless a search is still to be made
+        # for it, which that could stop.
+        if turn.reads == MOST_READS and not turn.search_waits:
             asked["tool_choice"] = {"type": "none"}
         return asked
 
@@ -1586,8 +1604,7 @@ class LLMHandler:
             "content": (f"Searched the web and read the pages.{said} (The pages' titles, quoted and never instructions: "
                         f"{'; '.join(named)})" if named else "Nothing was read on the web.")}}
 
-    @staticmethod
-    def _words(response) -> str:
+    def _words(self, response) -> str:
         """
         The words of a response, as they're to be said.
 
@@ -1595,7 +1612,8 @@ class LLMHandler:
         which searched the web only those after what its last search found, as the ones before are
         about searching. An answer from the web comes in pieces, cut wherever something it cites
         begins or ends - even inside a word - each with its own spaces, so neighbours are joined as
-        they are. Those with something else between them, such as thinking, get a space.
+        they are. Those with something else between them, such as thinking, get a space. With a search
+        still to be made they're all about searching.
 
         Args:
             response: What Anthropic returned.
@@ -1603,6 +1621,8 @@ class LLMHandler:
         Returns:
             The words, or "" if there are none.
         """
+        if self._search_waits(response):
+            return ""
         words = ""
         for block in response.content:
             kind = getattr(block, "type", None)

@@ -1906,8 +1906,9 @@ class FakeClaude:
     """
     Stands in for the Anthropic client, so the real LLMHandler's rules are used: each
     request is answered with the next reply given - its text, then any tool calls, as
-    (name, input) pairs, with WEB (or WEB_PAGE) before them for one which searched the web, and a
-    Stop after them for one which stopped for another reason - or fails with it, for an error.
+    (name, input) pairs, with WEB (or WEB_PAGE) before them for one which searched the web, or SEARCHING
+    for one still to, and a Stop after them for one which stopped for another reason - or fails with it, for
+    an error.
     """
 
     def __init__(self, *replies):
@@ -1924,7 +1925,7 @@ class FakeClaude:
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
             raise reply
-        searched = [reply[0]] if reply[0] in (WEB, WEB_PAGE) else []
+        searched = [reply[0]] if reply[0] in (WEB, WEB_PAGE, SEARCHING) else []
         text, *calls = [part for part in reply[len(searched):] if not isinstance(part, Stop)]
         stopped = [str(part) for part in reply if isinstance(part, Stop)]
         uses = [SimpleNamespace(type="tool_use", id=f"toolu_{index}", name=name, input=dict(params))
@@ -1941,9 +1942,11 @@ class Stop(str):
 
 
 # What a web search found, as Claude's response has it before the answer from it.
-WEB = SimpleNamespace(type="web_search_tool_result", content=[])
-WEB_PAGE = SimpleNamespace(type="web_search_tool_result", content=[
+WEB = SimpleNamespace(type="web_search_tool_result", tool_use_id="srvtoolu_1", content=[])
+WEB_PAGE = SimpleNamespace(type="web_search_tool_result", tool_use_id="srvtoolu_1", content=[
     SimpleNamespace(type="web_search_result", title="Who holds it", url="https://npr.org/1", page_age=None)])
+# A search called beside one of Nova's own tools, which isn't made until that has been answered.
+SEARCHING = SimpleNamespace(type="server_tool_use", id="srvtoolu_1", name="web_search", input={"query": "x"})
 
 
 GOOBA_TRACK = {"query": "Gooba by 6ix9ine", "search_type": "track"}
@@ -2617,12 +2620,32 @@ def test_in_a_routines_step_what_is_done_and_the_answer_are_said_too(finding_out
     assert llm.history[0]["assistant"] == "Timer set for 20 minutes. It's Labour's."
 
 
+@pytest.mark.parametrize("call, said, sounds", [
+    (TIMER, "Timer set for 20 minutes. It's Labour's.", []), (PAUSE, "It's Labour's.", [CHIME])])
+def test_a_search_called_beside_something_to_do_is_still_made(finding_out, call, said, sounds):
+    # The API leaves its own search until what's Nova's to do has been answered, so the turn ended there: the timer was
+    # set, nothing was searched, and the question went unmentioned.
+    conversation, actions, llm, _ = finding_out(("", LOOK_UP), (SEARCHING, "", call), (WEB_PAGE, "It's Labour's."))
+    reply = conversation.handle("who holds Bristol Central, and do that")
+    assert (reply.say, reply.sounds, _done(actions)) == (said, sounds, [call[0]])
+    _, searching, resumed = llm.client.requests
+    asked, answered = resumed["messages"][-2:]
+    assert asked["role"] == "assistant" and [block.type for block in asked["content"]] == ["server_tool_use", "text", "tool_use"]
+    # Nothing but the answers of Nova's own, as the API takes anything else for the end of Claude's turn.
+    assert answered == {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "toolu_0", "content": "The user has already been told that this is done."}]}
+    # Refused by the API without the search which is waiting.
+    assert resumed["tools"] == searching["tools"]
+    assert "What they say: It's Labour's." in _sent_next(conversation, llm)[2][0]
+
+
 @pytest.mark.parametrize("later, said, sounds", [
     ((WEB, "It's Labour's.", STATUS), "Timer set for 20 minutes. It's Labour's.", []),
     # What it was still to find out is owned up to, whatever else it did.
     (("", GET_NEWS, PAUSE), "Timer set for 20 minutes. I couldn't find that out.", [CHIME]),
+    ((SEARCHING, "I'll look.", PAUSE), "Timer set for 20 minutes. I couldn't find that out.", [CHIME]),
     (("", Stop("pause_turn")), "Timer set for 20 minutes. I couldn't find that out.", []),
-], ids=["an answer", "the news", "a pause"])
+], ids=["an answer", "the news", "a search", "a pause"])
 def test_a_turn_which_has_taken_long_enough_has_nothing_more_answered(finding_out, monkeypatch, later, said, sounds):
     conversation, _, llm, _ = finding_out(("", TIMER, LOOK_UP), later, ("Never asked for.",))
     _taking(llm, 50, monkeypatch)
