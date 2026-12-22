@@ -6,7 +6,7 @@
 
 1. **"Longest request" goes on the page now, with its default going from 10 seconds to 15: yes** (decision 11). The user's decision 7 puts the listening settings - wake sensitivity and the speech timeouts - with the false-wake work, but this one is different. It's the most one request can last, and today it's fixed at 10 seconds on the satellite, whatever the brain's setting says. 0008's lists make long requests likelier ("eggs, milk, bread, butter and ..."). It changes nothing about how Nova hears, only how long Nova keeps listening to someone who's still talking.
 
-**Context.** The review of 23 October (`audit-settings.md`) found that the page covers the everyday controls well, and that its security is sound. But:
+**Context.** The review of 23 October found that the page covers the everyday controls well, and that its security is sound. But:
 - every saved setting restarts the brain. Nova is deaf for about half a minute, and Claude's conversation is lost. That's so even for a setting that's tuned by trying, such as how long a pause ends what's being said;
 - there's no Stop. Quieting a ringing alarm from the page means deleting it, and a repeating alarm loses tomorrow's too;
 - settings are checked only for their kind. "11pm" is saved as the start of the night, and quietly replaced with 23:00 at the next start;

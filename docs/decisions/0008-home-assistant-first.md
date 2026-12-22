@@ -7,7 +7,7 @@
 1. **One small new library on the brain, `websocket-client`: yes.** It reads Home Assistant's entity registry. Only the registry has each thing's other names ("main light" for Bedroom Light) and whether it's exposed to Assist; the REST API and templates have neither. So Claude is told the lights' other names (7), Claude can run exposed scripts when Assist misses the wording (4), lists answer to their other names in Home Assistant (12), and the guard asks Assist what a sentence would act on (14). It's pure Python, has no dependencies of its own, and runs only on the brain. It's pinned in `requirements-backend.txt` and audited weekly like the others.
 2. **The calendar comes straight from Google, not through Home Assistant:** "the voice assistant should still pull callendar straight from google, rather than ha -> google". Adding events goes straight to Google too (10, 11). It's the one exception to rule 3 here, and it's the user's.
 
-**Context.** The review of 23 October (`audit-ha.md`) found that Nova finds everything it uses in Home Assistant by itself, but can reach very little of it. Only sentences ending in "light" or "lamp" go to Assist. Claude's only Home Assistant tools are the lights and reading the calendar. So "pause the TV", "run goodnight", "is Navidrome up?", "where's my phone?", "put milk on my shopping list" and "turn off my PC" all end up with Claude. Claude can't do any of them, and offline they fail outright.
+**Context.** The review of 23 October found that Nova finds everything it uses in Home Assistant by itself, but can reach very little of it. Only sentences ending in "light" or "lamp" go to Assist. Claude's only Home Assistant tools are the lights and reading the calendar. So "pause the TV", "run goodnight", "is Navidrome up?", "where's my phone?", "put milk on my shopping list" and "turn off my PC" all end up with Claude. Claude can't do any of them, and offline they fail outright.
 
 Home Assistant (2026.10.2) has, from the inventory taken that day and the user's changes since:
 - four to-do lists: `todo.shopping_list` "Shopping list", `todo.todo_long` (renamed "todo" today, and the main one), `todo.notepad` "notepad" and `todo.uni_work` "uni-work";
@@ -210,7 +210,7 @@ The user's standing rules apply, especially two:
 **Not goals.**
 - Claude working switches, fans or media players itself. Assist does that, for what's exposed.
 - Changing or deleting calendar events, or deleting list items, by voice.
-- Spotify, or Nova's timers and alarms, through Home Assistant. They stay as `audit-ha.md` recommends.
+- Spotify, or Nova's timers and alarms, through Home Assistant. They stay as that review recommended.
 - The listening settings and false wakes (the user's decision 7), and splitting `clock.py` (decision 11).
 - Anything on the satellite.
 - New services (rule 5).

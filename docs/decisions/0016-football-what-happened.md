@@ -41,7 +41,7 @@ What a look on 16 November showed, all read-only:
 
    The tool's words tell Claude to say what happened in a match only from what Home Assistant gave it, as it does the rest, never from memory, and that Home Assistant's football has no yellow cards; to say a mistake cost a game only where one of ESPN's notes says what happened, though a late winner or equaliser may be worked out from the minutes and the score; and to say a score as "Spain 2, England 3" or in words, and never to write digits joined by a dash, a formation as well as a score.
 
-5. **Built and deployed as rounds one and two were:** a branch on each side from what is live (`football-3` from b9c969d, `football-ask-3` from f50aa1c), each task reviewed on Opus, Home Assistant first on the user's named job.
+5. **Built and deployed as rounds one and two were:** a branch on each side from what is live (`football-3` in Nova's, `football-ask-3` in Home Assistant's), each task reviewed on Opus, Home Assistant first on the user's named job.
 
 **The contract, round three.** Rounds one and two stand, with these additions, word for word the same in both plans:
 
