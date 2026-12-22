@@ -1,0 +1,79 @@
+# Football: the followed teams' fixtures, live scores and results from ESPN's free feed (no key; unofficial,
+# so it can change). scripts/football.py does the fetching and keeps a small cache beside itself.
+# The followed teams are the text helper below: names or ESPN ids, separated by commas.
+# The card in football.jinja shows their matches today and tomorrow, and each team's next within a fortnight; a match
+# called off today or tomorrow is there too, with its word (Postponed), though it is not live, not among the soon lines
+# and not the next kick-off (Football soon, which counts the rows, counts it).
+# Nova reads the same sensors.
+# Nova asks the script one-off questions through shell_command.football_ask, further down.
+input_text:
+  football_teams:
+    name: Football teams
+    icon: mdi:soccer
+    max: 255
+
+command_line:
+  # Polled every minute, but the script only goes to ESPN that often while a match is on or about to start
+  - sensor:
+      name: Football teams
+      unique_id: football_teams
+      icon: mdi:soccer
+      command: >-
+        python3 /config/scripts/football.py --tz {{ now().tzinfo }}
+        --teams '{{ states('input_text.football_teams') | replace("'", "") }}'
+        --card-days=14
+      value_template: "{{ value_json.count }}"
+      # checked is the time of the run: it changes every run, so Home Assistant writes the sensor each minute
+      # even when nothing else has, and the sensor's age shows when the script last answered
+      json_attributes: [checked, live, next_kickoff, soon, rows, teams, unknown, stale, trimmed, error]
+      unit_of_measurement: teams
+      scan_interval: 60
+      command_timeout: 45
+
+# One football question for Nova, answered by the same script: a team, a competition's matches, a table, who is
+# left in a cup, a team's line-ups or what happened in a team's match. Nothing polls it. The fields are what, name,
+# date (YYYYMMDD), days and against (a team's name, with what = match: the last time the two played, back five seasons)
+shell_command:
+  football_ask: >-
+    python3 /config/scripts/football.py --tz {{ now().tzinfo }}
+    --teams='{{ states('input_text.football_teams') | replace("'", "") }}'
+    --ask='{{ what | default('') | replace("'", "") }}'
+    --name='{{ name | default('') | replace("'", "") }}'
+    --date='{{ date | default('') | replace("'", "") }}'
+    --days='{{ days | default(1) | replace("'", "") }}'
+    --against='{{ against | default('') | replace("'", "") }}'
+
+template:
+  - binary_sensor:
+      # On while a followed team is playing
+      - name: Football live
+        unique_id: football_live
+        icon: mdi:soccer
+        state: "{{ state_attr('sensor.football_teams', 'live') | int(0) > 0 }}"
+  - sensor:
+      - name: Football next match
+        unique_id: football_next_match
+        icon: mdi:calendar-clock
+        device_class: timestamp
+        state: "{{ state_attr('sensor.football_teams', 'next_kickoff') }}"
+        availability: "{{ state_attr('sensor.football_teams', 'next_kickoff') is not none }}"
+      # How many matches the football card holds: the followed teams' matches today and
+      # tomorrow, and each team's next within the fortnight (--card-days above). A dashboard can show the card only while this is above 0
+      - name: Football soon
+        unique_id: football_soon
+        icon: mdi:soccer
+        unit_of_measurement: matches
+        state: "{{ (state_attr('sensor.football_teams', 'rows') or []) | length }}"
+
+automation:
+  - id: football_refresh
+    alias: Football refresh
+    description: Runs the football sensor again as soon as the followed teams are changed, not at its next poll
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id: input_text.football_teams
+    actions:
+      - action: homeassistant.update_entity
+        target:
+          entity_id: sensor.football_teams

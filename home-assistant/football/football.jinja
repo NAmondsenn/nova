@@ -1,0 +1,39 @@
+{#- The football card, as markdown for a dashboard's Markdown card, from sensor.football_teams
+    in packages/football.yaml. A match is one dict in the short form
+    scripts/football.py writes, which leaves out what is empty (no score yet, no clock), so optional
+    keys are read with .get(). Green marks a match in play; everything else stays monochrome. -#}
+{%- set GREEN = '#66bb6a' -%}
+
+{#- A crest: url is none for one at ESPN's usual address (built from the team's id), empty for none.
+    ESPN has a set for dark backgrounds too (500-dark), but for many lower-league clubs it is a white box,
+    so the usual set is used on any background, though a dark crest is hard to see on a dark one -#}
+{%- macro crest(url, id) -%}
+{%- set src = 'https://a.espncdn.com/i/teamlogos/soccer/500/' ~ id ~ '.png' if url is none else url -%}
+{%- if src -%}<img src="{{ src }}" width="18" height="18">{%- endif -%}
+{%- endmacro -%}
+
+{#- The first column: Today, Tomorrow or "Sat 21 Nov" with the time, then the minute in green once it
+    starts, then FT. A fixture with something unusual about it shows that instead, such as Postponed -#}
+{%- macro moment(m) -%}
+{%- if m.state == 'in' -%}<font color="{{ GREEN }}">**{{ m.get('clock', '') }}**</font>
+{%- elif m.state != 'pre' or m.get('clock') -%}{{ m.get('clock', '') }}
+{%- else -%}
+{%- set t = m.kickoff | as_datetime | as_local -%}
+{%- set days = (t.date() - now().date()).days -%}
+{{ 'Today' if days == 0 else 'Tomorrow' if days == 1 else t.strftime('%a %-d %b') }} {{ t.strftime('%H:%M') }}
+{%- endif -%}
+{%- endmacro -%}
+
+{%- macro middle(m) -%}
+{%- if m.get('home_score') is none or m.get('away_score') is none -%}v{%- else -%}**{{ m.home_score }} - {{ m.away_score }}**{%- endif -%}
+{%- endmacro -%}
+
+{#- The followed teams' matches today and tomorrow, then each team's next match within the card's days -#}
+{%- macro home_matches() -%}
+{%- set rows = state_attr('sensor.football_teams', 'rows') or [] %}
+| | | | |
+|:--|--:|:-:|:--|
+{%- for m in rows %}
+| {{ moment(m) }} | {{ m.home }} {{ crest(m.get('home_logo'), m.home_id) }} | {{ middle(m) }} | {{ crest(m.get('away_logo'), m.away_id) }} {{ m.away }} |
+{%- endfor %}
+{%- endmacro -%}
