@@ -1,35 +1,116 @@
 # What it can do
 
-- **Timers and reminders** - "set a timer for ten minutes", "remind me to take the pizza out in 20 minutes", "remind me at 4pm to call mum". Timers ring until they're answered, for up to ten minutes; reminders come back every half a minute for five. Both survive a restart.
-- **Alarms** - "wake me up at 7 on weekdays". They ring in bursts, building up from quiet, with gaps for "Hey Nova, stop" to be heard in.
-- **Music** - from your own [Navidrome](https://www.navidrome.org/) server, or from Spotify: play a song, artist, album, genre or playlist (or your liked songs), pause, skip, go back, shuffle, repeat, "what's this song?". The music pauses while Nova is talking, and comes back when it's done. Navidrome's plays through Nova itself, so it pauses instantly and keeps working with the internet down. With SoulSync set up, "download Gooba by 6ix9ine" or "download the album Rumours by Fleetwood Mac" fetches what Navidrome hasn't got, and "play" something missing offers to - see "Fetching music by voice" below.
-- **Moving music** - "play it on my Pi", "move this to the PC" or "switch the music to the Pi" carries Navidrome's music on from where it was, with the same queue, repeat and shuffle, on the satellite you name, and stops it where it was; "play Drake on the PC" starts new music there instead. A satellite is called by what it is - "the Pi", "the PC", "the Mac" - or by names you give it in the "Also called" box under it on the settings page, in Satellites. "The computer" is the PC or the Mac, so with both Nova asks which. A satellite which is off isn't woken for it: "The PC isn't connected, so the music's staying on the Pi." See [docs/decisions/0032](decisions/0032-music-that-moves-and-notes-on-the-computer.md).
-- **Your playlists** - with Navidrome, while a song plays: "add this to Gym and Car", "take this off Gym", "make a playlist called Chill" or "like this". A playlist which is remade (New Music, a daily mix) is refused, and one SoulSync mirrors is set to append only first, or refused for taking a song off, so a change stays. "Undo that" takes the last change back. See [docs/decisions/0030](decisions/0030-changing-playlists-and-the-calendar.md).
-- **Volume** - for Nova's voice, for timers and alarms, and for the music, each kept separately.
-- **The lights** - "turn off the kitchen lights", "set the living room lights to 30 percent", "make the lamp blue", "make the lights warmer", through Home Assistant. Short commands like "lights on" mean the lights in the room Nova is in.
-- **In Home Assistant** - Nova is a device there, with its volumes, next alarm, timers, stop, restart, a box to make it say something, a switch to mute its microphone, what it's playing with controls for it, and an Ask Nova box to type a request in. See "Nova in Home Assistant" below.
-- **Your calendar** - "what have I got on Thursday?", "am I busy this weekend?", from every calendar in your Google account - see "Google Calendar" below. "What have I got on this week?" is an overview - which days there's work or uni, and anything else by day - rather than every time of every day. "When's my MOT?" looks for one thing, up to three months ahead. And "what time do I have work tomorrow?", "when's my next shift?" or "when's gym tomorrow?" - each of your calendars but your own is an activity, by its name, with every event on it. "Put the dentist on Thursday at 3" adds it to your calendar, and says back what it added.
-- **Changing your calendar** - "cancel the dentist on Thursday", "move it to Friday at 4" or "rename it to dentist check-up", for one day of a repeating event, or from that one on with "all of them". Only your own calendars, never an invite, and nobody is emailed. "Undo that" takes the last change back. See [docs/decisions/0030](decisions/0030-changing-playlists-and-the-calendar.md).
-- **Batteries** - "how's my Mac's battery?", "what's my phone on?" or "battery levels", for every device Home Assistant has a battery level for. Nova also warns you as one runs low. See "Batteries" below.
-- **Your phone** - "where's my phone?" says where Home Assistant's app last put it, and "ring my phone" or "find my tablet" rings it, wherever it is. Where it is never goes to Claude. See "Finding your phone" below.
-- **Lists** - "add milk to my shopping list", "what's on my shopping list?", "tick off milk" or "I've got the eggs", for Home Assistant's own to-do lists, found by the words you use for them, so "notes" is a list called notepad. With no list named, adding and reading use your main one - todo, unless you choose another on the settings page, under Calendars and lists - and ticking off looks through them all. Assist is asked first, but never to remove anything: a thing is only ever ticked off, so it can be put back in Home Assistant. Several things at once - "add eggs, milk and bread" - go to Claude, which adds each one, and with Claude out of reach they're added as one, rather than lost.
-- **Notes at your computer** - at the PC or the Mac, "make a note that the bins go out on Tuesday", "write this down: ..." or "write me notes on the French Revolution" saves a plain text file in that computer's own Downloads folder, and Nova says "Saved to your Downloads as Bins." A note is never saved over another: a second "Bins" is "Bins (2)". The Pi doesn't save notes itself, but "make a note on my PC ..." said at the Pi saves it in the PC's Downloads ("Saved to the Downloads on the PC as Bins."), and with no computer named it goes to the only one that saves notes. "Add milk to my notes" is still the list above, on any satellite. A note's text is kept out of Nova's log, apart from the words you said when transcripts are on. See [docs/decisions/0032](decisions/0032-music-that-moves-and-notes-on-the-computer.md).
-- **Your PC** - "turn on my PC" wakes it with Home Assistant's Wake-on-LAN button, and "shut down my PC", "restart my PC", "put my PC to sleep", "turn off my PC's screen" and "lock my PC" press its HASS.Agent buttons. "Is my PC on?" says whether it is. Each confirms with the success chime rather than words (or says what it did, with the chime off), and shutting down and restarting don't ask first - except in a conversation, where no "Hey Nova" or press need come before them, so they ask "Shut down the PC?" and only a yes said next does it. At the PC, the button is pressed once the chime has played. There's nothing to set up if HASS.Agent's device and the Wake-on-LAN button are in Home Assistant: Nova finds the PC by its device, whatever its buttons are called, and never presses its other buttons, nor any of Proxmox's. With more than one PC or more than one Wake-on-LAN button, choose which button wakes each PC on the settings page, under Calendars and lists - one button wakes one PC, so choosing it for one takes it off another.
-- **The weather** - now, today or tomorrow, from Home Assistant's own weather: Met's forecast, for Home Assistant's home location, so there's nothing to set in Nova. A forecast over three hours old is said with its age. A home with more than one weather entity uses the first by entity id, unless you choose another on the settings page, under Calendars and lists ("Weather from").
-- **Football** - "when do Liverpool play next?", "did Stevenage win?", "where are Liverpool in the table?", "who's left in the Carabao Cup?", "what's the starting 11 for Liverpool?", "what happened in the England match?" or "when did Liverpool last play Newcastle?", of any team or competition, read from Home Assistant. Nova also says, by itself, when a team you follow is about to play (or its match is called off), scores, reaches half time, starts the second half and finishes. See "Football" below.
-- **When to leave** - "what time do I leave for work?" says when your next Work event starts, how long the drive is and when to leave by, with a few minutes to spare, and offers a reminder; "how long's the drive to my gran's?", "how long to walk to uni?" or "how long to cycle to the Metrocentre?" say the time and the distance, with a word if the traffic is heavy. A drive from home which has a reminder is watched, and the reminder moved, and said, if the traffic changes the time to leave. From Home Assistant's Google Maps Travel Time and its zones. See "Journeys" below.
-- **Your listening** - "who have I listened to most this month?", "how long did I listen this week?" or "what are my top songs this year?", from SoulSync's stats, which count the last 7 days, 30 days, 12 months or all time, never a calendar month or today. The same numbers, with the top artists' pictures, are a "Nova music" device in Home Assistant, and on the 1st Nova makes a Wrapped of them - one for each month, and one for the year in December - kept as made and told to your phone through ntfy as a story to watch on the settings page's address, which is set on its page under Wrapped: black cards lit by drifting colour, each sliding up over the last, a guess at your top song, and 30 seconds of your own songs playing as you watch, from Navidrome through the brain, starting at your first tap, with a sound button and a pause. It ends on a summary you can save as a picture, with your other Wrapped under it; one made before the story is filled in from Navidrome with its covers and songs. "What's my Wrapped?" reads the newest out. See [docs/decisions/0017](decisions/0017-listening-stats.md) and [docs/decisions/0047](decisions/0047-the-wrapped-as-a-story.md).
-- **New music** - SoulSync downloads songs picked to your taste by itself, and Nova follows your top artists on its watchlist each month so their new releases arrive too. Each morning Nova makes a "New Music" playlist in Navidrome of what came in over the last 14 days (its name and days on the settings page), which "find me something new" plays, and "what's new this week?" says how many albums and songs have come into your library, and from whom. See [docs/decisions/0020](decisions/0020-new-music.md).
-- **Music search** - the Music view in Home Assistant, on the phone and the desktop, and Nova's settings page under Music, have a Find music box: type a song's title (or "title by artist") and up to 24 songs SoulSync found come up, 8 at a time with More results, each with its cover, artists and album. Clean and edited versions are never listed, other versions (Live, Remix, Sped up and the like) are labelled, and Nova's own best match, as it would pick for the same words by voice, comes first. Each row says Get, Getting, In library or Couldn't get, and a tap on Get fetches that exact song through SoulSync, the same way "download X" does, with its clean-version swap, but every message goes to your phone through ntfy and nothing is spoken anywhere. Nothing downloads without that tap. The same search works over Tailscale when you're out. See [docs/decisions/0048](decisions/0048-music-search-in-home-assistant.md).
-- **Anything else** - answered by Claude, which can search the web when you ask it to ("search for...", "look up...").
-- **Follow-ups** - when Nova asks you something, just answer; there's no need to say "Hey Nova" again.
-- **Talking over it** - "Hey Nova" is heard over the music Nova plays and over its own replies, which stop the moment it's said. "Hey Nova, stop" stops whatever it's saying or playing.
-- **Conversations** - "Hey Nova, let's talk" (or "conversation mode", "let's have a conversation"; at the PC, a press and the same) opens a conversation: you talk, Nova answers, and it listens again by itself, with no wake word or press in between and no limit on turns, until you say "that's all" ("end the conversation", "goodbye", or just "stop" once Nova has finished talking - over a reply "stop" only stops the reply, and in a conversation it's "pause" which stops the music), switch it off in Home Assistant, or go quiet for five minutes, when Nova says "I'll leave it there." Nova remembers the whole conversation while it lasts and waits through a thinking pause (1.5 seconds of quiet ends your turn, and a turn may last 90 seconds). Talk while Nova speaks and its voice turns down at once and stops as soon as it has heard real words from you, and the words you cut in with are the start of your next turn; a cough or a "yeah" only turns it down for a moment. It stays on Haiku, so it is quick and cheap, and moves up to a bigger Claude model (Sonnet 5.5, or Opus 5.5) when you say "think harder" - or, if you let it, when the talk turns to planning - and back on "quick answers" or when the conversation ends. Timers ring in a gap, music asked for plays quietly until it ends (Spotify's waits for the end), the other satellite in the room stays quiet, and muting the microphone ends it. At the PC your voice cuts in while it plays into headphones, which Nova finds out for itself about six seconds into the first reply played through them, and remembers; through its speakers, where the microphone hears Nova, a press cuts in instead, as the wake word does at the Pi. Anyone talking in the room counts as you, and while something else is playing there only the wake word or a press cuts in. Everything is on the settings page, in its own Conversation section after Claude; a Conversation switch on each satellite's device in Home Assistant shows, starts and ends one. Nothing from a conversation is written to disk. See [docs/decisions/0039](decisions/0039-conversation-mode.md).
-- **Plans** - in a conversation, when a plan has taken shape Nova offers once to write it up, or say "write that up" or "save this as a plan" at any point: it writes a note into your notes vault's `plans/` folder as you talk, after each turn, and pushes it when the conversation ends, telling your phone if the push fails and again when it lands. "What plans do I have?" reads the latest titles, and the plans are on Nova's `/plans` page. Set up on the settings page, in its Plans section: the vault's git address and the brain's key for it. See [docs/decisions/0042](decisions/0042-plans-into-the-vault.md).
-- **Not answering a film** - while a media player which Home Assistant puts in the satellite's room is playing (HASS.Agent's, for a PC, say), the wake word has to be surer, and Claude is told, so that what sounds like speech from what's playing, rather than a request for Nova, is ignored without a word. Stop, pause, volume, timers and the other everyday commands are answered as ever, and Nova's own music doesn't count. See `thresholds.media_wake_word_confidence` under Configuring.
-- **Remembering you** - mention something about yourself ("I've started a new job at Aldi", "my sister's called Amy") and Nova keeps it, says "I'll remember that", and uses it from then on. "What do you know about me?" reads it back; "forget that..." or "forget everything you know about me" takes it away. It's kept in `~/.local/share/nova/memory.json`, and goes to Claude with each request so it can use it.
-- **Notifications** - with your own [ntfy](https://ntfy.sh/) server, alerts posted to the topics you choose - your homelab's, say - are read out as they arrive, and "tell me more" reads all of one. At night only the most urgent are; "any notifications?" has the rest. "Send that to my phone" sends Nova's last answer to your phone's topic, and a reminder nobody answered and Nova restarting after a problem go to topics of their own; "send that to my Mac" (or the tablet) sends it through the Home Assistant app's notifications instead.
-- **Routines** - several things at once from a few words of your choosing ("Hey Nova, good morning"), or by themselves at a set time: each step is something you'd say to Nova - "what's the weather", "turn on the kitchen lights", "play my morning playlist" - done just as if you had, so a routine can do anything Nova can. Made and run on the settings page, and kept in `~/.local/share/nova/routines.json`.
-- **A settings page** - how Nova's doing, what's playing, your lights and Home Assistant's scripts and scenes, your batteries and when each warns, your calendars and lists, the sign-ins to Spotify and Google, its volumes, timers and alarms, what it remembers, its keys and its main settings, from your phone or laptop - over your tailnet, and only for you, or, if you choose, through Nginx Proxy Manager at an address of your own, behind a password of its own.
+This page lists what you can ask Nova for, area by area, with what each needs and where its own page is.
 
-The everyday commands - timers, pause, skip, volume, the time, the weather, the lights, the calendar and the lists - are recognised on the brain without asking Claude, so they're quicker. With the internet down, the brain still handles timers, alarms, the time, the lights and Navidrome; anything which needs Spotify or Claude says straight away that it can't reach the internet, rather than going quiet. With the brain unreachable, a satellite can't understand anything, and says so - but its timers and alarms, which it keeps a copy of, still ring, and "stop" still stops them.
+The examples say "Hey Nova". Yours is the wake word you chose at set-up, and at a PC or a Mac you press the shortcut and then speak, with no wake word. Nova's own name is Nova and is not a setting.
+
+Only the first three areas work on a new install with nothing else set up. The rest each need something of yours: the line under each says what.
+
+## Timers, alarms and reminders
+
+"Hey Nova, set a timer for ten minutes", "remind me at 4pm to ring the dentist", "wake me up at 7 on weekdays", "cancel my 7am alarm", "did I miss anything?"
+
+A timer rings until you answer it, for up to ten minutes. A reminder comes back every half a minute for five minutes. An alarm rings in bursts that build from quiet. "Hey Nova, stop" stops whichever is ringing. All three survive a restart, and a satellite keeps a copy, so they ring even when it cannot reach the brain. Needs nothing.
+
+## The time, the date and questions
+
+"What time is it?", "what's the date?", and anything else you would ask an assistant. Questions are answered by Claude. For an answer from the web, ask for one: "look up the latest on the rail strike". A search costs more than a plain answer and can be switched off on [the settings page](settings-page.md), under Claude. Needs nothing beyond the Claude key Nova was set up with.
+
+When Nova asks you something, just answer: there is no need to say "Hey Nova" again.
+
+## Volume and muting
+
+"Turn it up", "set the volume to 40", "turn the PC down". Nova's voice, its timers and alarms, and the music each keep a volume of their own.
+
+"Mute" or "stop listening" turns a satellite's microphone off, and "unmute" turns it back on from another satellite or the settings page. At a PC or a Mac a plain "mute" asks "The microphone or the sound?", and the microphone muted is the computer's own, for every program: it comes back by itself after an hour.
+
+## Music
+
+"Play Dreams by Fleetwood Mac", "pause", "skip", "what's this song?", "move this to the PC". Needs a Navidrome server of your own, or Spotify Premium. See [Music](music.md), which also covers downloads, playlists, your listening and the Wrapped.
+
+## Lights and the home
+
+"Turn off the kitchen lights", "set the living room lights to 30 percent", "make the lamp blue", "what's the weather tomorrow?" A short "lights on" means the room the satellite is in. Needs Home Assistant: see [Home Assistant](home-assistant.md), which says what Nova will and will not work there.
+
+## Lists
+
+"Add milk to my shopping list", "what's on my shopping list?", "tick off milk". These are Home Assistant's own to-do lists. Nova only ever ticks a thing off, and never deletes it. Needs Home Assistant.
+
+## The calendar and journeys
+
+"What have I got on Thursday?", "put the dentist on Thursday at 3", "move the dentist to Friday at 4", "what time do I leave for work?", "how long is the walk to the station?" Removing an event waits for your yes. Needs a Google account, and for journeys Home Assistant's Google Maps travel time: see [The calendar and journeys](calendar-and-journeys.md).
+
+## Your phone and notifications
+
+"Where's my phone?", "ring my phone", "how's my phone's battery?", "send that to my phone", "any notifications?" Nova also reads out alerts as they arrive and warns you when a battery runs low. Needs Home Assistant's app on the phone, and an ntfy server for anything sent to it: see [Finding your phone](home-assistant.md#finding-your-phone), [Batteries](home-assistant.md#batteries) and [Notifications and approvals](notifications-and-approvals.md).
+
+## Football
+
+"When do Liverpool play next?", "what's the Liverpool score?", "follow Arsenal". Nova also says when a team you follow is about to play, scores and finishes. Needs Home Assistant and the football pieces from this repository: see [Football](football.md).
+
+## Routines
+
+Several things from a few words of your choosing ("Hey Nova, good morning"), or by themselves at a set time. Each step is something you would say to Nova, done as if you had said it. You make them on the settings page, under Routines. A routine never updates Nova, never starts a conversation, and never shuts down or restarts a computer.
+
+## Conversations
+
+"Hey Nova, let's talk" opens a conversation: you talk, Nova answers, and it listens again by itself, with no wake word or press between turns. It ends when you say "that's all" or "goodbye", or after five minutes of quiet, when Nova says "I'll leave it there."
+
+A conversation uses the same quick Claude model as everything else until you say "think harder", or until the talk turns to planning if you allow that. It then moves up to a bigger model, which thinks for longer and costs more for each reply, and comes back down on "quick answers" or when the conversation ends. Which model, and its prices, are on the settings page, under Conversation and Claude. The reasons are in [decision 0039](decisions/0039-conversation-mode.md).
+
+## Plans
+
+In a conversation, say "write that up" or "save this as a plan" and Nova writes what you have worked out as a note in your notes vault, keeps it up to date as you go on, and pushes it when the conversation ends. "What plans do I have?" reads the newest titles, and the settings page has them to read, under Plans, at "Open your plans".
+
+A notes vault is a git repository of Markdown notes, such as one you keep with Obsidian. It has to be on GitHub: Nova checks the server it pushes to against GitHub's published keys, and it has no others. To set it up:
+
+1. On the brain, as root, check there is an ssh client: `ssh -V` prints a version. If the command is not found, install it with `apt install openssh-client`.
+2. Make a key for Nova, as the `nova` user, with no passphrase:
+
+   ```bash
+   runuser -u nova -- ssh-keygen -t ed25519 -N "" -f /home/nova/.ssh/nova_vault
+   ```
+3. Print its public half with `cat /home/nova/.ssh/nova_vault.pub` and copy the line.
+4. On GitHub, in the vault repository's own settings, add that line as a deploy key, and allow it write access. A deploy key reaches that one repository and nothing else of yours.
+5. On the settings page, at the brain's Tailscale address, under Plans: at "The vault's git address" type the repository's ssh address, such as `git@github.com:you/notes.git`, and at "The brain's key for the vault" type `/home/nova/.ssh/nova_vault`. Save.
+
+**How to tell it worked:** start a conversation, talk a plan through, say "write that up" and then "that's all". The note appears in the vault's `plans` folder on GitHub. A new repository with nothing in it yet is fine. If a push fails, Nova keeps the plan, tries again, and says why on the settings page's Plans row ("1 waiting to reach the vault: key refused"): "key refused" means the key in step 4 or 5, or a vault that is not on GitHub. The design is in [decision 0042](decisions/0042-plans-into-the-vault.md).
+
+## Memory
+
+Mention something about yourself ("my sister's called Amy") and Nova keeps it and says so. "What do you know about me?" reads it back, "forget that I work at the bakery" takes one thing away, and "forget everything you know about me" takes all of it away, off the disk too, and cannot be undone. The settings page shows what is kept, under Memory.
+
+What is kept, and where:
+
+- **What Nova remembers about you**, up to 100 short facts, is in `~/.local/share/nova/memory.json` on the brain, readable only by Nova's user. It goes to Claude with every request, so that Claude can use it.
+- **A conversation** is held in memory and is gone when it ends, apart from a plan you asked for and anything Nova remembered from it.
+- **What was said** is not written to the logs unless you turn on "Keep what's said in the logs" on the settings page, under Everything else. While it is on, your words and Nova's replies are in the brain's log and the system journal, and at a PC or a Mac the words of a recording that ran past five seconds are also kept in a short record of the last 50 such recordings, `long-recordings.jsonl` in the logs folder.
+
+## At a computer
+
+Said at a PC or a Mac, or with one named ("open Discord on my PC"):
+
+- **Apps and windows:** "open Discord", "close Discord", "close this", "hide this".
+- **The browser:** "go to bbc.co.uk" opens the page. "Search for train times to York" opens that search in the computer's browser. It does not go to Claude: for a spoken answer say "look up". At a Pi, "search for" is Claude's web search, and "google ..." opens the search on a connected computer from anywhere.
+- **Notes:** "make a note that the bins go out on Tuesday" saves a text file in that computer's Downloads folder.
+
+See [The PC](install/pc.md) and [The Mac](install/mac.md) for the shortcut, the menu and the orb on the screen.
+
+## The computer's power
+
+Nova can wake a Windows PC, put it to sleep, turn its screen off, lock it, shut it down and restart it, and say whether it is on, from any satellite. A Mac does the same for itself, apart from waking, and only when asked at the Mac. The PC needs two things in Home Assistant: see [The PC's power commands](home-assistant.md#the-pcs-power-commands).
+
+Where Nova asks first, and where it does not:
+
+- Asked for in plain words after the wake word or a press, it is done at once, with a chime. The wake word or the press is taken as meaning it.
+- In a conversation, where nothing need be said first, shutting down and restarting ask and wait for a yes.
+- When your words were not ones Nova's own rules know and Claude worked out what you meant, shutting down and restarting always ask, and so does anything to the PC's power that your words did not ask for.
+- A routine never shuts down or restarts a computer, however its step is worded.
+
+## Good to know
+
+- **Hearing you over sound.** "Hey Nova" is heard over music Nova plays. Over Nova's own voice it is heard only with a microphone whose clock keeps time with the speaker's: one device that is both, or a microphone with its own echo cancelling. `scripts/manual/measure_cut_in.py` tells you which you have.
+- **While a film plays** in the satellite's room, on a player Home Assistant knows, the wake word has to be surer, so that the film's speech does not wake Nova. Nova's own music does not count.
+- **Units are British for everyone in 1.0.0.** Nova says degrees Celsius, stones and pounds, pints, pounds sterling, the day before the month and the 12-hour clock. Only distances can be changed, to kilometres, on the settings page, under Journeys. What Nova spends is shown in pounds: [Settings reference](configuration.md#what-nova-spends-is-shown-in-pounds) says how to make that another currency.
+- **With the internet down** the brain still does what needs neither Claude nor a service outside your home: setting a timer by its length and cancelling it, the time and the date, pause, skip and the volume, music from Navidrome, the lights and the weather through Home Assistant, and adding to a list. Timers, alarms and reminders already set still ring, and "stop" stops them. An alarm or a reminder cannot be set, listed or cancelled by voice until the internet is back, although Nova's sentence then says "Timers, alarms and the time still work." Spotify and anything for Claude say straight away that they cannot be reached.
+- **With the brain out of reach** a satellite understands nothing and says so, but the timers, alarms and reminders it has a copy of still ring.
