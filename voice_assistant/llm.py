@@ -22,7 +22,7 @@ import re
 import time
 import logging
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 import anthropic
@@ -1137,6 +1137,8 @@ class LLMHandler:
             # answer it's shown to one which was only offered is the question.
             asked_for = turn.held + called_last
             actions = self._only_as_asked(text, asked_for)
+            if turn.asked_to_know and words and not bare_acknowledgement(words):
+                actions = [self._with_the_answer(action, words) for action in actions]
 
             # The tools it called, and its own text with them, are kept too, so the next
             # request can show them as called - see _earlier_messages. So are its reads,
@@ -1304,6 +1306,17 @@ class LLMHandler:
         """Whether a tool_use is of what sends the last answer, without the words: see ActionExecutor.last_answer_tools."""
         words = ActionExecutor.last_answer_tools().get(use.name)
         return words is not None and not (use.input or {}).get(words)
+
+    @staticmethod
+    def _with_the_answer(action: Action, answer: str) -> Action:
+        """
+        An action given this answer, if it's one which would send the last one, called without the words: the answer
+        before this, as this hasn't been said yet. Claude may leave them out even once it's told that they're needed.
+        """
+        words = ActionExecutor.last_answer_tools().get(action.tool)
+        if words is None or action.params.get(words):
+            return action
+        return replace(action, params={**action.params, words: answer})
 
     def _called(self, turn: Turn, uses: Sequence) -> List[Action]:
         """

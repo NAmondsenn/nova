@@ -2938,6 +2938,32 @@ def test_what_goes_to_the_phone_is_the_answer_and_not_the_one_before_it(finding_
     assert actions.run.count("send_to_phone") == 2
 
 
+TO_PHONE = ("send_to_phone", {})
+
+
+@pytest.mark.parametrize("finding, last, sent", [
+    (GET_NEWS, (NEWS, TO_PHONE), {"text": NEWS}),
+    (LOOK_UP, (WEB, NEWS, TO_PHONE), {"text": NEWS}),
+    # With no words of this answer there's nothing better to send than the one before.
+    (GET_NEWS, ("Okay.", TO_PHONE), {}),
+    # Any other read may only be a check, and what's said after it is no more likely to be what the user meant.
+    (STATUS, ("The lamp's on.", TO_PHONE), {}),
+], ids=["the news", "a look-up", "no words", "another read"])
+def test_claudes_own_answer_goes_to_the_phone_when_it_leaves_the_words_out_again(finding_out, finding, last, sent):
+    # Told to call it again with them, it may still not give any, and the answer before was sent, with a success's chime.
+    conversation, actions, llm, _ = finding_out(("", finding, TO_PHONE), last)
+    conversation.handle("find that out, and send it to my phone")
+    assert (actions.run[-1], actions.params[-1]) == ("send_to_phone", sent)
+    # The history has the call as Claude made it.
+    assert llm.history[-1]["tools"] == [TO_PHONE]
+
+
+def test_send_that_to_my_phone_alone_is_the_answer_before_whatever_claude_says_with_it(finding_out):
+    conversation, actions, *_ = finding_out(("Sending it now.", TO_PHONE))
+    conversation.handle("could you ping that over to my phone")
+    assert (actions.run, actions.params) == (["send_to_phone"], [{}])
+
+
 def test_claude_may_call_what_it_was_told_to_call_again_whatever_the_round(finding_out):
     # The last round of reading may call nothing, so it was told to send the words and then not let to.
     phone, words = ("send_to_phone", {}), ("send_to_phone", {"text": NEWS})
