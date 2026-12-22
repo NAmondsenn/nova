@@ -262,7 +262,8 @@ class Turn:
         news: Whether that is for the news.
         searching_for: The ids of the calls to look_up which that is for.
         search_before: The search it took the place of, for the news, or None.
-        search_waits: Whether that is still to be made for its last response - see LLMHandler._search_waits.
+        may_call: Whether Claude has to be let call something next, whatever the round: that is still to be made for
+            its last response (see LLMHandler._search_waits), or it was told to call something again.
         no_news: Whether Claude was told that the news can't be searched for, which stays so.
         searched: Whether it has searched in what it's now saying: its last response, or the paused one
             that carries on.
@@ -283,7 +284,7 @@ class Turn:
     news: bool = False
     searching_for: Set[str] = field(default_factory=set)
     search_before: Optional[Dict] = None
-    search_waits: bool = False
+    may_call: bool = False
     no_news: bool = False
     searched: bool = False
     pages: List[str] = field(default_factory=list)
@@ -1252,8 +1253,8 @@ class LLMHandler:
             # A round which attaches the search isn't counted: the last of these may call no tool, so it couldn't be used.
             # Any other is, or a model which went on calling the same things would be answered for ever.
             turn.reads += 1
-        turn.search_waits = self._search_waits(response)
         sent_later = [use for use in uses if self._needs_the_answer(use)]
+        turn.may_call = bool(sent_later) or self._search_waits(response)
         held = self._called(turn, [use for use in uses if use not in sent_later])
         answers = []
         for use in uses:
@@ -1370,8 +1371,8 @@ class LLMHandler:
                  "messages": request["messages"] if same else self._without_thinking(request["messages"]),
                  "max_tokens": self._most_tokens(request["model"], searching=bool(turn.search))}
         # The last round may call no tool, so Claude says what it found in words. Unless a search is still to be made
-        # for it, which that could stop.
-        if turn.reads == MOST_READS and not turn.search_waits:
+        # for it, which that could stop, or it has just been told to call something again.
+        if turn.reads == MOST_READS and not turn.may_call:
             asked["tool_choice"] = {"type": "none"}
         return asked
 

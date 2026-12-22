@@ -2693,6 +2693,16 @@ def test_what_goes_to_the_phone_is_the_answer_and_not_the_one_before_it(finding_
     assert actions.run.count("send_to_phone") == 2
 
 
+def test_claude_may_call_what_it_was_told_to_call_again_whatever_the_round(finding_out):
+    # The last round of reading may call nothing, so it was told to send the words and then not let to.
+    phone, words = ("send_to_phone", {}), ("send_to_phone", {"text": NEWS})
+    conversation, actions, llm, _ = finding_out(("", STATUS), ("", GET_NEWS, phone), (NEWS, words),
+                                                results={"send_to_phone": ActionResult(True, "Sent.", confirm="chime")})
+    reply = conversation.handle("is the lamp on, what's the news, and send that to my phone")
+    assert len(llm.client.requests) == 3 and "tool_choice" not in llm.client.requests[-1]
+    assert (reply.say, _done(actions), actions.params[-1]) == (NEWS, ["send_to_phone"], {"text": NEWS})
+
+
 @pytest.mark.parametrize("words", [("Okay.",), ("",)], ids=["an acknowledgement", "nothing"])
 def test_something_done_with_a_check_first_isnt_said_to_have_failed(finding_out, caplog, words):
     # "Turn the lamp off", which Claude may check beside doing it, came to the chime and "I couldn't find that out."
