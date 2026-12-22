@@ -2,7 +2,7 @@
 
 This page lists what you can ask Nova for, area by area, with what each needs and where its own page is.
 
-The examples say "Hey Nova". Yours is the wake word you chose at set-up, and at a PC or a Mac you press the shortcut and then speak, with no wake word. Nova's own name is Nova and is not a setting.
+The examples say "Hey Nova". Yours is the wake word you chose at set-up, and at a PC or a Mac you press the shortcut and then speak, with no wake word. The assistant itself is always called Nova: only the wake word is yours to choose.
 
 Only the first three areas work on a new install with nothing else set up. The rest each need something of yours: the line under each says what.
 
