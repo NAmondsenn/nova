@@ -72,6 +72,10 @@ class FeedTooSlow(Exception):
     """A feed's body took longer than FEED_WAIT to arrive."""
 
 
+class FeedCompressed(Exception):
+    """A feed answered in a compressed encoding, which is never unpacked."""
+
+
 class FeedRefused(Exception):
     """A feed declared a DOCTYPE or an ENTITY."""
 
@@ -88,22 +92,32 @@ class Headline:
 def fetch_feed(url: str, clock: Callable[[], float] = time.monotonic) -> bytes:
     """
     Reads a feed, stopping at MOST_BYTES and at FEED_WAIT seconds of reading its body. It reads what
-    has arrived rather than waiting for a full chunk, and looks at the clock after each read, so a
-    feed trickling a byte at a time is cut off; requests' own timeout is for each read and would
-    never trip on one. The wait to connect and for the headers is requests' FEED_WAIT each, and
-    redirects are followed with the same, so those can add up to a few times FEED_WAIT: the
-    caller's ALL_FEEDS_WAIT is what bounds an answer.
+    has arrived rather than waiting for a full chunk, and looks at the clock and the size after each
+    read, so a feed trickling a byte at a time is cut off; requests' own timeout is for each read
+    and would never trip on one.
+
+    A compressed feed is never taken: it asks for identity, and refuses an answer in any other
+    encoding before reading its body. urllib3 keeps reading the socket until a decoder has some output,
+    so a gzip body could trickle, or swell past both limits, without control coming back here.
+
+    What a feed can still hold past FEED_WAIT is the wait for its headers, a redirect's, or a
+    chunk's size line trickled in; that only keeps its own daemon thread, and ALL_FEEDS_WAIT
+    is what bounds the answer.
 
     Raises:
         requests.RequestException: The feed couldn't be reached or answered with an error.
-        FeedTooBig, FeedTooSlow: It went past a limit.
+        urllib3.exceptions.HTTPError: The body broke off, such as a ProtocolError for one cut short.
+        FeedTooBig, FeedTooSlow, FeedCompressed: It went past a limit, or was compressed.
     """
     started = clock()
     body = bytearray()
-    with requests.get(url, headers={"User-Agent": USER_AGENT}, stream=True, timeout=FEED_WAIT) as response:
+    headers = {"User-Agent": USER_AGENT, "Accept-Encoding": "identity"}
+    with requests.get(url, headers=headers, stream=True, timeout=FEED_WAIT) as response:
         response.raise_for_status()
+        if response.headers.get("Content-Encoding", "identity").strip().casefold() not in ("", "identity"):
+            raise FeedCompressed(url)
         while True:
-            chunk = response.raw.read1(8192, decode_content=True)
+            chunk = response.raw.read1(8192, decode_content=False)
             if not chunk:
                 break
             body += chunk

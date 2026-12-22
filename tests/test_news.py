@@ -154,13 +154,14 @@ class FakeRaw:
         self.reads = reads
 
     def read1(self, amount, decode_content=False):
-        assert decode_content
+        assert decode_content is False
         return next(self.reads, b"")
 
 
 class FakeReply:
-    def __init__(self, reads):
+    def __init__(self, reads, headers=None):
         self.raw = FakeRaw(reads)
+        self.headers = headers or {}
 
     def __enter__(self):
         return self
@@ -188,7 +189,7 @@ def test_fetch_feed_stops_at_its_limit_and_its_time(monkeypatch):
     with pytest.raises(news.FeedTooBig):
         news.fetch_feed(SKY)
     assert news.MOST_BYTES < sum(sent) <= news.MOST_BYTES + 8192
-    assert asked["headers"]["User-Agent"] == "Nova voice assistant" and asked["stream"] and asked["timeout"] == 3
+    assert asked["headers"] == {"User-Agent": "Nova voice assistant", "Accept-Encoding": "identity"} and asked["stream"] and asked["timeout"] == 3
 
     ticks = iter(range(0, 1000))
     with pytest.raises(news.FeedTooSlow):
@@ -209,32 +210,81 @@ def test_a_feed_trickling_a_byte_at_a_time_is_stopped_at_its_time(monkeypatch):
     assert clock[0] <= news.FEED_WAIT + 0.5
 
 
-def test_a_real_server_trickling_a_byte_a_time_is_cut_off(monkeypatch):
+@pytest.mark.parametrize("encoding", ["gzip", "br", "deflate", "GZIP"])
+def test_a_compressed_answer_is_refused_before_its_body_is_read(monkeypatch, encoding):
+    reads = []
+
+    def body():
+        reads.append(1)
+        yield b"x"
+    monkeypatch.setattr(news.requests, "get",
+                        lambda url, **kwargs: FakeReply(body(), headers={"Content-Encoding": encoding}))
+    with pytest.raises(news.FeedCompressed):
+        news.fetch_feed(SKY)
+    assert reads == []
+
+
+def test_an_answer_saying_identity_is_read(monkeypatch):
+    monkeypatch.setattr(news.requests, "get",
+                        lambda url, **kwargs: FakeReply(iter([b"ab"]), headers={"Content-Encoding": "identity"}))
+    assert news.fetch_feed(SKY) == b"ab"
+
+
+def loopback(answer, life=3):
+    """A server on 127.0.0.1 which gives answer(connection, done) to one request, and is gone after life seconds."""
     import socket
 
     server = socket.socket()
     server.bind(("127.0.0.1", 0))
     server.listen(1)
-    monkeypatch.setattr(news, "FEED_WAIT", 1)
+    server.settimeout(life)
     done = threading.Event()
 
     def serve():
-        connection, _ = server.accept()
+        try:
+            connection, _ = server.accept()
+        except OSError:
+            return
+        connection.settimeout(life)
         try:
             connection.recv(4096)
-            connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n")
-            while not done.is_set():
-                connection.sendall(b"x")
-                done.wait(0.2)
+            answer(connection, done)
         except OSError:
             pass
         finally:
             connection.close()
     threading.Thread(target=serve, daemon=True).start()
+    return f"http://127.0.0.1:{server.getsockname()[1]}/", server, done
+
+
+def test_a_real_gzip_answer_is_refused_at_once_and_its_body_isnt_waited_for(monkeypatch):
+    def answer(connection, done):
+        connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 1000\r\n\r\n\x1f\x8b\x08")
+        done.wait(3)
+    url, server, done = loopback(answer)
+    started = time.monotonic()
+    try:
+        with pytest.raises(news.FeedCompressed):
+            news.fetch_feed(url)
+    finally:
+        done.set()
+        server.close()
+    assert time.monotonic() - started < 1
+
+
+def test_a_real_server_trickling_a_byte_a_time_is_cut_off(monkeypatch):
+    monkeypatch.setattr(news, "FEED_WAIT", 1)
+
+    def answer(connection, done):
+        connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n")
+        while not done.is_set():
+            connection.sendall(b"x")
+            done.wait(0.2)
+    url, server, done = loopback(answer)
     started = time.monotonic()
     try:
         with pytest.raises(news.FeedTooSlow):
-            news.fetch_feed(f"http://127.0.0.1:{server.getsockname()[1]}/")
+            news.fetch_feed(url)
     finally:
         done.set()
         server.close()
