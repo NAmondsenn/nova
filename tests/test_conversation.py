@@ -422,9 +422,7 @@ def test_a_question_after_the_news_is_still_a_question():
 def test_nova_stops_listening_after_so_many():
     # The wake word starts the count afresh. What's said after the news counts, though matched as after one, so a
     # television can't keep the microphone open for ever.
-    llm = FakeLLM(*[_news()] * 3)
-    pause = _answer("Okay.", Action("control_playback", {"action": "pause"}))
-    conversation = _conversation(intents=FakeIntents({"pause the music": pause}), llm=llm, max_follow_ups=2)
+    conversation = _conversation(llm=FakeLLM(*[_news()] * 3), max_follow_ups=2)
     assert [conversation.handle("more", follow_up=n > 0).listen_again for n in range(3)] == [True, True, False]
     assert conversation.follow_ups == 2
 
@@ -453,13 +451,6 @@ def test_what_is_heard_after_the_news_is_not_taken_for_a_press_or_a_film():
     assert llm.playing == [[], ["Bedroom TV"]]
 
 
-def test_nova_doesnt_listen_after_the_news_typed():
-    # Typing opens no microphone, so no listen is asked for, nor counted.
-    conversation = _conversation(llm=FakeLLM(_news()))
-    reply = conversation.handle("what's the news", typed=True)
-    assert not reply.listen_again and conversation.follow_ups == 0
-
-
 @pytest.mark.parametrize("said", [CANT_GET, NONE_ON])
 def test_nova_doesnt_listen_after_news_which_couldnt_be_had(finding_out, said):
     # The tool's own failure is what's known, not the words it was said in.
@@ -472,6 +463,13 @@ def test_nova_doesnt_listen_after_news_which_couldnt_be_had(finding_out, said):
 def test_nova_listens_after_news_which_was_had(finding_out):
     conversation, *_ = finding_out(("", GET_NEWS), (NEWS,))
     assert conversation.handle("what's the news").listen_again is True
+
+
+def test_nova_doesnt_listen_after_the_news_typed():
+    # Typing opens no microphone, so no listen is asked for, nor counted.
+    conversation = _conversation(llm=FakeLLM(_news()))
+    reply = conversation.handle("what's the news", typed=True)
+    assert not reply.listen_again and conversation.follow_ups == 0
 
 
 def test_in_an_open_conversation_the_news_is_listened_after_as_every_reply_is():
@@ -489,12 +487,19 @@ def test_the_news_in_a_routine_doesnt_listen():
     assert not reply.listen_again and conversation.follow_ups == 0
 
 
-def test_the_wake_word_forgets_the_news_just_given():
-    # Said after one, with the wake word, it is a fresh request: the mark isn't carried into a new conversation.
-    conversation = _conversation(llm=FakeLLM(_news()))
-    conversation.handle("what's the news")
+def test_a_new_request_after_the_news_is_asked_for_by_the_wake_word_afresh():
+    # The wake word starts the count afresh, and what's said with it is no follow-up of the news: Nova's own
+    # commands are as ever matched only for what is said after the wake word.
+    pause = _answer("Okay.", Action("control_playback", {"action": "pause"}))
+    actions = FakeActions({"control_playback": ActionResult(True, "Paused", confirm="chime")})
+    conversation = _conversation(intents=FakeIntents({"pause the music": pause}), llm=FakeLLM(_news()),
+                                 actions=actions, max_follow_ups=1)
+    assert conversation.handle("what's the news").listen_again is True
     conversation.start()
-    assert conversation.after_news is False
+    conversation.llm.replies.append(_news())
+    assert conversation.handle("what's the news").listen_again is True
+    conversation.handle("pause the music")
+    assert actions.run == ["control_playback"]
 
 
 def test_in_an_open_conversation_its_end_is_heard_in_the_answer_to_a_question():

@@ -2497,14 +2497,14 @@ class Session:
         if heard_over is not None or not asked or conversation_on or self._conversation_here():
             return heard_over
 
-        # The assistant asked something, so it listens straight away for the answer.
-        # The answer is timed on its own, from when listening starts again.
+        # The assistant asked something, or gave the news, so it listens straight away for the answer
+        # or for more. That is timed on its own, from when listening starts again.
         follow_up_timeline = Timeline(follow_up=True)
         try:
             if self._typed_answer_given():
                 # Typed back while the question was being said, so there's nothing to listen for.
                 return self._handle_typed(self._close_answer(), follow_up=True, timeline=follow_up_timeline)
-            logger.info("Question asked, listening for a reply")
+            logger.info("Question asked or news given, listening for a reply")
             print("Listening...")
             # Asked for before the listening sound, so an answer started over it isn't
             # lost - and recorded from this feed, which is the one the satellite sends
@@ -2609,7 +2609,8 @@ class Session:
         Returns:
             (the wake word heard over the reply, or None) and whether the reply asked
             the user something - in which case what's typed from now on is the answer,
-            until the caller has it or gives up on it.
+            until the caller has it or gives up on it - or, said rather than typed, gave
+            the news, which is listened after for more.
         """
         timeline.note(text_chars=len(text))
         self.heard = text

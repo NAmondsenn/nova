@@ -393,10 +393,10 @@ thresholds:
   # How long to wait for the user to start talking after the wake word before cancelling,
   # in seconds.
   speech_timeout: 3.0
-  # The same after Nova has asked something, for the answer.
+  # The same after Nova has asked something, for the answer, or read out the news, for more.
   follow_up_timeout: 6.0
-  # How many questions in a row Nova listens for an answer to without the wake word.
-  # A conversation listens after every reply, however many.
+  # How many times in a row Nova listens without the wake word, for the answer to a question or
+  # for more of the news. A conversation listens after every reply, however many.
   max_follow_ups: 3
   # The longest one request may last, in seconds, from the wake word to the end of what
   # you say. Each satellite is told it, but never records for more than 30 seconds

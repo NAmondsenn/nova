@@ -99,8 +99,8 @@ class Reply:
         sounds: Sounds to play first, as (file name, volume category) pairs.
         shown: A line to show without saying it - what a chime stood for, when the
             chime is switched off and nothing needs saying.
-        listen_again: Whether the assistant asked something, and should listen for
-            the answer without the wake word.
+        listen_again: Whether the assistant asked something, or gave the news, and should
+            listen for the answer, or for more, without the wake word.
         after: Things to do once the reply has been said, each giving {"success",
             "message"} - the PC's sleep, so it isn't put to sleep mid-sentence.
         claude_answered: Whether Claude answered it, rather than Nova's own rules -
@@ -141,9 +141,9 @@ class Conversation:
             chime_enabled: Whether a success is confirmed with the chime - or a function
                 giving that, asked at each use so a setting saved mid-session is used
                 from the next answer.
-            max_follow_ups: How many times in a row the assistant may ask a question
-                and listen for the answer without the wake word, so it can't hold
-                the microphone indefinitely.
+            max_follow_ups: How many times in a row the assistant may ask a question,
+                or give the news, and listen for the answer or for more without the
+                wake word, so it can't hold the microphone indefinitely.
             routines: The user's Routines, or None, for the words which start one.
             satellite: The satellite the user is talking to, whose ringing - and its
                 room's - alone they can hear, and so stop - or None for anything
@@ -268,7 +268,8 @@ class Conversation:
 
         Args:
             text: What they said, as transcribed, without the wake word.
-            follow_up: True when it answers a question the assistant just asked.
+            follow_up: True when it answers a question the assistant just asked, or is
+                what was said after the news - which is then taken as after the wake word.
             timeline: The Timeline to mark each stage on, if it's being timed.
             in_routine: True for a step of a routine, said for the user - see run_routine.
             typed: True when it was typed rather than said, so no microphone is opened for more.
