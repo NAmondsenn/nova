@@ -48,7 +48,7 @@ def _files():
 
 def _pages():
     """The pages at the top, every page under docs/ and the steps beside Home Assistant's own files."""
-    return [ROOT / "README.md", ROOT / "CHANGELOG.md",
+    return [ROOT / "README.md", ROOT / "CHANGELOG.md", ROOT / "SECURITY.md",
             *sorted((ROOT / "docs").rglob("*.md")), *sorted((ROOT / "home-assistant").rglob("*.md"))]
 
 
