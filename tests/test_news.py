@@ -189,7 +189,8 @@ def test_fetch_feed_stops_at_its_limit_and_its_time(monkeypatch):
     with pytest.raises(news.FeedTooBig):
         news.fetch_feed(SKY)
     assert news.MOST_BYTES < sum(sent) <= news.MOST_BYTES + 8192
-    assert asked["headers"] == {"User-Agent": "Nova voice assistant", "Accept-Encoding": "identity"} and asked["stream"] and asked["timeout"] == 3
+    assert asked["headers"] == {"User-Agent": "Nova voice assistant", "Accept-Encoding": "identity"}
+    assert asked["stream"] and asked["timeout"] == 3
 
     ticks = iter(range(0, 1000))
     with pytest.raises(news.FeedTooSlow):
