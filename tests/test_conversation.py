@@ -1905,8 +1905,8 @@ class FakeClaude:
     """
     Stands in for the Anthropic client, so the real LLMHandler's rules are used: each
     request is answered with the next reply given - its text, then any tool calls, as
-    (name, input) pairs, with WEB before them for one which searched the web first - or
-    fails with it, for an error.
+    (name, input) pairs, with WEB (or WEB_PAGE) before them for one which searched the web, and a
+    Stop after them for one which stopped for another reason - or fails with it, for an error.
     """
 
     def __init__(self, *replies):
@@ -1916,23 +1916,30 @@ class FakeClaude:
         self.requests = []
 
     def create(self, **request):
-        self.requests.append(request)
+        self.requests.append({**request, "messages": list(request["messages"])})
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
             raise reply
-        searched = [WEB] if reply[0] is WEB else []
-        text, *calls = reply[len(searched):]
+        searched = [reply[0]] if reply[0] in (WEB, WEB_PAGE) else []
+        text, *calls = [part for part in reply[len(searched):] if not isinstance(part, Stop)]
+        stopped = [str(part) for part in reply if isinstance(part, Stop)]
         uses = [SimpleNamespace(type="tool_use", id=f"toolu_{index}", name=name, input=dict(params))
                 for index, (name, params) in enumerate(calls)]
         return SimpleNamespace(content=searched + [SimpleNamespace(type="text", text=text)] + uses,
-                               stop_reason="tool_use" if calls else "end_turn")
+                               stop_reason=stopped[0] if stopped else "tool_use" if calls else "end_turn")
 
     def with_options(self, **options):
         return self
 
 
+class Stop(str):
+    """Why one of FakeClaude's replies stopped, e.g. Stop("max_tokens")."""
+
+
 # What a web search found, as Claude's response has it before the answer from it.
 WEB = SimpleNamespace(type="web_search_tool_result", content=[])
+WEB_PAGE = SimpleNamespace(type="web_search_tool_result", content=[
+    SimpleNamespace(type="web_search_result", title="Who holds it", url="https://npr.org/1", page_age=None)])
 
 
 GOOBA_TRACK = {"query": "Gooba by 6ix9ine", "search_type": "track"}
@@ -2391,126 +2398,144 @@ def test_write_up_plan_is_one_of_the_conversation_tools():
     assert "write_up_plan" in CONVERSATION_TOOLS
 
 
-# An answer looked up on the web, or from the headlines, with something else asked for beside it
+# Something to find out, asked for with something to do
 
-LOOK_UP = ("Okay.", ("look_up", {}))
-LOOK_UP_NEWS = ("", ("look_up", {"news": True}))
+LOOK_UP = ("look_up", {})
+LOOK_UP_NEWS = ("look_up", {"news": True})
+GET_NEWS = ("get_news", {})
+STATUS = ("home_status", {"about": "lights"})
 PAUSE = ("control_playback", {"action": "pause"})
 TIMER = ("set_timer", {"duration_seconds": 1200})
 PAUSED = ActionResult(True, "Paused", confirm="chime")
 TIMER_SET = ActionResult(True, "Timer set for 20 minutes.")
 CHIME = ("success_chime.wav", "general")
+NEWS = "Nvidia's boss has apologised."
 
 
 @pytest.fixture
-def looking_up(monkeypatch):
+def finding_out(monkeypatch):
     """
     Makes a conversation with the real LLMHandler, whose Claude gives these replies, and the sites the news may be
-    searched for on. Each tool comes to the result given by its name. Also what was said before the answer.
+    searched for on. Each tool comes to the result given by its name, else sets a timer or pauses the music. Also
+    what was said before the answer.
     """
     monkeypatch.setattr(network, "online", lambda: True)
 
-    def make(*replies, sites=(), reads=("home_status",), chime_enabled=True, routines=None, **results):
-        actions = FakeActions(results)
-        actions.read_tools = lambda: list(reads)
+    def make(*replies, sites=(), results=None, **settings):
+        actions = FakeActions({"set_timer": TIMER_SET, "control_playback": PAUSED,
+                               "get_news": ActionResult(True, "## BBC"), **(results or {})})
+        actions.read_tools = lambda: ["get_news", "home_status"]
         llm = LLMHandler(api_key=None, news=News(lambda: {"sites": list(sites)}))
         llm.client = FakeClaude(*replies)
         first = []
         llm.say_first = first.append
-        return _conversation(llm=llm, actions=actions, chime_enabled=chime_enabled, routines=routines), actions, llm, first
+        return _conversation(llm=llm, actions=actions, **settings), actions, llm, first
 
     return make
 
 
-@pytest.mark.parametrize("call, result, said, sounds", [
-    (PAUSE, PAUSED, "It's Labour's.", [CHIME]),
-    (("play_music", {"query": "Adele"}), ActionResult(True, "Playing Adele", confirm="music"), "It's Labour's.", []),
-    (TIMER, TIMER_SET, "It's Labour's. Timer set for 20 minutes.", []),
-    (TIMER, ActionResult(False, "I couldn't set that."), "It's Labour's. I couldn't set that.", []),
-    # One with no words of its own is said with Claude's, which are only said once.
-    (("control_pc", {}), ActionResult(True), "It's Labour's.", []),
-], ids=["a chime", "the music changing", "its own words", "a failure", "no words"])
-def test_what_was_looked_up_is_said_before_what_was_done(looking_up, call, result, said, sounds):
-    # Claude's words with a tool call are usually only "Okay.", so the action's went in their place - and the
-    # answer which had been searched for was never heard, though the history said it had been.
-    conversation, actions, llm, first = looking_up(LOOK_UP, (WEB, "It's Labour's.", call), **{call[0]: result})
-    reply = conversation.handle("do that and tell me who holds Bristol Central")
+def _done(actions):
+    """What was run, but for what was only read."""
+    return [tool for tool in actions.run if tool not in actions.read_tools()]
+
+
+def _sent_next(conversation, llm):
+    """The history as the next request sends it: each message's text, or its calls, or what they were answered."""
+    llm.client.replies.append(("You're welcome.",))
+    conversation.handle("thanks")
+
+    def told(content):
+        if isinstance(content, str):
+            return content
+        return [(block["name"], block["input"]) if block["type"] == "tool_use" else block.get("content") or block["text"]
+                for block in content]
+
+    return [told(message["content"]) for message in llm.client.requests[-1]["messages"][:-1]]
+
+
+@pytest.mark.parametrize("finding, answer, read", [
+    (GET_NEWS, (NEWS,), "## BBC"),
+    (STATUS, ("The lamp's on.",), "Done."),
+    (LOOK_UP, (WEB, "It's Labour's."), "Nothing was read on the web."),
+], ids=["the news", "another read", "a look-up"])
+def test_what_is_done_beside_something_found_out_is_said_and_then_the_answer(finding_out, finding, answer, read):
+    # Claude calls the two together, and one of them was dropped: "what's the news, and pause the music" was answered
+    # with silence, and "set a timer and tell me the news about Nvidia" with only the timer.
+    conversation, actions, llm, first = finding_out(("Okay.", TIMER, finding), answer, ("Okay.", PAUSE, finding), answer)
+    reply = conversation.handle("set a timer for twenty minutes and tell me that")
+    assert (reply.say, reply.sounds) == (f"Timer set for 20 minutes. {answer[-1]}", [])
+    assert _done(actions) == ["set_timer"] and len(llm.client.requests) == 2
+    assert first == (["Let me check."] if finding is LOOK_UP else [])
+
+    # One which only chimes says nothing of its own.
+    reply = conversation.handle("pause the music and tell me that")
+    assert (reply.say, reply.sounds) == (answer[-1], [CHIME])
+    assert _done(actions) == ["set_timer", "control_playback"]
+
+    # What each really came to is what Claude sees after, rather than what it was told meanwhile.
+    assert _sent_next(conversation, llm) == [
+        "set a timer for twenty minutes and tell me that", [finding], [read],
+        [answer[-1], TIMER], ["Timer set for 20 minutes."], f"Timer set for 20 minutes. {answer[-1]}",
+        "pause the music and tell me that", [finding], [read], [answer[-1], PAUSE], ["Paused"], answer[-1]]
+
+
+@pytest.mark.parametrize("later, done, said, sounds", [
+    ((NEWS, TIMER), ["set_timer"], f"Timer set for 20 minutes. {NEWS}", []),
+    ((NEWS, PAUSE), ["set_timer", "control_playback"], f"Timer set for 20 minutes. {NEWS}", [CHIME]),
+    # The same tool, for something else.
+    ((NEWS, ("set_timer", {"duration_seconds": 60})), ["set_timer", "set_timer"], f"Timer set for 20 minutes. {NEWS}", []),
+    # The same again and nothing said of the news is no answer to it.
+    (("Okay.", TIMER), ["set_timer"], "Timer set for 20 minutes. I couldn't find that out.", []),
+], ids=["the same", "another", "the same tool", "the same and no answer"])
+def test_what_claude_calls_again_after_finding_out_is_only_done_once(finding_out, later, done, said, sounds):
+    conversation, actions, llm, _ = finding_out(("", TIMER, GET_NEWS), later)
+    reply = conversation.handle("set a timer for twenty minutes, and what's the news")
     assert (reply.say, reply.sounds) == (said, sounds)
-    assert actions.run == [call[0]] and first == ["Let me check."]
-    assert llm.history[-1]["assistant"] == said
+    assert _done(actions) == done and llm.history[-1]["assistant"] == said
 
 
-def test_what_was_looked_up_is_said_before_a_question_which_a_yes_still_answers(looking_up):
-    offer = ActionResult(True, OFFERED_GOOBA, ask_first=Action("download_music", GOOBA_TRACK))
-    conversation, actions, llm, _ = looking_up(LOOK_UP, (WEB, "It's Labour's.", ("play_music", GOOBA_TRACK)),
-                                               play_music=offer)
-    reply = conversation.handle("play Gooba by 6ix9ine and tell me who holds Bristol Central")
-    assert (reply.say, reply.listen_again) == (f"It's Labour's. {OFFERED_GOOBA}", True)
-    assert llm.history[-1]["assistant"] == reply.say
-    conversation.handle("yes", follow_up=True)
-    assert actions.run == ["play_music", "download_music"]
+def test_the_same_twice_at_once_is_done_twice(finding_out):
+    skip = ("control_playback", {"action": "next"})
+    conversation, actions, *_ = finding_out(("", skip, skip, GET_NEWS), (NEWS,))
+    conversation.handle("skip two songs, and what's the news")
+    assert _done(actions) == ["control_playback"] * 2
 
 
-@pytest.mark.parametrize("call, result, said, kept", [
-    (TIMER, TIMER_SET, "Timer set for 20 minutes.", "Timer set for 20 minutes."), (PAUSE, PAUSED, "", "Okay.")])
-def test_a_bare_okay_isnt_said_as_what_was_looked_up(looking_up, call, result, said, kept):
-    conversation, _, llm, _ = looking_up(LOOK_UP, (WEB, "Okay.", call), **{call[0]: result})
-    assert conversation.handle("do that and look up who holds Bristol Central").say == said
-    assert llm.history[-1]["assistant"] == kept
+@pytest.mark.parametrize("later, playing, said", [
+    (("", ("not_for_me", {})), ["Bedroom TV"], ""),
+    (("I can't.", Stop("refusal")), ["Bedroom TV"], ""),
+    (("I can't.", Stop("refusal")), [], "I can't help with that one."),
+], ids=["not for me", "a refusal over a film", "a refusal"])
+def test_nothing_held_is_done_once_claude_wont_answer(finding_out, later, playing, said):
+    conversation, actions, llm, _ = finding_out(("", TIMER, GET_NEWS), later, playing=lambda: playing)
+    reply = conversation.handle("set a timer for twenty minutes, and what's the news")
+    assert (reply.say, reply.sounds, _done(actions), llm.history) == (said, [], [], [])
 
 
-def test_an_actions_own_words_in_what_was_looked_up_are_said_once(looking_up):
-    # Claude has seen what a timer says, in the history, and may say it too.
-    conversation, *_ = looking_up(LOOK_UP, (WEB, "It's Labour's. Timer set for 20 minutes.", TIMER), set_timer=TIMER_SET)
-    assert conversation.handle("set a timer and tell me who holds it").say == "It's Labour's. Timer set for 20 minutes."
+def test_what_is_held_is_done_though_the_answer_is_cut_short(finding_out):
+    # It was called in a response which wasn't. What the one cut short calls may be half of it.
+    conversation, actions, llm, _ = finding_out(("", TIMER, GET_NEWS), ("Pausing it.", PAUSE, Stop("max_tokens")))
+    reply = conversation.handle("set a timer for twenty minutes, and what's the news")
+    assert reply.say == "Timer set for 20 minutes. I couldn't find that out."
+    assert _done(actions) == ["set_timer"] and reply.sounds == []
+    assert _sent_next(conversation, llm)[3:] == [
+        ["I couldn't find that out.", TIMER], ["Timer set for 20 minutes."], reply.say]
 
 
-def test_the_headlines_are_said_before_what_was_done(looking_up):
-    conversation, actions, llm, _ = looking_up(("", ("get_news", {})), ("Nvidia's boss has apologised.", PAUSE),
-                                               reads=["get_news"], control_playback=PAUSED)
-    reply = conversation.handle("what's the news, and pause the music")
-    assert (reply.say, reply.sounds) == ("Nvidia's boss has apologised.", [CHIME])
-    assert actions.run == ["get_news", "control_playback"]
-    assert llm.history[-1]["assistant"] == "Nvidia's boss has apologised."
-
-
-def test_with_the_chime_off_what_was_looked_up_is_said_before_the_words_in_its_place(looking_up):
-    conversation, *_ = looking_up(LOOK_UP, (WEB, "It's Labour's.", PAUSE), chime_enabled=False, control_playback=PAUSED)
-    assert conversation.handle("pause it and tell me who holds it").say == "It's Labour's. Paused"
-
-
-def test_claudes_words_beside_an_action_after_any_other_read_stay_unsaid(looking_up):
-    # What it says beside a light is only that it's being turned off, which the chime says better.
-    conversation, _, llm, _ = looking_up(("", ("home_status", {})), ("Turning off the lamp.", ("set_lights", {})),
-                                         set_lights=ActionResult(True, "Turned off the lamp", confirm="chime"))
-    reply = conversation.handle("turn off whichever light's on")
-    assert (reply.say, reply.sounds) == ("", [CHIME])
-
-
-def test_in_a_routines_step_what_was_looked_up_is_said_too(looking_up):
-    step = "pause the music and tell me who holds Bristol Central"
-    routines = FakeRoutines({"name": "Politics", "phrases": ["politics"], "steps": [step, "what's the capital of France"]})
-    conversation, _, llm, first = looking_up(LOOK_UP, (WEB, "It's Labour's.", PAUSE), ("Paris.",), routines=routines,
-                                             control_playback=PAUSED)
-    reply = conversation.handle("politics")
-    assert (reply.say, reply.sounds, first) == ("It's Labour's. Paris.", [CHIME], [])
-    assert llm.history[0]["assistant"] == "It's Labour's."
-
-
-@pytest.mark.parametrize("rest, said", [
-    (("Sunset's at 5:52 PM.",), "It's Labour's. Sunset's at 5:52 PM."),
-    # Claude may give the whole of it again, or have nothing more to say.
-    (("It's Labour's, and sunset's at 5:52 PM.",), "It's Labour's, and sunset's at 5:52 PM."),
-    (("Okay.",), "It's Labour's."),
-    (("",), "It's Labour's."),
-    (("Okay.", TIMER), "It's Labour's. Timer set for 20 minutes."),
-    (("Sunset's at 5:52 PM.", TIMER), "It's Labour's. Sunset's at 5:52 PM. Timer set for 20 minutes."),
-])
-def test_what_was_looked_up_is_said_though_claude_then_reads_something(looking_up, rest, said):
-    conversation, _, llm, _ = looking_up(LOOK_UP, (WEB, "It's Labour's.", ("home_status", {"about": "sunset"})), rest,
-                                         set_timer=TIMER_SET)
-    assert conversation.handle("who holds Bristol Central, and when's sunset").say == said
-    assert llm.history[-1]["assistant"] == said
+@pytest.mark.parametrize("call, said, sounds", [(TIMER, "Timer set for 20 minutes. ", []), (PAUSE, "", [CHIME])])
+@pytest.mark.parametrize("finding", [GET_NEWS, LOOK_UP], ids=["the news", "a look-up"])
+def test_what_is_held_is_done_though_claude_then_cant_be_reached(finding_out, finding, call, said, sounds):
+    late = anthropic.APITimeoutError.__new__(anthropic.APITimeoutError)
+    late.args = ("simulated",)
+    conversation, actions, llm, _ = finding_out(("", call, finding), late)
+    # The keyword parser, which acts when Claude can't be reached, would play something for this.
+    asked = "play that again in a bit and tell me who Adele is"
+    assert llm._fallback_actions(asked) != []
+    reply = conversation.handle(asked)
+    assert (reply.say, reply.sounds) == (f"{said}Sorry, Claude took too long to answer. Try again in a moment.", sounds)
+    assert _done(actions) == [call[0]]
+    # A request which failed isn't in the history, whatever was done of it.
+    assert _sent_next(conversation, llm) == []
 
 
 def _wont_be_searched(site):
@@ -2520,19 +2545,118 @@ def _wont_be_searched(site):
     return error
 
 
-def test_with_no_site_to_search_the_rest_of_what_was_asked_is_still_done(looking_up):
-    # "I couldn't get the news just now." was all that came of it: no timer was set, and nothing said so.
-    answer = (CANT_GET, TIMER)
-    conversation, actions, llm, first = looking_up(LOOK_UP_NEWS, _wont_be_searched("cnbc.com"), answer, LOOK_UP_NEWS,
-                                                   answer, sites=["cnbc.com"], set_timer=TIMER_SET)
-    said = "I couldn't get the news just now. Timer set for 20 minutes."
+def test_with_no_site_to_search_the_rest_of_what_was_asked_is_still_done(finding_out):
+    calls = ("", TIMER, LOOK_UP_NEWS)
+    conversation, actions, llm, first = finding_out(calls, _wont_be_searched("cnbc.com"), (CANT_GET,), calls, (CANT_GET,),
+                                                    sites=["cnbc.com"])
+    said = "Timer set for 20 minutes. I couldn't get the news just now."
     asked = "set a timer for 20 minutes and tell me the news about Nvidia"
+    # Found out as it's searched for.
     assert conversation.handle(asked).say == said
-    assert actions.run == ["set_timer"] and first == ["Let me check."]
-    # Kept, so Claude knows what it told them.
-    assert (llm.history[-1]["user"], llm.history[-1]["assistant"]) == (asked, said)
+    assert _done(actions) == ["set_timer"] and first == ["Let me check."]
 
     # Later that day it's known before anything is searched, so nothing is said to be being checked.
     first.clear()
     assert conversation.handle(asked).say == said
-    assert actions.run == ["set_timer"] * 2 and first == [] and len(llm.client.requests) == 5
+    assert _done(actions) == ["set_timer"] * 2 and first == [] and len(llm.client.requests) == 5
+    # Kept, so Claude knows what it told them.
+    assert _sent_next(conversation, llm) == [
+        asked, [LOOK_UP_NEWS], ["Nothing was read on the web."], [CANT_GET, TIMER], ["Timer set for 20 minutes."], said] * 2
+
+
+def test_something_held_which_then_fails_says_so_and_claude_sees_it_did(finding_out):
+    # It was told meanwhile that it was done.
+    conversation, _, llm, _ = finding_out(("", TIMER, GET_NEWS), (NEWS,),
+                                          results={"set_timer": ActionResult(False, "I couldn't set that.")})
+    assert conversation.handle("set a timer, and what's the news").say == f"I couldn't set that. {NEWS}"
+    assert _sent_next(conversation, llm)[3:] == [[NEWS, TIMER], ["I couldn't set that."], f"I couldn't set that. {NEWS}"]
+
+
+def test_a_question_something_held_asks_is_said_last_and_a_yes_answers_it(finding_out):
+    offer = ActionResult(True, OFFERED_GOOBA, ask_first=Action("download_music", GOOBA_TRACK))
+    conversation, actions, llm, _ = finding_out(("", ("play_music", GOOBA_TRACK), TIMER, GET_NEWS), (NEWS,),
+                                                results={"play_music": offer})
+    reply = conversation.handle("play Gooba by 6ix9ine, set a timer, and what's the news")
+    assert (reply.say, reply.listen_again) == (f"Timer set for 20 minutes. {NEWS} {OFFERED_GOOBA}", True)
+    assert llm.history[-1]["assistant"] == reply.say
+    conversation.handle("yes", follow_up=True)
+    assert _done(actions) == ["play_music", "set_timer", "download_music"]
+
+
+@pytest.mark.parametrize("call, asked", [
+    (("download_music", GOOBA_TRACK), "offer_download"),
+    (("pc_power", {"action": "sleep"}), "offer_pc_power"),
+    (("forget_everything", {}), "offer_forget_everything"),
+], ids=["a download", "the PC's power", "forgetting everything"])
+@pytest.mark.parametrize("answered", [True, False], ids=["answered", "failed"])
+def test_something_held_which_the_users_words_didnt_ask_for_is_only_offered(finding_out, call, asked, answered):
+    failed = anthropic.APIConnectionError.__new__(anthropic.APIConnectionError)
+    conversation, actions, _, _ = finding_out(("", call, GET_NEWS), (NEWS,) if answered else failed)
+    conversation.handle("go on then, and what's the news")
+    assert _done(actions) == [asked]
+
+
+def test_in_a_routines_step_what_is_done_and_the_answer_are_said_too(finding_out):
+    step = "set a timer for twenty minutes and tell me who holds Bristol Central"
+    routines = FakeRoutines({"name": "Politics", "phrases": ["politics"], "steps": [step, "what's the capital of France"]})
+    conversation, actions, llm, first = finding_out(("", TIMER, LOOK_UP), (WEB, "It's Labour's."), ("Paris.",),
+                                                    routines=routines)
+    reply = conversation.handle("politics")
+    assert (reply.say, first) == ("Timer set for 20 minutes. It's Labour's. Paris.", [])
+    assert _done(actions) == ["set_timer"]
+    assert llm.history[0]["assistant"] == "Timer set for 20 minutes. It's Labour's."
+
+
+# The same when Claude only asks for the thing to do once it has found out
+
+@pytest.mark.parametrize("call, result, said, sounds", [
+    (PAUSE, PAUSED, "It's Labour's.", [CHIME]),
+    (("play_music", {"query": "Adele"}), ActionResult(True, "Playing Adele", confirm="music"), "It's Labour's.", []),
+    (TIMER, TIMER_SET, "Timer set for 20 minutes. It's Labour's.", []),
+    # One with no words of its own is said with Claude's, which are only said once.
+    (("control_pc", {}), ActionResult(True), "It's Labour's.", []),
+], ids=["a chime", "the music changing", "its own words", "no words"])
+def test_what_was_looked_up_is_said_whatever_is_done_after_it(finding_out, call, result, said, sounds):
+    # Claude's words with a tool call are usually only "Okay.", so the action's went in their place.
+    conversation, actions, llm, first = finding_out(("Okay.", LOOK_UP), (WEB, "It's Labour's.", call),
+                                                    results={call[0]: result})
+    reply = conversation.handle("do that and tell me who holds Bristol Central")
+    assert (reply.say, reply.sounds) == (said, sounds)
+    assert actions.run == [call[0]] and first == ["Let me check."]
+    assert llm.history[-1]["assistant"] == said
+
+
+@pytest.mark.parametrize("call, said, kept", [
+    (TIMER, "Timer set for 20 minutes.", "Timer set for 20 minutes."), (PAUSE, "", "Okay.")])
+def test_a_bare_okay_isnt_said_as_what_was_looked_up(finding_out, call, said, kept):
+    conversation, _, llm, _ = finding_out(("", LOOK_UP), (WEB, "Okay.", call))
+    assert conversation.handle("do that and look up who holds Bristol Central").say == said
+    assert llm.history[-1]["assistant"] == kept
+
+
+def test_with_the_chime_off_the_words_in_its_place_are_said_before_the_answer(finding_out):
+    conversation, *_ = finding_out(("", PAUSE, GET_NEWS), (NEWS,), chime_enabled=False)
+    assert conversation.handle("pause it, and what's the news").say == f"Paused {NEWS}"
+
+
+def test_claudes_words_beside_an_action_after_any_other_read_stay_unsaid(finding_out):
+    # What it says beside a light is only that it's being turned off, which the chime says better.
+    conversation, *_ = finding_out(("", STATUS), ("Turning off the lamp.", ("set_lights", {})),
+                                   results={"set_lights": ActionResult(True, "Turned off the lamp", confirm="chime")})
+    reply = conversation.handle("turn off whichever light's on")
+    assert (reply.say, reply.sounds) == ("", [CHIME])
+
+
+@pytest.mark.parametrize("rest, said", [
+    (("Sunset's at 5:52 PM.",), "It's Labour's. Sunset's at 5:52 PM."),
+    # Claude may give the whole of it again, or have nothing more to say.
+    (("It's Labour's. Sunset's at 5:52 PM.",), "It's Labour's. Sunset's at 5:52 PM."),
+    (("Okay.",), "It's Labour's."),
+    (("",), "It's Labour's."),
+    (("Okay.", TIMER), "Timer set for 20 minutes. It's Labour's."),
+    (("Sunset's at 5:52 PM.", TIMER), "Timer set for 20 minutes. It's Labour's. Sunset's at 5:52 PM."),
+])
+def test_what_was_looked_up_is_said_though_claude_then_reads_something(finding_out, rest, said):
+    conversation, _, llm, _ = finding_out(("", LOOK_UP), (WEB, "It's Labour's.", STATUS), rest)
+    assert conversation.handle("who holds Bristol Central, and when's sunset").say == said
+    assert llm.history[-1]["assistant"] == said

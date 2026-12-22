@@ -346,7 +346,9 @@ class ActionResult:
 def confirm(results: List[ActionResult], chime_enabled: bool = True, fallback: Optional[str] = None,
             answer: Optional[str] = None) -> Tuple[List[Tuple[str, str]], List[str]]:
     """
-    Works out how the actions a request ran should be confirmed to the user.
+    Works out how the actions a request ran should be confirmed to the user, and in what order: what
+    was done, then what the user asked to know, then anything asked of them, as a yes is to the last
+    thing said - with only notes after it.
 
     A self-confirming action's message is only ever logged, never spoken, even when
     there's something else to say as well: a reminder offer tacked onto a skipped
@@ -361,15 +363,16 @@ def confirm(results: List[ActionResult], chime_enabled: bool = True, fallback: O
         fallback: Said for an action which needs words but didn't give any - the
             model's own reply.
         answer: That reply again when it's what the user asked to know - who holds a seat,
-            looked up as the music was paused - and so is said first, whatever the
-            actions say or don't. None when it's only about what the actions do.
+            looked up as the music was paused - and so is said whatever the actions say or
+            don't. After them, as the model was told that the user has heard what was done.
+            None when it's only about what the actions do.
 
     Returns:
         Tuple of (sounds, messages). sounds are (file name, volume category) pairs
         to play, each at most once. messages are what still needs saying, in order -
         empty when every action confirmed itself.
     """
-    sounds, messages = [], []
+    sounds, messages, asked = [], [], []
     notes = [result.say for result in results if result.confirm == "note" and result.say]
     others = [result for result in results if result.confirm != "note"]
     # Only notes - something remembered while answering a question - so the model's
@@ -377,11 +380,8 @@ def confirm(results: List[ActionResult], chime_enabled: bool = True, fallback: O
     if not others:
         answer = answer or fallback
     # Unless it's only the "Okay." which goes with a tool call.
-    answered = []
-    if answer and not bare_acknowledgement(answer):
-        messages.append(answer)
-        # The model may have put what an action says in it, which is then said already.
-        answered = re.split(r"(?<=[.!?])\s+", answer)
+    if answer and bare_acknowledgement(answer):
+        answer = None
     for result in others:
         sound = None
         if result.ok and result.confirm in ("music", "later"):
@@ -397,8 +397,11 @@ def confirm(results: List[ActionResult], chime_enabled: bool = True, fallback: O
             continue
 
         message = result.say or fallback
-        if message and message not in messages and message not in answered:
-            messages.append(message)
+        # The model may have put what an action says in its answer, which then says it.
+        if not message or message in messages + asked or answer and said_in(message, answer):
+            continue
+        (asked if result.ask_first or message.rstrip().endswith("?") else messages).append(message)
+    messages += ([answer] if answer else []) + asked
     # Not said twice when the model has already said it - "Congratulations on the new
     # job! I'll remember that." was followed by another "I'll remember that."
     said = " ".join(messages).lower()
@@ -416,6 +419,15 @@ def _words(text: str) -> str:
 def bare_acknowledgement(text: str) -> bool:
     """Whether the model's text is only an acknowledgement, e.g. "Okay." - nothing to say on its own."""
     return _words(text) in BARE_ACKNOWLEDGEMENTS
+
+
+def said_in(words: str, text: str) -> bool:
+    """
+    Whether text says words already, as whole sentences of its own, whatever mark ends them: "Paused" is in "It's
+    Labour's. Paused." but not in "Play was paused for rain.", nor "No." in "There's no light on."
+    """
+    whole = re.escape(words.strip().rstrip(".!?"))
+    return re.search(rf"(?:^|[.!?]\s+){whole}(?:[.!?]+(?=\s|$)|$)", text.strip(), re.IGNORECASE) is not None
 
 
 def tool(description: str, needs: Union[str, Tuple[str, ...], None] = None, required: Sequence[str] = (),

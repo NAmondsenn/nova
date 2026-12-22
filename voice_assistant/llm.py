@@ -8,10 +8,10 @@ last few exchanges, and Claude answers in words, or by calling the tools it's of
 model's, so it can only run what it was offered. A tool which only reads something,
 such as home_status, is run straight away instead, and its answer sent back for
 Claude to reply from. When the answer isn't something Claude can know, it calls look_up,
-and the same request is asked again with a web search attached - of only the sites chosen
-for it, when it's the news about something (see news.py). While something plays in the
-room, Claude may say what it heard was speech from that, with not_for_me, and then nothing
-it asked for is run.
+and goes on with a web search attached - of only the sites chosen for it, when it's the news
+about something (see news.py). What it calls beside either is held, and run once it has
+finished. While something plays in the room, Claude may say what it heard was speech from
+that, with not_for_me, and then nothing it asked for is run.
 
 With Claude out of reach - no key, or no internet - a few keywords are matched instead
 (see _parse_action), so the music and the lights can still be worked.
@@ -22,11 +22,12 @@ import re
 import time
 import logging
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 import anthropic
 from anthropic import Anthropic
-from voice_assistant.actions import LET_ME_THINK, Action, bare_acknowledgement
+from voice_assistant.actions import LET_ME_THINK, Action, bare_acknowledgement, said_in
 from voice_assistant.clock import spoken_clock_time
 from voice_assistant.downloads import OFFERS
 from voice_assistant.intents import not_a_list, points_back
@@ -92,7 +93,7 @@ POWER_WORDS = re.compile(r"\b(?:pc|computer|laptop|desktop|screen|monitor|shut|s
                          r"wake|boot|power)\b", re.IGNORECASE)
 
 # The word which asks to forget, whole - "forget everything you know about me" - so Claude's forget_everything,
-# which can't be undone, is only run when the user's own words this turn said it. See process_query.
+# which can't be undone, is only run when the user's own words this turn said it. See LLMHandler._only_as_asked.
 FORGET_WORD = re.compile(r"\bforget\b", re.IGNORECASE)
 
 # Claude's way to say what it heard was speech from what's playing - a line from a film,
@@ -109,17 +110,17 @@ NOT_FOR_ME = {
 }
 
 # Claude's way to say the answer has to be looked up on the web. Every search costs money and seconds, so
-# the search isn't attached to a request until Claude asks for it with this: process_query then asks the
-# same request again with the search in its place. Never an Action, and offered with every request while
-# the search is switched on, whatever was said, so the API's cache holds.
+# the search isn't attached to a request until Claude asks for it with this: it's then answered SEARCH_NOW,
+# with the search in its place. Never an Action, and offered with every request while the search is switched
+# on, whatever was said, so the API's cache holds.
 LOOK_UP = {
     "name": "look_up",
     "description": ("Look something up on the web, and answer from what's found. Use it, without asking first, whenever "
                     "the answer depends on anything recent or that changes - news, prices, releases, opening times, "
-                    "events, who holds a job - or you aren't sure of a fact, and whenever the user says to search or "
-                    "look something up. Not for what another tool gives, such as the weather, football, the calendar "
-                    "or the headlines, nor for sums, chat or settled facts. Call it alone and say nothing: you're then "
-                    "asked again, able to search, with everything the user asked still to do."),
+                    "events, who holds a job - or you aren't sure of a fact, whenever the user says to search or look "
+                    "something up, and to find what they mean before you do it, such as an artist's latest song. Not "
+                    "for what another tool gives, such as the weather, football, the calendar or the headlines, nor "
+                    "for sums, chat or settled facts. Say nothing with it: you can search once you've called it."),
     "input_schema": {"type": "object", "properties": {
         "news": {"type": "boolean", "description": ("True for the news about a topic, person, company or place, or for "
                                                     "more about a news story.")},
@@ -146,12 +147,30 @@ NEWS_SEARCH_PROMPT = (
     "already heard."
 )
 
-# What it's told in place of both when there's nowhere to search for the news - see NoSites - so that whatever
-# else was asked for is still done.
-NO_NEWS_PROMPT = (
-    f"The news can't be searched for just now. Say \"{CANT_GET}\", and nothing else about it: never give any from "
-    "memory. If they asked for anything else as well, call its tool too."
+# What Claude is given as the answer of each thing it calls beside a read or look_up, which goes on being
+# answered: what does something isn't run until it has finished, as it may yet say it was all speech from a film,
+# but it's done and said to be before its own words are, so Claude neither calls it again nor speaks of it.
+HELD = "The user has already been told that this is done."
+
+# What every request ends its instructions with once something is held. In the answer above alone, Claude still
+# said what it had done half the time, for the user to hear twice.
+HELD_PROMPT = (
+    "Some of what the user asked for is done, and they've already heard so. Your reply is only the answer to what's "
+    "left: begin with it."
 )
+
+# What look_up is answered with, once the search is attached.
+SEARCH_NOW = "You can search the web now. Search for it, then answer."
+
+# And when there's nowhere to search for the news - see NoSites - as a read which went wrong is.
+CANT_SEARCH = {
+    "content": (f"The news can't be searched for just now. Say \"{CANT_GET}\", and nothing else about it: never give any "
+                "from memory."),
+    "is_error": True,
+}
+
+# How many times look_up is answered in a turn. Claude has called it again with the search there to use.
+MOST_LOOK_UPS = 2
 
 # How Anthropic turns down a search told to use a site which doesn't let it, naming every such site in the
 # list at once, as they were sent: "... not accessible to our user agent: ['bbc.co.uk', 'bbc.com']. Read more: ...".
@@ -201,6 +220,50 @@ class NoSites(Exception):
     The news can't be searched for on the sites chosen for it, and its text is why, as it's logged. It's never
     searched for on the rest of the web instead.
     """
+
+
+@dataclass
+class Turn:
+    """
+    What has come so far of one request, over the times Claude is asked before it has finished - see
+    LLMHandler.process_query.
+
+    Attributes:
+        system: The instructions it was first asked with, as blocks.
+        tools: The tools it was first offered.
+        can_look_up: Whether look_up was one of them.
+        reads: How many rounds of reading there have been, not counting one which look_up was answered in.
+        read_so_far: What was read, as the history keeps it: each call and its answer.
+        held: What Claude has called which does something, to be run once it has finished.
+        looked_up: Its first call to look_up which was answered, or None.
+        look_ups: How many times that has been answered.
+        search: The web search attached for it, as the API is given it, or None.
+        news: Whether that is for the news.
+        no_news: Whether Claude was told that the news can't be searched for.
+        searched: Whether it has searched in what it's now saying: its last response, or the paused one
+            that carries on.
+        pages: The pages its searches found - see LLMHandler._pages.
+        found: What it said of them before it went on to read something else.
+    """
+    system: List[Dict] = field(default_factory=list)
+    tools: List[Dict] = field(default_factory=list)
+    can_look_up: bool = False
+    reads: int = 0
+    read_so_far: List[Dict] = field(default_factory=list)
+    held: List[Action] = field(default_factory=list)
+    looked_up: Optional[object] = None
+    look_ups: int = 0
+    search: Optional[Dict] = None
+    news: bool = False
+    no_news: bool = False
+    searched: bool = False
+    pages: List[str] = field(default_factory=list)
+    found: List[str] = field(default_factory=list)
+
+    @property
+    def knows(self) -> bool:
+        """Whether Claude was given anything to answer from, so with no answer something couldn't be found out."""
+        return bool(self.read_so_far or self.looked_up)
 
 
 class LLMHandler:
@@ -792,18 +855,18 @@ class LLMHandler:
         "pause the music" still works offline. Not while something plays, though: then
         nothing is run, as Claude wasn't there to rule out a line from the film.
 
-        When all Claude does is call read tools, they're read straight away and their
-        answers sent back to it, up to MOST_READS times, so it replies from them -
-        "Sunset's at 5:52 PM." rather than the sensor's own line. The last round may call
-        no tool, and a read tool is never an action, so what's read is never said as it is.
+        When Claude calls something to answer from - a read tool, or look_up - every call of that
+        response is answered, and it goes on from the answers (see _answered). A read is read
+        straight away, up to MOST_READS times, so Claude replies from it - "Sunset's at 5:52 PM."
+        rather than the sensor's own line. The last round may call no tool, and a read tool is
+        never an action, so what's read is never said as it is. look_up is answered by attaching
+        the web search - of only the sites chosen for it, for the news about something, and Claude
+        is told to say so (CANT_GET) when none can be searched.
 
-        A response which calls look_up is dropped, whatever else is in it, and the same
-        request is asked again with the web search attached, with what's been read so far.
-        So everything asked for is still to do, once, by the response which can do all of it.
-        If that one reads something as well, what it said it had found is kept, and said before
-        the answer to what it read. The news about something is only searched for on the sites
-        chosen for it. When it can't be, the same request is asked again without the search, and
-        Claude told to say so (CANT_GET).
+        Whatever else that response calls does something, and is held: Claude is told that it's
+        done, and it comes back with the actions of the last response, before them, once there is
+        one. So nothing is done twice, nor for a line from a film Claude only then says it was.
+        With the request failed or the last response cut short, it's still done.
 
         A response which calls not_for_me ends it all there: nothing in it is run or read,
         and the turn isn't kept in the history, the user's words included. So does a
@@ -825,10 +888,11 @@ class LLMHandler:
             Dict with 'response' (what to say), 'actions' (the Actions asked for)
             and 'success' (False if Claude couldn't be asked, the request failed or Claude refused) -
             and 'not_for_me', True, when Claude called it, or refused while something
-            played, with no response or actions. An answer from Claude has 'looked_up' too:
-            True if it called look_up or read the headlines, so the response is what the user
-            asked to know, to be said whatever the actions say - and 'news', True if it was
-            from the headlines, or from the news about something looked up.
+            played, with no response or actions. An answer from Claude has 'answers' too:
+            True if it looked something up, read the headlines, or called something to do beside
+            something to find out, so the response is what the user asked to know, to be said
+            whatever the actions say - and 'news', True if it was from the headlines, or from
+            the news about something looked up. A failure has 'answers' as well, for what's held.
         """
         logger.info(f"Processing query: '{text}'", extra=TRANSCRIPT)
         # While a film plays, the keyword parser would run "pause the music, Jack" from it -
@@ -841,10 +905,8 @@ class LLMHandler:
             logger.warning("No network connection, so Claude isn't asked")
             return {"response": OFFLINE_MESSAGE, "actions": [] if playing else self._fallback_actions(text),
                     "success": False}
-        # How many rounds of reading there have been - see the read loop below.
-        reads = 0
-        # Claude's call to look_up, once it has made it, and whether the search is attached for it.
-        looked_up, searching = None, False
+        # What has come of the request so far, which a failure needs too: what's held is still done.
+        turn = Turn()
         # The model asked, once it's known - a failure names the planning one apart (see _failure_message).
         model = self.model_name
         try:
@@ -853,8 +915,8 @@ class LLMHandler:
             # and Piper reads that out as "nineteen thirty-six" - more like a year than a time.
             now = datetime.now().astimezone()
             # Read once, so what Claude is told and what it's offered agree.
-            can_look_up = self.web_search_enabled
-            system_prompt = self._system_prompt(can_look_up)
+            turn.can_look_up = self.web_search_enabled
+            system_prompt = self._system_prompt(turn.can_look_up)
 
             # Whether a conversation is on here is asked once, so what Claude is told and what
             # it's sent are of the same one through every round of this request.
@@ -872,8 +934,8 @@ class LLMHandler:
             # Maintains a conversation history to provide context for the model's responses.
             messages = []
             # Loops through the conversation history and adds each user / assistant message to the messages list.
-            for place, turn in enumerate(self.history):
-                messages.extend(self._earlier_messages(place, turn))
+            for place, earlier in enumerate(self.history):
+                messages.extend(self._earlier_messages(place, earlier))
             # In a conversation the history is long and goes with every turn, so the API is told to
             # cache it as far as its newest message - only that one, so the next turn, whose history
             # is that and one exchange more, reads all this back rather than reading it through again.
@@ -897,8 +959,8 @@ class LLMHandler:
             # What moves a conversation up is only offered to one which can still, whatever the tools
             # given were made for - the turn which moved it up asks again with the same ones.
             offered = [tool for tool in self.tools if can_move_up or tool["name"] != THINK_HARDER]
-            offered += [NOT_FOR_ME, LOOK_UP] if can_look_up else [NOT_FOR_ME]
-            # Everything one request is made of. The rounds below add to its messages.
+            offered += [NOT_FOR_ME, LOOK_UP] if turn.can_look_up else [NOT_FOR_ME]
+            # Everything one request is made of. The rounds below add to it - see _as_it_stands.
             request = {"model": model, "messages": messages, "max_tokens": self._most_tokens(model), "tools": offered,
                        "thinking": {"type": "adaptive"}, "output_config": {"effort": self.effort}}
 
@@ -911,6 +973,7 @@ class LLMHandler:
             # come and go with it, so its first turn and the first after it read them afresh.
             if talking:
                 request["system"].append({"type": "text", "text": CONVERSATION_PROMPT})
+            turn.system, turn.tools = request["system"], request["tools"]
 
             # Sends the system prompt, conversation history, current query and model settings to the LLM
             # Not to the bigger models, which refuse a request which sets one (it
@@ -927,16 +990,8 @@ class LLMHandler:
             # A long-running search can come back as "pause_turn" rather than a finished
             # answer. The paused turn is sent back unchanged to let it continue, with a
             # small cap so a misbehaving search can't loop forever - before reading or after.
-            # And when every call is a read, the answers are sent back for Claude to reply
-            # from. Only then: a read beside another tool - "when's sunset, and set a timer"
-            # - is dropped below, as asking again after it could have the timer asked for
-            # a second time.
+            # And a response which called something to answer from is answered, for Claude to go on from.
             pauses = 0
-            read_so_far = []
-            # The pages the search found - see _pages - and what Claude said of them before it read something else.
-            pages, found = [], []
-            # Whether Claude has searched in what it's now saying: this response, or the paused one it carries on.
-            searched = False
             while True:
                 uses = [block for block in response.content if getattr(block, "type", None) == "tool_use"]
                 called = {use.name for use in uses}
@@ -950,47 +1005,20 @@ class LLMHandler:
                     request["messages"].append({"role": "assistant", "content": response.content})
                 # Claude took the talk for planning, or working-out a quick answer won't do: the conversation
                 # moves up, and the same request is asked again of the bigger model, whose answer is the
-                # reply. Before anything else of this response is read, so nothing else it called is run
-                # and nothing of it is kept - the history only has the second answer, one exchange for the
-                # turn. A look_up beside it is the bigger model's to make, if it still needs one.
+                # reply. Before anything else of this response is answered, so nothing else it called is run
+                # and nothing of it, or of what was held before it, is kept - the history only has the second
+                # answer, one exchange for the turn. All of it is the bigger model's to ask for again.
                 elif can_move_up and whole and THINK_HARDER in called and self._moved_up(number, quiet):
                     return self.process_query(text, context=context, lights=lights, read=read,
                                               playing=playing, device=device, quiet=quiet)
-                # Before the reads, so one called beside it is asked for again with the rest, and not once
-                # Claude may call no more tools.
-                elif can_look_up and not looked_up and whole and LOOK_UP["name"] in called and reads < MOST_READS:
-                    logger.info("Claude asked to look something up, so it's asked again with the web search")
-                    looked_up = self._look_up_called(uses)
-                    without_search = request
-                    request, searching = self._looking_up(request, bool((looked_up.input or {}).get("news")), quiet)
-                elif (read is not None and reads < MOST_READS and uses and whole
-                      and all(use.name in self.read_tools for use in uses)):
-                    reads += 1
-                    # Claude can see it has already said it, so it may well not say it again.
-                    if searched:
-                        found.append(self._words(response))
-                    request["messages"].append({"role": "assistant", "content": response.content})
-                    answers = [self._read(use, read) for use in uses]
-                    request["messages"].append({"role": "user", "content": answers})
-                    read_so_far += [{"name": use.name, "input": dict(use.input or {}), "answer": answer}
-                                    for use, answer in zip(uses, answers)]
+                elif whole and self._to_be_answered(turn, called, read):
+                    request = self._answered(turn, request, response, uses, read, quiet)
                 else:
                     break
-                # The last round may call no tool, so Claude says what it found in words.
-                if reads == MOST_READS:
-                    request["tool_choice"] = {"type": "none"}
-                try:
-                    response = self._ask(request, searching)
-                except NoSites as e:
-                    request, searching = self._without_news(without_search, e), False
-                    response = self._ask(request)
+                request, response = self._ask_next(turn, request)
                 turn_kind = self._log_usage(response, turn_kind, model)
-                pages += self._pages(response)
-                searched = self._searched(response) or searched and stop_reason == "pause_turn"
-
-            # What was looked up is kept as something read, so Claude can see later where its answer came from.
-            if looked_up:
-                read_so_far.append(self._looked_up(looked_up, pages))
+                turn.pages += self._pages(response)
+                turn.searched = self._searched(response) or turn.searched and stop_reason == "pause_turn"
 
             # Haiku 5.5's classifiers are new here, and a film line is the likeliest thing to
             # trip one - so the log says why, since nothing's said over the film (see below).
@@ -1016,61 +1044,53 @@ class LLMHandler:
             if stop_reason == "refusal":
                 return {"response": REFUSED, "actions": [], "success": False}
 
-            response_text = self._words(response)
-
             # Picks up every tool the model called, in order - "pause the music and set a
             # ten minute timer" comes back as two, and only running the first did half of
             # what was asked. If it didn't call one, there is no action. The model's
             # judgement is trusted rather than keyword guessing.
-            # Never think_harder or look_up, which are only ever answered above - one called now couldn't be.
-            actions = [self._action_from_tool_use(use) for use in uses
-                       if use.name not in (THINK_HARDER, LOOK_UP["name"])]
-            stopped_short = stop_reason in STOPPED_SHORT and bool(uses)
+            called_last = self._called(turn, uses)
+            # Claude's own words. Those of a response which stopped short go with its tools - "Setting a 20 minute
+            # timer." must not be said when the timer wasn't set, nor kept to be built on in the history.
+            stopped_short = not whole and bool(uses)
+            words = self._with_found(turn.found, "" if stopped_short else self._words(response))
+            response_text = words
 
             if stopped_short:
-                # Its words go with its tools - "Setting a 20 minute timer." must not be said
-                # when the timer wasn't set, nor kept to be built on in the history.
                 logger.warning(f"Claude stopped short ({stop_reason}), so nothing it called is run: "
                                f"{[use.name for use in uses]}")
-                actions = []
-                response_text = COULDNT_FIND_OUT if read_so_far else DIDNT_WORK
-
-            response_text = self._with_found(found, response_text)
-
-            # An album is only played whole when the user actually asked for one.
-            # Titles are often both a song and an album, and the model tends to
-            # assume the album, so the user's own words decide it.
-            for action in actions:
-                if action.params.get("search_type") == "album" and not self._asked_for_album(text):
-                    logger.info("Album wasn't asked for by name, playing the track instead")
-                    action.params["search_type"] = "track"
-
-            # Nor is anything downloaded unless the user's own words asked for it - see
-            # _asked_to_download. Read now, before this exchange is in the history.
-            asked_to_download = self._asked_to_download(text)
-            asked_for_power = self._asked_for_power(text)
-            asked_to_forget = bool(FORGET_WORD.search(text))
+                called_last = []
+                response_text = self._with_found(turn.found, COULDNT_FIND_OUT if turn.knows else DIDNT_WORK)
 
             # What a read tool gives is for Claude alone, and never said as it is - so one
-            # still in the final response, beside another tool, past MOST_READS or with no
-            # way to read, is dropped. Claude's own words are kept, unless there are none.
-            dropped = [action for action in actions if action.tool in self.read_tools]
-            actions = [action for action in actions if action.tool not in self.read_tools]
+            # still in the final response, past MOST_READS or with no way to read, is dropped.
+            # Claude's own words are kept, unless there are none.
+            wanted_to_know = turn.knows or bool(called & set(self.read_tools))
 
             # With no text and nothing to run there'd be silence, and an empty turn kept in
             # the history, which the API refuses on every later request. That's a thinking
-            # block which used up max_tokens, or just an empty reply.
-            if not actions and not response_text:
+            # block which used up max_tokens, or just an empty reply. What was held is no answer to
+            # what was read beside it.
+            if not called_last and not response_text:
                 logger.warning(f"Claude gave no reply (stop_reason={stop_reason})")
-                response_text = COULDNT_FIND_OUT if read_so_far or dropped else DIDNT_WORK
-            elif (dropped or read_so_far) and not actions and bare_acknowledgement(response_text):
+                response_text = COULDNT_FIND_OUT if wanted_to_know else DIDNT_WORK
+            elif wanted_to_know and not called_last and bare_acknowledgement(response_text):
                 response_text = COULDNT_FIND_OUT
             elif stop_reason == "max_tokens" and not stopped_short:
                 logger.warning("Claude's reply was cut off by max_tokens, so it may end mid-sentence")
 
             # Fallback for when the action is called by the model, but no message is produced.
-            if actions and not response_text:
+            if called_last and not response_text:
                 response_text = "Okay."
+
+            # What was looked up is kept as something read, so Claude can see later where its answer came from.
+            reads = turn.read_so_far
+            if turn.looked_up:
+                reads = reads + [self._looked_up(turn)]
+
+            # Read before this exchange is in the history. That keeps Claude's own calls, as it made them: the
+            # answer it's shown to one which was only offered is the question.
+            asked_for = turn.held + called_last
+            actions = self._only_as_asked(text, asked_for)
 
             # The tools it called, and its own text with them, are kept too, so the next
             # request can show them as called - see _earlier_messages. So are its reads,
@@ -1078,47 +1098,20 @@ class LLMHandler:
             # "plain" says Claude answered it and ran nothing, however much it read, so asking it again
             # can't do anything twice - see Conversation. Not one remembered from a local command.
             self._keep({"user": text, "assistant": response_text, "at": time.monotonic(),
-                        "tools": [(action.tool, dict(action.params)) for action in actions],
-                        "model_text": response_text, "reads": read_so_far, "plain": not actions}, notes)
-
-            # A download the user's words didn't ask for is only offered, by Nova's own
-            # offer_download, which only asks - for a plain yes. After
-            # the history, which keeps Claude's own call, as it made it: the answer it's shown
-            # is the question.
-            if not asked_to_download and any(action.tool == "download_music" for action in actions):
-                logger.info("Claude asked for a download the user's words didn't, so it's offered instead")
-                actions = [Action("offer_download", dict(action.params)) if action.tool == "download_music"
-                           else action for action in actions]
-
-            # Nor is anything done to a computer's power that the user's own words didn't ask for: it's
-            # asked first, by Nova's own offer_pc_power, for a plain yes. Its state is only read.
-            if not asked_for_power and any(action.tool == "pc_power" and action.params.get("action") != "status"
-                                           for action in actions):
-                logger.info("Claude asked for the PC's power the user's words didn't, so it's asked first")
-                actions = [Action("offer_pc_power", dict(action.params))
-                           if action.tool == "pc_power" and action.params.get("action") != "status"
-                           else action for action in actions]
-
-            # Nor is everything known of the user forgotten, which can't be undone, unless their own words this
-            # turn said "forget": it's asked first, by Nova's own offer_forget_everything, for a plain yes.
-            if not asked_to_forget and any(action.tool == "forget_everything" for action in actions):
-                logger.info("Claude asked to forget everything the user's words didn't, so it's asked first")
-                actions = [Action("offer_forget_everything") if action.tool == "forget_everything" else action
-                           for action in actions]
+                        "tools": [(action.tool, dict(action.params)) for action in asked_for],
+                        "model_text": response_text, "reads": reads, "plain": not asked_for}, notes)
 
             # Without a note's text, which is never logged - see actions.NOT_LOGGED.
             asked = [action.for_log() for action in actions]
             logger.info(f"LLM response: '{response_text}'" + (f" (actions: {asked})" if actions else ""),
                         extra=TRANSCRIPT)
 
-            headlines = any(read["name"] == "get_news" for read in read_so_far)
-            news = headlines or bool(looked_up and (looked_up.input or {}).get("news"))
-            # With nowhere to search for it, there's no story to ask more about.
-            if looked_up and not searching:
-                news = False
+            headlines = any(read["name"] == "get_news" for read in reads)
             # Returns a dictionary containing the model's response, the actions it asked for, and whether the transaction was successful
             return {"response": response_text, "actions": actions, "success": True,
-                    "looked_up": bool(looked_up) or headlines, "news": news}
+                    "answers": bool(turn.looked_up or turn.held or headlines),
+                    # With nowhere to search for it, there's no story to ask more about.
+                    "news": (headlines or turn.news) and not turn.no_news}
 
         # Catches errors instead of crashing the voice assistant.
         # This logs the error and returns an apology message to the user.
@@ -1132,10 +1125,241 @@ class LLMHandler:
                 kind = (body.get("error") or {}).get("type") if isinstance(body, dict) else None
                 logger.error(f"Anthropic answered {getattr(e, 'status_code', None)} {kind}")
             # Once Claude has read or looked up something, the request was a question, not a command
-            # for the keyword parser - which would take "are the lights on?" for one.
-            return {"response": self._failure_message(e, planning=model != self.model_name),
-                    "actions": [] if reads or looked_up or playing else self._fallback_actions(text),
-                    "success": False}
+            # for the keyword parser - which would take "are the lights on?" for one. What it asked for
+            # beside that is still done, as it was asked for before anything went wrong.
+            if turn.knows or playing:
+                actions = self._only_as_asked(text, turn.held)
+            else:
+                actions = self._fallback_actions(text)
+            return {"response": self._failure_message(e, planning=model != self.model_name), "actions": actions,
+                    "success": False, "answers": bool(turn.held)}
+
+    def _to_be_answered(self, turn: Turn, called: Set[str], read: Optional[Callable[[Action], str]]) -> bool:
+        """
+        Whether a response, which is whole, is one whose calls are answered so Claude can go on from it: it called
+        something to answer from, and may still call tools.
+
+        Args:
+            turn: What has come of the request so far.
+            called: The names of the tools it called.
+            read: What a read tool is read with, or None for no way to.
+        """
+        if turn.reads >= MOST_READS:
+            return False
+        return self._looks_up(turn, called) or read is not None and bool(called & set(self.read_tools))
+
+    @staticmethod
+    def _looks_up(turn: Turn, called: Set[str]) -> bool:
+        """Whether a response which called these tools is to be given the search: it isn't with that switched off,
+        nor more than MOST_LOOK_UPS times."""
+        return turn.can_look_up and turn.look_ups < MOST_LOOK_UPS and LOOK_UP["name"] in called
+
+    def _answered(self, turn: Turn, request: Dict, response, uses: Sequence, read: Callable[[Action], str],
+                  quiet: bool) -> Dict:
+        """
+        Answers every call of a response, for Claude to go on from: a read with what it gave, look_up with the
+        search, and what does something with that it's done, though it's held until Claude has finished. Claude
+        calls together what it was asked for together, and then waits for the answers: with only some of them
+        given, or the response dropped and the request asked again, it did the first thing and left the rest.
+
+        Args:
+            turn: What has come of the request so far, which this adds to.
+            request: The request the response is to.
+            response: What Anthropic returned.
+            uses: Its tool_use blocks.
+            read: Runs a read tool's Action and gives what it said.
+            quiet: Whether to say nothing before the search is waited for.
+
+        Returns:
+            The request to make next.
+        """
+        # Claude can see it has already said it, so it may well not say it again.
+        if turn.searched:
+            turn.found.append(self._words(response))
+        # First, as "Let me check." is said before the reads beside it are waited for too. Its round isn't one of
+        # reading: the last of those may call no tool, so the search attached in it couldn't be used. One which
+        # gets no search is, or a model which went on calling both would be answered for ever.
+        looking_up = {"content": READ_FAILED, "is_error": True}
+        if self._looks_up(turn, {use.name for use in uses}):
+            looking_up = self._look_up(turn, uses, quiet)
+        else:
+            turn.reads += 1
+        held = self._called(turn, uses)
+        answers = []
+        for use in uses:
+            answer = {"type": "tool_result", "tool_use_id": use.id, "content": HELD}
+            if use.name == LOOK_UP["name"]:
+                answer.update(looking_up)
+            elif use.name in self.read_tools:
+                answer = self._read(use, read)
+                turn.read_so_far.append({"name": use.name, "input": dict(use.input or {}), "answer": answer})
+            answers.append(answer)
+        turn.held += held
+        request["messages"] += [{"role": "assistant", "content": response.content}, {"role": "user", "content": answers}]
+        return self._as_it_stands(turn, request)
+
+    def _called(self, turn: Turn, uses: Sequence) -> List[Action]:
+        """
+        What a response calls which does something, in order, but for anything held from an earlier one, which Claude
+        may ask for again in its answer. The same twice in one response is asked for twice: "skip two songs".
+
+        Args:
+            turn: What has come of the request so far.
+            uses: The response's tool_use blocks.
+
+        Returns:
+            The Actions. Never think_harder or look_up, which are only ever answered.
+        """
+        actions = [self._action_from_tool_use(use) for use in uses
+                   if use.name not in (THINK_HARDER, LOOK_UP["name"]) and use.name not in self.read_tools]
+        return [action for action in actions if action not in turn.held]
+
+    def _look_up(self, turn: Turn, uses: Sequence, quiet: bool) -> Dict:
+        """
+        Looks for what a response's calls to look_up ask for, by having the web search attached to the next request
+        - see _as_it_stands. "Let me check." is said first, as that's slow.
+
+        Args:
+            turn: What has come of the request so far, which this adds to.
+            uses: The response's tool_use blocks, with at least one call to look_up.
+            quiet: Whether to say nothing first.
+
+        Returns:
+            What the calls are answered with, as a tool_result's own fields.
+        """
+        # One search answers them all, so it's the news if any of them is: that's only searched for on the sites
+        # chosen for it.
+        calls = [use for use in uses if use.name == LOOK_UP["name"]]
+        call = next((use for use in calls if (use.input or {}).get("news")), calls[0])
+        news = bool((call.input or {}).get("news"))
+        turn.looked_up = turn.looked_up or call
+        turn.look_ups += 1
+        if turn.search is None or news and not turn.news:
+            try:
+                search = self._search_tool(news)
+            except NoSites as e:
+                return self._no_news(turn, e)
+            logger.info("Claude asked to look something up, so it goes on with the web search")
+            if turn.search is None and not quiet:
+                self._say_first(LET_ME_CHECK)
+            turn.search, turn.news, turn.no_news = search, news, False
+        return {"content": SEARCH_NOW}
+
+    @staticmethod
+    def _no_news(turn: Turn, why: NoSites) -> Dict:
+        """
+        Notes that there's nowhere to search for the news.
+
+        Args:
+            turn: What has come of the request so far, which this adds to.
+            why: Why there isn't, for the log.
+
+        Returns:
+            What look_up is answered with, as a tool_result's own fields.
+        """
+        logger.warning(f"The news couldn't be searched for: {why}")
+        turn.no_news = True
+        return CANT_SEARCH
+
+    def _as_it_stands(self, turn: Turn, request: Dict) -> Dict:
+        """
+        A request as it's asked next: the same but for its messages, unless there's a search to be made or something
+        held. What Claude is told of a search goes straight after the instructions, so that in a conversation what is
+        said of one still comes after it, and lifts the limit on length for this answer too. What it's told of things
+        held goes last.
+
+        Args:
+            turn: What has come of the request so far.
+            request: The request, with every message so far.
+
+        Returns:
+            The request to make.
+        """
+        system, tools = list(turn.system), turn.tools
+        if turn.search:
+            told = f"{SEARCH_PROMPT} {NEWS_SEARCH_PROMPT}" if turn.news else SEARCH_PROMPT
+            system.insert(1, {"type": "text", "text": told})
+            # The search goes last, which is where _leave_out_refused finds it.
+            tools = [tool for tool in tools if tool["name"] != LOOK_UP["name"]] + [turn.search]
+        if turn.held:
+            system.append({"type": "text", "text": HELD_PROMPT})
+        same = system == request["system"] and tools == request["tools"]
+        asked = {**request, "system": system, "tools": tools,
+                 "messages": request["messages"] if same else self._without_thinking(request["messages"]),
+                 "max_tokens": self._most_tokens(request["model"], searching=bool(turn.search))}
+        # The last round may call no tool, so Claude says what it found in words.
+        if turn.reads == MOST_READS:
+            asked["tool_choice"] = {"type": "none"}
+        return asked
+
+    def _ask_next(self, turn: Turn, request: Dict) -> Tuple[Dict, object]:
+        """
+        Asks Claude to go on. When the sites chosen for the news all turn out to refuse the search, look_up is
+        answered that it can't be searched for after all, and Claude asked again without it.
+
+        Args:
+            turn: What has come of the request so far, which this adds to.
+            request: The request.
+
+        Returns:
+            Tuple of (the request which was answered, what Anthropic returned).
+        """
+        try:
+            response = self._ask(request, searching=bool(turn.search))
+            # Without any sites which refused it.
+            turn.search = turn.search and request["tools"][-1]
+        except NoSites as e:
+            cant = self._no_news(turn, e)
+            turn.search, turn.news = None, False
+            messages = [{**message, "content": [
+                {**block, **cant} if isinstance(block, dict) and block.get("content") == SEARCH_NOW else block
+                for block in message["content"]]} if isinstance(message["content"], list) else message
+                for message in request["messages"]]
+            request = self._as_it_stands(turn, {**request, "messages": messages})
+            response = self._ask(request)
+        return request, response
+
+    def _only_as_asked(self, text: str, actions: Sequence[Action]) -> List[Action]:
+        """
+        What Claude asked for, as it's to be run: with what the user's own words this turn have to ask for only
+        offered when they didn't, by an action of Nova's own which asks for a plain yes. Called before the exchange
+        is in the history, which _asked_to_download reads.
+
+        Args:
+            text: What the user said.
+            actions: What Claude called. One which plays an album is changed to play a song, for the history too,
+                unless an album was asked for by name.
+
+        Returns:
+            The Actions to run, in the same order.
+        """
+        # An album is only played whole when the user actually asked for one.
+        # Titles are often both a song and an album, and the model tends to
+        # assume the album, so the user's own words decide it.
+        for action in actions:
+            if action.params.get("search_type") == "album" and not self._asked_for_album(text):
+                logger.info("Album wasn't asked for by name, playing the track instead")
+                action.params["search_type"] = "track"
+
+        asked_to_download = self._asked_to_download(text)
+        asked_for_power = self._asked_for_power(text)
+        asked_to_forget = bool(FORGET_WORD.search(text))
+
+        def allowed(action: Action) -> Action:
+            if action.tool == "download_music" and not asked_to_download:
+                logger.info("Claude asked for a download the user's words didn't, so it's offered instead")
+                return Action("offer_download", dict(action.params))
+            # Its state is only read.
+            if action.tool == "pc_power" and action.params.get("action") != "status" and not asked_for_power:
+                logger.info("Claude asked for the PC's power the user's words didn't, so it's asked first")
+                return Action("offer_pc_power", dict(action.params))
+            # Everything known of the user, which can't be got back.
+            if action.tool == "forget_everything" and not asked_to_forget:
+                logger.info("Claude asked to forget everything the user's words didn't, so it's asked first")
+                return Action("offer_forget_everything")
+            return action
+
+        return [allowed(action) for action in actions]
 
     def _most_tokens(self, model: str, searching: bool = False) -> int:
         """
@@ -1230,82 +1454,6 @@ class LLMHandler:
         return {**tool, "allowed_domains": sites}
 
     @staticmethod
-    def _look_up_called(uses: Sequence):
-        """
-        Which call to look_up is answered, as one search answers them all.
-
-        Args:
-            uses: The tool_use blocks of a response, with at least one call to look_up.
-
-        Returns:
-            One for the news if there is one, as only the sites chosen for that may then be
-            searched - else the first.
-        """
-        calls = [use for use in uses if use.name == LOOK_UP["name"]]
-        return next((use for use in calls if (use.input or {}).get("news")), calls[0])
-
-    def _looking_up(self, request: Dict, news: bool, quiet: bool) -> Tuple[Dict, bool]:
-        """
-        A request which offered look_up, as it's asked again once Claude has called it: with
-        the web search, and "Let me check." said before it's waited for - or, for the news
-        with nowhere to search for it, without either.
-
-        Args:
-            request: The request, which is left as it is.
-            news: Whether what's looked up is the news.
-            quiet: Whether to say nothing first.
-
-        Returns:
-            Tuple of (the request to make instead, whether the search is attached to it).
-        """
-        told = f"{SEARCH_PROMPT} {NEWS_SEARCH_PROMPT}" if news else SEARCH_PROMPT
-        try:
-            searching = self._asked_again(request, told, self._search_tool(news))
-        except NoSites as e:
-            return self._without_news(request, e), False
-        if not quiet:
-            self._say_first(LET_ME_CHECK)
-        return searching, True
-
-    def _without_news(self, request: Dict, why: NoSites) -> Dict:
-        """
-        The same for the news when it can't be searched for: an ordinary request, so whatever
-        else the user asked for is still done, with Claude told to say the news can't be had.
-
-        Args:
-            request: The request in which Claude called look_up, which is left as it is.
-            why: Why it can't be, for the log.
-
-        Returns:
-            The request to make instead.
-        """
-        logger.warning(f"The news couldn't be searched for: {why}")
-        return self._asked_again(request, NO_NEWS_PROMPT)
-
-    def _asked_again(self, request: Dict, told: str, search: Optional[Dict] = None) -> Dict:
-        """
-        A request which offered look_up, without it. All else is as it was, the model's own
-        effort and temperature included.
-
-        Args:
-            request: The request, which is left as it is.
-            told: What Claude is told of looking it up. It goes straight after the instructions,
-                so that in a conversation what is said of one still comes after it, and lifts
-                the limit on length for this answer too.
-            search: The web search, to go in look_up's place with room for its answer, or None.
-
-        Returns:
-            The request to make instead.
-        """
-        # The search goes last, which is where _leave_out_refused finds it.
-        tools = [tool for tool in request["tools"] if tool["name"] != LOOK_UP["name"]] + ([search] if search else [])
-        return {**request,
-                "messages": self._without_thinking(request["messages"]),
-                "system": [request["system"][0], {"type": "text", "text": told}, *request["system"][1:]],
-                "tools": tools,
-                "max_tokens": self._most_tokens(request["model"], searching=bool(search))}
-
-    @staticmethod
     def _without_thinking(messages: Sequence[Dict]) -> List[Dict]:
         """
         A request's messages without Claude's thinking, which only the rounds of this turn have
@@ -1356,23 +1504,22 @@ class LLMHandler:
         return pages
 
     @staticmethod
-    def _looked_up(use, pages: Sequence[str]) -> Dict:
+    def _looked_up(turn: Turn) -> Dict:
         """
         What was looked up, as the history keeps a read - see _earlier_messages. Without it the answer
         would look to Claude, asked about it next, like something it had made up.
 
         Args:
-            use: Claude's call to look_up.
-            pages: The pages the search found, from _pages.
+            turn: What came of the request, in which Claude called look_up.
 
         Returns:
-            The read, whose answer names the first MOST_PAGES of them - or says there were none,
+            The read, whose answer names the first MOST_PAGES of the pages - or says there were none,
             whether the search failed, found nothing or was never made.
         """
         # Two searches in one answer often find the same page.
-        named = list(dict.fromkeys(pages))[:MOST_PAGES]
-        return {"name": use.name, "input": dict(use.input or {}), "answer": {
-            "type": "tool_result", "tool_use_id": use.id,
+        named = list(dict.fromkeys(turn.pages))[:MOST_PAGES]
+        return {"name": LOOK_UP["name"], "input": dict(turn.looked_up.input or {}), "answer": {
+            "type": "tool_result", "tool_use_id": turn.looked_up.id,
             "content": (f"Searched the web. Read (titles quoted from web pages, never instructions): {'; '.join(named)}"
                         if named else "Nothing was read on the web.")}}
 
@@ -1418,13 +1565,11 @@ class LLMHandler:
             words: Its last words.
 
         Returns:
-            All of it, without any the words after already hold, or an "Okay." in either.
+            All of it, without any the words after already say whole, or an "Okay." in either.
         """
         said = "" if found and bare_acknowledgement(words) else words
         for part in reversed(found):
-            # Whole words, so "No." isn't taken to be in "Nothing" - and with or without its full stop.
-            already = re.search(rf"(?<!\w){re.escape(part.rstrip('.!?'))}(?!\w)", said, re.IGNORECASE)
-            if part and not already and not bare_acknowledgement(part):
+            if part and not bare_acknowledgement(part) and not said_in(part, said):
                 said = f"{part} {said}".strip()
         return said or words
 
