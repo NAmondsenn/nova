@@ -104,6 +104,8 @@ class FakeBrain:
             pass
 
     def say(self, message_type, payload=b"", **fields):
+        # The satellite can have the brain a moment before this has kept the stream it was let in on.
+        assert wait_for(lambda: self.stream is not None)
         with self.lock:
             protocol.send(self.stream, message_type, payload, **fields)
 
@@ -3699,22 +3701,23 @@ def test_a_mute_run_out_after_a_hand_unmute_does_nothing(brain, make, pc, monkey
 
 
 def test_unmuting_by_voice_ends_the_mute_and_muting_again_starts_it_again(brain, make, pc, monkeypatch):
-    monkeypatch.setattr(satellite, "MINUTE", 0.1)
+    monkeypatch.setattr(satellite, "MINUTE", 0.5)
     made = pressable(brain, make)
     ask_computer(brain, "computer-1", action="mic", mute=True, minutes=1)
     ask_computer(brain, "computer-2", action="mic", mute=False)
     assert made._mic_until is None and not os.path.exists(satellite.MIC_MUTE_FILE)
-    time.sleep(0.2)
+    time.sleep(0.6)
     assert mic_on_sounds(made) == []
 
     # A second mute starts the time again, from then.
     ask_computer(brain, "computer-3", action="mic", mute=True, minutes=3)
     first = made._mic_until
-    time.sleep(0.15)
+    time.sleep(1)
     ask_computer(brain, "computer-4", action="mic", mute=True, minutes=3)
-    assert made._mic_until >= first + 0.15
-    time.sleep(0.2)
-    # Past when the first would have run out, still muted.
+    assert made._mic_until >= first + 1
+    # Past when the first would have run out, still muted - with a second to spare, as a busy machine
+    # can be late to look.
+    time.sleep(max(0.0, first - time.time()) + 0.1)
     assert made.system_volume.mic_muted is True and mic_on_sounds(made) == []
     assert wait_for(lambda: mic_on_sounds(made))
     assert made.system_volume.mic_muted is False
