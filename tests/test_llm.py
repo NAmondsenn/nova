@@ -1927,6 +1927,17 @@ def test_think_harder_asks_again_on_the_bigger_model_and_keeps_one_exchange(make
     assert [model for _, model, _ in _recorded(handler)] == [handler.model_name, BIGGER]
 
 
+def test_think_harder_moves_up_a_conversation_with_exchanges_already_in_it(make_config, clock):
+    # Which conversation it is was lost to the count of the exchanges sent, so it only ever moved up on the
+    # first thing said in one, or by luck.
+    handler, conversation, _ = _planner(make_config, clock)
+    _say(handler, clock, 3)
+    handler.client = FakeClient([_reply("", _tool("think_harder")), _reply(PLAN)])
+    assert handler.process_query("help me plan my week")["response"] == PLAN
+    assert conversation.bigger and [request["model"] for request in handler.client.requests] == [
+        handler.model_name, BIGGER]
+
+
 def test_think_harder_runs_nothing_else_claude_called_with_it(make_config, clock):
     handler, _, _ = _planner(make_config, clock)
     handler.client = FakeClient([_reply("Okay.", _tool("set_timer", use_id="t1", seconds=60), _tool("think_harder")),

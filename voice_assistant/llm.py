@@ -805,8 +805,8 @@ class LLMHandler:
             # Maintains a conversation history to provide context for the model's responses.
             messages = []
             # Loops through the conversation history and adds each user / assistant message to the messages list.
-            for number, turn in enumerate(self.history):
-                messages.extend(self._earlier_messages(number, turn))
+            for place, turn in enumerate(self.history):
+                messages.extend(self._earlier_messages(place, turn))
             # In a conversation the history is long and goes with every turn, so the API is told to
             # cache it as far as its newest message - only that one, so the next turn, whose history
             # is that and one exchange more, reads all this back rather than reading it through again.
