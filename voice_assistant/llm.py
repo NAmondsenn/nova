@@ -181,7 +181,16 @@ CANT_SEARCH = {
     "is_error": True,
 }
 
-# How many times look_up is answered in a turn. Claude has called it again with the search there to use.
+# And with the web search switched off. It isn't offered then, but may be called all the same, as the history has it.
+SEARCH_OFF = {
+    "content": ("The web search is switched off, so this can't be looked up. Tell the user so, and that it's switched on "
+                "on the settings page, under Claude: never answer it from memory."),
+    "is_error": True,
+}
+# Said when Claude then has no words of its own.
+SEARCH_IS_OFF = "I can't look that up, as the web search is switched off on the settings page, under Claude."
+
+# How many times look_up is answered with the search in a turn. Claude has called it again with the search there to use.
 MOST_LOOK_UPS = 2
 
 # How Anthropic turns down a search told to use a site which doesn't let it, naming every such site in the
@@ -254,7 +263,8 @@ class Turn:
         tools: The tools it was first offered.
         can_look_up: Whether look_up was one of them.
         reads: How many rounds of reading there have been, not counting one which attached the search.
-        read_so_far: What was read, as the history keeps it: each call and its answer.
+        read_so_far: What was read, as the history keeps it: each call and its answer. And any look_up called with
+            the web search switched off, which is only answered that it is.
         held: What Claude has called which does something, to be run once it has finished.
         first_look_up: Its first call to look_up which was answered, or None.
         times_looked_up: How many responses which called look_up have had that answered.
@@ -301,7 +311,13 @@ class Turn:
         Whether the user wants to be told something, going by what Claude looked up or read for it. Any other read may
         only be a check on what it's doing: whether the lamp it was asked to turn off is on.
         """
-        return bool(self.first_look_up) or any(read["name"] == "get_news" for read in self.read_so_far)
+        return bool(self.first_look_up or self.search_was_off) or any(
+            read["name"] == "get_news" for read in self.read_so_far)
+
+    @property
+    def search_was_off(self) -> bool:
+        """Whether Claude called look_up with the web search switched off, and was told that it is."""
+        return any(read["name"] == LOOK_UP["name"] for read in self.read_so_far)
 
 
 class LLMHandler:
@@ -901,7 +917,7 @@ class LLMHandler:
         rather than the sensor's own line. The last round may call no tool, and a read tool is
         never an action, so what's read is never said as it is. look_up is answered by attaching
         the web search - of only the sites chosen for it, for the news about something, and Claude
-        is told to say so (CANT_GET) when none can be searched.
+        is told to say so (CANT_GET) when none can be searched, or that the search is switched off.
 
         Whatever else that response calls does something, and is held: Claude is told that it's
         done, and it comes back with the actions of the last response, before them, once there is
@@ -1103,7 +1119,8 @@ class LLMHandler:
                 logger.warning(f"Claude stopped short ({stop_reason}), so nothing it called is run: "
                                f"{[use.name for use in uses]}")
                 called_last = []
-                response_text = self._with_found(turn.found, COULDNT_FIND_OUT if turn.knows else DIDNT_WORK)
+                response_text = self._with_found(turn.found, SEARCH_IS_OFF if turn.search_was_off else
+                                                 COULDNT_FIND_OUT if turn.knows else DIDNT_WORK)
             elif not words or bare_acknowledgement(words):
                 response_text = self._without_an_answer(turn, response, called, words, acts=bool(called_last), whole=whole)
                 if not words and response_text != "Okay.":
@@ -1135,7 +1152,8 @@ class LLMHandler:
             logger.info(f"LLM response: '{response_text}'" + (f" (actions: {asked})" if actions else ""),
                         extra=TRANSCRIPT)
 
-            answers = turn.asked_to_know or turn.held or called_last and response_text == COULDNT_FIND_OUT
+            answers = (turn.asked_to_know or turn.held
+                       or called_last and response_text in (COULDNT_FIND_OUT, SEARCH_IS_OFF))
             # Returns a dictionary containing the model's response, the actions it asked for, and whether the transaction was successful
             return {"response": response_text, "actions": actions, "success": True,
                     "answers": bool(answers),
@@ -1177,7 +1195,8 @@ class LLMHandler:
         """
         if turn.reads >= MOST_READS:
             return False
-        return (self._gets_the_search(turn, called) or read is not None and bool(called & set(self.read_tools))
+        return (LOOK_UP["name"] in called and not turn.can_look_up or self._gets_the_search(turn, called)
+                or read is not None and bool(called & set(self.read_tools))
                 or bool(called and self._waiting_search(response)))
 
     @staticmethod
@@ -1214,6 +1233,9 @@ class LLMHandler:
         Returns:
             The words.
         """
+        # Whatever else it did or read, as that was never what it wanted to look up - and the user can switch it on.
+        if turn.search_was_off or LOOK_UP["name"] in called and not turn.can_look_up:
+            return SEARCH_IS_OFF
         # What it was still to find out isn't, whatever it did beside asking for it.
         if whole and (called & {LOOK_UP["name"], "get_news"} or self._waiting_search(response)):
             return COULDNT_FIND_OUT
@@ -1231,10 +1253,10 @@ class LLMHandler:
                   quiet: bool) -> Dict:
         """
         Answers every call of a response, for Claude to go on from: a read with what it gave, look_up with the
-        search, and what does something with that it's done, though it's held until Claude has finished. What needs
-        the words of the answer isn't: Claude is told to call it again with them. Claude calls together what it was
-        asked for together, and then waits for the answers: with only some of them given, or the response dropped and
-        the request asked again, it did the first thing and left the rest.
+        search, or that it's switched off, and what does something with that it's done, though it's held until Claude
+        has finished. What needs the words of the answer isn't: Claude is told to call it again with them. Claude calls
+        together what it was asked for together, and then waits for the answers: with only some of them given, or the
+        response dropped and the request asked again, it did the first thing and left the rest.
 
         Args:
             turn: What has come of the request so far, which this adds to.
@@ -1250,7 +1272,7 @@ class LLMHandler:
         # Claude can see it has already said it, so it may well not say it again.
         if turn.searched:
             turn.found.append(self._words(response))
-        search_answer = {"content": READ_FAILED, "is_error": True}
+        search_answer = {"content": READ_FAILED, "is_error": True} if turn.can_look_up else SEARCH_OFF
         if self._gets_the_search(turn, {use.name for use in uses}):
             # Before anything is read, as "Let me check." is said first.
             search_answer = self._attach_search(turn, uses, quiet)
@@ -1266,6 +1288,8 @@ class LLMHandler:
             answer = {"type": "tool_result", "tool_use_id": use.id, "content": NOT_SENT if use in sent_later else HELD}
             if use.name == LOOK_UP["name"]:
                 answer.update(search_answer)
+                if not turn.can_look_up:
+                    turn.read_so_far.append({"name": use.name, "input": dict(use.input or {}), "answer": answer})
             elif use.name in self.read_tools:
                 answer = self._read(use, read)
                 turn.read_so_far.append({"name": use.name, "input": dict(use.input or {}), "answer": answer})

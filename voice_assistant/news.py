@@ -313,7 +313,7 @@ class News:
             "conflict, the economy, disasters, science, big court cases. Leave out celebrities, lifestyle, odd "
             "or cute stories, opinion, adverts for a programme, and sport unless it's national news. Say only "
             "what's here, and don't list the outlets. If they asked for more about one story, or for a topic, "
-            "use look_up instead.")]
+            "use look_up instead, if you have it.")]
         return {"success": True, "message": "\n".join(lines)}
 
     def sites(self) -> Optional[List[str]]:

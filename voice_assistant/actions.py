@@ -2476,7 +2476,7 @@ class ActionExecutor:
     @tool(
         "Read the main headlines now, for 'what's the news?', 'what's going on in the world?' or 'any big news?'. "
         "You get them to choose from and reply from. For the news about one topic, person, company or place, or "
-        "more about one story, use look_up. For football, use get_football.",
+        "more about one story, use look_up if you have it. For football, use get_football.",
         needs="news",
         reads=True,
     )

@@ -2606,11 +2606,12 @@ def finding_out(monkeypatch):
     """
     monkeypatch.setattr(network, "online", lambda: True)
 
-    def make(*replies, sites=(), results=None, **settings):
+    def make(*replies, sites=(), results=None, search=True, **settings):
         actions = FakeActions({"set_timer": TIMER_SET, "control_playback": PAUSED,
                                "get_news": ActionResult(True, "## BBC"), **(results or {})})
         actions.read_tools = lambda: ["get_news", "home_status"]
         llm = LLMHandler(api_key=None, news=News(lambda: {"sites": list(sites)}))
+        llm._web_search_enabled = search
         llm.client = FakeClaude(*replies)
         first = []
         llm.say_first = first.append
@@ -2791,6 +2792,34 @@ def test_nova_doesnt_listen_after_a_topic_which_couldnt_be_searched(finding_out)
     conversation, *_ = finding_out(("", LOOK_UP_NEWS), _wont_be_searched("cnbc.com"), (CANT_GET,), sites=["cnbc.com"])
     reply = conversation.handle("what's the news about Nvidia")
     assert not reply.listen_again and conversation.follow_ups == 0
+
+
+SEARCH_IS_OFF = "I can't look that up, as the web search is switched off on the settings page, under Claude."
+
+
+@pytest.mark.parametrize("replies, said, done", [
+    ([("", LOOK_UP_NEWS), ("",)], SEARCH_IS_OFF, []),
+    ([("", GET_NEWS, LOOK_UP_NEWS), ("Okay.",)], SEARCH_IS_OFF, []),
+    ([("", GET_NEWS), ("", LOOK_UP_NEWS), ("",)], SEARCH_IS_OFF, []),
+    ([("", TIMER, LOOK_UP_NEWS), ("",)], f"Timer set for 20 minutes. {SEARCH_IS_OFF}", ["set_timer"]),
+    # What it does speaks for itself, but not for what it couldn't find out.
+    ([("", LOOK_UP_NEWS), ("Okay.", TIMER)], f"Timer set for 20 minutes. {SEARCH_IS_OFF}", ["set_timer"]),
+    # Its own words, when it has some.
+    ([("", TIMER, LOOK_UP_NEWS), ("The search is off.",)], "Timer set for 20 minutes. The search is off.", ["set_timer"]),
+    ([("", LOOK_UP_NEWS)] * 3, SEARCH_IS_OFF, []),
+], ids=["alone", "beside the headlines", "after the headlines", "beside an action", "before an action", "its own words",
+        "again and again"])
+def test_with_the_search_off_the_news_about_something_ends_in_nova_saying_so(finding_out, replies, said, done):
+    # "I couldn't find that out.", or nothing at all, left the user none the wiser: it's a switch of their own.
+    conversation, actions, llm, first = finding_out(*replies, search=False)
+    assert conversation.handle("set a timer, and what's the news about Nvidia").say == said
+    assert (_done(actions), first, len(llm.client.requests)) == (done, [], len(replies))
+
+
+def test_with_the_search_off_a_look_up_too_late_to_answer_is_said_to_be_why(finding_out, monkeypatch):
+    conversation, _, llm, _ = finding_out(("", STATUS), ("", LOOK_UP, TIMER), search=False)
+    _taking(llm, 50, monkeypatch)
+    assert conversation.handle("is the lamp on, who won, and set a timer").say == f"Timer set for 20 minutes. {SEARCH_IS_OFF}"
 
 
 def test_something_held_which_then_fails_says_so_and_claude_sees_it_did(finding_out):

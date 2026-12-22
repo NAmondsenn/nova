@@ -589,6 +589,9 @@ HELD = "The user has already been told that this is done."
 SEARCH_NOW = "You can search the web now. Search for it, then answer."
 CANT_SEARCH = ("The news can't be searched for just now. Say \"I couldn't get the news just now.\", and nothing else about it: "
                "never give any from memory.")
+SEARCH_OFF = ("The web search is switched off, so this can't be looked up. Tell the user so, and that it's switched on on the "
+              "settings page, under Claude: never answer it from memory.")
+SEARCH_IS_OFF = "I can't look that up, as the web search is switched off on the settings page, under Claude."
 # What the requests after something is held end their instructions with.
 TOLD_ALREADY = {"type": "text", "text": (
     "Some of what the user asked for is done, and they've already heard so. Your reply is only the answer to what's left: "
@@ -1181,11 +1184,32 @@ def test_with_the_search_off_claude_is_told_so(make_config):
         "If they mention something you don't recognise, don't insist it didn't happen.")
 
 
-def test_with_the_search_off_a_look_up_called_anyway_searches_nothing(make_config):
+def test_with_the_search_off_a_look_up_called_anyway_is_answered_that_it_is(make_config):
+    # As it may be from the history, which has it called before. Nothing answered it, so the turn ended with no word of why.
     llm = LLMHandler(config=make_config(web_search={"enabled": False}), api_key=None)
-    llm.client = FakeClient([_reply("I can't look that up.", _tool("look_up"))])
-    result = llm.process_query("is it sunny in Lisbon")
-    assert (result["response"], result["actions"]) == ("I can't look that up.", [])
+    said = []
+    llm.say_first = said.append
+    asking = _thought(_reply("", _tool("look_up", use_id="t1", news=True)), _thinking())
+    llm.client = FakeClient([asking, _reply("The web search is off.")])
+    result = llm.process_query("what's the news about Nvidia")
+    first, second = llm.client.requests
+    answer = {"type": "tool_result", "content": SEARCH_OFF, "is_error": True}
+    # The same request but for that, waited for no longer, and nothing said to be being checked.
+    assert second == {**first, "messages": first["messages"] + [
+        {"role": "assistant", "content": asking.content}, {"role": "user", "content": [{**answer, "tool_use_id": "t1"}]}]}
+    assert llm.client.options == [] and said == []
+    assert (result["response"], result["answers"], result["news"]) == ("The web search is off.", True, False)
+    # Kept as it was answered, once.
+    kept, = llm.history[-1]["reads"]
+    assert (kept["name"], kept["input"], kept["answer"]) == ("look_up", {"news": True}, {**answer, "tool_use_id": "t1"})
+
+
+def test_with_the_search_off_a_look_up_cut_short_after_it_says_so(make_config):
+    llm = LLMHandler(config=make_config(web_search={"enabled": False}), api_key=None)
+    llm.client = FakeClient([_reply("", _tool("look_up")),
+                             _reply("Setting it.", _tool("set_timer", duration_seconds=60), stop_reason="max_tokens")])
+    result = llm.process_query("is it sunny in Lisbon, and set a timer")
+    assert (result["response"], result["actions"], result["answers"]) == (SEARCH_IS_OFF, [], True)
 
 
 def test_a_look_up_cut_short_asks_nothing_more(llm):
@@ -1314,8 +1338,9 @@ def test_a_site_which_refuses_is_dropped_and_the_rest_asked(caplog):
     assert any("bbc.co.uk, bbc.com" in warning for warning in _warnings(caplog))
 
 
-@pytest.mark.parametrize("web_search, rounds", [(True, 5), (False, 3)])
-def test_a_look_up_beside_every_read_doesnt_go_on_for_ever(web_search, rounds):
+@pytest.mark.parametrize("web_search, rounds, answer, said", [
+    (True, 5, llm_module.READ_FAILED, llm_module.COULDNT_FIND_OUT), (False, 3, SEARCH_OFF, SEARCH_IS_OFF)])
+def test_a_look_up_beside_every_read_doesnt_go_on_for_ever(web_search, rounds, answer, said):
     # One which gets no search is a round of reading like any other, and those come to an end.
     llm = _reader()
     llm._web_search_enabled = web_search
@@ -1323,8 +1348,8 @@ def test_a_look_up_beside_every_read_doesnt_go_on_for_ever(web_search, rounds):
                              for _ in range(12)])
     result = llm.process_query("who won, and when's sunset", read=lambda action: SUNSET)
     assert len(llm.client.requests) == rounds and llm.client.requests[-1]["tool_choice"] == {"type": "none"}
-    assert _results(llm.client.requests[-1]["messages"][-1]) == [("t1", llm_module.READ_FAILED), ("t2", SUNSET)]
-    assert (result["response"], result["answers"]) == (llm_module.COULDNT_FIND_OUT, web_search)
+    assert _results(llm.client.requests[-1]["messages"][-1]) == [("t1", answer), ("t2", SUNSET)]
+    assert (result["response"], result["answers"]) == (said, True)
 
 
 def _waiting(*tools):
