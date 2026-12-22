@@ -7094,6 +7094,17 @@ def test_the_approvals_section_is_told_whether_the_phone_can_be_asked(approving)
     assert json.loads(_ask(approving.page, "/api/approvals")[2])["phone_topic"] is False
 
 
+def test_the_approvals_hint_and_the_settings_file_name_updating_by_voice_as_a_big_action():
+    # "Update Nova" said aloud waits for an OK as removing an event does (ActionExecutor.update_nova), so
+    # the two places which list the big actions name it too.
+    with open(os.path.join(page_module.WEB_FOLDER, "settings.html")) as file:
+        hint = re.search(r'<p class="hint">A big action - ([^<]*) - waits for your OK', file.read()).group(1)
+    assert hint == "removing events, a big download, updating Nova by voice"
+    with open(paths.DEFAULTS_FILE) as file:
+        comment = re.search(r"# Big actions \(([^)]*)\)", file.read()).group(1)
+    assert "updating Nova by voice" in " ".join(comment.replace("#", " ").split())
+
+
 def test_switching_can_approve_on_needs_an_approval_and_off_doesnt(approving):
     listed = json.loads(_ask(approving.page, "/api/approvals")[2])
     # Only the satellites which said they approve.
