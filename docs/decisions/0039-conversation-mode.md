@@ -1,6 +1,6 @@
 # 0039: Conversation mode
 
-21 November 2026 · Asked for by the user in chat, the design approved ("yes I approve the design... I like it") · Built; the measurements and his named deploys and hand checks (113 onwards) to come
+21 November 2026 · Status: In use (changed by [0042](0042-plans-into-the-vault.md)) · Asked for by the user in chat, the design approved ("yes I approve the design... I like it")
 
 **Context.** Nova takes one request per "Hey Nova" (or per press at the PC). It listens again only after a question, at most three times, keeps the last five exchanges and forgets them after five minutes. That suits commands. It doesn't suit what he once did with another assistant by voice, with his hands busy: plan a whole thing in one long spoken session. He wanted an open conversation: he talks, Nova answers, he talks again with no wake word in between, and if Nova is speaking and he starts to talk, it stops so he can. He expects it now and then, for brainstorming, a run of questions or a run of tasks, and wants it because it is a good thing for an assistant to have. At the Pi and the PC alike, finished before the Mac satellite.
 

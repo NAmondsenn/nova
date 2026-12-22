@@ -1,6 +1,6 @@
 # 0033: Claude is told which device the user is speaking through
 
-19 November 2026 · Agreed with the user in chat ("nathaniels pc, bedroom pi, stuff like that") · Built
+19 November 2026 · Status: In use · Agreed with the user in chat ("nathaniels pc, bedroom pi, stuff like that")
 
 **Context.** Asked "what device are you?" at the PC, Nova said it wasn't tied to one device: Claude was told the room (0005) but not which satellite the request came through, and its name for the Pi, `home-assistant`, is easily taken for Home Assistant itself.
 

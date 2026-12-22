@@ -1,6 +1,6 @@
 # 0038: Nova on the computer as an app
 
-20 November 2026 · Asked for by the user in chat; the menu approved as drawn ("yes that looks good") and the icon chosen from four · Built; his named deploys and hand checks (86 to 111) to come
+20 November 2026 · Status: In use (changed by [0041](0041-nova-on-the-mac-as-an-app.md)) · Asked for by the user in chat; the menu approved as drawn ("yes that looks good") and the icon chosen from four
 
 **Context.** What Nova does on the PC is basically finished (his words): push-to-talk (0026), Windows' media controls (0031), opening things and PC commands (0034), the microphone's mute (0034) and the orb on the screen (0035). What was left was polish. Nova on the PC was a windowless `pythonw` started by a logon task. It had nothing in the system tray and no way to quit or restart it by hand. The volume mixer and Task Manager said "Python" with Python's icon. The Start-menu "Nova" did nothing while it ran. The key that makes it listen lived in his own AutoHotkey script, not in Nova. He wanted it to look and behave like an app of its own, as one of the last pieces for the PC: fingerprint approval comes after and will live in this app, then the Mac version is made to the same shape.
 

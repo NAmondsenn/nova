@@ -1,6 +1,6 @@
 # 0031: Nova's music in Windows' media controls
 
-19 November 2026 · Agreed with the user in chat ("yes"), after a throwaway test on his PC · Built
+19 November 2026 · Status: In use (changed by [0038](0038-nova-on-the-computer-as-an-app.md), [0046](0046-music-in-feishin.md)) · Agreed with the user in chat ("yes"), after a throwaway test on his PC
 
 **Context.** Music Nova plays on the PC satellite (0026) was invisible to Windows: nothing in the volume pop-up, and the media keys, Numpad Enter's play/pause among them, did nothing to it. Windows' own media system, the System Media Transport Controls, fixes that, and HASS.Agent's Windows media player, which reads them, then shows Nova's music in Home Assistant too. A test on 19 November showed a windowless `pythonw` started by Task Scheduler can register as a media session through `winrt` and receives play, pause, next and previous at once - but setting the button flags in one chained line left next and previous off without an error, and Windows named the session "pythonw.exe".
 

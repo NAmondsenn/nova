@@ -1,6 +1,6 @@
 # 0034: Opening things and commands at the computer
 
-20 November 2026 · Asked for by the user in chat, widened in his second message · Built; his named deploys and hand checks (47 to 62) to come
+20 November 2026 · Status: In use (changed by [0037](0037-approval-for-big-actions.md)) · Asked for by the user in chat, widened in his second message
 
 **Context.** The PC is a push-to-talk satellite (0026), but there was nothing to say at a desk that the PC itself did: opening a game, a page, closing a program, putting the PC to sleep, volume. He wanted to drive it by voice the way he drives the house, and asked for it from the Pi too ("open Fortnite on my PC").
 

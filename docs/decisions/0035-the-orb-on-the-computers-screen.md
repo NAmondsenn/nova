@@ -1,6 +1,6 @@
 # 0035: The orb on the computer's screen
 
-20 November 2026 · Asked for by the user in chat, the plan approved in conversation ("that plan is exactly as I'd have imagined it") · Built; his named deploys and hand checks (63 to 70) to come
+20 November 2026 · Status: In use · Asked for by the user in chat, the plan approved in conversation ("that plan is exactly as I'd have imagined it")
 
 **Context.** The PC is a push-to-talk satellite (0026): Numpad 3 starts a recording, and the only sign of what Nova was doing was sound - the press chime, then the reply. There was nothing to see whether it was still listening, had stopped and was working on it, or was about to speak. The smart clock beside the Pi answers that with its orb (0013). He wanted the same on the PC: a small orb on the screen while Nova listens, thinks and speaks there, and nothing at all otherwise.
 
