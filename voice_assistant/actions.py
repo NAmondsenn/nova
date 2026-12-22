@@ -3034,9 +3034,9 @@ class ActionExecutor:
         return self.computer.open_url(url.strip(), _where(where))
 
     @tool(
-        "Search the web in the browser on a computer, for 'search for ...', 'google ...', 'look up ... on Google' "
-        "when the user wants the search open on the computer rather than an answer from you. What happened is said "
-        "for you, so just reply 'Okay.'",
+        "Search the web in the browser on a computer, only when the user names the computer or its browser, or says "
+        "'google ...': a plain 'search for ...' wants an answer from you. What happened is said for you, so just "
+        "reply 'Okay.'",
         needs="computer",
         required=["words"],
         words={"type": "string", "description": "What to search for."},

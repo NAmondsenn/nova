@@ -1063,6 +1063,15 @@ def test_an_answer_is_said_first_and_once():
     assert confirm([paused], answer="Play was Paused for rain.", **off) == ([], ["Play was Paused for rain.", "Paused"])
 
 
+def test_claude_is_told_to_search_on_a_computer_only_when_one_is_named():
+    # "Search for the best budget headphones", at the Pi, opened a browser on the PC. As tried with the real one, word for word.
+    tools = ActionExecutor(computer=FakeComputerControl()).tool_schemas()
+    [search] = [tool for tool in tools if tool["name"] == "search_on_computer"]
+    assert search["description"] == (
+        "Search the web in the browser on a computer, only when the user names the computer or its browser, or says "
+        "'google ...': a plain 'search for ...' wants an answer from you. What happened is said for you, so just reply 'Okay.'")
+
+
 def test_weather_is_passed_to_the_forecast():
     class FakeWeather:
         def forecast(self, day):
