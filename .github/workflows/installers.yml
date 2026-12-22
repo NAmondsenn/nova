@@ -81,7 +81,7 @@ jobs:
           # install.ps1 falls back to csc.exe when Add-Type fails; a PC would then still have Nova.exe.
           if ($compiler -ne 'Add-Type') { Write-Host "::warning::Add-Type didn't build Nova.exe, so csc.exe did, as install.ps1 falls back to" }
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         timeout-minutes: 5
         with:
           python-version: "3.13"
@@ -138,7 +138,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         timeout-minutes: 5
         with:
           python-version: "3.13"
@@ -318,7 +318,7 @@ jobs:
           file "$RUNNER_TEMP/Nova"
           if ! lipo -archs "$RUNNER_TEMP/Nova" | grep -qw arm64; then echo "::error::Nova.app's program isn't built for arm64"; exit 1; fi
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         timeout-minutes: 5
         with:
           python-version: "3.13"
@@ -375,7 +375,7 @@ jobs:
 
       # The runner's Python 3.13 is python.org's own build, installed as a framework in
       # /Library/Frameworks, which is where install.sh looks; the next step says if it isn't.
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         timeout-minutes: 5
         with:
           python-version: "3.13"
