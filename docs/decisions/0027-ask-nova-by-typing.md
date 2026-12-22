@@ -1,6 +1,6 @@
 # 0027: Ask Nova by typing, in Home Assistant
 
-18 November 2026 · Agreed with the user in chat, as part of the Nova view · Built
+18 November 2026 · Status: In use · Agreed with the user in chat, as part of the Nova view
 
 Numbered 0025 while built; renumbered 0027 at the merge, as GitHub's main had taken 0025 (journeys) and the PC satellite holds 0026.
 

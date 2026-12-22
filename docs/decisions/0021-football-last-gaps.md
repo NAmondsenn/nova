@@ -1,6 +1,6 @@
 # 0021: Football, round six: the last gaps
 
-16 November 2026 · Asked for by the user in chat ("fix the 7 gaps actually") · Built
+16 November 2026 · Status: In use · Asked for by the user in chat ("fix the 7 gaps actually")
 
 **Context.** Round five (decision 0019) closed most of football's known gaps and left seven: three the user had chosen to leave and four found while building it. He asked for all seven to be fixed.
 

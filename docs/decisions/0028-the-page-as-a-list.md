@@ -1,6 +1,6 @@
 # 0028: Nova's page as a list, one section at a time
 
-18 November 2026 · Agreed with the user in chat ("yes b") · Built
+18 November 2026 · Status: In use · Agreed with the user in chat ("yes b")
 
 **Context.** The user's words about Nova's settings page, which [0009](0009-the-settings-page.md) made: "I no longer like this page, and I kind of hate it to be honest. It's impossible to navigate. It looks nice, but it's unorganized, cluttered, and yeah, like I said, absolutely impossible to navigate, especially on a phone. It's unusable." He couldn't find the satellites on it. Shown three tappable mock-ups (tabs, a list, a jump bar) he chose the list: "yes b".
 

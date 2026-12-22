@@ -1,6 +1,6 @@
 # 0025: When to leave, and how long a journey takes
 
-17 November 2026 · Agreed with the user in chat · Built
+17 November 2026 · Status: In use · Agreed with the user in chat
 
 **Context.** The user's words: "it would be cool to be able to ask nova 'what time to leave to get to work' and it would tell me the current approx driving time, and say to get to work on time leave at .... and make sure it gives like a small buffer too. if theres heavy traffic or an accident id like to know. then it can ask if I would like a reminder for when to leave." And: "if something like significant happens before the timer, it could tell me". He wants saved places, driving assumed, walking and cycling on request, "maybe public transport", and the journey worked out from where he is when he asks from a satellite that isn't at home (a MacBook satellite is planned). On the source: "i think we should use google maps".
 

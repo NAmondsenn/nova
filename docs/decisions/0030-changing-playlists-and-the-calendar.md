@@ -1,6 +1,6 @@
 # 0030: Changing playlists and the calendar by voice, and "undo that"
 
-19 November 2026 · Agreed with the user in chat (his three choices below) · Built, not yet live
+19 November 2026 · Status: In use · Agreed with the user in chat (his three choices below)
 
 **Context.** The user's words: "Can you make it so that Nova can add to playlists if I name what playlists to add to? This would be good for when listening to new songs, like the auto-added music. And one more thing is Nova can add calendar events but not remove them." Then: "can it make a new playlist too, make it so i can remove songs off playlists too, like remove this song from this playlist. editing events, i kinda want that too like being able to move one or rename one".
 

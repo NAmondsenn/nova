@@ -1,6 +1,6 @@
 # 0029: The other satellites stop listening while Nova speaks on one
 
-19 November 2026 · Agreed with the user in chat ("yes", "make it so in general all other satellites stop listening but the one playing") · Built
+19 November 2026 · Status: In use · Agreed with the user in chat ("yes", "make it so in general all other satellites stop listening but the one playing")
 
 **Context.** On 18 November at 15:08 the PC said "I'm Nova, a voice assistant running locally in your home...", and the Pi, in the same room, heard "Nova" from the PC's speakers: its wake word fired at 0.93 and its voice check let Nova's voice through at 0.45. It sent the rest of the reply to the brain as a request. Each satellite cancels only its own echo, and the wake word's stricter mode while something plays in the room (0010) leaves out Nova's own playback on purpose.
 
