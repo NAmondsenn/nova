@@ -466,6 +466,7 @@ class FakeNtfy:
 
     def __init__(self, just_said=False):
         self.just = just_said
+        self.last_said = object() if just_said else None
 
     def just_said(self):
         return self.just
@@ -487,6 +488,12 @@ def test_tell_me_more_is_only_about_an_alert_just_said():
     assert LocalIntents(ntfy=FakeNtfy(just_said=True)).match("Tell me more.")["actions"][0].tool == "tell_me_more"
     # Otherwise it's a follow-up to whatever was being talked about, which is Claude's.
     assert LocalIntents(ntfy=FakeNtfy(just_said=False)).match("Tell me more.") is None
+
+
+def test_the_news_given_without_ntfy_leaves_tell_me_more_to_claude():
+    intents = LocalIntents()
+    intents.news_given()
+    assert intents.match("Tell me more.") is None
 
 
 def test_without_ntfy_notification_commands_go_to_claude():

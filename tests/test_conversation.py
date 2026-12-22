@@ -6,6 +6,7 @@ actions, so each rule can be checked on its own.
 """
 
 import logging
+from datetime import datetime
 from types import SimpleNamespace
 
 import anthropic
@@ -25,6 +26,7 @@ from voice_assistant.intents import LocalIntents
 from voice_assistant.llm import LLMHandler
 from voice_assistant.memory import Memory
 from voice_assistant.news import CANT_GET, NONE_ON, News
+from voice_assistant.ntfy import Ntfy
 from voice_assistant.open_conversation import OpenConversation
 from voice_assistant.pc import PCPower
 from voice_assistant.playlist_changes import PlaylistChanges
@@ -78,6 +80,9 @@ class FakeIntents:
         if handled and only is not None and not all(action.tool in only for action in handled["actions"]):
             return None
         return handled
+
+    def news_given(self):
+        pass
 
 
 class FakeLLM:
@@ -496,6 +501,28 @@ def test_the_news_in_a_routine_doesnt_listen():
     conversation = _conversation(llm=llm, routines=routine)
     reply = conversation.handle("evening")
     assert not reply.listen_again and conversation.follow_ups == 0
+
+
+@pytest.mark.parametrize("said", ["Tell me more.", "What was that about?"])
+@pytest.mark.parametrize("came, follow_up, about_the_alert", [
+    (["alert", "news"], True, False), (["alert", "news"], False, False), (["news", "alert"], False, True),
+], ids=["the news, in the listen after it", "the news, with the wake word", "an alert since the news"])
+def test_tell_me_more_is_about_whichever_came_last(said, came, follow_up, about_the_alert):
+    # The alert before the news was read out in place of more of it, for two minutes after it was said.
+    ntfy = Ntfy("https://ntfy.example.com", on_alert=lambda alert: True, now=lambda: datetime(2026, 12, 22, 12))
+    llm = FakeLLM(_news(), _news("It's about chips."))
+    actions = FakeActions()
+    conversation = _conversation(intents=LocalIntents(ntfy=ntfy, names_satellite=lambda said: False), llm=llm, actions=actions)
+    for what in came:
+        if what == "news":
+            conversation.handle("what's the news")
+        else:
+            ntfy._received({"event": "message", "title": "Backup failed", "message": "Error 5."})
+    if not follow_up:
+        conversation.start()
+    conversation.handle(said, follow_up=follow_up)
+    assert actions.run == (["tell_me_more"] if about_the_alert else [])
+    assert llm.asked == ["what's the news"] + ([] if about_the_alert else [said])
 
 
 def test_a_new_request_after_the_news_is_asked_for_by_the_wake_word_afresh():

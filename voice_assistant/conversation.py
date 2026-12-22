@@ -555,6 +555,9 @@ class Conversation:
         # after every reply anyway.
         listen_again = response_text.rstrip().endswith("?") and (self.follow_ups < self.max_follow_ups
                                                                  or self.conversing())
+        if result.get("news"):
+            # Listened after or not, "tell me more" is about it now.
+            self.intents.news_given()
         # The news is listened after too, for more of it - not when it ends in a question, whose rules hold
         # as they are, nor in a routine, whose next step would be taken for what's asked, nor in an open
         # conversation, which listens after every reply anyway, nor when it was typed, which opens no
