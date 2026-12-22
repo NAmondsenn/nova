@@ -53,7 +53,7 @@ The page opens on a list of sections in four groups. Each row has a line on how 
 - **Keys**: each service's key or password, and the page password.
 - **Everything else**: under Home, Home Assistant's and MQTT's addresses; under Privacy, "Keep what's said in the logs"; under Other, this page's own address.
 
-Above the list the page names what needs you, each row opening its section: a part of Nova that is not working, a restart that is waiting, a satellite that is not connected, a battery under its mark, Google or Spotify to sign in to, an update that needs you, or a problem in the last hour.
+Above the list the page names what needs you, each row opening its section: a part of Nova that is not working, a restart that is waiting, saved settings Nova cannot read, no satellite set up yet, a satellite that is not connected, a battery under its mark, Google or Spotify to sign in to, an update that needs you, or a problem in the last hour.
 
 ## How a change is saved
 

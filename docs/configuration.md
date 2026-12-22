@@ -24,12 +24,12 @@ The settings page writes that same file, and keeps the one before beside it as `
 
 ## Changing a setting by hand
 
-1. Find the setting in the code's `config.yaml`. Its comment is the reference: what it does, its range, and whether a change is used straight away.
+1. Find the setting in the code's `config.yaml`. Its comment is the reference: what it does, its range where it has one, and whether a change is used straight away.
 2. Open your own file. On the brain, as root: `runuser -u nova -- nano /home/nova/.config/nova/config.yaml`.
 3. Add the setting under its section, and save.
 4. Restart Nova: `systemctl restart nova-backend` on the brain, or `systemctl --user restart nova-satellite` on a Pi.
 
-**How to tell it worked:** Nova starts. The file is checked as Nova starts, and a misspelt setting, one of the wrong kind or one out of its range stops it with a message that names the setting. `journalctl -u nova-backend` shows it on the brain, and `journalctl --user-unit nova-satellite` on a Pi.
+**How to tell it worked:** Nova starts. The file is checked as Nova starts, and a misspelt setting, one of the wrong kind, or one outside the range its comment gives stops it with a message that names the setting. Not every number has a range, so a value Nova accepts is not always a sensible one. `journalctl -u nova-backend` shows it on the brain, and `journalctl --user-unit nova-satellite` on a Pi.
 
 Almost everything is set on the brain. A satellite's own file has little beyond its brain's address, its name and its wake word.
 
