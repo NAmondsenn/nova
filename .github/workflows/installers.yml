@@ -406,6 +406,28 @@ jobs:
               echo "::notice title=The first install::$line"
           done
 
+      # Never red: what macOS says to Nova's own certificate, asked of a copy of Nova.app - as
+      # install.sh asks it, then with Nova's keychain in the search list, which install.sh never does.
+      - name: What macOS says to Nova's signing certificate
+        timeout-minutes: 5
+        run: |
+          base="$HOME/Library/Application Support/Nova"
+          keychain="$base/data/signing/nova-signing.keychain-db"
+          tell() { printf '%s\n' "$2" | while IFS= read -r line; do echo "::notice title=$1::$line"; done; }
+          tell "This Mac" "macOS $(sw_vers -productVersion)"
+          if [ ! -f "$keychain" ]; then tell "Signing" "There's no keychain of Nova's"; exit 0; fi
+          security unlock-keychain -p "$(cat "$base/config/signing-password")" "$keychain" || tell "Signing" "The keychain won't unlock"
+          tell "The certificate" "$(security find-identity -p codesigning "$keychain" 2>&1 || true)"
+          cp -R "$HOME/Applications/Nova.app" "$RUNNER_TEMP/Nova.app"
+          sign() { codesign --force --keychain "$keychain" --sign "Nova Code Signing" "$RUNNER_TEMP/Nova.app" 2>&1 && echo "signed" || true; }
+          tell "Signed as install.sh does" "$(sign)"
+          security list-keychains -d user > "$RUNNER_TEMP/search-list.txt"
+          xargs security list-keychains -d user -s "$keychain" < "$RUNNER_TEMP/search-list.txt" || true
+          tell "With the keychain in the search list" "$(sign)"
+          xargs security list-keychains -d user -s < "$RUNNER_TEMP/search-list.txt" || true
+          security lock-keychain "$keychain" || true
+          rm -rf "$RUNNER_TEMP/Nova.app"
+
       - name: install.sh again, as a repair, installs nothing twice
         timeout-minutes: 10
         run: |
@@ -428,6 +450,7 @@ jobs:
           done
 
       - name: What the install made is there
+        if: ${{ !cancelled() }}
         timeout-minutes: 2
         run: |
           . scripts/mac/stop_nova.sh
@@ -456,6 +479,7 @@ jobs:
           echo "Nova.app under $nova_id, signed, its three LaunchAgents, the code, its environment, the settings and the echo canceller are there, closed to other accounts"
 
       - name: check_app.sh sees Nova.app and its three LaunchAgents, and no others
+        if: ${{ !cancelled() }}
         timeout-minutes: 2
         run: |
           if ! said=$(/bin/bash scripts/mac/check_app.sh 2>&1); then
@@ -471,11 +495,13 @@ jobs:
           fi
 
       - name: uninstall.sh removes it, told to remove everything
+        if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: |
           printf 'y\ny\n' | /bin/bash scripts/mac/uninstall.sh
 
       - name: Nothing of Nova's is left, and Python 3.13 is
+        if: ${{ !cancelled() }}
         timeout-minutes: 2
         run: |
           . scripts/mac/stop_nova.sh
@@ -490,6 +516,7 @@ jobs:
           /Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13 --version
 
       - name: uninstall.sh again finds nothing to remove
+        if: ${{ !cancelled() }}
         timeout-minutes: 2
         run: |
           said=$(/bin/bash scripts/mac/uninstall.sh < /dev/null)

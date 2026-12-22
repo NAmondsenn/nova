@@ -332,6 +332,13 @@ def test_both_mac_installs_say_as_a_notice_what_they_warned_of_and_how_nova_app_
                           capture_output=True, timeout=30).returncode == 3
 
 
+def test_a_fault_in_the_macs_repair_doesnt_hide_the_checks_after_it():
+    """The first runs on GitHub stopped at the repair, so nothing was learnt of the removal."""
+    names = [found.get("name") for found in steps(job("installers.yml", "mac-install"))]
+    after = steps(job("installers.yml", "mac-install"))[names.index("install.sh again, as a repair, installs nothing twice") + 1:]
+    assert len(after) == 5 and all(found["if"] == "${{ !cancelled() }}" for found in after)
+
+
 def test_the_mac_uninstall_is_answered_yes_twice_and_must_leave_nothing():
     found = job("installers.yml", "mac-install")
     assert "printf 'y\\ny\\n' | /bin/bash scripts/mac/uninstall.sh" in step(found, "uninstall.sh removes it, told to remove everything")["run"]
