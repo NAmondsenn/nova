@@ -2498,6 +2498,13 @@ class Session:
         if heard_over is not None or not asked or conversation_on or self._conversation_here():
             return heard_over
 
+        if self.conversation.after_news and self.muted and not self.satellite.push_to_talk:
+            # Muted while the news was worked out or said - by "mute the microphone and tell me the news", or
+            # from the page. No question waits for an answer, so the microphone stays shut, and anything typed
+            # meanwhile is a fresh request.
+            self._close_answer(keep=True)
+            return None
+
         # The assistant asked something, or gave the news, so it listens straight away for the answer
         # or for more. That is timed on its own, from when listening starts again.
         follow_up_timeline = Timeline(follow_up=True)

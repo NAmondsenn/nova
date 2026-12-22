@@ -249,6 +249,8 @@ class ScriptedConversation:
         # Whether a lone word was to be ignored, as each thing heard found it - see Conversation.start.
         self.ignore_lone_word = False
         self.lone = []
+        # Whether the last reply was the news, listened after with no question asked - see Conversation.
+        self.after_news = False
 
     def start(self, ringing=None, talked_over=False, pressed=False, ignore_lone_word=False):
         self.started.append(talked_over)
@@ -3496,6 +3498,68 @@ def test_the_news_typed_opens_no_typed_answer_but_spoken_is_listened_after(brain
     assert session.conversation.follow_ups == 2
     pi.go()
     thread.join(5)
+
+
+def _muted_as_its_reply_is_said(session, pi):
+    """Asks for something at a satellite, and mutes it part way through the reply, which then finishes."""
+    pi.held = {1}
+    running(session)
+    pi.wake(said())
+    assert wait_for(lambda: pi.messages("play_stream"))
+    session.set_muted(True)
+
+
+def test_the_news_isnt_listened_after_at_a_satellite_muted_meanwhile(brain, connect, make_session):
+    # Muted from the page as it was said, or by "mute the microphone and tell me the news", the microphone was
+    # opened all the same, with the listening sound - though nothing had been asked which needs an answer.
+    satellite, pi = connect()
+    session = make_session(satellite)
+    session.conversation.llm = NewsLLM()
+    brain.stt.texts = ["Tell me the headlines."]
+    _muted_as_its_reply_is_said(session, pi)
+    pi.say("played", id=pi.messages("play_stream")[0]["id"])
+
+    assert wait_for(session._idle.is_set)
+    assert pi.messages("listen") == [] and _sounds(pi) == ["listening.wav"]
+    # Nor is anything typed later taken for the answer to it.
+    assert not session._answer_open
+
+
+def test_a_request_typed_as_the_news_is_said_at_a_muted_satellite_is_answered(brain, connect, make_session):
+    satellite, pi = connect()
+    session = make_session(satellite)
+    session.conversation.llm = NewsLLM()
+    brain.stt.texts = ["Tell me the headlines."]
+    _muted_as_its_reply_is_said(session, pi)
+    session.ask("Anything on Nvidia?")
+    pi.say("played", id=pi.messages("play_stream")[0]["id"])
+
+    assert wait_for(lambda: len(brain.tts.said) == 2 and session._idle.is_set())
+    assert session.conversation.llm.asked[1:] == ["Anything on Nvidia?"] and pi.messages("listen") == []
+
+
+def test_the_news_is_listened_after_at_a_muted_computer(brain, connect, make_session):
+    # One which listens on a press of its key does so whatever the mute, so what follows a press does too.
+    satellite, pi = connect("mac", "mac.local", push_to_talk=True)
+    session = make_session(satellite)
+    session.conversation.llm = NewsLLM()
+    brain.stt.texts = ["Tell me the headlines."]
+    _muted_as_its_reply_is_said(session, pi)
+    pi.say("played", id=pi.messages("play_stream")[0]["id"])
+    assert wait_for(lambda: pi.messages("listen"))
+
+
+def test_a_question_is_listened_after_at_a_satellite_muted_meanwhile(brain, connect, make_session):
+    satellite, pi = connect()
+    session = make_session(satellite)
+    session.conversation = ScriptedConversation(Reply(say="Which room?", listen_again=True), Reply(say="Okay."))
+    brain.stt.texts = ["Turn the lights on.", "The kitchen."]
+    pi.answers = [said()]
+    _muted_as_its_reply_is_said(session, pi)
+    pi.say("played", id=pi.messages("play_stream")[0]["id"])
+
+    assert wait_for(lambda: len(session.conversation.heard) == 2)
+    assert session.conversation.heard[1] == ("The kitchen.", True)
 
 
 def test_a_typed_request_is_cut_to_the_longest_and_a_blank_one_dropped(make_session):
