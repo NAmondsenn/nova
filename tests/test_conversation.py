@@ -488,8 +488,8 @@ def test_the_news_in_a_routine_doesnt_listen():
 
 
 def test_a_new_request_after_the_news_is_asked_for_by_the_wake_word_afresh():
-    # The wake word starts the count afresh, and what's said with it is no follow-up of the news: Nova's own
-    # commands are as ever matched only for what is said after the wake word.
+    # The wake word starts the count afresh, so the news is listened after again; and what is said with it, as
+    # at any time, is Nova's own to match.
     pause = _answer("Okay.", Action("control_playback", {"action": "pause"}))
     actions = FakeActions({"control_playback": ActionResult(True, "Paused", confirm="chime")})
     conversation = _conversation(intents=FakeIntents({"pause the music": pause}), llm=FakeLLM(_news()),
@@ -2715,6 +2715,44 @@ def test_with_no_site_to_search_the_rest_of_what_was_asked_is_still_done(finding
     # Kept, so Claude knows what it told them.
     assert _sent_next(conversation, llm) == [
         asked, [LOOK_UP_NEWS], ["Nothing was read on the web."], [CANT_GET, TIMER], ["Timer set for 20 minutes."], said] * 2
+
+
+def _raising(actions, tool):
+    """Has this tool fail as the read of it is run, as one which breaks does."""
+    run = actions.execute
+
+    def execute(action):
+        if action.tool == tool:
+            raise RuntimeError("simulated")
+        return run(action)
+
+    actions.execute = execute
+
+
+def test_news_found_by_a_search_is_listened_after_though_the_headlines_couldnt_be_had(finding_out):
+    # One rule: the news was had if any read of the headlines worked or a search for it was made.
+    conversation, *_ = finding_out(("", GET_NEWS, LOOK_UP_NEWS), (WEB_PAGE, "He apologised."), sites=["bbc.com"],
+                                   results={"get_news": ActionResult(False, CANT_GET)})
+    assert conversation.handle("what's the news about Nvidia").listen_again is True
+
+
+def test_nova_doesnt_listen_after_headlines_which_broke_the_read(finding_out):
+    conversation, actions, *_ = finding_out(("", GET_NEWS), ("I couldn't get the news just now.",))
+    _raising(actions, "get_news")
+    reply = conversation.handle("what's the news")
+    assert not reply.listen_again and conversation.follow_ups == 0
+
+
+def test_headlines_are_listened_after_though_a_topics_sites_all_refuse(finding_out):
+    conversation, *_ = finding_out(("", GET_NEWS, LOOK_UP_NEWS), _wont_be_searched("cnbc.com"), (NEWS,),
+                                   sites=["cnbc.com"])
+    assert conversation.handle("what's the news, and the news about Nvidia").listen_again is True
+
+
+def test_nova_doesnt_listen_after_a_topic_which_couldnt_be_searched(finding_out):
+    conversation, *_ = finding_out(("", LOOK_UP_NEWS), _wont_be_searched("cnbc.com"), (CANT_GET,), sites=["cnbc.com"])
+    reply = conversation.handle("what's the news about Nvidia")
+    assert not reply.listen_again and conversation.follow_ups == 0
 
 
 def test_something_held_which_then_fails_says_so_and_claude_sees_it_did(finding_out):

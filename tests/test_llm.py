@@ -1491,8 +1491,9 @@ def test_another_bad_request_isnt_taken_for_a_refused_site(error, sites):
     assert llm.news.sites() == (SITES if sites else None)
 
 
-def test_the_news_is_marked():
-    # So that Nova listens for "tell me more" after it.
+def test_the_news_searched_for_is_marked():
+    # So that Nova listens for "tell me more" after it. The headlines are Nova's own to mark, as a read which
+    # worked: see Conversation._ask_claude.
     llm = LLMHandler(api_key=None, read_tools=["get_news", "home_status"])
     llm.client = FakeClient([_reply("", _tool("get_news")), _reply("Nvidia's boss has apologised."),
                              _reply("", _tool("look_up", news=True)), _searched("He said sorry."),
@@ -1501,7 +1502,7 @@ def test_the_news_is_marked():
                              _reply("Paris.")])
     results = [llm.process_query(said, read=lambda action: HEADLINES) for said in (
         "what's the news", "tell me more", "is it sunny in Lisbon", "when's sunset", "what's the capital of France")]
-    assert [result["news"] for result in results] == [True, True, False, False, False]
+    assert [result["news"] for result in results] == [False, True, False, False, False]
     # And that its words are an answer, to be said whatever else is.
     assert [result["answers"] for result in results] == [True, True, True, False, False]
 

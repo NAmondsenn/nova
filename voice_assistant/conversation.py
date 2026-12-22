@@ -618,7 +618,8 @@ class Conversation:
 
         Returns:
             What LLMHandler.process_query gives - with 'playing', what Claude was told
-            plays in the room, when it took what it heard for speech from that.
+            plays in the room, when it took what it heard for speech from that, and
+            'news' True as well when the headlines were read, which it marks itself.
         """
         # Sent along with what's currently on the clock, so a mangled label like
         # "walk the frogs" can still be matched to the real "walk the dogs" reminder.
@@ -636,8 +637,8 @@ class Conversation:
         # whether its not_for_me counts - a film which stops while it thinks changes neither.
         # Nothing for a press, which no film can make, so it's never dropped as one.
         playing = [] if in_routine or self.pressed or self.playing is None else list(self.playing())
-        # Whether the news was read and came to nothing - the tool's own failure, rather than its words -
-        # which leaves no news to ask more of, though Claude says so as a reply to it.
+        # Whether the headlines were read, by each read's own success rather than its words: any one which
+        # worked is the news, with a search for it, and nothing else takes that away.
         news_read = []
 
         def read(action):
@@ -654,8 +655,8 @@ class Conversation:
                                         device=self.here() if self.here and not in_routine else None,
                                         quiet=in_routine, progress=self.progress)
         self.progress()
-        if news_read and not any(news_read) and result.get("news"):
-            result = {**result, "news": False}
+        if any(news_read):
+            result = {**result, "news": True}
         if result.get("not_for_me"):
             result["playing"] = playing
         return result
