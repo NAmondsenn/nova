@@ -518,7 +518,7 @@ was_running=no
 if nova_running; then
     was_running=yes
     if ! stop_nova; then
-        stop_with "Nova is still running and wouldn't stop. Choose Quit Nova from its menu-bar icon, then run this again. Nothing was installed."
+        stop_with "Nova is still running and wouldn't stop. Choose Quit from its menu-bar icon, then run this again. Nothing was installed."
     fi
 fi
 # Which Nova.app is in place, by the number macOS's files go by: install.sh puts a new one in

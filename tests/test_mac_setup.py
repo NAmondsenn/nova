@@ -988,10 +988,17 @@ def test_nothing_is_removed_while_an_update_is_being_installed_or_nova_wont_stop
     (mac.state / "running" / f"{NEW_ID}.update").unlink()
     stuck = mac.run("uninstall.sh", answers="y\ny\n", STUB_NEVER_STOPS="1")
     assert stuck.returncode == 1
-    assert stuck.stderr.strip() == ("Nova is still running and wouldn't stop. Choose Quit Nova from its menu-bar icon, then "
+    assert stuck.stderr.strip() == ("Nova is still running and wouldn't stop. Choose Quit from its menu-bar icon, then "
                                     "run this again. Nothing was removed.")
     assert novas_files(mac) == before and mac.loaded() == [NEW_ID + ".start", NEW_ID + ".update"]
     assert mac.calls("tccutil") == []
+
+
+def test_both_scripts_name_the_menus_own_line_for_quitting():
+    from voice_assistant import app_menu
+    assert 'Item("quit", "Quit")' in Path(app_menu.__file__).read_text(encoding="utf-8")
+    for name in ("setup.sh", "uninstall.sh"):
+        assert "Choose Quit from its menu-bar icon" in (MAC / name).read_text(encoding="utf-8")
 
 
 def test_the_uninstaller_removes_only_what_it_names():

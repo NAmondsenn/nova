@@ -176,7 +176,7 @@ AGENTS
             while nova_running && [ "$waited" -lt 40 ]; do sleep 0.5; waited=$((waited + 1)); done
         fi
         if nova_running && ! stop_nova; then
-            stop_with "Nova is still running and wouldn't stop. Choose Quit Nova from its menu-bar icon, then run this again. Nothing was removed."
+            stop_with "Nova is still running and wouldn't stop. Choose Quit from its menu-bar icon, then run this again. Nothing was removed."
         fi
     fi
     if mic_muted; then muted_left=yes; fi
