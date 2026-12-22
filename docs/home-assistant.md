@@ -1,75 +1,146 @@
 # Home Assistant
 
+This page connects Nova to Home Assistant, says what Nova will and will not do there, and makes each satellite a device in Home Assistant.
+
 ## What Home Assistant gives Nova
 
-This is set up on the brain, which is what talks to Home Assistant - a satellite holds no token. Nova asks Home Assistant for things in plain words, through its own Assist, which can only reach the devices you've exposed to it. Besides the lights, that's switches, media players, scripts and scenes - "turn off AdGuard protection", "pause the TV", "is the fan on?", "run goodnight", "activate movie night" - after Nova's own commands, so "pause" is still Nova's music and "turn off the timer" Nova's timer. Dimming is Nova's own: it steps each light's brightness itself. What Assist doesn't understand - "make the lamp warmer" - goes to Claude, which can switch and set any light, exposed or not, run a script or scene exposed to Assist once Nova has checked it as below, and read how things are - "is Navidrome up?", "is the garage door open?" - but nothing else. What Claude reads goes to Anthropic, so Nova leaves out where people and things are, network and hardware addresses, the apps and windows in use, notifications and the batteries (which have their own question), and gives a phone's, a Mac's or the PC's sensors only as numbers and times.
+- **Lights and other devices**: lights, switches, fans and media players, through Home Assistant's own Assist. Dimming, and lights by room.
+- **Scripts and scenes**, by voice and from the settings page.
+- **Lists**: your to-do lists, read and added to.
+- **The weather**, from a weather integration.
+- **Batteries**: every battery level Home Assistant has, and a warning as one runs low.
+- **Finding your phone**, tablet or Mac, and ringing it.
+- **Journeys** and when to leave: see [The calendar and journeys](calendar-and-journeys.md).
+- **Football**: see [Football](football.md).
+- **The PC's power**: waking it, putting it to sleep and the rest.
+- **Rooms**: which room each satellite is in.
 
-## What Nova will and will not do
+Without Home Assistant, timers and alarms, music, the calendar, questions for Claude, notifications and the commands a PC or Mac does for itself all work. Asked for something above, Nova says "That needs Home Assistant, which isn't set up. Add its address on the settings page, under Everything else, and its token under Keys."
 
-Whatever's exposed, Nova never locks, unlocks or opens anything by voice: it checks what Home Assistant says each thing is - a lock, a valve, an alarm panel, or a door, garage door, gate or window - not only the words. Nor does it give Assist anything of the Proxmox integration, nor the PC's HASS.Agent commands, whether each is a button, a switch or anything else, bar the sleep, monitor sleep and lock buttons - through Assist, a shutdown or restart would be done with no yes. Something which acts and isn't in Home Assistant's registry isn't given Assist either, as it could be a new one of Proxmox's: a new one is, once the registry's next read has it - it's read every five minutes - but one with no unique id never is, so it's refused until it has one: `unique_id` in its YAML, or made in the UI. A YAML template or command_line switch and a scene with no id are like that. An old-style `group.*` can't take a unique id at all, so make it a group helper in the UI instead (Settings > Devices & services > Helpers > Group). A script, scene or group is only run once Nova has checked what it does, and a script Home Assistant can't show the contents of - one written in YAML outside `scripts.yaml` - isn't run by voice or offered on the settings page; nor is one that stops or restarts Home Assistant or its host.
+## Before you start
+
+- [The brain](install/brain.md) running, with its settings page open.
+- A Home Assistant server the brain can reach on your home network. Nova is built and used on Home Assistant 2026.10.2. It calls `weather.get_forecasts`, `todo.get_items` and Google Maps Travel Time's `get_travel_times` and `get_transit_times`, which an older Home Assistant may lack.
+- To be an administrator of that Home Assistant yourself.
+
+All of this is set up on the brain. A satellite holds no token.
 
 ## Connecting it
 
-1. In Home Assistant, make a user for Nova - Settings > People > Add person, allowed to log in. It needs to be an administrator for most of this, as Home Assistant only lets administrators ask what's in which room, read its registry (what each thing is and what's exposed) and show a script's contents. As an ordinary user, the wider rule is off - only light sentences go to Assist, without rooms, and only while Assist's sentence debugging doesn't answer either, as without the registry nothing it says they'd act on can be vouched for - there are no batteries, and no script is run at all, by voice, by Claude or from the settings page. An administrator's token can do anything in Home Assistant, so keep it as private as a password: what Nova does with it is kept to the lights, finding and ringing your phone, the PC's own buttons, reading how things are for Claude, and the scripts and scenes you run from the settings page or Claude runs for you, by Nova's own code, not by the token.
-2. Log in as that user, and under its profile > Security, make a long-lived access token.
-3. Put it under Keys on the settings page, or on the brain add it to `~/.config/nova/.env` yourself - it's a password, so don't paste it anywhere else:
+1. In Home Assistant, make a user for Nova (Settings > People > Users > Add user) and make it an **administrator**. Home Assistant only tells an administrator which room each thing is in, what each thing is and what a script does, and Nova needs all three.
+2. Log in to Home Assistant as that user, open its profile, and under Security make a long-lived access token. Copy it: it is shown once.
+3. On Nova's settings page, under Keys, paste it at "Home Assistant (an administrator's token)" and save. It is a password, and an administrator's token can do anything in Home Assistant: paste it nowhere else.
+4. Under Everything else, at "Home Assistant's address", type the address with its port, such as `http://192.168.1.20:8123`, and save. An IP address is the safe choice: a name ending `.local` often does not resolve from a server or a container.
+5. Press Restart Nova when the page offers it.
+6. In Home Assistant, under Settings > Voice assistants > Expose, choose what Assist may control. **Exposing something means Nova can work it by voice**, so look at what is exposed already. Scripts are not exposed by default: expose each one you will ask for.
 
-   ```
-   HA_TOKEN=the-token
-   ```
-4. Put Home Assistant's address under Everything else on the settings page, or in `~/.config/nova/config.yaml`:
+**How to tell it worked:** on the settings page, Devices lists your lights. Say "Hey Nova, turn on the lamp", by a light's name in Home Assistant.
 
-   ```yaml
-   home_assistant:
-     url: "http://homeassistant.local:8123"
-   ```
-5. In Settings > Voice assistants > Expose, choose what Assist may control. Exposing something now means Nova works it by voice, so check what's exposed already - a switch such as AdGuard's protection may well be, from before. Names and areas are what you'll call things. Scripts aren't exposed by default, so expose any you'll ask for, such as goodnight - a routine's "run goodnight" step goes through Assist too. "Run goodnight" runs Home Assistant's script called goodnight; "goodnight routine" (or a routine's own words) is Nova's own routine. Claude isn't limited to these for the lights - it can work any light.
+### Which user each part needs
 
-Then restart the brain. Its log says `Home Assistant at ...` once it's on. The calendar isn't Home Assistant's - Nova reads it from Google itself, below.
+| Part | The user it needs |
+|---|---|
+| Everything on this page, by the token | An administrator. With an ordinary user's token Nova says "Home Assistant only lets an administrator do that. My user there needs to be one." for most of it. |
+| Nova as devices, by MQTT | A second user that is **not** an administrator, for the broker only. |
+| A satellite's room | Both: the administrator's token and MQTT. Until then each satellite is a room of its own. |
+
+## What Nova will and will not do
+
+Nova asks Assist in plain words, and Assist reaches only what you exposed. What Assist does not understand goes to Claude, which can set any light, run an exposed script or scene that passes the check below, and read how things are. Nova's own code, not the token, keeps it to that.
+
+- **Locks and doors.** Nova does not lock, unlock or open anything by voice. It goes by what Home Assistant says a thing is, not by its name: every lock, valve and alarm panel, and every cover that is a door, garage door, gate or window. A request with the words for it is refused too. Nova says "I don't lock, unlock or open anything by voice." Blinds, curtains and shades open and close as normal, and "lock my PC" is allowed.
+- **Machines.** Through Assist, Nova does not work anything of the Proxmox integration, or a PC's HASS.Agent commands other than sleep, monitor sleep and lock, and it does not run a script that stops or restarts Home Assistant or its host. It says "I don't shut down or restart machines by voice." The PC's own power commands, below, are a separate route.
+- **Scripts are read before they are run.** Nova reads what a script does, and every script it calls, and does not run one that works anything above. This goes for a script made in the UI, written in YAML or made from a blueprint, and for the members of a scene or a group.
+- **Scripts Nova does not run:** one whose contents it cannot read ("I can't see what Bedtime does, so I don't run it by voice."), one that triggers an automation, one that hands a sentence to Assist, and one that publishes to MQTT.
+- **What the check cannot see.** A script that picks its targets with a template, or works something through an integration's own action (an ESPHome action, a `rest_command`, a `shell_command`), is run as you exposed it, because its text does not say what it will reach. So do not expose a script that unlocks or opens anything that way.
+- **Scenes from an integration are not run.** A scene an integration brings, such as a Philips Hue scene, has no list of members for Nova to check, so it is not run by voice or from the settings page: "I can't set Relax, as Home Assistant can't tell me what's in that scene." A scene you made in Home Assistant is fine.
+- **New things wait five minutes.** Nova re-reads what Home Assistant has every five minutes. Until then, and for good for something with no unique id, it says "I can't work Fish tank by voice yet. It's either new to Home Assistant, or needs a unique id there."
+- **The weather** comes from a weather integration, such as Met.no, which Home Assistant sets up by itself. Nova uses its daily forecast, or a twice-daily or hourly one where there is no daily. With more than one integration, choose at "Weather from" on the settings page, under Calendars and lists.
+- **"Battery levels"** says each battery when there are five or fewer. With more it names the three lowest, lowest first, and sums up the rest.
 
 ## Nova as devices in Home Assistant
 
-Nova can also be a device of its own in Home Assistant, set up on the brain, through its MQTT broker (the Mosquitto add-on), so you can see and change things from Home Assistant's dashboards and automations. Its controls are Status, Volume, Alarm volume, Music volume, Next alarm, Timers, Stop, Restart, Speak, Backend, Microphone muted, Conversation and Ask Nova, and with music set up, Playing, Cover, Play or pause, Next track, Previous track and Playlist. Nothing said to Nova, and none of its answers, is sent there - timers show only when they end. Each satellite is a device of its own. Without this, Nova works as it always did, and it carries on if the broker goes down.
+Each satellite can be a device in Home Assistant, with controls for dashboards and automations. It goes through an MQTT broker. Without this Nova works as before, and it carries on if the broker goes down.
 
-1. In Home Assistant, make another user for Nova - Settings > People > Users > Add user, called `nova`, **not** an administrator, and with "Can only log in from the local network" on. The Users tab is only there with Advanced mode on in your profile. The broker accepts Home Assistant's users.
-2. Put its password under Keys on the settings page, or on the brain add it to `~/.config/nova/.env` yourself:
+1. In Home Assistant, install and start the [Mosquitto broker add-on](https://github.com/home-assistant/addons/blob/master/mosquitto/DOCS.md) (Settings > Add-ons), then add the [MQTT integration](https://www.home-assistant.io/integrations/mqtt/) (Settings > Devices & services). Home Assistant Container and Core have no add-ons: run a broker of your own, make a user in it for Nova, and point the MQTT integration at it.
+2. Make a second Home Assistant user for Nova, called `nova`, **not** an administrator, with "Can only log in from the local network" on. The add-on's broker accepts Home Assistant's users.
+3. On Nova's settings page, under Keys, paste that user's password at "Home Assistant's MQTT" and save.
+4. Under Everything else, fill in "Home Assistant's MQTT host" (Home Assistant's IP address on your home network, such as `192.168.1.20`, not its web address), "Its port" (1883 unless you changed it) and "Nova's MQTT user" (`nova`), and save.
+5. Press Restart Nova when the page offers it.
+6. In Home Assistant, under Settings > Devices & services > MQTT, each connected satellite is now a device called Nova. Open each and give it an area. That is how Nova learns the satellite's room, so "turn on the lights" means that room's lights.
 
-   ```
-   MQTT_PASSWORD=the-password
-   ```
-3. Say where the broker is under Everything else on the settings page (its host, port and user, used once Nova restarts), or in the brain's `~/.config/nova/config.yaml`. The host is Home Assistant's own address on your home network, not its web address:
+**How to tell it worked:** the device's Status changes to listening when you say "Hey Nova" at that satellite. A new area is noticed within five minutes.
 
-   ```yaml
-   mqtt:
-     host: "192.168.1.20"
-     username: "nova"
-   ```
-4. Restart the brain, and the device appears in Home Assistant. Put it in an area (its page > the pencil > Area): with an administrator's `HA_TOKEN`, that's how Nova knows what room it's in, so "lights on" means that room's lights. It looks every half a minute until Home Assistant has the device, then every five minutes, so giving it an area or moving it takes a few minutes to be noticed.
+### The controls
 
-The microphone switch works from Home Assistant or the settings page, and stays as it was through a restart. While it's muted, Nova doesn't hear "Hey Nova", but what you send it with Speak is still said.
+Status, Volume, Alarm volume, Music volume, Next alarm, Timers, Stop, Restart this satellite, Speak, Brain, Microphone muted, Conversation, Ask Nova, Say on Nova, Add timer and Add alarm. With music set up there are also Playing, Cover, Play or pause, Next song, Previous song and Playlist, and on a satellite with a wake word a button and a cover for each of your first twelve playlists.
 
-The Conversation switch is on while a conversation is running at that satellite: turning it on starts one, as saying "let's talk" would, and turning it off ends it, so one can be seen and ended from a phone, or started from a key or an automation. It isn't offered while conversations are switched off on the settings page.
+- **Ask Nova** is a box to type a request in. It is answered out loud at that satellite as if you had said it.
+- **Say on Nova** says whatever is typed, word for word. **Speak** does the same for automations, with a sound first.
+- **Conversation** is on while a conversation is running there, and starts or ends one. It is not offered while conversations are switched off on the settings page.
+- **Microphone muted** stays as it was through a restart. While muted Nova does not hear the wake word, but Speak and Ask Nova still work.
 
-Ask Nova is a box to type a request in, answered out loud on that satellite as if you'd said it, muted or not, once any conversation going on has finished; the reply is never sent back to Home Assistant, and what you type is logged only as what you say is. If Nova asks something back, type the answer within a minute - or, after a spoken request, type it while Nova listens. See [docs/decisions/0027](decisions/0027-ask-nova-by-typing.md).
+A new satellite's entities carry its name, so two never share an id: a satellite called `kitchen` has `sensor.nova_kitchen_status`, `text.nova_kitchen_ask` and so on.
 
-Say on Nova is a second box beside it: whatever is typed is said out loud on that satellite, word for word, with no sound first, once any conversation going on has finished. Speak, for automations, keeps its sound.
+The brain has two devices of its own: Nova usage, with what Claude has cost, and Nova music, with your listening and the Find music search ([Music](music.md)).
+
+### What Home Assistant keeps of what you type
+
+Nothing said to Nova, and none of its answers, is sent to Home Assistant, and the two boxes always read as empty. But typing into Ask Nova or Say on Nova is an action inside Home Assistant, and Home Assistant's own recorder keeps every action with its data, the typed words included, for as long as it keeps events. To stop that, add this to Home Assistant's `configuration.yaml` and restart it:
+
+```yaml
+recorder:
+  exclude:
+    event_types:
+      - call_service
+```
+
+It applies to the whole house: the logbook no longer names the action behind an entry.
+
+### Tidying up
+
+- **Removing a satellite** on Nova's settings page takes its device out of Home Assistant too. If nothing of Nova's is connected to the broker at that moment, delete the device in Home Assistant yourself (Settings > Devices & services > MQTT, the device, Delete).
+- **Renaming a satellite's machine, moving the brain to a machine with another name, or changing `mqtt.name`** in the brain's `config.yaml` makes a new device and leaves the old one. Delete the old one first, or the new entities come up with `_2` on their ids.
+
+Nova ships no dashboard. The author's own dashboard for these controls is not part of Nova.
 
 ## Finding your phone
 
-With Home Assistant set up, the brain finds every phone, tablet or Mac with the Home Assistant app on it. Ask "where's my phone?" and Nova says whether it's at home, in one of Home Assistant's zones, or near a street and town, with how long ago that was. "Ring my phone", "find my tablet" or "ring the Mac" rings it too, through the app's own notifications: an Android phone says "Nova's looking for your phone" out loud on its alarm volume, an iPhone gets a critical alert, and a Mac a notification with its sound. Where it is goes no further than Nova, however it was asked - even of Claude: Claude's history only has "I said where your phone is.", and "where's my phone?" is still Nova's own while it's listening for an answer.
+Nova finds every phone, tablet or Mac with the [Home Assistant app](https://companion.home-assistant.io/) on it. "Where's my phone?" says whether it is at home, in one of your zones, or near a street and town, with how long ago that was. "Ring my phone" or "find my tablet" rings it through the app's notification: an Android phone says "Nova's looking for your phone." out loud at its alarm volume, an iPhone gets a critical alert, and a Mac a notification with its sound.
 
-The one step: on the phone, let the Home Assistant app ring through Do Not Disturb - on Android, add Home Assistant to the apps allowed through Do Not Disturb, in the phone's Do Not Disturb settings; on an iPhone, allow its critical alerts in Settings > Notifications > Home Assistant. Without it, a phone on silent or Do Not Disturb doesn't ring.
+One step on the phone: let the Home Assistant app through Do Not Disturb. On Android, add it to the apps allowed through in the phone's Do Not Disturb settings. On an iPhone, allow its critical alerts under Settings > Notifications > Home Assistant. Without this a phone on silent does not ring.
+
+**Google Find My Device is optional.** With the Google Find My Device integration from [HACS](https://hacs.xyz/) in Home Assistant, Nova finds it by itself and:
+
+- rings a phone or tablet through Find My first, which is louder and can be stopped;
+- stops the ringing when you say "stop ringing" or "found it";
+- finds things the app is not on, such as a tracker tag: "where's my wallet?" A tag is only ever said as at home, or by how long ago it was last seen, never as a place.
+
+Where a device is goes no further than Nova. Claude is told only that it was said.
 
 ## Batteries
 
-With Home Assistant set up, the brain finds every device it has a battery level for - phones, tablets, laptops, remotes - by itself, so a new one is there without telling Nova. Ask "how's my Mac's battery?", "what's my phone on?" or "battery levels", and Nova says each level, with how old the reading is if it's stale.
+Nova finds every device Home Assistant has a battery level for, so a new one is there without telling Nova. Ask "how's my phone's battery?" or "battery levels".
 
-It also warns you as a battery falls: once at 5% for a phone or tablet, and at 15% and 5% for anything else, each only once until the device has charged. The warning goes to your phone through ntfy (`ntfy.phone`), and is said out loud as well on the default satellite while you're home and it isn't quiet hours (ntfy's `quiet_from` and `quiet_until`). With no ntfy, or if sending fails, it's said instead, and held until the morning if it comes at night. Each device's marks, and its switches for warning you and for sending to your phone, are on the settings page's Batteries section, and take effect straight away. A Mac with Optimised Battery Charging holds at 80% and never says it's charging, so a mark set above 70 never starts over for it, and warns only once. `config.yaml`'s `batteries` section has only the marks each kind of device starts with - one for a phone or tablet, two for anything else - how often the batteries are read and when a reading counts as old. See `docs/decisions/0007-battery-warnings.md`.
+It also warns you as a battery falls: once at 5% for a phone or tablet, and at 15% and 5% for anything else, each once until the device has charged. The warning is said out loud while you are home and it is not [quiet hours](notifications-and-approvals.md#quiet-hours), and goes to your phone through ntfy otherwise. With no ntfy, a warning at night waits until the morning.
+
+On the settings page, under Batteries, each device has its marks, "Warn me" and "Send to my phone". [Decision 0007](decisions/0007-battery-warnings.md) has the rules.
 
 ## The PC's power commands
 
-With HASS.Agent on a Windows PC and Wake-on-LAN in Home Assistant, Nova can wake the PC, put it to sleep and lock it.
+Nova can wake a Windows PC, put it to sleep, turn its screen off, lock it, shut it down and restart it, and say whether it is on. It takes two things in Home Assistant, both through the administrator's token:
+
+- **[HASS.Agent](https://github.com/hass-agent/HASS.Agent)**, a program on the PC that gives Home Assistant buttons for it, through the MQTT broker above. In it, add a button command for each thing you want and name each for what it does: Shutdown, Restart, Sleep, MonitorSleep and Lock. Nova tells the buttons apart by those names and finds the PC by its maker, HASS.Agent, never by an entity id, so you can rename the entities in Home Assistant afterwards.
+- **[Wake on LAN](https://www.home-assistant.io/integrations/wake_on_lan/)**, a Home Assistant integration that makes a button which wakes the PC over the network. With one PC and one such button Nova uses it. With more, choose at "Wake ... with" on the settings page, under Calendars and lists.
+
+Nova presses only those buttons, and each is confirmed with a chime. In a conversation, or when Claude chose the command, shutting down and restarting ask first and wait for a yes.
 
 ## Good to know
 
-The weather, your lists and football also come through Home Assistant.
+- Each "Hey Nova" is tried as one of Nova's own commands first, so "pause" is still Nova's music and "turn off the timer" Nova's timer.
+- What Claude reads of your home goes to Anthropic. Nova leaves out where people and things are, network and hardware addresses, the apps and windows in use, notifications and batteries.
+- "Run goodnight" runs Home Assistant's script called goodnight. "Goodnight routine" is Nova's own routine, set on the settings page under Routines.
+- Something with no unique id is never worked by voice: a YAML template switch, a scene with no id, an old-style group. [Troubleshooting](troubleshooting.md#a-switch-media-player-script-or-scene-doesnt-work) says how to give it one.
+- Make a PC's commands as buttons. A HASS.Agent command made as a light and put in a room is switched by a script that switches that room's lights by area.
+- A satellite that was in Home Assistant before entities were named after their satellite keeps the ids it had, and four older names: Restart, Backend, Next track and Previous track.
+- The designs are in decisions [0008](decisions/0008-home-assistant-first.md) (Home Assistant first, and the guard), [0005](decisions/0005-nova-in-home-assistant.md) (Nova as devices), [0027](decisions/0027-ask-nova-by-typing.md) (Ask Nova) and [0048](decisions/0048-music-search-in-home-assistant.md) (Find music).
