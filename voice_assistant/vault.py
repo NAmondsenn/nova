@@ -431,7 +431,10 @@ class Vault:
     def _reason(text: str) -> str:
         """A short reason for a git failure, from its output, with none of it quoted."""
         low = text.lower()
-        if "permission denied" in low or "publickey" in low or "host key verification" in low:
+        if "host key verification" in low:
+            # Only GitHub's keys are known (KNOWN_HOSTS), so the server isn't it.
+            return "the vault's address isn't GitHub's"
+        if "permission denied" in low or "publickey" in low:
             return "key refused"
         if "conflict" in low or "could not apply" in low:
             return "pull conflict"

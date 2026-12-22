@@ -163,6 +163,16 @@ def test_a_brand_new_empty_repository_takes_the_first_plan(tmp_path, caplog):
     assert files_in(empty, "plans") == {"2026-12-13-garage.md", "2026-12-13-shed.md"}
 
 
+@pytest.mark.parametrize("said, reason", [
+    # A vault on another host, which Nova has no key for: its own key was never tried, so it wasn't refused.
+    ("No ED25519 host key is known for git.example.com and you have requested strict checking.\n"
+     "Host key verification failed.\nfatal: Could not read from remote repository.", "the vault's address isn't GitHub's"),
+    ("git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.", "key refused"),
+], ids=["another host", "the key"])
+def test_a_vault_which_isnt_on_github_isnt_called_a_refused_key(said, reason):
+    assert Vault._reason(said) == reason
+
+
 def test_a_repository_which_cant_be_reached_still_fails_the_pull(vault, origin, tmp_path):
     # Only a remote seen to have no branches at all counts as nothing to pull.
     assert vault.ensure_clone()
