@@ -1,4 +1,10 @@
-# ntfy, for alerts and your phone
+# Notifications and approvals
+
+## Quiet hours
+
+Quiet hours are the night in which Nova holds back what can wait. They are set on the settings page, under Notifications, and work with or without ntfy.
+
+## ntfy
 
 1. On your ntfy server, make Nova a user with only the access it needs, and a token for it - here with a `homelab` topic for alerts, and `clipboard` and `reminders` for your phone:
 
@@ -26,3 +32,11 @@
    ```
 
 Then restart the brain. What it sends is tagged `nova`, so it never reads its own messages back out.
+
+## Approvals
+
+A big action, such as removing a calendar event, waits for your yes: a passkey on your phone, Windows Hello at the PC or Touch ID at the Mac. See [decision 0037](decisions/0037-approval-for-big-actions.md).
+
+## Good to know
+
+Nova works without ntfy: what would go to your phone is said out loud instead.
