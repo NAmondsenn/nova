@@ -109,4 +109,5 @@ The units Nova speaks in are British for everyone, with distances the one choice
 
 ## Good to know
 
+- **Signing in to Spotify without the page.** If the settings page cannot be used, the sign-in can be done on the brain itself. As root, `cd /home/nova/nova && runuser -u nova -- venv/bin/python -m voice_assistant.spotify_controller` prints an address to open, and asks for the address Spotify sends the browser to.
 - **A key saved by hand** is one line in `.env`, `NAME=value`, used once Nova restarts. It is easier on the page. The names are the `KEYS` list in `voice_assistant/settings_page.py`, and a satellite's password for its brain is `NOVA_BACKEND_TOKEN`.
