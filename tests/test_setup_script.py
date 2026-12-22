@@ -755,7 +755,7 @@ UNINSTALL = SETUP.parent / "uninstall.sh"
 
 
 def run_uninstall(tmp_path, role, arguments=("--yes",), stdin="", change=None, service_home=None, renamed=False,
-                  linger=False, sudo_works=True, fresh=True, chatty=False):
+                  linger=False, sudo_works=True, fresh=True, chatty=False, runs=None):
     """
     Runs a copy of uninstall.sh, in a project folder of its own with a venv and models to
     lose and a home of its own, against stand-ins for sudo, systemctl, apt-get and loginctl -
@@ -778,6 +778,7 @@ def run_uninstall(tmp_path, role, arguments=("--yes",), stdin="", change=None, s
         linger: Whether loginctl says the user lingers.
         sudo_works: Whether sudo -n and sudo -v succeed, as for a user sudo lets in.
         fresh: False to run the same install's uninstall.sh again, as it was left.
+        runs: A unit systemd says is running, if any, whatever files there are.
         chatty: Whether loginctl's show-user says more after its answer - enough that a reader
             which stops at the answer closes the pipe while it's still writing, which ends it.
 
@@ -819,6 +820,9 @@ def run_uninstall(tmp_path, role, arguments=("--yes",), stdin="", change=None, s
             stand_in = bin_directory / name
             stand_in.write_text(f'#!/bin/bash\necho "{name} $*" >> "{log}"\n')
             stand_in.chmod(0o755)
+        # Which unit systemd says is running, if any.
+        with (bin_directory / "systemctl").open("a") as stand_in:
+            stand_in.write(f'[ "$*" != "is-active {runs}" ] || echo active\n')
         # Purging raspotify takes its settings with it, as the real one does.
         with (bin_directory / "apt-get").open("a") as stand_in:
             stand_in.write(f'[[ "$*" != *"purge"*"raspotify"* ]] || rm -f "{root}/etc/raspotify/conf"\n')
@@ -937,6 +941,19 @@ def test_a_brains_uninstall_stops_and_removes_its_four_units_and_leaves_others(t
     # Someone else's, beside them.
     assert (units / "other.service").exists() and (units / "multi-user.target.wants" / "other.service").is_symlink()
     assert (units / "other.service.d" / "override.conf").exists()
+    assert "Stopped and removed: nova-backend, its updater and its take-back" in result.stdout
+
+
+def test_a_brains_uninstall_stops_a_unit_whose_file_was_deleted_by_hand(tmp_path):
+    """It ran on, holding both ports, while the uninstall said it was stopped."""
+    units, home = brain_install(tmp_path)
+    (units / "nova-backend.service").unlink()
+
+    result, project, log = run_uninstall(tmp_path, "brain", service_home=home, runs="nova-backend.service")
+
+    assert result.returncode == 0, result.stderr
+    asked = log.read_text().splitlines()
+    assert "systemctl disable -q --now nova-backend.service" in asked
     assert "Stopped and removed: nova-backend, its updater and its take-back" in result.stdout
 
 
