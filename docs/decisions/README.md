@@ -4,6 +4,8 @@ Why Nova is the way it is. Each record is one decision: what the need was, what 
 
 **How to read them.** They were written during the build, with an AI coding assistant, for the author's own use. So "the user" and "he" are the author, and "my calls", "the builder" and "Claude's calls" are the assistant's. "PVE2" is the author's home server, a machine with no graphics card (an Intel i5-8400), and the brain runs in a container on it. A record is history: later work adds a dated line under "Since" and doesn't rewrite what was decided, so where two disagree the later one holds, and the pages in [docs](../) say how Nova is now. Line 3 of each says whether it is still in use. The hand checks at a record's foot refer to [the release checklist](../release-checklist.md), and one named in the text by a bare number is from an earlier numbering of it. The designs and build plans behind the records are in this repository's history from before 1.0.0.
 
+**The assistant's calls.** Many records list choices the assistant made and the author didn't, for him to overrule. They stand as built, unless a later record says otherwise.
+
 ## Start here
 
 - [0006](0006-the-pi-as-a-satellite.md): the two halves, a brain which thinks and satellites which hear and speak.
