@@ -1215,7 +1215,8 @@ class LLMHandler:
         # What it was still to find out isn't, whatever it did beside asking for it.
         if whole and (called & {LOOK_UP["name"], "get_news"} or self._waiting_search(response)):
             return COULDNT_FIND_OUT
-        # What was done speaks for itself, unless the user asked to be told something too.
+        # What this response does speaks for itself, even when something was looked up before it. So does what was
+        # held, but not when the user asked to be told something too, or when this response was cut short.
         if acts or turn.held and whole and not turn.asked_to_know:
             return words or "Okay."
         # What a read tool gives is for Claude alone, and never said as it is - so one still in the last response, past
