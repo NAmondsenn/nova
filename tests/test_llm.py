@@ -650,12 +650,21 @@ def test_what_is_held_over_two_rounds_is_told_of_once_and_done_in_order():
 
 
 @pytest.mark.parametrize("words", ["Okay.", ""])
-def test_no_answer_to_what_was_read_is_owned_up_to_though_something_was_held(words):
+def test_no_answer_to_what_the_user_asked_to_know_is_owned_up_to_though_something_was_held(words):
+    llm = _reader_of_headlines()
+    llm.client = FakeClient([_reply("", _tool("set_timer", use_id="t1", duration_seconds=600),
+                                    _tool("get_news", use_id="t2")), _reply(words)])
+    result = llm.process_query("set a ten minute timer, and what's the news", read=lambda action: HEADLINES)
+    assert result["response"] == llm_module.COULDNT_FIND_OUT and len(result["actions"]) == 1
+
+
+def test_an_answer_lost_to_thinking_is_owned_up_to_whatever_was_read():
+    # Cut off before it said anything, unlike one which had nothing to add to what was done.
     llm = _reader()
     llm.client = FakeClient([_reply("", _tool("set_timer", use_id="t1", duration_seconds=600),
-                                    _tool("home_status", use_id="t2", about="sunset")), _reply(words)])
+                                    _tool("home_status", use_id="t2", about="sunset")), _reply("", stop_reason="max_tokens")])
     result = llm.process_query("set a ten minute timer, and when's sunset", read=lambda action: SUNSET)
-    assert result["response"] == llm_module.COULDNT_FIND_OUT and len(result["actions"]) == 1
+    assert (result["response"], result["answers"]) == (llm_module.COULDNT_FIND_OUT, True)
 
 
 def test_an_album_held_is_a_song_unless_asked_for_by_name():

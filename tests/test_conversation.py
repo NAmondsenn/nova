@@ -2628,6 +2628,19 @@ def test_what_goes_to_the_phone_is_the_answer_and_not_the_one_before_it(finding_
     assert actions.run.count("send_to_phone") == 2
 
 
+@pytest.mark.parametrize("words", [("Okay.",), ("",)], ids=["an acknowledgement", "nothing"])
+def test_something_done_with_a_check_first_isnt_said_to_have_failed(finding_out, caplog, words):
+    # "Turn the lamp off", which Claude may check beside doing it, came to the chime and "I couldn't find that out."
+    conversation, actions, llm, _ = finding_out(("", STATUS, PAUSE), words, ("", GET_NEWS, PAUSE), words)
+    reply = conversation.handle("pause the music")
+    assert (reply.say, reply.sounds, _done(actions)) == ("", [CHIME], ["control_playback"])
+    # Nor kept as a problem for the settings page to show.
+    assert llm.history[-1]["assistant"] == "Okay." and "gave no reply" not in caplog.text
+
+    # What the user asked to be told is another matter.
+    assert conversation.handle("pause the music, and what's the news").say == "I couldn't find that out."
+
+
 def test_thinking_harder_again_doesnt_do_again_what_was_done_as_it_failed(finding_out):
     # The bigger model's answer never came, so the exchange it was to replace went back, still marked as one which ran
     # nothing and could be asked again.

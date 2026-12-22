@@ -274,6 +274,14 @@ class Turn:
         """Whether Claude was given anything to answer from, so with no answer something couldn't be found out."""
         return bool(self.read_so_far or self.first_look_up)
 
+    @property
+    def asked_to_know(self) -> bool:
+        """
+        Whether the user wants to be told something, going by what Claude looked up or read for it. Any other read may
+        only be a check on what it's doing: whether the lamp it was asked to turn off is on.
+        """
+        return bool(self.first_look_up) or any(read["name"] == "get_news" for read in self.read_so_far)
+
 
 class LLMHandler:
     """Claude, with the conversation so far, for one satellite's session."""
@@ -1069,27 +1077,12 @@ class LLMHandler:
                                f"{[use.name for use in uses]}")
                 called_last = []
                 response_text = self._with_found(turn.found, COULDNT_FIND_OUT if turn.knows else DIDNT_WORK)
-
-            # What a read tool gives is for Claude alone, and never said as it is - so one
-            # still in the final response, past MOST_READS or with no way to read, is dropped.
-            # Claude's own words are kept, unless there are none.
-            wanted_to_know = turn.knows or bool(called & set(self.read_tools))
-
-            # With no text and nothing to run there'd be silence, and an empty turn kept in
-            # the history, which the API refuses on every later request. That's a thinking
-            # block which used up max_tokens, or just an empty reply. What was held is no answer to
-            # what was read beside it.
-            if not called_last and not response_text:
-                logger.warning(f"Claude gave no reply (stop_reason={stop_reason})")
-                response_text = COULDNT_FIND_OUT if wanted_to_know else DIDNT_WORK
-            elif wanted_to_know and not called_last and bare_acknowledgement(response_text):
-                response_text = COULDNT_FIND_OUT
-            elif stop_reason == "max_tokens" and not stopped_short:
+            elif not words or bare_acknowledgement(words):
+                response_text = self._without_an_answer(turn, called, words, acts=bool(called_last), whole=whole)
+                if not words and response_text != "Okay.":
+                    logger.warning(f"Claude gave no reply (stop_reason={stop_reason})")
+            elif stop_reason == "max_tokens":
                 logger.warning("Claude's reply was cut off by max_tokens, so it may end mid-sentence")
-
-            # Fallback for when the action is called by the model, but no message is produced.
-            if called_last and not response_text:
-                response_text = "Okay."
 
             # What was looked up is kept as something read, so Claude can see later where its answer came from.
             reads = turn.read_so_far
@@ -1118,7 +1111,7 @@ class LLMHandler:
             headlines = any(read["name"] == "get_news" for read in reads)
             # Returns a dictionary containing the model's response, the actions it asked for, and whether the transaction was successful
             return {"response": response_text, "actions": actions, "success": True,
-                    "answers": bool(turn.first_look_up or turn.held or headlines),
+                    "answers": bool(turn.asked_to_know or turn.held),
                     # With nowhere to search for it, there's no story to ask more about.
                     "news": (headlines or turn.news) and not turn.no_news}
 
@@ -1162,6 +1155,31 @@ class LLMHandler:
         """Whether a response which called these tools is to be given the search: it isn't with that switched off,
         nor more than MOST_LOOK_UPS times."""
         return turn.can_look_up and turn.times_looked_up < MOST_LOOK_UPS and LOOK_UP["name"] in called
+
+    def _without_an_answer(self, turn: Turn, called: Set[str], words: str, acts: bool, whole: bool) -> str:
+        """
+        What's said when Claude's last response has no words of its own, or only an acknowledgement. With no words
+        and nothing to run there'd be silence, and an empty turn kept in the history, which the API refuses on every
+        later request. That's a thinking block which used up max_tokens, or just an empty reply.
+
+        Args:
+            turn: What came of the request.
+            called: The names of Nova's own tools it called.
+            words: What it did say: "" or "Okay."
+            acts: Whether it called anything which does something.
+            whole: Whether it wasn't cut short.
+
+        Returns:
+            The words.
+        """
+        # What was done speaks for itself, unless the user asked to be told something too.
+        if acts or turn.held and whole and not turn.asked_to_know:
+            return words or "Okay."
+        # What a read tool gives is for Claude alone, and never said as it is - so one still in the last response, past
+        # MOST_READS or with no way to read, is dropped.
+        if turn.knows or called & set(self.read_tools):
+            return COULDNT_FIND_OUT
+        return words or DIDNT_WORK
 
     def _answered(self, turn: Turn, request: Dict, response, uses: Sequence, read: Callable[[Action], str],
                   quiet: bool) -> Dict:
