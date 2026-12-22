@@ -130,7 +130,7 @@ These need a passkey added under Approvals, and buzz your phone.
 - **P2.** If the page has a public address: open it there. It asks for the page password, refuses a wrong one, and lets you in with the right one. Approvals can't be changed there.
 - **P3.** If plans are set up: on the settings page, under Plans, Open your plans. Your plans are listed newest first, a plan opens drawn with its headings and lists, and the page's "Nova" goes back. With plans switched off, the list says "Writing up plans is switched off on the settings page, under Plans."
 
-If you have a clock display, run the clock's own list too, at the end of [the clock display's page](clock-display.md).
+If you have a clock display, go through "What you should see" on [the clock display's page](clock-display.md#what-you-should-see) too.
 
 ## The log afterwards
 

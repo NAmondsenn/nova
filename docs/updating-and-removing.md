@@ -91,7 +91,7 @@ Everything of yours is in two folders on each machine. The brain's are the ones 
 | A PC | `%LOCALAPPDATA%\nova\config` | `%LOCALAPPDATA%\nova\data` |
 | A Mac | `~/Library/Application Support/Nova/config` | `~/Library/Application Support/Nova/data` |
 
-- **The brain's first folder** holds your settings, your keys, every satellite's password, the page's password and the clock displays' keys. Keep a copy as carefully as you keep the keys.
+- **The brain's first folder** holds your settings, your keys, every satellite's password, the page's password and the clock displays' passwords. Keep a copy as carefully as you keep the keys.
 - **The brain's second folder** holds timers, alarms, routines, what Nova remembers about you, your passkeys, the Google and Spotify sign-ins, what Nova has spent, the plans and the logs.
 - **A satellite** holds its brain's address, its own password, its volumes, a copy of its alarms and its logs. A satellite set up again with a new password loses nothing that matters.
 - **A wake-word model of your own** is in `models/` in the Pi's `nova` folder. Keep a copy: nothing else has it.
@@ -108,7 +108,7 @@ Keep the brain's Tailscale name. Every satellite reaches the brain by that name,
 1. On the old brain, press Update Nova, so both machines will run the same release.
 2. Stop it: `systemctl stop nova-backend`.
 3. On the new machine, follow [The brain](install/brain.md) as far as making the `nova` user.
-4. Copy the two folders from the old brain to the same paths on the new one, and make them the `nova` user's: `chown -R nova:nova /home/nova/.config /home/nova/.local`.
+4. Copy the two folders from the old brain to the same paths on the new one, and make them the `nova` user's: `chown -R nova:nova /home/nova/.config /home/nova/.local`. Then delete `/home/nova/.local/share/nova/update` on the new machine: it records the old machine's updates, and set-up makes it again.
 5. In Tailscale, give the old machine another name or remove it, and give the new machine the name the old one had.
 6. Carry on with [The brain](install/brain.md) from fetching Nova. Set-up finds your settings and keys, and does not ask for them again.
 7. Run the two `tailscale serve` lines set-up prints.

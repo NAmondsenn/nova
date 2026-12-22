@@ -100,14 +100,14 @@ Rest the pointer on Nova's icon. When something is wrong it says the one thing t
 
 On the settings page, under Updates, each machine has a row. A row that is not "Up to date" says why in a sentence.
 
-- **"Needs you".** Nova changed nothing and is waiting for you. The row has the command to run, with a Copy button, and says where: on the brain as root, or on the satellite as its own user. Run it, then press Update Nova again.
-- **"Failed".** The sentence names the step that failed, and the code was put back as it was, so Nova is running what it ran before. "The new code didn't reconnect to the brain within 3 minutes, so it was taken back." means the same for a Pi.
+- **"Needs you".** The row has a command to run, with a Copy button, and says where: on the brain as root, or on a satellite as its own user. Usually the new code is already in, and the command does what only root or set-up can. If the sentence is about the code itself (it is on another branch, it is a shallow clone, or it "has gone its own way"), nothing was updated: run the command, then press Update Nova again.
+- **"Failed", with a step.** The new code was taken back out, and Nova is running what it ran before. `journalctl -u nova-update` on the brain shows what the step printed.
+- **"Failed", at the settings check.** The new code would refuse one of your settings, and the sentence names it. Nova was left running as it was. Put the setting right, then press Update Nova again.
+- **"The new code didn't start, so it was taken back."** The brain is on the code from before. A Pi's row says "The new code didn't reconnect to the brain within 3 minutes, so it was taken back." If either misbehaves afterwards, see [If an update goes wrong](updating-and-removing.md#if-an-update-goes-wrong).
 - **"The Pi's code has local changes, so it wasn't updated."** A file of Nova's own was edited on the Pi. `git status` in Nova's folder there names it, and `git checkout` with the file's name puts it back.
-- **"Didn't start".** Nova was busy for too long. Press Update Nova again when it is quiet.
+- **"Didn't start".** Nova was busy for too long. Press Update Nova again when nothing is playing or ringing.
 - **"Too old to update itself: set it up again once".** Run that machine's set-up or installer once by hand.
-- **A PC or a Mac that was asleep** is updated when it next connects.
-
-[Updating and removing](updating-and-removing.md) has the rest.
+- **A satellite stays "Behind".** It updates when it next connects. A Mac updates only while you are logged in at it.
 
 ## Nova doesn't make a sound
 
@@ -338,7 +338,7 @@ On the brain, which watches the batteries in Home Assistant:
 
 ## Claude's replies fail
 
-Nova says why: the reply took too long, "Sorry, I can't reach the internet right now. Timers, alarms and the time still work.", "Sorry, Claude is asking me to slow down. Try again in a minute.", or "Claude didn't accept my key. Check it on the settings page, under Keys." If it says Claude wouldn't take the request, Recent problems says why.
+Nova says why: the reply took too long, "Sorry, I can't reach the internet right now. Timers and the time still work, and alarms already set still ring.", "Sorry, Claude is asking me to slow down. Try again in a minute.", or "Claude didn't accept my key. Check it on the settings page, under Keys." If it says Claude wouldn't take the request, Recent problems says why.
 
 With the internet down, timers and alarms that are already set still ring, and Nova still tells the time. An alarm or a reminder cannot be set, listed or cancelled by voice until it is back; on the settings page, under Timers and alarms, they can still be removed.
 
@@ -355,7 +355,8 @@ The weather is Home Assistant's own forecast for its home location.
 
 The Plans row on the settings page says how many are waiting and why, for example "1 waiting to reach the vault: key refused".
 
-- **"key refused".** The key file under Plans is not the vault repository's deploy key, has no write access, or has a passphrase. A vault that is not on GitHub is refused the same way.
+- **"key refused".** The key file under Plans is not the vault repository's deploy key, has no write access, or has a passphrase.
+- **"the vault's address isn't GitHub's".** Plans go only to a repository on GitHub. Correct the address under Plans.
 - **"couldn't reach GitHub".** The brain has no internet, or no ssh client: `apt install openssh-client` on the brain, as root.
 - **The plans page says "Nova couldn't fetch your notes vault, so this list may be old."** The same two causes.
 
