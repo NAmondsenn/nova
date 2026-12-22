@@ -190,6 +190,12 @@ SITES_REFUSED = re.compile(r"not accessible to our user agent: \[([^\]]*)\]")
 SEARCH_CALL = "server_tool_use"
 SEARCH_RESULT = "web_search_tool_result"
 
+# Where a sentence ends as what's written so far does: what it ends with but for its stop, and any quote or bracket
+# closed on either side of that. And initials cut in the middle, "U." from "K.", which end no sentence.
+SENTENCE_END = re.compile(r"([^\s\"'\u201d\u2019)\]])[\"'\u201d\u2019)\]]*[.!?]+[\"'\u201d\u2019)\]]*$")
+INITIAL_LAST = re.compile(r"(?<![^\W\d_])[^\W\d_]\.$")
+INITIAL_FIRST = re.compile(r"[^\W\d_](?:\.|$)")
+
 # Why the news isn't searched for, as it's logged, once each site chosen for it has refused - see News.sites.
 NONE_LEFT = "every site chosen for it has refused in the last day"
 
@@ -1612,7 +1618,8 @@ class LLMHandler:
         which searched the web only those after what its last search found, as the ones before are
         about searching. An answer from the web comes in pieces, cut wherever something it cites
         begins or ends - even inside a word - each with its own spaces, so neighbours are joined as
-        they are. Those with something else between them, such as thinking, get a space. With a search
+        they are, but for a sentence begun right against the end of another (see _runs_on). Those with
+        something else between them, such as thinking, get a space. With a search
         still to be made they're all about searching.
 
         Args:
@@ -1628,13 +1635,33 @@ class LLMHandler:
             kind = getattr(block, "type", None)
             if kind == SEARCH_RESULT:
                 words = ""
+            elif kind == "text":
+                words += f" {block.text}" if self._runs_on(words, block.text) else block.text
             else:
-                words += block.text if kind == "text" else " "
+                words += " "
 
         # Strips any URLs, since a spoken web address is unusable and Piper
         # reads them out character by character.
         words = re.sub(r"https?://\S+", "", words)
         return re.sub(r"\s+", " ", words).strip()
+
+    @staticmethod
+    def _runs_on(words: str, piece: str) -> bool:
+        """
+        Whether a piece of an answer starts a sentence with no space after the one before it, as some come:
+        "succeeding Rachel Reeves." then "On 20 July 2026". Not one cut inside a number, "3." and "5 percent", or
+        initials, "U." and "K."
+
+        Args:
+            words: The answer so far.
+            piece: The piece which comes next.
+        """
+        ended = SENTENCE_END.search(words)
+        if not ended or not piece:
+            return False
+        if piece[0].isdigit():
+            return ended[1].isalpha()
+        return piece[0].isupper() and not (INITIAL_LAST.search(words) and INITIAL_FIRST.match(piece))
 
     @staticmethod
     def _with_found(found: Sequence[str], words: str) -> str:

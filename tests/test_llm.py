@@ -1053,6 +1053,20 @@ def test_only_what_follows_the_search_is_said(llm):
     (["Microsoft has released", " .NET 10", "."], "Microsoft has released .NET 10."),
     (["Nvidia", "'s boss", " said sorry."], "Nvidia's boss said sorry."),
     (["It's ", "sunny", ", and warm."], "It's sunny, and warm."),
+    # Some come with no space where one sentence ends and the next begins.
+    (["She's succeeding Rachel Reeves.", "On 20 July 2026", " she starts."],
+     "She's succeeding Rachel Reeves. On 20 July 2026 she starts."),
+    (["He took over from Reeves", ".", "20 MPs objected."], "He took over from Reeves. 20 MPs objected."),
+    (['He said "no."', "Shares fell."], 'He said "no." Shares fell.'),
+    (["It fell (a lot).", "Is it over?", "Nobody knows!", "Not yet."],
+     "It fell (a lot). Is it over? Nobody knows! Not yet."),
+    (["It rose in 2025.", "Then it fell."], "It rose in 2025. Then it fell."),
+    (["She left the U.S.", "On Monday she's back."], "She left the U.S. On Monday she's back."),
+    (["He took over from Reeves.", "J.K. Rowling objected."], "He took over from Reeves. J.K. Rowling objected."),
+    # But not in the middle of a number, or of initials.
+    (["It rose 3.", "5 percent", "."], "It rose 3.5 percent."),
+    (["In the U.", "K. it's sunny."], "In the U.K. it's sunny."),
+    (["In the U", ".", "K", ".", " it's sunny."], "In the U.K. it's sunny."),
 ])
 def test_the_pieces_of_a_cited_answer_are_joined_as_they_are(llm, pieces, said):
     llm.client = FakeClient([_reply("", _tool("look_up")), _searched(pieces)])
