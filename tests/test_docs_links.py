@@ -44,8 +44,8 @@ def _files():
 
 
 def _pages():
-    """The README and every page under docs/."""
-    return [ROOT / "README.md", *sorted((ROOT / "docs").rglob("*.md"))]
+    """The README, every page under docs/ and the steps beside Home Assistant's own files."""
+    return [ROOT / "README.md", *sorted((ROOT / "docs").rglob("*.md")), *sorted((ROOT / "home-assistant").rglob("*.md"))]
 
 
 def _text(path):
