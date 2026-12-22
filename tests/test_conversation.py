@@ -8,6 +8,7 @@ actions, so each rule can be checked on its own.
 import logging
 from types import SimpleNamespace
 
+import anthropic
 import pytest
 
 from tests.fake_approvals import FakeApprovals
@@ -23,7 +24,7 @@ from voice_assistant.ha_registry import Entry, Snapshot
 from voice_assistant.intents import LocalIntents
 from voice_assistant.llm import LLMHandler
 from voice_assistant.memory import Memory
-from voice_assistant.news import News
+from voice_assistant.news import CANT_GET, News
 from voice_assistant.open_conversation import OpenConversation
 from voice_assistant.pc import PCPower
 from voice_assistant.playlist_changes import PlaylistChanges
@@ -1904,7 +1905,8 @@ class FakeClaude:
     """
     Stands in for the Anthropic client, so the real LLMHandler's rules are used: each
     request is answered with the next reply given - its text, then any tool calls, as
-    (name, input) pairs, with WEB before them for one which searched the web first.
+    (name, input) pairs, with WEB before them for one which searched the web first - or
+    fails with it, for an error.
     """
 
     def __init__(self, *replies):
@@ -1916,6 +1918,8 @@ class FakeClaude:
     def create(self, **request):
         self.requests.append(request)
         reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
         searched = [WEB] if reply[0] is WEB else []
         text, *calls = reply[len(searched):]
         uses = [SimpleNamespace(type="tool_use", id=f"toolu_{index}", name=name, input=dict(params))
@@ -2390,6 +2394,7 @@ def test_write_up_plan_is_one_of_the_conversation_tools():
 # An answer looked up on the web, or from the headlines, with something else asked for beside it
 
 LOOK_UP = ("Okay.", ("look_up", {}))
+LOOK_UP_NEWS = ("", ("look_up", {"news": True}))
 PAUSE = ("control_playback", {"action": "pause"})
 TIMER = ("set_timer", {"duration_seconds": 1200})
 PAUSED = ActionResult(True, "Paused", confirm="chime")
@@ -2506,3 +2511,28 @@ def test_what_was_looked_up_is_said_though_claude_then_reads_something(looking_u
                                          set_timer=TIMER_SET)
     assert conversation.handle("who holds Bristol Central, and when's sunset").say == said
     assert llm.history[-1]["assistant"] == said
+
+
+def _wont_be_searched(site):
+    """The error Anthropic gives a search told to use a site which doesn't let it."""
+    error = anthropic.BadRequestError.__new__(anthropic.BadRequestError)
+    error.args = (f"The following domains are not accessible to our user agent: ['{site}']. Read more: ",)
+    return error
+
+
+def test_with_no_site_to_search_the_rest_of_what_was_asked_is_still_done(looking_up):
+    # "I couldn't get the news just now." was all that came of it: no timer was set, and nothing said so.
+    answer = (CANT_GET, TIMER)
+    conversation, actions, llm, first = looking_up(LOOK_UP_NEWS, _wont_be_searched("cnbc.com"), answer, LOOK_UP_NEWS,
+                                                   answer, sites=["cnbc.com"], set_timer=TIMER_SET)
+    said = "I couldn't get the news just now. Timer set for 20 minutes."
+    asked = "set a timer for 20 minutes and tell me the news about Nvidia"
+    assert conversation.handle(asked).say == said
+    assert actions.run == ["set_timer"] and first == ["Let me check."]
+    # Kept, so Claude knows what it told them.
+    assert (llm.history[-1]["user"], llm.history[-1]["assistant"]) == (asked, said)
+
+    # Later that day it's known before anything is searched, so nothing is said to be being checked.
+    first.clear()
+    assert conversation.handle(asked).say == said
+    assert actions.run == ["set_timer"] * 2 and first == [] and len(llm.client.requests) == 5

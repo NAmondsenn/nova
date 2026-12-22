@@ -1168,26 +1168,82 @@ def test_a_site_which_refuses_is_dropped_and_the_rest_asked(caplog):
     assert any("bbc.co.uk, bbc.com" in warning for warning in _warnings(caplog))
 
 
-def test_three_refusals_in_a_row_say_the_news_cant_be_got():
-    llm, _ = _news_searcher(*(_wont_be_searched(site) for site in SITES[:3]))
-    result = llm.process_query("play the news about Nvidia")
-    # Asked once and then twice more, each time without another, and no more though there are two left.
-    assert [_domains(request) for request in llm.client.requests[1:]] == [SITES, SITES[1:], SITES[2:]]
-    assert (result["response"], result["actions"], result["success"]) == (CANT_GET, [], False)
-    assert llm.news.sites() == SITES[3:] and llm.history == []
+def test_after_three_refusals_in_a_row_the_rest_is_asked_for_without_the_news(caplog):
+    llm, _ = _news_searcher(*(_wont_be_searched(site) for site in SITES[:3]), _reply(CANT_GET))
+    with caplog.at_level("WARNING"):
+        result = llm.process_query("what's the news about Nvidia")
+    # Searched for once and then twice more, each time without another, and no more though there are two left.
+    assert [_domains(request) for request in llm.client.requests[1:4]] == [SITES, SITES[1:], SITES[2:]]
+    assert len(llm.client.requests) == 5 and "web_search" not in _names(llm.client.requests[4])
+    assert (result["response"], result["actions"], result["success"]) == (CANT_GET, [], True)
+    assert llm.news.sites() == SITES[3:]
+    # The page shows this under recent problems, so it mustn't say there are none left.
+    assert _warnings(caplog)[-1] == "The news couldn't be searched for: the search was refused 3 times in a row"
 
 
-def test_with_every_site_refusing_the_whole_web_isnt_searched_instead():
-    llm, said = _news_searcher(_wont_be_searched("cnbc.com", "npr.org"), sites=["cnbc.com", "npr.org"])
-    assert llm.process_query("what's the news about Nvidia")["response"] == CANT_GET
-    assert len(llm.client.requests) == 2
+def test_with_every_site_refusing_the_whole_web_isnt_searched_instead(caplog):
+    llm, said = _news_searcher(_wont_be_searched("cnbc.com", "npr.org"), _reply(CANT_GET), sites=["cnbc.com", "npr.org"])
+    none_left = "The news couldn't be searched for: every site chosen for it has refused in the last day"
+    with caplog.at_level("WARNING"):
+        result = llm.process_query("what's the news about Nvidia")
+    first, searched, last = llm.client.requests
+    # Asked the same again but for the news, as an ordinary request: no search, look_up or longer wait.
+    assert _names(last) == _names(first) - {"look_up"} and last["max_tokens"] == first["max_tokens"]
+    assert last["system"] == first["system"] + [{"type": "text", "text": (
+        "The news can't be searched for just now. Say \"I couldn't get the news just now.\", and nothing else about it: "
+        "never give any from memory. If they asked for anything else as well, call its tool too.")}]
+    assert last["messages"] == first["messages"] and "allowed_domains" not in str(last)
+    assert llm.client.options == [{"timeout": llm.search_timeout}] and said == ["Let me check."]
+    # It was asked for, but there's no story to ask more about.
+    assert (result["response"], result["looked_up"], result["news"]) == (CANT_GET, True, False)
+    assert llm.history[-1]["reads"][0]["answer"]["content"] == "Nothing was read on the web."
+    assert _warnings(caplog)[-1] == none_left
 
-    # And later that day nothing is asked at all, nor said to be being checked.
-    llm.client = FakeClient([_reply("", _tool("look_up", news=True))])
+    # And later that day nothing is searched at all, nor said to be being checked.
+    llm.client = FakeClient([_reply("", _tool("look_up", news=True)), _reply(CANT_GET)])
     said.clear()
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        result = llm.process_query("what's the news about Nvidia")
+    assert (result["response"], result["looked_up"], result["news"]) == (CANT_GET, True, False)
+    assert len(llm.client.requests) == 2 and llm.client.options == [] and said == []
+    assert llm.client.requests[1]["system"] == last["system"] and _warnings(caplog) == [none_left]
+
+
+def test_without_the_news_what_was_read_goes_with_the_request_and_more_may_be_read():
+    llm, _ = _news_searcher()
+    llm.read_tools = {"get_news", "home_status"}
+    asking = _thought(_reply("", _tool("get_news", use_id="t1")), _thinking("Headlines first..."))
+    llm.client = FakeClient([asking, _reply("", _tool("look_up", use_id="t2", news=True)), _wont_be_searched(*SITES),
+                             _reply("", _tool("home_status", use_id="t3", about="sunset")),
+                             _reply(f"{CANT_GET} Sunset's at 5:52 PM.")])
+    result = llm.process_query("what's this about Nvidia's boss, and when's sunset", read=lambda action: HEADLINES)
+    *_, without, last = llm.client.requests
+    # The headlines, without the thinking done under other instructions.
+    assert without["messages"][-2]["content"] == asking.content[1:] and _results(without["messages"][-1]) == [
+        ("t1", HEADLINES)]
+    assert _names(last) == _names(without) and last["system"] == without["system"]
+    assert (result["response"], result["news"]) == (f"{CANT_GET} Sunset's at 5:52 PM.", False)
+    # Only the search was waited for longer.
+    assert len(llm.client.options) == 1
+
+
+def test_a_failure_once_the_news_cant_be_searched_for_is_said_as_any_other():
+    llm, _ = _news_searcher(_wont_be_searched(*SITES), _error(anthropic.APITimeoutError))
     result = llm.process_query("play the news about Nvidia")
-    assert (result["response"], result["actions"], result["success"]) == (CANT_GET, [], False)
-    assert len(llm.client.requests) == 1 and said == []
+    assert result == {"response": "Sorry, Claude took too long to answer. Try again in a moment.", "actions": [],
+                      "success": False}
+    assert llm._fallback_actions("play the news about Nvidia") != [] and llm.history == []
+
+
+@pytest.mark.parametrize("calls", [({}, {"news": True}), ({"news": True}, {"news": False})])
+def test_of_two_look_ups_at_once_either_being_the_news_makes_it_that(calls):
+    llm, _ = _news_searcher()
+    llm.client = FakeClient([_reply("", *(_tool("look_up", use_id=f"t{number}", **params)
+                                          for number, params in enumerate(calls))), _searched("He apologised.")])
+    result = llm.process_query("what's the news about Nvidia, and who runs it")
+    assert _domains(llm.client.requests[1]) == SITES
+    assert result["news"] and [read["input"] for read in llm.history[-1]["reads"]] == [{"news": True}]
 
 
 @pytest.mark.parametrize("error, sites", [

@@ -23,7 +23,7 @@ import time
 import logging
 from contextlib import contextmanager
 from datetime import datetime
-from typing import Callable, Dict, List, Optional, Sequence
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 import anthropic
 from anthropic import Anthropic
 from voice_assistant.actions import LET_ME_THINK, Action, bare_acknowledgement
@@ -146,12 +146,22 @@ NEWS_SEARCH_PROMPT = (
     "already heard."
 )
 
+# What it's told in place of both when there's nowhere to search for the news - see NoSites - so that whatever
+# else was asked for is still done.
+NO_NEWS_PROMPT = (
+    f"The news can't be searched for just now. Say \"{CANT_GET}\", and nothing else about it: never give any from "
+    "memory. If they asked for anything else as well, call its tool too."
+)
+
 # How Anthropic turns down a search told to use a site which doesn't let it, naming every such site in the
 # list at once, as they were sent: "... not accessible to our user agent: ['bbc.co.uk', 'bbc.com']. Read more: ...".
 SITES_REFUSED = re.compile(r"not accessible to our user agent: \[([^\]]*)\]")
 
 # The kind of block which holds what a search found, or the error it met, in Claude's response.
 SEARCH_RESULT = "web_search_tool_result"
+
+# Why the news isn't searched for, as it's logged, once each site chosen for it has refused - see News.sites.
+NONE_LEFT = "every site chosen for it has refused in the last day"
 
 # How many times a search is asked for again without the sites which refused it, as someone is waiting.
 MOST_REFUSALS = 2
@@ -187,7 +197,10 @@ CONVERSATION_PROMPT = (
 
 
 class NoSites(Exception):
-    """None of the sites the news may be searched on can be. Never searched for on the rest of the web instead."""
+    """
+    The news can't be searched for on the sites chosen for it, and its text is why, as it's logged. It's never
+    searched for on the rest of the web instead.
+    """
 
 
 class LLMHandler:
@@ -788,9 +801,9 @@ class LLMHandler:
         request is asked again with the web search attached, with what's been read so far.
         So everything asked for is still to do, once, by the response which can do all of it.
         If that one reads something as well, what it said it had found is kept, and said before
-        the answer to what it read.
-        The news about something is only searched for on the sites chosen for it, and is said
-        not to be had (CANT_GET) when none of them can be searched.
+        the answer to what it read. The news about something is only searched for on the sites
+        chosen for it. When it can't be, the same request is asked again without the search, and
+        Claude told to say so (CANT_GET).
 
         A response which calls not_for_me ends it all there: nothing in it is run or read,
         and the turn isn't kept in the history, the user's words included. So does a
@@ -830,8 +843,8 @@ class LLMHandler:
                     "success": False}
         # How many rounds of reading there have been - see the read loop below.
         reads = 0
-        # Claude's call to look_up, once it has made it and the search is attached.
-        looked_up = None
+        # Claude's call to look_up, once it has made it, and whether the search is attached for it.
+        looked_up, searching = None, False
         # The model asked, once it's known - a failure names the planning one apart (see _failure_message).
         model = self.model_name
         try:
@@ -947,10 +960,9 @@ class LLMHandler:
                 # Claude may call no more tools.
                 elif can_look_up and not looked_up and whole and LOOK_UP["name"] in called and reads < MOST_READS:
                     logger.info("Claude asked to look something up, so it's asked again with the web search")
-                    looked_up = next(use for use in uses if use.name == LOOK_UP["name"])
-                    request = self._with_search(request, news=bool((looked_up.input or {}).get("news")))
-                    if not quiet:
-                        self._say_first(LET_ME_CHECK)
+                    looked_up = self._look_up_called(uses)
+                    without_search = request
+                    request, searching = self._looking_up(request, bool((looked_up.input or {}).get("news")), quiet)
                 elif (read is not None and reads < MOST_READS and uses and whole
                       and all(use.name in self.read_tools for use in uses)):
                     reads += 1
@@ -967,7 +979,11 @@ class LLMHandler:
                 # The last round may call no tool, so Claude says what it found in words.
                 if reads == MOST_READS:
                     request["tool_choice"] = {"type": "none"}
-                response = self._ask(request, searching=bool(looked_up))
+                try:
+                    response = self._ask(request, searching)
+                except NoSites as e:
+                    request, searching = self._without_news(without_search, e), False
+                    response = self._ask(request)
                 turn_kind = self._log_usage(response, turn_kind, model)
                 pages += self._pages(response)
                 searched = self._searched(response) or searched and stop_reason == "pause_turn"
@@ -1097,14 +1113,12 @@ class LLMHandler:
 
             headlines = any(read["name"] == "get_news" for read in read_so_far)
             news = headlines or bool(looked_up and (looked_up.input or {}).get("news"))
+            # With nowhere to search for it, there's no story to ask more about.
+            if looked_up and not searching:
+                news = False
             # Returns a dictionary containing the model's response, the actions it asked for, and whether the transaction was successful
             return {"response": response_text, "actions": actions, "success": True,
                     "looked_up": bool(looked_up) or headlines, "news": news}
-
-        # Nothing else is run either, as after any search which failed.
-        except NoSites:
-            logger.warning("None of the sites the news is searched for on can be searched, so there was no answer")
-            return {"response": CANT_GET, "actions": [], "success": False}
 
         # Catches errors instead of crashing the voice assistant.
         # This logs the error and returns an apology message to the user.
@@ -1162,7 +1176,7 @@ class LLMHandler:
                 return client.messages.create(**request)
             except anthropic.BadRequestError as e:
                 self._leave_out_refused(request, e)
-        raise NoSites
+        raise NoSites(f"the search was refused {1 + MOST_REFUSALS} times in a row")
 
     def _leave_out_refused(self, request: Dict, error: anthropic.BadRequestError):
         """
@@ -1189,7 +1203,7 @@ class LLMHandler:
         self.news.refused(refused)
         left = [site for site in sites if site not in refused]
         if not left:
-            raise NoSites
+            raise NoSites(NONE_LEFT)
         request["tools"] = request["tools"][:-1] + [{**search, "allowed_domains": left}]
 
     def _search_tool(self, news: bool) -> Dict:
@@ -1212,36 +1226,84 @@ class LLMHandler:
         if sites is None:
             return tool
         if not sites:
-            raise NoSites
+            raise NoSites(NONE_LEFT)
         return {**tool, "allowed_domains": sites}
 
-    def _with_search(self, request: Dict, news: bool) -> Dict:
+    @staticmethod
+    def _look_up_called(uses: Sequence):
+        """
+        Which call to look_up is answered, as one search answers them all.
+
+        Args:
+            uses: The tool_use blocks of a response, with at least one call to look_up.
+
+        Returns:
+            One for the news if there is one, as only the sites chosen for that may then be
+            searched - else the first.
+        """
+        calls = [use for use in uses if use.name == LOOK_UP["name"]]
+        return next((use for use in calls if (use.input or {}).get("news")), calls[0])
+
+    def _looking_up(self, request: Dict, news: bool, quiet: bool) -> Tuple[Dict, bool]:
         """
         A request which offered look_up, as it's asked again once Claude has called it: with
-        the web search in look_up's place, what Claude is told of it, and room for its answer.
-        All else is as it was, the model's own effort and temperature included.
-
-        What Claude is told goes straight after the instructions, so that in a conversation what
-        is said of one still comes after it, and lifts the limit on length for this answer too.
+        the web search, and "Let me check." said before it's waited for - or, for the news
+        with nowhere to search for it, without either.
 
         Args:
             request: The request, which is left as it is.
             news: Whether what's looked up is the news.
+            quiet: Whether to say nothing first.
+
+        Returns:
+            Tuple of (the request to make instead, whether the search is attached to it).
+        """
+        told = f"{SEARCH_PROMPT} {NEWS_SEARCH_PROMPT}" if news else SEARCH_PROMPT
+        try:
+            searching = self._asked_again(request, told, self._search_tool(news))
+        except NoSites as e:
+            return self._without_news(request, e), False
+        if not quiet:
+            self._say_first(LET_ME_CHECK)
+        return searching, True
+
+    def _without_news(self, request: Dict, why: NoSites) -> Dict:
+        """
+        The same for the news when it can't be searched for: an ordinary request, so whatever
+        else the user asked for is still done, with Claude told to say the news can't be had.
+
+        Args:
+            request: The request in which Claude called look_up, which is left as it is.
+            why: Why it can't be, for the log.
 
         Returns:
             The request to make instead.
-
-        Raises:
-            NoSites: It's the news, and there's nowhere to search for it - see _search_tool.
         """
-        told = f"{SEARCH_PROMPT} {NEWS_SEARCH_PROMPT}" if news else SEARCH_PROMPT
+        logger.warning(f"The news couldn't be searched for: {why}")
+        return self._asked_again(request, NO_NEWS_PROMPT)
+
+    def _asked_again(self, request: Dict, told: str, search: Optional[Dict] = None) -> Dict:
+        """
+        A request which offered look_up, without it. All else is as it was, the model's own
+        effort and temperature included.
+
+        Args:
+            request: The request, which is left as it is.
+            told: What Claude is told of looking it up. It goes straight after the instructions,
+                so that in a conversation what is said of one still comes after it, and lifts
+                the limit on length for this answer too.
+            search: The web search, to go in look_up's place with room for its answer, or None.
+
+        Returns:
+            The request to make instead.
+        """
         # The search goes last, which is where _leave_out_refused finds it.
-        tools = [tool for tool in request["tools"] if tool["name"] != LOOK_UP["name"]] + [self._search_tool(news)]
+        tools = [tool for tool in request["tools"] if tool["name"] != LOOK_UP["name"]] + ([search] if search else [])
         return {**request,
                 "messages": self._without_thinking(request["messages"]),
                 "system": [request["system"][0], {"type": "text", "text": told}, *request["system"][1:]],
                 "tools": tools,
-                "max_tokens": self._most_tokens(request["model"], searching=True)}
+                "max_tokens": self._most_tokens(request["model"], searching=bool(search))}
 
     @staticmethod
     def _without_thinking(messages: Sequence[Dict]) -> List[Dict]:
