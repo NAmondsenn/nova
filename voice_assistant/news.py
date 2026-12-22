@@ -175,7 +175,7 @@ def _items(data: bytes) -> List[Dict[str, str]]:
     return items
 
 
-def _plain(text: str, most: int) -> str:
+def plain(text: str, most: int) -> str:
     """Text with its HTML removed, entities read, whitespace squeezed and the length held to most."""
     return " ".join(html.unescape(_TAGS.sub(" ", text[:CLEANED_FROM])).split())[:most].strip()
 
@@ -274,9 +274,9 @@ class News:
                 if given >= MOST_STORIES:
                     break
                 try:
-                    title = _plain(item.get("title", ""), MOST_TITLE)
+                    title = plain(item.get("title", ""), MOST_TITLE)
                     at = _when(item.get("pubDate"), now)
-                    summary = _plain(item.get("description", ""), MOST_SUMMARY)
+                    summary = plain(item.get("description", ""), MOST_SUMMARY)
                 except Exception as error:
                     # E.g. a character reference too long for html.unescape: only this story goes.
                     logger.warning("News story from %s left out: %s", outlet, type(error).__name__)
