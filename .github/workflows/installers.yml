@@ -396,20 +396,28 @@ jobs:
           fi
           "$python" --version
 
+      # What it warned of, and how Nova.app was signed, is said as a notice too: a job's log can
+      # be read only by someone signed in to GitHub, a notice by anyone.
       - name: install.sh installs Nova from this checkout
         timeout-minutes: 20
         run: |
-          /bin/bash scripts/mac/install.sh --source "$GITHUB_WORKSPACE" < /dev/null
+          /bin/bash scripts/mac/install.sh --source "$GITHUB_WORKSPACE" < /dev/null 2>&1 | tee "$RUNNER_TEMP/first-install.txt"
+          { grep -E '^(Warning: |Nova\.app )' "$RUNNER_TEMP/first-install.txt" || true; } | while IFS= read -r line; do
+              echo "::notice title=The first install::$line"
+          done
 
       - name: install.sh again, as a repair, installs nothing twice
         timeout-minutes: 10
         run: |
-          if ! said=$(/bin/bash scripts/mac/install.sh --source "$GITHUB_WORKSPACE" < /dev/null); then
+          if ! said=$(/bin/bash scripts/mac/install.sh --source "$GITHUB_WORKSPACE" < /dev/null 2>&1); then
               printf '%s\n' "$said"
               echo "::error::install.sh stopped the second time"
               exit 1
           fi
           printf '%s\n' "$said"
+          { printf '%s\n' "$said" | grep -E '^(Warning: |Nova\.app )' || true; } | while IFS= read -r line; do
+              echo "::notice title=The second install::$line"
+          done
           for line in "The packages are as requirements-mac.txt says" \
                   "Nova.app is as nova_launcher.swift, Info.plist, its icons and its signing say" \
                   "libspeexdsp.1.dylib is the one pinned"; do
