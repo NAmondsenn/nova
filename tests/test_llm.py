@@ -982,6 +982,12 @@ def test_notes_go_when_everything_said_before_them_is_forgotten(llm):
     assert llm.client.requests[0]["messages"][-1]["content"].startswith("[")
 
 
+def test_what_works_offline_doesnt_promise_a_new_alarm():
+    # Setting, listing or cancelling an alarm by voice is Claude's to work out; one already set still rings.
+    assert llm_module.OFFLINE_MESSAGE == ("Sorry, I can't reach the internet right now. Timers and the time still work, "
+                                          "and alarms already set still ring.")
+
+
 def test_offline_claude_isnt_waited_on(llm, monkeypatch):
     # With the network cable out, a request used to wait out its timeout and retry -
     # over half a minute - before saying anything.

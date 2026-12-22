@@ -34,7 +34,8 @@ from voice_assistant.usage import UsageLog, kind_of, what_it_did
 
 # Said when there's no way onto the internet - straight away, rather than after
 # waiting out the timeouts (see network.py), and pointing at what still works.
-OFFLINE_MESSAGE = "Sorry, I can't reach the internet right now. Timers, alarms and the time still work."
+OFFLINE_MESSAGE = ("Sorry, I can't reach the internet right now. Timers and the time still work, "
+                   "and alarms already set still ring.")
 
 # Said when Anthropic won't take Claude's key - the settings page's Keys section holds it.
 KEY_NOT_WORKING = "Claude didn't accept my key. Check it on the settings page, under Keys."
