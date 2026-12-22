@@ -1,74 +1,110 @@
 # Setting up the clock display
 
-A small touchscreen clock that sits with a satellite and shows Nova's face: the time and weather, what's coming up in your calendar, and what's playing. Hold a finger on it to talk to Nova, swipe or tap to change page, and use its volume buttons to change Nova's volume. If the satellite's room has lights in Home Assistant, the first page has a button for each, two at most: tap one to switch the light, or slide a finger along it to set how bright ([decisions/0045](decisions/0045-light-buttons-on-the-clock.md)). The satellite still does all the listening and speaking; the clock only shows pages and sends touches and button presses to the brain. The reasons for each choice are in [decisions/0013](decisions/0013-the-clock-display.md).
+This page puts Nova's face on a small touchscreen that sits beside a satellite: the time and the weather, what is coming up in your calendar, what is playing, and a blob that glows while Nova listens, thinks and speaks.
 
-The clock's background is the picture behind your Home Assistant dashboard. Nova finds it in Home Assistant while it runs (the default dashboard first, then the others) and gives it to the clock, so no picture is kept in Nova or set up on the clock. A new one is picked up within the hour, or within ten minutes if the last read failed for a moment (a picture Home Assistant gives that isn't usable clears the old one and waits the hour). To change it, change the dashboard's background in Home Assistant. It must be the dashboard's own background (not a single view's): an uploaded picture or a `/local/` file, as JPEG, PNG or WebP up to 2 MB. A web address or other media source is ignored, and a `/local/` name with a space is refused. While Home Assistant can't be reached the clock keeps the picture it has; with none there, or none read yet since Nova started, the page stays dark.
+The screen only shows pages and sends touches and button presses to the brain. The satellite it sits with still does all the listening and speaking. A clock is optional: nothing else in Nova needs one. The reasons for each choice are in decisions [0013](decisions/0013-the-clock-display.md) and [0045](decisions/0045-light-buttons-on-the-clock.md).
 
-The brain's side is built and tested, the page was checked in a desktop browser at the clock's size, and the clock is flashed and running. The last section lists what to try by hand.
+## Before you start
 
-## A clock display
+You need:
 
-A small touchscreen clock can sit beside a satellite as Nova's face: the time and weather, your next events, and what's playing, with a glowing orb while Nova listens and a sound wave while it speaks. Hold a finger on it to talk, swipe or tap for the next page, and its volume buttons change Nova's volume. Its first page also has a button for each light in the satellite's room, two at most: a tap switches one, and sliding along it sets how bright. The brain serves the page, on a port of its own (`display.port`, off until you set one), to a kiosk app on the clock with a key made on the settings page. See [docs/clock-display.md](clock-display.md) to set one up.
+- **Nova running, with a satellite** for the clock to sit with. See [The brain](install/brain.md) and [A Raspberry Pi](install/pi.md).
+- **A screen: any Android tablet or old phone that runs [Fully Kiosk Browser](https://www.fully-kiosk.com/)**, on the same home network as the brain. The page is drawn for a screen 800 by 480, on its side, because it was built on a Xiaomi Mi Smart Clock. A screen of another size shows the same page scaled to its width. Only the 800 by 480 screen has been tried, so on another shape something may be cut off at the foot.
+- **Fully's paid PLUS licence, for two things only**: the screen's volume buttons changing Nova's volume, and the brightness slider on the settings page. Both go through Fully's JavaScript interface, which Fully keeps for PLUS. Without it the clock still shows everything and takes every touch.
+- **Your home network to be one you trust.** The clock is on your Wi-Fi and not on Tailscale, so the page is plain `http` and the clock's password crosses your Wi-Fi unencrypted. Never forward the clock's port from your router.
 
-## What you need
-
-- A Xiaomi Mi Smart Clock (X04G), flashed - see "Flashing" in [decisions/0013](decisions/0013-the-clock-display.md). Do that first, by hand, with the backup made. This guide starts once the clock boots into the flashed system, on your Wi-Fi.
-- [Fully Kiosk Browser](https://www.fully-kiosk.com/) with its PLUS licence (8.90 EUR once, for each device). The page reads the volume buttons and sets the brightness through Fully's JavaScript Interface, which only PLUS has. The free version can keep the screen on and load the page, but not the buttons or the brightness.
-- `adb` on a computer on the same network, to install Fully without a Google account on the clock.
+The clock takes its weather and its background from Home Assistant, its events from Google Calendar and its music from Nova. Each is optional, and a tile whose part is not set up says so.
 
 ## Steps
 
-1. **Switch the clock server on, on the brain.** On the settings page, open Clock displays and, at the end of it, set "Port the clock displays connect on" to a free port (`<port>`). Press "Save settings", then "Restart now", which shows once the change is saved: the port is only used once Nova restarts. The same setting in `config.yaml` is `display.port`. At `0`, the default, nothing listens.
-   - The port listens on every address of the brain, because the clock is on your Wi-Fi rather than your tailnet. Everything but the page's own files needs the clock's key, but the page is plain HTTP, so the key travels unencrypted over your home Wi-Fi. That's why the port is for the clock's network only: if the brain has a firewall, allow `<port>` from the clock's network alone, and never forward it from your router.
-   - If the brain's log says it couldn't start the server, another program has the port. Choose another.
-2. **Add the clock, on the settings page.** Under Clock displays, type a name (e.g. Desk), choose the satellite it "Hears through" (the default is fine for one satellite), and press Add a clock. The page shows the clock's key once, with the address to open. Keep it until step 5: it isn't shown again, but "New key" on the clock's row makes another, and the old one stops working at once.
-3. **Install Fully on the clock.** Turn on Developer options on the clock (tap the build number in About several times), then USB debugging and "ADB over network", which listens on the fixed port 5555. Not Android 11's "Wireless debugging", which pairs with a code and uses another port. From your computer:
+1. **Give the clocks a port.** On the settings page, open Clock displays and set "Port the clock displays connect on" to a port nothing else on the brain uses, such as `8767`. Press Save settings. The port is used once Nova restarts: Status then offers Restart Nova. At `0`, which is how a new install has it, nothing listens.
+2. **Open that port to your home network only.** The port listens on every address of the brain. If the brain has a firewall, allow the port from your home network and from nowhere else.
+3. **Add the clock.** Under Clock displays, type a name at "New clock", such as `Desk`, choose the satellite it "Hears through", and press Add a clock. The page shows the clock's password, "shown only this once", and under it the address to open, which ends `/display#key=` and the password. Copy the address down: you need it at step 5.
+4. **Install Fully Kiosk Browser on the screen** and, if you bought it, enter the PLUS licence.
+5. **Set Fully up.** Its menus move between versions, and its settings search finds each of these:
+   - The start URL: `http://`, the brain's address on your home network, `:`, the port, then the ending the settings page gave. For example `http://192.168.1.30:8767/display#key=` and the password. The brain's address here is its address on your Wi-Fi, not its Tailscale name.
+   - Keep the screen on.
+   - With PLUS: switch on the JavaScript interface, and limit it to the brain's page with a URL whitelist of `http://192.168.1.30:8767/*`, with your own address and port, so no other page Fully ever opens can use it.
+   - Leave Fully keeping the page's local storage, which is how it comes. The page keeps its password there.
+6. **Open the page.** Load the start URL. The page keeps the password and takes it off the address.
 
-   ```bash
-   adb connect <clock>:5555
-   adb install <the Fully Kiosk APK>
-   ```
+**How to tell it worked:** the time shows within a second or two, with no message across the screen. On the settings page, the clock's row under Clock displays has a Brightness slider, "Back to Home after, in seconds", "Hears through", New password and Remove. With PLUS, moving Brightness changes the screen within a second.
 
-   Open Fully on the clock and enter the PLUS licence. If Fully asks for permission to draw over other apps, and only then, give it that from the computer:
+## What it shows and does
 
-   ```bash
-   adb shell pm grant de.ozerov.fully android.permission.SYSTEM_ALERT_WINDOW
-   ```
+There are three pages. Swipe left or right, or tap, to change page.
 
-   (On Android Go devices Fully's Kiosk Mode and overlays may not work. The page needs neither.)
-4. **Set Fully up.** In Fully's settings:
-   - Web Content Settings: Start URL `http://<brain's address>:<port>/display#key=<key>`, with the brain's address on your Wi-Fi and the key from step 2.
-   - Advanced Web Settings: turn on "Enable JavaScript Interface", and set the URL whitelist to the pattern `http://<brain's address>:<port>/*` (the brain's page alone, not the start URL with its `#key=`), so no other page Fully ever loads can use the interface. (Fully's menus move between versions - its settings search finds both.)
-   - Device or Display settings: turn on "Keep Screen On". The page sets the brightness itself, from the slider on the settings page.
-5. **Open it.** Load the start URL. The page keeps the key for next time and takes it off the address, so a reload from Fully's own start page still works. You should see the time within a second or two.
-6. **Check the settings page.** Under Clock displays, the clock's row has Brightness (the clock follows the slider within a second), "Back to Home after, in seconds" (how long after music stops the clock returns to the first page), "Hears through", New key and Remove.
+- **Home**: the date and time, a Weather tile, and Next and Later tiles for your calendar. With lights in the room, a button for each of two lights.
+- **Coming up**: your next events as a list.
+- **Now playing**: the song, its cover and how far through it is. The clock turns to this page when Nova's music starts on the satellite, and back to Home after the music stops, as long after as "Back to Home after, in seconds" says.
 
-## When the clock shows a message
+What you can do on it:
 
-- "This clock has no key - add it on Nova's settings page": the address had no `#key=...` and none was kept. Open the start URL from step 4 again.
-- "Nova didn't accept this clock's key": the key is wrong, or the clock was removed or given a new key on the settings page. The page tries again every minute; put the new address in Fully's Start URL. After 5 wrong keys in a row, that address is refused for a minute, even with the right one.
-- A small "Offline" mark: the brain can't be reached. The clock keeps showing the time from its own clock and reconnects by itself. The pages can still be swiped and tapped through meanwhile, but a hold and the volume buttons do nothing until Nova is back.
+- **Hold a finger on the screen** and Nova listens through the satellite's microphone, as if you had said the wake word. The blob appears, with what Nova heard under it. Lift the finger when you have finished. This works while the satellite is muted, too.
+- **Tap the microphone** in the bottom right corner to mute or unmute the satellite's microphone. Crossed out in red, with "Muted", means muted.
+- **Press the screen's volume buttons** (with PLUS) to change Nova's volume a step: the music's while Nova's own music is playing on that satellite, otherwise Nova's voice. Never the alarms'. The satellite plays a short beep at the new level.
+- **The background** is the picture behind your Home Assistant dashboard, if it has one: an uploaded picture or a `/local/` file, as JPEG, PNG or WebP, up to 2 MB. It must be the dashboard's own background, not one view's. A new one is picked up within the hour. With none, the page stays dark.
 
-## What to check by hand on the clock
+### The light buttons
 
-Only the clock itself can show these:
+Home has a button for each light in the satellite's room, two at most. Tap one to switch the light. Slide a finger along it to set how bright, and the light changes when the finger lifts. The button says "On", "On · 60%" or "Off", takes the light's colour, and follows a change made anywhere else within about five seconds. A light Home Assistant cannot reach is greyed and says "Unavailable". A touch that starts on a light button never turns the page or makes Nova listen.
 
-- Each page - Home, Coming up, Now playing - fits the screen, at 800 wide, with nothing cut off.
-- The background is the dashboard's picture, with the text easy to read over it. Changing the dashboard's background in Home Assistant changes it on the clock within the hour. With no dashboard background, the page stays dark.
-- Home is tiles: the date and time, the weather, and Next and Later tiles for what's coming up. A long event title is cut off with "..." inside its tile and never spills out. With no events or no weather, the tile says so.
-- Home's light buttons, if the satellite's room has lights in Home Assistant (the room is the one its Nova device is in there): one for each, two at most, under the weather tile, each with the light's name and "On · 60%", "On" or "Off". Next and Later are narrower to make room. With no lights in the room, Home is the four tiles alone.
-- A tap on a light button switches the light, and the button changes at once. Sliding a finger along one sets how bright, the pale fill following the finger, and the light changes when the finger lifts. A light which only switches takes taps alone.
-- A light set to a colour has its button's fill and icon in that colour, e.g. pink for a lamp set to pink; one set to a white has the pale fill and an amber icon. Changing the colour in Home Assistant changes the button within about five seconds.
-- A touch on a light button never turns the page, and holding one never shows the blob.
-- A light switched by voice, on the phone or at the wall changes on the clock within about five seconds.
-- With Home Assistant stopped, a tapped button goes back to how it was, at once or within ten seconds. A light Home Assistant can't reach is greyed and says "Unavailable".
-- Now playing shows the time at the top right.
-- A swipe left or right changes page, and a tap moves to the next. Neither makes Nova listen.
-- Quick taps, one after another and at the very edge of the screen too, never show the blob.
-- Holding a finger makes Nova listen through the satellite's microphone (the blob appears, with its glowing lobes and aura, and what Nova heard shows under it), and lifting it ends the recording. Also while Nova is muted: the page then shows a "Muted" mark when it isn't being held.
-- The microphone in the bottom right corner shows whether the satellite's microphone is on (a plain microphone) or muted (crossed out in red, with "Muted"). A tap on it mutes or unmutes it at once, as the settings page's switch does, and the settings page and Home Assistant show the change; a tap anywhere else still turns the page.
-- The volume buttons change Nova's volume, a step at a time: the music's while Nova's own music plays on that satellite, otherwise its voice, and never the alarms'. If they do nothing, look in the page's console (Fully's web content debugging lets Chrome on a computer show it) for "Blocked by the page's policy" (a "securitypolicyviolation"): Fully runs the buttons' handlers as text, which the page's Content-Security-Policy may turn down on this build. Whether a press also changes the clock's own volume doesn't matter, as its speaker isn't used.
-- Brightness follows the slider on the settings page.
-- Music started on the satellite takes the clock to Now playing, and, once it stops, back to Home after the delay set.
-- The blob shrinks while Nova thinks, and pulses while it speaks. It goes when Nova is idle, and the animation stays smooth.
-- Stop Nova on the brain: the "Offline" mark appears, the time carries on, the pages still swipe while a hold and the volume buttons wait, and the page comes back by itself when Nova does.
+The buttons need four things, and with any one missing Home simply has none:
+
+1. Home Assistant connected, with an administrator's token ([Home Assistant](home-assistant.md#connecting-it)).
+2. MQTT set up, so the satellite is a device in Home Assistant ([Nova as devices in Home Assistant](home-assistant.md#nova-as-devices-in-home-assistant)).
+3. That device given an area in Home Assistant. This is the satellite the clock "Hears through".
+4. Lights in the same area.
+
+Which two show is not a setting. A room with more than two lights gets the first two by name, in alphabetical order. To change which, rename the lights in Home Assistant or move one to another area. There is no way to switch the buttons off for one clock.
+
+## What the marks and messages mean
+
+| The clock shows | What it means |
+|---|---|
+| "This clock has no password", across the screen | The address had no password and none was kept. Open the start URL from step 5 again. |
+| "Nova didn't accept this clock's password", across the screen | The clock was removed, or given a new password. On the settings page, under Clock displays, press New password beside it and put the new address in Fully's start URL. After five wrong passwords in a row the clock's address is refused for a minute, even with the right one. |
+| A small "Can't reach Nova" | The brain is not answering: stopped, restarting, or off the network. The time carries on from the screen's own clock, the pages still turn, and the light buttons are greyed. The clock reconnects by itself. |
+| A small "Satellite not connected" | The brain is there and the clock's satellite is not, so there is no microphone button, and a hold or a volume button does nothing. |
+| A line along the foot for two seconds | Why the touch you just made did nothing: "Couldn't reach Nova.", "The satellite isn't connected.", "Nova's busy right now.", "Couldn't reach Home Assistant.", "Home Assistant isn't set up.", "Too many tries. Try again in a minute." or "Nova couldn't do that." |
+| "Not set up" in the Weather tile | Home Assistant is not connected. "No weather" means it is, and has no forecast. |
+| "No calendar" in the Next tile | Google Calendar is not set up. "Nothing coming up" means it is, and nothing is. |
+
+## After an update
+
+The clock reloads its own page after an update of Nova, about a minute after Nova is back, and only while nothing is happening on it. You do nothing.
+
+- **A kiosk app set to keep no storage never reloads itself**, because a reload would lose the clock's password. It keeps its old page until you reload it by hand, and needs the start URL with the password opened again then.
+- **A clock set up before Nova 1.0.0** has a page with no code to reload itself. Reload it once by hand in the kiosk app after that update.
+
+## What you should see
+
+- The time within a second or two of the page opening, right to the minute by Nova's clock.
+- Three pages that fit the screen, with three dots at the foot.
+- A hold brings the blob, and Nova answers through the satellite.
+- With lights in the room, their buttons on Home, changing within about five seconds of the lights.
+- Music started on the satellite turns the clock to Now playing.
+- With PLUS, the volume buttons and the Brightness slider work.
+- When the brain restarts, "Can't reach Nova" for about 20 seconds, then the page comes back by itself.
+
+If something else happens, [Troubleshooting](troubleshooting.md) starts with where to look.
+
+## Flashing the Xiaomi clock
+
+You do not need this section for a tablet or a phone that already runs Android apps.
+
+The Xiaomi Mi Smart Clock (X04G) this was built on does not run Android apps as sold. It can be made to, by replacing its system with a community build of LineageOS. That is optional, it is at your own risk, and it can leave the clock unusable.
+
+- **The steps are other people's, not Nova's.** [Decision 0013](decisions/0013-the-clock-display.md), under "Flashing", names what was used: the bootloader is unlocked with `mtkclient`, and the images are flashed with `fastboot` as the `x04g_tools` guide says. Search for those names: this page links none, because nobody has checked a link for it.
+- **Make a full backup of the clock first**, before you unlock anything, and keep it somewhere safe. It is the only way back to the system the clock came with. The guides say how.
+- **Check what you download.** Decision 0013 records the checksums of the images that were used.
+- On the flashed clock, Fully is installed without an app store, with `adb install` from a computer on the same network, after switching on the clock's developer options and its debugging over the network.
+
+Then start at step 1 above.
+
+## Good to know
+
+- **One satellite, any number of clocks.** Each clock has its own name and password. Remove on a clock's row stops it at once.
+- **The password is kept only on the clock.** The brain keeps a fingerprint of it, so it cannot be shown again: New password makes another, and the old one stops working at once.
+- **If the brain's log says it "Couldn't start the clock displays' server"**, another program has the port. Choose another.
+- **The clock's own speaker and microphone are never used.**
