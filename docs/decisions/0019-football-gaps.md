@@ -1,6 +1,6 @@
 # 0019: Football, round five: the known gaps
 
-16 November 2026 · Asked for by the user in chat · Built
+16 November 2026 · Status: In use (changed by [0021](0021-football-last-gaps.md)) · Asked for by the user in chat
 
 **Context.** Rounds one to four are live (decisions 0014 to 0016 and 0018). The gaps parked along the way were listed for the user, and he asked for all of them to be fixed except three: the Women's Super League's name, "what happened in the match?" with no team named just after a match that ended past midnight, and old non-league league matches beyond the BBC Sport pages Home Assistant keeps, which stay as they are.
 

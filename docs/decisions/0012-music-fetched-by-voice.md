@@ -1,5 +1,7 @@
 # 0012: Music fetched by voice
 
+8 November 2026 · Status: In use (changed by [0022](0022-clean-songs-by-ear.md), [0044](0044-no-clean-songs-ever.md)) · The user's calls and the builder's, marked where each was made
+
 **Context.** Nova plays music from Navidrome, which has only what is in the user's library. When something is missing, the user opens SoulSync himself, finds it and downloads it. SoulSync searches Soulseek (through slskd), picks a match, tags it and files it straight into the folder Navidrome scans, so a finished download needs no moving. It has an HTTP API under `/api/v1/`, switched on in the user's install and guarded by an API key (a request without one gets `AUTH_REQUIRED`). For albums, SoulSync already prefers the explicit edition of a release; for single songs it avoids live, remix, acoustic, instrumental and radio-edit versions, but does not tell clean from explicit.
 
 Home Assistant has nothing that can request music: its Lidarr integration is sensors only, and no integration offers a service for SoulSync, slskd or Lidarr. So this is a case where Nova talks to the service itself, as decision 0008 allows when Home Assistant can't do the job.

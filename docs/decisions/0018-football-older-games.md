@@ -1,6 +1,6 @@
 # 0018: Football, round four: older games
 
-16 November 2026 · Agreed with the user in chat · Built
+16 November 2026 · Status: In use (changed by [0021](0021-football-last-gaps.md)) · Agreed with the user in chat
 
 (0017 is kept for the listening stats, whose branch had 0016 when football's reached `main` first.)
 

@@ -1,5 +1,7 @@
 # 0011: The voice check
 
+2 November 2026 · Status: In use · The builder's design, for the user
+
 **Context.** Nova woke about 12 times a day with nobody talking to it, mostly from films and videos on the PC. The wake word's own confidence can't tell those from the user: in the week to 30 Oct, false wakes scored a median of 0.67 and real ones 0.75, overlapping all the way. Only the user uses Nova, so a check that it's their voice is enough. On 31 Oct the user recorded 22 "Hey Nova", a minute of talking and 5 minutes of Family Guy, and the satellite then kept 3 seconds around each wake until 2 Nov: 84 clips, labelled by what the brain did after each, as 28 of the user's requests, 47 false wakes and 9 unclear ones left out.
 
 A trial on the Pi trained openWakeWord's verifier (a logistic regression on the wake model's own features) 20 times, each time holding back a quarter of the real clips. Looking only at moments the wake model scored 0.5 or more, it kept 140 of 140 held-back requests at 0.2 and stopped 91% of false wakes; at 0.5, 95% and 94%.

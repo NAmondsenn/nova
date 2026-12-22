@@ -1,6 +1,6 @@
 # 0015: Football, round two: South Shields from BBC Sport, line-ups, and a fortnight on the card
 
-14 November 2026 · Agreed with the user in chat · Built
+14 November 2026 · Status: In use · Agreed with the user in chat
 
 **Context.** Football is built on both sides as decision 0014 has it, and not yet deployed. Home Assistant's `football.py` reads ESPN's free feed; Nova reads `sensor.football_teams` and asks `shell_command.football_ask`. Three things came up once it was built.
 

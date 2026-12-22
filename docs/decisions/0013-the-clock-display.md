@@ -1,5 +1,7 @@
 # 0013: The clock display
 
+9 November 2026 · Status: In use (changed by [0045](0045-light-buttons-on-the-clock.md)) · The user's wish and answers, the rest the builder's design
+
 **Context.** The user has a Xiaomi Mi Smart Clock (global model X04G): a 4-inch 800 x 480 touchscreen, three buttons on top (volume up, volume down, mic mute), a speaker and two microphones, on a MediaTek MT8167 with 1 GB of RAM, 2.4 GHz Wi-Fi only. It runs Google Assistant. He wants it to sit with the Pi satellite, perhaps with the Pi mounted on its back, as Nova's face and controls.
 
 The Pi stays the satellite: it keeps listening, the wake word, the voice check and speaking. The clock only shows pages and sends touches and button presses to the brain. Its own speaker and microphones are not used, so Nova never speaks from two places and the voice check keeps the microphone it was tuned on.

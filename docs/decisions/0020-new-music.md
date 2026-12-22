@@ -1,6 +1,6 @@
 # 0020: New music, found and fetched
 
-16 November 2026 · Agreed with the user in chat · Built
+16 November 2026 · Status: In use · Agreed with the user in chat
 
 **Context.** The user wants a much bigger music library, so that his player is more like Spotify and he isn't always hearing the same songs. Storage is about to stop being a limit. Of two options he chose tracks picked to his taste, Spotify-style, over whole albums from similar artists.
 

@@ -1,6 +1,6 @@
 # 0014: Football, through Home Assistant
 
-13 November 2026 · Agreed with the user in chat · Built
+13 November 2026 · Status: In use (changed by [0015](0015-football-round-two.md), [0016](0016-football-what-happened.md), [0018](0018-football-older-games.md), [0019](0019-football-gaps.md), [0021](0021-football-last-gaps.md), [0023](0023-football-did-you-mean.md), [0024](0024-football-called-off.md)) · Agreed with the user in chat
 
 **Context.** Home Assistant has had football since 12 November 2026, from ESPN's free feed (no key, unofficial, so its shape can change). A script, `football.py`, is run every minute by a command-line sensor in a package, `football.yaml`; both live in the user's own Home Assistant configuration, which is kept in a private repository, not this one. It began as a whole Football view, with a calendar of every league's matches and the tables. On 13 November the user had that taken out - "i just need the small widget" - and what is left is small on purpose: a card on the Home views when one of his teams plays today or tomorrow, and behind it:
 

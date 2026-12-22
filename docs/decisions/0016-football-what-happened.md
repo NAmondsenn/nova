@@ -1,6 +1,6 @@
 # 0016: Football, round three: what happened in a match
 
-16 November 2026 · Agreed with the user in chat · Built
+16 November 2026 · Status: In use (changed by [0021](0021-football-last-gaps.md)) · Agreed with the user in chat
 
 **Context.** Football is live (decisions 0014 and 0015). Asked "what happened in the England match yesterday", Nova said England beat Spain "3-2", which the speech read as "three dash two", and that Home Assistant's football has no scorers. Asked about a competition on a day ("what happened in the Nations League yesterday"), it already lists every score and who won.
 
