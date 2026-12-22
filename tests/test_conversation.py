@@ -24,7 +24,7 @@ from voice_assistant.ha_registry import Entry, Snapshot
 from voice_assistant.intents import LocalIntents
 from voice_assistant.llm import LLMHandler
 from voice_assistant.memory import Memory
-from voice_assistant.news import CANT_GET, News
+from voice_assistant.news import CANT_GET, NONE_ON, News
 from voice_assistant.open_conversation import OpenConversation
 from voice_assistant.pc import PCPower
 from voice_assistant.playlist_changes import PlaylistChanges
@@ -458,6 +458,20 @@ def test_nova_doesnt_listen_after_the_news_typed():
     conversation = _conversation(llm=FakeLLM(_news()))
     reply = conversation.handle("what's the news", typed=True)
     assert not reply.listen_again and conversation.follow_ups == 0
+
+
+@pytest.mark.parametrize("said", [CANT_GET, NONE_ON])
+def test_nova_doesnt_listen_after_news_which_couldnt_be_had(finding_out, said):
+    # The tool's own failure is what's known, not the words it was said in.
+    conversation, *_ = finding_out(("", GET_NEWS), ("I couldn't get the news just now.",),
+                                   results={"get_news": ActionResult(False, said)})
+    reply = conversation.handle("what's the news")
+    assert not reply.listen_again and conversation.follow_ups == 0
+
+
+def test_nova_listens_after_news_which_was_had(finding_out):
+    conversation, *_ = finding_out(("", GET_NEWS), (NEWS,))
+    assert conversation.handle("what's the news").listen_again is True
 
 
 def test_in_an_open_conversation_the_news_is_listened_after_as_every_reply_is():

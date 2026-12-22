@@ -635,15 +635,26 @@ class Conversation:
         # whether its not_for_me counts - a film which stops while it thinks changes neither.
         # Nothing for a press, which no film can make, so it's never dropped as one.
         playing = [] if in_routine or self.pressed or self.playing is None else list(self.playing())
+        # Whether the news was read and came to nothing - the tool's own failure, rather than its words -
+        # which leaves no news to ask more of, though Claude says so as a reply to it.
+        news_read = []
+
+        def read(action):
+            outcome = self.actions.execute(action)
+            if action.tool == "get_news":
+                news_read.append(outcome.ok)
+            return outcome.say
+
         # What Claude reads, such as home_status, goes back to it to answer from.
-        result = self.llm.process_query(text, context=timers, lights=lights, playing=playing,
-                                        read=lambda action: self.actions.execute(action).say,
+        result = self.llm.process_query(text, context=timers, lights=lights, playing=playing, read=read,
                                         # Nobody spoke a routine's steps, so no device was spoken through. And
                                         # what they say is said together at the end, with no "Let me check."
                                         # before each.
                                         device=self.here() if self.here and not in_routine else None,
                                         quiet=in_routine, progress=self.progress)
         self.progress()
+        if news_read and not any(news_read) and result.get("news"):
+            result = {**result, "news": False}
         if result.get("not_for_me"):
             result["playing"] = playing
         return result
