@@ -52,8 +52,8 @@ A goal is said within about two minutes of being scored. One that is then ruled 
 
 Nothing is said:
 
-- in quiet hours, which are set for [all of Nova's notifications](notifications-and-approvals.md);
-- while Home Assistant says you are out. "You" is the first person Home Assistant lists, as it is for [journeys](calendar-and-journeys.md);
+- in quiet hours, which are set for [all of Nova's notifications](notifications-and-approvals.md#quiet-hours);
+- while Home Assistant says you are out. "You" is the first person Home Assistant lists, as it is for [journeys](calendar-and-journeys.md#who-you-are);
 - about anything that happened while Nova could not see the match for more than five minutes, such as when Home Assistant was down.
 
 What is not said then is dropped: it is not kept for later, or sent to your phone.
