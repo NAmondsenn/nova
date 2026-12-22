@@ -613,8 +613,8 @@ def test_a_read_beside_another_tool_is_read_and_the_other_held():
     assert second["messages"][-2] == {"role": "assistant", "content": asking.content[1:]}
     assert _results(second["messages"][-1]) == [("t1", HELD), ("t2", SUNSET)]
     assert second["system"] == first["system"] + [TOLD_ALREADY]
-    assert {name: value for name, value in second.items() if name not in ("system", "messages")} == {
-        name: value for name, value in first.items() if name not in ("system", "messages")}
+    assert {name: value for name, value in second.items() if name not in ("system", "messages", "max_tokens")} == {
+        name: value for name, value in first.items() if name not in ("system", "messages", "max_tokens")}
     assert result["actions"] == [Action("set_timer", {"duration_seconds": 600}, from_model=True)]
     # Its words are what the user asked to know, so they're said as well as what the timer says.
     assert (result["response"], result["answers"]) == ("Sunset's at 5:52 PM.", True)
@@ -622,13 +622,14 @@ def test_a_read_beside_another_tool_is_read_and_the_other_held():
 
 
 def test_a_round_which_only_reads_sends_the_same_request_with_the_answers_and_the_thinking():
-    # So the API's cache of it holds, and Claude goes on from where its thinking had got to.
+    # So the API's cache of it holds, which the room for the answer is no part of, and Claude goes on from where its
+    # thinking had got to.
     llm = _reader()
     asking = _thought(_reply("", _tool("home_status", use_id="t1", about="sunset")), _thinking())
     llm.client = FakeClient([asking, _reply("Sunset's at 5:52 PM.")])
     result = llm.process_query("when's sunset?", read=lambda action: SUNSET)
     first, second = llm.client.requests
-    assert second == {**first, "messages": first["messages"] + [
+    assert second == {**first, "max_tokens": llm.max_tokens_search, "messages": first["messages"] + [
         {"role": "assistant", "content": asking.content},
         {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": SUNSET}]}]}
     assert result["answers"] is False
@@ -1212,8 +1213,8 @@ def test_with_the_search_off_a_look_up_answered_changes_nothing_else_of_the_requ
     result = llm.process_query("what's the news about Nvidia")
     first, second = llm.client.requests
     answer = {"type": "tool_result", "content": SEARCH_OFF, "is_error": True}
-    # The same request but for that, waited for no longer, and nothing said to be being checked.
-    assert second == {**first, "messages": first["messages"] + [
+    # The same request but for that and the room to answer it, waited for no longer, and nothing said to be being checked.
+    assert second == {**first, "max_tokens": llm.max_tokens_search, "messages": first["messages"] + [
         {"role": "assistant", "content": asking.content}, {"role": "user", "content": [{**answer, "tool_use_id": "t1"}]}]}
     assert llm.client.options == [] and said == []
     assert (result["response"], result["answers"], result["news"]) == ("The web search is off.", True, False)
@@ -1455,8 +1456,9 @@ def test_with_every_site_refusing_the_whole_web_isnt_searched_instead(caplog):
     first, searched, last = llm.client.requests
     assert _results(searched["messages"][-1]) == [("toolu_1", SEARCH_NOW)]
     # What look_up was answered is changed, and the request is an ordinary one again: no search or longer wait.
-    assert last == {**first, "messages": first["messages"] + [searched["messages"][-2], {"role": "user", "content": [
-        {"type": "tool_result", "tool_use_id": "toolu_1", "content": CANT_SEARCH, "is_error": True}]}]}
+    assert last == {**first, "max_tokens": llm.max_tokens_search, "messages": first["messages"] + [
+        searched["messages"][-2], {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "toolu_1", "content": CANT_SEARCH, "is_error": True}]}]}
     assert llm.client.options == [{"timeout": llm.search_timeout}] and said == ["Let me check."]
     # It was asked for, but there's no story to ask more about.
     assert (result["response"], result["answers"], result["news"]) == (CANT_GET, True, False)
@@ -1474,7 +1476,7 @@ def test_with_every_site_refusing_the_whole_web_isnt_searched_instead(caplog):
     assert len(llm.client.requests) == 2 and llm.client.options == [] and said == []
     assert llm.client.requests[1]["messages"][-2:] == last["messages"][-2:] and _warnings(caplog) == [none_left]
     assert {name: value for name, value in llm.client.requests[1].items() if name != "messages"} == {
-        name: value for name, value in first.items() if name != "messages"}
+        name: value for name, value in last.items() if name != "messages"}
 
 
 def test_without_the_news_what_was_read_and_held_goes_on_and_more_may_be_read():
@@ -1772,6 +1774,18 @@ def test_reply_lengths_are_the_ones_set(make_config):
     llm.process_query("what's the capital of France")
     llm.process_query("who holds the seat for Bristol Central")
     assert [request["max_tokens"] for request in llm.client.requests] == [200, 200, 500]
+
+
+def test_an_answer_from_what_was_read_has_the_room_of_one_from_a_search(make_config):
+    # After the headlines, the real one thought until it ran out, and Nova said "I couldn't find that out."
+    llm = LLMHandler(config=make_config(llm={"max_tokens": 200, "max_tokens_search": 500}), api_key=None,
+                     read_tools=["get_news"])
+    llm.client = FakeClient([_reply("", _tool("get_news")), _reply("He apologised."), _reply("Paris.")])
+    llm.process_query("what's the news", read=lambda action: HEADLINES)
+    llm.process_query("what's the capital of France")
+    assert [request["max_tokens"] for request in llm.client.requests] == [200, 500, 200]
+    # Room for the longest of them, with its thinking.
+    assert LLMHandler(api_key=None).max_tokens_search == 2500
 
 
 def test_thinking_is_adaptive_at_low_effort_and_no_temperature_is_sent(llm):

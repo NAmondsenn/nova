@@ -26,9 +26,10 @@ llm:
   model: "claude-haiku-5-5"
   # The longest a reply may be, in tokens - about 0.75 of a word each. Claude's thinking
   # counts toward it, so these leave room to think and still say something: a long
-  # think at 300 could use them all, and a search needs more.
+  # think at 300 could use them all. The second is for an answer from what Claude has
+  # just read or looked up, which needs more: the news took up to 1366.
   max_tokens: 1024
-  max_tokens_search: 1200
+  max_tokens_search: 2500
   # How hard Claude thinks before it answers - low, medium, high, xhigh or max; the
   # lower, the quicker. Only low was trialled. With thinking off,
   # Haiku 5.5 wrote its working-out into the reply, which was then said aloud; in a

@@ -384,8 +384,9 @@ class LLMHandler:
 
         self.model_name = model or llm_config.get("model", "claude-haiku-5-5")
         self.max_tokens = int(max_tokens if max_tokens is not None else llm_config.get("max_tokens", 1024))
-        # A search needs more room than an ordinary spoken reply, or its answer is cut off mid-sentence.
-        self.max_tokens_search = int(llm_config.get("max_tokens_search", 1200))
+        # An answer from what Claude has read or looked up needs more room than an ordinary spoken reply, or it's cut
+        # off mid-sentence, or is all thinking: with the news it took up to 1366.
+        self.max_tokens_search = int(llm_config.get("max_tokens_search", 2500))
         # How hard Claude thinks before it answers, and how long that takes - see process_query.
         # An empty or misspelt one would fail every request, so it's put right here.
         self.effort = llm_config.get("effort", "low")
@@ -1376,10 +1377,10 @@ class LLMHandler:
 
     def _as_it_stands(self, turn: Turn, request: Dict) -> Dict:
         """
-        A request as it's asked next: the same but for its messages, unless there's a search to be made or something
-        held. What Claude is told of a search goes straight after the instructions, so that in a conversation what is
-        said of one still comes after it, and lifts the limit on length for this answer too. What it's told of things
-        held goes last.
+        A request as it's asked next: the same but for its messages and the room for the answer, unless there's a search
+        to be made or something held. What Claude is told of a search goes straight after the instructions, so that in a
+        conversation what is said of one still comes after it, and lifts the limit on length for this answer too. What
+        it's told of things held goes last.
 
         Args:
             turn: What has come of the request so far.
@@ -1399,7 +1400,7 @@ class LLMHandler:
         same = system == request["system"] and tools == request["tools"]
         asked = {**request, "system": system, "tools": tools,
                  "messages": request["messages"] if same else self._without_thinking(request["messages"]),
-                 "max_tokens": self._most_tokens(request["model"], searching=bool(turn.search))}
+                 "max_tokens": self._most_tokens(request["model"], knows=turn.knows)}
         # The last round may call no tool, so Claude says what it found in words. Unless a search is still to be made
         # for it, which that could stop, or it has just been told to call something again.
         if turn.reads == MOST_READS and not turn.may_call:
@@ -1476,19 +1477,19 @@ class LLMHandler:
 
         return [allowed(action) for action in actions]
 
-    def _most_tokens(self, model: str, searching: bool = False) -> int:
+    def _most_tokens(self, model: str, knows: bool = False) -> int:
         """
         The most Claude may write for one request, its thinking included.
 
         Args:
             model: The model asked. The bigger one has at least BIGGER_MAX_TOKENS, and more if
                 a search is given more.
-            searching: Whether the web search is attached.
+            knows: Whether Claude has read or looked something up to answer from - see Turn.knows.
 
         Returns:
             The limit, in tokens.
         """
-        most = self.max_tokens_search if searching else self.max_tokens
+        most = self.max_tokens_search if knows else self.max_tokens
         return most if model == self.model_name else max(most, BIGGER_MAX_TOKENS)
 
     def _ask(self, turn: Turn, request: Dict):
