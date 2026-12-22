@@ -278,7 +278,7 @@ Nova says why in a sentence. With "Keep what's said in the logs" on, the brain's
 
 [Nova as devices in Home Assistant](home-assistant.md#nova-as-devices-in-home-assistant) has the steps.
 
-- **No Nova devices.** Check the broker add-on is running and the MQTT integration is added in Home Assistant, that "Home Assistant's MQTT host" under Everything else is Home Assistant's IP address and not its web address, and that Nova's MQTT user can log in. These are used once Nova restarts.
+- **No Nova devices.** Check the Mosquitto broker app is running and the MQTT integration is added in Home Assistant, that "Home Assistant's MQTT host" under Everything else is Home Assistant's IP address and not its web address, and that Nova's MQTT user can log in. These are used once Nova restarts.
 - **A satellite's entities end `_2`.** An old device for it is still in Home Assistant. Delete the old one.
 
 ## The calendar doesn't work

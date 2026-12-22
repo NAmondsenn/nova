@@ -628,16 +628,16 @@ new_music:
   days: 14
 
 mqtt:
-  # The MQTT broker Home Assistant uses - its Mosquitto add-on, or a broker of your
-  # own where Home Assistant has no add-ons - through which Nova is a device of its own
+  # The MQTT broker Home Assistant uses - its Mosquitto app, or a broker of your
+  # own where Home Assistant has no apps - through which Nova is a device of its own
   # in Home Assistant, with its controls and its room there. See docs/home-assistant.md
   # and voice_assistant/ha_device.py. The host is the broker's address on the home
-  # network - with the add-on, Home Assistant's own, e.g. "192.168.1.20" - not Home
+  # network - with the app, Home Assistant's own, e.g. "192.168.1.20" - not Home
   # Assistant's web address, which only passes on web requests. Left empty, Nova isn't
   # in Home Assistant, and works as it does without.
   host: ""
   port: 1883
-  # The broker's user for Nova: with the add-on, a Home Assistant user of Nova's own,
+  # The broker's user for Nova: with the app, a Home Assistant user of Nova's own,
   # not an administrator; with a broker of your own, a user made in it. Its password
   # goes in ~/.config/nova/.env as MQTT_PASSWORD.
   username: ""

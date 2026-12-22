@@ -62,8 +62,8 @@ Nova asks Assist in plain words, and Assist reaches only what you exposed. What 
 
 Each satellite can be a device in Home Assistant, with controls for dashboards and automations. It goes through an MQTT broker. Without this Nova works as before, and it carries on if the broker goes down.
 
-1. In Home Assistant, install and start the [Mosquitto broker add-on](https://github.com/home-assistant/addons/blob/master/mosquitto/DOCS.md) (Settings > Add-ons), then add the [MQTT integration](https://www.home-assistant.io/integrations/mqtt/) (Settings > Devices & services). Home Assistant Container and Core have no add-ons: run a broker of your own, make a user in it for Nova, and point the MQTT integration at it.
-2. Make a second Home Assistant user for Nova, called `nova`, **not** an administrator, with "Can only log in from the local network" on. The add-on's broker accepts Home Assistant's users.
+1. In Home Assistant, install and start the [Mosquitto broker app](https://github.com/home-assistant/addons/blob/master/mosquitto/DOCS.md) (Settings > Apps, which Home Assistant called Add-ons before February 2026), then add the [MQTT integration](https://www.home-assistant.io/integrations/mqtt/) (Settings > Devices & services). Home Assistant Container and Core have no apps: run a broker of your own, make a user in it for Nova, and point the MQTT integration at it.
+2. Make a second Home Assistant user for Nova, called `nova`, **not** an administrator, with "Can only log in from the local network" on. The Mosquitto app accepts Home Assistant's users.
 3. On Nova's settings page, under Keys, paste that user's password at "Home Assistant's MQTT" and save.
 4. Under Everything else, fill in "Home Assistant's MQTT host" (Home Assistant's IP address on your home network, such as `192.168.1.20`, not its web address), "Its port" (1883 unless you changed it) and "Nova's MQTT user" (`nova`), and save.
 5. Press Restart Nova when the page offers it.
