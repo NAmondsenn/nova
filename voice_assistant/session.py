@@ -1075,8 +1075,8 @@ class Session:
     def _open_answer(self):
         """
         Notes that Nova has asked the user something, or given the news, so what's typed from
-        now on is the answer, or a request for more of it - even while it is still being said,
-        as a long one can be typed back before it's finished. Ended by _close_answer or _await_typed_answer.
+        now on is the answer, or what's wanted next - even while it is still being said, as a
+        long one can be typed back before it's finished. Ended by _close_answer or _await_typed_answer.
         """
         with self._typed_lock:
             self._answer_open = True
@@ -1085,9 +1085,9 @@ class Session:
 
     def _listening_for_answer(self, feed: AudioFeed):
         """
-        Notes the spoken listen for the answer to Nova's question, so an answer typed
-        while it's open ends it - and ends it now, as ask would have, if one was typed
-        between the listen starting and this.
+        Notes the spoken listen for the answer to Nova's question, or for what's said after
+        the news, so anything typed while it's open ends it - and ends it now, as ask would
+        have, if something was typed between the listen starting and this.
 
         Args:
             feed: The listen, just started.
@@ -1099,21 +1099,21 @@ class Session:
             self.satellite.stop_listening(feed)
 
     def _typed_answer_given(self) -> bool:
-        """Whether the answer to Nova's question has been typed already."""
+        """Whether the answer to Nova's question, or what's wanted after the news, has been typed already."""
         with self._typed_lock:
             return self._typed_answer is not None
 
     def _close_answer(self, keep: bool = False) -> Optional[str]:
         """
-        Stops taking what's typed as the answer to Nova's question - from now on it waits
-        its turn again.
+        Stops taking what's typed as the answer to Nova's question, or as what's wanted after
+        the news - from now on it waits its turn again.
 
         Args:
-            keep: True when the question is being left unanswered - talked over, say -
-                so an answer already typed is kept as a fresh request rather than lost.
+            keep: True when nothing more is waited for - the question or the news was talked
+                over, say - so what was already typed is kept as a fresh request rather than lost.
 
         Returns:
-            The answer typed, if there was one - None when it was kept.
+            What was typed, if anything was - None when it was kept.
         """
         with self._typed_lock:
             answer = self._typed_answer
@@ -2563,8 +2563,8 @@ class Session:
 
         Args:
             text: What was typed, already trimmed and not blank - see ask.
-            follow_up: True when it answers a question the assistant just asked, or asks for more of the
-                news it just gave.
+            follow_up: True when it answers a question the assistant just asked, or was typed
+                after the news.
             timeline: The Timeline to mark each stage on. The caller saves it.
 
         Returns:

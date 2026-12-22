@@ -4,7 +4,7 @@ This page lists what you can ask Nova for, area by area, with what each needs an
 
 The examples say "Hey Nova". Yours is the wake word you chose at set-up, and at a PC or a Mac you press the shortcut and then speak, with no wake word. The assistant itself is always called Nova: only the wake word is yours to choose.
 
-Only the first three areas, and the news, work on a new install with nothing else set up. The rest each need something of yours: the line under each says what.
+An area which needs something of yours, such as Home Assistant or a Google account, says so. The rest work on a new install with nothing else set up.
 
 ## Timers, alarms and reminders
 
@@ -56,7 +56,7 @@ For the news in general, Nova reads the BBC's, Sky News's and the Guardian's own
 
 For news on a topic, Nova says "Let me check." and searches the web, but only on the sites you have listed. Those sites are a list of well-known outlets to begin with, and you can change it. The BBC, Sky News and the Guardian do not allow Anthropic's search to read them, so they are not on that list: a topic is not searched there.
 
-After the news, Nova listens once more without the wake word, so you can ask for more about a headline, such as "tell me more about the first one".
+After the news, Nova listens once more without the wake word, so you can ask for more about a headline, such as "tell me more about the first one". A Pi whose microphone has been muted meanwhile does not.
 
 If you switch the web search off, under Claude, Nova can still read the headlines, but it can no longer give the news on a topic or tell you more about a headline.
 
@@ -105,7 +105,7 @@ What is kept, and where:
 Said at a PC or a Mac, or with one named ("open Discord on my PC"):
 
 - **Apps and windows:** "open Discord", "close Discord", "close this", "hide this".
-- **The browser:** "go to bbc.co.uk" opens the page. "Search for train times to York" opens that search in the computer's browser. It does not go to Claude: for a spoken answer just ask the question. At a Pi, "search for" and "look up" always search the web, while the web search is on, and "google ..." opens the search on a connected computer from anywhere.
+- **The browser:** "go to bbc.co.uk" opens the page. "Search for train times to York" opens that search in the computer's browser, and does not go to Claude. For a spoken answer just ask the question, or say "look up ...", which is answered aloud here as it is anywhere. "Google ..." and "look up ... on Google" open the search on a connected computer from anywhere. At a Pi, "search for ..." is answered aloud, from the web while the web search is on.
 - **Notes:** "make a note that the bins go out on Tuesday" saves a text file in that computer's Downloads folder.
 
 See [The PC](install/pc.md) and [The Mac](install/mac.md) for the shortcut, the menu and the orb on the screen.

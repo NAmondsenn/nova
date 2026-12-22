@@ -303,7 +303,12 @@ On the brain, which reads the calendars from Google itself. [The calendar and jo
 
 ## Nova says "I couldn't get the news just now."
 
-No news feed answered, so Nova gives nothing from memory. Check that the brain can reach the internet, and try again in a minute. For news on a topic it also means every site you listed has refused to be searched, which Nova leaves out for a day and names in its log: see "Sites searched for a topic's news" on the settings page, under News. If Nova says "No news outlets are switched on.", switch some on there.
+Nova never gives the news from memory, so it says this when it has none to give.
+
+- **For the headlines**, none of the feeds switched on could be read. Recent problems has a line for each one which failed, starting "News feed from". Try again in a minute.
+- **For news on a topic**, no feed is read: Nova searches the sites you listed, and every one of them turned the search down, or it was turned down three times in a row. Recent problems names the sites, and Nova doesn't try those again for a day. Add others at "Sites searched for a topic's news" on the settings page, under News, or leave it blank for any site.
+
+If Nova says "No news outlets are switched on.", switch some on there.
 
 ## Nova says "I can't get football right now."
 

@@ -16,11 +16,11 @@
 
 **Decision.**
 
-1. **Claude has a tool, `look_up`, whenever the search is on, and decides for itself.** Nova says "Let me check." and asks again with the web search attached and its longer time limit. An ordinary request is as quick as before and carries no search.
-2. **"What's the news?" reads the feeds** switched on, at that moment, side by side: 3 seconds each and 4 in all. Claude picks the biggest, four unless set otherwise. A story in more than one outlet counts for more. A feed which fails is left out. When all fail, Nova says "I couldn't get the news just now." and gives nothing from memory.
+1. **Claude has a tool, `look_up`, whenever the search is on, and decides for itself.** Nova says "Let me check." and asks again with the web search attached and its longer time limit. An ordinary request is as quick as before and carries no search. A request which looks something up is counted as a web search ([0050](0050-what-nova-spends.md)), whatever else it did first. With the search switched off, a look-up Claude asks for all the same is answered that it is, and Nova says so and where to switch it on.
+2. **"What's the news?" reads the feeds** switched on, at that moment, side by side: 3 seconds each and 4 in all. Claude picks the biggest, four unless set otherwise. A story in more than one outlet counts for more. A feed which fails is left out, and named in the log. A redirect is followed over https only and three times at most, and what comes with it is never read. When all fail, Nova says "I couldn't get the news just now." and gives nothing from memory.
 3. **The news on a topic is a search held to the sites in a list.** A site which refuses is left out for a day and named in the log. With none left, Nova says "I couldn't get the news just now.", never the whole web instead. A blank list means any site.
-4. **After the news Nova listens once more without the wake word,** as after a question, for "tell me more about the first one": up to `thresholds.max_follow_ups` times, never in a routine and never after a typed request.
-5. **Anything else asked for in the same breath is still done.** What was done is said first, then the answer, then any question.
+4. **After the news Nova listens once more without the wake word,** as after a question, for "tell me more about the first one": up to `thresholds.max_follow_ups` times, never in a routine and never after a typed request. Nor at a satellite muted meanwhile, unless it's one which listens on a press. Nova asked nothing, so a sound with no words in it gets the falling sound and nothing said. "Tell me more" is about whichever came last, the news or an alert.
+5. **Anything else asked for in the same breath is still done.** What was done is said first, then the answer, then any question. An answer asked for on a phone is sent there, even when Claude leaves its words out of the call.
 6. **What a feed, a page or its title says is given to Claude as quotes, never as instructions.** Downloads, a computer's power and forgetting still need the user's own words.
 7. **Not through Home Assistant.** Its feed reader passes on new entries as they come and doesn't hold a day's headlines to choose from.
 8. **A turn has nothing more looked up once it has taken 90 seconds.**
@@ -41,5 +41,8 @@
 - Claude sometimes says "The lamp is off." itself as well as the action's own sound or words.
 - Something asked for beside a question waits a few seconds, until the answer is ready.
 - "Turn the lamp off, and which lights are on?" reads the lights before the lamp is off.
+- Something asked for beside a look-up can't be called off by "stop" while it waits, and a timer starts that much later.
+- What a page or a headline says could still lead Claude to call a tool which isn't checked against the user's own words, such as to remember something, open a page or change a light. Claude is told they're quotes and never instructions, and downloads, a computer's power and forgetting are checked.
+- The times above leave out the second or so it takes to say "Let me check." aloud, as the trial had no speaker.
 
 **Hardware.** None shapes this: the search and the model are Anthropic's, and the feeds are small.
