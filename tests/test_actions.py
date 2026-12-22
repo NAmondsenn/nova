@@ -1045,6 +1045,24 @@ def test_several_actions_are_each_confirmed_their_own_way():
     assert confirm([paused, timer]) == ([("success_chime.wav", "general")], ["Timer set for 10 minutes."])
 
 
+def test_an_answer_is_said_first_and_once():
+    paused, timer = ActionResult(True, "Paused", confirm="chime"), ActionResult(True, "Timer set for 10 minutes.")
+    chime = [("success_chime.wav", "general")]
+    assert confirm([paused, timer], answer="It's Labour's.") == (chime, ["It's Labour's.", "Timer set for 10 minutes."])
+    assert confirm([paused], answer="It's Labour's.", fallback="It's Labour's.") == (chime, ["It's Labour's."])
+    assert confirm([ActionResult(True)], answer="It's Labour's.", fallback="It's Labour's.") == ([], ["It's Labour's."])
+    # With a note, which goes last as ever.
+    noted = ActionResult(True, "I'll remember that.", confirm="note")
+    assert confirm([noted, timer], answer="It's Labour's.") == (
+        [], ["It's Labour's.", "Timer set for 10 minutes.", "I'll remember that."])
+    # A bare acknowledgement is no answer, but still stands in for an action with no words.
+    assert confirm([paused], answer="Okay.", fallback="Okay.") == (chime, [])
+    assert confirm([ActionResult(True)], answer="Okay.", fallback="Okay.") == ([], ["Okay."])
+    # What an action says is only left out where the answer has it as a sentence of its own.
+    off = {"chime_enabled": False}
+    assert confirm([paused], answer="Play was Paused for rain.", **off) == ([], ["Play was Paused for rain.", "Paused"])
+
+
 def test_weather_is_passed_to_the_forecast():
     class FakeWeather:
         def forecast(self, day):

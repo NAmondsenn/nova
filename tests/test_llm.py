@@ -851,6 +851,10 @@ def test_claude_is_told_when_to_look_something_up(llm):
         "Your training data has a cutoff, so what you know may be out of date. When that matters, or you don't recognise "
         "something the user mentions, call look_up: never say you can't check, and never give something as current from "
         "memory.")
+    # Nor to tell the user what a tool did, which says so itself, as its answer is said with it.
+    assert llm_module.SEARCH_PROMPT.endswith(
+        "If they asked for anything else as well, call its tool too, and say only what you found: what the tool does "
+        "speaks for itself.")
     look_up = llm_module.LOOK_UP
     assert "whenever the user says to search or look something up" in look_up["description"]
     assert look_up["description"].endswith("with everything the user asked still to do.")
@@ -865,7 +869,8 @@ def test_what_was_called_beside_a_look_up_is_asked_for_again_and_run_once(llm):
         _searched("It's Labour's.", _tool("control_playback", use_id="t3", action="pause"))])
     result = llm.process_query("pause the music and tell me who holds Bristol Central")
     assert result["actions"] == [Action("control_playback", {"action": "pause"}, from_model=True)]
-    assert result["response"] == "It's Labour's."
+    # Marked as looked up, so that it's said as well as what the pause says.
+    assert (result["response"], result["looked_up"]) == ("It's Labour's.", True)
     # Nothing of the first response goes with the second request, or into the history.
     assert llm.client.requests[1]["messages"] == llm.client.requests[0]["messages"]
     assert llm.history[-1]["tools"] == [("control_playback", {"action": "pause"})]
@@ -882,6 +887,19 @@ def test_a_read_called_beside_a_look_up_is_made_once():
     # Reading during it, the search is still attached and still waited for longer.
     assert "web_search" in _names(llm.client.requests[2])
     assert llm.client.options == [{"timeout": llm.search_timeout}] * 2
+
+
+def test_only_the_words_of_what_was_searched_are_said_before_the_answer_to_a_read():
+    # What Claude says as it goes to read something is about the reading.
+    llm = _reader()
+    llm.client = FakeClient([_reply("", _tool("look_up")),
+                             _reply("I'll check the sunset first.", _tool("home_status", use_id="t2", about="sunset")),
+                             # One searched for in two parts is one answer, whichever part its words come in.
+                             _searched("Now the rest.", stop_reason="pause_turn"),
+                             _reply("6:10 PM in Lisbon.", _tool("home_status", use_id="t3", about="sunset")),
+                             _reply("5:52 PM here.")])
+    result = llm.process_query("when's sunset here and in Lisbon", read=lambda action: SUNSET)
+    assert result["response"] == "6:10 PM in Lisbon. 5:52 PM here."
 
 
 def test_headlines_read_before_a_look_up_go_with_the_search():
@@ -1196,9 +1214,11 @@ def test_the_news_is_marked():
                              _reply("", _tool("look_up")), _searched("It's sunny."),
                              _reply("", _tool("home_status", about="sunset")), _reply("5:52 PM."),
                              _reply("Paris.")])
-    marked = [llm.process_query(said, read=lambda action: HEADLINES)["news"] for said in (
+    results = [llm.process_query(said, read=lambda action: HEADLINES) for said in (
         "what's the news", "tell me more", "is it sunny in Lisbon", "when's sunset", "what's the capital of France")]
-    assert marked == [True, True, False, False, False]
+    assert [result["news"] for result in results] == [True, True, False, False, False]
+    # And that its words are an answer, to be said whatever else is.
+    assert [result["looked_up"] for result in results] == [True, True, True, False, False]
 
 
 # History
@@ -1856,7 +1876,7 @@ def test_usage_failure_does_not_break_reply():
     llm = LLMHandler(api_key=None, usage=Broken())
     llm.client = FakeClient([_reply("It's 7:36 PM."), _reply("It's 7:37 PM.")])
     assert llm.process_query("what time is it") == {"response": "It's 7:36 PM.", "actions": [], "success": True,
-                                                    "news": False}
+                                                    "looked_up": False, "news": False}
     assert llm.process_query("and now")["response"] == "It's 7:37 PM."
 
 

@@ -343,8 +343,8 @@ class ActionResult:
         return cls(ok, say, understood=not reply.get("not_understood"), **kept)
 
 
-def confirm(results: List[ActionResult], chime_enabled: bool = True,
-            fallback: Optional[str] = None) -> Tuple[List[Tuple[str, str]], List[str]]:
+def confirm(results: List[ActionResult], chime_enabled: bool = True, fallback: Optional[str] = None,
+            answer: Optional[str] = None) -> Tuple[List[Tuple[str, str]], List[str]]:
     """
     Works out how the actions a request ran should be confirmed to the user.
 
@@ -360,6 +360,9 @@ def confirm(results: List[ActionResult], chime_enabled: bool = True,
             action which would have chimed says its message instead.
         fallback: Said for an action which needs words but didn't give any - the
             model's own reply.
+        answer: That reply again when it's what the user asked to know - who holds a seat,
+            looked up as the music was paused - and so is said first, whatever the
+            actions say or don't. None when it's only about what the actions do.
 
     Returns:
         Tuple of (sounds, messages). sounds are (file name, volume category) pairs
@@ -369,10 +372,16 @@ def confirm(results: List[ActionResult], chime_enabled: bool = True,
     sounds, messages = [], []
     notes = [result.say for result in results if result.confirm == "note" and result.say]
     others = [result for result in results if result.confirm != "note"]
-    # Only notes - something remembered while answering a question - so the answer
-    # itself is said first, unless it's only the "Okay." which goes with a tool call.
-    if not others and fallback and not bare_acknowledgement(fallback):
-        messages.append(fallback)
+    # Only notes - something remembered while answering a question - so the model's
+    # reply is an answer too.
+    if not others:
+        answer = answer or fallback
+    # Unless it's only the "Okay." which goes with a tool call.
+    answered = []
+    if answer and not bare_acknowledgement(answer):
+        messages.append(answer)
+        # The model may have put what an action says in it, which is then said already.
+        answered = re.split(r"(?<=[.!?])\s+", answer)
     for result in others:
         sound = None
         if result.ok and result.confirm in ("music", "later"):
@@ -388,7 +397,7 @@ def confirm(results: List[ActionResult], chime_enabled: bool = True,
             continue
 
         message = result.say or fallback
-        if message and message not in messages:
+        if message and message not in messages and message not in answered:
             messages.append(message)
     # Not said twice when the model has already said it - "Congratulations on the new
     # job! I'll remember that." was followed by another "I'll remember that."

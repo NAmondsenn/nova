@@ -478,8 +478,10 @@ class Conversation:
 
         # An action either confirms itself - the music changing, or a sound - or has
         # its message said in place of the model's own reply, which for a tool call is
-        # usually just "Okay.". See confirm().
-        sounds, messages = confirm(action_results, self.chime_enabled, fallback=response_text)
+        # usually just "Okay." - but not in place of what was looked up, which nothing
+        # else would say. See confirm().
+        sounds, messages = confirm(action_results, self.chime_enabled, fallback=response_text,
+                                   answer=response_text if result.get("looked_up") else None)
         if action_results:
             response_text = " ".join(messages)
         after = [r.after_said for r in action_results if r.ok and r.after_said]
