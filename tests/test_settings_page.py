@@ -5514,6 +5514,27 @@ def test_server_addresses_are_changed_only_at_the_tailscale_address(npm, files, 
     assert status == 200 and json.loads(said)["success"]
 
 
+@pytest.mark.parametrize("change", [{"updates.follow": "every_change"}, {"updates.follow": "releases"},
+                                    {"ntfy.quiet_from": "22:00", "Updates.Follow ": "every_change"}])
+def test_what_updates_follow_is_changed_only_at_the_tailscale_address(npm, files, change):
+    # Through NPM the only proof is the page's password: whoever had it could otherwise have
+    # Nova bring in unfinished code at the next update.
+    token = npm.logins.make()
+    status, _, said = _through_npm(npm, "/api/settings", {"changes": change}, cookie=token, X_Nova="page")
+    assert (status, json.loads(said)) == (403, {
+        "success": False, "message": "What updates follow is changed at the page's Tailscale address."})
+    assert not (files / "config.yaml").exists()
+    # It's still shown there, as the line under Update Nova says what an update brings.
+    state = json.loads(_through_npm(npm, "/api/state", cookie=token)[2])
+    assert "updates.follow" in [setting["key"] for setting in state["settings"]]
+    # The rest of Updates is saved there as before, and this at the Tailscale address.
+    status, _, said = _through_npm(npm, "/api/settings", {"changes": {"updates.idle_wait_minutes": 5}}, cookie=token,
+                                   X_Nova="page")
+    assert status == 200 and json.loads(said)["success"]
+    status, _, said = _ask(npm, "/api/settings", {"changes": {"updates.follow": "releases"}}, X_Nova="page")
+    assert status == 200 and json.loads(said)["success"]
+
+
 def test_spotifys_redirect_address_is_one_of_the_keys_saved_and_never_shown_back(files, caplog):
     # A brain set up by hand had no way to give it but a file: two sentences sent the reader there.
     page = _page()

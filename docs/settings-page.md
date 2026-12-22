@@ -97,6 +97,7 @@ A login lasts 30 days on that device. After five wrong passwords in a row a devi
 - Approvals: passkeys, which computers may approve, the approval settings, and where your phone's approval requests go (the ntfy server and the phone's topic).
 - Adding or removing a satellite, giving one a new password, and the Set-up section.
 - The addresses Nova sends a key to (Home Assistant's, Navidrome's, SoulSync's, MQTT's and ntfy's), the plans vault's address, this page's own address, and Spotify's redirect address.
+- "Updates follow", which says whether an update brings releases or every change. Update Nova itself works there.
 
 Everything else can be changed there, keys included, so treat the page password as you would the keys.
 
