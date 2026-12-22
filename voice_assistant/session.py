@@ -2245,9 +2245,10 @@ class Session:
 
         Args:
             feed: The AudioFeed of what the user says, as the satellite sends it.
-            follow_up: True when the assistant has just asked the user a question
-                       and is listening for the answer, which allows a little
-                       longer to start speaking than a fresh request does.
+            follow_up: True when the assistant has just asked the user a question, or
+                       given the news, and is listening for the answer or for more,
+                       which allows a little longer to start speaking than a fresh
+                       request does.
             timeline: The Timeline to mark each stage on. The caller saves it.
             pre_roll: How many samples at the start of the feed are from before the
                 wake word, as the satellite said - or None, when audio.pre_roll's
@@ -2600,7 +2601,8 @@ class Session:
 
         Args:
             text: What the user said or typed.
-            follow_up: True when it answers a question the assistant just asked.
+            follow_up: True when it answers a question the assistant just asked, or is said
+                after the news.
             timeline: The Timeline to mark each stage on.
             cut_short: True when the recording ran to its limit with the user still talking, so
                 text is only the start of what they said: CUT_SHORT is said in front of the reply,
@@ -2638,8 +2640,8 @@ class Session:
                 self.actions.turn_conversation = None
 
         if reply.listen_again:
-            # Known to be a question before it's said, so an answer typed back while it
-            # is - a long one - still counts.
+            # Known to be a question, or the news, before it's said, so an answer typed back
+            # while it is - a long one - still counts.
             self._open_answer()
         for sound, category in reply.sounds:
             self._play_sound(sound, volume=self.volume.get(category))
