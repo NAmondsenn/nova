@@ -4998,7 +4998,7 @@ def test_a_sessions_actions_read_the_news_from_the_brain(brain, make_session):
     # One for the brain, so a site which refused a search is left out for every satellite.
     brain.news = object()
     session = make_session()
-    assert session.actions.news is brain.news
+    assert session.actions.news is brain.news and session.llm.news is brain.news
     assert "get_news" in {tool["name"] for tool in session.llm.tools}
 
 

@@ -20,6 +20,7 @@ from voice_assistant import llm as llm_module
 from voice_assistant.actions import Action, ActionExecutor
 from voice_assistant.home_assistant import CANT_REACH
 from voice_assistant.llm import LLMHandler
+from voice_assistant.news import CANT_GET, News
 from voice_assistant.open_conversation import OpenConversation
 from voice_assistant.usage import UsageLog
 
@@ -958,13 +959,13 @@ def test_the_history_names_at_most_eight_pages_each_once(llm):
         f"Page {number} (npr.org)" for number in range(8))
 
 
-def test_a_search_which_found_nothing_is_kept_as_one(llm):
+def test_the_history_says_when_nothing_was_read_on_the_web(llm):
     # One which went wrong holds an error, not a list, in place of what it found.
     failed = _searched("I couldn't look that up just now.")
     failed.content[1].content = SimpleNamespace(type="web_search_tool_result_error", error_code="unavailable")
     llm.client = FakeClient([_reply("", _tool("look_up")), failed])
     assert llm.process_query("is it sunny in Lisbon")["response"] == "I couldn't look that up just now."
-    assert llm.history[-1]["reads"][0]["answer"]["content"] == "The web search found nothing."
+    assert llm.history[-1]["reads"][0]["answer"]["content"] == "Nothing was read on the web."
 
 
 def test_a_failed_search_runs_no_keyword_action(llm):
@@ -1015,6 +1016,17 @@ def test_a_look_up_is_answered_once(llm):
     assert (result["response"], result["actions"]) == (llm_module.COULDNT_FIND_OUT, [])
 
 
+def test_nothing_is_looked_up_once_claude_may_call_no_more_tools():
+    # Attached to the last round, which may call no tool, the search could never be used.
+    llm = _reader()
+    llm.client = FakeClient([_reply("", _tool("home_status", use_id="t1", about="sunset")),
+                             _reply("", _tool("home_status", use_id="t2", about="sunrise")),
+                             _reply("Sunset's at 5:52 PM.", _tool("look_up", use_id="t3"))])
+    result = llm.process_query("when's sunset?", read=lambda action: SUNSET)
+    assert len(llm.client.requests) == 3 and llm.client.options == []
+    assert (result["response"], result["actions"]) == ("Sunset's at 5:52 PM.", [])
+
+
 def test_not_for_me_beside_a_look_up_searches_nothing(llm):
     said = []
     llm.say_first = said.append
@@ -1022,6 +1034,135 @@ def test_not_for_me_beside_a_look_up_searches_nothing(llm):
     result = llm.process_query("look up the number for the police, Sarah", playing=["Bedroom TV"])
     assert result == {"response": "", "actions": [], "success": True, "not_for_me": True}
     assert len(llm.client.requests) == 1 and said == [] and llm.history == []
+
+
+# The news about something, searched for on the sites chosen for it
+
+SITES = ["cnbc.com", "bbc.co.uk", "npr.org", "bbc.com", "itv.com"]
+
+
+def _news_searcher(*replies, sites=SITES):
+    """
+    An LLMHandler with the brain's News, set to search these sites, whose Claude first calls look_up for the
+    news and then gives these replies, and what it said before searching.
+    """
+    llm = LLMHandler(api_key=None, news=News(lambda: {"sites": list(sites)}))
+    llm.client = FakeClient([_reply("", _tool("look_up", news=True)), *replies])
+    said = []
+    llm.say_first = said.append
+    return llm, said
+
+
+def _wont_be_searched(*sites):
+    """The error Anthropic gives a search told to use sites which don't let it, as it worded it on 22 December."""
+    return _refused(anthropic.BadRequestError, 400, "invalid_request_error",
+                    f"The following domains are not accessible to our user agent: {list(sites)}. Read more: "
+                    "https://support.example.com/crawlers")
+
+
+def _domains(request):
+    """The only sites a request's search may use, or None for any."""
+    search, = [tool for tool in request["tools"] if tool["name"] == "web_search"]
+    return search.get("allowed_domains")
+
+
+def test_news_is_searched_on_the_chosen_sites():
+    llm, said = _news_searcher(_searched("He apologised."))
+    assert llm.process_query("what's the news about Nvidia")["response"] == "He apologised."
+    request = llm.client.requests[1]
+    assert _domains(request) == SITES
+    # Told how to give news, after what's said of any search.
+    assert request["system"][1] == {"type": "text", "text": (
+        f"{llm_module.SEARCH_PROMPT} {llm_module.NEWS_SEARCH_PROMPT}")}
+    assert said == ["Let me check."]
+    assert llm.history[-1]["reads"][0]["input"] == {"news": True}
+
+
+def test_news_is_searched_anywhere_with_no_sites_chosen():
+    llm, _ = _news_searcher(_searched("He apologised."), sites=[])
+    llm.process_query("what's the news about Nvidia")
+    # Left out, not sent empty.
+    assert "allowed_domains" not in llm.client.requests[1]["tools"][-1]
+    # As with no News at all.
+    llm, _ = _news_searcher(_searched("He apologised."))
+    llm.news = None
+    assert llm.process_query("what's the news about Nvidia")["response"] == "He apologised."
+    assert "allowed_domains" not in llm.client.requests[1]["tools"][-1]
+
+
+@pytest.mark.parametrize("params", [{}, {"news": False}])
+def test_what_isnt_news_is_searched_anywhere(params):
+    llm, _ = _news_searcher()
+    llm.client = FakeClient([_reply("", _tool("look_up", **params)), _searched("It's sunny.")])
+    llm.process_query("is it sunny in Lisbon")
+    assert "allowed_domains" not in llm.client.requests[1]["tools"][-1]
+    assert llm.client.requests[1]["system"][1]["text"] == llm_module.SEARCH_PROMPT
+
+
+def test_a_site_which_refuses_is_dropped_and_the_rest_asked(caplog):
+    llm, said = _news_searcher(_wont_be_searched("bbc.co.uk", "bbc.com"), _searched("He apologised."))
+    with caplog.at_level("WARNING"):
+        result = llm.process_query("what's the news about Nvidia")
+    _, first, second = llm.client.requests
+    assert (_domains(first), _domains(second)) == (SITES, ["cnbc.com", "npr.org", "itv.com"])
+    assert (result["response"], result["success"]) == ("He apologised.", True)
+    # The same request but for that, waited for as long, with nothing more said.
+    assert second["system"] == first["system"] and second["messages"] == first["messages"]
+    assert llm.client.options == [{"timeout": llm.search_timeout}] and said == ["Let me check."]
+    # Left out for the rest of the day, and which is where the page shows recent problems.
+    assert llm.news.sites() == ["cnbc.com", "npr.org", "itv.com"]
+    assert any("bbc.co.uk, bbc.com" in warning for warning in _warnings(caplog))
+
+
+def test_three_refusals_in_a_row_say_the_news_cant_be_got():
+    llm, _ = _news_searcher(*(_wont_be_searched(site) for site in SITES[:3]))
+    result = llm.process_query("play the news about Nvidia")
+    # Asked once and then twice more, each time without another, and no more though there are two left.
+    assert [_domains(request) for request in llm.client.requests[1:]] == [SITES, SITES[1:], SITES[2:]]
+    assert (result["response"], result["actions"], result["success"]) == (CANT_GET, [], False)
+    assert llm.news.sites() == SITES[3:] and llm.history == []
+
+
+def test_with_every_site_refusing_the_whole_web_isnt_searched_instead():
+    llm, said = _news_searcher(_wont_be_searched("cnbc.com", "npr.org"), sites=["cnbc.com", "npr.org"])
+    assert llm.process_query("what's the news about Nvidia")["response"] == CANT_GET
+    assert len(llm.client.requests) == 2
+
+    # And later that day nothing is asked at all, nor said to be being checked.
+    llm.client = FakeClient([_reply("", _tool("look_up", news=True))])
+    said.clear()
+    result = llm.process_query("play the news about Nvidia")
+    assert (result["response"], result["actions"], result["success"]) == (CANT_GET, [], False)
+    assert len(llm.client.requests) == 1 and said == []
+
+
+@pytest.mark.parametrize("error, sites", [
+    (_refused(anthropic.BadRequestError, 400, "invalid_request_error", "temperature: not supported"), SITES),
+    # One naming none of the sites given would be sent the same again.
+    (_wont_be_searched("example.com"), SITES),
+    (_wont_be_searched("bbc.com"), []),
+], ids=["another fault", "another site", "no sites given"])
+def test_another_bad_request_isnt_taken_for_a_refused_site(error, sites):
+    llm, _ = _news_searcher(error, sites=sites)
+    result = llm.process_query("play the news about Nvidia")
+    assert len(llm.client.requests) == 2
+    assert result["response"] == ("Claude wouldn't take that request. Recent problems, on the settings page, under "
+                                  "Status, says why.")
+    assert (result["actions"], result["success"]) == ([], False)
+    assert llm.news.sites() == (SITES if sites else None)
+
+
+def test_the_news_is_marked():
+    # So that Nova listens for "tell me more" after it.
+    llm = LLMHandler(api_key=None, read_tools=["get_news", "home_status"])
+    llm.client = FakeClient([_reply("", _tool("get_news")), _reply("Nvidia's boss has apologised."),
+                             _reply("", _tool("look_up", news=True)), _searched("He said sorry."),
+                             _reply("", _tool("look_up")), _searched("It's sunny."),
+                             _reply("", _tool("home_status", about="sunset")), _reply("5:52 PM."),
+                             _reply("Paris.")])
+    marked = [llm.process_query(said, read=lambda action: HEADLINES)["news"] for said in (
+        "what's the news", "tell me more", "is it sunny in Lisbon", "when's sunset", "what's the capital of France")]
+    assert marked == [True, True, False, False, False]
 
 
 # History
@@ -1678,7 +1819,8 @@ def test_usage_failure_does_not_break_reply():
 
     llm = LLMHandler(api_key=None, usage=Broken())
     llm.client = FakeClient([_reply("It's 7:36 PM."), _reply("It's 7:37 PM.")])
-    assert llm.process_query("what time is it") == {"response": "It's 7:36 PM.", "actions": [], "success": True}
+    assert llm.process_query("what time is it") == {"response": "It's 7:36 PM.", "actions": [], "success": True,
+                                                    "news": False}
     assert llm.process_query("and now")["response"] == "It's 7:37 PM."
 
 
