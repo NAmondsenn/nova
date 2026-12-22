@@ -4,8 +4,8 @@ Wake Word Detector Test
 Listens and counts the amount of wake word detections,
 until the user stops the test using Ctrl + C.
 
-Useful for tuning the sensitivity, too many missed activations would mean
-the sensitivity is too low, too many false positives means it's too high.
+Useful for tuning the sensitivity, which is the bar a wake word's score has to
+reach: raise it if Nova wakes when nobody said it, lower it if it misses you.
 """
 
 import argparse

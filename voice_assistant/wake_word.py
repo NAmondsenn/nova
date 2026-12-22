@@ -109,8 +109,8 @@ class WakeWordDetector:
         # Whether what's listened for is the stand-in, not the wake word that was asked for -
         # said to the brain, for the settings page to say so.
         self.stand_in = False
-        # A model of the user's own is trained separately and copied in by hand (see the
-        # README), and is what loads whenever it's there. Without one, a stock wake word
+        # A model of the user's own is trained separately and copied in by hand (see
+        # docs/wake-word.md), and is what loads whenever it's there. Without one, a stock wake word
         # is openWakeWord's own model, loaded by its bare name, which is also the name it
         # scores under. Only a wake word with neither has "Hey Jarvis" stand in for it - a
         # satellite which didn't start at all would be far worse.
