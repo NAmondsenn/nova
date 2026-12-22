@@ -36,6 +36,10 @@ None of this section has been run yet. Each check is one machine set up from its
 - **I8. Removing a Pi**: `bash uninstall.sh` on the Pi. Answer `y` when it asks to put the shared sound settings back: `/etc/asound.conf` is as it was before Nova, or gone if there was none. The settings page still lists the satellite until you press Remove beside it. *What proves it:* by hand only. Not yet run.
 - **I9. Removing a PC**: Windows' Installed apps, Nova, Uninstall. It ends "Nova is removed from this PC." and tells you to press Remove beside it on the settings page. *What proves it:* GitHub's Installers workflow, job `windows-install`, runs the uninstaller; the Installed apps route is by hand only. Not yet run.
 - **I10. Removing a Mac**: `bash scripts/mac/uninstall.sh`. It ends "Nova is removed from this Mac." and tells you to press Remove beside it on the settings page; Login Items and Privacy and Security hold no Nova. *What proves it:* GitHub's Installers workflow, job `mac-install`, runs the uninstaller; macOS's own lists are by hand only. Not yet run.
+- **I11. An install from 0.9**: press Update Nova, then go through "If you are updating from 0.9" in the [changelog](../CHANGELOG.md), line by line, on each kind of machine you have. *What proves it:* by hand only. Not yet run.
+- **I12. Home Assistant, music and plans, each from its page alone**: [Home Assistant](home-assistant.md) with "Nova as devices", [Navidrome](music.md), [football](football.md) and [plans](what-it-can-do.md#plans). Each page's "How to tell it worked" is what you see. *What proves it:* by hand only. Not yet run.
+- **I13. Moving the brain** to another machine, as [updating and removing](updating-and-removing.md#moving-the-brain-to-another-machine) says, with a satellite and a passkey: both work afterwards with nothing changed on them. *What proves it:* by hand only. Not yet run.
+- **I14. What leaves the network**: record which outside hosts a brain talks to through set-up, one everyday command, one request to Claude and one press of Update Nova: [the privacy page](privacy.md#what-leaves-your-network) names every one. *What proves it:* by hand only. Not yet run.
 
 ## At a satellite with a wake word
 
@@ -50,6 +54,7 @@ At a Pi, or any satellite that listens for its wake word. The examples say "Hey 
 - **S7.** **Sound** "Hey Nova, remind me in two minutes to drink water": later, "This is a reminder: drink water". Ask something between its rounds: the answer ends "Want me to turn it off?", and "yes" turns it off. "Remind me at" a time a few minutes ahead goes off at that minute. "Hey Nova, set a reminder", then answer its question without the wake word.
 - **S8.** **Sound** If Home Assistant sees a media player in the satellite's room: with a video playing on it, the brain's log says the satellite's wake word "needs 0.75", and once it stops, "0.5" (the defaults). While it plays, "Hey Nova, what time is it?" is still answered.
 - **S9.** "Hey Nova" is heard over music Nova plays (M2). Over Nova's own voice it is heard only with a microphone whose clock keeps time with the speaker's: one device that is both, or a microphone with its own echo cancelling. `scripts/manual/measure_cut_in.py` tells you which you have (see "The manual scripts"). With a separate USB microphone and speaker it may not be heard over a reply: that is known, not a fault of the release.
+- **S10.** **Sound** **Restarts** the Pi's satellite. Give a Pi a wake word it has no model for, as [the wake word](wake-word.md#changing-the-wake-word-later) says: its row under Satellites says "Hey Jarvis" is standing in, and "Hey Jarvis" wakes it. Put your own back afterwards.
 
 ## Music
 
@@ -127,7 +132,7 @@ These need a passkey added under Approvals, and buzz your phone.
 ## The pages
 
 - **P1.** On a phone, open the settings page: a list in four groups. Tap a row: that section opens, and the phone's back gesture returns to the list. Change a setting in two sections: the bar says "2 changes not saved yet.", and one Save keeps both: "Saved. It's used straight away." Search for "mute": the microphone's switch is found under Satellites. Search for "zzzz": "Nothing on this page matches that."
-- **P2.** If the page has a public address: open it there. It asks for the page password, refuses a wrong one, and lets you in with the right one. Approvals can't be changed there.
+- **P2.** If the page has a public address: open it there. It asks for the page password, refuses a wrong one, and lets you in with the right one. Approvals, satellites, the servers' addresses, the vault's address and the page's own address can't be changed there.
 - **P3.** If plans are set up: on the settings page, under Plans, Open your plans. Your plans are listed newest first, a plan opens drawn with its headings and lists, and the page's "Nova" goes back. With plans switched off, the list says "Writing up plans is switched off on the settings page, under Plans."
 
 If you have a clock display, go through "What you should see" on [the clock display's page](clock-display.md#what-you-should-see) too.
