@@ -2,7 +2,7 @@
 
 22 December 2026 · Status: In use · Agreed with the user in chat
 
-**Context.** The user said Nova "just doesn't feel that smart". Asked something it needed the web for, it said it couldn't. The search was offered to Claude only when the words held one of ten phrases, and otherwise Claude was told it had no internet access, so "What's in the news today?" had none of them. For the news the user wants what is going on in the world: the big stories, briefly, with no filler. For a topic, what happened and who said what. Then more about any headline.
+**Context.** The user said Nova "just doesn't feel that smart". Asked something it needed the web for, it said it couldn't. The search was offered to Claude only when the words held one of ten set phrases, and "What's in the news today?" held none of them. Without the search Claude was told it had no internet access, so it said it couldn't. For the news the user wants what is going on in the world: the big stories, briefly, with no filler. For a topic, what happened and who said what. Then more about any headline.
 
 **What was tried,** on 22 December 2026, with Nova's own model.
 
