@@ -7968,7 +7968,7 @@ def test_an_install_refused_is_noted_and_reported(brain, make, updates, tmp_path
 
 
 def test_an_install_which_breaks_is_reported_and_the_next_can_go(brain, make, updates, caplog):
-    updatable(brain, make)
+    made = updatable(brain, make)
     updates.refuse = RuntimeError("disk on fire")
     send_update(brain, NEW, archive_of(100), update_id="u1")
     assert wait_for(lambda: results(brain))
@@ -7976,6 +7976,8 @@ def test_an_install_which_breaks_is_reported_and_the_next_can_go(brain, make, up
     assert result["version"] == NEW and result["ok"] is False and "RuntimeError" in result["error"]
     assert "disk on fire" in caplog.text
     updates.refuse = None
+    # The brain is told a moment before the satellite is ready for another.
+    assert wait_for(lambda: not made._installing)
     send_update(brain, NEWER, archive_of(100), update_id="u2", retry=True)
     assert wait_for(lambda: len(updates) == 2)
 
