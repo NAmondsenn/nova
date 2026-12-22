@@ -159,8 +159,10 @@ NEWS_SEARCH_PROMPT = (
 HELD = "The user has already been told that this is done."
 
 # But for what would use the answer before this one, as Claude called it without the words - see
-# ActionExecutor.last_answer_tools. It isn't held.
-NOT_SENT = "Not sent yet. Once you have the answer, call this again with the words to send."
+# ActionExecutor.last_answer_tools. It isn't held. That answer may be the one the user meant all the same: "send that to
+# my phone, and is the lamp on?"
+NOT_SENT = ("Not sent yet. Call this again with the words to send: the answer once you have it, or what you said before "
+            "if that's what they meant.")
 
 # What every request ends its instructions with once something is held. In the answer above alone, Claude still
 # said what it had done half the time, for the user to hear twice.

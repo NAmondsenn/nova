@@ -2682,7 +2682,8 @@ def test_what_goes_to_the_phone_is_the_answer_and_not_the_one_before_it(finding_
     assert actions.params[-1] == {"text": NEWS}
     first, second = llm.client.requests
     assert [answer["content"] for answer in second["messages"][-1]["content"]] == [
-        "## BBC", "Not sent yet. Once you have the answer, call this again with the words to send."]
+        "## BBC", "Not sent yet. Call this again with the words to send: the answer once you have it, or what you said before "
+        "if that's what they meant."]
     # Nothing is held, so nothing is said to be done.
     assert second["system"] == first["system"]
 
