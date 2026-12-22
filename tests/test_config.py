@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -843,6 +844,15 @@ def test_the_take_back_message_always_ends_its_sentence(tmp_path):
         assert not [line for line in run.stderr.splitlines() if line.rstrip().endswith(":")], run.stderr
 
 
+def _says_started_and_waits(fd):
+    """
+    A command which says "started" on fd and waits, in one process. A shell which says it and then starts a
+    sleep loses a signal that lands between the two, now and then, and the test would wait out the sleep.
+    """
+    return (f"{shlex.quote(sys.executable)} -c 'import os, signal, time; signal.signal(signal.SIGINT, signal.SIG_DFL); "
+            f"os.write({fd}, b\"started\\n\"); time.sleep(30)'")
+
+
 @pytest.mark.parametrize("sig, status", [(signal.SIGHUP, 129), (signal.SIGINT, 130), (signal.SIGTERM, 143)],
                          ids=["hangup", "interrupt", "terminate"])
 def test_an_update_cut_off_mid_step_takes_the_new_code_back_out(tmp_path, sig, status):
@@ -850,7 +860,7 @@ def test_an_update_cut_off_mid_step_takes_the_new_code_back_out(tmp_path, sig, s
     # signals its whole group, and bash waits for the step in the foreground before it
     # runs a trap, so signalling bash alone would only wait out the sleep.
     clone, before, git = _updated_clone(tmp_path)
-    proc = _run_steps(tmp_path, "bash -c 'echo started; sleep 30'", clone, updated_from=before, wait_for="started")
+    proc = _run_steps(tmp_path, _says_started_and_waits(1), clone, updated_from=before, wait_for="started")
     try:
         assert os.getpgid(proc.pid) == proc.pid
         os.killpg(proc.pid, sig)
@@ -877,7 +887,7 @@ def test_an_update_cut_off_during_the_settings_check_takes_the_new_code_back_out
     clone, before, git = _updated_clone(tmp_path)
     # The check keeps what Python says to itself, so the stand-in says it has started on
     # a copy of the script's own stdout.
-    python = _stand_in_python(tmp_path, "echo started >&3\nsleep 30")
+    python = _stand_in_python(tmp_path, "exec " + _says_started_and_waits(3))
     proc = _run_steps(tmp_path, "exec 3>&1\nsettings_check || exit 1", clone, updated_from=before,
                       wait_for="started", python=python)
     try:
