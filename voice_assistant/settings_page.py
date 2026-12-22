@@ -300,7 +300,8 @@ PLANNING_PRICE_BOXES = {("usage", "bigger_input_price"): 0, ("usage", "bigger_ou
 PLANNING_PRICE_IN_USE = ("Nova uses ${price:.2f}, Anthropic's list price for the chosen planning model on {taken}. "
                          "This box is used only for a model Nova has no price for.")
 NO_VOICE_CHECK = ("No connected satellite has a trained voice check, so this does nothing yet and any voice can "
-                  "wake Nova. One is trained on the satellite, from recordings of you saying its wake word.")
+                  "wake Nova. One is trained on the satellite, from recordings of you saying its wake "
+                  "word: the wake-word guide says how.")
 
 # The keys, and what each is for. Claude's can be under an older name too.
 KEYS = [("ANTHROPIC_API_KEY", "Claude"), ("HA_TOKEN", "Home Assistant (an administrator's token)"),

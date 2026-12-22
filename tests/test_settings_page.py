@@ -2994,7 +2994,8 @@ def _voice_check_note(*sessions):
 def test_the_voice_check_setting_says_when_no_connected_satellite_has_a_check(files):
     # The setting read as a running check on an install which has none, where any voice wakes Nova.
     note = ("No connected satellite has a trained voice check, so this does nothing yet and any voice can wake "
-            "Nova. One is trained on the satellite, from recordings of you saying its wake word.")
+            "Nova. One is trained on the satellite, from recordings of you saying its wake "
+            "word: the wake-word guide says how.")
     assert _voice_check_note(FakeSession(checks_voice=False)) == note
     assert _voice_check_note(FakeSession(checks_voice=False), FakeSession(push_to_talk=True)) == note
     # Nor has a computer on its own, or nothing at all.
