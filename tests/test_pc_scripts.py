@@ -369,17 +369,22 @@ def test_the_helper_and_the_stop_change_no_task():
         assert "runas" not in code.lower()
 
 
-def test_the_documented_removal_unregisters_every_task_the_install_registers():
-    with open(os.path.join(ROOT, "docs", "updating-and-removing.md"), encoding="utf-8") as file:
-        removal = [line for line in file.read().splitlines() if "Unregister-ScheduledTask" in line]
-    assert len(removal) == 1
-    steps = removal[0][removal[0].index("To remove it"):]
-    tasks = re.findall(r"Register-ScheduledTask -TaskName '([^']+)'", "\n".join(statements(read(INSTALL))))
-    assert sorted(tasks) == ["Nova satellite", "Nova start", "Nova update"]
-    for task in tasks:
-        assert f"'{task}'" in steps
-    # The tasks are an administrator's session's, so removing them takes one too.
-    assert "administrator's PowerShell" in steps
+def test_the_pcs_page_installs_and_removes_with_the_scripts_which_are_there():
+    """
+    The page gave a removal by hand, three tasks unregistered in an administrator's PowerShell,
+    which an install made without an administrator never needs. It names the installer and the
+    uninstaller instead, each by the line its own header gives; that the uninstaller removes
+    every task the install registers is held further down.
+    """
+    from voice_assistant import update_install
+
+    with open(os.path.join(ROOT, "docs", "install", "pc.md"), encoding="utf-8") as file:
+        page = file.read()
+    removal = "powershell -ExecutionPolicy Bypass -File scripts\\windows\\uninstall.ps1"
+    assert update_install.PC_INSTALLER in page and update_install.PC_INSTALLER in read(SETUP)
+    assert removal in page and removal in read(UNINSTALL)
+    # Nothing by hand, and nothing as an administrator: the uninstaller names the one line where it is needed.
+    assert "Unregister-ScheduledTask" not in page
 
 
 def test_the_helper_snapshots_before_it_installs():
