@@ -938,14 +938,17 @@ class Football:
 
         Returns:
             Its entries, which are split on commas, each without the spaces round it - and none empty.
+            There are none in a box nobody has typed in yet, which Home Assistant calls "unknown".
 
         Raises:
             FootballUnavailable: With CANT_GET if the box is unavailable, which is Home Assistant's word
                 for a box it can't read and not a team to keep; or as _state says.
         """
         text = self._state(FOOTBALL_BOX).get("state")
-        if not isinstance(text, str) or text in ("unavailable", "unknown"):
+        if not isinstance(text, str) or text == "unavailable":
             raise _cant_get(f"the teams box is {text!r}", logging.WARNING)
+        if text == "unknown":
+            return []
         return [entry.strip() for entry in text.split(",") if entry.strip()]
 
     def _write(self, value: str) -> None:

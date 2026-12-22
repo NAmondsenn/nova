@@ -34,7 +34,7 @@ You need not follow a team to ask about it. Claude answers all of these, from wh
 
 Either usually takes a few seconds, and can take up to a minute while Home Assistant looks the team up. Nova says the full name of the team it found, so you can tell if it is the wrong one.
 
-The list itself is a text box in Home Assistant. The very first team has to be typed there, as the steps say. A name Home Assistant could not find shows under Football on the settings page, where you can remove it.
+The list itself is a text box in Home Assistant, and typing in it there does the same. A name Home Assistant could not find shows under Football on the settings page, where you can remove it.
 
 ## What Nova says by itself
 

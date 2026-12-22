@@ -16,7 +16,7 @@ These files give Home Assistant the football that [Nova's football](../../docs/f
 - An administrator's login to it.
 - A way to edit its files, such as its File editor or Studio Code Server. The folder you want is the one with `configuration.yaml` in it. These steps call it `/config`, though some editors show it as `/homeassistant`.
 - Home Assistant able to reach the internet: `site.api.espn.com`, `site.web.api.espn.com` and `www.bbc.co.uk`.
-- For the last step, Nova [connected to Home Assistant](../../docs/home-assistant.md).
+- To follow and ask by voice, Nova [connected to Home Assistant](../../docs/home-assistant.md).
 
 ## Setting it up
 
@@ -44,11 +44,11 @@ All of this is in Home Assistant.
    The sensor holds every followed team's matches and is written afresh every minute, as much as 14 KB each time, so its history would fill the database with something nobody looks back at. If the file already has a `recorder:` part, add the sensor to its list instead of starting a second one.
 5. Check the configuration, with the button for it on the YAML page of Home Assistant's developer tools. If it finds a mistake it names the file and the line: put that right first.
 6. Restart Home Assistant. Reloading is not enough the first time.
-7. Find "Football teams" among Home Assistant's entities: there are two, a sensor and a text box. Open the box, `input_text.football_teams`, type the teams you follow with commas between them, such as `Liverpool, Arsenal`, and press Enter. **Do this once here, even for one team**: until the box has had something typed in it, Nova cannot add to it.
+7. Follow a team. Say "Hey Nova, follow Liverpool", or type its name under Football on Nova's settings page and press Follow. Without Nova, type it in Home Assistant: find the text box `input_text.football_teams` (called "Football teams", as the sensor is), type the teams with commas between them, such as `Liverpool, Arsenal`, and press Enter.
 
 **How to tell it worked:** within a minute, `sensor.football_teams` says how many teams it found. In the developer tools' list of states, its `teams` attribute has each team with its next matches, `unknown` lists any name that was not found, and there is no `error`.
 
-Then ask Nova about one of the teams: "Hey Nova, when do Liverpool play next?" From here on you can follow teams from Nova: see [Following teams](../../docs/football.md#following-teams).
+Then ask Nova about one of the teams: "Hey Nova, when do Liverpool play next?" [Following teams](../../docs/football.md#following-teams) has the rest.
 
 ## If it does not work
 

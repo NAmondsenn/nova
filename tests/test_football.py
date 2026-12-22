@@ -810,13 +810,20 @@ def test_football_cant_be_got_so_nothing_is_followed():
     (requests.ConnectionError("refused"), "I can't reach Home Assistant right now."),
     (requests.HTTPError("404", response=SimpleNamespace(status_code=404)), "Football needs Home Assistant's football sensor, which isn't set up."),
     ("unavailable", "I can't get football right now."),
-    ("unknown", "I can't get football right now."),
-], ids=["down", "no box", "unavailable", "unknown"])
+], ids=["down", "no box", "unavailable"])
 def test_a_box_which_cant_be_read_is_never_written(how, box, said):
     # "unavailable" is Home Assistant's word for a box it can't read, not a team, so it is never kept in the list.
     home = _home_with_box(box, answer=_asked_of("359", "Arsenal"))
     assert getattr(_football(home), how)("Arsenal") == {"success": False, "message": said}
     assert home.written == []
+
+
+def test_the_first_team_of_all_is_followed_from_nova():
+    # A box nobody has typed in yet is "unknown" to Home Assistant: a new set-up's, and empty, not one it can't read.
+    home = FakeHome({FOOTBALL_TEAMS: _sensor([])}, box="unknown", answer=_asked_of("359", "Arsenal"),
+                    after_write=_shows(ARSENAL))
+    assert _football(home).follow("Arsenal") == {"success": True, "message": "You're now following Arsenal."}
+    assert home.written == ["Arsenal"]
 
 
 @pytest.mark.parametrize("how", ["follow", "unfollow"])
