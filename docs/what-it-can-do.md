@@ -4,7 +4,7 @@ This page lists what you can ask Nova for, area by area, with what each needs an
 
 The examples say "Hey Nova". Yours is the wake word you chose at set-up, and at a PC or a Mac you press the shortcut and then speak, with no wake word. The assistant itself is always called Nova: only the wake word is yours to choose.
 
-Only the first three areas work on a new install with nothing else set up. The rest each need something of yours: the line under each says what.
+An area which needs something of yours, such as Home Assistant or a Google account, says so. The rest work on a new install with nothing else set up.
 
 ## Timers, alarms and reminders
 
@@ -14,7 +14,7 @@ A timer rings until you answer it, for up to ten minutes. A reminder comes back 
 
 ## The time, the date and questions
 
-"What time is it?", "what's the date?", and anything else you would ask an assistant. Questions are answered by Claude. For an answer from the web, ask for one: "look up the latest on the rail strike". A search costs more than a plain answer and can be switched off on [the settings page](settings-page.md), under Claude. Needs nothing beyond the Claude key Nova was set up with.
+"What time is it?", "what's the date?", and anything else you would ask an assistant. Questions are answered by Claude. Nova decides for itself when an answer needs the web, such as a price or something that happened today, and says "Let me check." first. You can also ask outright: "look up the latest on the rail strike", or "search for it". A search costs about a penny, so most questions are answered without one. It can be switched off on [the settings page](settings-page.md), under Claude. Needs nothing beyond the Claude key Nova was set up with.
 
 When Nova asks you something, just answer: there is no need to say "Hey Nova" again.
 
@@ -47,6 +47,20 @@ When Nova asks you something, just answer: there is no need to say "Hey Nova" ag
 ## Football
 
 "When do Liverpool play next?", "what's the Liverpool score?", "follow Arsenal". Nova also says when a team you follow is about to play, scores and finishes. Needs Home Assistant and the football pieces from this repository: see [Football](football.md).
+
+## The news
+
+"What's in the news today?", "what's the news on the election?", "tell me more about the first one."
+
+For the news in general, Nova reads the BBC's, Sky News's and the Guardian's own feeds just then, and tells you the biggest stories in a line each. A story in more than one of them counts for more. It says up to four unless you change it. If no feed answers, Nova says "I couldn't get the news just now." and does not guess from memory.
+
+For news on a topic, Nova says "Let me check." and searches the web, but only on the sites you have listed. Those sites are a list of well-known outlets to begin with, and you can change it. The BBC, Sky News and the Guardian do not allow Anthropic's search to read them, so they are not on that list: a topic is not searched there.
+
+After the news, Nova listens once more without the wake word, so you can ask for more about a headline, such as "tell me more about the first one". A Pi whose microphone has been muted meanwhile does not.
+
+If you switch the web search off, under Claude, Nova can still read the headlines, but it can no longer give the news on a topic or tell you more about a headline. Asked for either, it says that the search is off and where to switch it on.
+
+You can switch each feed off, change how many stories, and change the sites on [the settings page](settings-page.md), under News. Needs nothing beyond the Claude key Nova was set up with.
 
 ## Routines
 
@@ -91,7 +105,7 @@ What is kept, and where:
 Said at a PC or a Mac, or with one named ("open Discord on my PC"):
 
 - **Apps and windows:** "open Discord", "close Discord", "close this", "hide this".
-- **The browser:** "go to bbc.co.uk" opens the page. "Search for train times to York" opens that search in the computer's browser. It does not go to Claude: for a spoken answer say "look up". At a Pi, "search for" is Claude's web search, and "google ..." opens the search on a connected computer from anywhere.
+- **The browser:** "go to bbc.co.uk" opens the page. "Search for train times to York" opens that search in the computer's browser, and does not go to Claude. For a spoken answer just ask the question, or say "look up ...", which is answered aloud here as it is anywhere. "Google ..." and "look up ... on Google" open the search on a connected computer from anywhere. At a Pi, "search for ..." is answered aloud, from the web while the web search is on.
 - **Notes:** "make a note that the bins go out on Tuesday" saves a text file in that computer's Downloads folder.
 
 See [The PC](install/pc.md) and [The Mac](install/mac.md) for the shortcut, the menu and the orb on the screen.

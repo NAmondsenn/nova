@@ -67,6 +67,7 @@ from voice_assistant.music_resume import MusicResume
 from voice_assistant.music_search import Board, MusicSearch
 from voice_assistant.network import home_networks
 from voice_assistant.new_music import NewMusicPlaylist
+from voice_assistant.news import News
 from voice_assistant.notes import NO_NOTES
 from voice_assistant.ntfy import RETOPIC, Ntfy
 from voice_assistant.open_conversation import OpenConversation
@@ -159,11 +160,10 @@ READY_SOUND_WITHIN = 30
 # watchdog.ALLOWANCE, 150 seconds, the same as the Pi had when it ran all of Nova, whose
 # watchdog went quiet as soon as a turn hung, as the microphone was no longer read. That's more
 # than a turn legitimately goes between steps which count as moving - a web search
-# retried once (two lots of llm.search_timeout) after a recording of up to 30 seconds,
-# the most a satellite sends whatever the brain says - while a session between wake
-# words, or playing a reply of any length, moves several times a second. Each of
-# Claude's replies and each step of a routine count as moving too, so a routine of
-# several slow steps fits.
+# retried once (two lots of llm.search_timeout), and whatever Claude reads before it -
+# while a session between wake words, or playing a reply of any length, moves several
+# times a second. Each of Claude's responses and each step of a routine count as moving
+# too, so a look-up in several rounds, or a routine of several slow steps, fits.
 # nova-backend.service's WatchdogSec=60 then restarts the brain within a minute of the
 # watchdog going quiet: three and a half minutes from a session sticking, at most,
 # which its satellite rides out, ringing from its copy.
@@ -488,6 +488,9 @@ class Brain:
         # reading. Its settings are read as they are now, so it needs none to start - see
         # docs/decisions/0014-football.md.
         self.football = Football(self.home, self._football_settings) if self.home else None
+        # Today's headlines, which Claude answers "what's the news?" from. Always made: it needs no Home
+        # Assistant and no key, and starts no thread until it is asked. Its settings are read as they are now.
+        self.news = News(lambda: self.config.section("news"))
         # What it says by itself of a followed team's match, from that same reading. Started by run().
         self.football_watcher = self._make_football_watcher() if self.home else None
         # What SoulSync knows of what the user has listened to, kept as one snapshot which the voice tool

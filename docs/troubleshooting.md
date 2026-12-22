@@ -301,6 +301,15 @@ On the brain, which reads the calendars from Google itself. [The calendar and jo
 - **"I've asked Google for all the journeys I'm allowed this month."** Raise "Most journeys Nova asks Google for in a month" on the settings page, under Journeys, or wait for the month to end.
 - **A journey "to work" goes to the wrong place.** Add a zone called Work in Home Assistant: [Places](calendar-and-journeys.md#places).
 
+## Nova says "I couldn't get the news just now."
+
+Nova never gives the news from memory, so it says this when it has none to give.
+
+- **For the headlines**, none of the feeds switched on could be read. Recent problems has a line for each one which failed, starting "News feed from". Try again in a minute.
+- **For news on a topic**, no feed is read: Nova searches the sites you listed, and every one of them turned the search down, or it was turned down three times in a row. Recent problems names the sites, and Nova doesn't try those again for a day. Add others at "Sites searched for a topic's news" on the settings page, under News, or leave it blank for any site.
+
+If Nova says "No news outlets are switched on.", switch some on there.
+
 ## Nova says "I can't get football right now."
 
 Look at `sensor.football_teams` in Home Assistant. What each thing found there means is in [the football steps](../home-assistant/football/README.md#if-it-does-not-work). [Football](football.md) has the rest.

@@ -30,6 +30,7 @@
     { id: "displays", name: "Clock displays", group: "home", icon: "i-display", starts: ["display."] },
     { id: "journeys", name: "Journeys", group: "daily", icon: "i-car", starts: ["journeys."] },
     { id: "football", name: "Football", group: "daily", icon: "i-football", starts: ["football."] },
+    { id: "news", name: "News", group: "daily", icon: "i-news", starts: ["news."] },
     { id: "calendars", name: "Calendars and lists", group: "daily", icon: "i-calendar", starts: [] },
     { id: "routines", name: "Routines", group: "daily", icon: "i-routine", starts: [] },
     { id: "satellites", name: "Satellites", group: "nova", icon: "i-microphone", starts: ["computer."] },
@@ -287,6 +288,16 @@
     keys: (view) => {
       const keys = view.keys;
       return { text: keys ? `${keys.set} of ${keys.total} set` : "" };
+    },
+    // The outlets the news is read from, as they'd be said aloud.
+    news: (view) => {
+      const news = view.news;
+      if (!news) return { text: "" };
+      const on = [news.bbc && "BBC", news.sky && "Sky News", news.guardian && "the Guardian"].filter(Boolean);
+      if (!on.length) return { text: "No headlines on" };
+      const said = on.length > 1 ? `${on.slice(0, -1).join(", ")} and ${on[on.length - 1]}` : on[0];
+      // "The Guardian" when it's the only one.
+      return { text: said[0].toUpperCase() + said.slice(1) };
     },
     // Everything else is a place to look in, not a state to show.
     else: () => ({ text: "" }),

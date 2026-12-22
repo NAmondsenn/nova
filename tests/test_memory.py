@@ -196,9 +196,9 @@ def test_claude_is_told_what_it_remembers(memory):
     from voice_assistant.llm import LLMHandler
     memory.remember("You work at Tesco.")
     llm = LLMHandler(api_key=None, memory=memory)
-    prompt = llm._system_prompt(False)
+    prompt = llm._system_prompt()
     assert "call remember" in prompt and "You work at Tesco." in prompt
-    assert "What you remember" not in LLMHandler(api_key=None, memory=Memory(path=memory.path + "x"))._system_prompt(False)
+    assert "What you remember" not in LLMHandler(api_key=None, memory=Memory(path=memory.path + "x"))._system_prompt()
 
 
 def test_without_memory_the_tools_arent_offered():
@@ -236,5 +236,5 @@ def test_a_full_memory_isnt_offered_remember_and_claude_is_told_why(memory, monk
     memory.remember("You work at Tesco.")
     offered = {schema["name"] for schema in executor.tool_schemas()}
     assert "remember" not in offered and {"forget", "forget_everything", "list_memories"} <= offered
-    prompt = LLMHandler(api_key=None, memory=memory)._system_prompt(False)
+    prompt = LLMHandler(api_key=None, memory=memory)._system_prompt()
     assert "call remember" not in prompt and "memory is full" in prompt and "You work at Tesco." in prompt

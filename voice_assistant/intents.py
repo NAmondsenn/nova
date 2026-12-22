@@ -496,6 +496,8 @@ class LocalIntents:
         self.satellite = satellite
         self.music_playing = music_playing
         self.plans_ready = plans_ready
+        # The last alert said before the user was given the news here - see news_given.
+        self._alert_before_news = None
         # How the wake word's last word starts a lone word it's been run into - and, for
         # "Nova", how Nemotron heard it so: "Nova, pause." said in one breath was "Novopause.".
         ending = (wake_word.split() or [""])[-1].lower()
@@ -1181,10 +1183,18 @@ class LocalIntents:
     def _notifications(self, found) -> Optional[Dict]:
         return self._result("Okay.", [Action("read_notifications")]) if self.ntfy else None
 
+    def news_given(self):
+        """
+        Notes that the user has just been given the news here, so "tell me more" is about that and no longer
+        about an alert said before it. One said since is another alert, and is asked about as ever.
+        """
+        self._alert_before_news = self.ntfy.last_said if self.ntfy else None
+
     def _tell_more(self, found) -> Optional[Dict]:
-        # Only about an alert said a moment ago. Otherwise it's a follow-up to whatever
-        # was being talked about - "tell me more" about the weather - which is Claude's.
-        if not self.ntfy or not self.ntfy.just_said():
+        # Only about an alert said a moment ago, with no news given since. Otherwise it's a
+        # follow-up to whatever was being talked about - "tell me more" about the weather -
+        # which is Claude's.
+        if not self.ntfy or not self.ntfy.just_said() or self.ntfy.last_said is self._alert_before_news:
             return None
         return self._result("Okay.", [Action("tell_me_more")])
 

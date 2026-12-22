@@ -49,6 +49,7 @@ from voice_assistant.computers import ComputerControl, ComputerHooks
 from voice_assistant.following import FollowWatcher
 from voice_assistant.football import Football
 from voice_assistant.football_watch import FootballChoices, FootballWatcher
+from voice_assistant.news import NONE_ON, News
 from voice_assistant.google_calendar import GoogleCalendar
 from voice_assistant.ha_registry import HomeRegistry
 from voice_assistant.journeys import JourneyWatcher
@@ -3503,6 +3504,14 @@ def test_the_brain_has_no_battery_watcher_without_home_assistant(make_brain, mon
     brain = make_brain(home_assistant=HOME_ASSISTANT)
     assert brain.batteries is None and brain.home is None
     assert make_brain().batteries is None
+
+
+def test_the_news_is_always_made_and_reads_its_settings_as_they_are_now(make_brain):
+    brain = make_brain()
+    assert isinstance(brain.news, News)
+    # Switched off on the page after it was made, and told so with nothing fetched.
+    brain.config.apply({("news", outlet): False for outlet in ("bbc", "sky", "guardian")})
+    assert brain.news.describe() == {"success": False, "message": NONE_ON}
 
 
 def test_football_is_set_up_with_home_assistant_and_not_without(make_brain, home_assistant_token):

@@ -490,6 +490,11 @@ class Ntfy:
 
     # Asked about
 
+    @property
+    def last_said(self) -> Optional[Alert]:
+        """The last alert said out loud, or None for none since Nova started."""
+        return self._last_said
+
     def just_said(self) -> bool:
         """Whether an alert was said out loud a moment ago - so "tell me more" is about it."""
         return self._last_said is not None and self._clock() - self._said_at < TELL_MORE_WITHIN

@@ -35,6 +35,7 @@ The page opens on a list of sections in four groups. Each row has a line on how 
 
 - **Journeys**: how leaving times are worked out.
 - **Football**: the teams you follow and what is said for each.
+- **News**: which feeds are read, how many stories, and the sites searched for a topic's news.
 - **Calendars and lists**: the Google sign-in, which calendars count, your main list, and where the weather comes from.
 - **Routines**: making, changing and running them.
 
@@ -45,7 +46,7 @@ The page opens on a list of sections in four groups. Each row has a line on how 
 - **Approvals**: your passkeys, which computers may approve, and recent approvals.
 - **Updates**: how each machine's last update went, Update Nova, and "Updates follow".
 - **Sound and voice**: under Voice, how fast Nova speaks; under Sounds, its blips and chimes, and which alarm, timer, announcement, chime and volume beep it plays, each with a "Hear it" that plays it on the satellite you are looking at; under Listening, how long it waits and how sure it must be of the wake word.
-- **Claude**: web search, the daily spending alert, and the prices Nova counts with.
+- **Claude**: whether Nova may search the web when it needs to, the daily spending alert, and the prices Nova counts with.
 - **Conversation**: how a conversation listens, and the bigger model.
 - **Plans**: your plans, and the notes vault they go to.
 - **Notifications**: your ntfy server, its topics and the quiet hours.

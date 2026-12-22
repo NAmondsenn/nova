@@ -75,7 +75,7 @@ Each is a line here and a full comment in `config.yaml`. On the brain unless it 
 **`thresholds`**
 
 - `vad_threshold`, `silence_threshold`: how sure Nova must be that it is hearing speech. Raise the first if noise keeps it listening.
-- `speech_timeout`, `follow_up_timeout`, `max_follow_ups`: how long Nova waits for you to start, and to answer a question it asked, and how many questions in a row it listens after.
+- `speech_timeout`, `follow_up_timeout`, `max_follow_ups`: how long Nova waits for you to start, and to answer a question it asked or ask for more of the news, and how many times in a row it listens after those without the wake word.
 
 **`timers`**
 

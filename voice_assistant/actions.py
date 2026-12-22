@@ -76,6 +76,7 @@ UNAVAILABLE = {
                  "Add its client ID and secret on the settings page, under Keys."),
     "downloads": f"Downloading music needs SoulSync, which isn't set up. {SET_UP_SOULSYNC}",
     "football": f"Football needs Home Assistant, which isn't set up. {SET_UP_HOME}",
+    "news": f"I started without the news. {RESTART}",
     "journeys": f"Journeys need Home Assistant, which isn't set up. {SET_UP_HOME}",
     "listening": f"Listening stats need SoulSync, which isn't set up. {SET_UP_SOULSYNC}",
     "wrapped": f"Wrapped needs SoulSync, which isn't set up. {SET_UP_SOULSYNC}",
@@ -342,10 +343,12 @@ class ActionResult:
         return cls(ok, say, understood=not reply.get("not_understood"), **kept)
 
 
-def confirm(results: List[ActionResult], chime_enabled: bool = True,
-            fallback: Optional[str] = None) -> Tuple[List[Tuple[str, str]], List[str]]:
+def confirm(results: List[ActionResult], chime_enabled: bool = True, fallback: Optional[str] = None,
+            answer: Optional[str] = None) -> Tuple[List[Tuple[str, str]], List[str]]:
     """
-    Works out how the actions a request ran should be confirmed to the user.
+    Works out how the actions a request ran should be confirmed to the user, and in what order: what
+    was done, then what the user asked to know, then anything asked of them, as a yes is to the last
+    thing said - with only notes after it.
 
     A self-confirming action's message is only ever logged, never spoken, even when
     there's something else to say as well: a reminder offer tacked onto a skipped
@@ -359,19 +362,26 @@ def confirm(results: List[ActionResult], chime_enabled: bool = True,
             action which would have chimed says its message instead.
         fallback: Said for an action which needs words but didn't give any - the
             model's own reply.
+        answer: That reply again when it's what the user asked to know - who holds a seat,
+            looked up as the music was paused - and so is said whatever the actions say or
+            don't. After them, as the model was told that the user has heard what was done.
+            None when it's only about what the actions do.
 
     Returns:
         Tuple of (sounds, messages). sounds are (file name, volume category) pairs
         to play, each at most once. messages are what still needs saying, in order -
         empty when every action confirmed itself.
     """
-    sounds, messages = [], []
+    sounds, messages, asked = [], [], []
     notes = [result.say for result in results if result.confirm == "note" and result.say]
     others = [result for result in results if result.confirm != "note"]
-    # Only notes - something remembered while answering a question - so the answer
-    # itself is said first, unless it's only the "Okay." which goes with a tool call.
-    if not others and fallback and not bare_acknowledgement(fallback):
-        messages.append(fallback)
+    # Only notes - something remembered while answering a question - so the model's
+    # reply is an answer too.
+    if not others:
+        answer = answer or fallback
+    # Unless it's only the "Okay." which goes with a tool call.
+    if answer and bare_acknowledgement(answer):
+        answer = None
     for result in others:
         sound = None
         if result.ok and result.confirm in ("music", "later"):
@@ -387,8 +397,11 @@ def confirm(results: List[ActionResult], chime_enabled: bool = True,
             continue
 
         message = result.say or fallback
-        if message and message not in messages:
-            messages.append(message)
+        # The model may have put what an action says in its answer, which then says it.
+        if not message or message in messages + asked or answer and said_in(message, answer):
+            continue
+        (asked if result.ask_first or message.rstrip().endswith("?") else messages).append(message)
+    messages += ([answer] if answer else []) + asked
     # Not said twice when the model has already said it - "Congratulations on the new
     # job! I'll remember that." was followed by another "I'll remember that."
     said = " ".join(messages).lower()
@@ -408,9 +421,22 @@ def bare_acknowledgement(text: str) -> bool:
     return _words(text) in BARE_ACKNOWLEDGEMENTS
 
 
+def said_in(words: str, text: str) -> bool:
+    """
+    Whether text says words already, as whole sentences of its own, whatever mark ends them: "Paused" is in "It's
+    Labour's. Paused." but not in "Play was paused for rain.", nor "No." in "There's no light on." A sentence may
+    end inside a quote, as in: He said "no." Paused.
+    """
+    quotes = "[\"'\u201d\u2019]*"
+    whole = re.escape(words.strip().rstrip(".!?\"'\u201d\u2019"))
+    return re.search(rf"(?:^|[.!?]{quotes}\s+){whole}{quotes}(?:[.!?]+{quotes}(?=\s|$)|$)", text.strip(),
+                     re.IGNORECASE) is not None
+
+
 def tool(description: str, needs: Union[str, Tuple[str, ...], None] = None, required: Sequence[str] = (),
          for_model: bool = True, reads: bool = False, private: bool = False, changes: bool = True,
-         not_in_routines: Optional[str] = None, **parameters: Dict[str, Any]) -> Callable:
+         not_in_routines: Optional[str] = None, last_answer: Optional[str] = None,
+         **parameters: Dict[str, Any]) -> Callable:
     """
     Declares an ActionExecutor method as a tool the model can call.
 
@@ -437,6 +463,8 @@ def tool(description: str, needs: Union[str, Tuple[str, ...], None] = None, requ
         not_in_routines: What's said in its place when a routine's step asks for it - for one which
             needs the user there, as a routine may run by itself - see routine_refusals. None for one
             a routine runs as any request does.
+        last_answer: The parameter which stands for what Nova last said when it's left out, for a tool which
+            then uses that - see last_answer_tools. None for one which doesn't.
         parameters: Each parameter's JSON schema, by name - the method's own
             keyword arguments, which it's called with.
 
@@ -446,7 +474,7 @@ def tool(description: str, needs: Union[str, Tuple[str, ...], None] = None, requ
     def declare(method: Callable) -> Callable:
         method.tool = {"description": description, "needs": needs, "required": list(required),
                        "for_model": for_model, "reads": reads, "private": private, "changes": changes,
-                       "not_in_routines": not_in_routines, "parameters": parameters}
+                       "not_in_routines": not_in_routines, "last_answer": last_answer, "parameters": parameters}
         return method
     return declare
 
@@ -511,7 +539,7 @@ class ActionExecutor:
 
     def __init__(self, music=None, clock=None, volume=None, weather=None, home=None, memory=None, ntfy=None,
                  satellite: Optional[str] = None, batteries=None, lists=None, pc=None, calendar=None,
-                 downloads=None, football=None, listening=None, wrapped=None, config=None, new_music=None,
+                 downloads=None, football=None, news=None, listening=None, wrapped=None, config=None, new_music=None,
                  journeys=None, playlist_changes=None, ring_on: Callable[[str], str] = lambda name: name,
                  room_of: Callable[[str], List[str]] = lambda name: [name],
                  room_players: Optional[Callable[[], List]] = None, last_change: Optional[LastChange] = None,
@@ -554,6 +582,8 @@ class ActionExecutor:
                 none. It says itself when SoulSync isn't set up.
             football: Football, for the followed teams and any football question, or None if
                 Home Assistant isn't set up.
+            news: News, for the day's headlines, or None if there isn't one. It needs neither
+                Home Assistant nor a key.
             listening: Listening, for what the user has listened to, from SoulSync's stats, or
                 None if there isn't one. It says itself when SoulSync isn't set up or can't be
                 read.
@@ -640,6 +670,7 @@ class ActionExecutor:
         self.calendar = calendar
         self.downloads = downloads
         self.football = football
+        self.news = news
         self.listening = listening
         self.wrapped = wrapped
         self.config = config
@@ -832,6 +863,15 @@ class ActionExecutor:
         """
         return {name: method.tool["not_in_routines"] for name, method in cls.tools().items()
                 if method.tool["not_in_routines"]}
+
+    @classmethod
+    def last_answer_tools(cls) -> Dict[str, str]:
+        """
+        The tools which use what Nova last said unless they're given the words, each with the parameter those go
+        in. Called before Claude has its answer, one would use the answer before it - so it's asked to call it again
+        with the words, once it has them (see LLMHandler._answered).
+        """
+        return {name: method.tool["last_answer"] for name, method in cls.tools().items() if method.tool["last_answer"]}
 
     def read_tools(self) -> List[str]:
         """
@@ -2431,6 +2471,18 @@ class ActionExecutor:
         return describe_football(self.football, team=team, competition=competition, about=about, date=date, days=days,
                                  against=against)
 
+    # Only ever read, by Claude, to answer from - News.describe says what came of the feeds in
+    # words, or that none answered.
+    @tool(
+        "Read the main headlines now, for 'what's the news?', 'what's going on in the world?' or 'any big news?'. "
+        "You get them to choose from and reply from. For the news about one topic, person, company or place, or "
+        "more about one story, use look_up. For football, use get_football.",
+        needs="news",
+        reads=True,
+    )
+    def get_news(self):
+        return self.news.describe()
+
     # Only ever read, by Claude, to answer from - see listening_words.describe, which says what the
     # latest snapshot of SoulSync's stats holds in words, or why there isn't one. It never waits on
     # SoulSync.
@@ -3009,9 +3061,9 @@ class ActionExecutor:
         return self.computer.open_url(url.strip(), _where(where))
 
     @tool(
-        "Search the web in the browser on a computer, for 'search for ...', 'google ...', 'look up ... on Google' "
-        "when the user wants the search open on the computer rather than an answer from you. What happened is said "
-        "for you, so just reply 'Okay.'",
+        "Search the web in the browser on a computer, only when the user names the computer or its browser, or says "
+        "'google ...': a plain 'search for ...' wants an answer from you. What happened is said for you, so just "
+        "reply 'Okay.'",
         needs="computer",
         required=["words"],
         words={"type": "string", "description": "What to search for."},
@@ -3487,6 +3539,7 @@ class ActionExecutor:
         "detailed than a spoken reply. Leave text out to send exactly what you last said. "
         "Give device only when the user names one other than their phone, e.g. 'mac' or 'tablet'.",
         needs=("ntfy", "home"),
+        last_answer="text",
         text={"type": "string", "description": "What to send, written to be read."},
         title={"type": "string", "description": "A few words saying what it is, e.g. 'Pancake recipe'."},
         device={"type": "string", "description": "Which device, if not their phone, e.g. 'mac' or 'tablet'."},

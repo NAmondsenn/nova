@@ -183,6 +183,12 @@ EDITABLE = [
     ("clean_check", "weekly_day", "Weekly note on", "now"),
     ("clean_check", "weekly_time", "Weekly note at", "now"),
     ("football", "kickoff_minutes", "Minutes before kick-off that Nova says a match is starting", "now"),
+    # Read each time the news is asked for, so a save is used at once - see news.py.
+    ("news", "bbc", "Headlines from the BBC", "now"),
+    ("news", "sky", "Headlines from Sky News", "now"),
+    ("news", "guardian", "Headlines from the Guardian", "now"),
+    ("news", "stories", "Most stories when you ask for the news", "now"),
+    ("news", "sites", "Sites searched for a topic's news, separated by commas", "now"),
     # Read at each journey asked, and each look at a watched one - see journeys.py.
     ("journeys", "buffer_minutes", "Minutes to spare when working out when to leave", "now"),
     ("journeys", "reminder_minutes", "Minutes before the time to leave that the reminder rings", "now"),
@@ -229,7 +235,7 @@ EDITABLE = [
     ("sounds", "announcement_sound", "Before reminders, alerts and messages", "now"),
     ("sounds", "chime_sound", "Chime for done", "now"),
     ("sounds", "volume_sound", "Volume beep", "now"),
-    ("web_search", "enabled", "Search the web when asked to", "now"),
+    ("web_search", "enabled", "Search the web when it needs to", "now"),
     ("conversation", "history_max_age", "Seconds Nova remembers what was just said", "now"),
     # Read as each turn and reply of a conversation is made, so a save is used at once.
     ("conversation", "enabled", "Conversations can be started", "now"),
@@ -282,6 +288,8 @@ EDITABLE = [
 HELP = {
     ("clean_check", "enabled"): "Sends each song's artist and title to Deezer and LRCLIB",
     ("computer", "home_network"): "Blank for the brain's own",
+    ("news", "sites"): "Blank for any site; some, such as the BBC, don't allow it",
+    ("web_search", "enabled"): "About a penny a search",
     ("thresholds", "voice_check"): "0 for no check",
     ("updates", "follow"): "Every change brings work in progress too",
     ("settings_page", "address"): "For links in notifications and the computer apps' menu",

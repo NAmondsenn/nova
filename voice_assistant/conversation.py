@@ -40,7 +40,7 @@ NOTHING_RINGING = {"insistent": False, "insistent_entries": [], "reminder": None
 # What start() sets afresh for each request: what was ringing as it began, how it began, and the
 # questions asked in it - kept aside by aside().
 TURN = ("ringing", "talked_over", "pressed", "ignore_lone_word", "follow_ups", "reminder_offered",
-        "reminder_answer_pending", "asked_first")
+        "reminder_answer_pending", "asked_first", "after_news")
 
 # Seconds to wait for Home Assistant's lights before asking Claude without them. Every
 # request to Claude includes the lights, so a Home Assistant which is slow or down must
@@ -99,8 +99,8 @@ class Reply:
         sounds: Sounds to play first, as (file name, volume category) pairs.
         shown: A line to show without saying it - what a chime stood for, when the
             chime is switched off and nothing needs saying.
-        listen_again: Whether the assistant asked something, and should listen for
-            the answer without the wake word.
+        listen_again: Whether the assistant asked something, or gave the news, and should
+            listen for the answer, or for more, without the wake word.
         after: Things to do once the reply has been said, each giving {"success",
             "message"} - the PC's sleep, so it isn't put to sleep mid-sentence.
         claude_answered: Whether Claude answered it, rather than Nova's own rules -
@@ -141,19 +141,20 @@ class Conversation:
             chime_enabled: Whether a success is confirmed with the chime - or a function
                 giving that, asked at each use so a setting saved mid-session is used
                 from the next answer.
-            max_follow_ups: How many times in a row the assistant may ask a question
-                and listen for the answer without the wake word, so it can't hold
-                the microphone indefinitely.
+            max_follow_ups: How many times in a row the assistant may ask a question,
+                or give the news, and listen for the answer or for more without the
+                wake word, so it can't hold the microphone indefinitely.
             routines: The user's Routines, or None, for the words which start one.
             satellite: The satellite the user is talking to, whose ringing - and its
                 room's - alone they can hear, and so stop - or None for anything
                 ringing anywhere.
             playing: Gives the names of what's playing in the user's room - see
                 Session.playing_here - or None for nothing ever playing.
-            progress: Called with nothing as a turn gets on - once for each of Claude's
-                replies, and each step of a routine - so a routine of several slow steps
-                isn't taken for one which is stuck (see Session.moved_at). Never while
-                waiting on anything, so one which is stuck still stops calling it.
+            progress: Called with nothing as a turn gets on - as each of Claude's responses
+                comes in, and after each step of a routine - so a look-up in several rounds,
+                or a routine of several slow steps, isn't taken for one which is stuck (see
+                Session.moved_at). Never while waiting on anything, so one which is stuck
+                still stops calling it.
             room: Gives every satellite in the user's room, theirs first, and the one
                 what's set at theirs rings on - see ActionExecutor.stop_reaches - or None
                 for a room of its own. What rings on any of them is stopped from here.
@@ -228,6 +229,9 @@ class Conversation:
         # ("The microphone or the sound?"), or None. Only ever the very next thing said in the same
         # conversation answers it, so a new wake word drops it.
         self.asked_first: Union[Action, Choice, None] = None
+        # Whether the reply just given was the news, listened after for "tell me more" - which, as no
+        # question was asked, is no answer to one: what's said next is taken as after the wake word.
+        self.after_news = False
         # Earlier conversations are only remembered for a few minutes, so this
         # morning's "play that one" doesn't colour tonight's "yes".
         self.llm.forget_stale_history()
@@ -258,15 +262,17 @@ class Conversation:
                 setattr(self, name, value)
 
     def handle(self, text: str, follow_up: bool = False, timeline: Optional[Timeline] = None,
-               in_routine: bool = False) -> Reply:
+               in_routine: bool = False, typed: bool = False) -> Reply:
         """
         Works out the answer to one thing the user said.
 
         Args:
             text: What they said, as transcribed, without the wake word.
-            follow_up: True when it answers a question the assistant just asked.
+            follow_up: True when it answers a question the assistant just asked, or is
+                what was said after the news - which is then taken as after the wake word.
             timeline: The Timeline to mark each stage on, if it's being timed.
             in_routine: True for a step of a routine, said for the user - see run_routine.
+            typed: True when it was typed rather than said, so no microphone is opened for more.
 
         Returns:
             The Reply.
@@ -279,6 +285,14 @@ class Conversation:
         # never the model's. A question with set answers ("The microphone or the sound?") runs the
         # one said back.
         asked_first, self.asked_first = self.asked_first, None
+        # Only the turn straight after the news is heard so. It still counts towards max_follow_ups, which
+        # start() alone resets, so the microphone can't be kept open by what a television says.
+        after_news, self.after_news = self.after_news, False
+        if after_news and follow_up:
+            follow_up = False
+            # Nor is the wake word's being said over a reply, or a press, still what's going on: nobody is
+            # talking over anything, so "Stop." and "Mute." are commands, and a film's line may be heard.
+            self.talked_over = self.pressed = False
         if asked_first is not None:
             chosen, answer = _answer_to(asked_first, text) if follow_up else (None, None)
             if answer is not None:
@@ -388,7 +402,7 @@ class Conversation:
             if follow_up and _may_stand(asked_first):
                 self.asked_first, self.reminder_answer_pending = asked_first, reminder_asked
             try:
-                reply = self.handle(before, follow_up=follow_up, timeline=timeline, in_routine=in_routine)
+                reply = self.handle(before, follow_up=follow_up, timeline=timeline, in_routine=in_routine, typed=typed)
             finally:
                 self._run(result["actions"], in_routine=in_routine)
             # The end is said when nothing else was, so it's never only the falling sound.
@@ -420,6 +434,9 @@ class Conversation:
             result = self._ask_claude(text, in_routine=in_routine)
             # A turn nobody answered leaves the exchange it was to replace as it was.
             if earlier is not None and (not result.get("success") or result.get("not_for_me")):
+                # A failure may still have something to run, which asking the same again would run twice.
+                if result.get("actions"):
+                    earlier["plain"] = False
                 self.llm.put_back(earlier)
                 # Its reply, talked over, still stands, so Claude is told so after all - see
                 # _asked_of_the_bigger_model.
@@ -478,8 +495,10 @@ class Conversation:
 
         # An action either confirms itself - the music changing, or a sound - or has
         # its message said in place of the model's own reply, which for a tool call is
-        # usually just "Okay.". See confirm().
-        sounds, messages = confirm(action_results, self.chime_enabled, fallback=response_text)
+        # usually just "Okay." - but not in place of what the user asked to know, which
+        # nothing else would say. See confirm().
+        sounds, messages = confirm(action_results, self.chime_enabled, fallback=response_text,
+                                   answer=response_text if result.get("answers") else None)
         if action_results:
             response_text = " ".join(messages)
         after = [r.after_said for r in action_results if r.ok and r.after_said]
@@ -536,7 +555,20 @@ class Conversation:
         # after every reply anyway.
         listen_again = response_text.rstrip().endswith("?") and (self.follow_ups < self.max_follow_ups
                                                                  or self.conversing())
-        if listen_again:
+        if result.get("news"):
+            # Listened after or not, "tell me more" is about it now.
+            self.intents.news_given()
+        # The news is listened after too, for more of it - not when it ends in a question, whose rules hold
+        # as they are, nor in a routine, whose next step would be taken for what's asked, nor in an open
+        # conversation, which listens after every reply anyway, nor when it was typed, which opens no
+        # microphone.
+        news = (not listen_again and bool(result.get("news")) and not in_routine and not typed
+                and not self.conversing() and self.follow_ups < self.max_follow_ups)
+        if news:
+            self.follow_ups += 1
+            self.after_news = True
+            listen_again = True
+        elif listen_again:
             self.follow_ups += 1
             # A question one of the actions asks first, answered by what's said next. Not one
             # nobody's listening for an answer to, nor one asked in a routine, whose next step
@@ -589,7 +621,9 @@ class Conversation:
 
         Returns:
             What LLMHandler.process_query gives - with 'playing', what Claude was told
-            plays in the room, when it took what it heard for speech from that.
+            plays in the room, when it took what it heard for speech from that, and
+            'news' True as well when the headlines were read, which this sets itself
+            and LLMHandler.process_query doesn't.
         """
         # Sent along with what's currently on the clock, so a mangled label like
         # "walk the frogs" can still be matched to the real "walk the dogs" reminder.
@@ -607,12 +641,27 @@ class Conversation:
         # whether its not_for_me counts - a film which stops while it thinks changes neither.
         # Nothing for a press, which no film can make, so it's never dropped as one.
         playing = [] if in_routine or self.pressed or self.playing is None else list(self.playing())
+        # Whether the headlines were read: each read of them says whether it worked, whatever it said, and any one
+        # which worked makes the reply news - as long as the request itself then succeeded, so a failed or refused
+        # one is not the news and Nova doesn't listen on for more of it.
+        news_read = []
+
+        def read(action):
+            outcome = self.actions.execute(action)
+            if action.tool == "get_news":
+                news_read.append(outcome.ok)
+            return outcome.say
+
         # What Claude reads, such as home_status, goes back to it to answer from.
-        result = self.llm.process_query(text, context=timers, lights=lights, playing=playing,
-                                        read=lambda action: self.actions.execute(action).say,
-                                        # Nobody spoke a routine's steps, so no device was spoken through.
-                                        device=self.here() if self.here and not in_routine else None)
+        result = self.llm.process_query(text, context=timers, lights=lights, playing=playing, read=read,
+                                        # Nobody spoke a routine's steps, so no device was spoken through. And
+                                        # what they say is said together at the end, with no "Let me check."
+                                        # before each.
+                                        device=self.here() if self.here and not in_routine else None,
+                                        quiet=in_routine, progress=self.progress)
         self.progress()
+        if result.get("success") and any(news_read):
+            result = {**result, "news": True}
         if result.get("not_for_me"):
             result["playing"] = playing
         return result

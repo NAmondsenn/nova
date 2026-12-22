@@ -82,11 +82,24 @@ KINDS: Dict[str, str] = {
     **dict.fromkeys(
         ("set_timer", "name_reminder", "list_timers", "dismiss_timer", "check_missed", "cancel_timer",
          "set_alarm", "list_alarms", "next_alarm", "cancel_alarm"), TIMERS),
+    **dict.fromkeys(("get_news", "look_up"), SEARCH),
     **dict.fromkeys(("get_calendar", "get_activity", "add_to_calendar", "manage_list"), CALENDAR),
 }
 
 # The periods the dashboard's switch offers, in seconds.
 WINDOWS = {"24h": SECONDS_PER_DAY, "7d": 7 * SECONDS_PER_DAY, "30d": 30 * SECONDS_PER_DAY}
+
+
+def looked_up(tool_names: Sequence[str], searches: int) -> bool:
+    """
+    Whether a call to Claude searched the web, or asked to, which decides what kind of request it was, and what
+    kind the calls after it in the same turn are, whatever else was called.
+
+    Args:
+        tool_names: The tools Claude called in its reply.
+        searches: How many web searches it made.
+    """
+    return searches > 0 or "look_up" in tool_names
 
 
 def kind_of(tool_names: Sequence[str], searches: int) -> str:
@@ -98,11 +111,11 @@ def kind_of(tool_names: Sequence[str], searches: int) -> str:
         searches: How many web searches it made.
 
     Returns:
-        "Web search" if it searched, which wins over any tool; else the kind of the
+        "Web search" if it searched or asked to, which wins over any tool; else the kind of the
         first tool, which decides when there are several; "Other" for a tool with no
         kind of its own; and "Chat and questions" when there was no tool at all.
     """
-    if searches:
+    if looked_up(tool_names, searches):
         return SEARCH
     if not tool_names:
         return CHAT

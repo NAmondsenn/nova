@@ -41,6 +41,7 @@ Why Nova is the way it is. Each record is one decision: what the need was, what 
 - [0039](0039-conversation-mode.md): conversations.
 - [0042](0042-plans-into-the-vault.md): a plan talked through is written up as a note.
 - [0050](0050-what-nova-spends.md): what Claude costs, recorded and watched.
+- [0051](0051-the-news.md): Nova searches the web when it needs to, and tells the news.
 
 **Home Assistant and the day**
 

@@ -73,6 +73,15 @@ def test_kind_of():
     assert kind_of(["manage_list"], 0) == "Calendar and lists"
 
 
+def test_the_news_and_a_look_up_count_as_web_search():
+    assert usage_module.KINDS["get_news"] == usage_module.SEARCH
+    assert usage_module.KINDS["look_up"] == usage_module.SEARCH
+    assert kind_of(["get_news"], 0) == "Web search"
+    # Asking for a search wins over a tool as one made does, but the headlines are a tool like any other.
+    assert kind_of(["set_timer", "look_up"], 0) == "Web search"
+    assert kind_of(["set_timer", "get_news"], 0) == "Timers and alarms"
+
+
 def test_cost_in_dollars():
     usage = SimpleNamespace(input_tokens=1_000_000, output_tokens=1_000_000)
     assert cost_in_dollars(usage, SETTINGS) == 6.0

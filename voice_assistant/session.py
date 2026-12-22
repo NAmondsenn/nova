@@ -580,7 +580,7 @@ class Session:
                                       weather=brain.weather, home=self.home, memory=brain.memory,
                                       ntfy=brain.ntfy, satellite=satellite.name, batteries=brain.batteries,
                                       lists=brain.lists, pc=brain.pc, calendar=brain.calendar,
-                                      downloads=brain.downloads, football=brain.football,
+                                      downloads=brain.downloads, football=brain.football, news=brain.news,
                                       listening=brain.listening, wrapped=brain.wrapped_store, config=config,
                                       new_music=brain.new_music_playlist, journeys=brain.journeys,
                                       playlist_changes=brain.playlist_changes, ring_on=brain.ring_on,
@@ -649,7 +649,7 @@ class Session:
         self.llm = LLMHandler(config=config, tools=self.actions.tool_schemas(),
                               read_tools=self.actions.read_tools(), memory=brain.memory,
                               usage=brain.usage, open_conversation=brain.open_conversation,
-                              satellite=satellite.name, say_first=self._say_first)
+                              satellite=satellite.name, say_first=self._say_first, news=brain.news)
 
         # How each thing the user says is answered - everything between hearing it and
         # saying the reply. See conversation.py.
@@ -1076,9 +1076,9 @@ class Session:
 
     def _open_answer(self):
         """
-        Notes that Nova has asked the user something, so what's typed from now on is the
-        answer - even while the question is still being said, as a long one can be typed
-        back before it's finished. Ended by _close_answer or _await_typed_answer.
+        Notes that Nova has asked the user something, or given the news, so what's typed from
+        now on is the answer, or what's wanted next - even while it is still being said, as a
+        long one can be typed back before it's finished. Ended by _close_answer or _await_typed_answer.
         """
         with self._typed_lock:
             self._answer_open = True
@@ -1087,9 +1087,9 @@ class Session:
 
     def _listening_for_answer(self, feed: AudioFeed):
         """
-        Notes the spoken listen for the answer to Nova's question, so an answer typed
-        while it's open ends it - and ends it now, as ask would have, if one was typed
-        between the listen starting and this.
+        Notes the spoken listen for the answer to Nova's question, or for what's said after
+        the news, so anything typed while it's open ends it - and ends it now, as ask would
+        have, if something was typed between the listen starting and this.
 
         Args:
             feed: The listen, just started.
@@ -1101,21 +1101,21 @@ class Session:
             self.satellite.stop_listening(feed)
 
     def _typed_answer_given(self) -> bool:
-        """Whether the answer to Nova's question has been typed already."""
+        """Whether the answer to Nova's question, or what's wanted after the news, has been typed already."""
         with self._typed_lock:
             return self._typed_answer is not None
 
     def _close_answer(self, keep: bool = False) -> Optional[str]:
         """
-        Stops taking what's typed as the answer to Nova's question - from now on it waits
-        its turn again.
+        Stops taking what's typed as the answer to Nova's question, or as what's wanted after
+        the news - from now on it waits its turn again.
 
         Args:
-            keep: True when the question is being left unanswered - talked over, say -
-                so an answer already typed is kept as a fresh request rather than lost.
+            keep: True when nothing more is waited for - the question or the news was talked
+                over, say - so what was already typed is kept as a fresh request rather than lost.
 
         Returns:
-            The answer typed, if there was one - None when it was kept.
+            What was typed, if anything was - None when it was kept.
         """
         with self._typed_lock:
             answer = self._typed_answer
@@ -2247,9 +2247,10 @@ class Session:
 
         Args:
             feed: The AudioFeed of what the user says, as the satellite sends it.
-            follow_up: True when the assistant has just asked the user a question
-                       and is listening for the answer, which allows a little
-                       longer to start speaking than a fresh request does.
+            follow_up: True when the assistant has just asked the user a question, or
+                       given the news, and is listening for the answer or for more,
+                       which allows a little longer to start speaking than a fresh
+                       request does.
             timeline: The Timeline to mark each stage on. The caller saves it.
             pre_roll: How many samples at the start of the feed are from before the
                 wake word, as the satellite said - or None, when audio.pre_roll's
@@ -2480,6 +2481,10 @@ class Session:
                 # Nemotron failed, as it was made and heard again whole - not the user
                 # not being caught.
                 self._apologise()
+            elif follow_up and self.conversation.after_news:
+                # Nova asked nothing, so it's most likely a cough or the television, not something said
+                # to it which it should own up to missing.
+                self._not_heard(pressed)
             else:
                 # The user spoke - the recording found them talking - so is told rather
                 # than left waiting, as they were after a lone "Pause." which Nemotron
@@ -2499,14 +2504,21 @@ class Session:
         if heard_over is not None or not asked or conversation_on or self._conversation_here():
             return heard_over
 
-        # The assistant asked something, so it listens straight away for the answer.
-        # The answer is timed on its own, from when listening starts again.
+        if self.conversation.after_news and self.muted and not self.satellite.push_to_talk:
+            # Muted while the news was worked out or said - by "mute the microphone and tell me the news", or
+            # from the page. No question waits for an answer, so the microphone stays shut, and anything typed
+            # meanwhile is a fresh request.
+            self._close_answer(keep=True)
+            return None
+
+        # The assistant asked something, or gave the news, so it listens straight away for the answer
+        # or for more. That is timed on its own, from when listening starts again.
         follow_up_timeline = Timeline(follow_up=True)
         try:
             if self._typed_answer_given():
                 # Typed back while the question was being said, so there's nothing to listen for.
                 return self._handle_typed(self._close_answer(), follow_up=True, timeline=follow_up_timeline)
-            logger.info("Question asked, listening for a reply")
+            logger.info("Question asked or news given, listening for a reply")
             print("Listening...")
             # Asked for before the listening sound, so an answer started over it isn't
             # lost - and recorded from this feed, which is the one the satellite sends
@@ -2553,7 +2565,8 @@ class Session:
 
         Args:
             text: What was typed, already trimmed and not blank - see ask.
-            follow_up: True when it answers a question the assistant just asked.
+            follow_up: True when it answers a question the assistant just asked, or was typed
+                after the news.
             timeline: The Timeline to mark each stage on. The caller saves it.
 
         Returns:
@@ -2602,7 +2615,8 @@ class Session:
 
         Args:
             text: What the user said or typed.
-            follow_up: True when it answers a question the assistant just asked.
+            follow_up: True when it answers a question the assistant just asked, or is said
+                after the news.
             timeline: The Timeline to mark each stage on.
             cut_short: True when the recording ran to its limit with the user still talking, so
                 text is only the start of what they said: CUT_SHORT is said in front of the reply,
@@ -2611,7 +2625,8 @@ class Session:
         Returns:
             (the wake word heard over the reply, or None) and whether the reply asked
             the user something - in which case what's typed from now on is the answer,
-            until the caller has it or gives up on it.
+            until the caller has it or gives up on it - or, said rather than typed, gave
+            the news, which is listened after for more.
         """
         timeline.note(text_chars=len(text))
         self.heard = text
@@ -2633,14 +2648,14 @@ class Session:
             # standing, should this turn out to be no answer to it (see _still_asked).
             may_stand = follow_up and self.conversation.question_may_stand()
             try:
-                reply = self.conversation.handle(text, follow_up=follow_up, timeline=timeline)
+                reply = self.conversation.handle(text, follow_up=follow_up, timeline=timeline, typed=self._typing)
             finally:
                 self._cut_short = False
                 self.actions.turn_conversation = None
 
         if reply.listen_again:
-            # Known to be a question before it's said, so an answer typed back while it
-            # is - a long one - still counts.
+            # Known to be a question, or the news, before it's said, so an answer typed back
+            # while it is - a long one - still counts.
             self._open_answer()
         for sound, category in reply.sounds:
             self._play_sound(sound, volume=self.volume.get(category))
@@ -2806,8 +2821,9 @@ class Session:
     def _say_first(self, message: str) -> None:
         """
         Says a line before a slow request, and returns once it has been said - so it's heard before the
-        answer is waited for, not after: "Let me think about that." for the bigger model. It runs on the
-        thread which is answering, which has nothing else to do until the request comes back.
+        answer is waited for, not after: "Let me think about that." for the bigger model, "Let me check."
+        for a web search. It runs on the thread which is answering, which has nothing else to do until the
+        request comes back.
 
         Args:
             message: What to say.

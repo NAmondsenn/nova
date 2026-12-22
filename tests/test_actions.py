@@ -14,7 +14,7 @@ import requests
 
 from tests.fake_approvals import FakeApprovals
 from voice_assistant import satellite_names, volume as volume_module
-from voice_assistant.actions import NOT_A_COMMAND, ON_A_COMPUTER, Action, ActionExecutor, ActionResult, confirm
+from voice_assistant.actions import NOT_A_COMMAND, ON_A_COMPUTER, RESTART, Action, ActionExecutor, ActionResult, confirm
 from voice_assistant.batteries import Battery
 from voice_assistant.computers import ComputerControl
 from voice_assistant.approvals import NO_WAY, pending_said
@@ -1043,6 +1043,55 @@ def test_several_actions_are_each_confirmed_their_own_way():
     paused = ActionResult(True, "Paused", confirm="chime")
     timer = ActionResult(True, "Timer set for 10 minutes.")
     assert confirm([paused, timer]) == ([("success_chime.wav", "general")], ["Timer set for 10 minutes."])
+
+
+def test_an_answer_is_said_after_what_was_done_and_before_what_is_asked():
+    # Claude is told that the user has heard what was done, so they have.
+    paused, timer = ActionResult(True, "Paused", confirm="chime"), ActionResult(True, "Timer set for 10 minutes.")
+    chime = [("success_chime.wav", "general")]
+    assert confirm([paused, timer], answer="It's Labour's.") == (chime, ["Timer set for 10 minutes.", "It's Labour's."])
+    assert confirm([ActionResult(False, "I can't reach it.")], answer="It's Labour's.") == (
+        [], ["I can't reach it.", "It's Labour's."])
+    # What asks something goes after it, so it's the last thing said and a yes can answer it. A note goes last as ever.
+    offer = ActionResult(True, "I don't have Gooba. Want me to download it?", ask_first=Action("download_music", {}))
+    which = ActionResult(False, "Which light?")
+    noted = ActionResult(True, "I'll remember that.", confirm="note")
+    assert confirm([offer, noted, which, timer], answer="It's Labour's.") == ([], [
+        "Timer set for 10 minutes.", "It's Labour's.", offer.say, "Which light?", "I'll remember that."])
+    assert confirm([offer, timer]) == ([], ["Timer set for 10 minutes.", offer.say])
+    # A bare acknowledgement is no answer, but still stands in for an action with no words.
+    assert confirm([paused], answer="Okay.", fallback="Okay.") == (chime, [])
+    assert confirm([ActionResult(True)], answer="Okay.", fallback="Okay.") == ([], ["Okay."])
+
+
+@pytest.mark.parametrize("say, answer, said", [
+    ("", "It's Labour's.", ["It's Labour's."]),
+    ("Timer set for 10 minutes.", "Timer set for 10 minutes. It's Labour's.", ["Timer set for 10 minutes. It's Labour's."]),
+    ("Paused", "It's Labour's. Paused.", ["It's Labour's. Paused."]),
+    ("Paused.", "Paused! It's Labour's", ["Paused! It's Labour's"]),
+    ("Timer set. It ends at 5 PM.", "It's Labour's. Timer set. It ends at 5 PM.", ["It's Labour's. Timer set. It ends at 5 PM."]),
+    # A sentence may end inside the quote it ends with.
+    ("Paused.", 'He said "no." Paused.', ['He said "no." Paused.']),
+    ("Paused.", "He said \u201cno.\u201d Paused.", ["He said \u201cno.\u201d Paused."]),
+    ('Playing "Gooba."', 'It\'s Labour\'s. Playing "Gooba." Enjoy.', ['It\'s Labour\'s. Playing "Gooba." Enjoy.']),
+    ("Added 'Rent'.", "Added 'Rent'. It's Labour's.", ["Added 'Rent'. It's Labour's."]),
+    # Only as a sentence of its own.
+    ("Paused", 'The sign said "Paused" twice.', ["Paused", 'The sign said "Paused" twice.']),
+    ("Paused", "Play was paused for rain.", ["Paused", "Play was paused for rain."]),
+    ("Paused", "Paused games are listed.", ["Paused", "Paused games are listed."]),
+    ("Volume 3", "It's 1.4. Volume 3.5 is best.", ["Volume 3", "It's 1.4. Volume 3.5 is best."]),
+])
+def test_nothing_an_answer_already_says_is_said_twice(say, answer, said):
+    assert confirm([ActionResult(True, say)], fallback=answer, answer=answer) == ([], said)
+
+
+def test_claude_is_told_to_search_on_a_computer_only_when_one_is_named():
+    # "Search for the best budget headphones", at the Pi, opened a browser on the PC. As tried with the real one, word for word.
+    tools = ActionExecutor(computer=FakeComputerControl()).tool_schemas()
+    [search] = [tool for tool in tools if tool["name"] == "search_on_computer"]
+    assert search["description"] == (
+        "Search the web in the browser on a computer, only when the user names the computer or its browser, or says "
+        "'google ...': a plain 'search for ...' wants an answer from you. What happened is said for you, so just reply 'Okay.'")
 
 
 def test_weather_is_passed_to_the_forecast():
@@ -2236,6 +2285,13 @@ def test_find_device_is_offered_with_home_assistant():
     assert "find_device" not in ActionExecutor().read_tools()
 
 
+def test_a_tool_which_uses_what_was_last_said_names_the_words_to_give_instead():
+    # So Claude is asked for them when it calls one before it has said what's to be sent - see LLMHandler.
+    assert ActionExecutor.last_answer_tools() == {"send_to_phone": "text"}
+    for name, words in ActionExecutor.last_answer_tools().items():
+        assert words in ActionExecutor.tools()[name].tool["parameters"]
+
+
 def _find_my(name="Galaxy Phone 9", key="phone", stop=True, tracker="home", ready=True):
     """One of HomeAssistant.find_my_devices()'s dicts."""
     return {"device": f"fm_{key}", "name": name, "play": f"button.{key}_play_sound",
@@ -2579,8 +2635,8 @@ def test_home_status_is_only_offered_with_home_assistant():
     assert "home_status" not in offered(ActionExecutor())
     assert ActionExecutor().execute(Action("home_status", {"about": "sunset"})).say == f"That needs Home Assistant, {NO_HOME}"
     # These are the tools whose answers go back to Claude rather than being said.
-    assert ActionExecutor().read_tools() == ["downloads_waiting", "whats_new", "home_status", "get_football", "get_listening",
-                                            "get_wrapped"]
+    assert ActionExecutor().read_tools() == ["downloads_waiting", "whats_new", "home_status", "get_football", "get_news",
+                                            "get_listening", "get_wrapped"]
 
 
 def test_get_football_is_read_by_claude_and_names_the_followed_teams(monkeypatch):
@@ -2598,6 +2654,23 @@ def test_get_football_is_read_by_claude_and_names_the_followed_teams(monkeypatch
     assert result.ok and "('team', 'Liverpool')" in result.say
     assert "get_football" not in {tool["name"] for tool in ActionExecutor().tool_schemas()}
     assert ActionExecutor().execute(Action("get_football")).say == f"Football needs Home Assistant, {NO_HOME}"
+
+
+def test_the_news_is_read_for_claude_to_answer_from():
+    news = SimpleNamespace(describe=lambda: {"success": True, "message": "Today's headlines: one, two."})
+    executor = ActionExecutor(news=news)
+    schema = {tool["name"]: tool for tool in executor.tool_schemas()}["get_news"]
+    assert schema["description"].startswith("Read the main headlines now")
+    assert "use look_up" in schema["description"] and "use get_football" in schema["description"]
+    assert schema["input_schema"].get("properties", {}) == {}
+    assert "get_news" in executor.read_tools()
+    result = executor.execute(Action("get_news", {}, from_model=True))
+    assert result.ok and result.say == "Today's headlines: one, two."
+
+
+def test_without_news_the_tool_isnt_offered():
+    assert "get_news" not in {tool["name"] for tool in ActionExecutor().tool_schemas()}
+    assert ActionExecutor().execute(Action("get_news")).say == f"I started without the news. {RESTART}"
 
 
 def test_get_football_offers_lineups():

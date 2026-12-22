@@ -381,6 +381,10 @@ IN_AND_OUT = {
     ("ntfy", "reminders"): (["home-lab_1", ""], ["home lab", "a/b"]),
     ("ntfy", "restarts"): (["home-lab_1", ""], ["home lab", "a/b"]),
     ("ntfy", "alerts"): ([["home-lab_1", "b"], []], [["home lab"], ["a/b"], [""], "homelab"]),
+    ("news", "stories"): ([1, 4, 8], [0, 9, 2.5, True]),
+    ("news", "sites"): ([[], ["bbc.co.uk"], ["a.com"] * 60],
+                        [["https://bbc.co.uk"], ["bbc.co.uk/news"], ["localhost"], "bbc.co.uk", ["a.com"] * 61,
+                         ["bbc.co.uk:80"], [""], [5]]),
     ("thresholds", "silence_duration"): ([0.2, 3, 1], [0.19, 3.1, True]),
     ("thresholds", "press_voice_drop_db"): ([6, 40, 18, 12.5], [5, 41, 5.9, True, 0]),
     ("thresholds", "press_no_words_seconds"): ([1.2, 5, 1.5, 2], [0.8, 1.19, 6, 5.1, True, 0]),
@@ -476,6 +480,8 @@ def test_each_limit_is_the_tables():
     assert limit_problem("ntfy", "url", "x") == "should be an address starting http:// or https://"
     assert limit_problem("ntfy", "phone", "a/b") == "should be an ntfy topic: letters, digits, hyphens and underscores"
     assert limit_problem("mqtt", "host", "http://x") == "should be a host name or address, without http://"
+    assert limit_problem("news", "sites", ["localhost"]) == (
+        "should be up to 60 site names such as bbc.co.uk, without http://")
     assert limit_problem("music", "player", "anything") is None
 
 

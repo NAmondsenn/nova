@@ -28,7 +28,7 @@ Set them on the settings page, under Notifications: "Quiet hours start at" and "
 
 [ntfy](https://ntfy.sh/) sends notifications to a phone from a server you run yourself. Nova uses it both ways:
 
-- **Alerts read out.** Anything posted to the topics you name is said out loud as it arrives. "Tell me more" reads the whole of the last one, and "any notifications?" reads those that waited.
+- **Alerts read out.** Anything posted to the topics you name is said out loud as it arrives. "Tell me more" reads the whole of the last one (after the news it is about the news instead), and "any notifications?" reads those that waited.
 - **Things sent to your phone.** What Nova just said, when you say "send that to my phone"; a reminder nobody answered; a battery warning; a request for your approval; and a note if Nova had to restart itself.
 
 Use a server with access control switched on, so that nothing can be read or posted without a user. On a server anyone can post to, anyone who learns the name of an alerts topic can have Nova say their words out loud in your home.
