@@ -62,7 +62,7 @@ POSITIVE = {("batteries", "check_every"), ("batteries", "stale_after"),
 
 class Limit(NamedTuple):
     """What a setting may be: its form, and for a number, its range."""
-    form: str  # "number", "time", "day", "address", "topic", "topics", "playlist", "host", "path" or "networks".
+    form: str  # "number", "time", "day", "address", "topic", "topics", "playlist", "host", "path", "networks" or "sites".
     low: Optional[float] = None
     high: Optional[float] = None
     whole: bool = False
@@ -82,6 +82,8 @@ LIMITS: Dict[Tuple[str, str], Limit] = {
     ("ntfy", "reminders"): Limit("topic"),
     ("ntfy", "restarts"): Limit("topic"),
     ("ntfy", "alerts"): Limit("topics"),
+    ("news", "stories"): Limit("number", 1, 8, True),
+    ("news", "sites"): Limit("sites"),
     ("thresholds", "silence_duration"): Limit("number", 0.2, 3),
     # Under 6 dB the dips between one word and the next would count as the voice dropping away, and over
     # 40 dB hardly any sound is quiet enough to.
@@ -223,6 +225,10 @@ _TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 _TOPIC = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _HOST = re.compile(r"[A-Za-z0-9.:-]*")
+# A site to search the news on: plain host labels with at least one dot, as the search wants them.
+_SITE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+")
+# The most sites the news search is given; more only slows and dilutes it.
+MOST_SITES = 60
 
 # Sections an install's file may still have from when the Pi heard for itself, before
 # the brain did - see docs/decisions/0006. Nothing reads them now, but a Pi's own
@@ -376,6 +382,10 @@ def _limit_problem(limit: Limit, value: Any) -> Optional[str]:
             isinstance(topic, str) and (_TOPIC.fullmatch(topic) or (limit.form == "topic" and topic == ""))
             for topic in topics)
         return None if ok else "should be an ntfy topic: letters, digits, hyphens and underscores"
+    if limit.form == "sites":
+        ok = (isinstance(value, list) and len(value) <= MOST_SITES
+              and all(isinstance(site, str) and _SITE.fullmatch(site) for site in value))
+        return None if ok else "should be site names such as bbc.co.uk, without http://"
     if limit.form == "networks":
         message = "should be networks such as 192.168.1.0/24, separated by commas, or blank"
         if not isinstance(value, str):
