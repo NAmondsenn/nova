@@ -18,7 +18,7 @@ That is what is promised to work. Home Assistant, a music server, Google Calenda
 
 ## What it costs
 
-The hardware is yours. Claude is paid per use, from an Anthropic account with credit on it, not a Claude subscription. Nova counts what it spends: the settings page has "Daily spending alert, in pounds" under Claude, and Home Assistant can show the figures, on the device Nova usage.
+The hardware is yours. Claude is paid per use, from an Anthropic account with credit on it, not a Claude subscription. On the author's own set-up, thirty days of daily use (17 November to 16 December 2026) came to 760 requests to Claude and about 70p (Claude Haiku 5.5, Nova's own count). Chat and questions were 31p of it, "Other" 12p, and lights and devices 11p: one install's month, not a promise. Nova counts what it spends: the settings page has "Daily spending alert, in pounds" under Claude, and Home Assistant can show the figures, on the device Nova usage.
 
 Most of a first set-up is waiting for downloads: Debian's and Python's packages, then about 0.7 GB of voice and speech models.
 

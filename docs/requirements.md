@@ -5,7 +5,7 @@ This page lists what Nova needs before you install it: two things every install 
 ## Required
 
 1. **Tailscale on every machine.** Nova's machines reach each other over [Tailscale](install/tailscale.md), a private network between your own devices. It goes on the brain, on every Raspberry Pi, PC and Mac that runs Nova, and on the phone or laptop you open the settings page from. Nova has no mode without it.
-2. **A Claude API key.** Nova asks Claude for whatever its built-in commands do not cover. The key comes from an Anthropic account with credit on it, made at [console.anthropic.com](https://console.anthropic.com/). It is billed per use and is separate from a Claude subscription, which does not include it. Without a key Nova starts and answers only its built-in commands. Asked anything else, it says "That needs Claude, which isn't set up. Add its key on the settings page, under Keys."
+2. **A Claude API key.** Nova asks Claude for whatever its built-in commands do not cover. The key comes from an Anthropic account with credit on it, made at [console.anthropic.com](https://console.anthropic.com/). It is billed per use and is separate from a Claude subscription, which does not include it. Without a key Nova starts and answers only its built-in commands. Asked anything else, it says "That needs Claude, which isn't set up. Add its key on the settings page, under Keys." On the author's own set-up, thirty days of daily use came to 760 requests to Claude and about 70p (Claude Haiku 5.5, Nova's own count).
 
 ## The brain
 
