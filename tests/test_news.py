@@ -104,6 +104,25 @@ def test_a_broken_feed_is_left_out(broken, caplog):
     assert "Bad" not in caplog.text and "One" not in caplog.text
 
 
+def test_a_numeric_reference_too_long_to_read_doesnt_lose_the_outlet():
+    body = feed(item("Fine"), item("Bad", "&amp;#" + "9" * 5000), item("Also fine"))
+    assert [story.title for story in make({SKY: body}, only("sky")).headlines()] == ["Fine", "Bad", "Also fine"]
+
+
+def test_a_story_whose_cleaning_fails_is_left_out_alone(monkeypatch):
+    monkeypatch.setattr(news, "CLEANED_FROM", 10**6)
+    body = feed(item("Fine"), item("Bad", "&amp;#" + "9" * 5000), item("Also fine"))
+    assert [story.title for story in make({SKY: body}, only("sky")).headlines()] == ["Fine", "Also fine"]
+
+
+def test_text_with_a_long_run_of_open_brackets_is_cleaned_quickly():
+    body = feed(item("Story", "&lt;" * 600_000))
+    started = time.monotonic()
+    stories = make({SKY: body}, only("sky")).headlines()
+    assert time.monotonic() - started < 0.5 and len(stories) == 1
+    assert len(stories[0].summary) <= 200
+
+
 def test_a_failed_feed_is_logged_by_its_outlet_and_the_kind_of_error_but_not_what_it_held(caplog):
     caplog.set_level(logging.INFO)
     make({SKY: HOSTILE_FEEDS["doctype"]}, only("sky")).headlines()
@@ -128,35 +147,47 @@ def test_a_slow_feed_doesnt_hold_up_the_rest(monkeypatch):
     assert {story.outlet for story in stories} == {"BBC", "The Guardian"}
 
 
+class FakeRaw:
+    """What urllib3 gives as response.raw: read1 returns what has arrived, and b"" at the end."""
+
+    def __init__(self, reads):
+        self.reads = reads
+
+    def read1(self, amount, decode_content=False):
+        assert decode_content
+        return next(self.reads, b"")
+
+
+class FakeReply:
+    def __init__(self, reads):
+        self.raw = FakeRaw(reads)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def raise_for_status(self):
+        pass
+
+
 def test_fetch_feed_stops_at_its_limit_and_its_time(monkeypatch):
-    class Body:
-        def __init__(self):
-            self.sent = 0
+    sent = []
 
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_):
-            return False
-
-        def raise_for_status(self):
-            pass
-
-        def iter_content(self, chunk_size):
-            while True:
-                self.sent += chunk_size
-                yield b"x" * chunk_size
-
-    body = Body()
+    def endless():
+        while True:
+            sent.append(8192)
+            yield b"x" * 8192
     asked = {}
 
     def get(url, **kwargs):
         asked.update(kwargs)
-        return body
+        return FakeReply(endless())
     monkeypatch.setattr(news.requests, "get", get)
     with pytest.raises(news.FeedTooBig):
         news.fetch_feed(SKY)
-    assert news.MOST_BYTES < body.sent <= news.MOST_BYTES + 8192
+    assert news.MOST_BYTES < sum(sent) <= news.MOST_BYTES + 8192
     assert asked["headers"]["User-Agent"] == "Nova voice assistant" and asked["stream"] and asked["timeout"] == 3
 
     ticks = iter(range(0, 1000))
@@ -164,21 +195,54 @@ def test_fetch_feed_stops_at_its_limit_and_its_time(monkeypatch):
         news.fetch_feed(SKY, clock=lambda: next(ticks))
 
 
-def test_fetch_feed_gives_the_body(monkeypatch):
-    class Reply:
-        def __enter__(self):
-            return self
+def test_a_feed_trickling_a_byte_at_a_time_is_stopped_at_its_time(monkeypatch):
+    """Each read here returns one byte, as a slow server's would: the clock is looked at after each."""
+    clock = [0.0]
 
-        def __exit__(self, *_):
-            return False
+    def trickle():
+        while True:
+            clock[0] += 0.5
+            yield b"x"
+    monkeypatch.setattr(news.requests, "get", lambda url, **kwargs: FakeReply(trickle()))
+    with pytest.raises(news.FeedTooSlow):
+        news.fetch_feed(SKY, clock=lambda: clock[0])
+    assert clock[0] <= news.FEED_WAIT + 0.5
 
-        def raise_for_status(self):
+
+def test_a_real_server_trickling_a_byte_a_time_is_cut_off(monkeypatch):
+    import socket
+
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    monkeypatch.setattr(news, "FEED_WAIT", 1)
+    done = threading.Event()
+
+    def serve():
+        connection, _ = server.accept()
+        try:
+            connection.recv(4096)
+            connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n")
+            while not done.is_set():
+                connection.sendall(b"x")
+                done.wait(0.2)
+        except OSError:
             pass
+        finally:
+            connection.close()
+    threading.Thread(target=serve, daemon=True).start()
+    started = time.monotonic()
+    try:
+        with pytest.raises(news.FeedTooSlow):
+            news.fetch_feed(f"http://127.0.0.1:{server.getsockname()[1]}/")
+    finally:
+        done.set()
+        server.close()
+    assert time.monotonic() - started < 2.5
 
-        def iter_content(self, chunk_size):
-            yield b"ab"
-            yield b"cd"
-    monkeypatch.setattr(news.requests, "get", lambda url, **kwargs: Reply())
+
+def test_fetch_feed_gives_the_body(monkeypatch):
+    monkeypatch.setattr(news.requests, "get", lambda url, **kwargs: FakeReply(iter([b"ab", b"cd"])))
     assert news.fetch_feed(SKY) == b"abcd"
 
 
@@ -196,6 +260,27 @@ def test_an_outlet_switched_off_isnt_asked():
     settings.update(bbc=False, guardian=False)
     assert [story.outlet for story in reader.headlines()] == ["Sky News"]
     assert asked == [SKY]
+
+
+def test_a_feed_left_behind_at_the_deadline_is_logged_by_its_outlet(monkeypatch, caplog):
+    monkeypatch.setattr(news, "ALL_FEEDS_WAIT", 0.1)
+    caplog.set_level(logging.INFO)
+    stuck = threading.Event()
+
+    def fetch(url):
+        stuck.wait(10)
+        return feed()
+    try:
+        News(lambda: only("sky"), fetch=fetch, clock=lambda: NOW).headlines()
+    finally:
+        stuck.set()
+    assert "Sky News" in caplog.text and "too slow" in caplog.text
+
+
+def test_a_story_dated_more_than_an_hour_ahead_is_treated_as_undated():
+    body = feed(item("Soon", hours=-0.5), item("Far ahead", hours=-2))
+    stories = make({SKY: body}, only("sky")).headlines()
+    assert [(story.title, story.at) for story in stories] == [("Soon", NOW + 1800), ("Far ahead", None)]
 
 
 def test_describe():
@@ -243,4 +328,10 @@ def test_a_site_not_in_the_list_is_ignored_even_when_it_is_added_later():
 
 
 def test_no_sites_listed_means_any_site():
-    assert News(lambda: {"sites": []}, clock=lambda: NOW).sites() == []
+    assert News(lambda: {"sites": []}, clock=lambda: NOW).sites() is None
+
+
+def test_every_site_refused_is_none_to_search_on_not_any_site():
+    reader = News(lambda: {"sites": ["cnbc.com"]}, fetch=lambda url: b"", clock=lambda: NOW)
+    reader.refused(["cnbc.com"])
+    assert reader.sites() == []

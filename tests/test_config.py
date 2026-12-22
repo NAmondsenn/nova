@@ -480,7 +480,8 @@ def test_each_limit_is_the_tables():
     assert limit_problem("ntfy", "url", "x") == "should be an address starting http:// or https://"
     assert limit_problem("ntfy", "phone", "a/b") == "should be an ntfy topic: letters, digits, hyphens and underscores"
     assert limit_problem("mqtt", "host", "http://x") == "should be a host name or address, without http://"
-    assert limit_problem("news", "sites", ["localhost"]) == "should be site names such as bbc.co.uk, without http://"
+    assert limit_problem("news", "sites", ["localhost"]) == (
+        "should be up to 60 site names such as bbc.co.uk, without http://")
     assert limit_problem("music", "player", "anything") is None
 
 

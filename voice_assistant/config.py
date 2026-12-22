@@ -385,7 +385,7 @@ def _limit_problem(limit: Limit, value: Any) -> Optional[str]:
     if limit.form == "sites":
         ok = (isinstance(value, list) and len(value) <= MOST_SITES
               and all(isinstance(site, str) and _SITE.fullmatch(site) for site in value))
-        return None if ok else "should be site names such as bbc.co.uk, without http://"
+        return None if ok else "should be up to 60 site names such as bbc.co.uk, without http://"
     if limit.form == "networks":
         message = "should be networks such as 192.168.1.0/24, separated by commas, or blank"
         if not isinstance(value, str):
