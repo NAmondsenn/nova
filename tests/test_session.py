@@ -3457,8 +3457,9 @@ def test_a_typed_request_is_answered_without_the_microphone(brain, connect, make
 class NewsLLM:
     """Stands in for Claude, giving the news to everything - so the real Conversation decides whether it's listened after."""
 
-    def __init__(self):
+    def __init__(self, answer="Nvidia's boss has apologised."):
         self.asked = []
+        self.answer = answer
 
     def forget_stale_history(self):
         pass
@@ -3468,7 +3469,7 @@ class NewsLLM:
 
     def process_query(self, text, **kwargs):
         self.asked.append(text)
-        return {"response": "Nvidia's boss has apologised.", "actions": [], "success": True, "news": True}
+        return {"response": self.answer, "actions": [], "success": True, "news": True}
 
     def record_reply(self, *args, **kwargs):
         pass
@@ -3498,6 +3499,39 @@ def test_the_news_typed_opens_no_typed_answer_but_spoken_is_listened_after(brain
     assert session.conversation.follow_ups == 2
     pi.go()
     thread.join(5)
+
+
+def test_a_sound_with_no_words_after_the_news_is_only_the_falling_sound(brain, connect, make_session):
+    # A cough or the television, most likely, as nothing had been asked which the user would be answering.
+    satellite, pi = connect()
+    session = make_session(satellite)
+    session.conversation.llm = NewsLLM()
+    brain.stt.texts = ["Tell me the headlines.", "", ""]
+    pi.answers = [said()]
+    running(session)
+
+    pi.wake(said())
+    assert wait_for(lambda: len(brain.stt.made) == 2 and session._idle.is_set())
+    assert brain.tts.said == ["Nvidia's boss has apologised."]
+    assert _sounds(pi) == ["listening.wav", "listening.wav", "not_heard.wav"]
+
+    # Said after the wake word, it's for Nova, whatever came before it.
+    pi.wake(said())
+    assert wait_for(lambda: len(brain.tts.said) == 2 and session._idle.is_set())
+    assert brain.tts.said[1] == "I didn't catch that."
+
+
+def test_a_sound_with_no_words_after_a_question_is_said_not_to_be_caught(brain, connect, make_session):
+    satellite, pi = connect()
+    session = make_session(satellite)
+    session.conversation.llm = NewsLLM(answer="Which Nvidia story?")
+    brain.stt.texts = ["Tell me the headlines.", ""]
+    pi.answers = [said()]
+    running(session)
+
+    pi.wake(said())
+    assert wait_for(lambda: len(brain.tts.said) == 2 and session._idle.is_set())
+    assert brain.tts.said == ["Which Nvidia story?", "I didn't catch that."]
 
 
 def _muted_as_its_reply_is_said(session, pi):

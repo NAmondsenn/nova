@@ -2479,6 +2479,10 @@ class Session:
                 # Nemotron failed, as it was made and heard again whole - not the user
                 # not being caught.
                 self._apologise()
+            elif follow_up and self.conversation.after_news:
+                # Nova asked nothing, so it's most likely a cough or the television, not something said
+                # to it which it should own up to missing.
+                self._not_heard(pressed)
             else:
                 # The user spoke - the recording found them talking - so is told rather
                 # than left waiting, as they were after a lone "Pause." which Nemotron
