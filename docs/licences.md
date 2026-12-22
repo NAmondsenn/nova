@@ -1,14 +1,33 @@
 # Licences
 
-Piper, the voice and the speech models aren't part of Nova and aren't covered by that licence. `setup.sh` and openWakeWord download them to your own machine, and each keeps its own terms:
+This page says which licence Nova's own code is under, and the terms of what is not Nova's: the models and programs its set-up downloads, and the few things in the repository that came from elsewhere. It is not legal advice.
+
+Nova's own code is under the [MIT licence](../LICENSE). That does not cover anything below. **Two of the downloads are for non-commercial use only: the voice, and openWakeWord's models.**
+
+## What set-up downloads
+
+Set-up and the installers fetch these to your own machine, and each keeps its own terms. None of them is in this repository.
 
 | What | Used for | Its licence |
 |---|---|---|
 | The voice `en_US-hfc_female-medium` | Nova's speech | Its [model card](https://huggingface.co/rhasspy/piper-voices/blob/v1.0.0/en/en_US/hfc_female/medium/MODEL_CARD) names a CC BY-NC-SA 4.0 dataset, so treat it as non-commercial use only |
-| openWakeWord's own models: "Hey Jarvis" and the rest, and the two every wake word runs on | The wake word: "Hey Jarvis" until you add your own, the two others always | CC BY-NC-SA 4.0: non-commercial use only |
+| openWakeWord's own models: the stock wake words, and the two every wake word runs on | The wake word, if you chose a stock one (Hey Jarvis, Alexa, Hey Mycroft or Hey Rhasspy); the two others always | CC BY-NC-SA 4.0: non-commercial use only |
 | Nemotron Speech Streaming | Speech to text | [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/) |
 | Parakeet TDT 110M | Speech to text, for a lone word Nemotron misses | CC BY 4.0, by NVIDIA |
 | Silero VAD | Telling speech from silence | MIT |
 | Piper | The program which speaks | MIT; the espeak-ng inside it is GPL-3.0-or-later |
+| speexdsp | Taking Nova's own sound out of what a microphone hears | BSD-3-Clause |
+| raspotify, if you chose it on a Pi | A Spotify speaker | MIT |
 
-A wake word model you train with openWakeWord's notebooks carries CC BY-NC-SA 4.0 too.
+Whether a wake word model you train yourself with openWakeWord's code and data carries the same terms as its own models is not settled by its maintainers: treat it as non-commercial too unless you know better. A model from a hosted trainer keeps that trainer's own terms.
+
+Python packages come from PyPI, each under its own licence, which pip keeps beside it in Nova's Python environment. Most are under MIT, BSD or Apache-2.0. The ones that ask more are `soxr` (LGPL-2.1-or-later), the sound library inside `soundfile` on a PC and a Mac (LGPL), and `certifi` and `tqdm` (MPL-2.0). What a brain or a Pi takes from Debian or Raspberry Pi OS, `ffmpeg` among it, is under the licences those give it, in `/usr/share/doc`.
+
+## What is in this repository and is not Nova's
+
+- **Two fonts**, both under the SIL Open Font License 1.1, each with its licence beside it in `voice_assistant/web/`: Outfit (`Outfit-OFL.txt`) and Bricolage Grotesque (`BricolageGrotesque-OFL.txt`).
+- **One recording of the voice above**, `sounds/cant_reach_server.wav`, which a satellite plays until its brain has sent one. Treat it as non-commercial, as the voice is.
+
+## Sounds
+
+In `sounds/`, `listening`, `not_heard`, `mic_on`, `mic_off` and `ready` were made for Nova, and `alarm_sound`, `announcement_sound`, `success_chime`, `timer_beep` and `volume_beep` are being remade for it, so do not take those five to be under Nova's licence yet.
