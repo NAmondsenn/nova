@@ -3943,8 +3943,9 @@ def test_a_hand_mute_after_a_hand_unmute_is_never_undone_by_the_hour(brain, make
     time.sleep(0.05)
     made.system_volume.mic_muted = False
     assert wait_for(lambda: made._mic_until is None)
-    assert not os.path.exists(satellite.MIC_MUTE_FILE)
-    assert "turned back on by hand, so Nova's mute of it is over" in caplog.text
+    # The hour ends in memory first, then in its file, then in the log.
+    assert wait_for(lambda: not os.path.exists(satellite.MIC_MUTE_FILE))
+    assert wait_for(lambda: "turned back on by hand, so Nova's mute of it is over" in caplog.text)
     made.system_volume.mic_muted = True
     time.sleep(0.8)
     assert made.system_volume.mic_muted is True and made.system_volume.mic_unmutes == 0
@@ -4202,7 +4203,7 @@ def test_the_default_microphone_turned_on_by_hand_ends_the_mute_for_every_microp
     assert wait_for(lambda: made._mic_until is None)
     assert wait_for(lambda: made.system_volume.mics == {"desk": False, "headset": False})
     assert wait_for(lambda: not os.path.exists(satellite.MIC_MUTE_FILE))
-    assert "turned back on by hand, so Nova's mute of it is over" in caplog.text
+    assert wait_for(lambda: "turned back on by hand, so Nova's mute of it is over" in caplog.text)
     assert mic_on_sounds(made) == []
 
 
@@ -4514,16 +4515,17 @@ def with_a_headset_for_calls(made):
 def test_the_default_microphone_for_calls_is_muted_too_and_comes_back_with_the_rest(brain, make, pc, monkeypatch,
                                                                                      caplog):
     caplog.set_level("INFO")
-    monkeypatch.setattr(satellite, "MINUTE", 0.5)
+    monkeypatch.setattr(satellite, "MINUTE", 3)
     made = pressable(brain, make)
     volume = with_a_headset_for_calls(made)
     ask_computer(brain, "computer-1", action="mic", mute=True, minutes=1)
     until = made._mic_until
     # At once, not at the hour's next slice: the mute itself wakes the look.
-    assert wait_for(lambda: volume.mics == {"desk": True, "headset": True}, seconds=0.3)
+    assert wait_for(lambda: volume.mics == {"desk": True, "headset": True}, seconds=2)
     assert wait_for(lambda: storage.load_json(satellite.MIC_MUTE_FILE) == {"until": until,
                                                                         "devices": ["desk", "headset"]})
-    assert "The computer's default microphone for calls is another one, so it's muted too" in caplog.text
+    assert wait_for(lambda: "The computer's default microphone for calls is another one, so it's muted too"
+                    in caplog.text)
     assert wait_for(lambda: mic_on_sounds(made))
     assert volume.mics == {"desk": False, "headset": False}
     assert len(mic_on_sounds(made)) == 1 and not os.path.exists(satellite.MIC_MUTE_FILE)
@@ -4542,7 +4544,7 @@ def test_the_microphone_for_calls_turned_on_by_hand_ends_the_mute_as_the_default
     volume.mics["headset"] = False
     assert wait_for(lambda: made._mic_until is None)
     assert wait_for(lambda: volume.mics == {"desk": False, "headset": False}) and mic_on_sounds(made) == []
-    assert "turned back on by hand, so Nova's mute of it is over" in caplog.text
+    assert wait_for(lambda: "turned back on by hand, so Nova's mute of it is over" in caplog.text)
 
 
 def test_unmuting_by_voice_turns_the_microphone_for_calls_back_on_too(brain, make, pc):
