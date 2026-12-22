@@ -31,3 +31,5 @@ Numbered 0025 while built; renumbered 0027 at the merge, as GitHub's main had ta
 **Must never happen.** What's typed, or any reply, published anywhere but the command topic it arrived on. A typed request stopping or talking over a reply. The microphone opened for a typed request or for its question back. What's typed in a log line that the transcripts setting doesn't control.
 
 **Done when.** Typing in Ask Nova gets a spoken answer on the Pi, muted or not; a question back takes a typed answer; a typed answer ends a spoken follow-up; nothing typed or answered is published; and tests cover each.
+
+**Since** (22 December 2026, before 1.0.0). The Nova view this record begins from is the author's own dashboard, in his own Home Assistant, and isn't part of Nova. What it works is: Ask Nova, Speak and the rest are controls on each satellite's device, there for any dashboard. The boxes for a timer and an alarm, which came after, can show one of a few fixed sentences where Ask Nova only ever shows its placeholder, and never what was typed.
