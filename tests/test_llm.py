@@ -2156,6 +2156,31 @@ def test_a_look_up_gives_the_turn_its_kind():
     assert [kind for _, _, kind in _recorded(llm)] == ["Web search"] * 3
 
 
+@pytest.mark.parametrize("replies, kinds", [
+    ([_reply("", _tool("set_timer", use_id="t1", duration_seconds=60), _tool("look_up", use_id="t2"))],
+     ["Web search"] * 2),
+    ([_reply("", _tool("home_status", use_id="t1", about="sunset")), _reply("", _tool("look_up", use_id="t2"))],
+     ["Lights and devices", "Web search", "Web search"]),
+    # The headlines aren't a search, so the first of what was called still decides.
+    ([_reply("", _tool("home_status", use_id="t1", about="sunset")), _reply("", _tool("get_news", use_id="t2"))],
+     ["Lights and devices"] * 3),
+], ids=["beside a timer", "after a read", "the headlines"])
+def test_a_look_up_decides_the_turns_kind_whatever_else_was_called(replies, kinds):
+    # "Set a timer and tell me the news about Nvidia" was counted under timers, with what its search cost.
+    llm = LLMHandler(api_key=None, read_tools=["home_status", "get_news"], usage=FakeUsage())
+    llm.client = FakeClient([*replies, _reply("He apologised.")])
+    llm.process_query("set a timer and tell me the news about Nvidia", read=lambda action: HEADLINES)
+    assert [kind for _, _, kind in _recorded(llm)] == kinds
+
+
+def test_a_search_made_after_something_else_decides_the_turns_kind():
+    # One which Claude makes in a later response than its first tool.
+    llm = LLMHandler(api_key=None, usage=FakeUsage())
+    searched = _reply("It's raining.")
+    searched.usage = SimpleNamespace(server_tool_use=SimpleNamespace(web_search_requests=1))
+    assert (llm._log_usage(searched, "Lights and devices"), _recorded(llm)[-1][-1]) == ("Web search", "Web search")
+
+
 def test_not_for_me_is_recorded():
     llm = LLMHandler(api_key=None, usage=FakeUsage())
     llm.client = FakeClient([_reply("", _tool("not_for_me", use_id="t1"))])

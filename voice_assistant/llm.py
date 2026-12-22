@@ -35,7 +35,7 @@ from voice_assistant.logging_setup import TRANSCRIPT
 from voice_assistant.news import CANT_GET, MOST_TITLE, News, plain
 from voice_assistant.open_conversation import OpenConversation
 from voice_assistant import network
-from voice_assistant.usage import UsageLog, kind_of, what_it_did
+from voice_assistant.usage import UsageLog, kind_of, looked_up, what_it_did
 
 # Said when there's no way onto the internet - straight away, rather than after
 # waiting out the timeouts (see network.py), and pointing at what still works.
@@ -1044,7 +1044,7 @@ class LLMHandler:
             else:
                 request["output_config"] = {"effort": BIGGER_EFFORT}
             response = self._ask(turn, request)
-            # What the turn is, by what Claude first called in it - see _log_usage.
+            # What the turn is, by what Claude calls in it - see _log_usage.
             turn_kind = self._log_usage(response, model=model)
 
             # A long-running search can come back as "pause_turn" rather than a finished
@@ -1780,9 +1780,10 @@ class LLMHandler:
         Args:
             response: What Anthropic returned.
             turn_kind: The kind of the turn so far - that of the first response in it which
-                called a tool or searched - or None before there has been one. The answer to
-                a read calls no tool, so with no help it would be counted as chat; given the
-                kind of the call which asked for the read, it's counted with that.
+                called a tool or searched, or of one which looked something up, as that wins over
+                a tool - or None before there has been one. The answer to a read calls no tool, so
+                with no help it would be counted as chat; given the kind of the call which asked
+                for the read, it's counted with that.
             model: The model which answered it, recorded with what it cost - or None for the usual one.
 
         Returns:
@@ -1795,7 +1796,7 @@ class LLMHandler:
                         f"and wrote {getattr(usage, 'output_tokens', 0) or 0}")
         try:
             tools, searches = what_it_did(response)
-            if turn_kind is None and (tools or searches):
+            if looked_up(tools, searches) or turn_kind is None and tools:
                 turn_kind = kind_of(tools, searches)
             if self.usage is not None:
                 self.usage.record_later(response, model or self.model_name, turn_kind)

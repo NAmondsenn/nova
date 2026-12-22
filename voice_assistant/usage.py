@@ -90,6 +90,18 @@ KINDS: Dict[str, str] = {
 WINDOWS = {"24h": SECONDS_PER_DAY, "7d": 7 * SECONDS_PER_DAY, "30d": 30 * SECONDS_PER_DAY}
 
 
+def looked_up(tool_names: Sequence[str], searches: int) -> bool:
+    """
+    Whether a call to Claude searched the web, or asked to, which decides what kind of request it was, and what
+    kind the calls after it in the same turn are, whatever else was called.
+
+    Args:
+        tool_names: The tools Claude called in its reply.
+        searches: How many web searches it made.
+    """
+    return searches > 0 or "look_up" in tool_names
+
+
 def kind_of(tool_names: Sequence[str], searches: int) -> str:
     """
     Says what kind of request a call to Claude was, from what it did.
@@ -99,11 +111,11 @@ def kind_of(tool_names: Sequence[str], searches: int) -> str:
         searches: How many web searches it made.
 
     Returns:
-        "Web search" if it searched, which wins over any tool; else the kind of the
+        "Web search" if it searched or asked to, which wins over any tool; else the kind of the
         first tool, which decides when there are several; "Other" for a tool with no
         kind of its own; and "Chat and questions" when there was no tool at all.
     """
-    if searches:
+    if looked_up(tool_names, searches):
         return SEARCH
     if not tool_names:
         return CHAT
