@@ -424,10 +424,13 @@ def bare_acknowledgement(text: str) -> bool:
 def said_in(words: str, text: str) -> bool:
     """
     Whether text says words already, as whole sentences of its own, whatever mark ends them: "Paused" is in "It's
-    Labour's. Paused." but not in "Play was paused for rain.", nor "No." in "There's no light on."
+    Labour's. Paused." but not in "Play was paused for rain.", nor "No." in "There's no light on." A sentence may
+    end inside a quote, as in: He said "no." Paused.
     """
-    whole = re.escape(words.strip().rstrip(".!?"))
-    return re.search(rf"(?:^|[.!?]\s+){whole}(?:[.!?]+(?=\s|$)|$)", text.strip(), re.IGNORECASE) is not None
+    quotes = "[\"'\u201d\u2019]*"
+    whole = re.escape(words.strip().rstrip(".!?\"'\u201d\u2019"))
+    return re.search(rf"(?:^|[.!?]{quotes}\s+){whole}{quotes}(?:[.!?]+{quotes}(?=\s|$)|$)", text.strip(),
+                     re.IGNORECASE) is not None
 
 
 def tool(description: str, needs: Union[str, Tuple[str, ...], None] = None, required: Sequence[str] = (),

@@ -1070,7 +1070,13 @@ def test_an_answer_is_said_after_what_was_done_and_before_what_is_asked():
     ("Paused", "It's Labour's. Paused.", ["It's Labour's. Paused."]),
     ("Paused.", "Paused! It's Labour's", ["Paused! It's Labour's"]),
     ("Timer set. It ends at 5 PM.", "It's Labour's. Timer set. It ends at 5 PM.", ["It's Labour's. Timer set. It ends at 5 PM."]),
+    # A sentence may end inside the quote it ends with.
+    ("Paused.", 'He said "no." Paused.', ['He said "no." Paused.']),
+    ("Paused.", "He said \u201cno.\u201d Paused.", ["He said \u201cno.\u201d Paused."]),
+    ('Playing "Gooba."', 'It\'s Labour\'s. Playing "Gooba." Enjoy.', ['It\'s Labour\'s. Playing "Gooba." Enjoy.']),
+    ("Added 'Rent'.", "Added 'Rent'. It's Labour's.", ["Added 'Rent'. It's Labour's."]),
     # Only as a sentence of its own.
+    ("Paused", 'The sign said "Paused" twice.', ["Paused", 'The sign said "Paused" twice.']),
     ("Paused", "Play was paused for rain.", ["Paused", "Play was paused for rain."]),
     ("Paused", "Paused games are listed.", ["Paused", "Paused games are listed."]),
     ("Volume 3", "It's 1.4. Volume 3.5 is best.", ["Volume 3", "It's 1.4. Volume 3.5 is best."]),
