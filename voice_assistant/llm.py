@@ -182,8 +182,8 @@ CANT_SEARCH = {
 
 # And with the web search switched off. It isn't offered then, but may be called all the same, as the history has it.
 SEARCH_OFF = {
-    "content": ("The web search is switched off, so this can't be looked up. Tell the user so, and that it's switched on "
-                "on the settings page, under Claude: never answer it from memory."),
+    "content": ("The web search is switched off, so this can't be looked up. Tell the user so, and that they can switch it "
+                "on, on the settings page, under Claude: never answer it from memory."),
     "is_error": True,
 }
 # Said when Claude then has no words of its own.

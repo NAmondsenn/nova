@@ -589,7 +589,7 @@ HELD = "The user has already been told that this is done."
 SEARCH_NOW = "You can search the web now. Search for it, then answer."
 CANT_SEARCH = ("The news can't be searched for just now. Say \"I couldn't get the news just now.\", and nothing else about it: "
                "never give any from memory.")
-SEARCH_OFF = ("The web search is switched off, so this can't be looked up. Tell the user so, and that it's switched on on the "
+SEARCH_OFF = ("The web search is switched off, so this can't be looked up. Tell the user so, and that they can switch it on, on the "
               "settings page, under Claude: never answer it from memory.")
 SEARCH_IS_OFF = "I can't look that up, as the web search is switched off on the settings page, under Claude."
 # What the requests after something is held end their instructions with.
