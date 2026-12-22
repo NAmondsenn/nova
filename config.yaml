@@ -309,9 +309,9 @@ approvals:
   # within the minutes one approval lasts. A whole number from 2 to 20.
   album_count: 3
 
-# Web search is only used when the query explicitly asks for it
-# (e.g. "search for..."), so normal replies stay fast and free.
-# Each search is billed by Anthropic on top of token costs.
+# Claude searches the web only when it needs to: for something recent, something it isn't
+# sure of, or when asked to. Other replies stay as quick, and each search is billed by
+# Anthropic on top of token costs.
 web_search:
   enabled: true
   # The most searches Claude may make for one request.

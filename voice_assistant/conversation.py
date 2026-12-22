@@ -610,8 +610,11 @@ class Conversation:
         # What Claude reads, such as home_status, goes back to it to answer from.
         result = self.llm.process_query(text, context=timers, lights=lights, playing=playing,
                                         read=lambda action: self.actions.execute(action).say,
-                                        # Nobody spoke a routine's steps, so no device was spoken through.
-                                        device=self.here() if self.here and not in_routine else None)
+                                        # Nobody spoke a routine's steps, so no device was spoken through. And
+                                        # what they say is said together at the end, with no "Let me check."
+                                        # before each.
+                                        device=self.here() if self.here and not in_routine else None,
+                                        quiet=in_routine)
         self.progress()
         if result.get("not_for_me"):
             result["playing"] = playing

@@ -2804,8 +2804,9 @@ class Session:
     def _say_first(self, message: str) -> None:
         """
         Says a line before a slow request, and returns once it has been said - so it's heard before the
-        answer is waited for, not after: "Let me think about that." for the bigger model. It runs on the
-        thread which is answering, which has nothing else to do until the request comes back.
+        answer is waited for, not after: "Let me think about that." for the bigger model, "Let me check."
+        for a web search. It runs on the thread which is answering, which has nothing else to do until the
+        request comes back.
 
         Args:
             message: What to say.

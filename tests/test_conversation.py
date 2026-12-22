@@ -91,6 +91,8 @@ class FakeLLM:
         self.tools, self.read_tools, self.offered = [], set(), []
         # What Claude was told of the device spoken through, for each request.
         self.devices = []
+        # Whether it was to say nothing before its answer, for each request.
+        self.quiet = []
         # The exchanges it keeps, which each answer it gives adds to, as the real one's do.
         self.history = []
         # What it was noted to be told with the next request - see LLMHandler.note.
@@ -113,8 +115,9 @@ class FakeLLM:
     def put_back(self, earlier):
         self.history.append(earlier)
 
-    def process_query(self, text, context=None, lights=None, read=None, playing=(), device=None):
+    def process_query(self, text, context=None, lights=None, read=None, playing=(), device=None, quiet=False):
         self.devices.append(device)
+        self.quiet.append(quiet)
         self.asked.append(text)
         self.contexts.append(context)
         self.lights.append(lights)
@@ -2151,6 +2154,16 @@ def test_a_routines_steps_are_never_said_to_come_through_a_device():
     _conversation(llm=llm, routines=evening, here=lambda: "You're speaking through the bedroom Pi (wake word).").handle(
         "evening")
     assert llm.devices == [None]
+
+
+def test_claude_is_asked_to_say_nothing_first_in_a_routines_step():
+    # What a routine says is said together at its end, so "Let me check." isn't said in the middle of it.
+    evening = FakeRoutines({"name": "Evening", "phrases": ["evening"], "steps": ["is it sunny in Lisbon"]})
+    llm = FakeLLM(_answer("Yes."), _answer("Yes."))
+    conversation = _conversation(llm=llm, routines=evening)
+    conversation.handle("evening")
+    conversation.handle("is it sunny in Lisbon")
+    assert llm.quiet == [True, False]
 
 
 # Moving up to the bigger model, and back, by his words

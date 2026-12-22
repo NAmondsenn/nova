@@ -70,6 +70,28 @@ def _tool(name, use_id="toolu_1", **params):
     return SimpleNamespace(type="tool_use", id=use_id, name=name, input=params)
 
 
+def _page(title, url, age=None):
+    """One of a web search's results, with the fields the API's have and what of the page is only Claude's to read."""
+    return SimpleNamespace(type="web_search_result", title=title, url=url, page_age=age, encrypted_content="x")
+
+
+def _searched(text, *tools, before="", pages=(), **settings):
+    """
+    A response which searched the web: any words before it, the search, what it found, and the text - or, for
+    text cited from what was found, a list of the pieces the API gives it in.
+    """
+    response = _reply(before, SimpleNamespace(type="server_tool_use", id="s1", name="web_search", input={"query": "x"}),
+                      SimpleNamespace(type="web_search_tool_result", tool_use_id="s1", content=list(pages)), **settings)
+    pieces = [text] if isinstance(text, str) else text
+    response.content += [SimpleNamespace(type="text", text=piece) for piece in pieces] + list(tools)
+    return response
+
+
+def _names(request):
+    """The names of the tools a request offered."""
+    return {tool["name"] for tool in request["tools"]}
+
+
 @pytest.fixture
 def llm():
     return LLMHandler(api_key=None)
@@ -310,12 +332,6 @@ def test_client_is_given_a_timeout_and_few_retries(monkeypatch, make_config):
     # The SDK's own default is 10 minutes with two retries.
     assert made["max_retries"] == 1
     assert made["timeout"] is not None
-
-
-def test_web_searches_are_allowed_longer(llm):
-    llm.client = FakeClient(_reply("It's sunny in Bristol."))
-    llm.process_query("search for the weather in Bristol")
-    assert llm.client.options == [{"timeout": llm.search_timeout}]
 
 
 @pytest.mark.parametrize("error, spoken", [
@@ -643,10 +659,11 @@ def test_claude_is_always_told_about_not_for_me_so_the_cache_holds(llm):
     assert "when in doubt" not in first["system"][0]["text"].lower()
     assert "clear command or question for a voice assistant" in first["system"][0]["text"]
     assert "Never make conversation" in first["system"][0]["text"]
-    assert "never with any other tool" in first["tools"][-1]["description"]
-    assert "doubt" not in first["tools"][-1]["description"]
-    assert [tool["name"] for tool in first["tools"]] == ["set_lights", "not_for_me"]
-    assert first["tools"][-1]["input_schema"] == {"type": "object", "properties": {}}
+    assert [tool["name"] for tool in first["tools"]] == ["set_lights", "not_for_me", "look_up"]
+    not_for_me = first["tools"][1]
+    assert "never with any other tool" in not_for_me["description"]
+    assert "doubt" not in not_for_me["description"]
+    assert not_for_me["input_schema"] == {"type": "object", "properties": {}}
 
 
 def test_not_for_me_runs_nothing_else_from_the_same_response(llm):
@@ -784,6 +801,227 @@ def test_a_paused_search_after_reading_is_carried_on():
                              _reply("Sunset's at 5:52 PM.")])
     result = llm.process_query("when's sunset?", read=lambda action: SUNSET)
     assert len(llm.client.requests) == 3 and result["response"] == "Sunset's at 5:52 PM."
+
+
+# Looking something up on the web
+
+def _reader_of_headlines():
+    """An LLMHandler offered get_news as a read tool."""
+    return LLMHandler(api_key=None, read_tools=["get_news"])
+
+
+HEADLINES = "## BBC\n- Nvidia's boss apologises (2 hours ago)"
+
+
+def test_a_look_up_asks_again_with_the_search(llm):
+    said = []
+    # What was asked by the time it was said: the line has to come before the slow request, not after.
+    llm.say_first = lambda message: said.append((message, len(llm.client.requests)))
+    llm.client = FakeClient([_reply("", _tool("look_up")), _reply("It's sunny.")])
+    result = llm.process_query("is it sunny in Lisbon")
+    first, second = llm.client.requests
+    assert "look_up" in _names(first) and "web_search" not in _names(first)
+    assert "web_search" in _names(second) and "look_up" not in _names(second)
+    assert second["tools"][-1] == {"type": "web_search_20250305", "name": "web_search", "max_uses": 3,
+                                   "user_location": {"type": "approximate", "country": "GB"}}
+    # The same request but for that, with what's said of the search after the instructions, which stay as they were.
+    assert second["messages"] == first["messages"] and second["tools"][:-1] == first["tools"][:-1]
+    assert second["system"] == first["system"] + [{"type": "text", "text": llm_module.SEARCH_PROMPT}]
+    assert {name: value for name, value in second.items() if name not in ("system", "tools", "max_tokens")} == {
+        name: value for name, value in first.items() if name not in ("system", "tools", "max_tokens")}
+    # Only the search is waited for longer.
+    assert llm.client.options == [{"timeout": llm.search_timeout}]
+    assert said == [("Let me check.", 1)]
+    assert (result["response"], result["actions"], result["success"]) == ("It's sunny.", [], True)
+
+
+@pytest.mark.parametrize("said", ["what's the capital of France", "search for the capital of France",
+                                  "what's the latest on the capital of France"])
+def test_an_ordinary_request_isnt_given_the_search_or_its_longer_wait(llm, said):
+    # Whatever the words, it's Claude which decides.
+    llm.client = FakeClient(_reply("Paris."))
+    llm.process_query(said)
+    assert len(llm.client.requests) == 1 and llm.client.options == []
+    assert "web_search" not in _names(llm.client.requests[0])
+
+
+def test_claude_is_told_when_to_look_something_up(llm):
+    assert llm._system_prompt(True).endswith(
+        "Your training data has a cutoff, so what you know may be out of date. When that matters, or you don't recognise "
+        "something the user mentions, call look_up: never say you can't check, and never give something as current from "
+        "memory.")
+    look_up = llm_module.LOOK_UP
+    assert "whenever the user says to search or look something up" in look_up["description"]
+    assert look_up["description"].endswith("with everything the user asked still to do.")
+    # It can be called with nothing.
+    assert "required" not in look_up["input_schema"]
+
+
+def test_what_was_called_beside_a_look_up_is_asked_for_again_and_run_once(llm):
+    # Kept from both, the pause would be made twice - and what the user asked besides is still to do.
+    llm.client = FakeClient([
+        _reply("Okay.", _tool("control_playback", use_id="t1", action="pause"), _tool("look_up", use_id="t2")),
+        _searched("It's Labour's.", _tool("control_playback", use_id="t3", action="pause"))])
+    result = llm.process_query("pause the music and tell me who holds Bristol Central")
+    assert result["actions"] == [Action("control_playback", {"action": "pause"}, from_model=True)]
+    assert result["response"] == "It's Labour's."
+    # Nothing of the first response goes with the second request, or into the history.
+    assert llm.client.requests[1]["messages"] == llm.client.requests[0]["messages"]
+    assert llm.history[-1]["tools"] == [("control_playback", {"action": "pause"})]
+
+
+def test_a_read_called_beside_a_look_up_is_made_once():
+    llm = _reader()
+    llm.client = FakeClient([_reply("", _tool("home_status", use_id="t1", about="sunset"), _tool("look_up", use_id="t2")),
+                             _searched("", _tool("home_status", use_id="t3", about="sunset")),
+                             _reply("5:52 PM here, and 6:10 PM in Lisbon.")])
+    read = []
+    result = llm.process_query("when's sunset here and in Lisbon", read=lambda action: read.append(action) or SUNSET)
+    assert len(read) == 1 and result["response"] == "5:52 PM here, and 6:10 PM in Lisbon."
+    # Reading during it, the search is still attached and still waited for longer.
+    assert "web_search" in _names(llm.client.requests[2])
+    assert llm.client.options == [{"timeout": llm.search_timeout}] * 2
+
+
+def test_headlines_read_before_a_look_up_go_with_the_search():
+    llm = _reader_of_headlines()
+    llm.client = FakeClient([_reply("", _tool("get_news", use_id="t1")), _reply("", _tool("look_up", use_id="t2")),
+                             _searched("He apologised to investors.")])
+    result = llm.process_query("what's this about Nvidia's boss", read=lambda action: HEADLINES)
+    _, second, third = llm.client.requests
+    assert _results(second["messages"][-1]) == [("t1", HEADLINES)]
+    assert third["messages"] == second["messages"]
+    assert result["response"] == "He apologised to investors."
+
+
+def test_thinking_from_before_a_look_up_isnt_sent_with_the_search():
+    # The API ties a thinking block to the instructions and tools it was thought under, and may refuse the whole
+    # request which sends one back under others - as the search's are. The read and its answer still go.
+    llm = _reader_of_headlines()
+    redacted = SimpleNamespace(type="redacted_thinking", data="x")
+    asking = _thought(_reply("", _tool("get_news", use_id="t1")), _thinking("Headlines first..."), redacted)
+    llm.client = FakeClient([asking, _reply("", _tool("look_up", use_id="t2")), _searched("He apologised.")])
+    llm.process_query("what's this about Nvidia's boss", read=lambda action: HEADLINES)
+    _, second, third = llm.client.requests
+    assert second["messages"][-2]["content"] == asking.content
+    assert third["messages"][-2] == {"role": "assistant", "content": asking.content[2:]}
+    assert third["messages"][:-2] == second["messages"][:-2] and third["messages"][-1] == second["messages"][-1]
+
+
+def test_nothing_is_said_first_when_asked_to_be_quiet(llm):
+    said = []
+    llm.say_first = said.append
+    llm.client = FakeClient([_reply("", _tool("look_up")), _searched("It's sunny.")])
+    assert llm.process_query("is it sunny in Lisbon", quiet=True)["response"] == "It's sunny."
+    assert said == [] and len(llm.client.requests) == 2
+
+
+def test_only_what_follows_the_search_is_said(llm):
+    # A cited answer comes in pieces, each with its own spaces, which mustn't leave one before a full stop.
+    llm.client = FakeClient([_reply("", _tool("look_up")), _searched(["Nvidia's boss said", ' "sorry"', "."],
+                                                                     before="I'll search for that.")])
+    assert llm.process_query("what did Nvidia's boss say")["response"] == 'Nvidia\'s boss said "sorry".'
+    assert llm.history[-1]["assistant"] == 'Nvidia\'s boss said "sorry".'
+
+
+def test_only_what_follows_the_last_search_is_said(llm):
+    twice = _searched("Now the reaction.")
+    twice.content += _searched("Shares fell, but only a little.").content
+    llm.client = FakeClient([_reply("", _tool("look_up")), twice])
+    assert llm.process_query("what did Nvidia's boss say")["response"] == "Shares fell, but only a little."
+
+
+def test_the_history_shows_what_was_looked_up(llm):
+    # Kept as the reply alone, it would look to Claude like something it had made up.
+    llm.client = FakeClient([
+        _reply("", _tool("look_up")),
+        _searched("Now the rest.", stop_reason="pause_turn", pages=[
+            _page("Nvidia's boss says sorry", "https://www.cnbc.com/2026/12/21/nvidia.html", "1 day ago")]),
+        _searched("He apologised.", pages=[_page("Who runs Nvidia", "https://npr.org/nvidia")])])
+    llm.process_query("what did Nvidia's boss say")
+    llm.client = FakeClient(_reply("CNBC."))
+    llm.process_query("who told you that")
+    sent = llm.client.requests[0]["messages"]
+    assert sent[0] == {"role": "user", "content": "what did Nvidia's boss say"}
+    asked, = sent[1]["content"]
+    assert (asked["type"], asked["name"], asked["input"]) == ("tool_use", "look_up", {})
+    assert sent[2]["content"] == [{"type": "tool_result", "tool_use_id": asked["id"], "content": (
+        "Searched the web. Read: Nvidia's boss says sorry (cnbc.com, 1 day ago); Who runs Nvidia (npr.org)")}]
+    assert sent[3] == {"role": "assistant", "content": "He apologised."}
+
+
+def test_the_history_names_at_most_eight_pages_each_once(llm):
+    pages = [_page(f"Page {number}", f"https://npr.org/{number}") for number in (0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9)]
+    llm.client = FakeClient([_reply("", _tool("look_up")), _searched("It's sunny.", pages=pages)])
+    llm.process_query("is it sunny in Lisbon")
+    assert llm.history[-1]["reads"][0]["answer"]["content"] == "Searched the web. Read: " + "; ".join(
+        f"Page {number} (npr.org)" for number in range(8))
+
+
+def test_a_search_which_found_nothing_is_kept_as_one(llm):
+    # One which went wrong holds an error, not a list, in place of what it found.
+    failed = _searched("I couldn't look that up just now.")
+    failed.content[1].content = SimpleNamespace(type="web_search_tool_result_error", error_code="unavailable")
+    llm.client = FakeClient([_reply("", _tool("look_up")), failed])
+    assert llm.process_query("is it sunny in Lisbon")["response"] == "I couldn't look that up just now."
+    assert llm.history[-1]["reads"][0]["answer"]["content"] == "The web search found nothing."
+
+
+def test_a_failed_search_runs_no_keyword_action(llm):
+    # The offline parser would play something for this: it was a question, or Claude would have played it.
+    llm.client = FakeClient([_reply("", _tool("look_up")), _error(anthropic.APITimeoutError)])
+    result = llm.process_query("play the latest song by Adele")
+    assert (result["actions"], result["success"]) == ([], False)
+    assert result["response"] == "Sorry, Claude took too long to answer. Try again in a moment."
+    assert llm._fallback_actions("play the latest song by Adele") != [] and llm.history == []
+
+
+def test_with_the_search_off_claude_is_told_so(make_config):
+    config = make_config(web_search={"enabled": True})
+    llm = LLMHandler(config=config, api_key=None)
+    llm.client = FakeClient(_reply("It's sunny."))
+    llm.process_query("search for the weather in Bristol")
+    config.apply({("web_search", "enabled"): False})
+    llm.process_query("search for the weather in Bristol")
+    # Used at the next request, not only after a restart.
+    first, second = llm.client.requests
+    assert "look_up" in _names(first) and "look_up" not in _names(second)
+    assert "switched off" not in first["system"][0]["text"]
+    assert second["system"][0]["text"].endswith(
+        "You can't search the web, as that's switched off on the settings page, under Claude, and your training data has "
+        "a cutoff. If the user asks for something recent, say that, and don't give it from memory as if it were current. "
+        "If they mention something you don't recognise, don't insist it didn't happen.")
+
+
+def test_with_the_search_off_a_look_up_called_anyway_searches_nothing(make_config):
+    llm = LLMHandler(config=make_config(web_search={"enabled": False}), api_key=None)
+    llm.client = FakeClient([_reply("I can't look that up.", _tool("look_up"))])
+    result = llm.process_query("is it sunny in Lisbon")
+    assert (result["response"], result["actions"]) == ("I can't look that up.", [])
+
+
+def test_a_look_up_cut_short_asks_nothing_more(llm):
+    llm.client = FakeClient([_reply("Let me look into", _tool("look_up"), stop_reason="max_tokens")])
+    result = llm.process_query("is it sunny in Lisbon")
+    assert len(llm.client.requests) == 1
+    assert (result["response"], result["actions"]) == (llm_module.DIDNT_WORK, [])
+
+
+def test_a_look_up_is_answered_once(llm):
+    # It isn't offered once the search is attached, so one called anyway is dropped rather than searched for again.
+    llm.client = FakeClient([_reply("", _tool("look_up")), _reply("", _tool("look_up"))])
+    result = llm.process_query("is it sunny in Lisbon")
+    assert len(llm.client.requests) == 2
+    assert (result["response"], result["actions"]) == (llm_module.COULDNT_FIND_OUT, [])
+
+
+def test_not_for_me_beside_a_look_up_searches_nothing(llm):
+    said = []
+    llm.say_first = said.append
+    llm.client = FakeClient([_reply("", _tool("look_up", use_id="t1"), _tool("not_for_me", use_id="t2"))])
+    result = llm.process_query("look up the number for the police, Sarah", playing=["Bedroom TV"])
+    assert result == {"response": "", "actions": [], "success": True, "not_for_me": True}
+    assert len(llm.client.requests) == 1 and said == [] and llm.history == []
 
 
 # History
@@ -1004,10 +1242,10 @@ def test_reply_lengths_are_the_ones_set(make_config):
     # They were once quietly raised to at least 300, and 400 for a search, whatever
     # config.yaml said - so changing the setting changed nothing.
     llm = LLMHandler(config=make_config(llm={"max_tokens": 200, "max_tokens_search": 500}), api_key=None)
-    llm.client = FakeClient(_reply("Paris."))
+    llm.client = FakeClient([_reply("Paris."), _reply("", _tool("look_up")), _searched("It's Labour's.")])
     llm.process_query("what's the capital of France")
-    llm.process_query("search for the weather in Bristol")
-    assert [request["max_tokens"] for request in llm.client.requests] == [200, 500]
+    llm.process_query("who holds the seat for Bristol Central")
+    assert [request["max_tokens"] for request in llm.client.requests] == [200, 200, 500]
 
 
 def test_thinking_is_adaptive_at_low_effort_and_no_temperature_is_sent(llm):
@@ -1279,12 +1517,12 @@ def test_a_read_isnt_made_from_a_reply_which_stopped_short(stop_reason):
 
 
 def test_thinking_on_a_web_search_reply_isnt_said(llm):
-    search = [SimpleNamespace(type="server_tool_use", id="s1", name="web_search", input={"query": "weather"}),
-              SimpleNamespace(type="web_search_tool_result", tool_use_id="s1", content=[])]
-    llm.client = FakeClient(_thought(_reply("It's sunny in Bristol."), _thinking("Checking the results..."), *search))
+    searched = _searched("It's sunny in Bristol.")
+    # Between what was found and what's said of it, as well as before.
+    searched.content.insert(2, _thinking("Checking the results..."))
+    llm.client = FakeClient([_reply("", _tool("look_up")), _thought(searched, _thinking("Checking what to ask..."))])
     result = llm.process_query("search for the weather in Bristol")
     assert result["response"] == "It's sunny in Bristol."
-    assert "web_search" in [tool["name"] for tool in llm.client.requests[0]["tools"]]
     assert "Checking" not in repr(llm.history)
 
 
@@ -1292,11 +1530,12 @@ def test_thinking_goes_back_unchanged_on_a_pause_turn_continuation(llm):
     thought = _thinking("Looking it up...")
     paused = _thought(_reply("", stop_reason="pause_turn"), thought,
                       SimpleNamespace(type="server_tool_use", id="s1", name="web_search", input={"query": "weather"}))
-    llm.client = FakeClient([paused, _thought(_reply("It's sunny in Bristol."), _thinking("Done."))])
+    llm.client = FakeClient([_reply("", _tool("look_up")), paused,
+                             _thought(_reply("It's sunny in Bristol."), _thinking("Done."))])
     result = llm.process_query("search for the weather in Bristol")
     assert result["response"] == "It's sunny in Bristol."
-    assert len(llm.client.requests) == 2
-    assistant = llm.client.requests[1]["messages"][-1]
+    assert len(llm.client.requests) == 3 and llm.client.options == [{"timeout": llm.search_timeout}] * 2
+    assistant = llm.client.requests[2]["messages"][-1]
     assert assistant["role"] == "assistant" and assistant["content"] == paused.content
     assert assistant["content"][0] is thought and thought.thinking == "Looking it up..."
 
@@ -1333,19 +1572,6 @@ def test_offline_several_things_are_added_as_one(llm, said, item, where):
 def test_offline_what_isnt_a_list_isnt_added_to_one(llm, said):
     llm.client = FakeClient(_error(anthropic.APIConnectionError))
     assert llm.process_query(said)["actions"] == []
-
-
-def test_web_search_is_switched_off_straight_away(make_config):
-    config = make_config(web_search={"enabled": True})
-    llm = LLMHandler(config=config, api_key=None)
-    llm.client = FakeClient([_reply("It's sunny."), _reply("It's sunny.")])
-    llm.process_query("search for the weather in Bristol")
-    config.apply({("web_search", "enabled"): False})
-    llm.process_query("search for the weather in Bristol")
-
-    first, second = llm.client.requests
-    assert "web_search" in [tool["name"] for tool in first["tools"]]
-    assert "web_search" not in [tool["name"] for tool in second.get("tools", [])]
 
 
 def test_a_shorter_thread_is_used_at_the_next_conversation(make_config):
@@ -1413,13 +1639,13 @@ def test_a_turn_with_no_tool_has_no_kind_given_and_a_later_turn_starts_again():
     assert [kind for _, _, kind in _recorded(llm)] == [None, "Lights and devices", "Lights and devices", None]
 
 
-def test_a_search_gives_the_turn_its_kind():
+def test_a_look_up_gives_the_turn_its_kind():
     llm = LLMHandler(api_key=None, usage=FakeUsage())
     searched = _reply("", stop_reason="pause_turn")
     searched.usage = SimpleNamespace(server_tool_use=SimpleNamespace(web_search_requests=1))
-    llm.client = FakeClient([searched, _reply("It's raining.")])
+    llm.client = FakeClient([_reply("", _tool("look_up")), searched, _reply("It's raining.")])
     llm.process_query("search the web for the weather")
-    assert [kind for _, _, kind in _recorded(llm)] == ["Web search", "Web search"]
+    assert [kind for _, _, kind in _recorded(llm)] == ["Web search"] * 3
 
 
 def test_not_for_me_is_recorded():
@@ -1798,10 +2024,13 @@ def test_a_paused_search_in_a_conversation_is_continued_with_the_same_prompt_and
     handler, conversation, _ = _talker(make_config, clock)
     conversation.start("pc")
     _say(handler, clock, 2)
-    handler.client = FakeClient([_reply("Okay.", stop_reason="pause_turn"), _reply("Done.")])
+    handler.client = FakeClient([_reply("", _tool("look_up")), _reply("Okay.", stop_reason="pause_turn"),
+                                 _reply("Done.")])
     handler.process_query("search for the weather in Bristol")
-    first, second = handler.client.requests
-    assert first["system"] == second["system"] and len(second["system"]) == 2
+    asked, first, second = handler.client.requests
+    assert first["system"] == second["system"] and first["tools"] == second["tools"]
+    # What's said of the search comes before what's said of the conversation, which lifts the limit on length in both.
+    assert first["system"] == [asked["system"][0], {"type": "text", "text": llm_module.SEARCH_PROMPT}, asked["system"][1]]
     assert "cache_control" in json.dumps(second["messages"][-3])
 
 
@@ -1884,25 +2113,30 @@ def test_the_bigger_model_thinks_at_medium_with_room_for_a_plan_and_the_usual_on
         700, {"effort": "high"})
 
 
-def test_a_search_by_the_bigger_model_has_the_larger_of_its_room_and_the_searchs(make_config, clock):
+def test_a_search_by_the_bigger_model_keeps_its_effort_and_has_the_larger_of_its_room_and_the_searchs(make_config,
+                                                                                                      clock):
     handler, conversation, _ = _planner(make_config, clock)
+    # Which only the usual model takes.
+    handler.temperature = 0.5
+
+    def searched(said):
+        handler.client = FakeClient([_reply("", _tool("look_up")), _searched("The A1.")])
+        handler.process_query(said)
+        assert "web_search" in _names(handler.client.requests[1])
+        return handler.client.requests[1]
+
     conversation.move_up("pc")
-    handler.process_query("search for the best route to Leeds")
-    assert handler.client.requests[0]["max_tokens"] == 4096
+    bigger = searched("what's the best route to Leeds")
+    assert (bigger["model"], bigger["max_tokens"], bigger["output_config"]) == (BIGGER, 4096, {"effort": "medium"})
+    assert "temperature" not in bigger
     handler.max_tokens_search = 8000
-    handler.process_query("search for the best route to York")
-    assert handler.client.requests[1]["max_tokens"] == 8000
+    assert searched("and to York")["max_tokens"] == 8000
     # Where the usual model's search keeps its own.
     conversation.move_down("pc")
-    handler.process_query("search for the best route to Hull")
-    assert handler.client.requests[2]["max_tokens"] == 8000
+    assert searched("and to Hull")["max_tokens"] == 8000
     handler.max_tokens_search = 1200
-    handler.process_query("search for the best route to Ely")
-    assert handler.client.requests[3]["max_tokens"] == 1200
-
-
-def _names(request):
-    return {tool["name"] for tool in request["tools"]}
+    usual = searched("and to Ely")
+    assert (usual["max_tokens"], usual["output_config"], usual["temperature"]) == (1200, {"effort": "low"}, 0.5)
 
 
 def test_think_harder_asks_again_on_the_bigger_model_and_keeps_one_exchange(make_config, clock):
@@ -1943,6 +2177,44 @@ def test_think_harder_runs_nothing_else_claude_called_with_it(make_config, clock
     handler.client = FakeClient([_reply("Okay.", _tool("set_timer", use_id="t1", seconds=60), _tool("think_harder")),
                                  _reply(PLAN)])
     assert handler.process_query("help me plan my week")["actions"] == []
+
+
+def test_think_harder_comes_before_a_look_up_beside_it(make_config, clock):
+    handler, conversation, _ = _planner(make_config, clock)
+    said = []
+    handler.say_first = said.append
+    handler.client = FakeClient([_reply("", _tool("look_up", use_id="t1"), _tool("think_harder", use_id="t2")),
+                                 _reply("", _tool("look_up", use_id="t3")), _searched(PLAN)])
+    result = handler.process_query("help me plan a trip to Lisbon")
+    # The bigger model is asked first, able to look things up, and does so itself.
+    _, second, third = handler.client.requests
+    assert (second["model"], third["model"]) == (BIGGER, BIGGER)
+    assert "look_up" in _names(second) and "web_search" not in _names(second) and "web_search" in _names(third)
+    assert said == ["Let me think about that.", "Let me check."]
+    assert result["response"] == PLAN and len(handler.history) == 1
+
+
+def test_a_look_up_goes_ahead_when_the_conversation_ended_before_it_could_move_up(make_config, clock):
+    handler, conversation, _ = _planner(make_config, clock)
+
+    class Ending(FakeClient):
+        def create(self, **request):
+            conversation.end("said")
+            return super().create(**request)
+
+    handler.client = Ending([_reply("", _tool("look_up", use_id="t1"), _tool("think_harder", use_id="t2")),
+                             _searched("It's sunny.")])
+    assert handler.process_query("is it sunny in Lisbon")["response"] == "It's sunny."
+    assert [request["model"] for request in handler.client.requests] == [handler.model_name] * 2
+
+
+def test_a_quiet_move_up_says_nothing_either(make_config, clock):
+    handler, conversation, _ = _planner(make_config, clock)
+    said = []
+    handler.say_first = said.append
+    handler.client = FakeClient([_reply("", _tool("think_harder")), _reply("", _tool("look_up")), _searched(PLAN)])
+    assert handler.process_query("help me plan a trip", quiet=True)["response"] == PLAN
+    assert conversation.bigger and said == []
 
 
 def test_it_stays_bigger_for_the_next_turn(make_config, clock):
