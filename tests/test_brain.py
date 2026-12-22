@@ -49,6 +49,7 @@ from voice_assistant.computers import ComputerControl, ComputerHooks
 from voice_assistant.following import FollowWatcher
 from voice_assistant.football import Football
 from voice_assistant.football_watch import FootballChoices, FootballWatcher
+from voice_assistant.news import News
 from voice_assistant.google_calendar import GoogleCalendar
 from voice_assistant.ha_registry import HomeRegistry
 from voice_assistant.journeys import JourneyWatcher
@@ -3493,6 +3494,16 @@ def test_the_brain_has_no_battery_watcher_without_home_assistant(make_brain, mon
     brain = make_brain(home_assistant=HOME_ASSISTANT)
     assert brain.batteries is None and brain.home is None
     assert make_brain().batteries is None
+
+
+def test_the_news_is_always_made_and_reads_its_settings_as_they_are_now(make_brain):
+    brain = make_brain()
+    assert isinstance(brain.news, News)
+    assert not [thread for thread in threading.enumerate() if thread.name == "news"]
+    seen = []
+    brain.config.section = lambda name: seen.append(name) or {}
+    brain.news._settings()
+    assert seen == ["news"]
 
 
 def test_football_is_set_up_with_home_assistant_and_not_without(make_brain, home_assistant_token):

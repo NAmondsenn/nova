@@ -76,6 +76,7 @@ UNAVAILABLE = {
                  "Add its client ID and secret on the settings page, under Keys."),
     "downloads": f"Downloading music needs SoulSync, which isn't set up. {SET_UP_SOULSYNC}",
     "football": f"Football needs Home Assistant, which isn't set up. {SET_UP_HOME}",
+    "news": f"I started without the news. {RESTART}",
     "journeys": f"Journeys need Home Assistant, which isn't set up. {SET_UP_HOME}",
     "listening": f"Listening stats need SoulSync, which isn't set up. {SET_UP_SOULSYNC}",
     "wrapped": f"Wrapped needs SoulSync, which isn't set up. {SET_UP_SOULSYNC}",
@@ -511,7 +512,7 @@ class ActionExecutor:
 
     def __init__(self, music=None, clock=None, volume=None, weather=None, home=None, memory=None, ntfy=None,
                  satellite: Optional[str] = None, batteries=None, lists=None, pc=None, calendar=None,
-                 downloads=None, football=None, listening=None, wrapped=None, config=None, new_music=None,
+                 downloads=None, football=None, news=None, listening=None, wrapped=None, config=None, new_music=None,
                  journeys=None, playlist_changes=None, ring_on: Callable[[str], str] = lambda name: name,
                  room_of: Callable[[str], List[str]] = lambda name: [name],
                  room_players: Optional[Callable[[], List]] = None, last_change: Optional[LastChange] = None,
@@ -554,6 +555,8 @@ class ActionExecutor:
                 none. It says itself when SoulSync isn't set up.
             football: Football, for the followed teams and any football question, or None if
                 Home Assistant isn't set up.
+            news: News, for the day's headlines, or None if there isn't one. It needs neither
+                Home Assistant nor a key.
             listening: Listening, for what the user has listened to, from SoulSync's stats, or
                 None if there isn't one. It says itself when SoulSync isn't set up or can't be
                 read.
@@ -640,6 +643,7 @@ class ActionExecutor:
         self.calendar = calendar
         self.downloads = downloads
         self.football = football
+        self.news = news
         self.listening = listening
         self.wrapped = wrapped
         self.config = config
@@ -2430,6 +2434,18 @@ class ActionExecutor:
     def get_football(self, team=None, competition=None, about=None, date=None, days=None, against=None):
         return describe_football(self.football, team=team, competition=competition, about=about, date=date, days=days,
                                  against=against)
+
+    # Only ever read, by Claude, to answer from - News.describe says what came of the feeds in
+    # words, or that none answered.
+    @tool(
+        "Read the main headlines now, for 'what's the news?', 'what's going on in the world?' or 'any big news?'. "
+        "You get them to choose from and reply from. For the news about one topic, person, company or place, or "
+        "more about one story, use look_up. For football, use get_football.",
+        needs="news",
+        reads=True,
+    )
+    def get_news(self):
+        return self.news.describe()
 
     # Only ever read, by Claude, to answer from - see listening_words.describe, which says what the
     # latest snapshot of SoulSync's stats holds in words, or why there isn't one. It never waits on

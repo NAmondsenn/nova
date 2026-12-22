@@ -82,6 +82,7 @@ KINDS: Dict[str, str] = {
     **dict.fromkeys(
         ("set_timer", "name_reminder", "list_timers", "dismiss_timer", "check_missed", "cancel_timer",
          "set_alarm", "list_alarms", "next_alarm", "cancel_alarm"), TIMERS),
+    **dict.fromkeys(("get_news", "look_up"), SEARCH),
     **dict.fromkeys(("get_calendar", "get_activity", "add_to_calendar", "manage_list"), CALENDAR),
 }
 

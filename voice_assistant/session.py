@@ -578,7 +578,7 @@ class Session:
                                       weather=brain.weather, home=self.home, memory=brain.memory,
                                       ntfy=brain.ntfy, satellite=satellite.name, batteries=brain.batteries,
                                       lists=brain.lists, pc=brain.pc, calendar=brain.calendar,
-                                      downloads=brain.downloads, football=brain.football,
+                                      downloads=brain.downloads, football=brain.football, news=brain.news,
                                       listening=brain.listening, wrapped=brain.wrapped_store, config=config,
                                       new_music=brain.new_music_playlist, journeys=brain.journeys,
                                       playlist_changes=brain.playlist_changes, ring_on=brain.ring_on,

@@ -67,6 +67,7 @@ from voice_assistant.music_resume import MusicResume
 from voice_assistant.music_search import Board, MusicSearch
 from voice_assistant.network import home_networks
 from voice_assistant.new_music import NewMusicPlaylist
+from voice_assistant.news import News
 from voice_assistant.notes import NO_NOTES
 from voice_assistant.ntfy import RETOPIC, Ntfy
 from voice_assistant.open_conversation import OpenConversation
@@ -488,6 +489,9 @@ class Brain:
         # reading. Its settings are read as they are now, so it needs none to start - see
         # docs/decisions/0014-football.md.
         self.football = Football(self.home, self._football_settings) if self.home else None
+        # Today's headlines, which Claude answers "what's the news?" from. Always made: it needs no Home
+        # Assistant and no key, and starts no thread until it is asked. Its settings are read as they are now.
+        self.news = News(lambda: self.config.section("news"))
         # What it says by itself of a followed team's match, from that same reading. Started by run().
         self.football_watcher = self._make_football_watcher() if self.home else None
         # What SoulSync knows of what the user has listened to, kept as one snapshot which the voice tool

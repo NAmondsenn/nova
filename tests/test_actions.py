@@ -14,7 +14,7 @@ import requests
 
 from tests.fake_approvals import FakeApprovals
 from voice_assistant import satellite_names, volume as volume_module
-from voice_assistant.actions import NOT_A_COMMAND, ON_A_COMPUTER, Action, ActionExecutor, ActionResult, confirm
+from voice_assistant.actions import NOT_A_COMMAND, ON_A_COMPUTER, RESTART, Action, ActionExecutor, ActionResult, confirm
 from voice_assistant.batteries import Battery
 from voice_assistant.computers import ComputerControl
 from voice_assistant.approvals import NO_WAY, pending_said
@@ -2579,8 +2579,8 @@ def test_home_status_is_only_offered_with_home_assistant():
     assert "home_status" not in offered(ActionExecutor())
     assert ActionExecutor().execute(Action("home_status", {"about": "sunset"})).say == f"That needs Home Assistant, {NO_HOME}"
     # These are the tools whose answers go back to Claude rather than being said.
-    assert ActionExecutor().read_tools() == ["downloads_waiting", "whats_new", "home_status", "get_football", "get_listening",
-                                            "get_wrapped"]
+    assert ActionExecutor().read_tools() == ["downloads_waiting", "whats_new", "home_status", "get_football", "get_news",
+                                            "get_listening", "get_wrapped"]
 
 
 def test_get_football_is_read_by_claude_and_names_the_followed_teams(monkeypatch):
@@ -2598,6 +2598,23 @@ def test_get_football_is_read_by_claude_and_names_the_followed_teams(monkeypatch
     assert result.ok and "('team', 'Liverpool')" in result.say
     assert "get_football" not in {tool["name"] for tool in ActionExecutor().tool_schemas()}
     assert ActionExecutor().execute(Action("get_football")).say == f"Football needs Home Assistant, {NO_HOME}"
+
+
+def test_the_news_is_read_for_claude_to_answer_from():
+    news = SimpleNamespace(describe=lambda: {"success": True, "message": "Today's headlines: one, two."})
+    executor = ActionExecutor(news=news)
+    schema = {tool["name"]: tool for tool in executor.tool_schemas()}["get_news"]
+    assert schema["description"].startswith("Read the main headlines now")
+    assert "use look_up" in schema["description"] and "use get_football" in schema["description"]
+    assert schema["input_schema"].get("properties", {}) == {}
+    assert "get_news" in executor.read_tools()
+    result = executor.execute(Action("get_news", {}, from_model=True))
+    assert result.ok and result.say == "Today's headlines: one, two."
+
+
+def test_without_news_the_tool_isnt_offered():
+    assert "get_news" not in {tool["name"] for tool in ActionExecutor().tool_schemas()}
+    assert ActionExecutor().execute(Action("get_news")).say == f"I started without the news. {RESTART}"
 
 
 def test_get_football_offers_lineups():
