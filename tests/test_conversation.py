@@ -373,6 +373,17 @@ def test_nova_listens_after_the_news():
     assert conversation.handle("what's the news").listen_again is True
 
 
+@pytest.mark.parametrize("reply", [
+    # The request failed after the headlines were read, as a refusal to a next request does.
+    {"response": "Sorry, I didn't get an answer to that.", "actions": [], "success": False},
+    {"response": "I can't help with that.", "actions": [], "success": False, "refused": True},
+])
+def test_nova_doesnt_listen_after_the_news_when_the_request_which_read_it_then_failed(reply):
+    llm = FakeLLM(reply)
+    llm.to_read = [Action("get_news", {})]
+    assert _conversation(llm=llm).handle("what's the news").listen_again is False
+
+
 def test_stop_after_the_news_is_novas_own_to_handle():
     # What's said next isn't the answer to a question, so Nova's own commands are matched as after the wake word:
     # as an answer, only the private tools and an open conversation's phrases would be.
