@@ -1,5 +1,7 @@
 # 0010: A stronger wake word while something plays in the room
 
+30 October 2026 · Status: In use (changed by [0031](0031-windows-media-controls.md), [0046](0046-music-in-feishin.md)) · The builder's design, for the user
+
 **Context.** Speech from a film or a video can sound enough like "Hey Nova" to wake it, and Nova then answers whatever the film says next. The user has no TV: they watch on their PC, which reports to Home Assistant through HASS.Agent, in the Bedroom, where the satellite is. They'll turn on HASS.Agent's media player. A read-only look on 30 Oct found HA's media players: Jellyfin's sessions (`media_player.firefox_20`, playing, no room and no device, a new one per session), and Spotify's (`media_player.spotify_nathan`, no room). Neither HA nor the satellite reads `wake_word_confidence` from the page today: the satellite uses its own config.yaml (0.5 on both machines).
 
 **Decision.**

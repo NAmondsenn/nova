@@ -1,6 +1,6 @@
-# 9. The settings page: everything the user would change
+# 0009: The settings page: everything the user would change
 
-24 October 2026 · Phase 5 · Agreed with the user, and built
+24 October 2026 · Status: In use (changed by [0028](0028-the-page-as-a-list.md)) · Agreed with the user
 
 **The user's answer (24 October)**
 

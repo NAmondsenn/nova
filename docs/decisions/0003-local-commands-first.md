@@ -1,6 +1,6 @@
-# 3. Everyday commands are handled before Claude, strictly
+# 0003: Everyday commands are handled before Claude, strictly
 
-19 October 2026 · BUG-32, BUG-14
+19 October 2026 · Status: In use · From the audit of October 2026 (BUG-32, BUG-14)
 
 **Context.** Every request went to Claude first, so a timer or a pause paid for a round trip to the cloud, and none of them worked with the internet down. Claude was also left to do clock arithmetic for "remind me at 4pm".
 

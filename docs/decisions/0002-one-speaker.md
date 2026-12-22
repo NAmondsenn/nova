@@ -1,6 +1,6 @@
-# 2. One speaker, which every sound goes through
+# 0002: One speaker, which every sound goes through
 
-19 October 2026 · BUG-07, BUG-18, BUG-36, UX-03
+19 October 2026 · Status: In use · From the audit of October 2026 (BUG-07, BUG-18, BUG-36, UX-03)
 
 **Context.** Every sound was a blocking write to a stream of its own. Nothing could be stopped part way - "stop" to an alarm waited for its 34 second sound - the microphone heard timers as the user still talking, and two threads could open streams at once. Closing a stream also threw away whatever was still buffered, which swallowed the 0.14s listening sound whole.
 

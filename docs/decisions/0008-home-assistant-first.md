@@ -1,6 +1,6 @@
-# 8. Home Assistant first: new things by voice
+# 0008: Home Assistant first: new things by voice
 
-24 October 2026 · Phase 5 · Agreed with the user, and built
+24 October 2026 · Status: In use (changed by [0030](0030-changing-playlists-and-the-calendar.md), [0037](0037-approval-for-big-actions.md)) · Agreed with the user
 
 **The user's answers (24 October)**
 

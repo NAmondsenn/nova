@@ -1,6 +1,6 @@
-# 1. One microphone stream, never closed
+# 0001: One microphone stream, never closed
 
-19 October 2026 · PERF-04, BUG-25
+19 October 2026 · Status: In use · From the audit of October 2026 (PERF-04, BUG-25)
 
 **Context.** The wake word and the recording each opened the microphone for themselves, through two different libraries, and nothing listened in between - so words said straight after "Hey Nova" were lost ("It's time to..."). Unplugging the microphone left the old stream blocked for good. PortAudio's default input buffer also held only one of the Pi's 125ms bursts of audio, and lost about a fifth of it.
 
