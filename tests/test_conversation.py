@@ -453,6 +453,13 @@ def test_what_is_heard_after_the_news_is_not_taken_for_a_press_or_a_film():
     assert llm.playing == [[], ["Bedroom TV"]]
 
 
+def test_nova_doesnt_listen_after_the_news_typed():
+    # Typing opens no microphone, so no listen is asked for, nor counted.
+    conversation = _conversation(llm=FakeLLM(_news()))
+    reply = conversation.handle("what's the news", typed=True)
+    assert not reply.listen_again and conversation.follow_ups == 0
+
+
 def test_in_an_open_conversation_the_news_is_listened_after_as_every_reply_is():
     # The conversation's own turn follows, so this one doesn't ask for another listen of its own.
     conversation = _conversation(llm=FakeLLM(_news()), conversing=lambda: True)

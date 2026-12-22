@@ -262,7 +262,7 @@ class Conversation:
                 setattr(self, name, value)
 
     def handle(self, text: str, follow_up: bool = False, timeline: Optional[Timeline] = None,
-               in_routine: bool = False) -> Reply:
+               in_routine: bool = False, typed: bool = False) -> Reply:
         """
         Works out the answer to one thing the user said.
 
@@ -271,6 +271,7 @@ class Conversation:
             follow_up: True when it answers a question the assistant just asked.
             timeline: The Timeline to mark each stage on, if it's being timed.
             in_routine: True for a step of a routine, said for the user - see run_routine.
+            typed: True when it was typed rather than said, so no microphone is opened for more.
 
         Returns:
             The Reply.
@@ -400,7 +401,7 @@ class Conversation:
             if follow_up and _may_stand(asked_first):
                 self.asked_first, self.reminder_answer_pending = asked_first, reminder_asked
             try:
-                reply = self.handle(before, follow_up=follow_up, timeline=timeline, in_routine=in_routine)
+                reply = self.handle(before, follow_up=follow_up, timeline=timeline, in_routine=in_routine, typed=typed)
             finally:
                 self._run(result["actions"], in_routine=in_routine)
             # The end is said when nothing else was, so it's never only the falling sound.
@@ -555,9 +556,10 @@ class Conversation:
                                                                  or self.conversing())
         # The news is listened after too, for more of it - not when it ends in a question, whose rules hold
         # as they are, nor in a routine, whose next step would be taken for what's asked, nor in an open
-        # conversation, which listens after every reply anyway.
-        news = (not listen_again and bool(result.get("news")) and not in_routine and not self.conversing()
-                and self.follow_ups < self.max_follow_ups)
+        # conversation, which listens after every reply anyway, nor when it was typed, which opens no
+        # microphone.
+        news = (not listen_again and bool(result.get("news")) and not in_routine and not typed
+                and not self.conversing() and self.follow_ups < self.max_follow_ups)
         if news:
             self.follow_ups += 1
             self.after_news = True

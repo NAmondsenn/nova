@@ -2631,7 +2631,7 @@ class Session:
             # standing, should this turn out to be no answer to it (see _still_asked).
             may_stand = follow_up and self.conversation.question_may_stand()
             try:
-                reply = self.conversation.handle(text, follow_up=follow_up, timeline=timeline)
+                reply = self.conversation.handle(text, follow_up=follow_up, timeline=timeline, typed=self._typing)
             finally:
                 self._cut_short = False
                 self.actions.turn_conversation = None

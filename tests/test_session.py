@@ -255,7 +255,7 @@ class ScriptedConversation:
         self.pressed.append(pressed)
         self.ignore_lone_word = ignore_lone_word
 
-    def handle(self, text, follow_up=False, timeline=None):
+    def handle(self, text, follow_up=False, timeline=None, typed=False):
         self.heard.append((text, follow_up))
         self.lone.append(self.ignore_lone_word)
         return self.replies.pop(0)
@@ -834,7 +834,7 @@ def test_a_session_stuck_in_a_turn_stops_moving(brain, connect, make_session):
     stuck, let_go = threading.Event(), threading.Event()
 
     class Stuck(ScriptedConversation):
-        def handle(self, text, follow_up=False, timeline=None):
+        def handle(self, text, follow_up=False, timeline=None, typed=False):
             stuck.set()
             let_go.wait(5)
             return Reply()
@@ -2981,7 +2981,7 @@ def test_a_note_dictated_in_a_request_cut_off_at_the_limit_says_so_itself(brain,
     brain.stt.texts.append("Write this down: the bins go out on")
 
     class Noting(ScriptedConversation):
-        def handle(self, text, follow_up=False, timeline=None):
+        def handle(self, text, follow_up=False, timeline=None, typed=False):
             return Reply(say=_note(session, "Bins", "The bins go out on").say)
 
     session.conversation = Noting()
@@ -3452,6 +3452,52 @@ def test_a_typed_request_is_answered_without_the_microphone(brain, connect, make
     thread.join(5)
 
 
+class NewsLLM:
+    """Stands in for Claude, giving the news to everything - so the real Conversation decides whether it's listened after."""
+
+    def __init__(self):
+        self.asked = []
+
+    def forget_stale_history(self):
+        pass
+
+    def note(self, text):
+        pass
+
+    def process_query(self, text, **kwargs):
+        self.asked.append(text)
+        return {"response": "Nvidia's boss has apologised.", "actions": [], "success": True, "news": True}
+
+    def record_reply(self, *args, **kwargs):
+        pass
+
+    def remember(self, *args, **kwargs):
+        pass
+
+
+def test_the_news_typed_opens_no_typed_answer_but_spoken_is_listened_after(brain, connect, make_session):
+    satellite, pi = connect()
+    session = make_session(satellite)
+    session.conversation.llm = NewsLLM()
+    brain.stt.texts = ["Tell me the headlines.", "Thanks."]
+    pi.answers = [said()]
+    thread = running(session)
+
+    # Typed: nothing is listened for, and no question stands for a typed answer.
+    session.ask("Tell me the headlines.")
+    assert wait_for(lambda: len(brain.tts.said) == 1 and session._idle.is_set())
+    assert session._typed_question is None and session.conversation.follow_ups == 0
+    assert pi.messages("listen") == []
+
+    # Spoken: the satellite is asked to listen for more after each, and each counts.
+    pi.wake(said())
+    assert wait_for(lambda: len(brain.tts.said) == 3 and session._idle.is_set())
+    assert len(pi.messages("listen")) == 2
+    assert session.conversation.follow_ups == 2
+    pi.go()
+    thread.join(5)
+
+
 def test_a_typed_request_is_cut_to_the_longest_and_a_blank_one_dropped(make_session):
     session = make_session()
     session.ask("   ")
@@ -3728,7 +3774,7 @@ def test_something_typed_before_a_typed_question_isnt_its_answer(brain, connect,
     working, let_go = threading.Event(), threading.Event()
 
     class Slow(ScriptedConversation):
-        def handle(self, text, follow_up=False, timeline=None):
+        def handle(self, text, follow_up=False, timeline=None, typed=False):
             if not self.heard:
                 working.set()
                 let_go.wait(5)
@@ -5186,7 +5232,7 @@ class _Talking(ScriptedConversation):
         super().__init__()
         self.talking, self.let_go = threading.Event(), threading.Event()
 
-    def handle(self, text, follow_up=False, timeline=None):
+    def handle(self, text, follow_up=False, timeline=None, typed=False):
         self.talking.set()
         self.let_go.wait(5)
         return Reply()
@@ -6155,7 +6201,7 @@ def test_a_turn_whose_conversation_ended_as_it_was_answered_isnt_noted_in_the_ne
     assert talk.start(here) == "started"
 
     class EndedAndBegunAgain(ScriptedConversation):
-        def handle(self, text, follow_up=False, timeline=None):
+        def handle(self, text, follow_up=False, timeline=None, typed=False):
             self.heard.append((text, follow_up))
             # As the switch does, from Home Assistant's thread - and then the turn's own start.
             talk.end("switch", satellite=here)
@@ -6206,7 +6252,7 @@ def test_a_slow_turn_of_a_session_let_go_of_cant_end_move_up_or_mark_the_next_co
     results = []
 
     class LetGoOfMidTurn(ScriptedConversation):
-        def handle(self, text, follow_up=False, timeline=None):
+        def handle(self, text, follow_up=False, timeline=None, typed=False):
             self.heard.append((text, follow_up))
             # As Brain._let_go does - and then the new session's start.
             session.close()
@@ -6240,7 +6286,7 @@ def _let_go_of_mid_turn(brain, connect, make_session, start):
     here = session.satellite.name
 
     class LetGoOfMidTurn(ScriptedConversation):
-        def handle(self, text, follow_up=False, timeline=None):
+        def handle(self, text, follow_up=False, timeline=None, typed=False):
             self.heard.append((text, follow_up))
             # As Brain._let_go does.
             session.close()
@@ -6919,7 +6965,7 @@ def _doing(conversation, text, do):
     """Has a scripted conversation do something as it hears some words - as running what they ask for does."""
     handle = conversation.handle
 
-    def handling(heard, follow_up=False, timeline=None):
+    def handling(heard, follow_up=False, timeline=None, typed=False):
         if heard == text:
             do()
         return handle(heard, follow_up=follow_up, timeline=timeline)
