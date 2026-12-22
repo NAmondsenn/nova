@@ -150,10 +150,11 @@ class Conversation:
                 ringing anywhere.
             playing: Gives the names of what's playing in the user's room - see
                 Session.playing_here - or None for nothing ever playing.
-            progress: Called with nothing as a turn gets on - once for each of Claude's
-                replies, and each step of a routine - so a routine of several slow steps
-                isn't taken for one which is stuck (see Session.moved_at). Never while
-                waiting on anything, so one which is stuck still stops calling it.
+            progress: Called with nothing as a turn gets on - as each of Claude's responses
+                comes in, and after each step of a routine - so a look-up in several rounds,
+                or a routine of several slow steps, isn't taken for one which is stuck (see
+                Session.moved_at). Never while waiting on anything, so one which is stuck
+                still stops calling it.
             room: Gives every satellite in the user's room, theirs first, and the one
                 what's set at theirs rings on - see ActionExecutor.stop_reaches - or None
                 for a room of its own. What rings on any of them is stopped from here.
@@ -619,7 +620,7 @@ class Conversation:
                                         # what they say is said together at the end, with no "Let me check."
                                         # before each.
                                         device=self.here() if self.here and not in_routine else None,
-                                        quiet=in_routine)
+                                        quiet=in_routine, progress=self.progress)
         self.progress()
         if result.get("not_for_me"):
             result["playing"] = playing

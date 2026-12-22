@@ -117,7 +117,8 @@ class FakeLLM:
     def put_back(self, earlier):
         self.history.append(earlier)
 
-    def process_query(self, text, context=None, lights=None, read=None, playing=(), device=None, quiet=False):
+    def process_query(self, text, context=None, lights=None, read=None, playing=(), device=None, quiet=False,
+                      progress=None):
         self.devices.append(device)
         self.quiet.append(quiet)
         self.asked.append(text)
@@ -1912,11 +1913,14 @@ class FakeClaude:
     def __init__(self, *replies):
         self.replies = list(replies)
         self.messages = self
+        # How many seconds each request takes, and how many have gone by - see _taking.
+        self.takes, self.now = 0, 1000.0
         # Each request, as it was sent.
         self.requests = []
 
     def create(self, **request):
         self.requests.append({**request, "messages": list(request["messages"])})
+        self.now += self.takes
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
             raise reply
@@ -2434,6 +2438,12 @@ def finding_out(monkeypatch):
     return make
 
 
+def _taking(llm, seconds, monkeypatch):
+    """Has each of Claude's responses take this long, by the clock the handler reads."""
+    llm.client.takes = seconds
+    monkeypatch.setattr("voice_assistant.llm.time", SimpleNamespace(monotonic=lambda: llm.client.now))
+
+
 def _done(actions):
     """What was run, but for what was only read."""
     return [tool for tool in actions.run if tool not in actions.read_tools()]
@@ -2605,6 +2615,37 @@ def test_in_a_routines_step_what_is_done_and_the_answer_are_said_too(finding_out
     assert (reply.say, first) == ("Timer set for 20 minutes. It's Labour's. Paris.", [])
     assert _done(actions) == ["set_timer"]
     assert llm.history[0]["assistant"] == "Timer set for 20 minutes. It's Labour's."
+
+
+@pytest.mark.parametrize("later, said, sounds", [
+    ((WEB, "It's Labour's.", STATUS), "Timer set for 20 minutes. It's Labour's.", []),
+    # What it was still to find out is owned up to, whatever else it did.
+    (("", GET_NEWS, PAUSE), "Timer set for 20 minutes. I couldn't find that out.", [CHIME]),
+    (("", Stop("pause_turn")), "Timer set for 20 minutes. I couldn't find that out.", []),
+], ids=["an answer", "the news", "a pause"])
+def test_a_turn_which_has_taken_long_enough_has_nothing_more_answered(finding_out, monkeypatch, later, said, sounds):
+    conversation, _, llm, _ = finding_out(("", TIMER, LOOK_UP), later, ("Never asked for.",))
+    _taking(llm, 50, monkeypatch)
+    reply = conversation.handle("set a timer for twenty minutes and tell me who holds Bristol Central")
+    assert (reply.say, reply.sounds, len(llm.client.requests)) == (said, sounds, 2)
+
+
+def test_a_turn_goes_on_until_it_has_taken_long_enough(finding_out, monkeypatch):
+    conversation, _, llm, _ = finding_out(("", LOOK_UP), (WEB, "", STATUS), ("It's Labour's.",))
+    _taking(llm, 40, monkeypatch)
+    assert conversation.handle("who holds Bristol Central, and is the lamp on").say == "It's Labour's."
+
+
+@pytest.mark.parametrize("in_routine", [False, True])
+def test_each_of_claudes_responses_says_the_turn_is_getting_on(finding_out, in_routine):
+    # Together they can outlast the watchdog's allowance, and in a routine's step nothing else says so: the brain was
+    # restarted, every satellite dropped and what was held never run.
+    routines = FakeRoutines({"name": "Politics", "phrases": ["politics"], "steps": ["who holds Bristol Central"]})
+    moves = []
+    conversation, _, llm, _ = finding_out(("", LOOK_UP), (WEB, "", STATUS), ("It's Labour's.",), routines=routines,
+                                          progress=lambda: moves.append(len(llm.client.requests)))
+    conversation.handle("politics" if in_routine else "who holds Bristol Central")
+    assert moves[:3] == [1, 2, 3]
 
 
 def test_what_goes_to_the_phone_is_the_answer_and_not_the_one_before_it(finding_out):

@@ -54,6 +54,11 @@ logger = logging.getLogger(__name__)
 # and each is another request to wait for before anything's said.
 MOST_READS = 2
 
+# The longest a turn may have taken, in seconds, for anything more Claude asks for to be answered: past this the
+# response it has is its last, as the user has been waiting long enough. One request more, if it's slow and tried
+# again, can take as long as this by itself.
+MOST_SECONDS = 90
+
 # The efforts Claude's API takes, quickest first.
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
@@ -234,6 +239,8 @@ class Turn:
     LLMHandler.process_query.
 
     Attributes:
+        moved: Called with nothing as each response comes in - see process_query's progress.
+        began: When it began, by time.monotonic() - afresh, as all of this is, once the bigger model is asked instead.
         system: The instructions it was first asked with, as blocks.
         tools: The tools it was first offered.
         can_look_up: Whether look_up was one of them.
@@ -252,6 +259,8 @@ class Turn:
         pages: The pages its searches found - see LLMHandler._pages.
         found: What it said of them before it went on to read something else.
     """
+    moved: Callable[[], None]
+    began: float
     system: List[Dict] = field(default_factory=list)
     tools: List[Dict] = field(default_factory=list)
     can_look_up: bool = False
@@ -864,7 +873,8 @@ class LLMHandler:
         return situation + "] "
 
     def process_query(self, text, context=None, lights=None, read: Optional[Callable[[Action], str]] = None,
-                      playing: Sequence[str] = (), device: Optional[str] = None, quiet: bool = False):
+                      playing: Sequence[str] = (), device: Optional[str] = None, quiet: bool = False,
+                      progress: Optional[Callable[[], None]] = None):
         """
         Asks Claude to answer what the user said, with the recent conversation and
         the tools it may call. The keyword parser (_parse_action) is only used when
@@ -873,7 +883,8 @@ class LLMHandler:
         nothing is run, as Claude wasn't there to rule out a line from the film.
 
         When Claude calls something to answer from - a read tool, or look_up - every call of that
-        response is answered, and it goes on from the answers (see _answered). A read is read
+        response is answered, and it goes on from the answers (see _answered), until the turn has
+        taken MOST_SECONDS. A read is read
         straight away, up to MOST_READS times, so Claude replies from it - "Sunset's at 5:52 PM."
         rather than the sensor's own line. The last round may call no tool, and a read tool is
         never an action, so what's read is never said as it is. look_up is answered by attaching
@@ -900,6 +911,8 @@ class LLMHandler:
             device: Which satellite the user is speaking through, as said to Claude, or None.
             quiet: Whether to say nothing before the answer, however long it takes - for a
                 routine's step, as what a routine says is all said together at its end.
+            progress: Called with nothing as each of Claude's responses comes in, as there may be
+                several, or None - see Conversation.
 
         Returns:
             Dict with 'response' (what to say), 'actions' (the Actions asked for)
@@ -907,8 +920,8 @@ class LLMHandler:
             and 'not_for_me', True, when Claude called it, or refused while something
             played, with no response or actions. An answer from Claude has 'answers' too:
             True if it looked something up, read the headlines, or called something to do beside
-            something to find out, so the response is what the user asked to know, to be said
-            whatever the actions say - and 'news', True if it was from the headlines, or from
+            something to find out, so the response is what the user asked to know - or that it
+            couldn't be found out - to be said whatever the actions say - and 'news', True if it was from the headlines, or from
             the news about something looked up. A failure has 'answers' as well, for what's held.
         """
         logger.info(f"Processing query: '{text}'", extra=TRANSCRIPT)
@@ -923,7 +936,7 @@ class LLMHandler:
             return {"response": OFFLINE_MESSAGE, "actions": [] if playing else self._fallback_actions(text),
                     "success": False}
         # What has come of the request so far, which a failure needs too: what's held is still done.
-        turn = Turn()
+        turn = Turn(moved=progress or (lambda: None), began=time.monotonic())
         # The model asked, once it's known - a failure names the planning one apart (see _failure_message).
         model = self.model_name
         try:
@@ -1000,7 +1013,7 @@ class LLMHandler:
                     request["temperature"] = self.temperature
             else:
                 request["output_config"] = {"effort": BIGGER_EFFORT}
-            response = self._ask(request)
+            response = self._ask(turn, request)
             # What the turn is, by what Claude first called in it - see _log_usage.
             turn_kind = self._log_usage(response, model=model)
 
@@ -1014,7 +1027,7 @@ class LLMHandler:
                 called = {use.name for use in uses}
                 stop_reason = getattr(response, "stop_reason", None)
                 whole = stop_reason not in STOPPED_SHORT
-                if NOT_FOR_ME["name"] in called:
+                if NOT_FOR_ME["name"] in called or time.monotonic() - turn.began >= MOST_SECONDS:
                     break
                 if stop_reason == "pause_turn" and pauses < 3:
                     pauses += 1
@@ -1027,7 +1040,7 @@ class LLMHandler:
                 # answer, one exchange for the turn. All of it is the bigger model's to ask for again.
                 elif can_move_up and whole and THINK_HARDER in called and self._moved_up(number, quiet):
                     return self.process_query(text, context=context, lights=lights, read=read,
-                                              playing=playing, device=device, quiet=quiet)
+                                              playing=playing, device=device, quiet=quiet, progress=progress)
                 elif whole and self._to_be_answered(turn, called, read):
                     request = self._answered(turn, request, response, uses, read, quiet)
                 else:
@@ -1109,9 +1122,10 @@ class LLMHandler:
                         extra=TRANSCRIPT)
 
             headlines = any(read["name"] == "get_news" for read in reads)
+            answers = turn.asked_to_know or turn.held or called_last and response_text == COULDNT_FIND_OUT
             # Returns a dictionary containing the model's response, the actions it asked for, and whether the transaction was successful
             return {"response": response_text, "actions": actions, "success": True,
-                    "answers": bool(turn.asked_to_know or turn.held),
+                    "answers": bool(answers),
                     # With nowhere to search for it, there's no story to ask more about.
                     "news": (headlines or turn.news) and not turn.no_news}
 
@@ -1172,6 +1186,9 @@ class LLMHandler:
         Returns:
             The words.
         """
+        # What it was still to find out isn't, whatever it did beside asking for it.
+        if whole and called & {LOOK_UP["name"], "get_news"}:
+            return COULDNT_FIND_OUT
         # What was done speaks for itself, unless the user asked to be told something too.
         if acts or turn.held and whole and not turn.asked_to_know:
             return words or "Okay."
@@ -1346,7 +1363,7 @@ class LLMHandler:
             Tuple of (the request which was answered, what Anthropic returned).
         """
         try:
-            response = self._ask(request, searching=bool(turn.search))
+            response = self._ask(turn, request)
             # Without any sites which refused it.
             turn.search = turn.search and request["tools"][-1]
         except NoSites as e:
@@ -1357,7 +1374,7 @@ class LLMHandler:
                 for block in message["content"]]} if isinstance(message["content"], list) else message
                 for message in request["messages"]]
             request = self._as_it_stands(turn, {**request, "messages": messages})
-            response = self._ask(request, searching=bool(turn.search))
+            response = self._ask(turn, request)
         return request, response
 
     def _only_as_asked(self, text: str, actions: Sequence[Action]) -> List[Action]:
@@ -1417,15 +1434,15 @@ class LLMHandler:
         most = self.max_tokens_search if searching else self.max_tokens
         return most if model == self.model_name else max(most, BIGGER_MAX_TOKENS)
 
-    def _ask(self, request: Dict, searching: bool = False):
+    def _ask(self, turn: Turn, request: Dict):
         """
-        Makes one request of Claude, and waits for the response.
+        Makes one request of Claude, and waits for the response. With the web search attached that's allowed longer
+        than an ordinary reply - see search_timeout.
 
         Args:
+            turn: What has come of the request so far.
             request: What messages.create is given. A search refused by some of its sites is asked
                 for again without them, up to MOST_REFUSALS times, and they're taken out of it.
-            searching: Whether the web search is attached, which is allowed longer than an
-                ordinary reply - see search_timeout.
 
         Returns:
             What Anthropic returned.
@@ -1433,14 +1450,16 @@ class LLMHandler:
         Raises:
             NoSites: Its sites went on refusing, or there are none left.
         """
-        if not searching:
-            return self.client.messages.create(**request)
-        client = self.client.with_options(timeout=self.search_timeout)
+        client = self.client.with_options(timeout=self.search_timeout) if turn.search else self.client
         for _ in range(1 + MOST_REFUSALS):
             try:
                 return client.messages.create(**request)
             except anthropic.BadRequestError as e:
+                if not turn.search:
+                    raise
                 self._leave_out_refused(request, e)
+            finally:
+                turn.moved()
         raise NoSites(f"the search was refused {1 + MOST_REFUSALS} times in a row")
 
     def _leave_out_refused(self, request: Dict, error: anthropic.BadRequestError):

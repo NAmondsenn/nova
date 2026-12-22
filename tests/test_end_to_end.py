@@ -303,7 +303,8 @@ class Claude:
     def forget_stale_history(self):
         pass
 
-    def process_query(self, text, context=None, lights=None, read=None, playing=(), device=None, quiet=False):
+    def process_query(self, text, context=None, lights=None, read=None, playing=(), device=None, quiet=False,
+                      progress=None):
         self.asked.append(text)
         return {"response": self.replies.pop(0), "actions": [], "success": True}
 

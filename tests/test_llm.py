@@ -1344,11 +1344,13 @@ def test_news_which_cant_be_had_isnt_tried_for_again_in_the_same_turn(again, ans
     # Three refusals more might have been waited for, after another "Let me check.", though sites are left.
     llm, said = _news_searcher(*[_wont_be_searched(site) for site in SITES[:3]], _reply("", _tool("look_up", use_id="t2", **again)),
                                _reply(CANT_GET))
-    result = llm.process_query("what's the news about Nvidia")
+    moves = []
+    result = llm.process_query("what's the news about Nvidia", progress=lambda: moves.append(1))
     assert _results(llm.client.requests[-1]["messages"][-1]) == [("t2", answer)]
     assert (len(llm.client.options), said) == (searches, ["Let me check."])
     assert (result["response"], result["news"], len(llm.news.sites())) == (CANT_GET, False, 2)
-    assert len(llm.client.requests) == 6
+    # Each refusal is an answer too, so the turn is seen to be getting on.
+    assert len(moves) == len(llm.client.requests) == 6
 
 
 def test_after_three_refusals_in_a_row_claude_is_told_the_news_cant_be_had(caplog):
