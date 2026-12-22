@@ -9,6 +9,7 @@ The first release. Nova is a voice assistant you run yourself: a brain on a home
 - **Each machine has an installer and a page of its own.** The installer checks the machine first and says in a sentence what is missing. The settings page has a Set-up section with the lines to run for each kind of satellite.
 - **Update Nova goes from release to release** on a new install, so work in progress never reaches it. If the new code does not start, the machine goes back to the code it had.
 - **Nova can be removed** from every kind of machine by a script which asks before it deletes anything of yours.
+- **Nova looks things up when it needs to, and tells the news.** Claude decides when an answer needs the web, and Nova says "Let me check." first. "What's in the news?" reads the BBC's, Sky News's and the Guardian's feeds, and the news on a topic is searched on the sites you list. Each is set on the settings page, under News.
 - **A new install starts quiet.** No music player is chosen, what you say is kept out of the logs, no artists are followed, and no downloaded song is checked with Deezer or LRCLIB until you switch that on.
 - **When something fails, Nova says what and where to put it right**, aloud and on the settings page.
 - **The guides are in [docs](https://github.com/NAmondsenn/nova/tree/main/docs)**, one page for each part of Nova, with [a list of everything that leaves your network](https://github.com/NAmondsenn/nova/blob/main/docs/privacy.md). The pieces football needs in Home Assistant are in the repository too.

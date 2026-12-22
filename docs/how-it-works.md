@@ -14,7 +14,7 @@ They talk over [Tailscale](install/tailscale.md), a private network between your
 1. **The satellite hears you start.** A Pi listens for its wake word all the time, on the Pi itself, so nothing leaves it until the wake word is heard. A PC or a Mac has no wake word: you press a shortcut.
 2. **Your voice goes to the brain as you speak**, so most of the words are worked out by the time you stop. The brain decides when you have stopped.
 3. **The brain looks for an everyday command first.** Timers, pause, skip, the volume, the time, the weather, the lights, the calendar and the lists are recognised by Nova's own rules, with no request to Claude, so they are quick and most of them work with the internet down.
-4. **Anything else goes to Claude**, Anthropic's model, with the list of things Nova can do. Claude either answers in words or picks one of those things, and the brain does it.
+4. **Anything else goes to Claude**, Anthropic's model, with the list of things Nova can do. Claude either answers in words or picks one of those things, and the brain does it. One of those things is a web search: if an answer needs one, Claude asks for it, Nova says "Let me check.", and the request is made again with the search switched on. For "what's the news?" Nova reads the news feeds instead of searching: see [What it can do](what-it-can-do.md#the-news).
 5. **The brain makes the speech** and sends it to the satellite, which plays it.
 
 Speech to text, and text to speech, both run on the brain and nowhere else. The only part of a request that leaves your network is what goes to Claude, and what a feature you set up sends to its own service: see [Privacy](privacy.md).
