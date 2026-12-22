@@ -220,7 +220,10 @@ const LABELS = {
   "ntfy.quiet_from": "Quiet hours start at",
   "ntfy.quiet_until": "Quiet hours end at",
   "journeys.buffer_minutes": "Minutes to spare when working out when to leave",
-  "web_search.enabled": "Search the web when asked to",
+  "web_search.enabled": "Search the web when it needs to",
+  "news.bbc": "Headlines from the BBC",
+  "news.sky": "Headlines from Sky News",
+  "news.guardian": "Headlines from the Guardian",
   "music.player": "What plays the music",
   "conversation.enabled": "Conversations can be started",
   "conversation.talk_over": "What cuts in on a reply",
@@ -570,7 +573,8 @@ test("a battery is low as Nova would warn of it: warnings on, not charging, at o
 
 test("the lights, football, the sign-ins and the setting-based parts are read, and left out when they can't be", async () => {
   const shown = page({ state: { ...STATE, settings: [timeOf("ntfy.quiet_from", "23:00"), timeOf("ntfy.quiet_until", "07:00"),
-                                                      yesNo("web_search.enabled", false)] } });
+                                                      yesNo("web_search.enabled", false), yesNo("news.bbc", true),
+                                                      yesNo("news.sky", false), yesNo("news.guardian", true)] } });
   await shown.context.load();
   shown.set("home", { available: true, success: true, lights: [{ on: true }, { on: false }, { on: true }] });
   shown.set("worked.home", true);
@@ -590,6 +594,7 @@ test("the lights, football, the sign-ins and the setting-based parts are read, a
   assert.equal(shown.warns("calendars"), true);
   assert.equal(JSON.stringify(view.quiet), '{"from":"23:00","until":"07:00"}');
   assert.equal(view.webSearch, false);
+  assert.equal(shown.line("news"), "BBC and the Guardian");
   assert.equal(shown.line("notifications"), "Quiet from 23:00 to 07:00");
   assert.equal(shown.line("claude"), "Web search off");
   // The sign-in answers: Google not set up, Spotify not offered, and no night.
@@ -599,6 +604,7 @@ test("the lights, football, the sign-ins and the setting-based parts are read, a
   await shown.context.load();
   view = shown.view();
   assert.equal(`${view.google},${view.spotify},${view.music},${view.quiet},${view.webSearch}`, "off,off,null,false,null");
+  assert.equal(view.news, null);
   // A failed load of each is null, though what it held is still there.
   for (const part of ["home", "football", "calendars", "music"]) shown.set(`worked.${part}`, false);
   view = shown.view();

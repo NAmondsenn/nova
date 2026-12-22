@@ -289,9 +289,15 @@
       const keys = view.keys;
       return { text: keys ? `${keys.set} of ${keys.total} set` : "" };
     },
+    // The outlets the news is read from, as they'd be said aloud.
+    news: (view) => {
+      const news = view.news;
+      if (!news) return { text: "" };
+      const on = [news.bbc && "BBC", news.sky && "Sky News", news.guardian && "the Guardian"].filter(Boolean);
+      if (!on.length) return { text: "No headlines on" };
+      return { text: on.length > 1 ? `${on.slice(0, -1).join(", ")} and ${on[on.length - 1]}` : on[0] };
+    },
     // Everything else is a place to look in, not a state to show.
-    // Only settings, which the section shows itself, so there's no line to add.
-    news: () => ({ text: "" }),
     else: () => ({ text: "" }),
   };
 
