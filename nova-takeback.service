@@ -1,5 +1,5 @@
 [Unit]
-# Runs when nova-backend.service fails to start three times in ten minutes (OnFailure=
+# Runs when nova-backend.service fails to start five times in ten minutes (OnFailure=
 # there). If an update left a commit in update/previous, the clone is moved back to it, so
 # a new version that won't start doesn't leave the brain dead. Either way the brain is
 # then started again: an ordinary crash loop carries on as it did, after one extra pause.

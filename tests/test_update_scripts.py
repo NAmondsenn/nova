@@ -10,6 +10,7 @@ why in result.json, if anything goes wrong. And that setup.sh's needs_you notes 
 import json
 import os
 import pwd
+import re
 import signal
 import subprocess
 import shlex
@@ -757,6 +758,27 @@ def test_the_brain_takes_back_after_five_failed_starts():
     # The lock stays.
     for line in ("NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=read-only"):
         assert f"\n{line}\n" in text
+
+
+def test_only_starts_which_failed_count_towards_the_take_back(tmp_path):
+    """
+    systemd counts good starts too: without this, five restarts in ten minutes had the next
+    update's good code taken back, and a start by hand refused.
+    """
+    text = unit("nova-backend.service").replace("\\\n", " ")
+    line = re.search(r"^ExecStopPost=\+-/bin/sh -c '(.*)'$", text, re.M)
+    assert line
+    asked = tmp_path / "asked"
+    systemctl = tmp_path / "systemctl"
+    systemctl.write_text(f'#!/bin/sh\necho "$*" >> "{asked}"\n')
+    systemctl.chmod(0o755)
+    for result, status, cleared in (("success", "0", True), ("success", "TERM", True), ("exit-code", "75", True),
+                                    ("exit-code", "1", False), ("exit-code", "78", False),
+                                    ("watchdog", "ABRT", False), ("timeout", "KILL", False)):
+        asked.write_text("")
+        subprocess.run(["/bin/sh", "-c", line.group(1).replace("$$", "$")], check=True,
+                       env={"PATH": f"{tmp_path}:/usr/bin:/bin", "SERVICE_RESULT": result, "EXIT_STATUS": status})
+        assert asked.read_text() == ("reset-failed nova-backend.service\n" if cleared else ""), (result, status)
 
 
 def _takeback_run(tmp_path, previous):
