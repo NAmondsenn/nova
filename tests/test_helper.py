@@ -5,6 +5,7 @@ helper faked: a job is kept before it's sent, sent again after a timeout without
 said once, and told of once it can't be followed - and the key never leaves for anywhere else.
 """
 
+import http.server
 import json
 import os
 import threading
@@ -32,6 +33,9 @@ class Clock:
 class Answer:
     def __init__(self, status, body=None, raw=None, slow=None, breaks=None):
         self.slow, self.breaks = slow, breaks
+        self.headers = {}
+        self.raw = self
+        self._at = 0
         self.status_code = status
         self._raw = raw if raw is not None else (json.dumps(body).encode() if body is not None else b"")
         self.closed = False
@@ -45,6 +49,16 @@ class Answer:
             raise self.breaks
         for start in range(0, len(self._raw), size or 65536):
             yield self._raw[start:start + (size or 65536)]
+
+    def read1(self, size, decode_content=True):
+        """The body as urllib3's raw gives it: what has arrived, in pieces, and b"" at its end."""
+        if self.slow is not None and self._at == 0:
+            self.slow.at += 6
+        if self.breaks is not None and self._at:
+            raise self.breaks
+        piece = self._raw[self._at:self._at + min(size, 5 if self.breaks is not None else size)]
+        self._at += len(piece)
+        return piece
 
     def close(self):
         self.closed = True
@@ -691,7 +705,7 @@ def test_a_stop_which_raced_the_end_keeps_the_answer(helper, server, said, clock
     assert said == [("kitchen", "About the backup sync: It failed because the PC was off.", ABOUT)]
 
 
-def test_a_stop_nothing_answered_is_watched_until_the_job_has_ended_and_never_said(helper, server, said, clock):
+def test_a_stop_nothing_answered_is_sent_again_and_never_said(helper, server, said, clock):
     hand(helper)
     id = the_job(server)
     server.stop = requests.ReadTimeout()
@@ -701,11 +715,8 @@ def test_a_stop_nothing_answered_is_watched_until_the_job_has_ended_and_never_sa
     assert helper.stop_latest()["message"] == "I'm not looking into anything at the moment."
     clock.at += 400
     helper._look()
-    assert said == [] and len(helper._jobs) == 1
-    server.finish(id)
-    clock.at += 10
-    helper._look()
-    assert said == [] and helper._jobs == []
+    # The stop is sent again, and answered: ended, so gone, and nothing said however long it had been going.
+    assert server.calls[-1]["path"] == f"/v1/jobs/{id}/stop" and said == [] and helper._jobs == []
 
 
 def test_a_stop_which_never_got_there_keeps_the_job(helper, server):
@@ -925,3 +936,239 @@ def test_the_file_is_not_written_while_the_lock_is_held(helper, server, monkeypa
 def test_the_source_writes_the_line_separators_as_escapes():
     source = open(helper_module.__file__, encoding="utf-8").read()
     assert " " not in source and " " not in source
+
+
+# Fix round 2
+
+def unsent(helper, server, **more):
+    """A job the helper may have but which hasn't been confirmed sent."""
+    server.post = requests.ReadTimeout()
+    hand(helper, **more)
+    return server.posts()[-1]["json"]["id"]
+
+
+def test_a_job_stopped_while_the_watcher_is_on_another_is_never_sent(helper, server, clock):
+    hand(helper)
+    second = unsent(helper, server)
+    clock.at += 5
+    server.in_get = lambda _: helper.stop_job(second)
+    helper._look()
+    assert [call["json"]["id"] for call in server.posts()].count(second) == 1
+    assert [job["id"] for job in helper._jobs] == [the_job(server)]
+
+
+def test_a_job_being_sent_by_the_watcher_is_marked_so_a_stop_waits_for_it(helper, server, said, clock):
+    id = unsent(helper, server)
+    clock.at += 5
+    seen = []
+    server.in_post = lambda body: seen.append(helper.stop_latest())
+    helper._look()
+    assert seen == [{"success": True, "message": "Okay, I've stopped."}]
+    assert helper._jobs[0]["stopping"] is True
+    assert not any(call["path"].endswith("/stop") for call in server.calls)
+    clock.at += 5
+    helper._look()
+    assert server.calls[-1]["path"] == f"/v1/jobs/{id}/stop" and helper._jobs == [] and said == []
+
+
+def test_a_stop_in_the_seconds_of_the_hand_over_is_said_once_and_sent_by_the_watcher(helper, server, said, clock):
+    seen = []
+    server.in_post = lambda body: seen.append(helper.stop_latest())
+    assert hand(helper) == {"success": True, "message": "Okay, I've stopped."}
+    assert seen == [{"success": True, "message": "Okay, I've stopped."}]
+    assert helper._jobs[0]["stopping"] is True and not any(c["path"].endswith("/stop") for c in server.calls)
+    helper._look()
+    assert server.calls[-1]["path"].endswith("/stop") and helper._jobs == [] and said == []
+
+
+def test_a_job_being_stopped_is_never_sent_again_but_its_stop_is(helper, server, said, clock):
+    id = unsent(helper, server)
+    server.stop = requests.ReadTimeout()
+    assert helper.stop_latest()["message"] == "Okay, I've stopped."
+    server.post = 409
+    clock.at += 5
+    helper._look()
+    assert len(server.posts()) == 1 and server.calls[-1]["path"] == f"/v1/jobs/{id}/stop"
+    assert said == []
+    # Answered at last: the job isn't one the helper has, or has ended some way: gone, unsaid.
+    assert helper._jobs == []
+
+
+@pytest.mark.parametrize("answer", [404, "stopped", "done", "failed", "limit"])
+def test_a_stop_which_is_answered_ends_the_job_without_a_word(helper, server, said, clock, answer):
+    id = unsent(helper, server)
+    server.stop = requests.ReadTimeout()
+    helper.stop_latest()
+    server.jobs[id] = {"id": id, "status": answer, "say": "x", "job": "", "about": "", "asked_at": 0}
+    if answer == 404:
+        del server.jobs[id]
+    clock.at += 5
+    helper._look()
+    assert helper._jobs == [] and said == []
+
+
+def test_a_stop_still_being_carried_out_is_asked_after_until_the_job_has_ended(helper, server, said, clock):
+    id = hand(helper) and the_job(server)
+    server.stop = Answer(200, {"id": id, "status": "running"})
+    helper.stop_latest()
+    assert helper._jobs[0]["stopping"] is True
+    clock.at += 10
+    helper._look()
+    assert len(helper._jobs) == 1 and server.calls[-1]["path"] == f"/v1/jobs/{id}"
+    server.finish(id, status="stopped")
+    clock.at += 10
+    helper._look()
+    assert helper._jobs == [] and said == []
+
+
+def test_a_stop_nobody_answers_for_fifteen_minutes_ends_without_a_word(helper, server, said, clock):
+    unsent(helper, server)
+    server.stop = requests.ReadTimeout()
+    helper.stop_latest()
+    server.down = True
+    clock.at += 10
+    helper._look()
+    assert len(helper._jobs) == 1
+    clock.at += 900
+    helper._look()
+    assert helper._jobs == [] and said == []
+
+
+def test_a_job_stopped_before_a_restart_is_stopped_again_after_it(tmp_path, server, said, clock, settings):
+    first = make(tmp_path, server, said, clock, settings)
+    id = unsent(first, server)
+    server.stop = requests.ReadTimeout()
+    first.stop_latest()
+    second = make(tmp_path, server, said, clock, settings)
+    second.start()
+    second._look()
+    assert len(server.posts()) == 1 and server.calls[-1]["path"] == f"/v1/jobs/{id}/stop"
+
+
+def test_an_emptied_address_throws_away_an_about_still_on_its_way(helper, server, settings):
+    server.gate = threading.Event()
+    helper.can
+    first = helper._about_thread
+    settings["url"] = ""
+    helper.can
+    server.gate.set()
+    first.join(5)
+    assert helper._can == "" and helper._may == ["look"]
+
+
+def test_a_resend_answered_busy_for_fifteen_minutes_is_given_up_with_the_lost_touch_words(helper, server, said, clock):
+    unsent(helper, server)
+    server.post = 429
+    clock.at += 5
+    helper._look()
+    assert said == []
+    server.post = 429
+    clock.at += 901
+    helper._look()
+    assert said == [("kitchen", "I've lost touch with my helper, so I can't say how the backup sync went.", None)]
+    assert helper._jobs == []
+
+
+@pytest.mark.parametrize("answer", [404, 500, 302])
+def test_what_isnt_the_listing_says_the_helper_cant_be_reached(helper, server, answer):
+    hand(helper)
+    server.listing = Answer(answer, {})
+    assert helper.jobs() == {"success": False, "message": "I can't reach my helper right now."}
+    assert helper.describe() == {"success": False, "message": "I can't reach my helper right now."}
+
+
+@pytest.mark.parametrize("body", [{"status": "weird"}, {}, {"status": ["running"]}])
+def test_a_job_with_no_known_status_is_out_of_reach_not_still_running(helper, server, said, clock, body):
+    hand(helper)
+    server.get = Answer(200, body)
+    clock.at += 10
+    helper._look()
+    assert said == [] and len(helper._jobs) == 1
+    clock.at += 901
+    helper._look()
+    assert len(said) == 1 and "lost touch" in said[0][1]
+
+
+def test_an_answer_which_lands_as_nova_shuts_down_stays_kept_for_the_next_start(helper, server, said):
+    hand(helper)
+    server.finish(the_job(server))
+    server.in_get = lambda _: helper._closing.set()
+    helper._look()
+    assert said == [] and len(helper._jobs) == 1 and len(json.load(open(helper._path))) == 1
+
+
+def test_a_send_takes_no_flag_it_never_reads():
+    import inspect
+    assert "first" not in inspect.signature(Helper._send).parameters
+
+
+# A real response, from a server on this machine
+
+class Dripping(http.server.BaseHTTPRequestHandler):
+    """Answers a job slowly, a byte at a time, or with far more than it should."""
+
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.server.sent_bytes = 0
+        try:
+            if self.server.mode == "drip":
+                self.send_response(201)
+                self.send_header("Content-Length", "24")
+                self.end_headers()
+                for _ in range(24):
+                    self.wfile.write(b" ")
+                    self.wfile.flush()
+                    self.server.sent_bytes += 1
+                    time.sleep(0.15)
+            else:
+                self.send_response(201)
+                self.send_header("Content-Length", str(40_000_000))
+                self.end_headers()
+                for _ in range(40_000_000 // 65536):
+                    self.wfile.write(b" " * 65536)
+                    self.server.sent_bytes += 65536
+        except OSError:
+            pass
+
+
+@pytest.fixture
+def dripping():
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Dripping)
+    server.daemon_threads = True
+    server.mode, server.sent_bytes = "drip", 0
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+def real_helper(tmp_path, dripping, said):
+    settings = {"url": f"http://127.0.0.1:{dripping.server_address[1]}", "job_limit": 1, "day_limit": 5}
+    helper = Helper(lambda: settings, lambda: "secret", lambda *args: said.append(args), str(tmp_path / "jobs.json"))
+    helper._watch_soon = lambda: None
+    return helper
+
+
+def test_a_body_dripped_in_is_given_up_on_at_the_deadline(tmp_path, dripping, said, monkeypatch):
+    monkeypatch.setattr(helper_module, "REQUEST_WAIT", 0.5)
+    helper = real_helper(tmp_path, dripping, said)
+    started = time.monotonic()
+    result = hand(helper)
+    assert time.monotonic() - started < 1.2
+    assert result == {"success": True, "message": "I'll look into it."} and helper._jobs[0]["sent"] is False
+
+
+def test_an_answer_of_far_too_much_is_not_read_whole(tmp_path, dripping, said, monkeypatch):
+    monkeypatch.setattr(helper_module, "MOST_BYTES", 10_000)
+    dripping.mode = "flood"
+    helper = real_helper(tmp_path, dripping, said)
+    started = time.monotonic()
+    result = hand(helper)
+    assert time.monotonic() - started < 1.2
+    assert result["message"] == "I'll look into it." and helper._jobs[0]["sent"] is False
+    time.sleep(0.2)
+    assert dripping.sent_bytes < 20_000_000

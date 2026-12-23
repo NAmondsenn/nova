@@ -199,6 +199,8 @@ class Helper:
         # seen (on the clock), which its time out of reach counts from.
         self._handing: set = set()
         self._seen: Dict[str, float] = {}
+        # Ids of jobs the helper has been told to stop and has answered to, which are then only asked after.
+        self._stop_sent: set = set()
         self._due: Dict[str, float] = {}
         self._thread: Optional[threading.Thread] = None
         self._about_thread: Optional[threading.Thread] = None
@@ -243,6 +245,8 @@ class Helper:
                 self._jobs = []
                 forgot = True
             self._may, self._can = ["look"], ""
+            # What an earlier try is still waiting for is thrown away when it comes, with or without an address.
+            self._about_number += 1
         if forgot:
             self._save()
         if self.set_up:
@@ -301,9 +305,18 @@ class Helper:
             if 300 <= status < 400:
                 # Never followed: the key would go with it. Its body is never read.
                 return status, None
+            if str(getattr(response, "headers", {}).get("Content-Encoding", "identity")).strip().casefold() \
+                    not in ("", "identity"):
+                # Asked for as it is, and decoding one which isn't could swell past the limit in a single read.
+                return status, None
             data = bytearray()
             try:
-                for chunk in response.iter_content(None):
+                # What has arrived, undecoded, so the clock and the size are looked at after each read as news.fetch_feed does:
+                # iter_content reads a body which isn't chunked in one go, before either is.
+                while True:
+                    chunk = response.raw.read1(8192, decode_content=False)
+                    if not chunk:
+                        break
                     data += chunk
                     if len(data) > MOST_BYTES:
                         raise _Maybe("the answer was too big")
@@ -362,7 +375,8 @@ class Helper:
                     record["sent"] = True
                 self._save()
             if outcome in ("sent", "maybe"):
-                return {"success": True, "message": message or LOOKING}
+                # Stopped in these seconds: marked, and the watcher sends the stop.
+                return {"success": True, "message": STOPPED if record["stopping"] else message or LOOKING}
             self._forget(record)
             return {"success": False, "message": message}
         finally:
@@ -370,7 +384,7 @@ class Helper:
                 self._handing.discard(record["id"])
             self._watch_soon()
 
-    def _send(self, record: Dict, first: bool = True) -> Tuple[str, str, int]:
+    def _send(self, record: Dict) -> Tuple[str, str, int]:
         """
         Sends a job, again if need be: the same id never makes a second.
 
@@ -396,7 +410,8 @@ class Helper:
             ahead = data.get("ahead") if isinstance(data, dict) else 0
             later = status == 201 and isinstance(ahead, int) and not isinstance(ahead, bool) and ahead > 0
             return "sent", LOOKING_LATER if later else LOOKING, status
-        if status in (400, 409, 413, 429):
+        if status in (400, 409, 413):
+            # Not 429: a resend which is always told the helper is busy is out of reach, and ends as that does.
             self._answered()
         if status in (400, 409, 413, 429, 401):
             if status == 401:
@@ -416,6 +431,7 @@ class Helper:
                 self._jobs.remove(record)
             self._due.pop(record["id"], None)
             self._seen.pop(record["id"], None)
+            self._stop_sent.discard(record["id"])
         if kept:
             self._save()
 
@@ -551,10 +567,27 @@ class Helper:
                 except Exception as again:
                     logger.error(f"A job out of reach couldn't be dealt with: {type(again).__name__}")
 
+    def _claim(self, record: Dict) -> bool:
+        """Marks a job as being sent, if it's still kept and isn't being stopped: both are looked at in one step."""
+        with self._lock:
+            if record not in self._jobs or record["stopping"] or record["id"] in self._handing:
+                return False
+            self._handing.add(record["id"])
+            return True
+
     def _look_at(self, record: Dict) -> None:
         about = record["about"]
-        if not record["sent"]:
-            outcome, message, status = self._send(record, first=False)
+        if record["stopping"] and record["id"] not in self._stop_sent:
+            self._stop_again(record)
+            return
+        if not record["sent"] and not record["stopping"]:
+            if not self._claim(record):
+                return
+            try:
+                outcome, message, status = self._send(record)
+            finally:
+                with self._lock:
+                    self._handing.discard(record["id"])
             if not self._is_kept(record):
                 return
             if outcome == "sent":
@@ -591,6 +624,9 @@ class Helper:
         state = data.get("status")
         if state == "stopped":
             self._forget(record)
+        elif state not in ENDED and state not in OPEN:
+            # Not an answer this knows: the helper may be some other server, which is no more than out of reach.
+            self._out_of_reach(record)
         elif state in ENDED:
             if record["stopping"]:
                 # Stopped on purpose, whatever it ended as.
@@ -607,6 +643,28 @@ class Helper:
             self._save()
             self._say(record["satellite"], f"I'm still looking into {about or 'it'}.", None)
 
+    def _stop_again(self, record: Dict) -> None:
+        """Sends the stop of a job which is being stopped, until the helper answers. Whatever the end, nothing is said."""
+        try:
+            status, data = self._request("POST", f"/v1/jobs/{record['id']}/stop")
+        except (_Maybe, _Never):
+            self._out_of_reach(record)
+            return
+        if not self._is_kept(record):
+            return
+        if status == 404:
+            self._answered()
+            self._forget(record)
+        elif status == 200 and isinstance(data, dict) and data.get("status") in ENDED + ("stopped",):
+            self._answered()
+            self._forget(record)
+        elif status == 200 and isinstance(data, dict) and data.get("status") in OPEN:
+            self._answered()
+            with self._lock:
+                self._stop_sent.add(record["id"])
+        else:
+            self._out_of_reach(record)
+
     def _lost_words(self, about: str) -> str:
         return f"I've lost touch with my helper, so I can't say how {about or 'it'} went."
 
@@ -621,6 +679,9 @@ class Helper:
 
     def _can_say(self, record: Dict) -> bool:
         """Whether anything can be said for a job yet: its satellite is connected, or the brain has run a while."""
+        if self._closing.is_set():
+            # Nova is shutting down: the answer is said at the next start, when there's somebody to hear it.
+            return False
         if self._clock() - self._started >= WAIT_FOR_SATELLITE:
             return True
         try:
@@ -667,6 +728,15 @@ class Helper:
         """
         with self._lock:
             record = next((job for job in self._jobs if job["id"] == id), None)
+            if record is not None and id in self._handing:
+                # Being sent just now: marked, and the watcher sends the stop once the send is over.
+                record["stopping"] = True
+                marked = True
+            else:
+                marked = False
+        if marked:
+            self._save()
+            return {"success": True, "message": STOPPED}, None
         try:
             status, data = self._request("POST", f"/v1/jobs/{id}/stop")
         except _Never:
@@ -691,6 +761,9 @@ class Helper:
                 self._forget(record)
         else:
             self._stopping(record)
+            if record is not None:
+                with self._lock:
+                    self._stop_sent.add(id)
         return {"success": True, "message": STOPPED}, data
 
     def _stopping(self, record: Optional[Dict]) -> None:
@@ -719,8 +792,8 @@ class Helper:
     def jobs(self) -> Dict:
         """The helper's jobs, newest first, for the page: {"jobs": [...]}."""
         status, data = self._pass_through("GET", "/v1/jobs?days=7")
-        if status is None:
-            return data
+        if status != 200:
+            return data or {"success": False, "message": CANT_REACH}
         listed = data.get("jobs")
         if listed is None:
             listed = []
@@ -750,8 +823,8 @@ class Helper:
         finished job's findings to quote.
         """
         status, data = self._pass_through("GET", "/v1/jobs?days=1")
-        if status is None:
-            return data
+        if status != 200:
+            return data or {"success": False, "message": CANT_REACH}
         now = self._now()
         listed = data.get("jobs")
         jobs = [job for job in (listed if isinstance(listed, list) else []) if isinstance(job, dict)
