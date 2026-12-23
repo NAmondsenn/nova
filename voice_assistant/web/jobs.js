@@ -6,6 +6,11 @@
 // took, each opening to what came back. A running job has Stop, and while one is running or waiting
 // the page asks again every 3 seconds, so long as it is showing.
 //
+// How it stays true to what is shown: there is one timer, set only when an ask has ended and cleared when
+// the next goes out; one ask at a time, each with a time limit; and a newer view (a tap, Back, a stop)
+// ends the ask which is out. What an answer changes is decided when it comes, by what is shown then:
+// an answer for a view which has gone changes nothing.
+//
 // Everything the helper wrote - what a job was about, its answer, each step's name and output - is
 // somebody else's text. It reaches the page only as text (textContent), or its answer through
 // note.js's drawNote, which escapes it, draws a link as its words alone and is parsed by DOMParser,
@@ -18,6 +23,7 @@
 
 (() => {
   const { drawNote } = globalThis.NovaNote;
+  const { money } = globalThis.NovaPounds;
 
   // Where the list and one job are asked for, and where a stop is sent.
   const LIST = "/api/jobs";
@@ -27,8 +33,15 @@
   // The settings page, at its Helper section: where the helper is set up.
   const SETTINGS = "/#helper";
 
-  // Milliseconds between asks while a job is running or waiting.
+  // Milliseconds between asks while a job is running or waiting; the most one ask is given, as the settings
+  // page gives its own; and the longest the helper's own figure for what it spent goes unasked for.
   const EVERY = 3000;
+  const LOOK_WITHIN = 8000;
+  const SPENT_EVERY = 30000;
+
+  // The most characters of an answer or a step's output the page is sent, and steps: what is cut says so.
+  const MOST_TEXT = 20000;
+  const MOST_STEPS = 200;
 
   // How each status of a job is said.
   const STATUS_WORDS = {
@@ -38,11 +51,21 @@
   const OPEN_STATUSES = ["queued", "running"];
 
   const NOT_SET_UP = "Your helper isn't set up. Add its address and key on the settings page, under Helper.";
-  const OUT_OF_REACH = "Can't reach your helper right now. Check it's on, or its address on the settings page, under Helper.";
-  const STALE = "Can't reach your helper, so what's shown may be out of date.";
+  // A key the helper doesn't accept looks the same from here as a helper which is off.
+  const OUT_OF_REACH = "Can't reach your helper right now, or it doesn't accept its key. Check it's on, and its address and key on the settings page, under Helper.";
+  const STALE = "Can't reach your helper, or it doesn't accept its key, so what's shown may be out of date.";
   const NO_JOBS = "No jobs in the last week. When Nova hands your helper one, it shows here.";
+  const NO_OTHER_JOBS = "No other jobs in the last week.";
+  const NO_SUCH_JOB = "There's no such job.";
+  const OPENING = "Opening...";
   const STILL_LOOKING = "It's still looking. Nothing to show yet.";
   const NOTHING_FOUND = "It said nothing.";
+  const STILL_RUNNING = "Still running.";
+  const NOTHING_BACK = "It sent nothing back.";
+  const ANSWER_CUT = `The answer was longer than the page shows: this is its first ${MOST_TEXT.toLocaleString("en-GB")} characters.`;
+  const OUTPUT_CUT = `It sent more than the page shows: this is the first ${MOST_TEXT.toLocaleString("en-GB")} characters.`;
+  const STOP_UNHEARD = "Didn't hear back, so it may or may not have stopped.";
+  const STOP_FAILED = "Couldn't stop it.";
 
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -54,15 +77,6 @@
   // Whether a job is still going, or waiting its turn.
   function isOpen(job) {
     return Boolean(job) && OPEN_STATUSES.includes(job.status);
-  }
-
-  // What a job cost, from pounds: "under 1p" for less than a penny, pence under a pound, else pounds and pence.
-  function money(pounds) {
-    const amount = Number(pounds);
-    if (!Number.isFinite(amount) || amount <= 0) return "0p";
-    if (amount < 0.01) return "under 1p";
-    if (amount < 1) return `${Math.round(amount * 100)}p`;
-    return `£${amount.toFixed(2)}`;
   }
 
   // A moment as the other pages write one: the time of day alone if it is today, else with the day,
@@ -97,22 +111,33 @@
     if (node.textContent !== text) node.textContent = text;
   }
 
-  const byId = (id) => document.getElementById(id);
 
-  // Which view was asked for last, so a slow answer to an earlier one doesn't draw over it.
-  let current = 0;
-  // Whether an ask is out, so none overlaps; and the timer for the next.
-  let asking = false;
+  const byId = (id) => document.getElementById(id);
+  const known = (status) => Object.prototype.hasOwnProperty.call(STATUS_WORDS, status);
+
+  // What is out, what is shown, and what is known. Everything the page decides is decided from these.
+  //
+  // The number of the latest round of asks: an answer to an earlier one is thrown away. And what is out, to end.
+  let round = 0;
+  let out = null;
+  // The one timer, which is only ever set when no ask is out.
   let timer = null;
-  // Whether a new view was asked for while an ask was out: it is drawn as soon as that one ends.
-  let waiting = false;
   // The newest list the page has had, and whether a job is going or waiting in it, or in the one opened.
   let jobs = [];
-  let listOpen = false;
-  let jobOpen = false;
-  // What the opened job's parts last showed, so a refresh only draws what changed.
+  let listGoing = false;
+  let jobGoing = false;
+  // The login has ended: the page asks nothing more, as the plans page doesn't.
+  let loggedOut = false;
+  // The job drawn now, and what its parts last showed, so a refresh only draws what changed.
   let drawnJob = null;
   let drawnFound = null;
+  let stepsDrawn = [];
+  // The jobs being stopped: until each is seen to have ended, its button says so and stays off.
+  const stopping = new Set();
+  // The helper's own figures for what it spent, and when they were asked for.
+  let spent = null;
+  let spentAt = -Infinity;
+  let spentNow = false;
 
   // The id the address asks for, or "" for the list.
   function wanted() {
@@ -123,6 +148,10 @@
       id = "";
     }
     return /^[0-9a-f]{32}$/.test(id) ? id : "";
+  }
+
+  function showing() {
+    return typeof document === "undefined" || document.visibilityState !== "hidden";
   }
 
   // Says why there's nothing to show, with a link onwards if there's somewhere to go.
@@ -145,35 +174,100 @@
     byId("layout").hidden = false;
   }
 
-  // The answer to a request as JSON, or what to say if it isn't one: null when it's been said, and a
-  // result with `failed` when the page can say nothing yet but the helper can't be had.
-  async function asked(address, mine, options) {
-    let response;
+  // Asking
+
+  // One ask, within its time: what the helper's answer is as JSON, or what went wrong - never anything thrown.
+  async function look(address, controller, options = {}) {
+    const limit = setTimeout(() => controller.abort(), LOOK_WITHIN);
     try {
-      response = await fetch(address, { cache: "no-store", credentials: "same-origin", ...options });
+      const response = await fetch(address, { cache: "no-store", credentials: "same-origin", signal: controller.signal, ...options });
+      if (response.status === 401 || response.status === 403 || response.status === 404) return { status: response.status };
+      if (!response.ok) return { failed: true };
+      return { json: await response.json() };
     } catch {
-      return mine === current ? { failed: true } : null;
+      return { failed: true };
+    } finally {
+      clearTimeout(limit);
     }
-    // A newer view has been asked for since: this answer is out of date, and says nothing.
-    if (mine !== current) return null;
-    if (response.status === 401) {
-      say("Log in first, then open your jobs again.", "/", "Log in");
-      return null;
+  }
+
+  function clearTimer() {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  }
+
+  // Whether the helper's own figure for what it spent is to be asked for now: it is, the first time, 30 seconds
+  // after the last, and after a job has ended.
+  const spentDue = () => spentNow || Date.now() - spentAt >= SPENT_EVERY;
+
+  // The one place which asks: the list, and the job if the address names one, together. The ask which is out
+  // ends, as nobody is waiting for it now; the timer for the next goes, and is set again only when this ends.
+  async function ask() {
+    clearTimer();
+    if (out) out.abort();
+    round += 1;
+    const mine = round;
+    const controller = new AbortController();
+    out = controller;
+    const id = wanted();
+    const withSpent = spentDue();
+    const [listed, one] = await Promise.all([
+      look(withSpent ? `${LIST}?spent=1` : LIST, controller),
+      id ? look(`${JOB}?id=${encodeURIComponent(id)}`, controller) : null,
+    ]);
+    // A newer view has been asked for, or the page was hidden: what came says nothing now.
+    if (mine !== round || id !== wanted()) return null;
+    out = null;
+    const ended = take(listed, one, id, withSpent);
+    if (ended) {
+      // A job has just ended, so what it cost is asked for now.
+      spentNow = true;
+      return ask();
     }
-    if (response.status === 403) {
-      say("This Tailscale login isn't let in. The settings page says what to change.", "/", "Open the settings page");
-      return null;
-    }
-    if (response.status === 404) return { missing: true };
-    try {
-      if (response.ok) {
-        const json = await response.json();
-        return mine === current ? json : null;
+    return again();
+  }
+
+  // Asks again in a moment if a job is going or waiting and the page is showing - and not otherwise: a page
+  // nobody is looking at, with nothing running, or with its login ended, asks nothing.
+  function again() {
+    clearTimer();
+    if (loggedOut || !(listGoing || jobGoing) || !showing()) return null;
+    timer = setTimeout(() => {
+      timer = null;
+      return ask();
+    }, EVERY);
+    return null;
+  }
+
+  // The answers, taken in together: this is where it is decided what is shown. Returns whether a job which was
+  // going has now ended.
+  function take(listed, one, id, withSpent) {
+    const wasGoing = listGoing || jobGoing;
+    for (const answer of [listed, one]) {
+      if (answer && answer.status === 401) {
+        loggedOut = true;
+        say("Log in first, then open your jobs again.", "/", "Log in");
+        return false;
       }
-    } catch {
-      // Said below.
+      if (answer && answer.status === 403) {
+        loggedOut = true;
+        say("This Tailscale login isn't let in. The settings page says what to change.", "/", "Open the settings page");
+        return false;
+      }
     }
-    return mine === current ? { failed: true } : null;
+    if (withSpent) takeSpent(listed);
+    if (takeList(listed, id)) takeJob(one, id);
+    return wasGoing && !(listGoing || jobGoing);
+  }
+
+  // The helper's own figures, or none: then the line isn't drawn.
+  function takeSpent(listed) {
+    const found = listed.json;
+    if (!found || typeof found !== "object") return;
+    spentAt = Date.now();
+    spentNow = false;
+    spent = Number.isFinite(found.spent_today) && Number.isFinite(found.spent_month)
+      ? { today: found.spent_today, month: found.spent_month } : null;
   }
 
   // The list
@@ -187,6 +281,15 @@
     return item;
   }
 
+  // The parts of a job's line - how it stands, when and what it cost - drawn into the node holding them.
+  function fillDetail(detail, job) {
+    if (!detail.children.length) detail.append(make("span", "state"), make("span", "when"), make("span", "cost"));
+    const [state, at, cost] = detail.children;
+    setText(state, statusWords(job.status));
+    state.dataset.status = known(job.status) ? job.status : "unknown";
+    return { at, cost };
+  }
+
   function fillRow(item, job, shown) {
     const link = item.children[0];
     const [title, detail] = link.children;
@@ -194,10 +297,7 @@
     if (link.getAttribute("href") !== href) link.setAttribute("href", href);
     setText(title, nameOf(job));
     item.className = shown ? "shown" : "";
-    if (!detail.children.length) detail.append(make("span", "state"), make("span", "when"), make("span", "cost"));
-    const [state, at, cost] = detail.children;
-    setText(state, statusWords(job.status));
-    state.dataset.status = Object.prototype.hasOwnProperty.call(STATUS_WORDS, job.status) ? job.status : "unknown";
+    const { at, cost } = fillDetail(detail, job);
     setText(at, when(job.asked_at));
     setText(cost, money(job.cost_pounds));
   }
@@ -215,57 +315,59 @@
     for (const gone of have.values()) gone.remove();
   }
 
-  function spentLine(found) {
-    const spent = byId("spent");
-    spent.replaceChildren(make("span", "", "Spent today "), make("strong", "", money(found.spent_today)),
-      make("span", "", " · past 7 days "), make("strong", "", money(found.spent_week)));
+  // What was spent, in the helper's own figure, over the list; none drawn when it hasn't given one.
+  function drawSpent() {
+    const line = byId("spent");
+    line.hidden = !spent;
+    if (!spent) return;
+    line.replaceChildren(make("span", "", "Spent today "), make("strong", "", money(spent.today)),
+      make("span", "", " · this month "), make("strong", "", money(spent.month)));
   }
 
-  // Draws the list from an answer, and what is wrong with it. Returns whether there is a list to show.
-  function drawList(found, opened) {
-    const notice = byId("notice");
-    if (!found || found.failed) {
-      // The list held stays, with a line over it saying it may be old.
-      if (!jobs.length) {
-        say(OUT_OF_REACH, SETTINGS, "Open the settings page");
-        return false;
-      }
-      setText(notice, STALE);
-      notice.hidden = false;
-      return true;
-    }
-    if (found.set_up === false) {
+  function notice(node, text) {
+    setText(node, text || "");
+    node.hidden = !text;
+  }
+
+  // Draws the list from an answer. Returns whether there is a page to show - a job's, or a list's.
+  function takeList(listed, id) {
+    const found = listed.json;
+    const unreachable = listed.failed || !found || typeof found !== "object" || found.reachable === false;
+    if (found && found.set_up === false) {
       say(NOT_SET_UP, SETTINGS, "Open the settings page");
       return false;
     }
-    if (found.reachable === false) {
-      if (!jobs.length) {
+    if (unreachable) {
+      // What was drawn stays, with a line over it saying it may be old; with none drawn, the page says why not.
+      if (!jobs.length && drawnJob !== id) {
         say(OUT_OF_REACH, SETTINGS, "Open the settings page");
         return false;
       }
-      setText(notice, STALE);
-      notice.hidden = false;
+      showLayout();
+      notice(byId("notice"), STALE);
+      if (id && drawnJob === id) notice(byId("job-notice"), STALE);
       return true;
     }
-    notice.hidden = true;
     jobs = Array.isArray(found.jobs) ? found.jobs.filter((job) => job && typeof job.id === "string") : [];
-    listOpen = jobs.some(isOpen);
-    if (!jobs.length) {
+    listGoing = jobs.some(isOpen);
+    if (!jobs.length && !id) {
       say(NO_JOBS);
       return false;
     }
     showLayout();
-    spentLine(found);
-    syncList(jobs, opened);
+    notice(byId("notice"), jobs.length ? "" : NO_OTHER_JOBS);
+    drawSpent();
+    syncList(jobs, id);
     return true;
   }
 
   // One job
 
-  // The answer as the page draws it: parsed, not set as markup.
+  // The answer as the page draws it: parsed, not set as markup. Cut where the page was sent no more, and says so.
   function drawFound(found) {
     const text = String(found.full || found.say || "");
-    const key = `${found.status}|${text}`;
+    const cut = found.full_cut === true || (found.full_cut === undefined && String(found.full || "").length >= MOST_TEXT);
+    const key = `${found.status}|${cut}|${text}`;
     if (key === drawnFound) return;
     drawnFound = key;
     const box = byId("job-found");
@@ -274,192 +376,235 @@
       return;
     }
     const parsed = new DOMParser().parseFromString(drawNote(text), "text/html");
-    box.replaceChildren(...Array.from(parsed.body.childNodes, (node) => document.importNode(node, true)));
+    const parts = Array.from(parsed.body.childNodes, (node) => document.importNode(node, true));
+    if (cut) parts.push(make("p", "cut", ANSWER_CUT));
+    box.replaceChildren(...parts);
+  }
+
+  // What a step's box says: what came back, or why there is nothing yet.
+  function outputOf(one) {
+    const output = String(one.step.output || "");
+    if (output.length) return output;
+    return one.going && one.step.ok !== false ? STILL_RUNNING : NOTHING_BACK;
+  }
+
+  // Whether what a step sent back was cut to the size the page is sent.
+  function cutShort(step) {
+    return step.cut === true || (step.cut === undefined && String(step.output || "").length >= MOST_TEXT);
+  }
+
+  // A step's box, drawn or brought up to date once it has been opened: it holds the newest of what came.
+  function fillOutput(one) {
+    if (!one.pre) return;
+    setText(one.pre, outputOf(one));
+    const cut = cutShort(one.step);
+    if (cut && !one.note) {
+      one.note = make("p", "cut", OUTPUT_CUT);
+      one.details.append(one.note);
+    }
+    if (one.note) one.note.hidden = !cut;
   }
 
   // A step, closed. What came back is drawn only when it is opened, in a box which scrolls.
-  function stepOf(step) {
-    const item = make("li");
-    const details = make("details");
+  function stepOf() {
+    const one = { item: make("li"), details: make("details"), pre: null, note: null, step: {}, going: false };
     const summary = make("summary");
-    summary.append(make("span", step.ok ? "what" : "what failed", String(step.what || "A step")),
-      make("span", "came", [step.ok ? "" : "Failed", when(step.at)].filter(Boolean).join(", ")));
-    details.append(summary);
-    let drawn = false;
-    details.addEventListener("toggle", () => {
-      if (!details.open || drawn) return;
-      drawn = true;
-      details.append(make("pre", "output", String(step.output || "").length ? String(step.output) : "It sent nothing back."));
+    one.what = make("span", "what");
+    one.came = make("span", "came");
+    summary.append(one.what, one.came);
+    one.details.append(summary);
+    one.details.addEventListener("toggle", () => {
+      if (!one.details.open || one.pre) return;
+      one.pre = make("pre", "output");
+      one.details.append(one.pre);
+      fillOutput(one);
     });
-    item.append(details);
-    return item;
+    one.item.append(one.details);
+    return one;
   }
 
-  // New steps are added after those drawn: the ones already there, open or not, stay as they are.
-  function syncSteps(steps) {
+  // A step as it is now: the helper lists a call while it is still running, and fills it in later at the same
+  // place, so what's drawn is brought up to date without being closed or moved.
+  function fillStep(one, step, going) {
+    one.step = step;
+    one.going = going;
+    const running = going && step.ok !== false && !String(step.output || "").length;
+    one.what.className = step.ok === false ? "what failed" : "what";
+    setText(one.what, String(step.what || "A step"));
+    setText(one.came, [step.ok === false ? "Failed" : running ? "Running" : "", when(step.at)].filter(Boolean).join(", "));
+    fillOutput(one);
+  }
+
+  function stepsTitle(shown, total) {
+    if (!shown) return "Steps";
+    if (Number.isFinite(total) && total > shown) return `Steps (${shown} of ${total})`;
+    if (!Number.isFinite(total) && shown >= MOST_STEPS) return `Steps (the first ${MOST_STEPS})`;
+    return `Steps (${shown})`;
+  }
+
+  function syncSteps(steps, going, total) {
     const list = byId("steps");
-    for (let index = list.children.length; index < steps.length; index += 1) list.append(stepOf(steps[index]));
-    setText(byId("steps-title"), steps.length ? `Steps (${steps.length})` : "Steps");
+    steps.forEach((step, index) => {
+      if (!stepsDrawn[index]) {
+        stepsDrawn[index] = stepOf();
+        list.append(stepsDrawn[index].item);
+      }
+      fillStep(stepsDrawn[index], step, going);
+    });
+    setText(byId("steps-title"), stepsTitle(steps.length, total));
+  }
+
+  // Stop's own state: on, off while it is on its way and until the job has ended.
+  function drawStop(id) {
+    const on = stopping.has(id);
+    const button = byId("stop");
+    button.disabled = on;
+    setText(button, on ? "Stopping..." : "Stop");
+  }
+
+  // What is drawn of a job: its title and how it stands, from whatever has them.
+  function drawMeta(job, asked) {
+    setText(byId("job-title"), nameOf(job));
+    const meta = byId("job-meta");
+    const { at, cost } = fillDetail(meta, job);
+    setText(at, `Asked ${when(job.asked_at)}`);
+    setText(cost, money(job.cost_pounds));
+    // What was asked, unless the title already says all of it.
+    const text = String(asked || "");
+    setText(byId("job-asked"), text);
+    byId("job-asked").hidden = !text || text === nameOf(job);
+  }
+
+  // The job's parts, empty: nothing of another job is left under this one.
+  function resetJob() {
+    byId("steps").replaceChildren();
+    byId("job-found").replaceChildren();
+    byId("stop-said").textContent = "";
+    stepsDrawn = [];
+    drawnFound = null;
   }
 
   function drawJob(found) {
-    const same = drawnJob === found.id;
-    if (!same) {
-      byId("steps").replaceChildren();
-      byId("job-found").replaceChildren();
-      drawnFound = null;
-      byId("stop-said").textContent = "";
-    }
+    if (drawnJob !== found.id) resetJob();
     drawnJob = found.id;
     byId("pick").hidden = true;
     byId("job").hidden = false;
-    byId("job-notice").hidden = true;
-    setText(byId("job-title"), nameOf(found));
-    const meta = byId("job-meta");
-    if (!meta.children.length) meta.append(make("span", "state"), make("span", "when"), make("span", "cost"));
-    const [state, at, cost] = meta.children;
-    setText(state, statusWords(found.status));
-    state.dataset.status = Object.prototype.hasOwnProperty.call(STATUS_WORDS, found.status) ? found.status : "unknown";
-    setText(at, `Asked ${when(found.asked_at)}`);
-    setText(cost, money(found.cost_pounds));
-    // What was asked, unless the title already says all of it.
-    const asked = String(found.job || "");
-    setText(byId("job-asked"), asked);
-    byId("job-asked").hidden = !asked || asked === nameOf(found);
-    byId("job-actions").hidden = !isOpen(found);
-    if (isOpen(found)) byId("stop").disabled = false;
+    notice(byId("job-notice"), "");
+    drawMeta(found, found.job);
+    const going = isOpen(found);
+    if (!going) stopping.delete(found.id);
+    byId("job-actions").hidden = !going;
+    drawStop(found.id);
     drawFound(found);
-    syncSteps(Array.isArray(found.steps) ? found.steps : []);
+    const steps = Array.isArray(found.steps) ? found.steps : [];
+    syncSteps(steps, going, found.steps_total);
   }
 
+  // Takes the job's answer, if the address asks for one.
+  function takeJob(one, id) {
+    if (!id) {
+      jobGoing = false;
+      noJob("");
+      return;
+    }
+    if (one.status === 404) {
+      jobGoing = false;
+      noJob(NO_SUCH_JOB);
+      return;
+    }
+    if (one.failed || !one.json || one.json.success === false) {
+      // What was drawn stays, with a line over it saying it may be old.
+      if (drawnJob === id) notice(byId("job-notice"), STALE);
+      else noJob(OUT_OF_REACH);
+      return;
+    }
+    jobGoing = isOpen(one.json);
+    drawJob(one.json);
+  }
+
+  // The job's pane with no job in it: the way to pick one, or why there is none.
   function noJob(text) {
     drawnJob = null;
+    jobGoing = false;
+    resetJob();
     byId("job").hidden = true;
     byId("pick").hidden = false;
-    const notice = byId("job-notice");
-    setText(notice, text || "");
-    notice.hidden = !text;
+    notice(byId("job-notice"), text);
   }
 
-  // Asking, and asking again
-
-  async function loadList(mine, opened) {
-    const found = await asked(LIST, mine);
-    if (!found) return false;
-    return drawList(found, opened);
+  // A job which has been tapped, shown at once from its row while it is asked for: its title and how it stands,
+  // and no Stop until what is drawn is the job itself.
+  function opening(id) {
+    resetJob();
+    drawnJob = null;
+    jobGoing = false;
+    const row = jobs.find((job) => job.id === id);
+    byId("pick").hidden = true;
+    byId("job").hidden = false;
+    notice(byId("job-notice"), "");
+    byId("job-actions").hidden = true;
+    drawMeta(row || { status: "", about: OPENING }, "");
+    if (!row) byId("job-meta").replaceChildren();
+    byId("job-found").replaceChildren(make("p", "nothing", OPENING));
+    byId("steps-title").textContent = "Steps";
   }
 
-  async function loadJob(id, mine) {
-    const found = await asked(`${JOB}?id=${encodeURIComponent(id)}`, mine);
-    if (!found) return;
-    if (found.missing) {
-      jobOpen = false;
-      noJob("There's no such job.");
-      return;
-    }
-    if (found.failed || found.success === false) {
-      // What was drawn stays, with a line saying it may be old.
-      if (drawnJob === id) {
-        const notice = byId("job-notice");
-        setText(notice, STALE);
-        notice.hidden = false;
-      } else {
-        noJob(OUT_OF_REACH);
-      }
-      return;
-    }
-    jobOpen = isOpen(found);
-    drawJob(found);
-  }
-
-  function showing() {
-    return typeof document === "undefined" || document.visibilityState !== "hidden";
-  }
-
-  // The page as the address asks, one ask at a time.
-  async function draw(mine) {
+  // What the address asks for: a job, or the list - changed on the page at once, and asked for straight away.
+  function show() {
     const id = wanted();
     byId("main").dataset.view = id ? "job" : "list";
     byId("back").hidden = !id;
-    const listed = await loadList(mine, id);
-    if (mine !== current) return;
-    if (id) await loadJob(id, mine);
-    else {
-      jobOpen = false;
-      noJob("");
-    }
-  }
-
-  // Asks again in a moment if a job is going or waiting and the page is showing - and not otherwise: a page
-  // nobody is looking at, or with nothing running, asks nothing.
-  function again() {
-    if (timer !== null) clearTimeout(timer);
-    timer = null;
-    if (!(listOpen || jobOpen) || !showing()) return;
-    timer = setTimeout(refresh, EVERY);
-  }
-
-  async function refresh() {
-    timer = null;
-    // Nothing overlaps: an ask still out holds the next back, and is followed by it.
-    if (asking) {
-      waiting = true;
-      return null;
-    }
-    asking = true;
-    try {
-      await draw(current);
-    } finally {
-      asking = false;
-    }
-    if (waiting) {
-      waiting = false;
-      return refresh();
-    }
-    return again();
-  }
-
-  // What the address asks for: a job, or the list.
-  function show() {
-    current += 1;
-    drawnJob = null;
-    drawnFound = null;
+    if (!id) noJob("");
+    else if (drawnJob !== id) opening(id);
+    if (jobs.length) syncList(jobs, id);
     // The page stays where it is for a refresh; a new view starts at the top.
     window.scrollTo(0, 0);
-    return refresh();
+    return ask();
   }
 
-  // Stop: asks nothing first, as stopping loses nothing which can't be asked for again.
+  // Stop: asks nothing first, as stopping loses nothing which can't be asked for again. It stops the job which
+  // is drawn, which is the one the address names.
   async function stop() {
-    const id = wanted();
-    if (!id) return null;
-    const button = byId("stop");
-    const said = byId("stop-said");
-    button.disabled = true;
-    said.textContent = "";
+    const id = drawnJob;
+    if (!id || id !== wanted() || stopping.has(id)) return null;
+    stopping.add(id);
+    drawStop(id);
+    byId("stop-said").textContent = "";
+    const controller = new AbortController();
+    const limit = setTimeout(() => controller.abort(), LOOK_WITHIN);
     let result = null;
+    let unheard = false;
     try {
       const response = await fetch(STOP, {
-        method: "POST", credentials: "same-origin", cache: "no-store",
+        method: "POST", credentials: "same-origin", cache: "no-store", signal: controller.signal,
         headers: { "Content-Type": "application/json", "X-Nova": "page" }, body: JSON.stringify({ id }),
       });
       result = await response.json();
     } catch {
       result = null;
+      unheard = controller.signal.aborted;
+    } finally {
+      clearTimeout(limit);
     }
     if (!result || result.success !== true) {
-      said.textContent = result && typeof result.message === "string" ? result.message : "Couldn't stop it.";
-      button.disabled = false;
+      stopping.delete(id);
+      // Said only where the job it is about is still shown: never under another.
+      if (drawnJob === id) {
+        const words = result && typeof result.message === "string" ? result.message : unheard ? STOP_UNHEARD : STOP_FAILED;
+        byId("stop-said").textContent = words;
+        drawStop(id);
+      }
     }
-    current += 1;
-    if (timer !== null) clearTimeout(timer);
-    return refresh();
+    return ask();
   }
 
   function visibilityChanged() {
-    if (showing()) return refresh();
-    if (timer !== null) clearTimeout(timer);
-    timer = null;
+    if (showing()) return loggedOut ? null : ask();
+    // Nothing is asked of a page nobody is looking at: the ask which is out ends, and so does the timer.
+    clearTimer();
+    if (out) out.abort();
+    out = null;
+    round += 1;
     return null;
   }
 
@@ -471,5 +616,5 @@
     byId("stop").addEventListener("click", stop);
   }
   const ready = inPage ? show() : Promise.resolve();
-  globalThis.NovaJobs = { money, when, statusWords, nameOf, show, refresh, stop, ready };
+  globalThis.NovaJobs = { money, when, statusWords, nameOf, show, refresh: ask, stop, ready };
 })();

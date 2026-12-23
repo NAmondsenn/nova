@@ -7,7 +7,9 @@
   <title>Jobs</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="preload" href="Outfit.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="note.css">
   <link rel="stylesheet" href="jobs.css">
+  <script src="pounds.js" defer></script>
   <script src="note.js" defer></script>
   <script src="jobs.js" defer></script>
 </head>
@@ -45,6 +47,7 @@
 
       <section class="pane job-pane" id="job-pane" aria-label="One job">
         <a class="back" id="back" href="#">All jobs</a>
+        <p class="notice" id="job-notice" role="status" hidden></p>
         <p class="pick" id="pick">Pick a job to see what it found, and each step it took.</p>
         <article class="job" id="job" hidden>
           <h2 class="title" id="job-title"></h2>
@@ -59,7 +62,6 @@
           <h3 class="part" id="steps-title">Steps</h3>
           <ol class="steps" id="steps"></ol>
         </article>
-        <p class="notice" id="job-notice" role="status" hidden></p>
       </section>
     </div>
   </main>
