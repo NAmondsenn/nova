@@ -158,6 +158,11 @@ def test_a_candidate_is_as_loud_as_the_sound_it_replaces(name, letter):
     assert abs(_loudness(_made(name, letter), OVER[name]) - _loudness_in_use(name)) <= 1.0
 
 
+def test_the_chime_for_done_is_as_loud_as_the_sound_before_an_announcement():
+    # At 4.5 dB less it could hardly be heard. Both play at the same volume.
+    assert abs(_loudness_in_use("success_chime") - _loudness_in_use("announcement_sound")) <= 1.0
+
+
 @each_candidate
 def test_a_candidate_never_clips(name, letter):
     # It stays 1 dB under full scale, which leaves room for a speaker at another rate to resample it.
