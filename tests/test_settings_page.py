@@ -6688,7 +6688,7 @@ def test_plans_note_read_only_if_listed(plans_served):
 
 def test_plans_needs_login(npm, files):
     npm.brain.plans = FakePlans([str(_plans_folder(files))])
-    for path in ("/plans", "/plans.js", "/plans.css", "/Outfit.woff2"):
+    for path in ("/plans", "/plans.js", "/note.js", "/plans.css", "/Outfit.woff2"):
         assert _through_npm(npm, path)[0] == 200, path
     for path in ("/api/plans", "/api/plans/note?name=2026-11-20-garage-shelving.md"):
         status, _, body = _through_npm(npm, path)
@@ -6705,11 +6705,14 @@ def test_plans_files_served(plans_served):
     assert status == 200 and headers["Content-Type"] == "text/html; charset=utf-8"
     for name, value in page_module.SAFETY_HEADERS.items():
         assert headers[name] == value
-    assert re.findall(rb"<script[^>]*>", page) == [b'<script src="plans.js" defer>']
+    assert re.findall(rb"<script[^>]*>", page) == [b'<script src="note.js" defer>', b'<script src="plans.js" defer>']
     assert b'href="plans.css"' in page and b"<style" not in page and b" style=" not in page and b"http" not in page
     status, headers, script = _ask(plans_served, "/plans.js")
     assert status == 200 and headers["Content-Type"] == "text/javascript; charset=utf-8"
     assert b'"/api/plans' in script and b"innerHTML" not in script
+    status, headers, script = _ask(plans_served, "/note.js")
+    assert status == 200 and headers["Content-Type"] == "text/javascript; charset=utf-8"
+    assert b"function drawNote" in script and b"innerHTML" not in script
     status, headers, style = _ask(plans_served, "/plans.css")
     assert status == 200 and headers["Content-Type"] == "text/css; charset=utf-8"
     assert b'url("Outfit.woff2")' in style

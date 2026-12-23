@@ -9,12 +9,23 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 
+const NOTE = readFileSync(new URL("../../voice_assistant/web/note.js", import.meta.url), "utf8");
 const SCRIPT = readFileSync(new URL("../../voice_assistant/web/plans.js", import.meta.url), "utf8");
 
+// note.js first, as the page loads it: it draws the notes, which plans.js only asks for.
 const context = { globalThis: null };
 context.globalThis = context;
+vm.runInNewContext(NOTE, context);
 vm.runInNewContext(SCRIPT, context);
-const { drawNote, stripFrontMatter } = context.NovaPlans;
+const { drawNote, stripFrontMatter } = context.NovaNote;
+
+test("drawing a note is note.js's, which the plans page loads before its own script", () => {
+  assert.equal(typeof context.NovaPlans.drawNote, "undefined");
+  const page = readFileSync(new URL("../../voice_assistant/web/plans.html", import.meta.url), "utf8");
+  assert.ok(page.indexOf('<script src="note.js" defer>') > 0
+    && page.indexOf('<script src="note.js" defer>') < page.indexOf('<script src="plans.js" defer>'));
+  assert.ok(!SCRIPT.includes("function drawNote") && !NOTE.includes("fetch("));
+});
 
 test("a script tag in a note is text, not a tag", () => {
   const html = drawNote("# Hello\n\n<script>alert(1)</script>");
@@ -242,6 +253,7 @@ function standIn(fetch, hash = "") {
     encodeURIComponent, decodeURIComponent, Array, String, Date, Promise,
   };
   sandbox.globalThis = sandbox;
+  vm.runInNewContext(NOTE, sandbox);
   vm.runInNewContext(SCRIPT, sandbox);
   return { nodes, location, page: sandbox.NovaPlans };
 }

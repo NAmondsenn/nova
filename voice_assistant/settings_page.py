@@ -116,6 +116,8 @@ FILES = {"/": ("settings.html", "text/html; charset=utf-8"),
          # The plans page - see plan_notes.py - which asks /api/plans for what it shows.
          "/plans": ("plans.html", "text/html; charset=utf-8"),
          "/plans.js": ("plans.js", "text/javascript; charset=utf-8"),
+         # Drawing what somebody wrote as safe HTML, which the plans page and the Jobs page both load first.
+         "/note.js": ("note.js", "text/javascript; charset=utf-8"),
          "/plans.css": ("plans.css", "text/css; charset=utf-8"),
          # The phone's approval page's script - the page itself is at /approve/<request id>.
          "/approve.js": ("approve.js", "text/javascript; charset=utf-8"),
