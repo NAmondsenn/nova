@@ -812,7 +812,7 @@ test("a job named in the address is shown when there are none in the week", asyn
   assert.ok(state);
 });
 
-test("once the login has ended the page asks nothing more", async () => {
+test("once the login has ended the page sets no timer, and asks once more only when shown again", async () => {
   const state = stateOf([summary(ID, { status: "running" })]);
   const answer = helperAs(state);
   let ended = false;
@@ -827,7 +827,8 @@ test("once the login has ended the page asks nothing more", async () => {
   await Promise.all(page.documentListeners.visibilitychange.map((listener) => listener()));
   page.sandbox.document.visibilityState = "visible";
   await Promise.all(page.documentListeners.visibilitychange.map((listener) => listener()));
-  assert.equal(page.calls.length, calls);
+  // Shown again, it looks once (the login may have been given again), and with it still ended sets no timer.
+  assert.equal(page.calls.length, calls + 1);
   assert.equal(page.live().length, 0);
 });
 
@@ -955,4 +956,151 @@ test("what drawNote draws is note.css's, loaded by both pages, and not copied in
 test("the Jobs page loads the one function which says money, before its own script", () => {
   assert.ok(HTML.indexOf('<script src="pounds.js" defer>') < HTML.indexOf('<script src="jobs.js" defer>'));
   assert.equal(/function money/.test(SCRIPT), false);
+});
+
+// Fix round 2
+
+const twoGoing = (more = {}) => stateOf([summary(ID, { status: "running" }), summary(OTHER, { status: "running" })], more);
+
+test("what a job costs is asked for when any job ends, not only the last one going", async () => {
+  const state = twoGoing({ listing: { spent_today: 0.19, spent_month: 1.03 } });
+  const page = standIn(helperAs(state));
+  await page.ready;
+  assert.equal(spentAsks(page), 1);
+  state.jobs[ID] = summary(ID, { status: "done" });
+  state.listing = { spent_today: 0.4, spent_month: 1.24 };
+  clock.now += 3000;
+  await page.polls()[0].run();
+  assert.equal(spentAsks(page), 2);
+  assert.equal(page.nodes.spent.textContent, "Spent today 40p · this month £1.24");
+  // The other one is still going, so the page still asks.
+  assert.equal(page.polls().length, 1);
+});
+
+test("an ask which didn't get through doesn't use up the 30 seconds: the next which does asks for the figure", async () => {
+  for (const down of [{ status: 500, body: {} }, { body: LISTED([summary(ID, { status: "running" })], { reachable: false, spent_today: null, spent_month: null }) }]) {
+    const state = stateOf([summary(ID, { status: "running" })], { listing: { spent_today: 0.19, spent_month: 1.03 } });
+    const answer = helperAs(state);
+    let away = false;
+    const page = standIn((path, options) => (away ? down : answer(path, options)));
+    await page.ready;
+    assert.equal(spentAsks(page), 1);
+    clock.now += 30000;
+    away = true;
+    await page.polls()[0].run();
+    away = false;
+    state.listing = { spent_today: 0.25, spent_month: 1.09 };
+    clock.now += 3000;
+    const before = spentAsks(page);
+    await page.polls()[0].run();
+    assert.equal(spentAsks(page), before + 1);
+    assert.equal(page.nodes.spent.textContent, "Spent today 25p · this month £1.09");
+  }
+});
+
+test("once the login has ended, asking starts again when an answer comes through, or the page is shown again", async () => {
+  const state = stateOf([summary(ID, { status: "running" }), summary(OTHER, { status: "running" })]);
+  const answer = helperAs(state);
+  let ended = false;
+  const page = standIn((path, options) => (ended ? { status: 401, body: {} } : answer(path, options)));
+  await page.ready;
+  ended = true;
+  await page.polls()[0].run();
+  assert.equal(page.live().length, 0);
+  // He logs in elsewhere and goes to a job: it is answered, so the page goes on asking.
+  ended = false;
+  await hashTo(page, ID);
+  assert.equal(page.polls().length, 1);
+  // Ended again, then the page is hidden and shown after he has logged in again.
+  ended = true;
+  await page.polls()[0].run();
+  assert.equal(page.live().length, 0);
+  page.sandbox.document.visibilityState = "hidden";
+  await Promise.all(page.documentListeners.visibilitychange.map((listener) => listener()));
+  ended = false;
+  const calls = page.calls.length;
+  page.sandbox.document.visibilityState = "visible";
+  await Promise.all(page.documentListeners.visibilitychange.map((listener) => listener()));
+  assert.ok(page.calls.length > calls);
+  assert.equal(page.polls().length, 1);
+});
+
+test("an ask which has been ended by a newer one changes nothing while the newer one is still out", async () => {
+  const state = stateOf([summary(ID, { status: "running" })]);
+  const answer = helperAs(state);
+  let hold = false;
+  const page = standIn((path, options) => (hold ? new Promise(() => {}) : answer(path, options)));
+  await page.ready;
+  hold = true;
+  const old = page.polls()[0].run();
+  // A newer view, which is out and not answered.
+  hashTo(page, ID);
+  await old;
+  assert.equal(page.nodes.notice.hidden, true);
+  assert.equal(page.nodes["job-notice"].hidden, true);
+  assert.equal(page.polls().length, 0);
+});
+
+const stepTimes = (page) => page.nodes.steps.children.map((item) => item.children[0].children[0].children[1].textContent);
+
+test("only the last step of a job still going says it is running: an empty one before it says it sent nothing", async () => {
+  const state = stateOf([summary(ID, { status: "running" })], { steps: { [ID]: [RUNNING({ what: "One" }), RUNNING({ what: "Two", at: AT + 5 })] } });
+  const page = standIn(helperAs(state), `#${ID}`);
+  await page.ready;
+  assert.deepEqual(stepTimes(page), ["14:50", "Running, 14:50"]);
+  const first = page.nodes.steps.children[0].children[0];
+  first.open = true;
+  await first.fire("toggle");
+  assert.equal(first.children[1].textContent, "It sent nothing back.");
+  const last = page.nodes.steps.children[1].children[0];
+  last.open = true;
+  await last.fire("toggle");
+  assert.equal(last.children[1].textContent, "Still running.");
+  // A third arrives: the second is no longer the last, so it stops saying so.
+  state.steps[ID] = [...state.steps[ID], RUNNING({ what: "Three", at: AT + 9 })];
+  await page.polls()[0].run();
+  assert.deepEqual(stepTimes(page), ["14:50", "14:50", "Running, 14:50"]);
+  assert.equal(last.children[1].textContent, "It sent nothing back.");
+});
+
+test("if the steps listed get fewer, the extra ones drawn go", async () => {
+  const state = stateOf([summary(ID, { status: "running" })], { steps: { [ID]: [RUNNING({ what: "One", output: "a" }), RUNNING({ what: "Two", output: "b" }), RUNNING({ what: "Three" })] } });
+  const page = standIn(helperAs(state), `#${ID}`);
+  await page.ready;
+  assert.equal(page.nodes.steps.children.length, 3);
+  state.steps[ID] = state.steps[ID].slice(0, 2);
+  await page.polls()[0].run();
+  assert.equal(page.nodes.steps.children.length, 2);
+  assert.equal(page.nodes["steps-title"].textContent, "Steps (2)");
+  // And one which comes back is drawn fresh, not under the old one's state.
+  state.steps[ID] = [...state.steps[ID], RUNNING({ what: "Three again" })];
+  await page.polls()[0].run();
+  assert.equal(page.nodes.steps.children.length, 3);
+});
+
+test("if the extra ask after the last job ends fails, the page tries again until one gets through", async () => {
+  const state = stateOf([summary(ID, { status: "running" })], { listing: { spent_today: 0.19, spent_month: 1.03 } });
+  const answer = helperAs(state);
+  let calls = 0;
+  let failAfter = Infinity;
+  const page = standIn((path, options) => {
+    calls += 1;
+    return calls > failAfter ? { status: 500, body: {} } : answer(path, options);
+  });
+  await page.ready;
+  state.jobs[ID] = summary(ID, { status: "done" });
+  state.listing = { spent_today: 0.4, spent_month: 1.24 };
+  // The ask which sees it end gets through; the extra ask for what it cost does not.
+  failAfter = calls + 1;
+  clock.now += 3000;
+  await page.polls()[0].run();
+  assert.match(page.nodes.notice.textContent, /Can't reach your helper/);
+  // The page goes on asking, though nothing is going, until one gets through.
+  assert.equal(page.polls().length, 1);
+  failAfter = Infinity;
+  clock.now += 3000;
+  await page.polls()[0].run();
+  assert.equal(page.nodes.notice.hidden, true);
+  assert.equal(page.nodes.spent.textContent, "Spent today 40p · this month £1.24");
+  assert.equal(page.live().length, 0);
 });

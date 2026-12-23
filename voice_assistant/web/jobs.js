@@ -126,6 +126,9 @@
   let jobs = [];
   let listGoing = false;
   let jobGoing = false;
+  // The ids of the jobs the last list had going, and whether any of them has ended in the newest.
+  let goingIds = new Set();
+  let someEnded = false;
   // The login has ended: the page asks nothing more, as the plans page doesn't.
   let loggedOut = false;
   // The job drawn now, and what its parts last showed, so a refresh only draws what changed.
@@ -197,7 +200,7 @@
   }
 
   // Whether the helper's own figure for what it spent is to be asked for now: it is, the first time, 30 seconds
-  // after the last, and after a job has ended.
+  // after the last, and after a job has ended - and, once one has, in every ask until one is answered.
   const spentDue = () => spentNow || Date.now() - spentAt >= SPENT_EVERY;
 
   // The one place which asks: the list, and the job if the address names one, together. The ask which is out
@@ -220,18 +223,20 @@
     out = null;
     const ended = take(listed, one, id, withSpent);
     if (ended) {
-      // A job has just ended, so what it cost is asked for now.
+      // A job has just ended, so what it cost is asked for now. If that ask isn't answered, `spentNow` stays
+      // and again() goes on asking, as for a job which is running.
       spentNow = true;
       return ask();
     }
     return again();
   }
 
-  // Asks again in a moment if a job is going or waiting and the page is showing - and not otherwise: a page
-  // nobody is looking at, with nothing running, or with its login ended, asks nothing.
+  // Asks again in a moment if a job is going or waiting, or what one cost is still owed, and the page is
+  // showing - and not otherwise: a page nobody is looking at, with nothing running, or with its login ended,
+  // asks nothing.
   function again() {
     clearTimer();
-    if (loggedOut || !(listGoing || jobGoing) || !showing()) return null;
+    if (loggedOut || !(listGoing || jobGoing || spentNow) || !showing()) return null;
     timer = setTimeout(() => {
       timer = null;
       return ask();
@@ -255,15 +260,20 @@
         return false;
       }
     }
+    // An answer has come through: whatever ended the login is over.
+    if (!listed.failed) loggedOut = false;
+    someEnded = false;
     if (withSpent) takeSpent(listed);
     if (takeList(listed, id)) takeJob(one, id);
-    return wasGoing && !(listGoing || jobGoing);
+    return someEnded || (wasGoing && !(listGoing || jobGoing));
   }
 
-  // The helper's own figures, or none: then the line isn't drawn.
+  // The helper's own figures, or none: then the line isn't drawn. An ask which didn't get through to the helper
+  // asks nothing of the 30 seconds nor of what is owed: the next which does asks for them.
   function takeSpent(listed) {
     const found = listed.json;
     if (!found || typeof found !== "object") return;
+    if (found.reachable === false && found.set_up !== false) return;
     spentAt = Date.now();
     spentNow = false;
     spent = Number.isFinite(found.spent_today) && Number.isFinite(found.spent_month)
@@ -350,6 +360,9 @@
     }
     jobs = Array.isArray(found.jobs) ? found.jobs.filter((job) => job && typeof job.id === "string") : [];
     listGoing = jobs.some(isOpen);
+    const nowGoing = new Set(jobs.filter(isOpen).map((job) => job.id));
+    someEnded = Array.from(goingIds).some((id) => !nowGoing.has(id));
+    goingIds = nowGoing;
     if (!jobs.length && !id) {
       say(NO_JOBS);
       return false;
@@ -385,7 +398,7 @@
   function outputOf(one) {
     const output = String(one.step.output || "");
     if (output.length) return output;
-    return one.going && one.step.ok !== false ? STILL_RUNNING : NOTHING_BACK;
+    return one.running ? STILL_RUNNING : NOTHING_BACK;
   }
 
   // Whether what a step sent back was cut to the size the page is sent.
@@ -407,7 +420,7 @@
 
   // A step, closed. What came back is drawn only when it is opened, in a box which scrolls.
   function stepOf() {
-    const one = { item: make("li"), details: make("details"), pre: null, note: null, step: {}, going: false };
+    const one = { item: make("li"), details: make("details"), pre: null, note: null, step: {}, running: false };
     const summary = make("summary");
     one.what = make("span", "what");
     one.came = make("span", "came");
@@ -424,11 +437,12 @@
   }
 
   // A step as it is now: the helper lists a call while it is still running, and fills it in later at the same
-  // place, so what's drawn is brought up to date without being closed or moved.
-  function fillStep(one, step, going) {
+  // place, so what's drawn is brought up to date without being closed or moved. Only the last step of a job which
+  // is still going can be the one running: an empty one before it was left with nothing.
+  function fillStep(one, step, going, last) {
     one.step = step;
-    one.going = going;
-    const running = going && step.ok !== false && !String(step.output || "").length;
+    const running = going && last && step.ok !== false && !String(step.output || "").length;
+    one.running = running;
     one.what.className = step.ok === false ? "what failed" : "what";
     setText(one.what, String(step.what || "A step"));
     setText(one.came, [step.ok === false ? "Failed" : running ? "Running" : "", when(step.at)].filter(Boolean).join(", "));
@@ -449,8 +463,10 @@
         stepsDrawn[index] = stepOf();
         list.append(stepsDrawn[index].item);
       }
-      fillStep(stepsDrawn[index], step, going);
+      fillStep(stepsDrawn[index], step, going, index === steps.length - 1);
     });
+    // Fewer than were drawn: the extra ones go.
+    while (stepsDrawn.length > steps.length) stepsDrawn.pop().item.remove();
     setText(byId("steps-title"), stepsTitle(steps.length, total));
   }
 
@@ -599,7 +615,7 @@
   }
 
   function visibilityChanged() {
-    if (showing()) return loggedOut ? null : ask();
+    if (showing()) return ask();
     // Nothing is asked of a page nobody is looking at: the ask which is out ends, and so does the timer.
     clearTimer();
     if (out) out.abort();
