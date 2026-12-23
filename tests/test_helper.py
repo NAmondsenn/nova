@@ -8,6 +8,8 @@ said once, and told of once it can't be followed - and the key never leaves for 
 import http.server
 import json
 import os
+import random
+import re
 import threading
 import time
 
@@ -187,7 +189,14 @@ def make(tmp_path, server, said, clock, settings, key="secret", watch=False, **m
     if not watch:
         # Looked at by hand, so a test decides when.
         helper._watch_soon = lambda: None
-    helper._sleep = lambda seconds: setattr(clock, "at", clock.at + seconds)
+
+    def sleep(seconds):
+        clock.at += seconds
+        if watch:
+            # A thread of its own does the watching: the test's gets its turn.
+            time.sleep(0.002)
+
+    helper._sleep = sleep
     return helper
 
 
@@ -200,6 +209,21 @@ def helper(tmp_path, server, said, clock, settings):
 
 def hand(helper, kind="look", satellite="kitchen", about=ABOUT):
     return helper.hand_over("why did the backup sync fail", about, kind, "", satellite)
+
+
+def kept(helper):
+    """The jobs as they are in the file, which is what a restart finds."""
+    with open(helper._path) as file:
+        return json.load(file)
+
+
+def kept_ids(helper):
+    return [job["id"] for job in kept(helper)]
+
+
+def stops(server):
+    """The ids whose stop was asked for, in order."""
+    return [call["path"].split("/")[3] for call in server.calls if call["path"].endswith("/stop")]
 
 
 def knows_it_may(helper):
@@ -230,8 +254,7 @@ def test_a_job_is_picked_up_after_a_restart_and_said_once(tmp_path, server, said
     first = make(tmp_path, server, said, clock, settings)
     hand(first)
     id = the_job(server)
-    kept = json.load(open(tmp_path / "jobs.json"))
-    assert [(job["id"], job["satellite"], job["stands"]) for job in kept] == [(id, "kitchen", "sent")]
+    assert [(job["id"], job["satellite"], job["stands"]) for job in kept(first)] == [(id, "kitchen", "sent")]
     server.finish(id)
     second = make(tmp_path, server, said, clock, settings)
     second.start()
@@ -351,13 +374,13 @@ def test_the_key_never_follows_a_redirect(helper, server):
     # A wrong answer, not a refusal: the helper may be there, so the job is kept and sent again.
     server.post = Answer(302, {})
     assert hand(helper)["message"] == "I'll look into it."
-    assert len(server.calls) == 1 and len(helper._jobs) == 1 and helper._jobs[0]["stands"] == "unsure"
+    assert len(server.calls) == 1 and kept(helper)[0]["stands"] == "unsure"
 
 
 def test_an_answer_too_big_is_not_taken(helper, server):
     server.post = Answer(201, raw=b"{" + b" " * 1_100_000 + b"}")
     assert hand(helper)["message"] == "I'll look into it."
-    assert helper._jobs[0]["stands"] == "unsure"
+    assert kept(helper)[0]["stands"] == "unsure"
 
 
 def test_no_thread_while_nothing_waits(tmp_path, server, said, clock, settings):
@@ -525,7 +548,7 @@ def test_stopping_the_latest_stops_the_one_handed_over_last(helper, server, cloc
     last = server.posts()[1]["json"]["id"]
     assert helper.stop_latest() == {"success": True, "message": "Okay, I've stopped."}
     assert server.calls[-1]["path"] == f"/v1/jobs/{last}/stop"
-    assert [job["id"] for job in helper._jobs] == [server.posts()[0]["json"]["id"]]
+    assert kept_ids(helper) == [server.posts()[0]["json"]["id"]]
 
 
 def test_stopping_with_nothing_on_says_so(helper, server):
@@ -647,7 +670,7 @@ def test_one_line_cuts_at_a_word():
     assert helper_module.one_line(None) == ""
 
 
-# Fix round 1
+# Waiting for a satellite, bad answers, and what's kept
 
 def test_nothing_is_said_for_a_satellite_which_hasnt_connected_until_it_has(tmp_path, server, said, clock, settings):
     connected = []
@@ -689,19 +712,23 @@ def test_the_watcher_leaves_a_job_being_handed_over_alone(helper, server, said):
     assert len(server.posts()) == 1 and len(server.calls) == 1 and said == []
 
 
-def test_a_job_forgotten_while_it_is_looked_at_is_never_said(helper, server, said):
+def test_a_job_forgotten_while_it_is_looked_at_is_never_said(helper, server, said, settings):
     hand(helper)
-    id = the_job(server)
-    server.finish(id)
-    server.in_get = lambda _: helper._forget(helper._jobs[0])
+    server.finish(the_job(server))
+
+    def address_emptied(_):
+        settings["url"] = ""
+        helper.jobs()
+
+    server.in_get = address_emptied
     helper._look()
-    assert said == []
+    assert said == [] and helper._jobs == []
 
 
 def test_nothing_is_added_to_a_kept_job_but_its_fields(helper, server):
     hand(helper)
-    assert set(helper._jobs[0]) == {"id", "job", "about", "background", "kind", "satellite", "asked", "stands",
-                                    "still_said"}
+    assert set(kept(helper)[0]) == {"id", "job", "about", "background", "kind", "satellite", "asked", "stands",
+                                    "to_stop", "still_said", "say", "answered"}
     server.post = 429
     hand(helper)
     assert len(helper._jobs) == 1
@@ -729,7 +756,7 @@ def test_a_job_the_helper_may_have_is_kept_and_sent_again(helper, server, failur
     server.post = failure
     assert hand(helper) == {"success": True, "message": "I'll look into it."}
     first = server.posts()[0]["json"]["id"]
-    assert [job["id"] for job in helper._jobs] == [first] and helper._jobs[0]["stands"] == "unsure"
+    assert kept_ids(helper) == [first] and kept(helper)[0]["stands"] == "unsure"
     helper._look()
     assert [call["json"]["id"] for call in server.posts()] == [first, first]
 
@@ -777,7 +804,7 @@ def test_a_stop_nothing_answered_is_sent_again_and_never_said(helper, server, sa
     id = the_job(server)
     server.stop = requests.ReadTimeout()
     assert helper.stop_latest() == {"success": True, "message": "Okay, I've stopped."}
-    assert helper._jobs[0]["stands"] == "stopping" and json.load(open(helper._path))[0]["stands"] == "stopping"
+    assert kept(helper)[0]["to_stop"] is True
     # Never again the one to stop, nor told of when it has been going five minutes.
     assert helper.stop_latest()["message"] == "I'm not looking into anything at the moment."
     clock.at += 400
@@ -790,7 +817,7 @@ def test_a_stop_which_never_got_there_keeps_the_job(helper, server):
     hand(helper)
     server.down = True
     assert helper.stop_latest() == {"success": False, "message": "I can't reach my helper right now."}
-    assert len(helper._jobs) == 1 and helper._jobs[0]["stands"] == "sent"
+    assert kept(helper)[0]["stands"] == "sent" and kept(helper)[0]["to_stop"] is False
 
 
 def test_the_page_stops_a_job_by_the_same_rules(helper, server, clock):
@@ -798,7 +825,7 @@ def test_the_page_stops_a_job_by_the_same_rules(helper, server, clock):
     id = the_job(server)
     server.stop = requests.ReadTimeout()
     assert helper.stop_job(id) == {"success": True, "message": "Okay, I've stopped."}
-    assert helper._jobs[0]["stands"] == "stopping"
+    assert kept(helper)[0]["to_stop"] is True
     # Whatever it ended as, it's gone without a word once the stop is answered.
     server.finish(id)
     clock.at += 10
@@ -816,7 +843,7 @@ def test_only_an_ended_job_is_said_with_what_it_was_about(helper, server, said):
 def test_a_request_which_takes_over_five_seconds_for_its_body_is_given_up_on(helper, server, clock):
     server.post = Answer(201, {"job": {}, "ahead": 0}, slow=clock)
     assert hand(helper)["message"] == "I'll look into it."
-    assert helper._jobs[0]["stands"] == "unsure"
+    assert kept(helper)[0]["stands"] == "unsure"
 
 
 def test_a_long_line_of_brackets_is_cleaned_quickly():
@@ -845,7 +872,7 @@ def test_the_watcher_survives_what_one_jobs_answer_does(helper, server, said, cl
     finally:
         server.__class__.__call__ = real
     assert [message for _, message, _ in said] == ["About the backup sync: It failed because the PC was off."]
-    assert [job["id"] for job in helper._jobs] == [first]
+    assert kept_ids(helper) == [first]
 
 
 def test_an_error_in_one_job_is_logged_by_its_kind_and_the_rest_go_on(helper, server, said, monkeypatch, caplog):
@@ -855,10 +882,10 @@ def test_an_error_in_one_job_is_logged_by_its_kind_and_the_rest_go_on(helper, se
     server.finish(second)
     original = helper._look_at
 
-    def look_at(record):
-        if record["id"] == first:
+    def look_at(job):
+        if job.id == first:
             raise KeyError("a field of why the backup sync failed")
-        original(record)
+        original(job)
 
     monkeypatch.setattr(helper, "_look_at", look_at)
     helper._look()
@@ -870,7 +897,7 @@ def test_a_kept_job_with_fields_missing_is_looked_at_and_never_ends_the_watcher(
     helper = make(tmp_path, server, said, clock, settings)
     helper.start()
     helper._look()
-    assert [job["id"] for job in helper._jobs] == [ID] and helper._jobs[0]["kind"] == "look"
+    assert kept(helper)[0]["id"] == ID and kept(helper)[0]["kind"] == "look" and len(kept(helper)) == 1
 
 
 @pytest.mark.parametrize("listing", [
@@ -1007,7 +1034,7 @@ def test_the_source_writes_the_line_separators_as_escapes():
     assert " " not in source and " " not in source
 
 
-# Fix round 2
+# Stopping, and sending again
 
 def unsent(helper, server, **more):
     """A job the helper may have but which hasn't been confirmed sent."""
@@ -1022,8 +1049,9 @@ def test_a_job_stopped_while_the_watcher_is_on_another_is_never_sent(helper, ser
     clock.at += 5
     server.in_get = lambda _: helper.stop_job(second)
     helper._look()
+    clock.at += 5
+    helper._look()
     assert [call["json"]["id"] for call in server.posts()].count(second) == 1
-    assert [job["id"] for job in helper._jobs] == [the_job(server)]
 
 
 def test_a_job_being_sent_by_the_watcher_is_marked_so_a_stop_waits_for_it(helper, server, said, clock):
@@ -1033,8 +1061,8 @@ def test_a_job_being_sent_by_the_watcher_is_marked_so_a_stop_waits_for_it(helper
     server.in_post = lambda body: seen.append(helper.stop_latest())
     helper._look()
     assert seen == [{"success": True, "message": "Okay, I've stopped."}]
-    assert helper._jobs[0]["stands"] == "stopping"
-    assert not any(call["path"].endswith("/stop") for call in server.calls)
+    assert kept(helper)[0]["to_stop"] is True
+    assert stops(server) == []
     clock.at += 5
     helper._look()
     assert server.calls[-1]["path"] == f"/v1/jobs/{id}/stop" and helper._jobs == [] and said == []
@@ -1045,7 +1073,7 @@ def test_a_stop_in_the_seconds_of_the_hand_over_is_said_once_and_sent_by_the_wat
     server.in_post = lambda body: seen.append(helper.stop_latest())
     assert hand(helper) == {"success": True, "message": "Okay, I've stopped."}
     assert seen == [{"success": True, "message": "Okay, I've stopped."}]
-    assert helper._jobs[0]["stands"] == "stopping" and not any(c["path"].endswith("/stop") for c in server.calls)
+    assert kept(helper)[0]["to_stop"] is True and stops(server) == []
     helper._look()
     assert server.calls[-1]["path"].endswith("/stop") and helper._jobs == [] and said == []
 
@@ -1059,13 +1087,12 @@ def test_a_job_being_stopped_is_never_sent_again_but_its_stop_is(helper, server,
     helper._look()
     assert len(server.posts()) == 1 and server.calls[-1]["path"] == f"/v1/jobs/{id}/stop"
     assert said == []
-    # Answered at last: the job isn't one the helper has, or has ended some way: gone, unsaid.
-    assert helper._jobs == []
 
 
 @pytest.mark.parametrize("answer", [404, "stopped", "done", "failed", "limit"])
 def test_a_stop_which_is_answered_ends_the_job_without_a_word(helper, server, said, clock, answer):
-    id = unsent(helper, server)
+    hand(helper)
+    id = the_job(server)
     server.stop = requests.ReadTimeout()
     helper.stop_latest()
     server.jobs[id] = {"id": id, "status": answer, "say": "x", "job": "", "about": "", "asked_at": 0}
@@ -1080,7 +1107,7 @@ def test_a_stop_still_being_carried_out_is_asked_after_until_the_job_has_ended(h
     id = hand(helper) and the_job(server)
     server.stop_for[id] = Answer(200, {"id": id, "status": "running"})
     helper.stop_latest()
-    assert helper._jobs[0]["stands"] == "stopping"
+    assert kept(helper)[0]["to_stop"] is True
     clock.at += 10
     helper._look()
     # Not delivered until the helper says how it ended, so the stop is sent again.
@@ -1167,11 +1194,6 @@ def test_an_answer_which_lands_as_nova_shuts_down_stays_kept_for_the_next_start(
     assert said == [] and len(helper._jobs) == 1 and len(json.load(open(helper._path))) == 1
 
 
-def test_a_send_takes_no_flag_it_never_reads():
-    import inspect
-    assert "first" not in inspect.signature(Helper._send).parameters
-
-
 # A real response, from a server on this machine
 
 class Dripping(http.server.BaseHTTPRequestHandler):
@@ -1229,7 +1251,7 @@ def test_a_body_dripped_in_is_given_up_on_at_the_deadline(tmp_path, dripping, sa
     started = time.monotonic()
     result = hand(helper)
     assert time.monotonic() - started < 1.2
-    assert result == {"success": True, "message": "I'll look into it."} and helper._jobs[0]["stands"] == "unsure"
+    assert result == {"success": True, "message": "I'll look into it."} and kept(helper)[0]["stands"] == "unsure"
 
 
 def test_an_answer_of_far_too_much_is_not_read_whole(tmp_path, dripping, said, monkeypatch):
@@ -1239,20 +1261,19 @@ def test_an_answer_of_far_too_much_is_not_read_whole(tmp_path, dripping, said, m
     started = time.monotonic()
     result = hand(helper)
     assert time.monotonic() - started < 1.2
-    assert result["message"] == "I'll look into it." and helper._jobs[0]["stands"] == "unsure"
+    assert result["message"] == "I'll look into it." and kept(helper)[0]["stands"] == "unsure"
     time.sleep(0.2)
     assert dripping.sent_bytes < 20_000_000
 
 
-# Fix round 3
+# A job's own fifteen minutes, and a stop on its way
 
 def test_a_stop_marks_the_job_before_its_request_goes_so_it_is_never_sent_meanwhile(helper, server, clock):
     unsent(helper, server)
     clock.at += 5
     server.in_stop = lambda _: helper._look()
-    server.stop = 404
     helper.stop_latest()
-    assert len(server.posts()) == 1 and helper._jobs == []
+    assert len(server.posts()) == 1
 
 
 def test_a_stop_which_never_got_there_leaves_the_job_as_it_stood(helper, server, clock):
@@ -1291,8 +1312,7 @@ def test_a_stop_is_delivered_only_by_a_known_ended_status_or_a_404(helper, serve
     for _ in range(3):
         clock.at += 10
         helper._look()
-    stops = [call for call in server.calls if call["path"].endswith("/stop")]
-    assert len(stops) == 4 and len(helper._jobs) == 1 and said == []
+    assert len(stops(server)) == 4 and len(helper._jobs) == 1 and said == []
     server.stop_for[id] = Answer(200, {"status": "stopped"})
     clock.at += 10
     helper._look()
@@ -1325,7 +1345,7 @@ def trouble_for_one(helper, server, clock, said, make_trouble):
 def test_a_resend_answered_busy_is_lost_after_its_own_fifteen_minutes(helper, server, said, clock):
     id, other = trouble_for_one(helper, server, clock, said, lambda id: server.post_for.update({id: 429}))
     assert [satellite for satellite, message, _ in said if "lost touch" in message] == ["kitchen"]
-    assert [job["id"] for job in helper._jobs] == [other]
+    assert kept_ids(helper) == [other]
 
 
 def test_a_stop_answered_with_an_error_is_given_up_after_its_own_fifteen_minutes(helper, server, said, clock):
@@ -1338,12 +1358,12 @@ def test_a_stop_answered_with_an_error_is_given_up_after_its_own_fifteen_minutes
         clock.at += 230
         helper._look()
     assert [message for _, message, _ in said if "lost touch" in message] == []
-    assert [job["id"] for job in helper._jobs] == [other]
+    assert kept_ids(helper) == [other]
 
 
 def test_a_200_with_no_known_status_is_lost_after_its_own_fifteen_minutes(helper, server, said, clock):
     id, other = trouble_for_one(helper, server, clock, said, lambda id: server.get_for.update({id: Answer(200, {})}))
-    assert [job["id"] for job in helper._jobs] == [other]
+    assert kept_ids(helper) == [other]
     assert len([message for _, message, _ in said if "lost touch" in message]) == 1
 
 
@@ -1381,10 +1401,10 @@ def test_a_stop_from_the_page_for_a_job_only_the_helper_has_is_kept_to_be_sent_a
     server.jobs[id] = {"id": id, "status": "running", "say": "", "job": "", "about": "", "asked_at": 0}
     server.stop = requests.ReadTimeout()
     assert helper.stop_job(id) == {"success": True, "message": "Okay, I've stopped."}
-    assert [job["id"] for job in helper._jobs] == [id]
+    assert kept_ids(helper) == [id]
     clock.at += 5
     helper._look()
-    assert [call["path"] for call in server.calls if call["path"].endswith("/stop")] == [f"/v1/jobs/{id}/stop"] * 2
+    assert stops(server) == [id, id]
     assert helper._jobs == [] and said == []
 
 
@@ -1393,3 +1413,821 @@ def test_a_job_the_helper_calls_running_for_a_day_is_let_go_without_a_word(helpe
     clock.at += 24 * 3600 + 10
     helper._look()
     assert helper._jobs == [] and said == [] and json.load(open(helper._path)) == []
+
+
+# One request at a time for a job, and what a stop's answer means
+
+STOPPED = {"success": True, "message": "Okay, I've stopped."}
+JUST_FINISHED = {"success": False, "message": "That one's just finished."}
+CANT_REACH = {"success": False, "message": "I can't reach my helper right now."}
+NO_CONNECTION = requests.ConnectionError(urllib3.exceptions.NewConnectionError(None, "refused"))
+
+
+def once(do):
+    """What a hook of the server's does the first time it's called, and never again."""
+    left = [do]
+    return lambda _: left.pop()() if left else None
+
+
+def looks(helper, clock, times=3, apart=6):
+    for _ in range(times):
+        clock.at += apart
+        helper._look()
+
+
+@pytest.mark.parametrize("brings", ["done", "running", 404, 500])
+def test_nothing_is_said_when_a_look_on_its_way_is_answered_after_the_stop(helper, server, said, clock, brings):
+    hand(helper)
+    id = the_job(server)
+    if brings == 500:
+        # Out of reach for its 15 minutes when this look's answer comes.
+        server.get_for[id] = 500
+        looks(helper, clock, 1)
+        clock.at += 900
+    elif brings == 404:
+        del server.jobs[id]
+    else:
+        clock.at += 301
+    told = []
+
+    def stop():
+        # Not answered in time if it goes at once, so the job is still kept when the look's answer comes.
+        server.stop = requests.ReadTimeout()
+        told.append(helper.stop_latest())
+        if brings == "done":
+            server.finish(id)
+
+    server.in_get = once(stop)
+    helper._look()
+    server.get_for.clear()
+    looks(helper, clock)
+    assert told == [STOPPED] and said == [] and helper._jobs == []
+    assert brings == 404 or server.jobs[id]["status"] == ("done" if brings == "done" else "stopped")
+
+
+def test_a_stop_during_the_hand_over_waits_for_it_and_then_stops_the_job(helper, server, said, clock):
+    # The watcher looks before the job has got there: a stop sent then would find no such job.
+    server.in_post = once(lambda: (helper.stop_latest(), helper._look()))
+    assert hand(helper) == STOPPED
+    assert stops(server) == [] and server.jobs[the_job(server)]["status"] == "running"
+    looks(helper, clock, 1)
+    assert server.jobs[the_job(server)]["status"] == "stopped" and said == [] and helper._jobs == []
+
+
+def test_the_watcher_leaves_a_job_alone_while_its_stop_is_on_its_way(helper, server, said, clock):
+    hand(helper)
+    id = the_job(server)
+    clock.at += 5
+
+    def meanwhile():
+        server.finish(id)
+        helper._look()
+
+    server.in_stop = once(meanwhile)
+    assert helper.stop_latest() == JUST_FINISHED
+    assert stops(server) == [id]
+    looks(helper, clock)
+    assert said == [("kitchen", "About the backup sync: It failed because the PC was off.", ABOUT)]
+
+
+def test_an_answer_which_came_with_a_stop_is_kept_whatever_becomes_of_the_helper(tmp_path, server, said, clock,
+                                                                                settings):
+    first = make(tmp_path, server, said, clock, settings)
+    hand(first)
+    server.finish(the_job(server))
+    assert first.stop_latest() == JUST_FINISHED
+    server.down = True
+    second = make(tmp_path, server, said, clock, settings)
+    second.start()
+    looks(second, clock)
+    assert said == [("kitchen", "About the backup sync: It failed because the PC was off.", ABOUT)]
+    assert kept(second) == []
+
+
+@pytest.mark.parametrize("error", [
+    UnicodeEncodeError("latin-1", "Bearer €", 7, 8, "ordinal not in range(256)"), RuntimeError("unforeseen")])
+def test_an_error_nobody_foresaw_is_out_of_reach(helper, server, said, clock, error):
+    # At each kind of request, and never raised at whoever asked.
+    hand(helper)
+    server.stop = error
+    helper.stop_latest()
+    server.post = error
+    handed = hand(helper, about="the disk")
+    if isinstance(error, UnicodeError):
+        # The key can't be a header, so nothing was sent.
+        assert handed == CANT_REACH
+    else:
+        assert handed == {"success": True, "message": "I'll look into it."}
+        # Not stuck: it's sent again at the next look.
+        server.post = error
+        looks(helper, clock)
+        assert [call["json"]["about"] for call in server.posts()].count("the disk") == 3
+
+
+def test_a_key_which_cant_be_a_header_never_leaves_a_job_stuck(tmp_path, said, clock, settings):
+    settings["url"] = "http://127.0.0.1:9"
+    helper = make(tmp_path, requests.request, said, clock, settings, key="not € a header")
+    assert hand(helper) == CANT_REACH and helper._jobs == [] and kept(helper) == []
+
+
+def test_a_job_the_watcher_met_an_error_with_is_given_up_after_its_fifteen_minutes(helper, server, said, clock):
+    hand(helper)
+    server.get_for[the_job(server)] = lambda: 1 / 0
+    looks(helper, clock, 1)
+    assert len(helper._jobs) == 1 and said == []
+    clock.at += 900
+    helper._look()
+    assert len(said) == 1 and "lost touch" in said[0][1] and helper._jobs == []
+
+
+# What the helper answers a stop with, what's said, and what becomes of the job: "gone" without a word, its answer
+# "told", stopped "again" until that's delivered, or "as it was".
+STOP_ANSWERS = [
+    ("stopped", STOPPED, "gone"), ("done", JUST_FINISHED, "told"), ("failed", JUST_FINISHED, "told"),
+    ("limit", JUST_FINISHED, "told"), ("running", STOPPED, "again"), ("queued", STOPPED, "again"),
+    ("none", STOPPED, "gone"), (401, STOPPED, "again"), (429, STOPPED, "again"), (500, STOPPED, "again"),
+    ("nonsense", STOPPED, "again"), ("no answer", STOPPED, "again"), ("no connection", CANT_REACH, "as it was"),
+]
+
+
+def no_answer():
+    raise requests.ReadTimeout()
+
+
+def answers_a_stop_with(server, id, answer):
+    """Has the helper answer the next stop in one of the ways above. Gives what stop_for takes, to answer each so."""
+    if answer in ("done", "failed", "limit"):
+        server.finish(id, "It ran.", answer)
+    elif answer == "none":
+        del server.jobs[id]
+    elif answer != "stopped":
+        server.stop = {"running": lambda: Answer(200, {**server.jobs[id], "status": "running"}),
+                       "queued": lambda: Answer(200, {**server.jobs[id], "status": "queued"}),
+                       "nonsense": lambda: Answer(200, {"hello": "there"}),
+                       "no answer": no_answer, "no connection": NO_CONNECTION}.get(answer, answer)
+    return server.stop
+
+
+@pytest.mark.parametrize("answer,told,then", STOP_ANSWERS)
+@pytest.mark.parametrize("by", ["voice", "page"])
+def test_what_a_stops_answer_means(helper, server, said, clock, by, answer, told, then):
+    hand(helper)
+    id = the_job(server)
+    answers_a_stop_with(server, id, answer)
+    result = helper.stop_latest() if by == "voice" else helper.stop_job(id)
+    if by == "voice" or then in ("told", "as it was") or answer == "no answer":
+        assert result == told
+    elif answer in ("stopped", "running", "queued"):
+        # The page is handed the helper's own answer, as it's a 200 and the job.
+        assert result["status"] == answer and result["id"] == id
+    else:
+        assert result == {"success": False, "message": told["message"]}
+    assert len(helper._jobs) == (0 if then == "gone" else 1)
+    looks(helper, clock)
+    assert len(stops(server)) == (2 if then == "again" else 1)
+    if then == "as it was":
+        assert said == [] and server.jobs[id]["status"] == "running"
+        server.finish(id, "It ran.")
+        looks(helper, clock)
+    assert said == ([("kitchen", "About the backup sync: It ran.", ABOUT)] if then in ("told", "as it was") else [])
+    assert helper._jobs == [] and (answer == "none" or server.jobs[id]["status"] not in ("queued", "running"))
+
+
+def test_a_stop_is_in_the_file_before_it_goes(helper, server):
+    # So one cut short by a restart is sent again after it.
+    hand(helper)
+    marked = []
+    server.in_stop = lambda _: marked.append(kept(helper)[0]["to_stop"])
+    helper.stop_latest()
+    assert marked == [True]
+
+
+@pytest.mark.parametrize("answer", [401, 429, 500, "nonsense", "no answer"])
+def test_a_stop_which_isnt_delivered_is_sent_for_fifteen_minutes_and_let_go_without_a_word(helper, server, said, clock,
+                                                                                         answer):
+    hand(helper)
+    id = the_job(server)
+    server.stop_for[id] = answers_a_stop_with(server, id, answer)
+    assert helper.stop_latest() == STOPPED
+    looks(helper, clock, 9, 99)
+    assert len(helper._jobs) == 1
+    looks(helper, clock, 2)
+    assert helper._jobs == [] and said == [] and len(stops(server)) == 12
+
+
+def test_a_stop_has_fifteen_minutes_of_its_own_after_a_helper_long_out_of_reach(helper, server, said, clock):
+    hand(helper)
+    id = the_job(server)
+    server.get_for[id] = server.stop_for[id] = 500
+    looks(helper, clock, 9, 99)
+    assert helper.stop_latest() == STOPPED
+    # What was left of the job's own would be over by now.
+    looks(helper, clock, 5)
+    del server.stop_for[id]
+    looks(helper, clock, 1)
+    assert server.jobs[id]["status"] == "stopped" and helper._jobs == [] and said == []
+
+
+def test_a_stop_told_of_during_the_last_try_of_one_before_is_sent_for_fifteen_minutes_more(helper, server, said, clock):
+    # "Okay, I've stopped." is only true if it's then delivered, however long the one before had been tried.
+    hand(helper)
+    id = the_job(server)
+    server.stop_for[id] = 500
+    assert helper.stop_latest() == STOPPED
+    looks(helper, clock, 8, 100)
+    second = []
+    server.in_stop = once(lambda: second.append(helper.stop_job(id)))
+    looks(helper, clock, 1, 100)
+    assert second == [STOPPED] and len(helper._jobs) == 1
+    looks(helper, clock, 8, 100)
+    del server.stop_for[id]
+    looks(helper, clock, 1)
+    assert server.jobs[id]["status"] == "stopped" and helper._jobs == [] and said == []
+
+
+def test_a_helper_still_stopping_a_job_isnt_in_trouble(helper, server, said, clock):
+    hand(helper)
+    id = the_job(server)
+    server.stop_for[id] = Answer(200, {"id": id, "status": "running"})
+    assert helper.stop_latest() == STOPPED
+    looks(helper, clock, 4, 600)
+    assert len(helper._jobs) == 1 and len(stops(server)) == 5
+    del server.stop_for[id]
+    looks(helper, clock, 1)
+    assert helper._jobs == [] and said == [] and server.jobs[id]["status"] == "stopped"
+
+
+def test_a_job_which_wasnt_sent_for_sure_is_stopped_when_it_gets_there_late(helper, server, said, clock):
+    # The helper hadn't taken the job up when its stop came, so "no such job" isn't the end of it.
+    id = unsent(helper, server)
+    assert helper.stop_latest() == STOPPED
+    looks(helper, clock, 2)
+    server.jobs[id] = {"id": id, "status": "running", "about": ABOUT, "say": ""}
+    looks(helper, clock, 1)
+    assert server.jobs[id]["status"] == "stopped" and helper._jobs == [] and said == []
+
+
+def test_a_job_which_never_got_there_and_is_stopped_is_let_go_after_fifteen_minutes(helper, server, said, clock):
+    unsent(helper, server)
+    helper.stop_latest()
+    looks(helper, clock, 9, 99)
+    assert len(helper._jobs) == 1
+    looks(helper, clock, 1, 60)
+    assert helper._jobs == [] and said == [] and len(server.posts()) == 1
+
+
+@pytest.mark.parametrize("first,told", [(NO_CONNECTION, CANT_REACH), ("done", STOPPED), ("running", STOPPED)])
+def test_a_stop_from_the_page_while_another_is_on_its_way_is_kept_to(helper, server, said, clock, first, told):
+    # She has said "Okay, I've stopped." to the page, so nothing's said of it whatever comes back to the voice.
+    hand(helper)
+    id = the_job(server)
+    second = []
+
+    def page_too():
+        second.append(helper.stop_job(id))
+        if first == "done":
+            server.finish(id)
+
+    server.in_stop = once(page_too)
+    server.stop = NO_CONNECTION if first is NO_CONNECTION else (lambda: Answer(200, server.jobs[id]))
+    assert helper.stop_latest() == told and second == [STOPPED]
+    looks(helper, clock)
+    assert said == [] and helper._jobs == []
+    assert server.jobs[id]["status"] == ("done" if first == "done" else "stopped")
+
+
+def test_a_second_stop_after_the_first_was_told_never_has_the_answer_said(helper, server, said, clock):
+    hand(helper)
+    id = the_job(server)
+    server.stop = requests.ReadTimeout()
+    assert helper.stop_latest() == STOPPED
+    server.finish(id)
+    helper.stop_job(id)
+    looks(helper, clock)
+    assert said == [] and helper._jobs == []
+
+
+def test_a_second_stop_which_never_got_there_leaves_the_job_to_be_stopped(helper, server, said, clock):
+    hand(helper)
+    server.stop = requests.ReadTimeout()
+    assert helper.stop_latest() == STOPPED
+    server.stop = NO_CONNECTION
+    assert helper.stop_job(the_job(server)) == CANT_REACH
+    looks(helper, clock)
+    assert server.jobs[the_job(server)]["status"] == "stopped" and said == [] and helper._jobs == []
+
+
+def test_the_pages_stop_for_a_job_which_had_ended(helper, server, said, clock):
+    hand(helper)
+    id = the_job(server)
+    server.finish(id)
+    assert helper.stop_job(id) == JUST_FINISHED
+    looks(helper, clock)
+    assert len(said) == 1
+    # Told and let go of, so only the helper has it now: the same words, and it isn't said again.
+    assert helper.stop_job(id) == JUST_FINISHED and helper._jobs == []
+    looks(helper, clock)
+    assert len(said) == 1
+
+
+def test_a_stop_for_a_job_waiting_to_be_told_says_it_has_finished(tmp_path, server, said, clock, settings):
+    connected = []
+    helper = make(tmp_path, server, said, clock, settings, ready=lambda satellite: bool(connected))
+    hand(helper)
+    server.finish(the_job(server))
+    helper._look()
+    assert said == [] and helper.stop_job(the_job(server)) == JUST_FINISHED and stops(server) == []
+    assert helper.stop_latest()["message"] == "I'm not looking into anything at the moment."
+    connected.append("kitchen")
+    looks(helper, clock)
+    assert len(said) == 1 and helper._jobs == []
+
+
+def test_a_job_the_helper_doesnt_have_and_never_was_novas(helper, server):
+    assert helper.stop_job(ID) == {"success": False, "message": "The helper has no such job."}
+    assert helper._jobs == []
+
+
+def test_what_is_being_said_isnt_wanted_once_its_job_is_told_to_stop(tmp_path, server, clock, settings):
+    # "I'm still looking into it." may wait for a conversation to end, in which the job is stopped.
+    heard = []
+
+    def say(satellite, message, about):
+        before = helper.still_wanted()
+        if "still looking" in message:
+            helper.stop_latest()
+        heard.append((message, before, helper.still_wanted()))
+
+    helper = make(tmp_path, server, None, clock, settings)
+    helper._say = say
+    assert helper.still_wanted() is True
+    hand(helper)
+    hand(helper, about="the disk")
+    clock.at += 301
+    server.finish(the_job(server))
+    helper._look()
+    assert heard == [("About the backup sync: It failed because the PC was off.", True, True),
+                     ("I'm still looking into the disk.", True, False)]
+    assert server.jobs[the_job_of(server, 1)]["status"] == "stopped"
+
+
+def test_a_job_sent_again_which_has_ended_is_told_and_not_still_looked_into(helper, server, said, clock):
+    id = unsent(helper, server)
+    server.jobs[id] = {"id": id, "status": "done", "say": "All fine.", "about": ABOUT}
+    clock.at += 400
+    helper._look()
+    looks(helper, clock)
+    assert [message for _, message, _ in said] == ["About the backup sync: All fine."]
+
+
+# A file from before, or one nobody would write
+
+@pytest.mark.parametrize("asked", [10 ** 400, 1e300, "1e999", "NaN"], ids=["400 digits", "1e300", "infinite", "NaN"])
+def test_a_kept_time_of_any_size_never_stops_nova(tmp_path, server, said, clock, settings, asked):
+    entry = json.dumps({"id": ID, "asked": 0, "stands": "sent", "about": ABOUT})
+    (tmp_path / "jobs.json").write_text("[" + entry.replace('"asked": 0', f'"asked": {asked}') + "]")
+    helper = make(tmp_path, server, said, clock, settings)
+    helper.start()
+    # In the future counts as now, so it's let go of a day from now as any other is.
+    assert [job["asked"] for job in kept(helper)] == ([] if asked == "NaN" else [clock.at])
+
+
+@pytest.mark.parametrize("text", [
+    "[" * 100_000, '{"a": 1}', "7", "null", "", '[{"id": ["x"], "asked": 1}]', "[[[]]]",
+    json.dumps([{"id": ID, "asked": -10 ** 400}]),
+    json.dumps([{"id": ID, "asked": 1.8e9, "stands": ["sent"], "to_stop": "x", "say": 7, "satellite": {}, "about": 5}]),
+    json.dumps([{"id": ID, "asked": 1.8e9, "stands": "ended", "say": ["x"]}] * 2)],
+                         ids=lambda text: text[:20] + text[-40:-20])
+def test_a_kept_file_of_any_kind_never_stops_nova(tmp_path, server, said, clock, settings, text):
+    (tmp_path / "jobs.json").write_text(text)
+    helper = make(tmp_path, server, said, clock, settings)
+    helper.start()
+    assert len(helper._jobs) <= 1
+    looks(helper, clock)
+    assert hand(helper)["success"] is True
+
+
+@pytest.mark.parametrize("before,first", [
+    # The first kind of file: two marks, sent and stopping.
+    ({"sent": True, "stopping": False}, "GET"), ({"sent": False, "stopping": False}, "POST"),
+    ({"sent": True, "stopping": True}, "stop"), ({"sent": False, "stopping": True}, "stop"),
+    # The next: one field.
+    ({"stands": "handing"}, "POST"), ({"stands": "unsure"}, "POST"), ({"stands": "sent"}, "GET"),
+    ({"stands": "stopping"}, "stop"), ({"stands": "finished"}, "GET"),
+])
+def test_the_older_files_are_read(tmp_path, server, said, clock, settings, before, first):
+    old = {"id": ID, "job": "why", "about": ABOUT, "background": "", "kind": "look", "satellite": "kitchen",
+           "asked": clock.at - 100, "still_said": False, **before}
+    (tmp_path / "jobs.json").write_text(json.dumps([old]))
+    server.jobs[ID] = {"id": ID, "status": "running", "about": ABOUT}
+    helper = make(tmp_path, server, said, clock, settings)
+    helper.start()
+    helper._look()
+    call = server.calls[0]
+    assert ("stop" if call["path"].endswith("/stop") else call["method"]) == first
+    server.finish(ID)
+    looks(helper, clock)
+    assert len(said) == (0 if first == "stop" else 1) and helper._jobs == []
+
+
+# Stories: everything which can go wrong, in any order and at once
+
+STORIES = int(os.environ.get("HELPER_STORIES", 300))
+DAY = 24 * 3600
+
+
+class Killed(BaseException):
+    """Nova ended in the middle of a request, as a power cut ends her: nothing after it is done."""
+
+
+class Story:
+    """
+    Nova and a helper which keeps to the contract, and one run of things going wrong for them, any of
+    which can happen while a request is on its way too. `wrong` is what Nova did which she mustn't,
+    and `told` is the story so far.
+    """
+
+    def __init__(self, seed):
+        self.chance = random.Random(seed)
+        self.clock = Clock()
+        self.told, self.wrong = [], []
+        # The helper: its jobs by id, requests which reach it once Nova has given up on them, and whether it's away.
+        self.jobs, self.late, self.away = {}, [], False
+        # Nova: what's on her disk, whether she has been killed, and whether her watcher is looking.
+        self.nova, self.file, self.dead, self.looking = None, "[]", False, False
+        self.connected, self.calm, self.sleeps = True, False, 0
+        # How many things are happening at once, the job the last of them came in the middle of a request for, and all
+        # those with one on its way.
+        self.deep, self.busy, self.on_their_way = 0, None, []
+        # By what each job is about: its id, when it was asked for, what was found and how often she was still looking.
+        self.ids, self.asked, self.answers, self.still = {}, {}, {}, []
+        # The jobs she took on, those the helper wouldn't, those said to be stopped or just finished, and those
+        # rightly let go.
+        self.taken_on, self.turned_down, self.stopped, self.finished, self.over = (set() for _ in range(5))
+        # Since when each job's requests have had no good answer, while this Nova runs.
+        self.failing = {}
+
+    def note(self, words):
+        self.told.append(words)
+
+    def fault(self, words):
+        self.wrong.append(words)
+        self.note(f"WRONG: {words}")
+
+    def name(self, id):
+        return next((name for name, other in self.ids.items() if other == id), id[:6])
+
+    # Nova
+
+    def begin(self):
+        self.note("Nova starts")
+        self.dead, self.failing = False, {}
+        self.nova = Helper(lambda: {"url": "http://helper.test", "job_limit": 1, "day_limit": 5}, lambda: "secret",
+                           self.say, "helper_jobs.json", ask=self.ask, now=self.clock, clock=self.clock,
+                           ready=lambda satellite: self.connected)
+        self.nova._ask_about_later = lambda **more: None
+        self.nova._watch_soon = lambda: None
+        self.nova._sleep = self.sleep
+        self.nova.start()
+
+    def save(self, path, data):
+        if not self.dead:
+            self.file = json.dumps(data)
+
+    def load(self, path, default):
+        return json.loads(self.file)
+
+    def say(self, satellite, message, about):
+        # It may wait for a conversation to end, in which much can happen.
+        self.meanwhile(self.ids.get((re.findall(r"job \d+", message) or [""])[0]))
+        if not getattr(self.nova, "still_wanted", lambda: True)():
+            return self.note(f"not said after all: {message}")
+        self.note(f"said: {message}")
+        # Only what the helper won't do is said with no name: it's of one of those it turned down.
+        name = (re.findall(r"job \d+", message) or [*sorted((self.turned_down & self.taken_on) - self.stopped), "?"])[0]
+        if name in self.stopped or name not in self.taken_on:
+            self.fault(f"{message!r} said of a job which was stopped, or never taken on")
+        if message.startswith("About "):
+            self.answers[name] = self.answers.get(name, 0) + 1
+            if message != f"About {name}: Found by {name}." or about != name:
+                self.fault(f"{message!r} isn't what was found")
+        elif about is not None:
+            self.fault(f"{message!r} is given as an answer")
+        elif "lost touch" in message and name not in self.over:
+            self.fault(f"{message!r} said with the helper there")
+        elif "still looking" in message:
+            if name in self.still:
+                self.fault(f"{message!r} said twice")
+            self.still.append(name)
+
+    # The helper
+
+    def is_open(self, id):
+        return self.jobs[id]["status"] in ("queued", "running")
+
+    def summary(self, id):
+        about, status = self.jobs[id]["about"], self.jobs[id]["status"]
+        return {"id": id, "about": about, "status": status, "say": None if self.is_open(id) else f"Found by {about}."}
+
+    def does(self, what, id, about):
+        """What the helper does with a request which reaches it, and what it answers."""
+        if what == "send":
+            known = id in self.jobs
+            self.jobs.setdefault(id, {"about": about, "status": self.chance.choice(["queued", "running"]),
+                                      "restarted": False, "stopping": False})
+            return Answer(200 if known else 201, {"job": self.summary(id), "ahead": self.chance.randrange(2)})
+        if id not in self.jobs:
+            return Answer(404, {"error": "not_found"})
+        if what == "stop" and self.is_open(id):
+            # One which is running can take a while to stop, and is still running when this is answered.
+            self.jobs[id]["stopping"] = True
+            if self.jobs[id]["status"] == "queued" or self.chance.random() < 0.7:
+                self.land()
+        return Answer(200, self.summary(id))
+
+    def land(self):
+        """Jobs being stopped have stopped, and requests Nova gave up on get there."""
+        for id, job in self.jobs.items():
+            if job["stopping"] and self.is_open(id):
+                job["status"] = "stopped"
+        while self.late:
+            what, id, about = self.late.pop(0)
+            self.note(f"the {what} of {about} gets there late")
+            self.does(what, id, about)
+
+    def ask(self, method, url, json=None, **more):
+        path = url.split("/v1/jobs", 1)[1]
+        id = json["id"] if json else path.split("/")[1]
+        what = "send" if json else "stop" if path.endswith("/stop") else "look"
+        if json:
+            self.ids[json["about"]] = id
+        about = self.name(id)
+        if about in self.stopped and what == "send":
+            self.fault(f"{about} sent after it was stopped")
+        if id in self.on_their_way:
+            self.fault(f"two requests at once for {about}")
+        self.on_their_way.append(id)
+        try:
+            return self.answer(what, id, about)
+        finally:
+            self.on_their_way.remove(id)
+
+    def answer(self, what, id, about):
+        """What becomes of a request, with whatever else happens meanwhile."""
+        fate, began = self.fate(what, id), self.clock.at
+        self.note(f"{what} {about}: {fate}")
+        self.meanwhile(id)
+        answer = None
+        if self.away:
+            fate = "no connection"
+        elif fate in ("fine", "answer lost") or fate.endswith("after all"):
+            answer = self.does(what, id, about)
+        elif fate == "late":
+            self.late.append((what, id, about))
+        self.meanwhile(id)
+        self.clock.at += 0 if self.calm else self.chance.choice([0, 0.1, 2])
+        if self.clock.at - began > 5 and fate != "no connection":
+            fate = "answer lost"
+        if fate == "fine" and answer.status_code in (200, 201):
+            self.failing.pop(id, None)
+            return answer
+        if fate == "409":
+            self.turned_down.add(about)
+            self.over.add(about)
+        # Fifteen minutes of this, and Nova may let it go.
+        if self.clock.at - self.failing.setdefault(id, self.clock.at) >= 900:
+            self.over.add(about)
+        if fate == "fine":
+            return answer
+        if fate == "no connection":
+            raise NO_CONNECTION
+        if fate.startswith("unforeseen"):
+            raise RuntimeError("unforeseen")
+        if fate.startswith("nonsense"):
+            return self.chance.choice([Answer(200, {"hello": 1}), Answer(200, []), Answer(200, raw=b"<html>")])
+        if fate[:3].isdigit():
+            return Answer(int(fate[:3]), {"error": "x"})
+        raise requests.ReadTimeout()
+
+    def fate(self, what, id):
+        if self.calm:
+            return "fine"
+        fates = ["fine"] * 11 + ["lost", "answer lost", "answer lost", "late", "nonsense", "nonsense after all", "401",
+                                 "500", "500 after all", "no connection", "unforeseen", "unforeseen after all"]
+        if what != "send":
+            fates.append("429")
+        elif id not in self.jobs and not any(id == other for _, other, _ in self.late):
+            # A job the helper has is never turned down.
+            fates += ["409", "429"]
+        return self.chance.choice(fates)
+
+    # What happens
+
+    def meanwhile(self, id):
+        """What else happens, perhaps, while a request for a job is on its way or something is said of it."""
+        if self.calm or self.deep == 2 or self.chance.random() > 0.4:
+            return
+        self.deep, self.busy = self.deep + 1, id
+        try:
+            for _ in range(self.chance.choice([1, 1, 2, 3])):
+                self.something()
+        finally:
+            self.deep, self.busy = self.deep - 1, None
+
+    def pick(self, ids):
+        """One of some jobs, and as like as not the one a request is on its way for."""
+        return self.busy if self.busy in ids and self.chance.random() < 0.5 else self.chance.choice(ids)
+
+    def something(self):
+        if self.chance.random() < 0.3:
+            self.land()
+        happens = self.chance.choice(
+            [self.look] * 8 + [self.time_goes_by, self.page_stops, self.voice_stops, self.hand_over, self.job_ends] * 3
+            + [self.nova_is_killed] * 2 + [self.nova_shuts_down, self.helper_goes_or_comes, self.helper_restarts,
+                                           self.satellite_goes_or_comes, self.somebody_elses_job])
+        try:
+            happens()
+        except Exception as error:
+            self.fault(f"{type(error).__name__} raised at whoever asked")
+
+    def look(self):
+        # Nova has one watcher, so a look never begins while one is under way.
+        if self.looking:
+            return
+        self.looking = True
+        try:
+            self.nova._look()
+        finally:
+            self.looking = False
+
+    def hand_over(self):
+        self.clock.at += 0.01
+        about = f"job {len(self.asked) + 1}"
+        self.asked[about] = self.clock.at
+        # From now, as it may be stopped, or taken up again after a restart, before she has said anything.
+        self.taken_on.add(about)
+        message = self.nova.hand_over("look", about, "look", "", "kitchen")["message"]
+        self.note(f"handed over {about}: {message}")
+        if message == STOPPED["message"]:
+            if about not in self.stopped:
+                self.fault(f"{about} said to be stopped, which nobody asked for")
+        elif not message.startswith("I'll look into it"):
+            self.taken_on.discard(about)
+
+    def open_in_file(self):
+        """What each job still open is about, the last handed over first. (Some of the words are an older file's.)"""
+        self.nova._save()
+        still = [job for job in json.loads(self.file)
+                 if not job.get("to_stop") and job["stands"] not in ("ended", "stopping", "finished")]
+        return [job["about"] for job in sorted(still, key=lambda job: -job["asked"])]
+
+    def voice_stops(self):
+        still = self.open_in_file()
+        result = self.nova.stop_latest()
+        self.note(f"voice stops {still[:1]}: {result}")
+        if still:
+            self.stop_told(still[0], result, True)
+        elif result["message"] != "I'm not looking into anything at the moment.":
+            self.fault(f"{result} with nothing on")
+
+    def page_stops(self):
+        # In the order they came in, and with no id told, as Nova's own are different each time a story is run.
+        known = list(dict.fromkeys([*self.ids.values(), *self.jobs]))
+        if known:
+            id = self.pick(known)
+            waiting = any(job["id"] == id for job in json.loads(self.file))
+            result = self.nova.stop_job(id)
+            result.pop("id", None)
+            self.note(f"page stops {self.name(id)}: {result}")
+            self.stop_told(self.name(id), result, waiting)
+
+    def stop_told(self, about, result, waiting):
+        message = result.get("message")
+        if message == STOPPED["message"] or result.get("status") in ("queued", "running", "stopped"):
+            if self.ids.get(about) in self.failing:
+                # The stop has fifteen minutes from now to be delivered.
+                self.failing[self.ids[about]] = self.clock.at
+                self.over.discard(about)
+            self.stopped.add(about)
+        elif message == JUST_FINISHED["message"]:
+            # Of one Nova was still waiting for, its answer is to be said.
+            if waiting and about not in self.over:
+                self.finished.add(about)
+        elif message not in (CANT_REACH["message"], "The helper has no such job.") \
+                and about not in self.stopped | self.over:
+            self.fault(f"a stop of {about} was told {result}")
+
+    def job_ends(self):
+        still = [id for id in self.jobs if self.is_open(id)]
+        if still:
+            id = self.pick(still)
+            self.jobs[id]["status"] = self.chance.choice(["done", "failed", "limit"])
+            self.note(f"{self.name(id)} ends: {self.jobs[id]['status']}")
+
+    def time_goes_by(self):
+        seconds = self.chance.choice([2, 3, 5, 6, 6, 20, 61, 301, 901] * 8 + [DAY + 1])
+        self.note(f"{seconds} seconds go by")
+        self.clock.at += seconds
+
+    def helper_goes_or_comes(self):
+        self.away = not self.away
+        self.note(f"the helper is {'away' if self.away else 'back'}")
+
+    def helper_restarts(self):
+        self.note("the helper restarts")
+        for job in self.jobs.values():
+            if job["status"] == "running":
+                # Begun again once, and given up on the second time.
+                job["status"], job["restarted"] = "failed" if job["restarted"] else "queued", True
+                job["stopping"] = False
+
+    def nova_shuts_down(self):
+        self.note("Nova shuts down")
+        self.nova.close()
+
+    def nova_is_killed(self):
+        self.note("Nova is killed")
+        self.dead = True
+        raise Killed
+
+    def satellite_goes_or_comes(self):
+        self.connected = not self.connected
+        self.note(f"the satellite is {'back' if self.connected else 'away'}")
+
+    def somebody_elses_job(self):
+        self.jobs[f"{self.chance.getrandbits(128):032x}"] = {"about": "", "status": "running", "restarted": False,
+                                                            "stopping": False}
+
+    def step(self):
+        try:
+            self.something()
+        except Killed:
+            # A stop which was cut short was told to nobody, so it may be kept to or not.
+            self.over |= {self.name(job["id"]) for job in json.loads(self.file)
+                          if job.get("to_stop") or job["stands"] == "stopping"} - self.stopped
+        if self.dead or self.nova._closing.is_set():
+            self.begin()
+
+    # The end, in which nothing goes wrong any more
+
+    def sleep(self, seconds):
+        self.sleeps += 1
+        self.clock.at += seconds if self.sleeps < 10 else 90
+        self.land()
+        if self.sleeps == 5:
+            for id, job in self.jobs.items():
+                if self.is_open(id) and job["about"] not in self.stopped:
+                    job["status"] = "done"
+        if self.sleeps > 60:
+            self.fault("a job never leaves the list")
+            self.nova._closing.set()
+
+    def ends(self):
+        """Lets the watcher go on until nothing is left, and looks at what became of each job."""
+        self.note("all is well from now on")
+        self.calm, self.away, self.connected = True, False, True
+        self.land()
+        self.nova._watch()
+        if self.nova._jobs or json.loads(self.file):
+            self.fault("the list isn't empty")
+        for about, asked in self.asked.items():
+            status = self.jobs[self.ids[about]]["status"] if self.ids.get(about) in self.jobs else "none"
+            said = self.answers.get(about, 0)
+            in_a_day = self.clock.at - asked < DAY
+            if said > 1:
+                self.fault(f"{about}'s answer said {said} times")
+            if about in self.finished and not said and in_a_day:
+                self.fault(f"{about}'s answer lost after it was said to have finished")
+            if about in self.over or not in_a_day:
+                continue
+            if about in self.stopped:
+                if status in ("queued", "running"):
+                    self.fault(f"{about} runs on after it was stopped")
+            elif about not in self.taken_on:
+                if status != "none":
+                    self.fault(f"{about} was turned down, and the helper has it")
+            elif not said:
+                self.fault(f"{about}'s answer lost, which the helper has as {status}")
+
+
+def run_story(seed, monkeypatch):
+    story = Story(seed)
+    monkeypatch.setattr(helper_module.storage, "save_json", story.save)
+    monkeypatch.setattr(helper_module.storage, "load_json", story.load)
+    story.begin()
+    for _ in range(50):
+        story.step()
+    story.ends()
+    return story
+
+
+def test_whatever_goes_wrong_a_stop_is_kept_to_and_an_answer_is_said_once(monkeypatch):
+    for seed in range(STORIES):
+        story = run_story(seed, monkeypatch)
+        assert not story.wrong, f"story {seed}: {story.wrong}\n" + "\n".join(story.told)
+
+
+def test_a_seed_is_the_same_story_each_time(monkeypatch):
+    # Or the one in a failure's message couldn't be looked into.
+    for seed in range(20):
+        assert run_story(seed, monkeypatch).told == run_story(seed, monkeypatch).told
