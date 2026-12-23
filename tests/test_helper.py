@@ -183,12 +183,18 @@ def settings():
     return {"url": "http://helper.test:8780/", "job_limit": 1, "day_limit": 5}
 
 
+def by_hand(helper):
+    """Has a helper's jobs looked at only when a test does, and what there is to say said then and there."""
+    helper._watch_soon = lambda: None
+    helper._say_aside = lambda *what: helper._say_it(*what)
+    return helper
+
+
 def make(tmp_path, server, said, clock, settings, key="secret", watch=False, **more):
     helper = Helper(lambda: settings, lambda: key, lambda *args: said.append(args), str(tmp_path / "jobs.json"),
                     ask=server, now=clock, clock=clock, **more)
     if not watch:
-        # Looked at by hand, so a test decides when.
-        helper._watch_soon = lambda: None
+        by_hand(helper)
 
     def sleep(seconds):
         clock.at += seconds
@@ -658,7 +664,7 @@ def test_the_key_is_read_at_each_use(tmp_path, server, said, clock, settings):
     keys = ["one", "two"]
     helper = Helper(lambda: settings, lambda: keys[0], lambda *args: said.append(args), str(tmp_path / "j.json"),
                     ask=server, now=clock, clock=clock)
-    helper._watch_soon = lambda: None
+    by_hand(helper)
     hand(helper)
     keys[0] = "two"
     hand(helper)
@@ -933,7 +939,7 @@ def test_a_job_is_forgotten_only_after_it_has_been_said(tmp_path, server, clock,
 
     helper = Helper(lambda: settings, lambda: "secret", say, str(tmp_path / "jobs.json"), ask=server, now=clock,
                     clock=clock)
-    helper._watch_soon = lambda: None
+    by_hand(helper)
     hand(helper)
     server.finish(the_job(server))
     helper._look()
@@ -954,7 +960,7 @@ def test_a_missing_key_is_out_of_reach_and_forgets_nothing(tmp_path, server, sai
     keys = ["secret"]
     helper = Helper(lambda: settings, lambda: keys[0], lambda *args: said.append(args), str(tmp_path / "j.json"),
                     ask=server, now=clock, clock=clock)
-    helper._watch_soon = lambda: None
+    by_hand(helper)
     hand(helper)
     keys[0] = None
     clock.at += 10
@@ -969,7 +975,7 @@ def test_the_fifteen_minutes_count_on_the_clock_not_the_wall(tmp_path, server, s
     wall, mono = Clock(), Clock()
     helper = Helper(lambda: settings, lambda: "secret", lambda *args: said.append(args), str(tmp_path / "j.json"),
                     ask=server, now=wall, clock=mono)
-    helper._watch_soon = lambda: None
+    by_hand(helper)
     hand(helper)
     server.down = True
     wall.at += 7200
@@ -1241,7 +1247,7 @@ def dripping():
 def real_helper(tmp_path, dripping, said):
     settings = {"url": f"http://127.0.0.1:{dripping.server_address[1]}", "job_limit": 1, "day_limit": 5}
     helper = Helper(lambda: settings, lambda: "secret", lambda *args: said.append(args), str(tmp_path / "jobs.json"))
-    helper._watch_soon = lambda: None
+    by_hand(helper)
     return helper
 
 
@@ -1427,6 +1433,14 @@ def once(do):
     """What a hook of the server's does the first time it's called, and never again."""
     left = [do]
     return lambda _: left.pop()() if left else None
+
+
+def in_a_while(so):
+    """Whether something other threads are to bring about comes to be so."""
+    until = time.monotonic() + 5
+    while not so() and time.monotonic() < until:
+        time.sleep(0.01)
+    return so()
 
 
 def looks(helper, clock, times=3, apart=6):
@@ -1767,6 +1781,114 @@ def test_what_is_being_said_isnt_wanted_once_its_job_is_told_to_stop(tmp_path, s
     assert server.jobs[the_job_of(server, 1)]["status"] == "stopped"
 
 
+def test_a_stop_goes_on_being_sent_while_something_waits_to_be_said(tmp_path, server, clock, settings):
+    # What's said may wait half an hour for a conversation to end, and another job isn't to run on for that.
+    said, waiting, conversation_over = [], threading.Event(), threading.Event()
+
+    def say(satellite, message, about):
+        waiting.set()
+        conversation_over.wait(10)
+        said.append(message)
+
+    helper = make(tmp_path, server, None, clock, settings, watch=True)
+    helper._say, watch, helper._watch_soon = say, helper._watch_soon, lambda: None
+    hand(helper, about="the disk")
+    hand(helper)
+    disk, backup = the_job_of(server, 0), the_job_of(server, 1)
+    server.finish(disk)
+    server.stop = requests.ReadTimeout()
+    assert helper.stop_job(backup) == STOPPED and server.jobs[backup]["status"] == "running"
+    helper._watch_soon = watch
+    watch()
+    try:
+        assert waiting.wait(5)
+        assert in_a_while(lambda: server.jobs[backup]["status"] == "stopped") and said == []
+        # What's being said is kept until it has been, as a restart may come first.
+        assert disk in kept_ids(helper)
+    finally:
+        conversation_over.set()
+    assert in_a_while(lambda: kept(helper) == []) and said == ["About the disk: It failed because the PC was off."]
+
+
+def test_one_thing_is_said_at_a_time_and_each_once(tmp_path, server, clock, settings):
+    said, saying = [], []
+
+    def say(satellite, message, about):
+        saying.append(message)
+        if len(saying) < 9:
+            # The watcher goes on while this waits to be said.
+            looks(helper, clock, 2)
+        said.append(message)
+
+    helper = make(tmp_path, server, say, clock, settings)
+    helper._say = say
+    for about in ("the disk", "the backup"):
+        hand(helper, about=about)
+        server.finish(the_job_of(server, -1))
+    looks(helper, clock)
+    assert saying == ["About the disk: It failed because the PC was off.",
+                      "About the backup: It failed because the PC was off."]
+    assert said == saying and helper._jobs == []
+
+
+@pytest.mark.parametrize("ended,answer", [
+    ("done", [("About the backup sync: It failed because the PC was off.", True)]),
+    # By somebody else, as Nova wasn't told to stop it: there's nothing more to say.
+    ("stopped", [])])
+def test_still_looking_isnt_said_once_the_job_has_ended_and_its_answer_is(tmp_path, server, clock, settings, ended,
+                                                                          answer):
+    said = []
+
+    def say(satellite, message, about):
+        if "still looking" in message and not said:
+            server.finish(the_job(server), status=ended)
+            looks(helper, clock, 1)
+        said.append((message, helper.still_wanted()))
+
+    helper = make(tmp_path, server, None, clock, settings)
+    helper._say = say
+    hand(helper)
+    looks(helper, clock, 1, 301)
+    looks(helper, clock)
+    assert said == [("I'm still looking into the backup sync.", False), *answer] and helper._jobs == []
+
+
+def test_with_no_thread_to_be_had_an_answer_is_said_all_the_same(helper, server, said, clock, monkeypatch):
+    # Or it would count as being said for good, and nothing after it ever would be.
+    hand(helper)
+    server.finish(the_job(server))
+    helper.__dict__.pop("_say_aside")
+    start = threading.Thread.start
+
+    def none_left(thread):
+        if thread.name == "helper-say":
+            raise RuntimeError("can't start new thread")
+        start(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", none_left)
+    looks(helper, clock)
+    assert len(said) == 1 and helper._jobs == []
+
+
+def test_an_answer_which_couldnt_be_said_is_kept_and_said_at_the_next_look(tmp_path, server, clock, settings, caplog):
+    said = []
+
+    def say(satellite, message, about):
+        said.append(message)
+        if len(said) == 1:
+            raise RuntimeError(message)
+
+    helper = make(tmp_path, server, None, clock, settings)
+    helper._say = say
+    hand(helper)
+    server.finish(the_job(server))
+    looks(helper, clock, 1)
+    assert len(said) == 1 and len(kept(helper)) == 1
+    assert "RuntimeError" in caplog.text and "backup sync" not in caplog.text
+    looks(helper, clock, 1)
+    assert len(said) == 2 and kept(helper) == []
+
+
 def test_a_job_sent_again_which_has_ended_is_told_and_not_still_looked_into(helper, server, said, clock):
     id = unsent(helper, server)
     server.jobs[id] = {"id": id, "status": "done", "say": "All fine.", "about": ABOUT}
@@ -1849,8 +1971,9 @@ class Story:
         self.told, self.wrong = [], []
         # The helper: its jobs by id, requests which reach it once Nova has given up on them, and whether it's away.
         self.jobs, self.late, self.away = {}, [], False
-        # Nova: what's on her disk, whether she has been killed, and whether her watcher is looking.
-        self.nova, self.file, self.dead, self.looking = None, "[]", False, False
+        # Nova: what's on her disk, whether she has been killed, whether her watcher is looking and whether she's saying
+        # something.
+        self.nova, self.file, self.dead, self.looking, self.saying = None, "[]", False, False, False
         self.connected, self.calm, self.sleeps = True, False, 0
         # How many things are happening at once, the job the last of them came in the middle of a request for, and all
         # those with one on its way.
@@ -1882,7 +2005,7 @@ class Story:
                            self.say, "helper_jobs.json", ask=self.ask, now=self.clock, clock=self.clock,
                            ready=lambda satellite: self.connected)
         self.nova._ask_about_later = lambda **more: None
-        self.nova._watch_soon = lambda: None
+        by_hand(self.nova)
         self.nova._sleep = self.sleep
         self.nova.start()
 
@@ -1894,8 +2017,14 @@ class Story:
         return json.loads(self.file)
 
     def say(self, satellite, message, about):
-        # It may wait for a conversation to end, in which much can happen.
-        self.meanwhile(self.ids.get((re.findall(r"job \d+", message) or [""])[0]))
+        # It may wait for a conversation to end, in which much can happen, and the watcher goes on.
+        if self.saying:
+            self.fault(f"{message!r} said while something else was")
+        self.saying, looking, self.looking = True, self.looking, False
+        try:
+            self.meanwhile(self.ids.get((re.findall(r"job \d+", message) or [""])[0]))
+        finally:
+            self.saying, self.looking = False, looking
         if not getattr(self.nova, "still_wanted", lambda: True)():
             return self.note(f"not said after all: {message}")
         self.note(f"said: {message}")

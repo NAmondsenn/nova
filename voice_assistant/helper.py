@@ -11,9 +11,12 @@ it, and the words of a job, are never logged.
 How a job is followed, for the code below to be checked against:
 
 - Three kinds of thread make a request for a job: the one handing it over, one stopping it (by voice or
-  from the page), and the watcher, the one thread which says anything of it later. Each takes the job
-  first (`taken`), makes one request with no lock held, deals with what it brought, and gives the job
-  back whatever was raised. So no job ever has two requests at once: the watcher passes over a taken one.
+  from the page), and the watcher, which goes round them all. Each takes the job first (`taken`), makes
+  one request with no lock held, deals with what it brought, and gives the job back whatever was raised.
+  So no job ever has two requests at once: the watcher passes over a taken one.
+- What there is to say of a job later is said from a thread of its own, one thing at a time, as it may
+  wait for a conversation to end, and the watcher goes on meanwhile. That thread makes no request, and
+  lets an ended job go once it has been said.
 - It stands as UNSURE (not known to have got there, so it's sent again with the same id), SENT (the
   helper has it, so it's looked at) or ENDED (what's to be said of it is kept with it, and waits to be).
 - `to_stop` is a mark beside that. While it's there only a stop is sent for the job and nothing is said
@@ -274,8 +277,8 @@ class Helper:
         self._ready = ready
         self._lock = threading.RLock()
         self._jobs: List[_Job] = []
-        # The job something is being said of just now, if any - see still_wanted.
-        self._saying: Optional[_Job] = None
+        # The job something is being said of just now, if any, and how it stood then - see still_wanted.
+        self._saying: Optional[Tuple[_Job, str]] = None
         # Held while the file is written, and what was last written to it. Never taken with the lock held.
         self._file_lock = threading.Lock()
         self._written: List = []
@@ -684,13 +687,13 @@ class Helper:
 
     def _tell(self, job: _Job) -> None:
         """
-        Says what there is to say of a job just looked at, if anything: how it ended, and only then is
-        it let go of, or once that it's still being looked into. It waits, kept, for its satellite.
+        Has what there is to say of a job just looked at said, if anything: how it ended, or once that it's
+        still being looked into. It waits, kept, for its satellite and for anything else being said.
         """
         if not self._can_say(job):
             return
         with self._lock:
-            if job not in self._jobs or job.to_stop:
+            if self._saying is not None or job not in self._jobs or job.to_stop:
                 return
             ended = job.stands == ENDED
             if ended:
@@ -701,25 +704,41 @@ class Helper:
                 message, about = f"I'm still looking into {job.about or 'it'}.", None
             else:
                 return
-            self._saying = job
+            self._saying = job, job.stands
         self._save()
+        self._say_aside(job, ended, message, about)
+
+    def _say_aside(self, *what) -> None:
+        """Says something from a thread of its own - or from this one, if there's none to be had."""
+        try:
+            threading.Thread(target=self._say_it, args=what, name="helper-say", daemon=True).start()
+        except RuntimeError:
+            self._say_it(*what)
+
+    def _say_it(self, job: _Job, ended: bool, message: str, about: Optional[str]) -> None:
+        """Says something of a job, and lets go of one which has ended only once that's done."""
         try:
             self._say(job.satellite, message, about)
-        finally:
-            with self._lock:
-                self._saying = None
-        if ended:
-            with self._lock:
+        except Exception as error:
+            # Kept, so an answer is said at the next look.
+            logger.error(f"What there was to say of one of the helper's jobs couldn't be: {type(error).__name__}")
+            ended = False
+        with self._lock:
+            self._saying = None
+            if ended:
                 self._let_go(job)
-            self._save()
+        self._save()
 
     def still_wanted(self) -> bool:
         """
         Whether what `say` was last given is still to be said. It may wait for a conversation to end, and
-        "I'm still looking into it." isn't said once the job has been stopped in it.
+        "I'm still looking into it." isn't said once the job has been stopped in it, or has ended.
         """
         with self._lock:
-            return self._saying is None or not self._saying.to_stop
+            if self._saying is None:
+                return True
+            job, stood = self._saying
+            return job in self._jobs and not job.to_stop and job.stands == stood
 
     def _can_say(self, job: _Job) -> bool:
         """Whether anything can be said for a job yet: its satellite is connected, or the brain has run a while."""
