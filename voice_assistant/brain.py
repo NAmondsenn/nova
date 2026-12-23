@@ -67,6 +67,7 @@ from voice_assistant.music_resume import MusicResume
 from voice_assistant.music_search import Board, MusicSearch
 from voice_assistant.network import home_networks
 from voice_assistant.new_music import NewMusicPlaylist
+from voice_assistant.helper import Helper
 from voice_assistant.news import News
 from voice_assistant.notes import NO_NOTES
 from voice_assistant.ntfy import RETOPIC, Ntfy
@@ -491,6 +492,10 @@ class Brain:
         # Today's headlines, which Claude answers "what's the news?" from. Always made: it needs no Home
         # Assistant and no key, and starts no thread until it is asked. Its settings are read as they are now.
         self.news = News(lambda: self.config.section("news"))
+        # Jobs handed to the helper program, which it's watched for an answer to and said where they were
+        # asked for. Its settings and key are read as they are now. Started by run().
+        self.helper = Helper(lambda: self.config.section("helper"), lambda: os.getenv("HELPER_KEY"),
+                             self._say_helper, os.path.join(paths.DATA_DIR, "helper_jobs.json"))
         # What it says by itself of a followed team's match, from that same reading. Started by run().
         self.football_watcher = self._make_football_watcher() if self.home else None
         # What SoulSync knows of what the user has listened to, kept as one snapshot which the voice tool
@@ -2464,30 +2469,72 @@ class Brain:
                 never to a speaker.
             message: What to say, e.g. "Gooba by 6ix9ine has been downloaded."
         """
+        self._say_late(satellite, message, "A download message", "Music download")
+
+    def _say_helper(self, satellite: Optional[str], message: str, about: str) -> None:
+        """
+        Says what the helper found, or that it's still looking, on the satellite which asked,
+        as _say_download has a download said - at any hour, and to the phone (titled "Helper")
+        when it can't be said. Once it's said on a satellite, that session's Claude is told so,
+        and "tell me more" is about this. The answer isn't in the note, as a note heads the user's
+        own message and the answer may quote what somebody else wrote: Claude fetches it, marked
+        as quoted, from helper_jobs. Never raises.
+
+        Args:
+            satellite: The satellite which asked, or None for the default one.
+            message: What to say, e.g. "About the backup sync: It failed because the PC was off."
+            about: What the job was about, in a few words.
+        """
+        session = self._say_late(satellite, message, "A helper message", "Helper")
+        if session is None:
+            return
+        try:
+            session.llm.note(f"You have just told them what your helper found about {about or 'a job'}. "
+                             "helper_jobs has it, word for word.")
+            session.intents.news_given()
+        except Exception:
+            logger.exception("A helper message couldn't be noted for Claude")
+
+    def _say_late(self, satellite: Optional[str], message: str, what: str, title: str) -> Optional[Session]:
+        """
+        Says what a job which took a while came to, as _say_download and _say_helper do: on the satellite
+        which asked, with the announcement's sound at any hour, or else on the user's phone.
+        Never raises: with no phone topic either, it's only logged.
+
+        Args:
+            satellite: The satellite which asked, None for the default one, or PHONE for the phone alone.
+            message: What to say.
+            what: What it is, as a log line begins with it, e.g. "A download message".
+            title: What the phone's notification is titled.
+
+        Returns:
+            The session it was said on, or None if it went to the phone, or nowhere.
+        """
         where = f"the {satellite} satellite" if satellite else "the default satellite"
         if satellite != PHONE:
             try:
                 session = self.session_for(satellite)
                 if session is None:
-                    logger.warning(f"A download message wasn't said, as {where} isn't connected")
+                    logger.warning(f"{what} wasn't said, as {where} isn't connected")
                 elif session.announce(message):
-                    return
+                    return session
                 else:
-                    logger.warning(f"A download message wasn't said on {where}")
+                    logger.warning(f"{what} wasn't said on {where}")
             except Exception:
                 # The satellite going away mid-sentence, most likely.
-                logger.exception(f"A download message couldn't be said on {where}")
+                logger.exception(f"{what} couldn't be said on {where}")
         # Read once, so a topic cleared on the settings page meanwhile is never sent to as "".
         phone = self.ntfy.phone if self.ntfy else ""
         if not phone:
-            logger.warning(f"A download message had nowhere to go, with no phone topic for ntfy: {message}")
-            return
+            logger.warning(f"{what} had nowhere to go, with no phone topic for ntfy: {message}")
+            return None
         try:
-            self.ntfy.send_soon(phone, message, title="Music download")
+            self.ntfy.send_soon(phone, message, title=title)
         except Exception:
             # Its thread couldn't be started, most likely. Raised, it would end the
-            # download's watch with a traceback instead.
-            logger.exception(f"A download message couldn't be sent to the phone: {message}")
+            # watch with a traceback instead.
+            logger.exception(f"{what} couldn't be sent to the phone: {message}")
+        return None
 
     def _say_update(self, satellite: Optional[str], message: str) -> None:
         """
@@ -2939,6 +2986,8 @@ class Brain:
         self.clean_schedule.start()
         # Saves what a restart left unsaved, and keeps the vault's copy up to date.
         self.plans.start()
+        # Jobs a restart came in the middle of are looked for again, and said if they're done.
+        self.helper.start()
         # Alerts are only said from now on, once there's everything to say them with.
         if self.ntfy:
             self.ntfy.start()
@@ -3117,6 +3166,8 @@ class Brain:
         self.clean_schedule.stop()
         # Before the ntfy it tells of a plan which could not be written, and with what is half-written kept.
         self.plans.stop()
+        # After the plans, as a job's answer is said and its watch ended with nothing left to keep.
+        self.helper.close()
         # Before the downloads stop the Swapper, so the check never starts a swap which would
         # only be saved and dropped; the song it's on, cut short as the worker closes, is
         # heard again at the next start.

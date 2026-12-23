@@ -60,6 +60,7 @@ from voice_assistant.music_device import MusicDevice
 from voice_assistant.music_search import Board, MusicSearch
 from voice_assistant.navidrome import NavidromeLibrary, normalise
 from voice_assistant.new_music import NewMusicPlaylist
+from voice_assistant.helper import Helper
 from voice_assistant.ntfy import Alert
 from voice_assistant.open_conversation import OpenConversation
 from voice_assistant.passkeys import Passkey, PasskeyStore
@@ -175,6 +176,9 @@ class FakeSession:
         self.stopped = 0
         # Its device in Home Assistant: none, unless a test gives it one.
         self.device = None
+        # What Claude was noted of, and that the user was just told something which "tell me more" is about.
+        self.llm = SimpleNamespace(_notes=[], note=lambda text: self.llm._notes.append(text))
+        self.intents = SimpleNamespace(news_given=lambda: None)
 
     def send_state(self):
         longest = self.brain.config.section("thresholds").get("recording_timeout", 15.0)
@@ -4527,6 +4531,52 @@ def test_a_download_message_is_said_in_the_quiet_hours_too(brain, connect, monke
 
     brain._say_download("kitchen", "Gooba by 6ix9ine has been downloaded.")
     assert kitchen.announced == ["Gooba by 6ix9ine has been downloaded."] and brain.ntfy.sent == []
+
+
+# What the helper found, said where it was asked for
+
+def test_the_brains_helper_tells_through_it(brain):
+    assert isinstance(brain.helper, Helper) and brain.helper._say == brain._say_helper
+
+
+def test_a_helper_message_is_said_on_the_satellite_that_asked_and_noted_for_claude(brain, connect, monkeypatch):
+    brain.ntfy = FakeNtfy()
+    serving(brain)
+    connect(brain)
+    connect(brain, "kitchen", KITCHEN)
+    bedroom, kitchen = connected(brain), connected(brain, "kitchen")
+    given = []
+    monkeypatch.setattr(kitchen.intents, "news_given", lambda: given.append("kitchen"))
+    monkeypatch.setattr(bedroom.intents, "news_given", lambda: given.append("bedroom"))
+
+    brain._say_helper("kitchen", "About the backup sync: It failed because the PC was off.", "the backup sync")
+    assert kitchen.announced == ["About the backup sync: It failed because the PC was off."]
+    assert bedroom.announced == [] and brain.ntfy.sent == [] and given == ["kitchen"]
+    # Only that the helper found something: its words are never at the head of what he says next.
+    assert kitchen.llm._notes == ["You have just told them what your helper found about the backup sync. "
+                                  "helper_jobs has it, word for word."]
+    assert bedroom.llm._notes == []
+
+
+def test_a_helper_message_goes_to_the_phone_when_it_cant_be_said(brain, connect):
+    brain.ntfy = FakeNtfy()
+    serving(brain)
+    connect(brain)
+    bedroom = connected(brain)
+    brain._say_helper("kitchen", "I'm still looking into the disk.", "the disk")
+    assert brain.ntfy.sent == [("phone", "Helper", "I'm still looking into the disk.")]
+    assert bedroom.announced == [] and bedroom.llm._notes == []
+
+
+def test_a_helper_message_is_said_in_the_quiet_hours_too(brain, connect, monkeypatch):
+    brain.ntfy = FakeNtfy()
+    brain.ntfy.quiet = lambda: True
+    monkeypatch.setattr(brain._night, "quiet", lambda: True)
+    serving(brain)
+    connect(brain, "kitchen", KITCHEN)
+    kitchen = connected(brain, "kitchen")
+    brain._say_helper("kitchen", "About the disk: Fine.", "the disk")
+    assert kitchen.announced == ["About the disk: Fine."] and brain.ntfy.sent == []
 
 
 def test_with_its_satellite_away_a_download_message_goes_to_the_phone(brain, connect):
