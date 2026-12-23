@@ -86,3 +86,11 @@ test("nearly a pound is said as a pound, by the one function both pages load", a
   assert.equal(/function poundsSaid|function money/.test(script), false);
   assert.ok(HTML.indexOf('<script src="pounds.js"') > 0 && HTML.indexOf('<script src="pounds.js"') < HTML.indexOf('<script src="settings.js"'));
 });
+
+test("the helper key's button is spoken as the key it is, not with its name said twice", async () => {
+  const shown = await withHelper(reaching());
+  const opener = shown.node("helper-key").children[0].querySelectorAll("button")[0];
+  assert.equal(opener.getAttribute("aria-label"), "Add your helper's key");
+  await shown.click(opener);
+  assert.equal(opener.getAttribute("aria-label"), "Cancel changing your helper's key");
+});

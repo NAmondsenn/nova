@@ -4244,9 +4244,10 @@ function keyTile(key) {
   const opener = element("button", undefined, "button quiet");
   opener.type = "button";
   // Named for which key it's for, as "Add" alone wouldn't say.
+  const spoken = key.name === HELPER_KEY ? "your helper's key" : `the ${key.label} key`;
   const showOpen = (open) => {
     opener.textContent = open ? "Cancel" : key.set ? "Replace" : "Add";
-    opener.setAttribute("aria-label", open ? `Cancel changing the ${key.label} key` : `${opener.textContent} the ${key.label} key`);
+    opener.setAttribute("aria-label", open ? `Cancel changing ${spoken}` : `${opener.textContent} ${spoken}`);
   };
   showOpen(false);
   const input = element("input");
@@ -5222,6 +5223,16 @@ function followSaveBar() {
   }).observe(bar);
 }
 
+// Whether a changed setting needs his OK before Nova saves it: raising an approval setting or one of the
+// helper's two spending limits, which loosens what each is held to, or changing where the phone's approvals go.
+// The same ones voice_assistant/settings_page.py asks for (_approve_raises).
+const HELPER_LIMITS = ["helper.job_limit", "helper.day_limit"];
+function needsOk(input) {
+  if (input.name === "ntfy.phone" || input.name === "ntfy.url") return true;
+  const loosens = input.name.startsWith("approvals.") || HELPER_LIMITS.includes(input.name);
+  return loosens && Number(input.value) > Number(input.dataset.saved);
+}
+
 // The settings form, which is only the save bar: what a change in any setting does to it,
 // and saving them all.
 function setUpSettings() {
@@ -5241,9 +5252,8 @@ function setUpSettings() {
     if (!changed.length) return;
     const changes = Object.fromEntries(
       changed.map((input) => [input.name, input.type === "checkbox" ? input.checked : input.value]));
-    // Raising an approval setting, or changing where the phone's approvals go, needs his OK, which the save waits for.
-    const raised = changed.some((input) => (input.name.startsWith("approvals.") && Number(input.value) > Number(input.dataset.saved))
-      || input.name === "ntfy.phone" || input.name === "ntfy.url");
+    // Raising a setting which loosens what Nova is held to needs his OK, which the save waits for.
+    const raised = changed.some(needsOk);
     // Said once: in the bar, which stays beside Restart Nova, or with what's still unsaved after a failure;
     // in a toast only when the bar goes, everything used straight away.
     const result = await whileAsking(document.getElementById("unsaved"), raised ? checkWords() : null,

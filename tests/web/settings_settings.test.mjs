@@ -725,3 +725,19 @@ test("the page has a block as the last of each section which holds settings, and
     assert.equal(HTML.indexOf(`id="${id}"`) > form, true, id);
   }
 });
+
+test("raising a helper limit needs his OK as raising an approval does, and lowering one doesn't", async () => {
+  const shown = page();
+  await arrived(shown);
+  const input = (name, value, saved) => ({ name, value, dataset: { saved } });
+  const needs = shown.context.needsOk;
+  for (const name of ["helper.job_limit", "helper.day_limit", "approvals.trust_minutes"]) {
+    assert.equal(needs(input(name, "5", "3")), true, `raising ${name}`);
+    assert.equal(needs(input(name, "3", "5")), false, `lowering ${name}`);
+    assert.equal(needs(input(name, "3", "3")), false, `leaving ${name}`);
+  }
+  assert.equal(needs(input("helper.url", "http://x", "")), false);
+  assert.equal(needs(input("football.kickoff_minutes", "30", "20")), false);
+  assert.equal(needs(input("ntfy.phone", "a", "b")), true);
+  assert.ok(/changed\.some\(needsOk\)/.test(SCRIPT), "the save asks needsOk");
+});
