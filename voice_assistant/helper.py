@@ -738,24 +738,23 @@ class Helper:
     def stop_latest(self) -> Dict:
         """Stops the job handed over last which is still open, whichever satellite asked."""
         self._look_at_settings()
-        message, _, _ = self._stop()
-        return {"success": message == STOPPED, "message": message}
+        return self._stop()
 
-    def _stop(self, id: Optional[str] = None) -> Tuple[str, int, Dict]:
+    def _stop(self, id: Optional[str] = None) -> Dict:
         """
         Stops the job with an id, whether Nova waits for it or only the helper has it - or, with none,
         the job handed over last which is still open.
 
         Returns:
-            What to say; the status of the helper's answer, 0 if it gave none or wasn't asked; and the job
-            as it gave it, or {}.
+            {"success", "message"}, the message being what to say. Once "Okay, I've stopped." is promised it's
+            a success whatever the helper answered, as the stop is sent until it's delivered.
         """
         with self._lock:
             if id is None:
                 job = max((job for job in self._jobs if job.stands != ENDED and not job.to_stop),
                           key=lambda job: job.asked, default=None)
                 if job is None:
-                    return NOTHING_ON, 0, {}
+                    return {"success": False, "message": NOTHING_ON}
             else:
                 job = next((job for job in self._jobs if job.id == id), None)
             waited_for = job is not None
@@ -764,7 +763,7 @@ class Helper:
                 job = _Job(id=id, asked=self._now(), stands=SENT)
                 self._jobs.append(job)
             if job.stands == ENDED:
-                return JUST_FINISHED, 0, {}
+                return {"success": False, "message": JUST_FINISHED}
             job.to_stop = True
             free, job.taken = not job.taken, True
             if not free:
@@ -772,7 +771,7 @@ class Helper:
                 self._promise(job)
         if not free:
             self._save()
-            return STOPPED, 0, {}
+            return {"success": True, "message": STOPPED}
         try:
             self._save()
             brought, status, found = self._exchange("stop", job)
@@ -791,7 +790,7 @@ class Helper:
                         self._let_go(job)
                 if brought != NOT_SENT:
                     self._heard(job, brought, status, found)
-            return message, status, found
+            return {"success": message == STOPPED, "message": message}
         finally:
             self._give_back(job)
 
@@ -849,11 +848,7 @@ class Helper:
         if not isinstance(id, str) or not _ID.fullmatch(id):
             return {"success": False, "message": "That isn't one of the helper's jobs."}
         self._look_at_settings()
-        message, status, found = self._stop(id)
-        if message == STOPPED and found:
-            return found
-        # Only the job itself is passed on. An answer which was anything else hasn't stopped it, though it will be.
-        return {"success": message == STOPPED and not status, "message": message}
+        return self._stop(id)
 
     def spent(self) -> Optional[Dict]:
         """

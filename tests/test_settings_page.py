@@ -7836,7 +7836,7 @@ def test_a_job_the_helper_hasnt_or_a_bad_id_is_not_found(helping):
     assert _ask(helping, "/api/jobs/job")[0] == 404
 
 
-def test_the_log_says_a_job_was_stopped_only_when_it_was(helping, caplog):
+def test_the_log_says_a_job_was_told_to_stop_only_when_it_was(helping, caplog):
     helping.answers.add(JOB_ID, _midnight() + 5, status="running")
     with caplog.at_level(logging.INFO):
         for refused in ({"success": False, "message": "That one's just finished."}, RuntimeError("boom")):
@@ -7846,10 +7846,20 @@ def test_the_log_says_a_job_was_stopped_only_when_it_was(helping, caplog):
                 return refused
             helping.brain.helper.stop_job = stop_job
             assert _json(_ask(helping, "/api/jobs/stop", {"id": JOB_ID}, X_Nova="page"))[1]["success"] is False
-            assert "stopped a job" not in caplog.text
+            assert "to stop" not in caplog.text
         del helping.brain.helper.stop_job
         assert _json(_ask(helping, "/api/jobs/stop", {"id": JOB_ID}, X_Nova="page"))[1]["success"] is True
-        assert "stopped a job" in caplog.text
+        assert "told one of the helper's jobs to stop" in caplog.text
+
+
+def test_a_stop_the_helper_hasnt_carried_out_yet_is_no_failure_and_isnt_logged_as_done(helping, caplog, monkeypatch):
+    # Nova goes on sending it, and the page says "Stopping..." until the job has ended.
+    helping.answers.add(JOB_ID, _midnight() + 5, status="running")
+    monkeypatch.setattr(helping.brain.helper, "_ask", lambda *asked, **more: HelperReply(503, {"error": "busy inside"}))
+    with caplog.at_level(logging.INFO):
+        status, told = _json(_ask(helping, "/api/jobs/stop", {"id": JOB_ID}, X_Nova="page"))
+    assert (status, told["success"]) == (200, True) and "busy inside" not in str(told)
+    assert "told one of the helper's jobs to stop" in caplog.text and "stopped" not in caplog.text
 
 
 def test_stopping_a_job_goes_through_the_helper_and_asks_nothing(helping):

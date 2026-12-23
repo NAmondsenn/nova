@@ -636,7 +636,7 @@ def test_the_page_passes_the_helpers_answers_through(helper, server):
     assert helper.jobs() == {"jobs": [server.jobs[id]]}
     assert helper.job(id)["id"] == id
     assert helper.job("b" * 32) is None
-    assert helper.stop_job(id)["status"] == "stopped"
+    assert helper.stop_job(id) == STOPPED
     assert helper._jobs == []
 
 
@@ -1575,13 +1575,9 @@ def test_what_a_stops_answer_means(helper, server, said, clock, by, answer, told
     id = the_job(server)
     answers_a_stop_with(server, id, answer)
     result = helper.stop_latest() if by == "voice" else helper.stop_job(id)
-    if by == "voice" or then in ("told", "as it was") or answer == "no answer":
-        assert result == told
-    elif answer in ("stopped", "running", "queued"):
-        # The page is handed the helper's own answer, as it's a 200 and the job.
-        assert result["status"] == answer and result["id"] == id
-    else:
-        assert result == {"success": False, "message": told["message"]}
+    # The page is told what the voice says, and never what the helper answered: once the stop is promised, it's sent
+    # until it's delivered, so it's no failure.
+    assert result == told
     assert len(helper._jobs) == (0 if then == "gone" else 1)
     looks(helper, clock)
     assert len(stops(server)) == (2 if then == "again" else 1)
@@ -2091,19 +2087,20 @@ class Story:
             self.fault(f"{result} with nothing on")
 
     def page_stops(self):
-        # In the order they came in, and with no id told, as Nova's own are different each time a story is run.
+        # In the order they came in, as Nova's own ids are different ones each time a story is run.
         known = list(dict.fromkeys([*self.ids.values(), *self.jobs]))
         if known:
             id = self.pick(known)
             waiting = any(job["id"] == id for job in json.loads(self.file))
             result = self.nova.stop_job(id)
-            result.pop("id", None)
             self.note(f"page stops {self.name(id)}: {result}")
             self.stop_told(self.name(id), result, waiting)
 
     def stop_told(self, about, result, waiting):
         message = result.get("message")
-        if message == STOPPED["message"] or result.get("status") in ("queued", "running", "stopped"):
+        if set(result) != {"success", "message"} or result["success"] != (message == STOPPED["message"]):
+            self.fault(f"a stop of {about} was told {result}")
+        elif message == STOPPED["message"]:
             if self.ids.get(about) in self.failing:
                 # The stop has fifteen minutes from now to be delivered.
                 self.failing[self.ids[about]] = self.clock.at

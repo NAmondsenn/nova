@@ -1637,10 +1637,10 @@ class SettingsPage:
         except Exception as e:
             logger.warning(f"Settings page: a job couldn't be stopped: {type(e).__name__}")
             return {"success": False, "message": HELPER_UNREACHABLE}
-        # A stopped job's own summary has no "success"; the helper's words for a stop which didn't happen do.
-        if isinstance(stopped, dict) and "success" in stopped and not stopped["success"]:
-            return {"success": False, "message": _job_text(stopped.get("message"), 200)}
-        logger.info(f"Settings page: {who} stopped a job of the helper's")
+        if not stopped["success"]:
+            return {"success": False, "message": _job_text(stopped["message"], 200)}
+        # It may not have stopped yet: Nova goes on telling it to until the helper has answered.
+        logger.info(f"Settings page: {who} told one of the helper's jobs to stop")
         return {"success": True, "message": STOPPED_SAID}
 
     def wrapped_state(self, key: Optional[str] = None) -> Optional[Dict]:
