@@ -1760,6 +1760,25 @@ def test_a_note_made_since_the_old_exchanges_goes_through_their_forgetting(llm):
     assert llm.client.requests[0]["messages"][-1]["content"].startswith("(You have just told them how your helper")
 
 
+def test_a_note_older_than_the_limit_goes_whenever_the_history_is_looked_at(llm):
+    # Not only when an exchange has just been forgotten: the last one is young, the note isn't.
+    llm.history = [{"user": "hello", "assistant": "Hi.", "at": 900.0}]
+    llm.note(STOPPED, at=0.0)
+    llm.note("A young one.", at=990.0)
+    llm.forget_stale_history(now=1000.0)
+    assert llm._notes == ["A young one."] and len(llm.history) == 1
+
+
+def test_a_note_held_for_an_exchange_taken_back_is_not_lost_to_its_age(llm):
+    # Asked again at once, so the notes are for the message which is coming, however long ago they were made.
+    llm.note(STOPPED, at=0.0)
+    llm.history = [{"user": "play that one", "assistant": "Which one?", "at": 900.0, "notes": [STOPPED]}]
+    llm._notes.clear()
+    llm.take_back()
+    llm.forget_stale_history(now=1000.0)
+    assert llm._notes == [STOPPED]
+
+
 def test_what_works_offline_doesnt_promise_a_new_alarm():
     # Setting, listing or cancelling an alarm by voice is Claude's to work out; one already set still rings.
     assert llm_module.OFFLINE_MESSAGE == ("Sorry, I can't reach the internet right now. Timers and the time still work, "

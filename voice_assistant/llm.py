@@ -536,6 +536,9 @@ class LLMHandler:
         """
         earlier = self.history.pop()
         self._notes[:0] = earlier.get("notes", [])
+        # Held for the message which is coming, so they're as young as it.
+        for text in earlier.get("notes", []):
+            self._note_times[text] = time.monotonic()
         return earlier
 
     def put_back(self, earlier: Dict):
@@ -1964,15 +1967,19 @@ class LLMHandler:
             return
         now = time.monotonic() if now is None else now
         kept = [turn for turn in self.history if now - turn.get("at", now) <= self.history_max_age]
-        if len(kept) < len(self.history):
+        forgot = len(kept) < len(self.history)
+        if forgot:
             logger.info(f"Forgot {len(self.history) - len(kept)} old exchange(s)")
-            # Notes held for the next message are about what was said before it, so they go
-            # once all of that has - but only those which are as old as it: one made since (the
-            # helper's answer, just said) is about what's to come, and is the next message's.
-            if not kept:
-                for note in list(self._notes):
-                    if now - self._note_times.get(note, float("-inf")) > self.history_max_age:
-                        self.unnote(note)
+        # A note is held for the next message, and goes once it's older than the history may be - made
+        # since the old exchanges, it's about what's to come. One with no time (none is made without)
+        # goes only once all of what was said before it has, as it always did.
+        for note in list(self._notes):
+            at = self._note_times.get(note)
+            if (now - at > self.history_max_age) if at is not None else (forgot and not kept):
+                self.unnote(note)
+        for text in [text for text, at in self._note_times.items()
+                     if text not in self._notes and now - at > self.history_max_age]:
+            del self._note_times[text]
         self.history = kept
 
     def remember(self, user_text: str, reply: str):
