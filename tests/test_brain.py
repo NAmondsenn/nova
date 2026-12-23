@@ -4627,6 +4627,32 @@ def test_a_helper_message_is_said_in_the_quiet_hours_too(brain, connect, monkeyp
     assert kitchen.announced == ["About the disk: Fine."] and brain.ntfy.sent == []
 
 
+def test_a_job_stopped_while_still_looking_waited_to_be_said_isnt_spoken_of(brain, connect, monkeypatch, caplog):
+    # It waits for the conversation to end, and the job is told to stop in that conversation: "Okay, I've stopped."
+    # is then the last that's heard of it, on the satellite and on the phone.
+    brain.ntfy = FakeNtfy()
+    serving(brain)
+    connect(brain, "kitchen", KITCHEN)
+    kitchen = connected(brain, "kitchen")
+    wanted = [True]
+    monkeypatch.setattr(brain.helper, "still_wanted", lambda: wanted[0])
+
+    def announce(message, still_wanted=None, **more):
+        wanted[0] = False
+        return still_wanted()
+
+    monkeypatch.setattr(kitchen, "announce", announce)
+    with caplog.at_level(logging.WARNING):
+        brain._say_helper("kitchen", "I'm still looking into the disk.", None)
+    assert brain.ntfy.sent == [] and caplog.text == ""
+    # With the satellite gone meanwhile it's the phone's, unless it isn't wanted there either.
+    brain._say_helper("bedroom", "I'm still looking into the disk.", None)
+    assert brain.ntfy.sent == []
+    wanted[0] = True
+    brain._say_helper("bedroom", "I'm still looking into the disk.", None)
+    assert brain.ntfy.sent == [("phone", "Helper", "I'm still looking into the disk.")]
+
+
 def test_with_its_satellite_away_a_download_message_goes_to_the_phone(brain, connect):
     brain.ntfy = FakeNtfy()
     serving(brain)

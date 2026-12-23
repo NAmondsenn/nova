@@ -25,7 +25,7 @@ import socketserver
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
 import anthropic
 import numpy as np
@@ -2480,14 +2480,16 @@ class Brain:
         Claude is told so, and "tell me more" is about this. The answer isn't in the note, as a note
         heads the user's own message and the answer may quote what somebody else wrote: Claude
         fetches it, marked as quoted, from helper_jobs. Nothing is noted for a message which isn't
-        an answer. Never raises, and never logs the helper's words.
+        an answer, nor said of a job which was told to stop while its message waited for a conversation
+        to end. Never raises, and never logs the helper's words.
 
         Args:
             satellite: The satellite which asked, or None for the default one.
             message: What to say, e.g. "About the backup sync: It failed because the PC was off."
             about: What the job was about, in a few words, for an ended job; None for any other message.
         """
-        session = self._say_late(satellite, message, "A helper message", "Helper", log_message=False)
+        session = self._say_late(satellite, message, "A helper message", "Helper", log_message=False,
+                                 still_wanted=self.helper.still_wanted)
         if session is None or about is None:
             return
         try:
@@ -2506,7 +2508,7 @@ class Brain:
             return name in self._caught_up
 
     def _say_late(self, satellite: Optional[str], message: str, what: str, title: str,
-                  log_message: bool = True) -> Optional[Session]:
+                  log_message: bool = True, still_wanted: Optional[Callable[[], bool]] = None) -> Optional[Session]:
         """
         Says what a job which took a while came to, as _say_download and _say_helper do: on the satellite
         which asked, with the announcement's sound at any hour, or else on the user's phone.
@@ -2518,6 +2520,7 @@ class Brain:
             what: What it is, as a log line begins with it, e.g. "A download message".
             title: What the phone's notification is titled.
             log_message: False to keep the message out of the log, as words somebody else wrote are.
+            still_wanted: As announce has it: once it's False the message isn't said, on the phone either.
 
         Returns:
             The session it was said on, or None if it went to the phone, or nowhere.
@@ -2528,13 +2531,16 @@ class Brain:
                 session = self.session_for(satellite)
                 if session is None:
                     logger.warning(f"{what} wasn't said, as {where} isn't connected")
-                elif session.announce(message):
+                elif session.announce(message, still_wanted=still_wanted):
                     return session
-                else:
+                elif still_wanted is None or still_wanted():
                     logger.warning(f"{what} wasn't said on {where}")
             except Exception:
                 # The satellite going away mid-sentence, most likely.
                 logger.exception(f"{what} couldn't be said on {where}")
+        if still_wanted is not None and not still_wanted():
+            logger.info(f"{what} isn't wanted any more, so it isn't said")
+            return None
         # Read once, so a topic cleared on the settings page meanwhile is never sent to as "".
         phone = self.ntfy.phone if self.ntfy else ""
         if not phone:
