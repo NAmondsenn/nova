@@ -12,12 +12,14 @@ it, and the words of a job, are never logged.
 import json
 import logging
 import re
+import socket
 import threading
 import time
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import requests
+import urllib3
 
 from voice_assistant import storage
 
@@ -37,6 +39,10 @@ SLOW_EVERY = 5
 STILL_LOOKING_AFTER = 300
 LOST_TOUCH_AFTER = 15 * 60
 FORGOTTEN_AFTER = 24 * 3600
+
+# Seconds after Nova starts that nothing is said for a satellite which hasn't connected: past them it
+# goes where late messages go, the phone.
+WAIT_FOR_SATELLITE = 120
 
 # Seconds before what the helper can do is asked for again when it's read.
 ABOUT_EVERY = 600
@@ -63,30 +69,56 @@ OPEN = ("queued", "running")
 STATUS_WORDS = {"queued": "waiting its turn", "running": "looking into it now", "done": "finished",
                 "failed": "failed", "stopped": "stopped", "limit": "stopped at its spending limit"}
 _ID = re.compile(r"[0-9a-f]{32}")
-_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f  ]+")
-_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
+_LINK = re.compile(r"\[([^\[\]]{0,200})\]\([^()]{0,300}\)")
 _NUMBER_WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
                  "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
                  "eighteen", "nineteen", "twenty"]
 
 
-class _TimedOut(Exception):
-    """A request which got no answer in time: the helper may well have it."""
+class _Maybe(Exception):
+    """A request which may have got to the helper: no answer in time, a broken connection, a stalled body."""
 
 
-class _OutOfReach(Exception):
-    """A request which never got there, or whose answer wasn't one."""
+class _Never(Exception):
+    """A request which never got there: no connection was made, so nothing was sent."""
+
+
+# What says no connection was made, however deep requests has wrapped it.
+_NEVER_SENT = tuple(
+    kind for kind in (
+        requests.exceptions.ConnectTimeout, requests.exceptions.SSLError, requests.exceptions.ProxyError,
+        requests.exceptions.InvalidURL, requests.exceptions.InvalidSchema, requests.exceptions.MissingSchema,
+        requests.exceptions.InvalidHeader, urllib3.exceptions.NewConnectionError,
+        urllib3.exceptions.ConnectTimeoutError, getattr(urllib3.exceptions, "NameResolutionError", None),
+        ConnectionRefusedError, socket.gaierror) if kind is not None)
+
+
+def _never_sent(error: BaseException) -> bool:
+    """Whether an error from a request means it never got to the helper."""
+    seen, pending = [], [error]
+    while pending and len(seen) < 20:
+        found = pending.pop()
+        if found is None or any(found is other for other in seen):
+            continue
+        seen.append(found)
+        if isinstance(found, _NEVER_SENT):
+            return True
+        pending += [found.__cause__, found.__context__, getattr(found, "reason", None)]
+        pending += [arg for arg in getattr(found, "args", ()) if isinstance(arg, BaseException)]
+    return False
 
 
 def one_line(text: Any, limit: int = MOST_SAID) -> str:
     """
     Someone else's words as one plain line: no markdown, no control characters, cut at a word.
+    Cut to a few times the limit before any pattern is run, so a long text can't make them slow.
 
     Args:
         text: What was sent.
         limit: The most characters to keep.
     """
-    text = text if isinstance(text, str) else ""
+    text = text[:limit * 4] if isinstance(text, str) else ""
     # A heading, quote or list marker begins a line, so they go before the lines are joined.
     text = re.sub(r"^[ \t]*(#+|>|[-+])[ \t]+", "", text, flags=re.MULTILINE)
     text = _CONTROL.sub(" ", text)
@@ -116,6 +148,15 @@ def _number(count: int) -> str:
     return _NUMBER_WORDS[count] if count < len(_NUMBER_WORDS) else str(count)
 
 
+def _num(value: Any, default: float = 0) -> float:
+    """A number from an answer, or the default for anything else."""
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else default
+
+
+def _text(value: Any) -> str:
+    return value if isinstance(value, str) else ""
+
+
 class Helper:
     """
     Nova's end of the helper: hands jobs over, keeps those waiting for an answer in a file, and
@@ -123,17 +164,23 @@ class Helper:
     """
 
     def __init__(self, settings: Callable[[], Dict], key: Callable[[], Optional[str]],
-                 say: Callable[[Optional[str], str, str], None], path: str,
-                 ask=requests.request, now=time.time, clock=time.monotonic):
+                 say: Callable[[Optional[str], str, Optional[str]], None], path: str,
+                 ask=requests.request, now=time.time, clock=time.monotonic,
+                 ready: Callable[[Optional[str]], bool] = lambda satellite: True):
         """
         Args:
             settings: Returns the helper's settings as they are now: url, job_limit, day_limit.
             key: Returns the key as it is now, or None.
-            say: Says a message where a job was asked for: (satellite, message, about). Never raises.
+            say: Says a message where a job was asked for: (satellite, message, about). About is
+                what an ended job was about, and None for anything else said (still looking, lost
+                touch). Never raises.
             path: The file jobs waiting for an answer are kept in.
             ask: Makes a request, as requests.request does.
             now: The time in seconds since 1970.
             clock: A clock which only goes forwards, for waits.
+            ready: Whether a satellite can be spoken on yet. Nothing is said for it until it is,
+                or WAIT_FOR_SATELLITE seconds after start() - so an answer which came while Nova
+                was down isn't lost to a satellite which hasn't connected yet.
         """
         self._settings = settings
         self._key = key
@@ -142,18 +189,28 @@ class Helper:
         self._ask = ask
         self._now = now
         self._clock = clock
+        self._ready = ready
         self._lock = threading.RLock()
+        self._file_lock = threading.Lock()
+        self._saved_number = 0
+        self._saving_number = 0
         self._jobs: List[Dict] = []
+        # Ids of jobs being handed over, which the watcher leaves alone, and when each job was first
+        # seen (on the clock), which its time out of reach counts from.
+        self._handing: set = set()
+        self._seen: Dict[str, float] = {}
         self._due: Dict[str, float] = {}
         self._thread: Optional[threading.Thread] = None
         self._about_thread: Optional[threading.Thread] = None
+        self._about_number = 0
         self._closing = threading.Event()
         self._may: List[str] = ["look"]
         self._can = ""
         self._about_tried: Optional[float] = None
         self._about_for: Optional[Tuple[str, str]] = None
-        # When the helper last answered properly, from the start: what the 15 minutes count from.
-        self._last_answer = now()
+        self._started = clock()
+        # When the helper last answered properly, on the clock: what the 15 minutes count from.
+        self._last_answer = clock()
 
     # Set up and what the helper can do
 
@@ -180,83 +237,91 @@ class Helper:
         if mark == self._about_for:
             return
         self._about_for = mark
-        if not mark[0]:
-            with self._lock:
-                if self._jobs:
-                    self._jobs = []
-                    self._save()
-        self._may, self._can = ["look"], ""
-        if self.set_up:
-            self._ask_about_later()
-
-    def _ask_about_later(self) -> None:
+        forgot = False
         with self._lock:
-            if self._about_thread is not None and self._about_thread.is_alive():
+            if not mark[0] and self._jobs:
+                self._jobs = []
+                forgot = True
+            self._may, self._can = ["look"], ""
+        if forgot:
+            self._save()
+        if self.set_up:
+            self._ask_about_later(changed=True)
+
+    def _ask_about_later(self, changed: bool = False) -> None:
+        with self._lock:
+            if not changed and self._about_thread is not None and self._about_thread.is_alive():
                 return
             self._about_tried = self._clock()
-            self._about_thread = threading.Thread(target=self._ask_about, name="helper-about", daemon=True)
+            # What an earlier try is still waiting for is thrown away when it comes.
+            self._about_number += 1
+            self._about_thread = threading.Thread(target=self._ask_about, args=(self._about_number,),
+                                                  name="helper-about", daemon=True)
             self._about_thread.start()
 
-    def _ask_about(self) -> None:
+    def _ask_about(self, number: int) -> None:
         try:
             status, data = self._request("GET", "/v1/about")
-        except (_TimedOut, _OutOfReach):
+        except (_Maybe, _Never):
             return
         if status != 200 or not isinstance(data, dict):
             return
         may = data.get("may")
-        if isinstance(may, list):
-            self._may = [kind for kind in may if isinstance(kind, str)]
-        self._can = one_line(data.get("can"), 2000)
+        with self._lock:
+            if number != self._about_number:
+                return
+            if isinstance(may, list):
+                self._may = [kind for kind in may if isinstance(kind, str)]
+            self._can = one_line(data.get("can"), 2000)
 
     # Requests
 
     def _request(self, method: str, path: str, body: Optional[Dict] = None) -> Tuple[int, Any]:
         """
         Returns:
-            The status and the JSON answer (None if it wasn't JSON).
+            The status and the JSON answer (None if it wasn't JSON, or was redirected). A 401 and a
+            5xx are returned: the caller decides what they mean.
 
         Raises:
-            _TimedOut if no answer came in time, _OutOfReach for any other way it never got an answer.
-            A 401 and a 5xx are returned: the caller decides what they mean.
+            _Never if nothing got to the helper, _Maybe for any other way no answer came: the helper
+            may have what was sent. The whole request, body included, gets REQUEST_WAIT seconds.
         """
         key = self._key() or ""
         url = self._address() + path
+        started = self._clock()
         try:
-            response = self._ask(method, url, headers={"Authorization": f"Bearer {key}"}, json=body,
-                                 timeout=REQUEST_WAIT, allow_redirects=False, stream=True)
-        except requests.exceptions.ConnectTimeout:
-            raise _OutOfReach("connecting timed out")
-        except requests.exceptions.Timeout:
-            raise _TimedOut()
-        except requests.exceptions.RequestException as error:
-            # Its text may hold the address, never the key, but only the kind is logged anyway.
-            raise _OutOfReach(type(error).__name__)
+            response = self._ask(method, url, headers={"Authorization": f"Bearer {key}",
+                                                       "Accept-Encoding": "identity"},
+                                 json=body, timeout=REQUEST_WAIT, allow_redirects=False, stream=True)
+        except (OSError, urllib3.exceptions.HTTPError) as error:
+            # Only the kind of error is kept: its text may hold the address.
+            raise (_Never if _never_sent(error) else _Maybe)(type(error).__name__)
         try:
-            if 300 <= response.status_code < 400:
-                # Never followed: the key would go with it.
-                raise _OutOfReach("the helper sent Nova elsewhere")
-            data = b""
+            status = response.status_code
+            if 300 <= status < 400:
+                # Never followed: the key would go with it. Its body is never read.
+                return status, None
+            data = bytearray()
             try:
-                for chunk in response.iter_content(65536):
+                for chunk in response.iter_content(None):
                     data += chunk
                     if len(data) > MOST_BYTES:
-                        raise _OutOfReach("the answer was too big")
-            except requests.exceptions.Timeout:
-                raise _TimedOut()
-            except requests.exceptions.RequestException as error:
-                raise _OutOfReach(type(error).__name__)
+                        raise _Maybe("the answer was too big")
+                    if self._clock() - started > REQUEST_WAIT:
+                        raise _Maybe("the answer was too slow")
+            except (OSError, urllib3.exceptions.HTTPError) as error:
+                raise _Maybe(type(error).__name__)
             try:
-                return response.status_code, json.loads(data.decode("utf-8")) if data else None
-            except ValueError:
-                return response.status_code, None
+                return status, json.loads(bytes(data).decode("utf-8")) if data else None
+            except (ValueError, RecursionError):
+                return status, None
         finally:
             close = getattr(response, "close", None)
             if close:
                 close()
 
     def _answered(self) -> None:
-        self._last_answer = self._now()
+        self._last_answer = self._clock()
 
     # Handing a job over
 
@@ -279,32 +344,40 @@ class Helper:
             return {"success": False, "message": CANT_REACH}
         if kind not in self._may:
             return {"success": False, "message": NOT_CHANGING if kind == "change" else NOT_THAT_ONE}
-        record = {"id": uuid.uuid4().hex, "job": (job or "")[:MOST_JOB], "about": one_line(about, MOST_ABOUT),
-                  "background": (background or "")[:MOST_JOB], "kind": kind, "satellite": satellite,
-                  "asked": self._now(), "sent": False, "still_said": False}
+        record = {"id": uuid.uuid4().hex, "job": _text(job)[:MOST_JOB], "about": one_line(about, MOST_ABOUT),
+                  "background": _text(background)[:MOST_JOB], "kind": kind, "satellite": satellite,
+                  "asked": self._now(), "sent": False, "still_said": False, "stopping": False}
         # Kept before it's sent, so a request nothing came back from can be sent again, and one
-        # a restart came in the middle of is still said.
+        # a restart came in the middle of is still said. Marked as being handed over, which the
+        # watcher leaves alone, until it's known how it went.
         with self._lock:
             self._jobs.append(record)
-            self._save()
-        outcome = self._send(record)
-        if outcome in ("sent", "timed out"):
+            self._handing.add(record["id"])
+            self._seen[record["id"]] = self._clock()
+        self._save()
+        try:
+            outcome, message, _ = self._send(record)
             if outcome == "sent":
                 with self._lock:
                     record["sent"] = True
-                    self._save()
+                self._save()
+            if outcome in ("sent", "maybe"):
+                return {"success": True, "message": message or LOOKING}
+            self._forget(record)
+            return {"success": False, "message": message}
+        finally:
+            with self._lock:
+                self._handing.discard(record["id"])
             self._watch_soon()
-            return {"success": True, "message": record.pop("_message", LOOKING)}
-        self._forget(record)
-        return {"success": False, "message": record.pop("_message", CANT_REACH)}
 
-    def _send(self, record: Dict) -> str:
+    def _send(self, record: Dict, first: bool = True) -> Tuple[str, str, int]:
         """
         Sends a job, again if need be: the same id never makes a second.
 
         Returns:
-            "sent", "timed out" (it may have got there), "refused" (forget it: record["_message"]
-            says what to tell), or "out of reach" (as refused).
+            What happened, what to tell and the status: "sent"; "never" (no connection was made);
+            "refused" (a clear answer of no: 409, 429, 400, 401, 413); or "maybe" - anything else, in
+            which the helper may have the job, so it's kept and sent again.
         """
         limits = self._settings() or {}
         body = {"id": record["id"], "job": record["job"], "about": record["about"],
@@ -312,37 +385,43 @@ class Helper:
                 "limits": {"job_usd": limits.get("job_limit", 1), "day_usd": limits.get("day_limit", 5)}}
         try:
             status, data = self._request("POST", "/v1/jobs", body)
-        except _TimedOut:
-            logger.warning("The helper didn't answer a job in time; it will be sent again")
-            return "timed out"
-        except _OutOfReach as error:
+        except _Maybe as error:
+            logger.warning(f"The helper didn't answer a job: {error}; it will be sent again")
+            return "maybe", LOOKING, 0
+        except _Never as error:
             logger.warning(f"A job couldn't be handed to the helper: {error}")
-            record["_message"] = CANT_REACH
-            return "out of reach"
+            return "never", CANT_REACH, 0
         if status in (200, 201):
             self._answered()
             ahead = data.get("ahead") if isinstance(data, dict) else 0
-            record["_message"] = LOOKING_LATER if status == 201 and isinstance(ahead, int) and ahead > 0 \
-                else LOOKING
-            return "sent"
-        if status in (400, 409, 429):
+            later = status == 201 and isinstance(ahead, int) and not isinstance(ahead, bool) and ahead > 0
+            return "sent", LOOKING_LATER if later else LOOKING, status
+        if status in (400, 409, 413, 429):
             self._answered()
-        if status == 409:
-            record["_message"] = NOT_CHANGING if record["kind"] == "change" else NOT_THAT_ONE
-        elif status == 429:
-            record["_message"] = BUSY
-        else:
-            logger.warning("The helper refused the key" if status == 401
-                           else f"The helper answered a job with {status}")
-            record["_message"] = CANT_REACH
-        return "refused"
+        if status in (400, 409, 413, 429, 401):
+            if status == 401:
+                logger.warning("The helper refused the key")
+            else:
+                logger.warning(f"The helper answered a job with {status}")
+            message = NOT_CHANGING if status == 409 and record["kind"] == "change" else \
+                NOT_THAT_ONE if status == 409 else BUSY if status == 429 else CANT_REACH
+            return "refused", message, status
+        logger.warning(f"The helper answered a job with {status}")
+        return "maybe", LOOKING, status
 
     def _forget(self, record: Dict) -> None:
         with self._lock:
-            if record in self._jobs:
+            kept = record in self._jobs
+            if kept:
                 self._jobs.remove(record)
-                self._save()
             self._due.pop(record["id"], None)
+            self._seen.pop(record["id"], None)
+        if kept:
+            self._save()
+
+    def _is_kept(self, record: Dict) -> bool:
+        with self._lock:
+            return record in self._jobs
 
     # The jobs kept
 
@@ -353,39 +432,60 @@ class Helper:
             kept = storage.load_json(self._path, [])
             if not isinstance(kept, list):
                 raise ValueError("not a list")
-            jobs = [job for job in kept if isinstance(job, dict) and isinstance(job.get("id"), str)
-                    and _ID.fullmatch(job["id"]) and isinstance(job.get("asked"), (int, float))]
         except (OSError, ValueError):
             kept = []
             moved = storage.keep_aside(self._path)
             logger.error(f"The helper's jobs file couldn't be read{f', and is kept as {moved}' if moved else ''}")
-            jobs = []
         now = self._now()
+        jobs = [record for record in (self._normal(job) for job in kept) if record is not None
+                and now - record["asked"] < FORGOTTEN_AFTER]
         with self._lock:
-            self._jobs = [job for job in jobs if now - job["asked"] < FORGOTTEN_AFTER]
-            for job in self._jobs:
-                job.setdefault("sent", False)
-                job.setdefault("still_said", False)
-            if len(self._jobs) != len(kept):
-                self._save()
-        self._last_answer = now
+            self._jobs = jobs
+            self._seen = {record["id"]: self._clock() for record in jobs}
+        if len(jobs) != len(kept):
+            self._save()
+        self._started = self._last_answer = self._clock()
         self._look_at_settings()
-        if self._jobs:
+        if jobs:
             self._watch_soon()
 
+    @staticmethod
+    def _normal(job: Any) -> Optional[Dict]:
+        """A job as read from the file, with every field there and of the right kind, or None if it's no job."""
+        if not isinstance(job, dict) or not isinstance(job.get("id"), str) or not _ID.fullmatch(job["id"]) \
+                or isinstance(job.get("asked"), bool) or not isinstance(job.get("asked"), (int, float)):
+            return None
+        satellite = job.get("satellite")
+        return {"id": job["id"], "job": _text(job.get("job"))[:MOST_JOB], "about": one_line(job.get("about"), MOST_ABOUT),
+                "background": _text(job.get("background"))[:MOST_JOB], "kind": _text(job.get("kind")) or "look",
+                "satellite": satellite if isinstance(satellite, str) else None, "asked": job["asked"],
+                "sent": job.get("sent") is True, "still_said": job.get("still_said") is True,
+                "stopping": job.get("stopping") is True}
+
     def close(self) -> None:
-        """Stops watching. What's waiting stays in the file for the next start."""
+        """Stops watching, within two seconds whatever a request is doing. What's waiting stays in the file."""
         self._closing.set()
         for thread in (self._thread, self._about_thread):
             if thread is not None and thread is not threading.current_thread():
-                thread.join(timeout=REQUEST_WAIT + 2)
+                thread.join(timeout=1)
 
     def _save(self) -> None:
-        try:
-            storage.save_json(self._path, [{key: value for key, value in job.items() if not key.startswith("_")}
-                                           for job in self._jobs])
-        except OSError:
-            logger.exception("The helper's jobs couldn't be saved")
+        """
+        Writes the jobs to the file. Called with the lock not held, as a write can be slow: what's
+        written is a copy taken under it, and an older copy never lands on a newer.
+        """
+        with self._lock:
+            self._saving_number += 1
+            number = self._saving_number
+            copy = [dict(job) for job in self._jobs]
+        with self._file_lock:
+            if number < self._saved_number:
+                return
+            self._saved_number = number
+            try:
+                storage.save_json(self._path, copy)
+            except OSError:
+                logger.exception("The helper's jobs couldn't be saved")
 
     # Watching
 
@@ -409,21 +509,28 @@ class Helper:
                 if not self._jobs:
                     self._thread = None
                     return
-            self._look()
+            try:
+                self._look()
+            except Exception as error:
+                # Nothing one job's answer holds may end this: the others are still waiting.
+                logger.error(f"A look at the helper's jobs failed: {type(error).__name__}")
             with self._lock:
-                young = any(self._now() - job["asked"] < FIRST_MINUTE for job in self._jobs)
+                young = any(self._now() - record["asked"] < FIRST_MINUTE for record in self._jobs)
             self._sleep(QUICK_EVERY if young else SLOW_EVERY)
 
     def _look(self) -> None:
         """One look at every job which is due one."""
-        if not self.set_up:
-            # Taken off its address: nothing is waited for, and nothing is said.
+        if not self._address():
+            # Taken off its address: nothing is waited for, and nothing is said. With no key
+            # the helper is only out of reach, which the 15 minutes deal with.
             with self._lock:
+                forgot = bool(self._jobs)
                 self._jobs = []
+            if forgot:
                 self._save()
             return
         with self._lock:
-            jobs = list(self._jobs)
+            jobs = [record for record in self._jobs if record["id"] not in self._handing]
         for record in jobs:
             if self._closing.is_set():
                 return
@@ -432,62 +539,107 @@ class Helper:
                 continue
             young = self._now() - record["asked"] < FIRST_MINUTE
             self._due[record["id"]] = soon + (QUICK_EVERY if young else SLOW_EVERY) - 0.5
-            self._look_at(record)
+            try:
+                if self._key():
+                    self._look_at(record)
+                else:
+                    self._out_of_reach(record)
+            except Exception as error:
+                logger.error(f"A look at one of the helper's jobs failed: {type(error).__name__}")
+                try:
+                    self._out_of_reach(record)
+                except Exception as again:
+                    logger.error(f"A job out of reach couldn't be dealt with: {type(again).__name__}")
 
     def _look_at(self, record: Dict) -> None:
-        about = record.get("about") or ""
-        if not record.get("sent"):
-            outcome = self._send(record)
+        about = record["about"]
+        if not record["sent"]:
+            outcome, message, status = self._send(record, first=False)
+            if not self._is_kept(record):
+                return
             if outcome == "sent":
                 with self._lock:
                     record["sent"] = True
-                    self._save()
-            elif outcome == "refused":
-                self._told(record, record.pop("_message", CANT_REACH))
+                self._save()
+            elif outcome == "refused" and status in (400, 409, 413):
+                # The helper won't take it, which a first try would have been told.
+                self._told(record, message, False)
                 return
             else:
-                self._lost_touch_maybe(record)
+                self._out_of_reach(record)
                 return
         try:
             status, data = self._request("GET", f"/v1/jobs/{record['id']}")
-        except (_TimedOut, _OutOfReach):
-            self._lost_touch_maybe(record)
+        except (_Maybe, _Never):
+            self._out_of_reach(record)
+            return
+        if not self._is_kept(record):
             return
         if status == 404:
             self._answered()
-            self._told(record, self._lost_words(about))
+            if record["stopping"]:
+                self._forget(record)
+            else:
+                self._told(record, self._lost_words(about), False)
             return
         if status != 200 or not isinstance(data, dict):
-            if status != 401:
-                logger.warning(f"The helper answered a look at a job with {status}")
-            else:
-                logger.warning("The helper refused the key")
-            self._lost_touch_maybe(record)
+            logger.warning("The helper refused the key" if status == 401
+                           else f"The helper answered a look at a job with {status}")
+            self._out_of_reach(record)
             return
         self._answered()
         state = data.get("status")
         if state == "stopped":
             self._forget(record)
         elif state in ENDED:
+            if record["stopping"]:
+                # Stopped on purpose, whatever it ended as.
+                self._forget(record)
+                return
             said = one_line(data.get("say")) or "I've finished, but there's nothing to say about it."
-            self._told(record, f"About {about}: {said}" if about else said)
-        elif self._now() - record["asked"] >= STILL_LOOKING_AFTER and not record.get("still_said"):
+            self._told(record, f"About {about}: {said}" if about else said, True)
+        elif not record["stopping"] and self._now() - record["asked"] >= STILL_LOOKING_AFTER \
+                and not record["still_said"]:
+            if not self._can_say(record):
+                return
             with self._lock:
                 record["still_said"] = True
-                self._save()
-            self._say(record["satellite"], f"I'm still looking into {about or 'it'}.", about)
+            self._save()
+            self._say(record["satellite"], f"I'm still looking into {about or 'it'}.", None)
 
     def _lost_words(self, about: str) -> str:
         return f"I've lost touch with my helper, so I can't say how {about or 'it'} went."
 
-    def _lost_touch_maybe(self, record: Dict) -> None:
-        since = max(self._last_answer, record["asked"])
-        if self._now() - since >= LOST_TOUCH_AFTER:
-            self._told(record, self._lost_words(record.get("about") or ""))
+    def _out_of_reach(self, record: Dict) -> None:
+        """Notes a look which got no answer; after 15 minutes of that, the job is given up on."""
+        since = max(self._last_answer, self._seen.get(record["id"], self._clock()))
+        if self._clock() - since >= LOST_TOUCH_AFTER:
+            if record["stopping"]:
+                self._forget(record)
+            else:
+                self._told(record, self._lost_words(record["about"]), False)
 
-    def _told(self, record: Dict, message: str) -> None:
-        """Says a message for a job, and only then lets the job go."""
-        self._say(record["satellite"], message, record.get("about") or "")
+    def _can_say(self, record: Dict) -> bool:
+        """Whether anything can be said for a job yet: its satellite is connected, or the brain has run a while."""
+        if self._clock() - self._started >= WAIT_FOR_SATELLITE:
+            return True
+        try:
+            return bool(self._ready(record["satellite"]))
+        except Exception:
+            return True
+
+    def _told(self, record: Dict, message: str, ended: bool) -> None:
+        """
+        Says a message for a job, and only then lets the job go. It waits, kept, for its satellite.
+
+        Args:
+            ended: Whether the job ended with an answer, which Claude is then told of.
+        """
+        if not self._can_say(record):
+            return
+        if not self._is_kept(record):
+            return
+        self._say(record["satellite"], message, record["about"] if ended else None)
         self._forget(record)
 
     # Stopping, and what the page and Claude ask
@@ -496,20 +648,57 @@ class Helper:
         """Stops the job handed over last which is still open, whichever satellite asked."""
         self._look_at_settings()
         with self._lock:
-            record = max(self._jobs, key=lambda job: job["asked"], default=None)
+            record = max((job for job in self._jobs if not job["stopping"]), key=lambda job: job["asked"],
+                         default=None)
         if record is None:
             return {"success": False, "message": NOTHING_ON}
         if not self.set_up:
             return {"success": False, "message": CANT_REACH}
+        return self._stop(record["id"])[0]
+
+    def _stop(self, id: str) -> Tuple[Dict, Any]:
+        """
+        Stops a job, whether it's one Nova keeps or only the helper has.
+
+        Returns:
+            What to tell, and the helper's answer if it gave one. A job which has just ended
+            another way is kept, to be told as usual; one which got no answer is marked as being
+            stopped and watched until it has ended, and nothing is said of how.
+        """
+        with self._lock:
+            record = next((job for job in self._jobs if job["id"] == id), None)
         try:
-            status, _ = self._request("POST", f"/v1/jobs/{record['id']}/stop")
-        except (_TimedOut, _OutOfReach):
-            return {"success": False, "message": CANT_REACH}
-        if status in (200, 404):
+            status, data = self._request("POST", f"/v1/jobs/{id}/stop")
+        except _Never:
+            return {"success": False, "message": CANT_REACH}, None
+        except _Maybe:
+            self._stopping(record)
+            return {"success": True, "message": STOPPED}, None
+        if status == 404:
             self._answered()
-            self._forget(record)
-            return {"success": True, "message": STOPPED}
-        return {"success": False, "message": CANT_REACH}
+            if record is not None:
+                self._forget(record)
+            return {"success": record is not None, "message": STOPPED if record is not None
+                    else "The helper has no such job."}, None
+        if status != 200 or not isinstance(data, dict):
+            return {"success": False, "message": CANT_REACH}, None
+        self._answered()
+        state = data.get("status")
+        if state in ENDED:
+            return {"success": False, "message": "That one's just finished."}, data
+        if state == "stopped":
+            if record is not None:
+                self._forget(record)
+        else:
+            self._stopping(record)
+        return {"success": True, "message": STOPPED}, data
+
+    def _stopping(self, record: Optional[Dict]) -> None:
+        if record is None:
+            return
+        with self._lock:
+            record["stopping"] = True
+        self._save()
 
     def _pass_through(self, method: str, path: str) -> Tuple[Optional[int], Any]:
         """The helper's answer for the page, or (None, {"success": False, ...}) if it can't be had."""
@@ -518,7 +707,7 @@ class Helper:
             return None, {"success": False, "message": CANT_REACH}
         try:
             status, data = self._request(method, path)
-        except (_TimedOut, _OutOfReach):
+        except (_Maybe, _Never):
             return None, {"success": False, "message": CANT_REACH}
         if status == 200 and isinstance(data, dict):
             self._answered()
@@ -530,7 +719,14 @@ class Helper:
     def jobs(self) -> Dict:
         """The helper's jobs, newest first, for the page: {"jobs": [...]}."""
         status, data = self._pass_through("GET", "/v1/jobs?days=7")
-        return data
+        if status is None:
+            return data
+        listed = data.get("jobs")
+        if listed is None:
+            listed = []
+        if not isinstance(listed, list):
+            return {"success": False, "message": CANT_REACH}
+        return {**data, "jobs": [job for job in listed if isinstance(job, dict)]}
 
     def job(self, id: str) -> Optional[Dict]:
         """One job in full, for the page, or None if the helper has none."""
@@ -539,20 +735,14 @@ class Helper:
         return self._pass_through("GET", f"/v1/jobs/{id}")[1]
 
     def stop_job(self, id: str) -> Dict:
-        """Stops one job, for the page."""
+        """Stops one job, for the page, by the rules stop_latest follows."""
         if not isinstance(id, str) or not _ID.fullmatch(id):
             return {"success": False, "message": "That isn't one of the helper's jobs."}
-        status, data = self._pass_through("POST", f"/v1/jobs/{id}/stop")
-        if status == 404:
-            return {"success": False, "message": "The helper has no such job."}
-        if status == 200:
-            self._forget_by_id(id)
-        return data
-
-    def _forget_by_id(self, id: str) -> None:
-        with self._lock:
-            for record in [job for job in self._jobs if job["id"] == id]:
-                self._forget(record)
+        self._look_at_settings()
+        if not self.set_up:
+            return {"success": False, "message": CANT_REACH}
+        told, data = self._stop(id)
+        return data if isinstance(data, dict) and told["success"] else told
 
     def describe(self) -> Dict:
         """
@@ -563,15 +753,17 @@ class Helper:
         if status is None:
             return data
         now = self._now()
-        jobs = [job for job in data.get("jobs", []) if isinstance(job, dict)
-                and now - (job.get("asked_at") or 0) < FORGOTTEN_AFTER]
+        listed = data.get("jobs")
+        jobs = [job for job in (listed if isinstance(listed, list) else []) if isinstance(job, dict)
+                and now - _num(job.get("asked_at"), now) < FORGOTTEN_AFTER]
         if not jobs:
             return {"success": True, "message": NO_JOBS}
         lines = [QUOTING]
         for job in jobs:
             what = one_line(job.get("about"), MOST_ABOUT) or one_line(job.get("job"), 60) or "a job"
-            line = f"{what}, asked {ago(now - (job.get('asked_at') or now))}: " \
-                   f"{STATUS_WORDS.get(job.get('status'), 'in an unknown state')}."
+            state = job.get("status") if isinstance(job.get("status"), str) else ""
+            line = f"{what}, asked {ago(now - _num(job.get('asked_at'), now))}: " \
+                   f"{STATUS_WORDS.get(state, 'in an unknown state')}."
             said = one_line(job.get("say"))
             lines.append(f"{line} It said: {said}" if said else line)
         newest = next((job for job in jobs if job.get("status") in ENDED and isinstance(job.get("id"), str)
@@ -580,6 +772,6 @@ class Helper:
             status, full = self._pass_through("GET", f"/v1/jobs/{newest['id']}")
             text = full.get("full") if status == 200 and isinstance(full, dict) else None
             if isinstance(text, str) and text.strip():
-                text = _CONTROL.sub(lambda match: "\n" if "\n" in match.group() else " ", text)
-                lines.append("The newest finished one, in full:\n" + text[:MOST_FULL])
+                text = _CONTROL.sub(lambda match: "\n" if "\n" in match.group() else " ", text[:MOST_FULL])
+                lines.append("The newest finished one, in full:\n" + text)
         return {"success": True, "message": "\n".join(lines)}

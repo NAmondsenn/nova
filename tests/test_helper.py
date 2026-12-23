@@ -8,9 +8,11 @@ said once, and told of once it can't be followed - and the key never leaves for 
 import json
 import os
 import threading
+import time
 
 import pytest
 import requests
+import urllib3
 
 from voice_assistant import helper as helper_module
 from voice_assistant.helper import Helper
@@ -28,14 +30,21 @@ class Clock:
 
 
 class Answer:
-    def __init__(self, status, body=None, raw=None):
+    def __init__(self, status, body=None, raw=None, slow=None, breaks=None):
+        self.slow, self.breaks = slow, breaks
         self.status_code = status
         self._raw = raw if raw is not None else (json.dumps(body).encode() if body is not None else b"")
         self.closed = False
 
     def iter_content(self, size):
-        for start in range(0, len(self._raw), size):
-            yield self._raw[start:start + size]
+        # As requests gives a body asked for with no size: in whatever pieces arrive.
+        if self.slow is not None:
+            self.slow.at += 6
+        if self.breaks is not None:
+            yield self._raw[:5]
+            raise self.breaks
+        for start in range(0, len(self._raw), size or 65536):
+            yield self._raw[start:start + (size or 65536)]
 
     def close(self):
         self.closed = True
@@ -54,6 +63,11 @@ class Server:
         self.get = None           # The same for every GET of a job
         self.down = False
         self.gate = None          # An Event the about answer waits for, to have it slow
+        self.stop = None          # What the next stop request does, as post does
+        self.in_post = None       # Called inside every POST of a job, with the request's json
+        self.in_get = None        # Called inside every GET of a job, with its id
+        self.listing = None       # What the list of jobs answers, in place of the jobs
+        self.about_by_port = False
 
     def posts(self):
         return [call for call in self.calls if call["method"] == "POST" and call["path"] == "/v1/jobs"]
@@ -68,12 +82,16 @@ class Server:
         # What it can do is asked for on a thread of its own, so it's kept apart from what the test drives.
         (self.abouts if path == "/v1/about" else self.calls).append(call)
         if self.down:
-            raise requests.ConnectionError("no route")
+            raise requests.ConnectionError(urllib3.exceptions.NewConnectionError(None, "no route"))
         if path == "/v1/about":
             if self.gate is not None:
                 self.gate.wait(5)
+            if self.about_by_port:
+                return Answer(200, dict(self.about, can="from " + url.split(":")[2].split("/")[0]))
             return Answer(200, self.about)
         if method == "POST" and path == "/v1/jobs":
+            if self.in_post is not None:
+                self.in_post(json)
             if self.post is not None:
                 outcome, self.post = self.post, None
                 if isinstance(outcome, Exception):
@@ -84,13 +102,23 @@ class Server:
                                               "status": "running", "asked_at": 0, "say": ""})
             return Answer(200 if known else 201, {"job": self.jobs[json["id"]], "ahead": 0})
         if path == "/v1/jobs?days=1" or path == "/v1/jobs?days=7":
+            if self.listing is not None:
+                return Answer(200, self.listing) if not isinstance(self.listing, Answer) else self.listing
             return Answer(200, {"jobs": list(self.jobs.values())})
         id = path.split("/")[3]
         if method == "POST" and path.endswith("/stop"):
+            if self.stop is not None:
+                outcome, self.stop = self.stop, None
+                if isinstance(outcome, Exception):
+                    raise outcome
+                return outcome if isinstance(outcome, Answer) else Answer(outcome, {"error": "x"})
             if id not in self.jobs:
                 return Answer(404, {"error": "none"})
-            self.jobs[id]["status"] = "stopped"
+            if self.jobs[id]["status"] in ("queued", "running"):
+                self.jobs[id]["status"] = "stopped"
             return Answer(200, self.jobs[id])
+        if self.in_get is not None:
+            self.in_get(id)
         if self.get is not None:
             return self.get if isinstance(self.get, Answer) else Answer(self.get, {"error": "x"})
         if id not in self.jobs:
@@ -118,9 +146,9 @@ def settings():
     return {"url": "http://helper.test:8780/", "job_limit": 1, "day_limit": 5}
 
 
-def make(tmp_path, server, said, clock, settings, key="secret", watch=False):
+def make(tmp_path, server, said, clock, settings, key="secret", watch=False, **more):
     helper = Helper(lambda: settings, lambda: key, lambda *args: said.append(args), str(tmp_path / "jobs.json"),
-                    ask=server, now=clock, clock=clock)
+                    ask=server, now=clock, clock=clock, **more)
     if not watch:
         # Looked at by hand, so a test decides when.
         helper._watch_soon = lambda: None
@@ -158,7 +186,7 @@ def test_an_answer_is_said_where_it_was_asked(helper, server, said):
 def test_the_request_carries_the_key_the_limits_and_waits_five_seconds(helper, server):
     hand(helper)
     call = server.posts()[0]
-    assert call["headers"] == {"Authorization": "Bearer secret"}
+    assert call["headers"] == {"Authorization": "Bearer secret", "Accept-Encoding": "identity"}
     assert call["json"]["limits"] == {"job_usd": 1, "day_usd": 5} and call["json"]["from"] == "kitchen"
     assert call["timeout"] == 5 and call["redirects"] is False
 
@@ -200,7 +228,7 @@ def test_five_minutes_in_it_says_so_once(helper, clock, server, said):
     helper._look()
     clock.at += 10
     helper._look()
-    assert said == [("kitchen", "I'm still looking into the backup sync.", ABOUT)]
+    assert said == [("kitchen", "I'm still looking into the backup sync.", None)]
 
 
 def test_a_change_costs_nothing(helper, server):
@@ -257,8 +285,8 @@ def test_what_the_helper_can_do_is_asked_again_when_the_address_changes(helper, 
 @pytest.mark.parametrize("status,message", [
     (429, "I've got enough to look into already. Ask me again in a few minutes."),
     (401, "I can't reach my helper right now."),
-    (500, "I can't reach my helper right now."),
     (400, "I can't reach my helper right now."),
+    (413, "I can't reach my helper right now."),
 ])
 def test_what_is_said_of_a_job_the_helper_turns_down(helper, server, status, message):
     server.post = status
@@ -285,14 +313,16 @@ def test_something_ahead_is_said(helper, server):
 
 
 def test_the_key_never_follows_a_redirect(helper, server):
+    # A wrong answer, not a refusal: the helper may be there, so the job is kept and sent again.
     server.post = Answer(302, {})
-    assert hand(helper)["message"] == "I can't reach my helper right now."
-    assert len(server.calls) == 1 and helper._jobs == []
+    assert hand(helper)["message"] == "I'll look into it."
+    assert len(server.calls) == 1 and len(helper._jobs) == 1 and helper._jobs[0]["sent"] is False
 
 
 def test_an_answer_too_big_is_not_taken(helper, server):
     server.post = Answer(201, raw=b"{" + b" " * 1_100_000 + b"}")
-    assert hand(helper)["message"] == "I can't reach my helper right now."
+    assert hand(helper)["message"] == "I'll look into it."
+    assert helper._jobs[0]["sent"] is False
 
 
 def test_no_thread_while_nothing_waits(tmp_path, server, said, clock, settings):
@@ -320,7 +350,7 @@ def test_nothing_happens_with_no_address(helper, server, settings, said):
     settings["url"] = ""
     assert hand(helper)["message"] == "I can't reach my helper right now."
     assert helper.set_up is False and helper.can == "" and helper.describe()["success"] is False
-    assert server.calls == [] and threading.active_count() >= 1 and helper._about_thread is None
+    assert server.calls == [] and helper._about_thread is None and helper._thread is None
 
 
 def test_nothing_happens_with_no_key(tmp_path, server, said, clock, settings):
@@ -377,7 +407,7 @@ def test_a_job_the_helper_lost_is_told_of_once(helper, server, said):
     del server.jobs[the_job(server)]
     helper._look()
     helper._look()
-    assert said == [("kitchen", "I've lost touch with my helper, so I can't say how the backup sync went.", ABOUT)]
+    assert said == [("kitchen", "I've lost touch with my helper, so I can't say how the backup sync went.", None)]
     assert helper._jobs == []
 
 
@@ -389,7 +419,7 @@ def test_a_helper_out_of_reach_for_fifteen_minutes_is_told_of(helper, server, sa
     assert said == []
     clock.at += 10
     helper._look()
-    assert said == [("kitchen", "I've lost touch with my helper, so I can't say how the backup sync went.", ABOUT)]
+    assert said == [("kitchen", "I've lost touch with my helper, so I can't say how the backup sync went.", None)]
 
 
 def test_a_refused_key_counts_as_out_of_reach(helper, server, said, clock):
@@ -534,3 +564,364 @@ def test_the_key_is_read_at_each_use(tmp_path, server, said, clock, settings):
 def test_one_line_cuts_at_a_word():
     assert helper_module.one_line("alpha beta gamma", 12) == "alpha beta"
     assert helper_module.one_line(None) == ""
+
+
+# Fix round 1
+
+def test_nothing_is_said_for_a_satellite_which_hasnt_connected_until_it_has(tmp_path, server, said, clock, settings):
+    connected = []
+    helper = make(tmp_path, server, said, clock, settings, ready=lambda satellite: satellite in connected)
+    hand(helper)
+    server.finish(the_job(server))
+    helper._look()
+    assert said == [] and len(helper._jobs) == 1
+    connected.append("kitchen")
+    clock.at += 10
+    helper._look()
+    assert len(said) == 1 and helper._jobs == []
+
+
+def test_it_stops_waiting_for_a_satellite_two_minutes_after_the_start(tmp_path, server, said, clock, settings):
+    helper = make(tmp_path, server, said, clock, settings, ready=lambda satellite: False)
+    helper.start()
+    hand(helper)
+    server.finish(the_job(server))
+    clock.at += 119
+    helper._look()
+    assert said == []
+    clock.at += 10
+    helper._look()
+    assert len(said) == 1
+
+
+def test_asking_the_helper_never_waits_for_a_satellite(tmp_path, server, said, clock, settings):
+    helper = make(tmp_path, server, said, clock, settings, ready=lambda satellite: False)
+    hand(helper)
+    helper._look()
+    assert [call["path"] for call in server.calls][-1] == f"/v1/jobs/{the_job(server)}"
+
+
+def test_the_watcher_leaves_a_job_being_handed_over_alone(helper, server, said):
+    during = []
+    server.in_post = lambda body: during.append(helper._look())
+    hand(helper)
+    assert len(server.posts()) == 1 and len(server.calls) == 1 and said == []
+
+
+def test_a_job_forgotten_while_it_is_looked_at_is_never_said(helper, server, said):
+    hand(helper)
+    id = the_job(server)
+    server.finish(id)
+    server.in_get = lambda _: helper._forget(helper._jobs[0])
+    helper._look()
+    assert said == []
+
+
+def test_nothing_is_added_to_a_kept_job_but_its_fields(helper, server):
+    hand(helper)
+    assert set(helper._jobs[0]) == {"id", "job", "about", "background", "kind", "satellite", "asked", "sent",
+                                    "still_said", "stopping"}
+    server.post = 429
+    hand(helper)
+    assert len(helper._jobs) == 1
+
+
+@pytest.mark.parametrize("error", [
+    requests.ConnectionError(urllib3.exceptions.NewConnectionError(None, "refused")),
+    requests.ConnectTimeout(),
+    requests.exceptions.SSLError("certificate"),
+])
+def test_a_job_which_never_got_there_is_forgotten(helper, server, error):
+    server.post = error
+    assert hand(helper) == {"success": False, "message": "I can't reach my helper right now."}
+    assert helper._jobs == []
+
+
+@pytest.mark.parametrize("failure", [
+    requests.ConnectionError("Connection aborted: RemoteDisconnected"),
+    requests.ReadTimeout(),
+    Answer(201, {"job": {}, "ahead": 0}, breaks=requests.ConnectionError("read stalled")),
+    500,
+    503,
+])
+def test_a_job_the_helper_may_have_is_kept_and_sent_again(helper, server, failure):
+    server.post = failure
+    assert hand(helper) == {"success": True, "message": "I'll look into it."}
+    first = server.posts()[0]["json"]["id"]
+    assert [job["id"] for job in helper._jobs] == [first] and helper._jobs[0]["sent"] is False
+    helper._look()
+    assert [call["json"]["id"] for call in server.posts()] == [first, first]
+
+
+@pytest.mark.parametrize("status", [500, 401, 302])
+def test_a_resend_the_helper_cant_take_just_now_is_out_of_reach_for_fifteen_minutes(helper, server, said, clock, status):
+    server.post = requests.ReadTimeout()
+    hand(helper)
+    server.post = status
+    clock.at += 5
+    helper._look()
+    assert said == [] and len(helper._jobs) == 1
+    server.post = status
+    clock.at += 900
+    helper._look()
+    assert said == [("kitchen", "I've lost touch with my helper, so I can't say how the backup sync went.", None)]
+
+
+def test_a_resend_the_helper_refuses_is_given_up(helper, server, said, clock):
+    server.post = requests.ReadTimeout()
+    hand(helper)
+    server.post = 409
+    clock.at += 5
+    helper._look()
+    assert said == [("kitchen", "I can't do that one yet.", None)] and helper._jobs == []
+
+
+def test_a_stop_says_so_and_forgets_the_job(helper, server):
+    hand(helper)
+    assert helper.stop_latest() == {"success": True, "message": "Okay, I've stopped."}
+    assert helper._jobs == []
+
+
+def test_a_stop_which_raced_the_end_keeps_the_answer(helper, server, said, clock):
+    hand(helper)
+    server.finish(the_job(server))
+    assert helper.stop_latest() == {"success": False, "message": "That one's just finished."}
+    assert len(helper._jobs) == 1
+    helper._look()
+    assert said == [("kitchen", "About the backup sync: It failed because the PC was off.", ABOUT)]
+
+
+def test_a_stop_nothing_answered_is_watched_until_the_job_has_ended_and_never_said(helper, server, said, clock):
+    hand(helper)
+    id = the_job(server)
+    server.stop = requests.ReadTimeout()
+    assert helper.stop_latest() == {"success": True, "message": "Okay, I've stopped."}
+    assert helper._jobs[0]["stopping"] is True and json.load(open(helper._path))[0]["stopping"] is True
+    # Never again the one to stop, nor told of when it has been going five minutes.
+    assert helper.stop_latest()["message"] == "I'm not looking into anything at the moment."
+    clock.at += 400
+    helper._look()
+    assert said == [] and len(helper._jobs) == 1
+    server.finish(id)
+    clock.at += 10
+    helper._look()
+    assert said == [] and helper._jobs == []
+
+
+def test_a_stop_which_never_got_there_keeps_the_job(helper, server):
+    hand(helper)
+    server.down = True
+    assert helper.stop_latest() == {"success": False, "message": "I can't reach my helper right now."}
+    assert len(helper._jobs) == 1 and helper._jobs[0]["stopping"] is False
+
+
+def test_the_page_stops_a_job_by_the_same_rules(helper, server):
+    hand(helper)
+    id = the_job(server)
+    server.stop = requests.ReadTimeout()
+    assert helper.stop_job(id) == {"success": True, "message": "Okay, I've stopped."}
+    assert helper._jobs[0]["stopping"] is True
+    server.finish(id)
+    assert helper.stop_job(id)["message"] == "That one's just finished."
+    assert len(helper._jobs) == 1
+
+
+def test_only_an_ended_job_is_said_with_what_it_was_about(helper, server, said):
+    hand(helper)
+    server.finish(the_job(server))
+    helper._look()
+    assert said[0][2] == ABOUT
+
+
+def test_a_request_which_takes_over_five_seconds_for_its_body_is_given_up_on(helper, server, clock):
+    server.post = Answer(201, {"job": {}, "ahead": 0}, slow=clock)
+    assert hand(helper)["message"] == "I'll look into it."
+    assert helper._jobs[0]["sent"] is False
+
+
+def test_a_long_line_of_brackets_is_cleaned_quickly():
+    started = time.monotonic()
+    helper_module.one_line("[" * 40000)
+    helper_module.one_line("[a](" * 10000)
+    helper_module.one_line("#" * 40000 + " " * 40000)
+    assert time.monotonic() - started < 1
+
+
+def test_the_watcher_survives_what_one_jobs_answer_does(helper, server, said, clock):
+    hand(helper)
+    hand(helper, satellite="bedroom")
+    first, second = [call["json"]["id"] for call in server.posts()]
+    server.finish(second)
+    server.get = None
+    real = server.__class__.__call__
+    nested = Answer(200, raw=b"[" * 200000)
+
+    def answer(self, method, url, **more):
+        return nested if method == "GET" and first in url else real(self, method, url, **more)
+
+    server.__class__.__call__ = answer
+    try:
+        helper._look()
+    finally:
+        server.__class__.__call__ = real
+    assert [message for _, message, _ in said] == ["About the backup sync: It failed because the PC was off."]
+    assert [job["id"] for job in helper._jobs] == [first]
+
+
+def test_an_error_in_one_job_is_logged_by_its_kind_and_the_rest_go_on(helper, server, said, monkeypatch, caplog):
+    hand(helper)
+    hand(helper, satellite="bedroom")
+    first, second = [call["json"]["id"] for call in server.posts()]
+    server.finish(second)
+    original = helper._look_at
+
+    def look_at(record):
+        if record["id"] == first:
+            raise KeyError("a field of why the backup sync failed")
+        original(record)
+
+    monkeypatch.setattr(helper, "_look_at", look_at)
+    helper._look()
+    assert len(said) == 1 and "KeyError" in caplog.text and "backup sync" not in caplog.text
+
+
+def test_a_kept_job_with_fields_missing_is_looked_at_and_never_ends_the_watcher(tmp_path, server, said, clock, settings):
+    (tmp_path / "jobs.json").write_text(json.dumps([{"id": ID, "asked": clock.at}, {"id": "x"}, 7]))
+    helper = make(tmp_path, server, said, clock, settings)
+    helper.start()
+    helper._look()
+    assert [job["id"] for job in helper._jobs] == [ID] and helper._jobs[0]["kind"] == "look"
+
+
+@pytest.mark.parametrize("listing", [
+    {"jobs": None},
+    {"jobs": [{"id": ID, "asked_at": "yesterday", "status": ["done"], "about": ["x"], "say": 5}, 7, None]},
+    {"jobs": "none"},
+    [],
+])
+def test_a_malformed_list_never_breaks_what_reads_it(helper, server, listing):
+    server.listing = listing
+    assert isinstance(helper.describe(), dict) and isinstance(helper.jobs(), dict)
+    assert helper.describe()["message"]
+
+
+def test_a_malformed_job_never_breaks_job(helper, server):
+    server.get = Answer(200, raw=b"[]")
+    assert isinstance(helper.job(ID), dict)
+
+
+def test_a_job_is_kept_in_the_file_before_it_is_sent(helper, server):
+    seen = []
+    server.in_post = lambda body: seen.append([job["id"] for job in json.load(open(helper._path))])
+    hand(helper)
+    assert seen == [[server.posts()[0]["json"]["id"]]]
+
+
+def test_a_job_is_forgotten_only_after_it_has_been_said(tmp_path, server, clock, settings):
+    during = []
+    helper = None
+
+    def say(*args):
+        during.append([job["id"] for job in json.load(open(helper._path))])
+
+    helper = Helper(lambda: settings, lambda: "secret", say, str(tmp_path / "jobs.json"), ask=server, now=clock,
+                    clock=clock)
+    helper._watch_soon = lambda: None
+    hand(helper)
+    server.finish(the_job(server))
+    helper._look()
+    assert during == [[the_job(server)]] and json.load(open(helper._path)) == []
+
+
+def test_only_one_watcher_runs_at_once(tmp_path, server, said, clock, settings):
+    helper = make(tmp_path, server, said, clock, settings, watch=True)
+    helper._sleep = lambda seconds: helper._closing.wait(5)
+    hand(helper)
+    helper._watch_soon()
+    helper._watch_soon()
+    assert len([t for t in threading.enumerate() if t.name == "helper-watch" and t.is_alive()]) == 1
+    helper.close()
+
+
+def test_a_missing_key_is_out_of_reach_and_forgets_nothing(tmp_path, server, said, clock, settings):
+    keys = ["secret"]
+    helper = Helper(lambda: settings, lambda: keys[0], lambda *args: said.append(args), str(tmp_path / "j.json"),
+                    ask=server, now=clock, clock=clock)
+    helper._watch_soon = lambda: None
+    hand(helper)
+    keys[0] = None
+    clock.at += 10
+    helper._look()
+    assert len(helper._jobs) == 1 and said == []
+    clock.at += 900
+    helper._look()
+    assert len(said) == 1 and "lost touch" in said[0][1]
+
+
+def test_the_fifteen_minutes_count_on_the_clock_not_the_wall(tmp_path, server, said, settings):
+    wall, mono = Clock(), Clock()
+    helper = Helper(lambda: settings, lambda: "secret", lambda *args: said.append(args), str(tmp_path / "j.json"),
+                    ask=server, now=wall, clock=mono)
+    helper._watch_soon = lambda: None
+    hand(helper)
+    server.down = True
+    wall.at += 7200
+    mono.at += 10
+    helper._look()
+    assert said == [] or said[0][1].startswith("I'm still")
+    mono.at += 900
+    helper._look()
+    assert any("lost touch" in message for _, message, _ in said)
+
+
+def test_close_returns_within_two_seconds_whatever_a_request_is_doing(tmp_path, server, said, clock, settings):
+    helper = make(tmp_path, server, said, clock, settings, watch=True)
+    release = threading.Event()
+    hand(helper)
+    server.in_get = lambda _: release.wait(10)
+    helper._sleep = lambda seconds: None
+    helper._watch_soon()
+    time.sleep(0.2)
+    started = time.monotonic()
+    helper.close()
+    assert time.monotonic() - started < 2.5
+    release.set()
+
+
+def test_an_about_still_on_its_way_when_the_address_changes_is_thrown_away(helper, server, settings):
+    server.about_by_port = True
+    server.gate = threading.Event()
+    helper.can
+    first = helper._about_thread
+    settings["url"] = "http://helper.test:9000"
+    helper.can
+    server.gate.set()
+    first.join(5)
+    helper._about_thread.join(5)
+    assert helper.can == "from 9000"
+
+
+def test_the_file_is_not_written_while_the_lock_is_held(helper, server, monkeypatch):
+    free = []
+
+    def save(path, data, indent=None):
+        got = []
+
+        def take():
+            got.append(helper._lock.acquire(timeout=1))
+            if got[0]:
+                helper._lock.release()
+
+        thread = threading.Thread(target=take)
+        thread.start()
+        thread.join()
+        free.append(got[0])
+
+    monkeypatch.setattr(helper_module.storage, "save_json", save)
+    hand(helper)
+    assert free and all(free)
+
+
+def test_the_source_writes_the_line_separators_as_escapes():
+    source = open(helper_module.__file__, encoding="utf-8").read()
+    assert " " not in source and " " not in source
