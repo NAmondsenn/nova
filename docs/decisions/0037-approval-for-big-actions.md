@@ -81,6 +81,8 @@
 
 **Since** (22 December 2026, before 1.0.0). The phone's page says more than Approve and Refuse. While a request is open it says how long is left to answer it. Once it has ended the heading says how ("Approved", "Refused", "No answer"), over what was asked and what became of it, whether it ended there, at a computer or by running out, and a page left open finds that out by itself. On a page or a browser where a passkey can't work it says so before asking for a fingerprint, and leaves only Refuse. At the page's public address `/approve/<id>` is still refused, now with a small page that says so rather than a line of JSON; the API there answers as it did. [Notifications and approvals](../notifications-and-approvals.md) has the settings.
 
+**Since** (23 December 2026). [0052](0052-the-helper.md): a job handed to the helper which only looks needs no approval, so running a helper is not a big action. Raising either of the helper's two spending limits asks, as raising an approvals setting does.
+
 ## Hand checks
 
 The checks this was built against, each with what is on record of it. What every release repeats is in the [release checklist](../release-checklist.md), under the name given here.

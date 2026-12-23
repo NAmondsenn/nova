@@ -99,6 +99,10 @@ Each is a line here and a full comment in `config.yaml`. On the brain unless it 
 
 - `name`: what Nova's device is called in Home Assistant. Changing it later makes a new device.
 
+## The helper
+
+The `helper` section of `config.yaml` has the helper's `url` (blank means no helper), and `job_limit` and `day_limit`, the most dollars one job and all of a day's may cost: 1 and 5 unless changed, and at most 5 and 20. All three are on the settings page, under Helper, and used straight away. Raising a limit asks for an approval first. The key is `HELPER_KEY` in the keys file. [The helper](helper.md) has the rest.
+
 ## What Nova spends is shown in pounds
 
 Nova counts what each request to Claude costs in dollars, at the prices on the settings page under Claude, and shows it in pounds at "Pounds per dollar, for what Claude costs". The daily alert, "Daily spending alert, in pounds", is in pounds too.

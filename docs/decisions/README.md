@@ -42,6 +42,7 @@ Why Nova is the way it is. Each record is one decision: what the need was, what 
 - [0042](0042-plans-into-the-vault.md): a plan talked through is written up as a note.
 - [0050](0050-what-nova-spends.md): what Claude costs, recorded and watched.
 - [0051](0051-the-news.md): Nova searches the web when it needs to, and tells the news.
+- [0052](0052-the-helper.md): a job Nova has no tool for goes to a helper, which looks into it and answers.
 
 **Home Assistant and the day**
 
@@ -115,7 +116,7 @@ None is wholly superseded. These are in use with a part of them changed by a lat
 - [0026](0026-the-pc-as-a-push-to-talk-satellite.md): what it left for later and how the PC is updated, by [0034](0034-opening-things-and-commands-at-the-computer.md), [0038](0038-nova-on-the-computer-as-an-app.md), [0040](0040-update-once-everything-updates.md) and [0041](0041-nova-on-the-mac-as-an-app.md).
 - [0031](0031-windows-media-controls.md): what the Start menu's shortcut does, by [0038](0038-nova-on-the-computer-as-an-app.md), and where music plays, by [0046](0046-music-in-feishin.md).
 - [0034](0034-opening-things-and-commands-at-the-computer.md): shutting down without asking first, by [0037](0037-approval-for-big-actions.md).
-- [0037](0037-approval-for-big-actions.md): asking first in a conversation, by [0039](0039-conversation-mode.md), and Touch ID, by [0041](0041-nova-on-the-mac-as-an-app.md).
+- [0037](0037-approval-for-big-actions.md): asking first in a conversation, by [0039](0039-conversation-mode.md), Touch ID, by [0041](0041-nova-on-the-mac-as-an-app.md), and whether running a helper is a big action, by [0052](0052-the-helper.md).
 - [0038](0038-nova-on-the-computer-as-an-app.md): the Mac's menu, by [0041](0041-nova-on-the-mac-as-an-app.md).
 - [0039](0039-conversation-mode.md): what becomes of a plan, by [0042](0042-plans-into-the-vault.md).
 - [0040](0040-update-once-everything-updates.md): the Mac, by [0043](0043-the-mac-updates-itself.md).
