@@ -436,6 +436,7 @@ class LLMHandler:
         self._notes: List[str] = []
         # When each was noted (time.monotonic), so one made after the old exchanges is never forgotten with them.
         self._note_times: Dict[str, float] = {}
+        self._held: List[str] = []
 
         # A web search is attached only to a request Claude has asked to look up (see LOOK_UP),
         # so ordinary replies aren't slowed down or billed by unnecessary searches.
@@ -484,6 +485,12 @@ class LLMHandler:
                 # old as it was.
                 if turn.pop("talked", False):
                     turn["at"] = max(turn.get("at", ended), ended)
+            # And the notes still held, which are about it: an approval's "it has been done", made in the
+            # quiet of a long one, is Claude's with the next message after, however long ago that was.
+            for note in list(self._notes):
+                at = self._note_times.get(note)
+                if at is not None:
+                    self._note_times[note] = max(at, ended)
         return talking
 
     def note(self, text: str, at: Optional[float] = None):
@@ -524,9 +531,13 @@ class LLMHandler:
         """
         held = list(self._notes)
         del self._notes[:len(held)]
+        # Their times are kept meanwhile, so they're as old as they were when they come back.
+        self._held.extend(held)
         try:
             yield
         finally:
+            for note in held:
+                self._held.remove(note)
             self._notes[:0] = held
 
     @staticmethod
@@ -1996,9 +2007,9 @@ class LLMHandler:
             at = self._note_times.get(note)
             if (now - at > self.history_max_age) if at is not None else (forgot and not kept):
                 self.unnote(note)
-        for text in [text for text, at in self._note_times.items()
-                     if text not in self._notes and now - at > self.history_max_age]:
-            del self._note_times[text]
+        for text, at in list(self._note_times.items()):
+            if text not in self._notes and text not in self._held and now - at > self.history_max_age:
+                self._note_times.pop(text, None)
         self.history = kept
 
     def remember(self, user_text: str, reply: str):

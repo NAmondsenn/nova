@@ -1779,6 +1779,45 @@ def test_a_note_held_for_an_exchange_taken_back_is_not_lost_to_its_age(llm):
     assert llm._notes == [STOPPED]
 
 
+def test_a_note_made_in_a_conversation_is_as_young_as_its_end(make_config, clock):
+    # An approval's "it has been done" is noted in the quiet of a long one, and is Claude's with the next
+    # message after it: it must not be gone before that, or Claude could do the thing again.
+    handler, conversation, _ = _talker(make_config, clock)
+    conversation.start("pc")
+    _say(handler, clock, 2)
+    handler.note("The approval went through, and it has been done.")
+    clock.now += 1200
+    conversation.end("said")
+    clock.now += 15
+    handler.forget_stale_history()
+    assert handler._notes == ["The approval went through, and it has been done."]
+    assert len(handler.history) == 2
+
+
+def test_a_note_held_back_keeps_its_time(llm):
+    llm.history = [{"user": "hello", "assistant": "Hi.", "at": 900.0}]
+    llm.note("Old.", at=0.0)
+    with llm.notes_held():
+        llm.forget_stale_history(now=1000.0)
+    llm.forget_stale_history(now=1000.0)
+    assert llm._notes == []
+
+
+def test_the_times_of_the_notes_are_gone_over_as_they_were(llm):
+    # Other threads note as this goes over them.
+    class Noting(list):
+        def __contains__(self, item):
+            llm._note_times["from another thread"] = 0.0
+            return False
+
+    llm.note("Old.", at=0.0)
+    llm.unnote("Old.")
+    llm._note_times["stale"] = 0.0
+    llm._notes = Noting()
+    llm.forget_stale_history(now=1000.0)
+    assert "stale" not in llm._note_times
+
+
 def test_what_works_offline_doesnt_promise_a_new_alarm():
     # Setting, listing or cancelling an alarm by voice is Claude's to work out; one already set still rings.
     assert llm_module.OFFLINE_MESSAGE == ("Sorry, I can't reach the internet right now. Timers and the time still work, "
