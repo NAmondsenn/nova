@@ -426,6 +426,8 @@ class LLMHandler:
         # Only ever added to at its end, from any thread (an approval's own), and taken from its start by
         # this session's, each in one step.
         self._notes: List[str] = []
+        # When each was noted (time.monotonic), so one made after the old exchanges is never forgotten with them.
+        self._note_times: Dict[str, float] = {}
 
         # A web search is attached only to a request Claude has asked to look up (see LOOK_UP),
         # so ordinary replies aren't slowed down or billed by unnecessary searches.
@@ -476,7 +478,7 @@ class LLMHandler:
                     turn["at"] = max(turn.get("at", ended), ended)
         return talking
 
-    def note(self, text: str):
+    def note(self, text: str, at: Optional[float] = None):
         """
         Notes something for Claude about the user's next message which their words can't tell
         it - that they began it over Nova's last reply, say. It's kept until that message goes
@@ -488,7 +490,9 @@ class LLMHandler:
         Args:
             text: The note, a sentence. One already held isn't held twice - two talked-over turns
                 in a row, neither kept, say.
+            at: When it was noted, as time.monotonic(): only given by the tests.
         """
+        self._note_times[text] = time.monotonic() if at is None else at
         if text not in self._notes:
             self._notes.append(text)
 
@@ -499,6 +503,7 @@ class LLMHandler:
         Args:
             text: The note.
         """
+        self._note_times.pop(text, None)
         if text in self._notes:
             self._notes.remove(text)
 
@@ -1962,9 +1967,12 @@ class LLMHandler:
         if len(kept) < len(self.history):
             logger.info(f"Forgot {len(self.history) - len(kept)} old exchange(s)")
             # Notes held for the next message are about what was said before it, so they go
-            # once all of that has.
+            # once all of that has - but only those which are as old as it: one made since (the
+            # helper's answer, just said) is about what's to come, and is the next message's.
             if not kept:
-                self._notes.clear()
+                for note in list(self._notes):
+                    if now - self._note_times.get(note, float("-inf")) > self.history_max_age:
+                        self.unnote(note)
         self.history = kept
 
     def remember(self, user_text: str, reply: str):

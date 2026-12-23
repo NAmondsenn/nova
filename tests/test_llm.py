@@ -1741,11 +1741,23 @@ def test_an_exchange_taken_back_to_ask_again_keeps_its_notes(llm):
 
 def test_notes_go_when_everything_said_before_them_is_forgotten(llm):
     llm.history = [{"user": "play that one", "assistant": "Which one?", "at": 0.0}]
-    llm.note(STOPPED)
+    llm.note(STOPPED, at=0.0)
     llm.forget_stale_history(now=1000.0)
     llm.client = FakeClient(_reply("It's 7:36 PM."))
     llm.process_query("what time is it")
     assert llm.client.requests[0]["messages"][-1]["content"].startswith("[")
+
+
+def test_a_note_made_since_the_old_exchanges_goes_through_their_forgetting(llm):
+    # The helper's answer is said when the hand-over, minutes ago, is all there is of the history.
+    llm.history = [{"user": "look into the backup", "assistant": "I'll look into it.", "at": 0.0}]
+    llm.note(STOPPED, at=0.0)
+    llm.note("You have just told them how your helper got on with the backup. helper_jobs has it.", at=990.0)
+    llm.forget_stale_history(now=1000.0)
+    assert llm._notes == ["You have just told them how your helper got on with the backup. helper_jobs has it."]
+    llm.client = FakeClient(_reply("It failed."))
+    llm.process_query("tell me more")
+    assert llm.client.requests[0]["messages"][-1]["content"].startswith("(You have just told them how your helper")
 
 
 def test_what_works_offline_doesnt_promise_a_new_alarm():
