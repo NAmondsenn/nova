@@ -4539,7 +4539,7 @@ def test_the_brains_helper_tells_through_it(brain):
     assert isinstance(brain.helper, Helper) and brain.helper._say == brain._say_helper
 
 
-def test_a_helper_message_is_said_on_the_satellite_that_asked_and_noted_for_claude(brain, connect, monkeypatch):
+def test_a_helper_answer_is_said_on_the_satellite_that_asked_and_noted_for_claude(brain, connect, monkeypatch):
     brain.ntfy = FakeNtfy()
     serving(brain)
     connect(brain)
@@ -4553,9 +4553,57 @@ def test_a_helper_message_is_said_on_the_satellite_that_asked_and_noted_for_clau
     assert kitchen.announced == ["About the backup sync: It failed because the PC was off."]
     assert bedroom.announced == [] and brain.ntfy.sent == [] and given == ["kitchen"]
     # Only that the helper found something: its words are never at the head of what he says next.
-    assert kitchen.llm._notes == ["You have just told them what your helper found about the backup sync. "
-                                  "helper_jobs has it, word for word."]
+    assert kitchen.llm._notes == ["You have just told them how your helper got on with the backup sync. "
+                                  "helper_jobs has what it found, word for word."]
     assert bedroom.llm._notes == []
+
+
+def test_nothing_is_noted_for_claude_of_a_message_which_isnt_an_answer(brain, connect, monkeypatch):
+    brain.ntfy = FakeNtfy()
+    serving(brain)
+    connect(brain, "kitchen", KITCHEN)
+    kitchen = connected(brain, "kitchen")
+    given = []
+    monkeypatch.setattr(kitchen.intents, "news_given", lambda: given.append("kitchen"))
+    brain._say_helper("kitchen", "I'm still looking into the disk.", None)
+    brain._say_helper("kitchen", "I've lost touch with my helper, so I can't say how the disk went.", None)
+    assert len(kitchen.announced) == 2 and kitchen.llm._notes == [] and given == []
+
+
+def test_what_the_helper_said_never_reaches_the_log(brain, connect, caplog):
+    brain.ntfy = FakeNtfy()
+    brain.ntfy.phone = ""
+    serving(brain)
+    connect(brain)
+    with caplog.at_level(logging.DEBUG):
+        brain._say_helper("kitchen", "About the disk: SECRET-WORDS-FROM-A-LOG", "the disk")
+        brain.ntfy.phone = "phone"
+        brain.ntfy.send_soon = lambda *args, **more: 1 / 0
+        brain._say_helper("kitchen", "About the disk: SECRET-WORDS-FROM-A-LOG", "the disk")
+    assert "SECRET-WORDS" not in caplog.text and "kitchen" in caplog.text
+
+
+def test_a_satellite_is_ready_for_the_helper_once_it_is_connected_and_caught_up(brain, connect):
+    serving(brain)
+    assert brain._satellite_caught_up("bedroom") is False and brain._satellite_caught_up(None) is False
+    connect(brain)
+    connected(brain)
+    assert brain._satellite_caught_up("bedroom") is True and brain._satellite_caught_up(None) is True
+    assert brain._satellite_caught_up("kitchen") is False
+    assert brain._satellite_caught_up(brain_module.PHONE) is True
+    assert brain.helper._ready == brain._satellite_caught_up
+
+
+def test_the_brain_starts_the_helper_after_the_plans_and_stops_it_after_them(stopping, monkeypatch):
+    order = []
+    monkeypatch.setattr(stopping.plans, "start", lambda: order.append("plans start"))
+    monkeypatch.setattr(stopping.helper, "start", lambda: order.append("helper start"))
+    monkeypatch.setattr(stopping.plans, "stop", lambda: order.append("plans stop"))
+    monkeypatch.setattr(stopping.helper, "close", lambda: order.append("helper close"))
+    stopping.serve = stopping.shutdown
+    with pytest.raises(SystemExit):
+        stopping.run()
+    assert order == ["plans start", "helper start", "plans stop", "helper close"]
 
 
 def test_a_helper_message_goes_to_the_phone_when_it_cant_be_said(brain, connect):
@@ -4563,7 +4611,7 @@ def test_a_helper_message_goes_to_the_phone_when_it_cant_be_said(brain, connect)
     serving(brain)
     connect(brain)
     bedroom = connected(brain)
-    brain._say_helper("kitchen", "I'm still looking into the disk.", "the disk")
+    brain._say_helper("kitchen", "I'm still looking into the disk.", None)
     assert brain.ntfy.sent == [("phone", "Helper", "I'm still looking into the disk.")]
     assert bedroom.announced == [] and bedroom.llm._notes == []
 

@@ -495,7 +495,8 @@ class Brain:
         # Jobs handed to the helper program, which it's watched for an answer to and said where they were
         # asked for. Its settings and key are read as they are now. Started by run().
         self.helper = Helper(lambda: self.config.section("helper"), lambda: os.getenv("HELPER_KEY"),
-                             self._say_helper, os.path.join(paths.DATA_DIR, "helper_jobs.json"))
+                             self._say_helper, os.path.join(paths.DATA_DIR, "helper_jobs.json"),
+                             ready=self._satellite_caught_up)
         # What it says by itself of a followed team's match, from that same reading. Started by run().
         self.football_watcher = self._make_football_watcher() if self.home else None
         # What SoulSync knows of what the user has listened to, kept as one snapshot which the voice tool
@@ -2471,31 +2472,41 @@ class Brain:
         """
         self._say_late(satellite, message, "A download message", "Music download")
 
-    def _say_helper(self, satellite: Optional[str], message: str, about: str) -> None:
+    def _say_helper(self, satellite: Optional[str], message: str, about: Optional[str]) -> None:
         """
         Says what the helper found, or that it's still looking, on the satellite which asked,
         as _say_download has a download said - at any hour, and to the phone (titled "Helper")
-        when it can't be said. Once it's said on a satellite, that session's Claude is told so,
-        and "tell me more" is about this. The answer isn't in the note, as a note heads the user's
-        own message and the answer may quote what somebody else wrote: Claude fetches it, marked
-        as quoted, from helper_jobs. Never raises.
+        when it can't be said. Once an ended job's answer is said on a satellite, that session's
+        Claude is told so, and "tell me more" is about this. The answer isn't in the note, as a note
+        heads the user's own message and the answer may quote what somebody else wrote: Claude
+        fetches it, marked as quoted, from helper_jobs. Nothing is noted for a message which isn't
+        an answer. Never raises, and never logs the helper's words.
 
         Args:
             satellite: The satellite which asked, or None for the default one.
             message: What to say, e.g. "About the backup sync: It failed because the PC was off."
-            about: What the job was about, in a few words.
+            about: What the job was about, in a few words, for an ended job; None for any other message.
         """
-        session = self._say_late(satellite, message, "A helper message", "Helper")
-        if session is None:
+        session = self._say_late(satellite, message, "A helper message", "Helper", log_message=False)
+        if session is None or about is None:
             return
         try:
-            session.llm.note(f"You have just told them what your helper found about {about or 'a job'}. "
-                             "helper_jobs has it, word for word.")
+            session.llm.note(f"You have just told them how your helper got on with {about or 'a job'}. "
+                             "helper_jobs has what it found, word for word.")
             session.intents.news_given()
         except Exception:
             logger.exception("A helper message couldn't be noted for Claude")
 
-    def _say_late(self, satellite: Optional[str], message: str, what: str, title: str) -> Optional[Session]:
+    def _satellite_caught_up(self, satellite: Optional[str]) -> bool:
+        """Whether a satellite can be spoken on - connected and caught up - or needs no waiting for (the phone)."""
+        if satellite == PHONE:
+            return True
+        name = satellite or self.default_satellite()
+        with self._lock:
+            return name in self._caught_up
+
+    def _say_late(self, satellite: Optional[str], message: str, what: str, title: str,
+                  log_message: bool = True) -> Optional[Session]:
         """
         Says what a job which took a while came to, as _say_download and _say_helper do: on the satellite
         which asked, with the announcement's sound at any hour, or else on the user's phone.
@@ -2506,6 +2517,7 @@ class Brain:
             message: What to say.
             what: What it is, as a log line begins with it, e.g. "A download message".
             title: What the phone's notification is titled.
+            log_message: False to keep the message out of the log, as words somebody else wrote are.
 
         Returns:
             The session it was said on, or None if it went to the phone, or nowhere.
@@ -2526,14 +2538,15 @@ class Brain:
         # Read once, so a topic cleared on the settings page meanwhile is never sent to as "".
         phone = self.ntfy.phone if self.ntfy else ""
         if not phone:
-            logger.warning(f"{what} had nowhere to go, with no phone topic for ntfy: {message}")
+            logger.warning(f"{what} had nowhere to go, with no phone topic for ntfy"
+                           + (f": {message}" if log_message else f", for the {satellite or 'default'} satellite"))
             return None
         try:
             self.ntfy.send_soon(phone, message, title=title)
         except Exception:
             # Its thread couldn't be started, most likely. Raised, it would end the
             # watch with a traceback instead.
-            logger.exception(f"{what} couldn't be sent to the phone: {message}")
+            logger.exception(f"{what} couldn't be sent to the phone" + (f": {message}" if log_message else ""))
         return None
 
     def _say_update(self, satellite: Optional[str], message: str) -> None:
