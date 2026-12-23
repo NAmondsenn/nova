@@ -303,7 +303,7 @@ def brain(tmp_path, monkeypatch, make_config):
                            session_for=lambda name: None, connected_sessions=lambda: [],
                            routines=Routines(path=str(tmp_path / "routines.json")), ntfy=None, weather=None,
                            batteries=None, lists=None, pc=None, registry=None, calendar=None, media=None,
-                           downloads=None, football=None, news=None, listening=None, wrapped_store=None, usage=None,
+                           downloads=None, football=None, news=None, listening=None, wrapped_store=None, usage=None, helper=None,
                            new_music_playlist=None,
                            approvals=None,
                            playlist_changes=None, journeys=None, last_change=LastChange(), find_my_rang=RangLately(),
@@ -8059,3 +8059,21 @@ def test_a_listen_noted_without_a_start_isnt_carried_but_stopped(connect, make_s
     assert wait_for(lambda: pi.messages("listen"))
     recording = pi.messages("listen")[0]["recording"]
     assert wait_for(lambda: any(message.get("recording") == recording for message in pi.messages("stop_listening")))
+
+
+def test_a_session_gives_claude_the_helper_only_while_one_is_set_up(brain, connect, make_session):
+    satellite, _ = connect()
+    names = lambda session: {tool["name"] for tool in session.actions.tool_schemas()}  # noqa: E731
+    without = make_session(satellite)
+    assert names(without) & {"hand_over", "helper_jobs", "stop_job"} == set()
+    assert "hand_over" not in without.llm._system_prompt()
+    # The brain's one helper, set up with an address and a key as the settings page does.
+    brain.helper = SimpleNamespace(set_up=True, can="")
+    other, _ = connect(name="kitchen", hostname="kitchen-pi.local")
+    session = make_session(other)
+    assert {"hand_over", "helper_jobs", "stop_job"} <= names(session)
+    assert "call hand_over rather than saying you can't." in session.llm._system_prompt()
+    # Its address removed, the next request has neither.
+    brain.helper.set_up = False
+    assert names(session) & {"hand_over", "helper_jobs", "stop_job"} == set()
+    assert "hand_over" not in session.llm._system_prompt()

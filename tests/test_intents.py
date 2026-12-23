@@ -1848,3 +1848,35 @@ def test_what_are_my_plans_is_the_calendars_question():
 
 def test_list_plans_is_only_the_whole_request():
     assert _talk("what plans do I have for the weekend") != [Action("list_plans")]
+
+
+# The helper's jobs are Claude's: no local rule takes them, whether or not one is set up (the intents never know).
+@pytest.mark.parametrize("said", ["Stop that job.", "Stop that job please.", "Never mind looking into that.",
+                                  "How's that job going?", "What did you find?", "How's the job market?",
+                                  "Tell me more about what you found."])
+@pytest.mark.parametrize("make", [
+    lambda: LocalIntents(),
+    lambda: LocalIntents(clock=SimpleNamespace(), home=HOME, ntfy=FakeNtfy(), music_playing=lambda: True,
+                         activities=lambda: WORK_AND_UNI),
+    lambda: LocalIntents(clock=SimpleNamespace(), home=HOME, ntfy=FakeNtfy(just_said=True),
+                         conversation=OpenConversation(lambda: {"enabled": True}), satellite="kitchen", plans_ready=lambda: True),
+])
+def test_what_is_said_of_the_helpers_jobs_is_left_to_claude(said, make):
+    assert make().match(said) is None
+
+
+def test_a_bare_stop_and_stop_the_music_still_pause_and_never_stop_a_job():
+    for said in ("Stop.", "Stop the music."):
+        assert _actions(said) == [Action("control_playback", {"action": "pause"})]
+
+
+def test_tell_me_more_after_a_helpers_answer_is_claudes_and_after_a_later_alert_is_the_alerts():
+    ntfy = FakeNtfy(just_said=True)
+    intents = LocalIntents(ntfy=ntfy)
+    assert intents.match("Tell me more.")["actions"][0].tool == "tell_me_more"
+    # What the helper found was said after that alert: more of it is for Claude, whose notes have it.
+    intents.news_given()
+    assert intents.match("Tell me more.") is None
+    # An alert said since is another one, asked about as ever.
+    ntfy.last_said = object()
+    assert intents.match("Tell me more.")["actions"][0].tool == "tell_me_more"

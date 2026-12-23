@@ -611,7 +611,7 @@ class Session:
                                       updater=lambda: {"success": True,
                                                        "message": brain.update.start(self.satellite.name)},
                                       # Why there's no music, if there isn't, from the settings as they are now.
-                                      no_music=lambda: why_no_music(config))
+                                      no_music=lambda: why_no_music(config), helper=brain.helper)
 
         # The everyday commands handled without Claude - see intents.py. The activities are
         # the calendars' names, so "when's gym tomorrow?" is heard once there's a Gym calendar.
@@ -649,7 +649,8 @@ class Session:
         self.llm = LLMHandler(config=config, tools=self.actions.tool_schemas(),
                               read_tools=self.actions.read_tools(), memory=brain.memory,
                               usage=brain.usage, open_conversation=brain.open_conversation,
-                              satellite=satellite.name, say_first=self._say_first, news=brain.news)
+                              satellite=satellite.name, say_first=self._say_first, news=brain.news,
+                              helper_set_up=lambda: bool(brain.helper and brain.helper.set_up))
 
         # How each thing the user says is answered - everything between hearing it and
         # saying the reply. See conversation.py.

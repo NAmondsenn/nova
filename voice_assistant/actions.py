@@ -35,6 +35,7 @@ from voice_assistant.football_words import describe as describe_football
 from voice_assistant.listening_words import describe as describe_listening
 from voice_assistant.wrapped import describe as describe_wrapped
 from voice_assistant.google_calendar import named_by_address
+from voice_assistant.helper import MOST_ABOUT, MOST_JOB
 from voice_assistant.home_assistant import CANT_REACH, SET_UP as SET_UP_HOME, HomeAssistant, NotAllowed
 from voice_assistant.lists import NO_ANSWER, names_list
 from voice_assistant.music import NOT_CHOSEN, SET_UP_NAVIDROME
@@ -95,7 +96,11 @@ UNAVAILABLE = {
     "think_harder": "I can't move up to the bigger model right now.",
     # Nothing to start an update with, as in a test or a brain without one.
     "updater": f"I started without a way to update. {RESTART}",
+    "helper": "I haven't got a helper set up. Add its address on the settings page, under Helper.",
 }
+
+# What a job handed to the helper may be: the kinds it is told of, in this order.
+JOB_KINDS = ("look", "change", "other")
 
 # What's said of plans while the vault is set up but they're switched off - see _plans_unready.
 PLANS_OFF = "Writing up plans is switched off on the settings page, under Plans."
@@ -557,7 +562,7 @@ class ActionExecutor:
                  muted: Callable[[], bool] = lambda: False, converses: Callable[[], bool] = lambda: True,
                  noted: Optional[Callable[[str], None]] = None,
                  updater: Optional[Callable[[], Dict]] = None, plans=None,
-                 no_music: Optional[Callable[[], str]] = None):
+                 no_music: Optional[Callable[[], str]] = None, helper=None):
         """
         Args:
             music: The music player - SpotifyController - or None if there isn't one.
@@ -655,6 +660,8 @@ class ActionExecutor:
                 message - see BrainUpdate.start - or None if there is no way to update.
             no_music: Why there's no music player, to say when music is asked for without one - see
                 music.why_no_music - or None for UNAVAILABLE's sentence.
+            helper: The brain's Helper, which jobs are handed to and its findings read from, or None for none.
+                Its tools are only offered while it has an address and a key - see Helper.set_up.
         """
         self.music = music
         self.clock = clock
@@ -698,6 +705,7 @@ class ActionExecutor:
         self.noted = noted
         self.updater = updater
         self.plans = plans
+        self.helper = helper
         self.no_music = no_music
         # Which open conversation the turn being answered was heard in, as OpenConversation numbers them,
         # while the session answers one of a conversation's (see Session._reply_to): what the turn asks
@@ -777,7 +785,8 @@ class ActionExecutor:
         if self.memory is not None and self.memory.full():
             done = done + ["remember"]
         return [{"name": name,
-                 "description": (method.tool["description"] + (self._activities_told() if name == "get_activity" else "")
+                 "description": (self._described(method)
+                                 + (self._activities_told() if name == "get_activity" else "")
                                  + (self._teams_told() if name == "get_football" else "")
                                  + (self._find_my_told() if name == "find_device" else "")),
                  "input_schema": {"type": "object", "properties": method.tool["parameters"],
@@ -826,6 +835,28 @@ class ActionExecutor:
         if not names:
             return ""
         return f" The user follows: {names[0] if len(names) == 1 else ', '.join(names[:-1]) + ' and ' + names[-1]}."
+
+    def _described(self, method: Callable) -> str:
+        """A tool's description, with what the helper can do put where hand_over has room for it."""
+        description = method.tool["description"]
+        return description.replace("{can}", self._helper_can_told()) if "{can}" in description else description
+
+    def _helper_can_told(self) -> str:
+        """
+        What the helper can do now, for hand_over's description, as it last said - or, before it has answered,
+        that it can look into things and nothing else. The helper's text is kept as it is while it doesn't
+        change, so the tools, and the API's cache of them, don't change from one request to the next. Never
+        raises, as it's read with every request to Claude.
+        """
+        try:
+            can = self.helper.can
+        except Exception:
+            logger.exception("What the helper can do couldn't be read for Claude")
+            can = ""
+        can = can.strip() if isinstance(can, str) else ""
+        if not can:
+            return "look into things, and nothing else."
+        return can if can[-1] in ".!?" else can + "."
 
     def _find_my_told(self) -> str:
         """
@@ -915,6 +946,9 @@ class ActionExecutor:
         if name == "computer_mic":
             # Only at a computer which said it can reach Windows' volume, whatever it opens.
             return self.computer is not None and self.computer.has_microphone()
+        if name == "helper":
+            # With an address and a key, whatever else it has: without them nothing could be handed over.
+            return self.helper is not None and bool(self.helper.set_up)
         part = getattr(self, name)
         if name == "conversation":
             return part is not None and self.satellite is not None and part.enabled and self.converses()
@@ -3651,6 +3685,58 @@ class ActionExecutor:
     )
     def tell_me_more(self):
         return self.ntfy.tell_more()
+
+    # The helper
+
+    # What's said is the helper's own words - see Helper.hand_over - so Claude is only to say 'Okay.'.
+    @tool(
+        "Hand a job to your helper, who looks into it for a minute or more and gives you the answer to tell the "
+        "user. Use it whenever none of your other tools can find something out, or it takes several steps, such as "
+        "why something isn't working. What it can do now: {can} Never tell the user you can't do or check something "
+        "without calling this first. Not for what another tool gives, for facts or news on the web, which are "
+        "look_up's, or for chat. What happens next is said for you, so just reply 'Okay.'",
+        needs="helper",
+        not_in_routines="A routine can't hand over a job.",
+        required=["job", "kind"],
+        job={"type": "string", "description": "The whole job, in the user's words."},
+        kind={"type": "string", "enum": list(JOB_KINDS),
+              "description": "look if it only needs finding out, change if anything would be changed, restarted, "
+                             "installed, deleted or sent, other if it isn't something the helper can do now."},
+        about={"type": "string", "description": "What it's about in a few words, as you'd say it: 'the backup sync'."},
+        background={"type": "string", "description": "Anything said just before which the helper needs, or nothing."},
+    )
+    def hand_over(self, job=None, kind=None, about=None, background=None):
+        # Claude's own arguments, whatever their type: each is checked, as the helper's own limits are the contract's.
+        if not isinstance(job, str) or not job.strip():
+            return {"success": False, "message": "I didn't catch what to look into."}
+        if kind not in JOB_KINDS:
+            return {"success": False, "message": "I didn't catch whether that's for looking into or changing."}
+        if about is not None and not isinstance(about, str) or background is not None and not isinstance(background, str):
+            return {"success": False, "message": "I didn't catch what that job's about."}
+        about, background = about or "", background or ""
+        if len(job) > MOST_JOB or len(background) > MOST_JOB or len(about) > MOST_ABOUT:
+            return {"success": False, "message": "That job is too long. Put it in fewer words."}
+        return self.helper.hand_over(job, about, kind, background, self.satellite)
+
+    # Only ever read, by Claude, to answer from - Helper.describe quotes what the helper wrote, which isn't the
+    # user's, and says so at its head.
+    @tool(
+        "Read what your helper found and how its jobs are going, for 'what did you find?', 'how's that job going?', "
+        "and 'tell me more' or any question about something it found.",
+        needs="helper",
+        reads=True,
+    )
+    def helper_jobs(self):
+        return self.helper.describe()
+
+    @tool(
+        "Stop the job your helper is doing now, for 'stop that job' or 'never mind looking into that'. Not for "
+        "music, timers or anything else. It's said for you, so just reply 'Okay.'",
+        needs="helper",
+        changes=False,
+    )
+    def stop_job(self):
+        return self.helper.stop_latest()
 
     # Undoing
 

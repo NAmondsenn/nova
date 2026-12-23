@@ -171,6 +171,10 @@ HELD_PROMPT = (
     "left: begin with it."
 )
 
+# What Claude is told about the helper, after what it's told of look_up, while one is set up.
+HELPER_PROMPT = ("When something the user wants needs looking into and none of your tools does it, call hand_over "
+                 "rather than saying you can't.")
+
 # What look_up is answered with, once the search is attached.
 SEARCH_NOW = "You can search the web now. Search for it, then answer."
 
@@ -327,7 +331,8 @@ class LLMHandler:
                  temperature=None, history_length=None, assistant_name=None, tools=None, memory=None,
                  read_tools: Sequence[str] = (), usage: Optional[UsageLog] = None,
                  open_conversation: Optional[OpenConversation] = None, satellite: Optional[str] = None,
-                 say_first: Optional[Callable[[str], None]] = None, news: Optional[News] = None):
+                 say_first: Optional[Callable[[str], None]] = None, news: Optional[News] = None,
+                 helper_set_up: Callable[[], bool] = lambda: False):
         """
         Each argument left out comes from config.yaml.
 
@@ -354,6 +359,8 @@ class LLMHandler:
                 "Let me check." before one which searches the web.
             news: The brain's News, for the sites the news about something is searched for on, or
                 None for any site.
+            helper_set_up: Whether a helper has an address and a key, read at each request: only then is Claude
+                told to hand a job over.
         """
         # Pulls llm, conversation, assistant and web_search sections from config.yaml
         llm_config = config.section("llm") if config else {}
@@ -419,6 +426,7 @@ class LLMHandler:
         self.satellite = satellite
         self.say_first = say_first
         self.news = news
+        self.helper_set_up = helper_set_up
         # Whether a conversation was on here when the history was last used or added to, to
         # notice that it's ended - see _settle_history.
         self._was_talking = False
@@ -862,7 +870,18 @@ class LLMHandler:
             "don't recognise something the user mentions, call look_up: never say you can't check, and never "
             "give something as current from memory."
         )
+        # Only with a helper to hand to, so for everybody else the instructions are as they were.
+        if self._helper_set_up():
+            system_prompt += " " + HELPER_PROMPT
         return system_prompt
+
+    def _helper_set_up(self) -> bool:
+        """Whether there's a helper to hand a job to now. A fault in asking leaves it out, as it's read with every request."""
+        try:
+            return bool(self.helper_set_up())
+        except Exception:
+            logger.exception("Whether the helper is set up couldn't be read")
+            return False
 
     @staticmethod
     def _situation(now: datetime, context: Optional[str], lights: Optional[str] = None,

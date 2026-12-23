@@ -2964,3 +2964,40 @@ def test_the_prompt_offers_to_write_up_a_plan_once():
     prompt = llm_module.CONVERSATION_PROMPT
     assert prompt.endswith("If the write_up_plan tool is offered and a plan has taken shape in the talk, offer "
                            "once to write it up; if they say no, don't offer again.")
+
+
+# The helper
+
+LOOK_UP_LINES = (
+    "Your training data has a cutoff, so what you know may be out of date. When that matters, or you don't recognise "
+    "something the user mentions, call look_up: never say you can't check, and never give something as current from "
+    "memory.")
+HAND_OVER_LINE = (
+    "When something the user wants needs looking into and none of your tools does it, call hand_over rather than "
+    "saying you can't.")
+
+
+def test_claude_is_told_to_hand_a_job_over_only_while_the_helper_is_set_up():
+    on = {"set_up": False}
+    llm = LLMHandler(api_key=None, helper_set_up=lambda: on["set_up"])
+    without = llm._system_prompt()
+    assert without.endswith(LOOK_UP_LINES) and "hand_over" not in without and "helper" not in without
+    # Read at each request, so an address saved on the settings page is used by the next.
+    on["set_up"] = True
+    told = llm._system_prompt()
+    assert told.endswith(LOOK_UP_LINES + " " + HAND_OVER_LINE)
+    assert told.startswith(without[:-len(LOOK_UP_LINES)]) and told == llm._system_prompt()
+    on["set_up"] = False
+    assert llm._system_prompt() == without
+
+
+def test_without_a_helper_given_the_prompt_is_the_old_one():
+    assert LLMHandler(api_key=None)._system_prompt().endswith(LOOK_UP_LINES)
+    assert "hand_over" not in LLMHandler(api_key=None)._system_prompt()
+
+
+def test_a_fault_in_asking_whether_the_helper_is_set_up_leaves_the_prompt_as_it_was():
+    def broken():
+        raise RuntimeError("settings unreadable")
+
+    assert LLMHandler(api_key=None, helper_set_up=broken)._system_prompt().endswith(LOOK_UP_LINES)

@@ -61,6 +61,10 @@ POWER_TOOLS = ("pc_power", "press_pc_button", "mac_power", "offer_pc_power")
 # listening for the answer, as a routine may run by itself.
 OFFER_NOT_IN_A_ROUTINE = "A routine can't stop to ask, so the PC was left as it was."
 
+# Said for a second job handed to the helper in one turn, which it looks into one at a time: Claude is told so in
+# the tool's answer kept in its history, and puts what's wanted in one job.
+ONE_JOB_A_TURN = "One job is already on its way: put everything in one job."
+
 # Said for an action which raised - see Conversation._execute.
 COULDNT_DO = "I couldn't do that."
 
@@ -712,11 +716,23 @@ class Conversation:
         # to have landed first.
         self.music.wait()
         refused = ActionExecutor.routine_refusals() if in_routine else {}
-        return [ActionResult(False, refused[action.tool]) if action.tool in refused
-                else ActionResult(False, POWER_NOT_IN_A_ROUTINE) if in_routine and _power(action)
-                else ActionResult(False, OFFER_NOT_IN_A_ROUTINE) if in_routine and action.tool == "offer_pc_power"
-                else self._execute(action)
-                for action in actions]
+        results = []
+        handed_over = False
+        for action in actions:
+            if action.tool in refused:
+                result = ActionResult(False, refused[action.tool])
+            elif in_routine and _power(action):
+                result = ActionResult(False, POWER_NOT_IN_A_ROUTINE)
+            elif in_routine and action.tool == "offer_pc_power":
+                result = ActionResult(False, OFFER_NOT_IN_A_ROUTINE)
+            elif action.tool == "hand_over" and handed_over:
+                # The helper looks into one job at a time: two said together are better put as one.
+                result = ActionResult(False, ONE_JOB_A_TURN)
+            else:
+                result = self._execute(action)
+                handed_over = handed_over or action.tool == "hand_over" and result.ok
+            results.append(result)
+        return results
 
     def _execute(self, action: Action) -> ActionResult:
         """

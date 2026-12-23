@@ -1419,6 +1419,45 @@ def test_a_routines_step_never_starts_a_conversation():
     assert actions.run == ["start_conversation"]
 
 
+def test_a_routines_step_never_hands_a_job_over():
+    # Only a routine's steps run Claude's tools with nobody speaking: plans are written up by a client with no tools.
+    llm = FakeLLM(_answer("Okay.", Action("hand_over", {"job": "why did the backup fail", "kind": "look"})),
+                  _answer("It's sunny."))
+    actions = FakeActions()
+    routine = {"name": "Check", "phrases": ["check"], "steps": ["find out why the backup failed", "what's the weather"]}
+    reply = _conversation(llm=llm, actions=actions, routines=FakeRoutines(routine)).handle("check")
+    assert actions.run == []
+    assert reply.say == "A routine can't hand over a job. It's sunny."
+    _conversation(llm=FakeLLM(_answer("Okay.", Action("hand_over", {"job": "why", "kind": "look"}))),
+                  actions=actions).handle("find out why the backup failed")
+    assert actions.run == ["hand_over"]
+
+
+def test_a_lamp_and_a_job_in_one_turn_do_the_lamp_once_and_hand_over_once_and_say_both_in_order():
+    llm = FakeLLM(_answer("Okay.", Action("control_lights", {"state": "off"}),
+                          Action("hand_over", {"job": "why the backup failed", "kind": "look"})))
+    actions = FakeActions({"control_lights": ActionResult(True, "The lamp's off."),
+                           "hand_over": ActionResult(True, "I'll look into it.")})
+    reply = _conversation(llm=llm, actions=actions).handle("turn the lamp off and find out why the backup failed")
+    assert actions.run == ["control_lights", "hand_over"]
+    assert reply.say == "The lamp's off. I'll look into it."
+
+
+def test_a_second_job_in_the_same_turn_is_refused_with_the_first_on_its_way():
+    first = Action("hand_over", {"job": "why the backup failed", "kind": "look"})
+    second = Action("hand_over", {"job": "and why the lab is slow", "kind": "look"})
+    llm = FakeLLM(_answer("Okay.", first, second))
+    actions = FakeActions({"hand_over": ActionResult(True, "I'll look into it.")})
+    conversation = _conversation(llm=llm, actions=actions)
+    reply = conversation.handle("find out why the backup failed and why the lab is slow")
+    assert actions.run == ["hand_over"]
+    assert reply.say == "I'll look into it. One job is already on its way: put everything in one job."
+    # The next turn is a turn of its own.
+    conversation.llm.replies.append(_answer("Okay.", first))
+    conversation.handle("and again")
+    assert actions.run == ["hand_over", "hand_over"]
+
+
 # Asking before shutting the PC down
 
 class FakePCHome:
