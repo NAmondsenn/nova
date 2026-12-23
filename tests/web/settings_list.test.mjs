@@ -64,7 +64,7 @@ test("the groups and sections are in the contract's order", () => {
   assert.equal(List.GROUPS.map((group) => `${group.id}:${group.name}`).join(" "), "now:Now home:Home daily:Daily nova:Nova");
   assert.equal(
     List.SECTIONS.map((section) => section.id).join(" "),
-    "status music clock devices batteries displays journeys football news calendars routines satellites setup approvals updates sound claude conversation plans notifications memory keys else",
+    "status music clock devices batteries displays journeys football news calendars routines satellites setup approvals updates sound claude helper conversation plans notifications memory keys else",
   );
   const section = (id) => List.SECTIONS.find((one) => one.id === id);
   assert.equal(section("status").name, "Status");
@@ -333,6 +333,20 @@ test("the Claude line says whether web search is on", () => {
   assert.equal(said("claude", { webSearch: true }), "Web search on");
   assert.equal(said("claude", { webSearch: false }), "Web search off");
   assert.equal(said("claude", { webSearch: null }), "");
+});
+
+test("the Helper section comes straight after Claude's and holds the helper's settings", () => {
+  const ids = List.SECTIONS.map((section) => section.id);
+  assert.equal(ids[ids.indexOf("claude") + 1], "helper");
+  assert.equal(List.SECTIONS.find((one) => one.id === "helper").group, "nova");
+  for (const key of ["helper.url", "helper.job_limit", "helper.day_limit"]) assert.equal(List.sectionOf(key), "helper");
+});
+
+test("the Helper line is Working, Can't reach it as a warning, or Not set up", () => {
+  assert.deepEqual(line("helper", { helper: { stands: "working" } }), { text: "Working", warn: false });
+  assert.deepEqual(line("helper", { helper: { stands: "unreachable" } }), { text: "Can't reach it", warn: true });
+  assert.deepEqual(line("helper", { helper: { stands: "notSetUp" } }), { text: "Not set up", warn: false });
+  assert.equal(said("helper", { helper: null }), "");
 });
 
 test("the Plans line says whether plans reach the vault", () => {

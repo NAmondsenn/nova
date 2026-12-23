@@ -2780,6 +2780,8 @@ p.login { color: var(--moon); }
   text-wrap: balance;
 }
 
+.wrapped-link .about.warn { color: var(--ember); }
+
 .wrapped-link .button { text-decoration: none; }
 
 /* What is said in place of the music on an install with no player yet comes straight after the

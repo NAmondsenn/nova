@@ -105,7 +105,7 @@ function descendants(node) {
 }
 
 const SECTION_IDS = ["status", "music", "clock", "devices", "batteries", "displays", "journeys", "football", "news",
-                     "calendars", "routines", "satellites", "setup", "approvals", "updates", "sound", "claude", "conversation", "plans", "notifications", "memory", "keys",
+                     "calendars", "routines", "satellites", "setup", "approvals", "updates", "sound", "claude", "helper", "conversation", "plans", "notifications", "memory", "keys",
                      "else"];
 
 // What /api/state says, with nothing in it.

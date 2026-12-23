@@ -545,6 +545,19 @@
           <div class="settings-of" data-settings="claude" hidden></div>
         </section>
 
+        <section id="section-helper" data-section="helper" aria-labelledby="helper-title">
+          <h2 class="heading" id="helper-title" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-server"></use></svg>Helper</h2>
+          <p class="panel note awaiting" id="helper-awaiting" hidden></p>
+          <!-- The Jobs page (jobs.html): what the helper has looked into, step by step, and what it cost. -->
+          <div class="panel wrapped-link">
+            <p class="about" id="helper-status">Asking...</p>
+            <a class="button quiet" href="/jobs">Open the jobs</a>
+          </div>
+          <div class="keys" id="helper-key"></div>
+          <p class="hint">The helper is a separate program Nova hands a job to when she has no tool for it. It only looks, and answers minutes later. Its key is saved on Nova and never shown again; a new one is used once Nova restarts.</p>
+          <div class="settings-of" data-settings="helper" hidden></div>
+        </section>
+
         <section id="section-conversation" data-section="conversation" aria-labelledby="conversation-title">
           <h2 class="heading" id="conversation-title" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-voice"></use></svg>Conversation</h2>
           <p class="panel note awaiting" id="conversation-awaiting" hidden></p>

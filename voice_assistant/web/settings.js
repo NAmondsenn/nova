@@ -31,6 +31,8 @@ const BATTERIES_EVERY = 60000;
 // The followed teams change only when one is followed or removed, here or in Home
 // Assistant, and every look asks it, so once a minute too.
 const FOOTBALL_EVERY = 60000;
+// How often the Helper section asks how the helper is, and what it has spent today.
+const HELPER_EVERY = 30000;
 
 // How long after a team is followed or removed the teams are asked for again, in
 // milliseconds: Home Assistant runs its sensor again within about five seconds of its box
@@ -168,7 +170,7 @@ const AWAITED = {
     { list: "own-routines", hides: ["new-routine"] },
     { list: "updates-machines", hides: ["update-now"] },
     // The sections which hold only settings.
-    ...["journeys", "news", "claude", "conversation", "plans", "notifications", "else"].map((id) => ({ note: `${id}-awaiting` })),
+    ...["journeys", "news", "claude", "helper", "conversation", "plans", "notifications", "else"].map((id) => ({ note: `${id}-awaiting` })),
   ],
   music: [{ note: "music-awaiting", hides: ["music"] }],
   clean: [{ note: "clean-awaiting", shows: ["clean-title"] }],
@@ -309,6 +311,9 @@ let batteries = null;
 
 // What /api/football last said.
 let football = null;
+// What /api/jobs last said, for the Helper section: whether the helper is set up and answering, and what it
+// has spent today. The jobs themselves are the Jobs page's.
+let helper = null;
 // What /api/clean last said.
 let cleanSongs = null;
 
@@ -345,7 +350,7 @@ const lastSaid = new Set();
 
 // Whether the last try of each of the other loads worked. Several swallow a failure and keep
 // what they held before it, which is then from the past.
-const worked = { music: false, home: false, batteries: false, football: false, calendars: false, approvals: false };
+const worked = { music: false, home: false, batteries: false, football: false, helper: false, calendars: false, approvals: false };
 
 // Each part of the page's first answer, by the part, as AWAITED has them: true once one has come and the
 // part has been drawn from it, false while its last look failed before then, "asking" while one is awaited.
@@ -734,6 +739,7 @@ async function load() {
                              satellites.map((satellite) => [satellite.name, spokenOf(satellite), satellite.default])],
     () => showDisplays(state.displays.list));
   drawIfChanged("keys", state.keys, showKeys);
+  drawIfChanged("helper-key", state.keys, showHelperKey);
   drawIfChanged("updates", state.updates, showUpdates);
   showUpdateBrings(((state.settings || []).find((one) => one.key === "updates.follow") || {}).value);
   drawIfChanged("settings", state.settings, showSettings);
@@ -1052,6 +1058,7 @@ async function live() {
     loadHome();
     loadBatteries();
     loadFootball();
+    loadHelper();
     loadClean();
     loadCalendars();
     loadHomeChoices();
@@ -3747,6 +3754,53 @@ function cleanRow(song, kind) {
   return row;
 }
 
+// The helper
+
+// How the helper stands, in the words the Helper section and its row both use.
+const HELPER_WORDS = { working: "Working", unreachable: "Can't reach it", notSetUp: "Not set up" };
+
+// Asks how the helper is - set up, and answering - and what it has spent today. A separate ask from the
+// state's, which never waits on the helper: its answer can take a few seconds when the helper is down.
+async function loadHelper() {
+  try {
+    const response = answered(await fetchWithin("/api/jobs"));
+    if (!response.ok) {
+      noted("helper", false);
+      return;
+    }
+    helper = await response.json();
+  } catch (error) {
+    noted("helper", false);
+    return;
+  }
+  showHelper(helper);
+  noted("helper", true);
+}
+
+// Which of the three words the helper's answer is.
+function helperStands(said) {
+  if (!said || said.set_up === false) return "notSetUp";
+  return said.reachable === false ? "unreachable" : "working";
+}
+
+// What the Helper section says over its settings: how it stands and, when it answers, what it has spent today.
+function showHelper(said) {
+  const stands = helperStands(said);
+  const spent = stands === "working" && Number.isFinite(said.spent_today) ? ` · spent ${poundsSaid(said.spent_today)} today` : "";
+  drawIfChanged("helper", [stands, spent], () => {
+    const line = document.getElementById("helper-status");
+    line.textContent = `${HELPER_WORDS[stands]}${spent}`;
+    line.classList.toggle("warn", stands === "unreachable");
+  });
+}
+
+// Pounds as the Jobs page says them: pence under a pound, and "under 1p" for less than a penny.
+function poundsSaid(pounds) {
+  if (!(pounds > 0)) return "0p";
+  if (pounds < 0.01) return "under 1p";
+  return pounds < 1 ? `${Math.round(pounds * 100)}p` : `£${pounds.toFixed(2)}`;
+}
+
 // Football
 
 async function loadFootball() {
@@ -4169,11 +4223,20 @@ function showMemories(memories, most) {
     ...(rows.length ? rows : [emptyRow("Nothing yet. Tell Nova something about yourself and it'll remember.")]));
 }
 
+// The helper's own key, which is in the Helper section with its address and not under Keys.
+const HELPER_KEY = "HELPER_KEY";
+
 function showKeys(keys) {
   const shown = document.getElementById("keys");
   // Not while a key's being put in.
   if (shown.querySelector(".key.open")) return false;
-  shown.replaceChildren(...keys.map(keyTile));
+  shown.replaceChildren(...keys.filter((key) => key.name !== HELPER_KEY).map(keyTile));
+}
+
+function showHelperKey(keys) {
+  const shown = document.getElementById("helper-key");
+  if (shown.querySelector(".key.open")) return false;
+  shown.replaceChildren(...keys.filter((key) => key.name === HELPER_KEY).map(keyTile));
 }
 
 // A key, and whether it's set. The field for a new one only opens when it's asked
@@ -4787,6 +4850,7 @@ function currentView() {
     journeys: journeys && Number.isFinite(journeys.requests) && Number.isFinite(journeys.cap)
       ? { requests: journeys.requests, cap: journeys.cap } : null,
     football: had("football") && football && football.available ? { teams: football.teams.length } : null,
+    helper: had("helper") && helper ? { stands: helperStands(helper) } : null,
     google: had("calendars") && calendars ? (!calendars.available ? "off" : calendars.signed_in ? "in" : "out") : null,
     spotify: had("music") && music ? (!music.spotify ? "off" : music.spotify.signed_in ? "in" : "out") : null,
     routines: state ? state.routines.length : null,
@@ -5426,6 +5490,7 @@ document.addEventListener("DOMContentLoaded", () => {
   every(HOME_EVERY, loadHome);
   every(BATTERIES_EVERY, loadBatteries);
   every(FOOTBALL_EVERY, loadFootball);
+  every(HELPER_EVERY, loadHelper);
   every(cleanEvery, loadClean);
   every(CALENDARS_EVERY, loadCalendars);
   every(HOME_CHOICES_EVERY, loadHomeChoices);

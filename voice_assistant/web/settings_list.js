@@ -41,6 +41,7 @@
     // Claude's own two settings of a thread's length are named in full, as the rest of "conversation." is the
     // Conversation section's, which comes after.
     { id: "claude", name: "Claude", group: "nova", icon: "i-reply", starts: ["web_search.", "conversation.history_length", "conversation.history_max_age", "usage."] },
+    { id: "helper", name: "Helper", group: "nova", icon: "i-server", starts: ["helper."] },
     { id: "conversation", name: "Conversation", group: "nova", icon: "i-voice", starts: ["conversation."] },
     { id: "plans", name: "Plans", group: "nova", icon: "i-note", starts: ["plans."] },
     { id: "notifications", name: "Notifications", group: "nova", icon: "i-bell", starts: ["ntfy."] },
@@ -247,6 +248,14 @@
     claude: (view) => {
       if (view.webSearch == null) return { text: "" };
       return { text: view.webSearch ? "Web search on" : "Web search off" };
+    },
+    // How the helper stands, in the words the section says it in - a warning while it is set up but not answering.
+    helper: (view) => {
+      const helper = view.helper;
+      if (!helper) return { text: "" };
+      if (helper.stands === "notSetUp") return { text: "Not set up" };
+      if (helper.stands === "unreachable") return { text: "Can't reach it", warn: true };
+      return { text: "Working" };
     },
     // Whether conversations can be started and, if they can, what cuts in on a reply, in the words the choice
     // itself is shown in on the page ("Your voice, with headphones").

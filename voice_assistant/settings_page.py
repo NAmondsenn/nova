@@ -284,6 +284,11 @@ EDITABLE = [
     ("usage", "bigger_input_price", "The planning model's price per million input tokens, in dollars", "now"),
     ("usage", "bigger_output_price", "The planning model's price per million output tokens, in dollars", "now"),
     ("usage", "search_price", "Claude's price per 1,000 web searches, in dollars", "now"),
+    # Read at each request to the helper and each job handed over - see helper.py. Raising a limit needs an
+    # approval, as an approvals setting does - see _approve_raises.
+    ("helper", "url", "The helper's address", "now"),
+    ("helper", "job_limit", "Most one job may cost, in dollars", "now"),
+    ("helper", "day_limit", "Most your helper may spend in a day, in dollars", "now"),
     ("wrapped", "enabled", "Make a Wrapped of your listening", "now"),
     ("wrapped", "monthly", "A smaller one each month", "now"),
     ("wrapped", "yearly_month", "Month the yearly one is ready, on the 1st", "now"),
@@ -305,6 +310,7 @@ HELP = {
     ("clean_check", "enabled"): "Sends each song's artist and title to Deezer and LRCLIB",
     ("computer", "home_network"): "Blank for the brain's own",
     ("news", "sites"): "Blank for any site; some, such as the BBC, don't allow it",
+    ("helper", "url"): "Blank for no helper",
     ("web_search", "enabled"): "About a penny a search",
     ("thresholds", "voice_check"): "0 for no check",
     ("updates", "follow"): "Every change brings work in progress too",
@@ -343,7 +349,8 @@ KEYS = [("ANTHROPIC_API_KEY", "Claude"), ("HA_TOKEN", "Home Assistant (an admini
         # No secret, but read from the keys file as they are, where set-up writes it: without a tile a brain
         # set up by hand could only be given it by editing that file.
         ("SPOTIFY_REDIRECT_URI", "Spotify redirect address"),
-        ("GOOGLE_CLIENT_ID", "Google client ID"), ("GOOGLE_CLIENT_SECRET", "Google client secret")]
+        ("GOOGLE_CLIENT_ID", "Google client ID"), ("GOOGLE_CLIENT_SECRET", "Google client secret"),
+        ("HELPER_KEY", "Your helper")]
 OLDER_NAMES = {"ANTHROPIC_API_KEY": ["Claude_API_Key"]}
 # The keys which are addresses: where Spotify sends a sign-in back to. Through NPM, where the page's
 # password is the only proof, one is no more changed than a server's address is - see SERVER_ADDRESSES.
@@ -503,7 +510,11 @@ SERVER_ADDRESSES = {
     ("mqtt", "port"): ("MQTT's", ("MQTT_PASSWORD",)),
     # Also the phone's route, refused through NPM as that.
     ("ntfy", "url"): ("ntfy's", ("NTFY_TOKEN",)),
+    ("helper", "url"): ("The helper's", ("HELPER_KEY",)),
 }
+# The helper's two limits on what it may spend: raising either needs an approval, as raising an approvals
+# setting does, as each loosens what the helper is held to. Lowering one is free.
+HELPER_LIMITS = (("helper", "job_limit"), ("helper", "day_limit"))
 # The plans vault's git address: no key goes there, but the vault's copy does, history and all,
 # so through NPM it's refused with the server addresses.
 VAULT_ADDRESS = ("plans", "repository")
@@ -2401,7 +2412,8 @@ class SettingsPage:
         """
         Asks for approval of each approval setting raised above the one running - a
         longer trust window or wait, or more albums before a download is big - as each
-        loosens what approval guards, and of a change to the phone's ntfy topic or
+        loosens what approval guards, and of each of the helper's two spending limits
+        (HELPER_LIMITS), which loosen what the helper is held to, and of a change to the phone's ntfy topic or
         server, which could send his requests where he'd never see them. Lowering one
         tightens it, so is free; and so is any change while no way to approve is set up,
         or approvals could never be set up. With one set up but none reachable now, a
@@ -2423,7 +2435,7 @@ class SettingsPage:
                 if str(given if given is not None else "").strip() != str(running if running is not None else "").strip():
                     rerouted.append(label)
                 continue
-            if section != "approvals":
+            if section != "approvals" and (section, name) not in HELPER_LIMITS:
                 continue
             default = self.defaults[section][name]
             try:

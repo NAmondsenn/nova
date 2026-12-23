@@ -1,0 +1,71 @@
+// The settings page's Helper section: how the helper stands and what it has spent today, its key's tile, and the
+// way to the Jobs page - see voice_assistant/web/settings.js, settings.html and settings_standin.mjs.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { HTML, STATE, page } from "./settings_standin.mjs";
+
+const KEYS = [{ name: "ANTHROPIC_API_KEY", label: "Claude", set: true }, { name: "HELPER_KEY", label: "Your helper", set: false }];
+
+async function withHelper(said, keys = KEYS) {
+  const shown = page({ answers: { "/api/state": { ...STATE, keys }, "/api/jobs": said } });
+  await shown.context.load();
+  await shown.context.loadHelper();
+  return shown;
+}
+
+const reaching = (more = {}) => ({ set_up: true, reachable: true, jobs: [], spent_today: 0.45, spent_week: 2, ...more });
+
+test("the Helper section says Working with what it has spent today", async () => {
+  const shown = await withHelper(reaching());
+  assert.equal(shown.node("helper-status").textContent, "Working · spent 45p today");
+  assert.equal(shown.node("helper-status").classes.has("warn"), false);
+});
+
+test("what was spent is said in pence, under 1p, or pounds", async () => {
+  for (const [spent, words] of [[0, "0p"], [0.004, "under 1p"], [1.5, "£1.50"]]) {
+    const shown = await withHelper(reaching({ spent_today: spent }));
+    assert.equal(shown.node("helper-status").textContent, `Working · spent ${words} today`);
+  }
+});
+
+test("a helper which is set up but not answering says Can't reach it, as a warning, with no sum", async () => {
+  const shown = await withHelper(reaching({ reachable: false, spent_today: 0 }));
+  assert.equal(shown.node("helper-status").textContent, "Can't reach it");
+  assert.equal(shown.node("helper-status").classes.has("warn"), true);
+});
+
+test("a helper with no address or key says Not set up", async () => {
+  const shown = await withHelper({ set_up: false, reachable: false, jobs: [], spent_today: 0, spent_week: 0 });
+  assert.equal(shown.node("helper-status").textContent, "Not set up");
+});
+
+test("the helper's key has its tile in the Helper section, and not under Keys", async () => {
+  const shown = await withHelper(reaching());
+  const tiles = (id) => shown.node(id).children.map((one) => one.querySelector("label").textContent);
+  assert.deepEqual(tiles("helper-key"), ["Your helper"]);
+  assert.deepEqual(tiles("keys"), ["Claude"]);
+  const tile = shown.node("helper-key").children[0];
+  assert.equal(tile.querySelector(".state").textContent, "Not set");
+  await shown.click(tile.querySelectorAll("button")[0]);
+  shown.input(tile.querySelector("input"), "made-up-helper-key");
+  await shown.submit(tile);
+  assert.equal(shown.sentTo("/api/keys").map((one) => `${one.name}=${one.value}`).join("|"), "HELPER_KEY=made-up-helper-key");
+  assert.equal(shown.holds("made-up-helper-key"), false);
+});
+
+test("the Helper list row follows how the helper stands, and the row is not there before it has answered", async () => {
+  const shown = page({ answers: { "/api/state": { ...STATE, keys: KEYS }, "/api/jobs": reaching() } });
+  await shown.context.load();
+  assert.equal(shown.get("currentView().helper"), null);
+  await shown.context.loadHelper();
+  assert.equal(shown.get("currentView().helper.stands"), "working");
+});
+
+test("the section has a button to the Jobs page, between its heading and its settings", () => {
+  const section = HTML.slice(HTML.indexOf('id="section-helper"'), HTML.indexOf('id="section-conversation"'));
+  assert.ok(section.includes('<a class="button quiet" href="/jobs">Open the jobs</a>'));
+  assert.ok(section.indexOf('href="/jobs"') < section.indexOf('data-settings="helper"'));
+  assert.ok(HTML.indexOf('id="section-claude"') < HTML.indexOf('id="section-helper"'));
+});

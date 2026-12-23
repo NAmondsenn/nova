@@ -1468,7 +1468,7 @@ def test_a_key_replaces_the_old_one_and_stays_private(files, caplog):
 
 KEYS_FILE = ('HA_TOKEN="ha-token"\nNAVIDROME_PASSWORD=navidrome-password\nSOULSYNC_API_KEY=soulsync-key\n'
              'SOULSYNC_ADMIN_PASSWORD=admin-password\nMQTT_PASSWORD=mqtt-password\nNTFY_TOKEN=ntfy-token\n'
-             'ANTHROPIC_API_KEY=claude-key\n')
+             'ANTHROPIC_API_KEY=claude-key\nHELPER_KEY=helper-key\n')
 
 
 def _keys_left(files):
@@ -1488,7 +1488,9 @@ def _keys_left(files):
      "MQTT's address changed, so its key was forgotten - type it again under Keys."),
     ({"ntfy.url": "http://elsewhere.test"}, ["NTFY_TOKEN"],
      "ntfy's address changed, so its key was forgotten - type it again under Keys."),
-], ids=["home-assistant", "navidrome", "soulsync", "mqtt-host", "mqtt-host-and-port", "ntfy"])
+    ({"helper.url": "http://elsewhere.test:8780"}, ["HELPER_KEY"],
+     "The helper's address changed, so its key was forgotten - type it again under Keys."),
+], ids=["home-assistant", "navidrome", "soulsync", "mqtt-host", "mqtt-host-and-port", "ntfy", "helper"])
 def test_a_server_given_a_new_address_never_gets_the_old_key(files, change, forgotten, said):
     # Whoever can save settings could otherwise point a server at an address of their own
     # and read its key from the first request Nova sends there.
@@ -1496,7 +1498,8 @@ def test_a_server_given_a_new_address_never_gets_the_old_key(files, change, forg
     result = _page().save_settings(change, LOGIN)
     assert result["success"] and result["message"].endswith(" " + said)
     kept = [name for name in ("HA_TOKEN", "NAVIDROME_PASSWORD", "SOULSYNC_API_KEY", "SOULSYNC_ADMIN_PASSWORD",
-                              "MQTT_PASSWORD", "NTFY_TOKEN", "ANTHROPIC_API_KEY") if name not in forgotten]
+                              "MQTT_PASSWORD", "NTFY_TOKEN", "ANTHROPIC_API_KEY", "HELPER_KEY")
+            if name not in forgotten]
     assert _keys_left(files) == kept
 
 
@@ -3054,6 +3057,7 @@ def test_what_a_label_alone_doesnt_say_is_a_help_line_of_its_own_and_not_in_brac
         "news.sites": ("Sites searched for a topic's news, separated by commas",
                        "Blank for any site; some, such as the BBC, don't allow it"),
         "web_search.enabled": ("Search the web when it needs to", "About a penny a search"),
+        "helper.url": ("The helper's address", "Blank for no helper"),
         "updates.follow": ("Updates follow", "Every change brings work in progress too"),
         "usage.daily_limit": ("Daily spending alert, in pounds", "0 for none"),
         "wrapped.yearly_month": ("Month the yearly one is ready, on the 1st", "12 for December"),
@@ -5584,6 +5588,7 @@ def _log_in(page, password=PASSWORD, **headers):
                                     {"soulsync.url": "http://elsewhere.test:8008"}, {"mqtt.host": "elsewhere.test"},
                                     {"mqtt.port": 8883}, {"ntfy.quiet_from": "22:00", "Home_Assistant.URL ": "x"},
                                     {"plans.repository": "https://elsewhere.test/vault.git"},
+                                    {"helper.url": "http://elsewhere.test:8780"},
                                     # What every computer's menu opens.
                                     {"settings_page.address": "https://elsewhere.test"}])
 def test_server_addresses_are_changed_only_at_the_tailscale_address(npm, files, change):
@@ -7846,6 +7851,62 @@ def test_the_jobs_files_are_served_with_the_pages_safety_and_no_markup_from_the_
     style = _ask(helping, "/jobs.css")
     assert style[0] == 200 and b"url(" not in style[2].replace(b'url("Outfit.woff2")', b"") and b"data:" not in style[2]
     assert not any(name.startswith("jobs") for name in page_module.PAGE_FILES)
+
+
+def test_the_helpers_address_is_refused_through_the_proxy_and_its_key_is_a_tile(npm, files):
+    token = npm.logins.make()
+    status, _, said = _through_npm(npm, "/api/settings", {"changes": {"helper.url": "http://elsewhere.test:8780"}},
+                                   cookie=token, X_Nova="page")
+    assert (status, json.loads(said)) == (403, {"success": False, "message": SERVER_ADDRESSES_ONLY_TAILNET})
+    assert not (files / "config.yaml").exists()
+    # Its limits are saved there as any other setting is.
+    status, _, said = _through_npm(npm, "/api/settings", {"changes": {"helper.job_limit": 2}}, cookie=token,
+                                   X_Nova="page")
+    assert status == 200 and json.loads(said)["success"]
+    tile = next(key for key in npm.state()["keys"] if key["name"] == "HELPER_KEY")
+    assert tile == {"name": "HELPER_KEY", "label": "Your helper", "set": False}
+    assert [setting["label"] for setting in npm.state()["settings"] if setting["key"].startswith("helper.")] == [
+        "The helper's address", "Most one job may cost, in dollars", "Most your helper may spend in a day, in dollars"]
+
+
+def test_the_helpers_limits_start_at_one_and_five_dollars(files):
+    shown = {setting["key"]: setting["value"] for setting in _page().state()["settings"]}
+    assert (shown["helper.job_limit"], shown["helper.day_limit"]) == (1, 5)
+
+
+def test_raising_a_helper_limit_needs_an_approval_and_lowering_one_doesnt(approving, files):
+    for key, label, raised in (("job_limit", "Most one job may cost, in dollars", 2),
+                               ("day_limit", "Most your helper may spend in a day, in dollars", 10)):
+        before = (files / "config.yaml").read_text()
+        said = approving.asked("/api/settings", {"changes": {f"helper.{key}": raised}}, approving.refuse)
+        assert said == (200, {"success": False, "message": NEEDS_OK})
+        assert approving.ntfy.sent[-1]["message"] == f"Change '{label}' to {raised}"
+        assert (files / "config.yaml").read_text() == before
+        said = approving.asked("/api/settings", {"changes": {f"helper.{key}": raised}},
+                               approving.approve_with(approving.phones[0]))
+        assert said[1]["success"] and approving.running.section("helper")[key] == raised
+    # Lowering asks nothing, nor does a raise back to what is no higher than what is in force.
+    sent = len(approving.ntfy.sent)
+    assert approving.post("/api/settings", {"changes": {"helper.job_limit": 0.5, "helper.day_limit": 3}})[1]["success"]
+    assert len(approving.ntfy.sent) == sent
+
+
+def test_a_helper_limit_raised_back_to_the_value_in_force_or_below_asks_nothing(approving):
+    approving.post("/api/settings", {"changes": {"helper.day_limit": 3}})
+    sent = len(approving.ntfy.sent)
+    assert approving.post("/api/settings", {"changes": {"helper.day_limit": 3}})[1]["success"]
+    assert approving.post("/api/settings", {"changes": {"helper.day_limit": 2.5}})[1]["success"]
+    assert len(approving.ntfy.sent) == sent
+
+
+def test_a_helper_limit_above_the_helpers_own_ceiling_is_refused_with_the_numbers_and_asks_nothing(approving, files):
+    sent = len(approving.ntfy.sent)
+    said = approving.post("/api/settings", {"changes": {"helper.job_limit": 6}})
+    assert said == (200, {"success": False, "message": "Most one job may cost, in dollars should be from 0.1 to 5."})
+    said = approving.post("/api/settings", {"changes": {"helper.day_limit": 25}})
+    assert said == (200, {"success": False,
+                          "message": "Most your helper may spend in a day, in dollars should be from 0.5 to 20."})
+    assert len(approving.ntfy.sent) == sent
 
 
 def test_the_settings_state_never_asks_the_helper_anything(helping):
