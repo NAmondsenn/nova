@@ -342,6 +342,21 @@ test("a job still going with nothing yet says it is still looking, and has Stop"
   assert.equal(page.nodes["steps-title"].textContent, "Steps");
 });
 
+test("what was asked isn't shown again under a title which is the same words", async () => {
+  const answer = (job, about) => (path) => (path.startsWith("/api/jobs/job")
+    ? { body: { ...summary(ID, { job, about }), full: "", steps: [] } } : { body: LISTED([summary(ID, { job, about })]) });
+  const same = standIn(answer("Check the thing", ""), `#${ID}`);
+  await same.ready;
+  assert.equal(same.nodes["job-asked"].hidden, true);
+  const other = standIn(answer("Check the thing, and say what's odd.", "the thing"), `#${ID}`);
+  await other.ready;
+  assert.equal(other.nodes["job-asked"].hidden, false);
+});
+
+test("a failed or limited job's colour is one the page itself defines", () => {
+  assert.ok(/--ember: #[0-9a-f]{6};/.test(STYLE) && STYLE.includes("var(--ember)"));
+});
+
 test("a finished job has no Stop", async () => {
   const page = hostile();
   await page.ready;

@@ -2780,6 +2780,12 @@ p.login { color: var(--moon); }
   text-wrap: balance;
 }
 
+/* The helper's one key, under the panel above it: as wide as the panel, not one column of a grid of keys. */
+#helper-key {
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: 10px;
+}
+
 .wrapped-link .about.warn { color: var(--ember); }
 
 .wrapped-link .button { text-decoration: none; }

@@ -322,8 +322,10 @@
     state.dataset.status = Object.prototype.hasOwnProperty.call(STATUS_WORDS, found.status) ? found.status : "unknown";
     setText(at, `Asked ${when(found.asked_at)}`);
     setText(cost, money(found.cost_pounds));
-    setText(byId("job-asked"), String(found.job || ""));
-    byId("job-asked").hidden = !found.job;
+    // What was asked, unless the title already says all of it.
+    const asked = String(found.job || "");
+    setText(byId("job-asked"), asked);
+    byId("job-asked").hidden = !asked || asked === nameOf(found);
     byId("job-actions").hidden = !isOpen(found);
     if (isOpen(found)) byId("stop").disabled = false;
     drawFound(found);

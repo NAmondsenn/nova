@@ -22,6 +22,8 @@
   --starlight: #f3d6a0;
   /* A note's headings and bullets, and a task done. */
   --aurora: #79d9b9;
+  /* Something wrong: a job which failed or ran out of what it could spend, and the helper out of reach. */
+  --ember: #ff9077;
   --hairline: rgba(255, 255, 255, 0.07);
   --field: rgba(255, 255, 255, 0.045);
   color-scheme: dark;
