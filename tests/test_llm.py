@@ -4,6 +4,7 @@ Tests how the model's replies are turned into actions and history, using fake
 responses in place of the API, so no request is ever made.
 """
 
+import contextlib
 import gc
 import json
 import logging
@@ -1779,19 +1780,69 @@ def test_a_note_held_for_an_exchange_taken_back_is_not_lost_to_its_age(llm):
     assert llm._notes == [STOPPED]
 
 
+DONE = "The approval went through, and it has been done."
+
+
 def test_a_note_made_in_a_conversation_is_as_young_as_its_end(make_config, clock):
     # An approval's "it has been done" is noted in the quiet of a long one, and is Claude's with the next
     # message after it: it must not be gone before that, or Claude could do the thing again.
     handler, conversation, _ = _talker(make_config, clock)
     conversation.start("pc")
     _say(handler, clock, 2)
-    handler.note("The approval went through, and it has been done.")
+    handler.note(DONE)
     clock.now += 1200
     conversation.end("said")
     clock.now += 15
     handler.forget_stale_history()
-    assert handler._notes == ["The approval went through, and it has been done."]
+    assert handler._notes == [DONE]
     assert len(handler.history) == 2
+
+
+def test_a_note_made_in_a_conversation_outlasts_a_routine_after_its_end(make_config, clock):
+    # The routine is the first to notice that the conversation has ended, while the note waits for the user.
+    handler, conversation, _ = _talker(make_config, clock)
+    conversation.start("pc")
+    _say(handler, clock, 2)
+    handler.note(DONE)
+    clock.now += 1200
+    conversation.end("said")
+    clock.now += 15
+    with handler.notes_held():
+        handler.forget_stale_history()
+    clock.now += 15
+    handler.forget_stale_history()
+    assert handler._notes == [DONE] and len(handler.history) == 2
+
+
+def test_a_note_made_in_a_conversation_which_ends_during_a_routine_is_kept(make_config, clock):
+    handler, conversation, _ = _talker(make_config, clock)
+    conversation.start("pc")
+    _say(handler, clock, 2)
+    handler.note(DONE)
+    clock.now += 1200
+    with handler.notes_held():
+        conversation.end("said")
+        handler.forget_stale_history()
+    clock.now += 15
+    handler.forget_stale_history()
+    assert handler._notes == [DONE] and len(handler.history) == 2
+
+
+@pytest.mark.parametrize("in_a_routine", [False, True])
+def test_a_note_from_before_a_conversation_is_as_old_as_it_was(make_config, clock, in_a_routine):
+    # As an exchange from before one is. Nothing was said in this one, so the note is still held.
+    handler, conversation, _ = _talker(make_config, clock)
+    handler.remember("play that one", "Which one?")
+    handler.note(DONE)
+    clock.now += 290
+    conversation.start("pc")
+    handler.forget_stale_history()
+    clock.now += 60
+    conversation.end("said")
+    with handler.notes_held() if in_a_routine else contextlib.nullcontext():
+        handler.forget_stale_history()
+    handler.forget_stale_history()
+    assert handler._notes == [] and handler.history == []
 
 
 def test_a_note_held_back_keeps_its_time(llm):

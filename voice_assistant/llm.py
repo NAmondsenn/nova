@@ -436,6 +436,8 @@ class LLMHandler:
         self._notes: List[str] = []
         # When each was noted (time.monotonic), so one made after the old exchanges is never forgotten with them.
         self._note_times: Dict[str, float] = {}
+        # Those noted during a conversation here which hasn't been noticed to have ended - see _settle_history.
+        self._notes_talked: Set[str] = set()
         self._held: List[str] = []
 
         # A web search is attached only to a request Claude has asked to look up (see LOOK_UP),
@@ -485,9 +487,10 @@ class LLMHandler:
                 # old as it was.
                 if turn.pop("talked", False):
                     turn["at"] = max(turn.get("at", ended), ended)
-            # And the notes still held, which are about it: an approval's "it has been done", made in the
-            # quiet of a long one, is Claude's with the next message after, however long ago that was.
-            for note in list(self._notes):
+            # And the notes made in it: an approval's "it has been done", made in the quiet of a long one, is
+            # Claude's with the next message after, however long ago that was. Those a routine holds back too.
+            for note in list(self._notes_talked):
+                self._notes_talked.discard(note)
                 at = self._note_times.get(note)
                 if at is not None:
                     self._note_times[note] = max(at, ended)
@@ -508,6 +511,10 @@ class LLMHandler:
             at: When it was noted, as time.monotonic(): only given by the tests.
         """
         self._note_times[text] = time.monotonic() if at is None else at
+        if self._talking_here():
+            self._notes_talked.add(text)
+        else:
+            self._notes_talked.discard(text)
         if text not in self._notes:
             self._notes.append(text)
 
