@@ -1,6 +1,6 @@
 /* The Jobs page - see jobs.js and voice_assistant/helper.py.
 
-   The settings page's night, as the plans page has it: the dark sky, Outfit, Nova's star at the top. A list
+   The settings page's night: the dark sky, Outfit, Nova's star at the top. A list
    of jobs with how each stands, and one opened beside it or instead of it on a phone. */
 
 /* Outfit, by The Outfit Project Authors, under the SIL Open Font License - see
@@ -20,12 +20,14 @@
   /* Nova's own light: its star, whatever is there to press, and the ring round what the
      keyboard is on. */
   --starlight: #f3d6a0;
-  /* A note's headings and bullets, and a task done. */
+  /* A job done, and what note.css draws: a note's headings and bullets, and a task done. */
   --aurora: #79d9b9;
   /* Something wrong: a job which failed or ran out of what it could spend, and the helper out of reach. */
   --ember: #ff9077;
   --hairline: rgba(255, 255, 255, 0.07);
   --field: rgba(255, 255, 255, 0.045);
+  /* The edge of Stop, as the settings page's buttons have it. */
+  --field-edge: rgba(255, 255, 255, 0.1);
   color-scheme: dark;
 }
 
@@ -58,7 +60,7 @@ body {
    under it this page's own name where theirs says what Nova is doing. From here to the star's
    core these are settings.css's own rules (:focus-visible, .masthead, .identity, .name, .doing
    and .star at rest, with their sizes on a phone), copied rather than loaded: that file's
-   .list, .note and .message are other things than this page's. Change them there and here. */
+   .list and .message are other things than this page's. Change them there and here. */
 
 :focus-visible {
   outline: 2px solid var(--starlight);
@@ -159,7 +161,7 @@ body {
 }
 
 
-/* What the helper found, drawn by note.js: plans.css's own rules for a note, copied as the masthead is. */
+/* The way back from one job to the list, on a phone. */
 .back {
   display: inline-block;
   margin-bottom: 14px;
@@ -172,105 +174,7 @@ body {
 
 .back:hover, .back:focus-visible { text-decoration: underline; }
 
-.body {
-  padding: 22px 22px 14px;
-  border: 1px solid var(--hairline);
-  border-radius: 18px;
-  background: rgba(20, 20, 22, 0.6);
-  overflow-wrap: anywhere;
-}
-
-.body > :first-child { margin-top: 0; }
-
-.body h1, .body h2, .body h3 { line-height: 1.2; font-weight: 700; }
-.body h1 { margin: 0 0 18px; font-size: 28px; }
-
-.body h2 {
-  margin: 26px 0 8px;
-  color: var(--aurora);
-  font-size: 14px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-
-.body h3 { margin: 20px 0 6px; font-size: 18px; }
-
-.body p { margin: 0 0 12px; }
-
-.body ul, .body ol { margin: 0 0 12px; padding: 0 0 0 22px; }
-
-/* A list inside an item, close under it. */
-.body li > ul, .body li > ol { margin: 4px 0 0; }
-
-.body li { margin: 4px 0; padding-left: 2px; }
-
-.body li::marker { color: var(--aurora); }
-
-/* A task has its box, not a bullet. */
-.body li.task { list-style: none; margin-left: -22px; padding-left: 0; }
-
-/* Drawn here: a disabled box is grey whatever its accent-color. */
-.body li.task input {
-  appearance: none;
-  -webkit-appearance: none;
-  display: inline-block;
-  width: 16px;
-  height: 16px;
-  margin: 0 9px 0 0;
-  border: 1.5px solid var(--dusk);
-  border-radius: 4px;
-  vertical-align: -2px;
-}
-
-.body li.task input:checked {
-  position: relative;
-  border-color: var(--aurora);
-  background: var(--aurora);
-}
-
-/* The tick, from two borders: the CSP lets no image but the page's own in. */
-.body li.task input:checked::after {
-  content: "";
-  position: absolute;
-  left: 4px;
-  top: 0;
-  width: 4px;
-  height: 9px;
-  border: solid var(--deep);
-  border-width: 0 2px 2px 0;
-  transform: rotate(45deg);
-}
-
-.body strong { font-weight: 600; }
-
-/* What a note written by hand may have: a rule, a quoted line, and a fenced block - which keeps
-   its lines, and scrolls sideways inside its box rather than widen the page. */
-.body hr {
-  margin: 22px 0;
-  border: 0;
-  border-top: 1px solid var(--hairline);
-}
-
-.body blockquote {
-  margin: 0 0 12px;
-  padding-left: 14px;
-  border-left: 2px solid var(--dusk);
-  color: var(--dusk);
-}
-
-.body blockquote p { margin: 0; }
-
-.body pre {
-  margin: 0 0 12px;
-  padding: 12px 14px;
-  border-radius: 10px;
-  background: var(--field);
-  font: 14px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  overflow-x: auto;
-}
-
-/* Why there's nothing to show: not logged in, no plans yet, Nova out of reach. And, over the
-   list, what is wrong with plans while there are some to show. */
+/* Why there's nothing to show: not logged in, no helper set up, or out of reach. */
 .message {
   margin: 0 0 16px;
   padding: 22px 20px;
@@ -281,7 +185,7 @@ body {
 }
 
 /* Where to go from a message: the settings page's button (settings.css's .button, copied as
-   the masthead is), as tall as a thumb needs, which its Log in is too. */
+   the masthead is), as tall as a thumb needs. */
 .link {
   display: inline-flex;
   align-items: center;
@@ -534,6 +438,13 @@ body {
 }
 
 .steps .failed { color: var(--ember); }
+
+/* Said where text was cut: an answer, or what a step sent back. */
+.cut {
+  margin: 0 0 12px;
+  color: var(--dusk);
+  font-size: 13px;
+}
 
 .steps summary:focus-visible { outline-offset: -2px; }
 
