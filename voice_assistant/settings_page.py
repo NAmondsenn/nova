@@ -50,6 +50,7 @@ import socket
 import threading
 import time
 import unicodedata
+from datetime import datetime
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
@@ -119,6 +120,10 @@ FILES = {"/": ("settings.html", "text/html; charset=utf-8"),
          # Drawing what somebody wrote as safe HTML, which the plans page and the Jobs page both load first.
          "/note.js": ("note.js", "text/javascript; charset=utf-8"),
          "/plans.css": ("plans.css", "text/css; charset=utf-8"),
+         # The Jobs page - see helper.py - which asks /api/jobs for what the helper has done.
+         "/jobs": ("jobs.html", "text/html; charset=utf-8"),
+         "/jobs.js": ("jobs.js", "text/javascript; charset=utf-8"),
+         "/jobs.css": ("jobs.css", "text/css; charset=utf-8"),
          # The phone's approval page's script - the page itself is at /approve/<request id>.
          "/approve.js": ("approve.js", "text/javascript; charset=utf-8"),
          # Outfit, by The Outfit Project Authors, under the SIL Open Font License -
@@ -154,6 +159,15 @@ HUNG_UP = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
 # The answer to a request which went wrong inside Nova, from either page's server - its
 # traceback goes to the log, which the page's Recent problems reads.
 WENT_WRONG = "Nova hit a problem doing that. Its log says what."
+# The Jobs page's: what the helper's own words cut to, and what is said where it can't be had. Its words are
+# somebody else's text - the page draws them as text only - so they're cut to the sizes its contract allows.
+JOB_ID = re.compile(r"[0-9a-f]{32}")
+JOB_STATUSES = ("queued", "running", "done", "failed", "stopped", "limit")
+MOST_JOB_TEXT = 20_000
+MOST_STEPS = 200
+NO_SUCH_JOB = "There's no such job."
+HELPER_UNREACHABLE = "Can't reach your helper right now."
+STOPPED_SAID = "Stopped."
 
 # The settings on the page - the ones most likely to change - what each is for, and
 # whether it's used "now", straight away, or once Nova restarts - those which make a
@@ -636,6 +650,21 @@ def change_volume(volume, music, category: str, percent: int) -> Dict:
     if result.get("success") and getattr(music, "needs_internet", True):
         volume.set("music", percent)
     return result
+
+
+def _job_count(value: Any) -> bool:
+    """Whether the helper sent a number which is something to count: not text, not a yes or no, not NaN, not below 0."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
+
+
+def _job_time(value: Any) -> Optional[float]:
+    """A time from the helper, in seconds since 1970, or None if it sent none that makes sense."""
+    return float(value) if _job_count(value) and value < 1e11 else None
+
+
+def _job_text(value: Any, most: int) -> str:
+    """Text from the helper, as text, cut to its size: never anything else, whatever it sent."""
+    return value[:most] if isinstance(value, str) else ""
 
 
 def _number(value: Any) -> Optional[float]:
@@ -1479,6 +1508,104 @@ class SettingsPage:
         if search is None or not isinstance(track_id, str):
             return None
         return search.cover_of(track_id)
+
+    def _pounds_per_dollar(self) -> float:
+        """The pounds one dollar is, as Nova is running - for what the helper cost, which it says in dollars."""
+        rate = self.running.section("usage").get("pounds_per_dollar") if self.running is not None else None
+        if _number(rate) is None or rate <= 0:
+            rate = self.defaults["usage"]["pounds_per_dollar"]
+        return float(rate)
+
+    def _job_summary(self, job: Any, rate: float) -> Optional[Dict]:
+        """
+        One of the helper's jobs as the Jobs page is given it: only the fields the page draws, each cut
+        to what the helper's own limits allow, and the cost in pounds. None for what isn't a job.
+        """
+        if not isinstance(job, dict) or not isinstance(job.get("id"), str) or not JOB_ID.fullmatch(job["id"]):
+            return None
+        status = job.get("status")
+        cost = job.get("cost_usd")
+        cost = cost if _job_count(cost) else 0
+        return {"id": job["id"], "job": _job_text(job.get("job"), 2000), "about": _job_text(job.get("about"), 80),
+                "status": status if status in JOB_STATUSES else "unknown",
+                "asked_at": _job_time(job.get("asked_at")), "started_at": _job_time(job.get("started_at")),
+                "finished_at": _job_time(job.get("finished_at")),
+                "cost_pounds": round(float(cost) * rate, 4),
+                "say": _job_text(job.get("say"), 2000)}
+
+    def jobs_list(self) -> Dict:
+        """
+        The helper's jobs of the last week for the Jobs page and the Helper section, newest first.
+
+        Returns:
+            {"set_up": whether there is an address and a key, "reachable": whether the helper answered,
+            "jobs": [each as _job_summary has it], "spent_today" and "spent_week": the pounds they cost,
+            today from midnight here}. Never the address or key, nor why it couldn't be reached: an
+            error from requests has the address in its text.
+        """
+        none = {"set_up": False, "reachable": False, "jobs": [], "spent_today": 0, "spent_week": 0}
+        helper = getattr(self.brain, "helper", None)
+        if helper is None or not helper.set_up:
+            return none
+        try:
+            answer = helper.jobs()
+        except Exception as e:
+            logger.warning(f"Settings page: the helper's jobs couldn't be read: {type(e).__name__}")
+            return {**none, "set_up": True}
+        listed = answer.get("jobs") if isinstance(answer, dict) and answer.get("success") is not False else None
+        if not isinstance(listed, list):
+            return {**none, "set_up": True}
+        rate = self._pounds_per_dollar()
+        jobs = [each for each in (self._job_summary(job, rate) for job in listed) if each is not None]
+        midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        today = sum(job["cost_pounds"] for job in jobs if job["asked_at"] is not None and job["asked_at"] >= midnight)
+        return {"set_up": True, "reachable": True, "jobs": jobs, "spent_today": round(today, 4),
+                "spent_week": round(sum(job["cost_pounds"] for job in jobs), 4)}
+
+    def job_detail(self, id: Optional[str]) -> Tuple[int, Dict]:
+        """
+        One job in full for the Jobs page: its answer and each step it took.
+
+        Returns:
+            The status to send and what to say: 404 for a job the helper hasn't, and 200 with
+            "success": False for a helper which can't be reached.
+        """
+        helper = getattr(self.brain, "helper", None)
+        if helper is None or not isinstance(id, str) or not JOB_ID.fullmatch(id):
+            return 404, {"success": False, "message": NO_SUCH_JOB}
+        try:
+            found = helper.job(id)
+        except Exception as e:
+            logger.warning(f"Settings page: a job couldn't be read from the helper: {type(e).__name__}")
+            return 200, {"success": False, "message": HELPER_UNREACHABLE}
+        if found is None:
+            return 404, {"success": False, "message": NO_SUCH_JOB}
+        summary = None if found.get("success") is False else self._job_summary(found, self._pounds_per_dollar())
+        if summary is None:
+            return 200, {"success": False, "message": HELPER_UNREACHABLE}
+        steps = found.get("steps")
+        return 200, {**summary, "full": _job_text(found.get("full"), MOST_JOB_TEXT),
+                     "steps": [{"at": _job_time(step.get("at")), "what": _job_text(step.get("what"), 200),
+                                "source": _job_text(step.get("source"), 80), "ok": step.get("ok") is not False,
+                                "output": _job_text(step.get("output"), MOST_JOB_TEXT)}
+                               for step in (steps if isinstance(steps, list) else [])[:MOST_STEPS]
+                               if isinstance(step, dict)]}
+
+    def stop_job(self, id: Any, who: str) -> Dict:
+        """Stops one of the helper's jobs, as the Jobs page's Stop asks. Nothing is asked first: it loses nothing."""
+        helper = getattr(self.brain, "helper", None)
+        if helper is None:
+            return {"success": False, "message": HELPER_UNREACHABLE}
+        try:
+            stopped = helper.stop_job(id)
+        except Exception as e:
+            logger.warning(f"Settings page: a job couldn't be stopped: {type(e).__name__}")
+            return {"success": False, "message": HELPER_UNREACHABLE}
+        logger.info(f"Settings page: {who} stopped a job of the helper's")
+        # A stopped job's own summary has no "success"; the helper's words for a stop which didn't happen do.
+        if isinstance(stopped, dict) and "success" in stopped:
+            return {"success": bool(stopped["success"]), "message": _job_text(stopped.get("message"), 200)}
+        return {"success": True, "message": STOPPED_SAID}
 
     def wrapped_state(self, key: Optional[str] = None) -> Optional[Dict]:
         """
@@ -4107,6 +4234,7 @@ class SettingsPage:
 
 # What each kind of change is sent to, and what it's given.
 ACTIONS: Dict[str, Callable[[SettingsPage, Dict, str], Dict]] = {
+    "/api/jobs/stop": lambda page, body, who: page.stop_job(body["id"], who),
     "/api/volume": lambda page, body, who: page.set_volume(body["category"], body["percent"], who, body.get("satellite")),
     "/api/alarms": lambda page, body, who: page.add_alarm(body["time"], body.get("repeat"), who, body.get("satellite")),
     "/api/remove": lambda page, body, who: page.remove(body["kind"], int(body["id"]), who),
@@ -4334,6 +4462,11 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_json({"success": False, "message": "There's no plan by that name."}, 404)
             else:
                 self._send_json({"name": name, "text": text})
+        elif path == "/api/jobs":
+            self._send_json(page.jobs_list())
+        elif path == "/api/jobs/job":
+            status, found = page.job_detail((parse_qs(url.query).get("id") or [None])[0])
+            self._send_json(found, status)
         elif path == "/api/wrapped/picture":
             asked = parse_qs(url.query)
             picture = page.wrapped_picture((asked.get("key") or [None])[0], (asked.get("n") or [None])[0])

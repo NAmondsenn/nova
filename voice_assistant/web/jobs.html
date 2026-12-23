@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <title>Jobs</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="preload" href="Outfit.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="jobs.css">
+  <script src="note.js" defer></script>
+  <script src="jobs.js" defer></script>
+</head>
+<!-- What Nova's helper has looked into, and what each job cost - see voice_assistant/helper.py.
+     The list and each job are made by jobs.js from /api/jobs; until then, or instead, the message says why not.
+     Everything the helper wrote is drawn as text. -->
+<body>
+  <main class="jobs" id="main" data-view="list">
+    <!-- The settings page's own top, as the plans page has it. -->
+    <header class="masthead">
+      <div class="identity">
+        <div class="star" aria-hidden="true">
+          <span class="glow"></span>
+          <span class="spike"></span>
+          <span class="spike crossed"></span>
+          <span class="core"></span>
+        </div>
+        <div>
+          <!-- Back to the settings page, which has the row that leads here. -->
+          <p class="name"><a href="/">Nova</a></p>
+          <h1 class="doing">Jobs</h1>
+        </div>
+      </div>
+    </header>
+
+    <p class="message" id="message">Opening your jobs...</p>
+    <a class="link" id="message-link" href="/" hidden></a>
+
+    <div class="layout" id="layout" hidden>
+      <section class="pane list-pane" id="list-pane" aria-label="Jobs">
+        <p class="spent" id="spent"></p>
+        <p class="notice" id="notice" role="status" hidden></p>
+        <ul class="list" id="list"></ul>
+      </section>
+
+      <section class="pane job-pane" id="job-pane" aria-label="One job">
+        <a class="back" id="back" href="#">All jobs</a>
+        <p class="pick" id="pick">Pick a job to see what it found, and each step it took.</p>
+        <article class="job" id="job" hidden>
+          <h2 class="title" id="job-title"></h2>
+          <p class="meta" id="job-meta"></p>
+          <p class="asked" id="job-asked"></p>
+          <div class="actions" id="job-actions" hidden>
+            <button type="button" class="button quiet" id="stop">Stop</button>
+            <span class="said" id="stop-said" role="status"></span>
+          </div>
+          <h3 class="part">What it found</h3>
+          <div class="body" id="job-found"></div>
+          <h3 class="part" id="steps-title">Steps</h3>
+          <ol class="steps" id="steps"></ol>
+        </article>
+        <p class="notice" id="job-notice" role="status" hidden></p>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

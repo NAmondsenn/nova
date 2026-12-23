@@ -23,6 +23,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import replace
+from datetime import datetime
 from types import SimpleNamespace
 from urllib.parse import parse_qs, parse_qsl, quote, urlsplit
 
@@ -51,6 +52,7 @@ from voice_assistant.displays import Displays
 from voice_assistant.downloads import Downloads
 from voice_assistant.football import CANT_GET, NOT_SET_UP, FootballUnavailable, Reading, Team
 from voice_assistant.football_watch import FootballChoices
+from voice_assistant.helper import Helper
 from voice_assistant.ha_registry import Entry, Snapshot
 from voice_assistant import journeys as journeys_module
 from voice_assistant.journeys import JOURNEY_DEFAULTS, Journeys
@@ -7648,3 +7650,205 @@ def test_music_search_needs_login_through_npm(files, monkeypatch):
         assert status == 200 and json.loads(body)["success"]
     finally:
         page.stop()
+
+
+# The helper: the Jobs page, its three routes, and the Helper section's settings
+
+HELPER_URL = "http://helper-host.example.test:8780"
+HELPER_SECRET = "made-up-helper-key-0123456789"
+JOB_ID = "a1" * 16
+OTHER_JOB_ID = "b2" * 16
+NO_HELPER_JOB = "c3" * 16
+
+
+def _midnight():
+    """Local midnight, as the Jobs page's "today" starts."""
+    return datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+
+class HelperReply:
+    """An answer as requests gives it, to the length Helper reads."""
+
+    def __init__(self, status, body):
+        self.status_code, self.headers, self.raw = status, {}, self
+        self._left = json.dumps(body).encode() if body is not None else b""
+
+    def read1(self, size, decode_content=True):
+        piece, self._left = self._left[:size], self._left[size:]
+        return piece
+
+    def close(self):
+        pass
+
+
+class HelperAnswers:
+    """Stands in for requests.request as the helper answers it, keeping what it was asked."""
+
+    def __init__(self):
+        self.jobs = {}
+        self.steps = {}
+        self.down = False
+        self.asked = []
+
+    def add(self, id, asked_at, status="done", cost=0.0, **more):
+        self.jobs[id] = {"id": id, "job": f"Look at thing {id[:2]}", "about": "the thing", "from": "somewhere",
+                         "status": status, "asked_at": asked_at, "started_at": asked_at + 1,
+                         "finished_at": None if status in ("queued", "running") else asked_at + 60,
+                         "cost_usd": cost, "say": "It is fine.", **more}
+
+    def __call__(self, method, url, headers=None, json=None, timeout=None, allow_redirects=True, stream=False):
+        path = url.split(HELPER_URL, 1)[1]
+        self.asked.append((method, path))
+        if self.down:
+            raise requests.ConnectionError(f"HTTPConnectionPool(host='helper-host.example.test', port=8780): "
+                                           f"Max retries exceeded with url: {path}")
+        if path == "/v1/about":
+            return HelperReply(200, {"version": "1", "may": ["look"], "can": "look", "spent_today_usd": 0,
+                                     "spent_month_usd": 0})
+        if path.startswith("/v1/jobs?"):
+            return HelperReply(200, {"jobs": sorted(self.jobs.values(), key=lambda job: -job["asked_at"])})
+        id = path.split("/")[3] if path.count("/") >= 3 else ""
+        if id not in self.jobs:
+            return HelperReply(404, {"error": "no such job"})
+        if path.endswith("/stop"):
+            self.jobs[id]["status"] = "stopped"
+            return HelperReply(200, self.jobs[id])
+        return HelperReply(200, {**self.jobs[id], "full": f"Everything about {id[:2]}",
+                                 "steps": self.steps.get(id, [])})
+
+
+@pytest.fixture
+def helping(files, monkeypatch, tmp_path):
+    """A page over a real Helper talking to HelperAnswers, with pounds at half a dollar."""
+    monkeypatch.setattr(page_module, "STOP_CHECK", 0.02)
+    monkeypatch.setenv("HELPER_KEY", HELPER_SECRET)
+    answers = HelperAnswers()
+    helper = Helper(lambda: {"url": HELPER_URL, "job_limit": 1, "day_limit": 5}, lambda: os.getenv("HELPER_KEY"),
+                    lambda *said: None, str(tmp_path / "helper_jobs.json"), ask=answers)
+    page, _ = _running(files, "usage:\n  pounds_per_dollar: 0.5\n", helper=helper)
+    page.answers = answers
+    page.start()
+    yield page
+    helper.close()
+    page.stop()
+
+
+def _json(answer):
+    return answer[0], json.loads(answer[2])
+
+
+def test_the_jobs_list_is_newest_first_in_pounds_with_what_was_spent_today_and_this_week(helping):
+    midnight = _midnight()
+    helping.answers.add(JOB_ID, midnight + 120, cost=0.4)
+    helping.answers.add(OTHER_JOB_ID, midnight - 3600, status="limit", cost=1.0)
+    status, found = _json(_ask(helping, "/api/jobs"))
+    assert status == 200 and found["set_up"] is True and found["reachable"] is True
+    assert [job["id"] for job in found["jobs"]] == [JOB_ID, OTHER_JOB_ID]
+    first = found["jobs"][0]
+    assert (first["about"], first["status"], first["cost_pounds"], first["say"]) == ("the thing", "done", 0.2, "It is fine.")
+    # Today is from midnight here, and the week is every job listed.
+    assert (found["spent_today"], found["spent_week"]) == (0.2, 0.7)
+
+
+def test_the_jobs_list_says_which_when_it_isnt_there(helping):
+    helping.answers.down = True
+    assert _json(_ask(helping, "/api/jobs")) == (200, {"set_up": True, "reachable": False, "jobs": [],
+                                                       "spent_today": 0, "spent_week": 0})
+    helping.brain.helper._settings = lambda: {"url": ""}
+    assert _json(_ask(helping, "/api/jobs"))[1]["set_up"] is False
+    # A brain with no helper at all, as an older one.
+    helping.brain.helper = None
+    assert _json(_ask(helping, "/api/jobs"))[1] == {"set_up": False, "reachable": False, "jobs": [],
+                                                    "spent_today": 0, "spent_week": 0}
+
+
+def test_the_jobs_pages_answers_hold_neither_the_key_nor_the_address_even_when_the_helper_is_gone(helping, caplog):
+    # What requests says of a failure has the address in it.
+    helping.answers.add(JOB_ID, _midnight() + 5)
+    helping.answers.down = True
+    with caplog.at_level(logging.DEBUG):
+        seen = [_ask(helping, "/api/jobs")[2], _ask(helping, f"/api/jobs/job?id={JOB_ID}")[2],
+                _ask(helping, "/api/jobs/stop", {"id": JOB_ID}, X_Nova="page")[2]]
+    helping.answers.down = False
+    seen += [_ask(helping, "/api/jobs")[2], _ask(helping, f"/api/jobs/job?id={JOB_ID}")[2]]
+    assert len(seen) == 5
+    for body in seen:
+        assert b"helper-host" not in body and b"8780" not in body and HELPER_SECRET.encode() not in body
+    assert "helper-host" not in caplog.text and HELPER_SECRET not in caplog.text
+
+
+def test_one_job_has_its_answer_and_every_step_and_nothing_the_helper_didnt_name(helping):
+    helping.answers.add(JOB_ID, _midnight() + 5, cost=0.02, secret_field="x" * 10)
+    helping.answers.steps[JOB_ID] = [
+        {"at": _midnight() + 6, "what": "Read the log", "source": "files", "ok": True, "output": "line one\nline two"},
+        {"at": _midnight() + 7, "what": "Ask the box", "source": "ssh", "ok": False, "output": "no answer"}]
+    status, found = _json(_ask(helping, f"/api/jobs/job?id={JOB_ID}"))
+    assert status == 200 and found["full"] == f"Everything about {JOB_ID[:2]}"
+    assert [step["what"] for step in found["steps"]] == ["Read the log", "Ask the box"]
+    assert found["steps"][1]["ok"] is False and found["steps"][0]["output"] == "line one\nline two"
+    assert found["cost_pounds"] == 0.01
+    assert "secret_field" not in found and "from" not in found
+
+
+def test_a_job_the_helper_hasnt_or_a_bad_id_is_not_found(helping):
+    for id in (NO_HELPER_JOB, "short", "../x", "A" * 32, ""):
+        status, found = _json(_ask(helping, f"/api/jobs/job?id={id}"))
+        assert (status, found["success"]) == (404, False), id
+    assert _ask(helping, "/api/jobs/job")[0] == 404
+
+
+def test_stopping_a_job_goes_through_the_helper_and_asks_nothing(helping):
+    helping.answers.add(JOB_ID, _midnight() + 5, status="running")
+    assert _json(_ask(helping, "/api/jobs/stop", {"id": JOB_ID}, X_Nova="page")) == (
+        200, {"success": True, "message": "Stopped."})
+    assert ("POST", f"/v1/jobs/{JOB_ID}/stop") in helping.answers.asked
+    assert _json(_ask(helping, "/api/jobs/stop", {"id": "nope"}, X_Nova="page"))[1]["success"] is False
+    # Only the page itself may stop one.
+    assert _ask(helping, "/api/jobs/stop", {"id": JOB_ID})[0] == 403
+
+
+def test_the_jobs_page_and_its_routes_are_for_the_same_logins_as_the_plans(npm, files, monkeypatch, tmp_path):
+    answers = HelperAnswers()
+    answers.add(JOB_ID, _midnight() + 5, status="running")
+    monkeypatch.setenv("HELPER_KEY", HELPER_SECRET)
+    npm.brain.helper = Helper(lambda: {"url": HELPER_URL}, lambda: os.getenv("HELPER_KEY"), lambda *said: None,
+                              str(tmp_path / "helper_jobs.json"), ask=answers)
+    try:
+        for path in ("/jobs", "/jobs.js", "/jobs.css", "/note.js", "/Outfit.woff2"):
+            assert _through_npm(npm, path)[0] == 200, path
+        for path, body in (("/api/jobs", None), (f"/api/jobs/job?id={JOB_ID}", None),
+                           ("/api/jobs/stop", {"id": JOB_ID})):
+            status, _, said = _through_npm(npm, path, body, X_Nova="page")
+            assert (status, json.loads(said)) == (401, {"success": False, "message": "Log in first."}), path
+        assert ("POST", f"/v1/jobs/{JOB_ID}/stop") not in answers.asked
+        _, token = _log_in(npm)
+        assert len(json.loads(_through_npm(npm, "/api/jobs", cookie=token)[2])["jobs"]) == 1
+        assert _through_npm(npm, f"/api/jobs/job?id={JOB_ID}", cookie=token)[0] == 200
+        assert json.loads(_through_npm(npm, "/api/jobs/stop", {"id": JOB_ID}, cookie=token, X_Nova="page")[2])["success"]
+        # At the Tailscale address, a login which isn't let in gets nothing either.
+        for path, body in (("/api/jobs", None), ("/api/jobs/stop", {"id": JOB_ID})):
+            assert _ask(npm, path, body, login="someone@else.com", X_Nova="page")[0] == 403
+        assert _ask(npm, "/jobs", login="someone@else.com")[0] == 403
+    finally:
+        npm.brain.helper.close()
+
+
+def test_the_jobs_files_are_served_with_the_pages_safety_and_no_markup_from_the_helper(helping):
+    status, headers, page = _ask(helping, "/jobs")
+    assert status == 200 and headers["Content-Type"] == "text/html; charset=utf-8"
+    for name, value in page_module.SAFETY_HEADERS.items():
+        assert headers[name] == value
+    assert re.findall(rb"<script[^>]*>", page) == [b'<script src="note.js" defer>', b'<script src="jobs.js" defer>']
+    assert b'href="jobs.css"' in page and b"<style" not in page and b" style=" not in page and b"http" not in page
+    script = _ask(helping, "/jobs.js")
+    assert script[0] == 200 and script[1]["Content-Type"] == "text/javascript; charset=utf-8"
+    assert b"innerHTML" not in script[2] and b'"/api/jobs' in script[2]
+    style = _ask(helping, "/jobs.css")
+    assert style[0] == 200 and b"url(" not in style[2].replace(b'url("Outfit.woff2")', b"") and b"data:" not in style[2]
+    assert not any(name.startswith("jobs") for name in page_module.PAGE_FILES)
+
+
+def test_the_settings_state_never_asks_the_helper_anything(helping):
+    # It is asked at each look at the page: the Jobs look is a request of its own.
+    helping.state()
+    assert helping.answers.asked == []
