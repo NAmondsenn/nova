@@ -14,6 +14,7 @@ import vm from "node:vm";
 
 const web = (name) => readFileSync(new URL(`../../voice_assistant/web/${name}`, import.meta.url), "utf8");
 const LIST = web("settings_list.js");
+const POUNDS = web("pounds.js");
 const SCRIPT = web("settings.js");
 const HTML = web("settings.html");
 const STYLE = web("settings.css");
@@ -330,6 +331,7 @@ function page(answers = {}) {
     },
   });
   vm.runInContext(LIST, context);
+  vm.runInContext(POUNDS, context);
   vm.runInContext(SCRIPT, context);
   active = null;
   context.setUpList();

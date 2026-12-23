@@ -580,6 +580,33 @@ def test_describe_when_the_helper_is_away(helper, server):
     assert helper.describe() == {"success": False, "message": "I can't reach my helper right now."}
 
 
+def test_spent_is_what_the_helper_says_it_has_spent_today_and_this_month_in_dollars(helper, server):
+    server.about = {**server.about, "spent_today_usd": 0.38, "spent_month_usd": 2.05}
+    assert helper.spent() == {"today": 0.38, "month": 2.05}
+    # Asked for itself, with the key, and never taken from a look at what the helper can do.
+    asked = server.abouts[-1]
+    assert asked["method"] == "GET" and asked["headers"]["Authorization"] == "Bearer secret"
+
+
+@pytest.mark.parametrize("about", [
+    {}, {"spent_today_usd": 1}, {"spent_month_usd": 1}, {"spent_today_usd": "1", "spent_month_usd": 2},
+    {"spent_today_usd": True, "spent_month_usd": 2}, {"spent_today_usd": -1, "spent_month_usd": 2},
+    {"spent_today_usd": None, "spent_month_usd": 2}, {"spent_today_usd": 1e999, "spent_month_usd": 2}])
+def test_spent_is_none_unless_both_figures_are_numbers_to_count(helper, server, about):
+    server.about = {"version": "1", "may": ["look"], "can": "x", **about}
+    assert helper.spent() is None
+
+
+def test_spent_is_none_when_the_helper_is_away_or_not_set_up(tmp_path, server, said, clock, settings, helper):
+    server.down = True
+    assert helper.spent() is None
+    server.down = False
+    server.about = [1, 2]
+    assert helper.spent() is None
+    settings["url"] = ""
+    assert helper.spent() is None
+
+
 def test_the_page_passes_the_helpers_answers_through(helper, server):
     hand(helper)
     id = the_job(server)

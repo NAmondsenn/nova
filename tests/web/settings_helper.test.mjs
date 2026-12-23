@@ -2,20 +2,21 @@
 // way to the Jobs page - see voice_assistant/web/settings.js, settings.html and settings_standin.mjs.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { HTML, STATE, page } from "./settings_standin.mjs";
 
-const KEYS = [{ name: "ANTHROPIC_API_KEY", label: "Claude", set: true }, { name: "HELPER_KEY", label: "Your helper", set: false }];
+const KEYS = [{ name: "ANTHROPIC_API_KEY", label: "Claude", set: true }, { name: "HELPER_KEY", label: "Your helper's key", set: false }];
 
 async function withHelper(said, keys = KEYS) {
-  const shown = page({ answers: { "/api/state": { ...STATE, keys }, "/api/jobs": said } });
+  const shown = page({ answers: { "/api/state": { ...STATE, keys }, "/api/jobs?spent=1": said } });
   await shown.context.load();
   await shown.context.loadHelper();
   return shown;
 }
 
-const reaching = (more = {}) => ({ set_up: true, reachable: true, jobs: [], spent_today: 0.45, spent_week: 2, ...more });
+const reaching = (more = {}) => ({ set_up: true, reachable: true, jobs: [], spent_today: 0.45, spent_month: 2, ...more });
 
 test("the Helper section says Working with what it has spent today", async () => {
   const shown = await withHelper(reaching());
@@ -37,14 +38,14 @@ test("a helper which is set up but not answering says Can't reach it, as a warni
 });
 
 test("a helper with no address or key says Not set up", async () => {
-  const shown = await withHelper({ set_up: false, reachable: false, jobs: [], spent_today: 0, spent_week: 0 });
+  const shown = await withHelper({ set_up: false, reachable: false, jobs: [], spent_today: null, spent_month: null });
   assert.equal(shown.node("helper-status").textContent, "Not set up");
 });
 
 test("the helper's key has its tile in the Helper section, and not under Keys", async () => {
   const shown = await withHelper(reaching());
   const tiles = (id) => shown.node(id).children.map((one) => one.querySelector("label").textContent);
-  assert.deepEqual(tiles("helper-key"), ["Your helper"]);
+  assert.deepEqual(tiles("helper-key"), ["Your helper's key"]);
   assert.deepEqual(tiles("keys"), ["Claude"]);
   const tile = shown.node("helper-key").children[0];
   assert.equal(tile.querySelector(".state").textContent, "Not set");
@@ -56,7 +57,7 @@ test("the helper's key has its tile in the Helper section, and not under Keys", 
 });
 
 test("the Helper list row follows how the helper stands, and the row is not there before it has answered", async () => {
-  const shown = page({ answers: { "/api/state": { ...STATE, keys: KEYS }, "/api/jobs": reaching() } });
+  const shown = page({ answers: { "/api/state": { ...STATE, keys: KEYS }, "/api/jobs?spent=1": reaching() } });
   await shown.context.load();
   assert.equal(shown.get("currentView().helper"), null);
   await shown.context.loadHelper();
@@ -68,4 +69,20 @@ test("the section has a button to the Jobs page, between its heading and its set
   assert.ok(section.includes('<a class="button quiet" href="/jobs">Open the jobs</a>'));
   assert.ok(section.indexOf('href="/jobs"') < section.indexOf('data-settings="helper"'));
   assert.ok(HTML.indexOf('id="section-claude"') < HTML.indexOf('id="section-helper"'));
+});
+
+test("what was spent is the helper's own figure, asked for with it, and no figure leaves the words at Working", async () => {
+  const shown = await withHelper(reaching({ spent_today: null, spent_month: null }));
+  assert.equal(shown.node("helper-status").textContent, "Working");
+  assert.ok(shown.asked.includes("GET /api/jobs?spent=1"));
+});
+
+test("nearly a pound is said as a pound, by the one function both pages load", async () => {
+  for (const [spent, words] of [[0.995, "£1.00"], [0.999, "£1.00"], [0.994, "99p"]]) {
+    const shown = await withHelper(reaching({ spent_today: spent }));
+    assert.equal(shown.node("helper-status").textContent, `Working · spent ${words} today`);
+  }
+  const script = readFileSync(new URL("../../voice_assistant/web/settings.js", import.meta.url), "utf8");
+  assert.equal(/function poundsSaid|function money/.test(script), false);
+  assert.ok(HTML.indexOf('<script src="pounds.js"') > 0 && HTML.indexOf('<script src="pounds.js"') < HTML.indexOf('<script src="settings.js"'));
 });

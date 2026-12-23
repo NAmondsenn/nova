@@ -50,7 +50,6 @@ import socket
 import threading
 import time
 import unicodedata
-from datetime import datetime
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
@@ -100,6 +99,8 @@ FILES = {"/": ("settings.html", "text/html; charset=utf-8"),
          "/sky.js": ("sky.js", "text/javascript; charset=utf-8"),
          # Base64url for passkeys, used by the settings page and the phone's approval page.
          "/base64url.js": ("base64url.js", "text/javascript; charset=utf-8"),
+         # What money is called, for the settings page and the Jobs page, loaded before the scripts which say it.
+         "/pounds.js": ("pounds.js", "text/javascript; charset=utf-8"),
          "/icon.svg": ("icon.svg", "image/svg+xml"),
          # The Wrapped's story page - see wrapped.py - which asks /api/wrapped for what it shows.
          "/wrapped": ("wrapped.html", "text/html; charset=utf-8"),
@@ -120,6 +121,8 @@ FILES = {"/": ("settings.html", "text/html; charset=utf-8"),
          # Drawing what somebody wrote as safe HTML, which the plans page and the Jobs page both load first.
          "/note.js": ("note.js", "text/javascript; charset=utf-8"),
          "/plans.css": ("plans.css", "text/css; charset=utf-8"),
+         # What drawNote draws, looked after in one place for both pages which draw it.
+         "/note.css": ("note.css", "text/css; charset=utf-8"),
          # The Jobs page - see helper.py - which asks /api/jobs for what the helper has done.
          "/jobs": ("jobs.html", "text/html; charset=utf-8"),
          "/jobs.js": ("jobs.js", "text/javascript; charset=utf-8"),
@@ -141,7 +144,7 @@ FILES = {"/": ("settings.html", "text/html; charset=utf-8"),
 # read once, as they're opened, and ask for nothing after, so a change to one would only reload
 # a settings page for nothing. The approval page's are, as it asks the brain for the request it shows.
 PAGE_FILES = ("settings.html", "settings_list.js", "music_search.js", "settings.js", "settings.css", "sky.js",
-              "base64url.js", "approve.html", "approve.js")
+              "base64url.js", "pounds.js", "approve.html", "approve.js")
 
 # Sent with every answer: nothing but the page's own files may run in it, no other
 # site may show it in a frame, and nothing is kept in a cache.
@@ -350,7 +353,7 @@ KEYS = [("ANTHROPIC_API_KEY", "Claude"), ("HA_TOKEN", "Home Assistant (an admini
         # set up by hand could only be given it by editing that file.
         ("SPOTIFY_REDIRECT_URI", "Spotify redirect address"),
         ("GOOGLE_CLIENT_ID", "Google client ID"), ("GOOGLE_CLIENT_SECRET", "Google client secret"),
-        ("HELPER_KEY", "Your helper")]
+        ("HELPER_KEY", "Your helper's key")]
 OLDER_NAMES = {"ANTHROPIC_API_KEY": ["Claude_API_Key"]}
 # The keys which are addresses: where Spotify sends a sign-in back to. Through NPM, where the page's
 # password is the only proof, one is no more changed than a server's address is - see SERVER_ADDRESSES.
@@ -512,6 +515,10 @@ SERVER_ADDRESSES = {
     ("ntfy", "url"): ("ntfy's", ("NTFY_TOKEN",)),
     ("helper", "url"): ("The helper's", ("HELPER_KEY",)),
 }
+# Where the keys of a server whose address changed are typed again, where it isn't under Keys: the helper's tile is
+# in its own section.
+KEYS_ARE_UNDER = {"The helper's": "Helper"}
+
 # The helper's two limits on what it may spend: raising either needs an approval, as raising an approvals
 # setting does, as each loosens what the helper is held to. Lowering one is free.
 HELPER_LIMITS = (("helper", "job_limit"), ("helper", "day_limit"))
@@ -1544,17 +1551,19 @@ class SettingsPage:
                 "cost_pounds": round(float(cost) * rate, 4),
                 "say": _job_text(job.get("say"), 2000)}
 
-    def jobs_list(self) -> Dict:
+    def jobs_list(self, spent: bool = False) -> Dict:
         """
         The helper's jobs of the last week for the Jobs page and the Helper section, newest first.
 
         Returns:
             {"set_up": whether there is an address and a key, "reachable": whether the helper answered,
-            "jobs": [each as _job_summary has it], "spent_today" and "spent_week": the pounds they cost,
-            today from midnight here}. Never the address or key, nor why it couldn't be reached: an
-            error from requests has the address in its text.
+            "jobs": [each as _job_summary has it]}, and if `spent` is asked for, "spent_today" and "spent_month":
+            the helper's own figures in pounds, or None. Never the address or key, nor why it couldn't be
+            reached: an error from requests has the address in its text.
         """
-        none = {"set_up": False, "reachable": False, "jobs": [], "spent_today": 0, "spent_week": 0}
+        none = {"set_up": False, "reachable": False, "jobs": []}
+        if spent:
+            none.update(spent_today=None, spent_month=None)
         helper = getattr(self.brain, "helper", None)
         if helper is None or not helper.set_up:
             return none
@@ -1568,10 +1577,22 @@ class SettingsPage:
             return {**none, "set_up": True}
         rate = self._pounds_per_dollar()
         jobs = [each for each in (self._job_summary(job, rate) for job in listed) if each is not None]
-        midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-        today = sum(job["cost_pounds"] for job in jobs if job["asked_at"] is not None and job["asked_at"] >= midnight)
-        return {"set_up": True, "reachable": True, "jobs": jobs, "spent_today": round(today, 4),
-                "spent_week": round(sum(job["cost_pounds"] for job in jobs), 4)}
+        found = {"set_up": True, "reachable": True, "jobs": jobs}
+        if spent:
+            found.update(self._spent_pounds(helper, rate))
+        return found
+
+    @staticmethod
+    def _spent_pounds(helper: Any, rate: float) -> Dict:
+        """What the helper says it has spent today and this month, in pounds - None for each if it can't say."""
+        try:
+            said = helper.spent()
+        except Exception as e:
+            logger.warning(f"Settings page: what the helper spent couldn't be read: {type(e).__name__}")
+            said = None
+        if not isinstance(said, dict) or _number(said.get("today")) is None or _number(said.get("month")) is None:
+            return {"spent_today": None, "spent_month": None}
+        return {"spent_today": round(said["today"] * rate, 4), "spent_month": round(said["month"] * rate, 4)}
 
     def job_detail(self, id: Optional[str]) -> Tuple[int, Dict]:
         """
@@ -1594,13 +1615,17 @@ class SettingsPage:
         summary = None if found.get("success") is False else self._job_summary(found, self._pounds_per_dollar())
         if summary is None:
             return 200, {"success": False, "message": HELPER_UNREACHABLE}
-        steps = found.get("steps")
-        return 200, {**summary, "full": _job_text(found.get("full"), MOST_JOB_TEXT),
+        steps = [step for step in (found.get("steps") if isinstance(found.get("steps"), list) else [])
+                 if isinstance(step, dict)]
+        full = found.get("full")
+        return 200, {**summary, "full": _job_text(full, MOST_JOB_TEXT),
+                     "full_cut": isinstance(full, str) and len(full) > MOST_JOB_TEXT,
+                     "steps_total": len(steps),
                      "steps": [{"at": _job_time(step.get("at")), "what": _job_text(step.get("what"), 200),
                                 "source": _job_text(step.get("source"), 80), "ok": step.get("ok") is not False,
-                                "output": _job_text(step.get("output"), MOST_JOB_TEXT)}
-                               for step in (steps if isinstance(steps, list) else [])[:MOST_STEPS]
-                               if isinstance(step, dict)]}
+                                "output": _job_text(step.get("output"), MOST_JOB_TEXT),
+                                "cut": isinstance(step.get("output"), str) and len(step["output"]) > MOST_JOB_TEXT}
+                               for step in steps[:MOST_STEPS]]}
 
     def stop_job(self, id: Any, who: str) -> Dict:
         """Stops one of the helper's jobs, as the Jobs page's Stop asks. Nothing is asked first: it loses nothing."""
@@ -1612,10 +1637,10 @@ class SettingsPage:
         except Exception as e:
             logger.warning(f"Settings page: a job couldn't be stopped: {type(e).__name__}")
             return {"success": False, "message": HELPER_UNREACHABLE}
-        logger.info(f"Settings page: {who} stopped a job of the helper's")
         # A stopped job's own summary has no "success"; the helper's words for a stop which didn't happen do.
-        if isinstance(stopped, dict) and "success" in stopped:
-            return {"success": bool(stopped["success"]), "message": _job_text(stopped.get("message"), 200)}
+        if isinstance(stopped, dict) and "success" in stopped and not stopped["success"]:
+            return {"success": False, "message": _job_text(stopped.get("message"), 200)}
+        logger.info(f"Settings page: {who} stopped a job of the helper's")
         return {"success": True, "message": STOPPED_SAID}
 
     def wrapped_state(self, key: Optional[str] = None) -> Optional[Dict]:
@@ -2361,8 +2386,9 @@ class SettingsPage:
             if unused:
                 message += " Some of it couldn't be used straight away."
         for whose, count in forgotten:
-            message += (f" {whose} address changed, so its key was forgotten - type it again under Keys." if count == 1
-                        else f" {whose} address changed, so its keys were forgotten - type them again under Keys.")
+            where = KEYS_ARE_UNDER.get(whose, "Keys")
+            message += (f" {whose} address changed, so its key was forgotten - type it again under {where}." if count == 1
+                        else f" {whose} address changed, so its keys were forgotten - type them again under {where}.")
         return {"success": True, "message": message, "restart_needed": restart_needed}
 
     def _forget_keys(self, moved: List[Tuple[str, str]], editable: Dict[str, Tuple[str, str, str, str]]
@@ -4475,7 +4501,7 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 self._send_json({"name": name, "text": text})
         elif path == "/api/jobs":
-            self._send_json(page.jobs_list())
+            self._send_json(page.jobs_list(parse_qs(url.query).get("spent") == ["1"]))
         elif path == "/api/jobs/job":
             status, found = page.job_detail((parse_qs(url.query).get("id") or [None])[0])
             self._send_json(found, status)

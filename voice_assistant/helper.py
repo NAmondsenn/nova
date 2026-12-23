@@ -855,6 +855,19 @@ class Helper:
         told, data = self._stop(id)
         return data if isinstance(data, dict) and told["success"] else told
 
+    def spent(self) -> Optional[Dict]:
+        """
+        What the helper says it has spent, in dollars, for the pages: {"today": ..., "month": ...}, or None
+        if it can't be asked or sent no two figures to count. Asked for each time, never remembered.
+        """
+        status, data = self._pass_through("GET", "/v1/about")
+        if status != 200 or not isinstance(data, dict):
+            return None
+        today, month = (_num(data.get(name), None) for name in ("spent_today_usd", "spent_month_usd"))
+        if today is None or month is None or today < 0 or month < 0:
+            return None
+        return {"today": today, "month": month}
+
     def describe(self) -> Dict:
         """
         What the helper has done in the last day, in words, for Claude to tell, and the newest

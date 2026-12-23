@@ -3759,11 +3759,11 @@ function cleanRow(song, kind) {
 // How the helper stands, in the words the Helper section and its row both use.
 const HELPER_WORDS = { working: "Working", unreachable: "Can't reach it", notSetUp: "Not set up" };
 
-// Asks how the helper is - set up, and answering - and what it has spent today. A separate ask from the
+// Asks how the helper is - set up, and answering - and what it has spent today, by the helper's own figure. A separate ask from the
 // state's, which never waits on the helper: its answer can take a few seconds when the helper is down.
 async function loadHelper() {
   try {
-    const response = answered(await fetchWithin("/api/jobs"));
+    const response = answered(await fetchWithin("/api/jobs?spent=1"));
     if (!response.ok) {
       noted("helper", false);
       return;
@@ -3786,19 +3786,12 @@ function helperStands(said) {
 // What the Helper section says over its settings: how it stands and, when it answers, what it has spent today.
 function showHelper(said) {
   const stands = helperStands(said);
-  const spent = stands === "working" && Number.isFinite(said.spent_today) ? ` · spent ${poundsSaid(said.spent_today)} today` : "";
+  const spent = stands === "working" && Number.isFinite(said.spent_today) ? ` · spent ${NovaPounds.money(said.spent_today)} today` : "";
   drawIfChanged("helper", [stands, spent], () => {
     const line = document.getElementById("helper-status");
     line.textContent = `${HELPER_WORDS[stands]}${spent}`;
     line.classList.toggle("warn", stands === "unreachable");
   });
-}
-
-// Pounds as the Jobs page says them: pence under a pound, and "under 1p" for less than a penny.
-function poundsSaid(pounds) {
-  if (!(pounds > 0)) return "0p";
-  if (pounds < 0.01) return "under 1p";
-  return pounds < 1 ? `${Math.round(pounds * 100)}p` : `£${pounds.toFixed(2)}`;
 }
 
 // Football

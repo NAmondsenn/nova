@@ -16,6 +16,7 @@ import vm from "node:vm";
 const web = (name) => readFileSync(new URL(`../../voice_assistant/web/${name}`, import.meta.url), "utf8");
 const LIST = web("settings_list.js");
 const BASE64URL = web("base64url.js");
+const POUNDS = web("pounds.js");
 const SCRIPT = web("settings.js");
 export const HTML = web("settings.html");
 
@@ -341,6 +342,7 @@ export function page({ answers = {}, wired = false, navigator = {}, protocol = "
   vm.runInContext("Date.now = () => heldNow()", context);
   vm.runInContext(LIST, context);
   vm.runInContext(BASE64URL, context);
+  vm.runInContext(POUNDS, context);
   vm.runInContext(SCRIPT, context);
   const node = (id) => document.getElementById(id);
 

@@ -1489,7 +1489,7 @@ def _keys_left(files):
     ({"ntfy.url": "http://elsewhere.test"}, ["NTFY_TOKEN"],
      "ntfy's address changed, so its key was forgotten - type it again under Keys."),
     ({"helper.url": "http://elsewhere.test:8780"}, ["HELPER_KEY"],
-     "The helper's address changed, so its key was forgotten - type it again under Keys."),
+     "The helper's address changed, so its key was forgotten - type it again under Helper."),
 ], ids=["home-assistant", "navidrome", "soulsync", "mqtt-host", "mqtt-host-and-port", "ntfy", "helper"])
 def test_a_server_given_a_new_address_never_gets_the_old_key(files, change, forgotten, said):
     # Whoever can save settings could otherwise point a server at an address of their own
@@ -1925,7 +1925,7 @@ def test_the_page_comes_with_its_safety_headers(served):
     assert headers["Cache-Control"] == "no-store" and headers["X-Content-Type-Options"] == "nosniff"
 
 
-@pytest.mark.parametrize("path", ["/settings.js", "/settings_list.js", "/settings.css", "/sky.js", "/base64url.js"])
+@pytest.mark.parametrize("path", ["/settings.js", "/settings_list.js", "/settings.css", "/sky.js", "/base64url.js", "/pounds.js"])
 def test_the_pages_script_and_style_are_served_with_its_safety_headers(served, path):
     # There's no JavaScript engine to check the script with, so this is what stands in.
     status, headers, body = _ask(served, path)
@@ -5906,7 +5906,7 @@ def test_the_version_changes_with_any_of_the_pages_files_and_only_then(files, mo
     first = _page()
     assert _page().page_version == first.page_version
     for name in ("settings.html", "settings_list.js", "settings.js", "settings.css", "sky.js", "base64url.js",
-                 "approve.html", "approve.js"):
+                 "pounds.js", "approve.html", "approve.js"):
         before = (web / name).read_bytes()
         (web / name).write_bytes(before + b"\n")
         assert _page().page_version != first.page_version, name
@@ -6695,7 +6695,7 @@ def test_plans_note_read_only_if_listed(plans_served):
 
 def test_plans_needs_login(npm, files):
     npm.brain.plans = FakePlans([str(_plans_folder(files))])
-    for path in ("/plans", "/plans.js", "/note.js", "/plans.css", "/Outfit.woff2"):
+    for path in ("/plans", "/plans.js", "/note.js", "/note.css", "/plans.css", "/Outfit.woff2"):
         assert _through_npm(npm, path)[0] == 200, path
     for path in ("/api/plans", "/api/plans/note?name=2026-11-20-garage-shelving.md"):
         status, _, body = _through_npm(npm, path)
@@ -6713,7 +6713,7 @@ def test_plans_files_served(plans_served):
     for name, value in page_module.SAFETY_HEADERS.items():
         assert headers[name] == value
     assert re.findall(rb"<script[^>]*>", page) == [b'<script src="note.js" defer>', b'<script src="plans.js" defer>']
-    assert b'href="plans.css"' in page and b"<style" not in page and b" style=" not in page and b"http" not in page
+    assert b'href="note.css"' in page and b'href="plans.css"' in page and b"<style" not in page and b" style=" not in page and b"http" not in page
     status, headers, script = _ask(plans_served, "/plans.js")
     assert status == 200 and headers["Content-Type"] == "text/javascript; charset=utf-8"
     assert b'"/api/plans' in script and b"innerHTML" not in script
@@ -7694,6 +7694,7 @@ class HelperAnswers:
         self.steps = {}
         self.down = False
         self.asked = []
+        self.spent = (0, 0)       # What the helper says it has spent today and this month, in dollars
 
     def add(self, id, asked_at, status="done", cost=0.0, **more):
         self.jobs[id] = {"id": id, "job": f"Look at thing {id[:2]}", "about": "the thing", "from": "somewhere",
@@ -7708,8 +7709,8 @@ class HelperAnswers:
             raise requests.ConnectionError(f"HTTPConnectionPool(host='helper-host.example.test', port=8780): "
                                            f"Max retries exceeded with url: {path}")
         if path == "/v1/about":
-            return HelperReply(200, {"version": "1", "may": ["look"], "can": "look", "spent_today_usd": 0,
-                                     "spent_month_usd": 0})
+            return HelperReply(200, {"version": "1", "may": ["look"], "can": "look", "spent_today_usd": self.spent[0],
+                                     "spent_month_usd": self.spent[1]})
         if path.startswith("/v1/jobs?"):
             return HelperReply(200, {"jobs": sorted(self.jobs.values(), key=lambda job: -job["asked_at"])})
         id = path.split("/")[3] if path.count("/") >= 3 else ""
@@ -7718,7 +7719,7 @@ class HelperAnswers:
         if path.endswith("/stop"):
             self.jobs[id]["status"] = "stopped"
             return HelperReply(200, self.jobs[id])
-        return HelperReply(200, {**self.jobs[id], "full": f"Everything about {id[:2]}",
+        return HelperReply(200, {**self.jobs[id], "full": self.jobs[id].get("full", f"Everything about {id[:2]}"),
                                  "steps": self.steps.get(id, [])})
 
 
@@ -7742,7 +7743,7 @@ def _json(answer):
     return answer[0], json.loads(answer[2])
 
 
-def test_the_jobs_list_is_newest_first_in_pounds_with_what_was_spent_today_and_this_week(helping):
+def test_the_jobs_list_is_newest_first_in_pounds(helping):
     midnight = _midnight()
     helping.answers.add(JOB_ID, midnight + 120, cost=0.4)
     helping.answers.add(OTHER_JOB_ID, midnight - 3600, status="limit", cost=1.0)
@@ -7751,20 +7752,39 @@ def test_the_jobs_list_is_newest_first_in_pounds_with_what_was_spent_today_and_t
     assert [job["id"] for job in found["jobs"]] == [JOB_ID, OTHER_JOB_ID]
     first = found["jobs"][0]
     assert (first["about"], first["status"], first["cost_pounds"], first["say"]) == ("the thing", "done", 0.2, "It is fine.")
-    # Today is from midnight here, and the week is every job listed.
-    assert (found["spent_today"], found["spent_week"]) == (0.2, 0.7)
+    # Asked for nothing but the list: what was spent isn't worked out here, nor looked up with each ask.
+    assert "spent_today" not in found and "spent_week" not in found and "spent_month" not in found
+
+
+def test_what_was_spent_is_the_helpers_own_figure_in_pounds_and_only_asked_for_when_wanted(helping):
+    helping.answers.add(JOB_ID, _midnight() + 120, cost=0.4)
+    helping.answers.spent = (0.38, 2.06)
+    status, found = _json(_ask(helping, "/api/jobs?spent=1"))
+    # The pounds one dollar is here are 0.5: today's figure is the helper's, not the sum of the jobs shown.
+    assert status == 200 and (found["spent_today"], found["spent_month"]) == (0.19, 1.03)
+    assert found["jobs"][0]["cost_pounds"] == 0.2
+    assert ("GET", "/v1/about") in helping.answers.asked
+
+
+def test_a_helper_with_no_figure_for_what_was_spent_gives_none_and_the_list_still_comes(helping):
+    helping.answers.add(JOB_ID, _midnight() + 120, cost=0.4)
+    helping.answers.spent = (None, "x")
+    status, found = _json(_ask(helping, "/api/jobs?spent=1"))
+    assert status == 200 and found["spent_today"] is None and found["spent_month"] is None
+    assert [job["id"] for job in found["jobs"]] == [JOB_ID]
 
 
 def test_the_jobs_list_says_which_when_it_isnt_there(helping):
     helping.answers.down = True
-    assert _json(_ask(helping, "/api/jobs")) == (200, {"set_up": True, "reachable": False, "jobs": [],
-                                                       "spent_today": 0, "spent_week": 0})
+    assert _json(_ask(helping, "/api/jobs")) == (200, {"set_up": True, "reachable": False, "jobs": []})
+    assert _json(_ask(helping, "/api/jobs?spent=1")) == (200, {"set_up": True, "reachable": False, "jobs": [],
+                                                               "spent_today": None, "spent_month": None})
     helping.brain.helper._settings = lambda: {"url": ""}
     assert _json(_ask(helping, "/api/jobs"))[1]["set_up"] is False
     # A brain with no helper at all, as an older one.
     helping.brain.helper = None
-    assert _json(_ask(helping, "/api/jobs"))[1] == {"set_up": False, "reachable": False, "jobs": [],
-                                                    "spent_today": 0, "spent_week": 0}
+    assert _json(_ask(helping, "/api/jobs?spent=1"))[1] == {"set_up": False, "reachable": False, "jobs": [],
+                                                            "spent_today": None, "spent_month": None}
 
 
 def test_the_jobs_pages_answers_hold_neither_the_key_nor_the_address_even_when_the_helper_is_gone(helping, caplog):
@@ -7793,6 +7813,20 @@ def test_one_job_has_its_answer_and_every_step_and_nothing_the_helper_didnt_name
     assert found["steps"][1]["ok"] is False and found["steps"][0]["output"] == "line one\nline two"
     assert found["cost_pounds"] == 0.01
     assert "secret_field" not in found and "from" not in found
+    assert found["steps_total"] == 2 and found["full_cut"] is False and found["steps"][0]["cut"] is False
+
+
+def test_text_which_was_cut_and_steps_which_were_left_out_are_said_to_be(helping):
+    helping.answers.add(JOB_ID, _midnight() + 5)
+    helping.answers.jobs[JOB_ID]["full"] = "y" * 30_000
+    helping.answers.steps[JOB_ID] = [{"at": _midnight() + 6, "what": "Read", "source": "files", "ok": True,
+                                      "output": "z" * 25_000}] + [
+        {"at": _midnight() + 7, "what": f"Step {number}", "source": "files", "ok": True, "output": "short"}
+        for number in range(339)]
+    status, found = _json(_ask(helping, f"/api/jobs/job?id={JOB_ID}"))
+    assert status == 200 and len(found["steps"]) == 200 and found["steps_total"] == 340
+    assert len(found["steps"][0]["output"]) == 20_000 and found["steps"][0]["cut"] is True
+    assert found["steps"][1]["cut"] is False and found["full_cut"] is True and len(found["full"]) == 20_000
 
 
 def test_a_job_the_helper_hasnt_or_a_bad_id_is_not_found(helping):
@@ -7800,6 +7834,22 @@ def test_a_job_the_helper_hasnt_or_a_bad_id_is_not_found(helping):
         status, found = _json(_ask(helping, f"/api/jobs/job?id={id}"))
         assert (status, found["success"]) == (404, False), id
     assert _ask(helping, "/api/jobs/job")[0] == 404
+
+
+def test_the_log_says_a_job_was_stopped_only_when_it_was(helping, caplog):
+    helping.answers.add(JOB_ID, _midnight() + 5, status="running")
+    with caplog.at_level(logging.INFO):
+        for refused in ({"success": False, "message": "That one's just finished."}, RuntimeError("boom")):
+            def stop_job(id, refused=refused):
+                if isinstance(refused, Exception):
+                    raise refused
+                return refused
+            helping.brain.helper.stop_job = stop_job
+            assert _json(_ask(helping, "/api/jobs/stop", {"id": JOB_ID}, X_Nova="page"))[1]["success"] is False
+            assert "stopped a job" not in caplog.text
+        del helping.brain.helper.stop_job
+        assert _json(_ask(helping, "/api/jobs/stop", {"id": JOB_ID}, X_Nova="page"))[1]["success"] is True
+        assert "stopped a job" in caplog.text
 
 
 def test_stopping_a_job_goes_through_the_helper_and_asks_nothing(helping):
@@ -7819,7 +7869,7 @@ def test_the_jobs_page_and_its_routes_are_for_the_same_logins_as_the_plans(npm, 
     npm.brain.helper = Helper(lambda: {"url": HELPER_URL}, lambda: os.getenv("HELPER_KEY"), lambda *said: None,
                               str(tmp_path / "helper_jobs.json"), ask=answers)
     try:
-        for path in ("/jobs", "/jobs.js", "/jobs.css", "/note.js", "/Outfit.woff2"):
+        for path in ("/jobs", "/jobs.js", "/jobs.css", "/note.js", "/note.css", "/pounds.js", "/Outfit.woff2"):
             assert _through_npm(npm, path)[0] == 200, path
         for path, body in (("/api/jobs", None), (f"/api/jobs/job?id={JOB_ID}", None),
                            ("/api/jobs/stop", {"id": JOB_ID})):
@@ -7843,14 +7893,20 @@ def test_the_jobs_files_are_served_with_the_pages_safety_and_no_markup_from_the_
     assert status == 200 and headers["Content-Type"] == "text/html; charset=utf-8"
     for name, value in page_module.SAFETY_HEADERS.items():
         assert headers[name] == value
-    assert re.findall(rb"<script[^>]*>", page) == [b'<script src="note.js" defer>', b'<script src="jobs.js" defer>']
-    assert b'href="jobs.css"' in page and b"<style" not in page and b" style=" not in page and b"http" not in page
+    assert re.findall(rb"<script[^>]*>", page) == [b'<script src="pounds.js" defer>', b'<script src="note.js" defer>',
+                                                   b'<script src="jobs.js" defer>']
+    assert b'href="note.css"' in page and b'href="jobs.css"' in page and b"<style" not in page and b" style=" not in page and b"http" not in page
     script = _ask(helping, "/jobs.js")
     assert script[0] == 200 and script[1]["Content-Type"] == "text/javascript; charset=utf-8"
     assert b"innerHTML" not in script[2] and b'"/api/jobs' in script[2]
     style = _ask(helping, "/jobs.css")
     assert style[0] == 200 and b"url(" not in style[2].replace(b'url("Outfit.woff2")', b"") and b"data:" not in style[2]
+    for path in ("/note.css", "/pounds.js"):
+        found = _ask(helping, path)
+        assert found[0] == 200 and found[1]["Content-Type"] == page_module.FILES[path][1], path
     assert not any(name.startswith("jobs") for name in page_module.PAGE_FILES)
+    # The settings page's own script needs the money function, so a change to it is a change to the page.
+    assert "pounds.js" in page_module.PAGE_FILES
 
 
 def test_the_helpers_address_is_refused_through_the_proxy_and_its_key_is_a_tile(npm, files):
@@ -7864,7 +7920,7 @@ def test_the_helpers_address_is_refused_through_the_proxy_and_its_key_is_a_tile(
                                    X_Nova="page")
     assert status == 200 and json.loads(said)["success"]
     tile = next(key for key in npm.state()["keys"] if key["name"] == "HELPER_KEY")
-    assert tile == {"name": "HELPER_KEY", "label": "Your helper", "set": False}
+    assert tile == {"name": "HELPER_KEY", "label": "Your helper's key", "set": False}
     assert [setting["label"] for setting in npm.state()["settings"] if setting["key"].startswith("helper.")] == [
         "The helper's address", "Most one job may cost, in dollars", "Most your helper may spend in a day, in dollars"]
 
@@ -7891,11 +7947,30 @@ def test_raising_a_helper_limit_needs_an_approval_and_lowering_one_doesnt(approv
     assert len(approving.ntfy.sent) == sent
 
 
-def test_a_helper_limit_raised_back_to_the_value_in_force_or_below_asks_nothing(approving):
-    approving.post("/api/settings", {"changes": {"helper.day_limit": 3}})
+def test_a_helper_limit_lowered_and_then_raised_again_asks_as_the_lower_one_is_in_force_at_once(approving, files):
+    label = "Most your helper may spend in a day, in dollars"
+    assert approving.post("/api/settings", {"changes": {"helper.day_limit": 3}})[1]["success"]
+    assert approving.running.section("helper")["day_limit"] == 3
+    # Back up to 5, where it started, is a raise on 3.
+    before = (files / "config.yaml").read_text()
+    said = approving.asked("/api/settings", {"changes": {"helper.day_limit": 5}}, approving.refuse)
+    assert said == (200, {"success": False, "message": NEEDS_OK})
+    assert approving.ntfy.sent[-1]["message"] == f"Change '{label}' to 5"
+    assert (files / "config.yaml").read_text() == before
+    # Staying at 3, or going lower, asks nothing.
     sent = len(approving.ntfy.sent)
     assert approving.post("/api/settings", {"changes": {"helper.day_limit": 3}})[1]["success"]
     assert approving.post("/api/settings", {"changes": {"helper.day_limit": 2.5}})[1]["success"]
+    assert len(approving.ntfy.sent) == sent
+
+
+def test_a_helper_limit_a_file_holds_lower_than_what_runs_asks_nothing_to_raise_to_what_runs(approving, files):
+    # Edited by hand to 3 while Nova runs on 5: saving 5 is no raise on what is in force.
+    path = files / "config.yaml"
+    path.write_text(path.read_text() + "helper:\n  day_limit: 3\n")
+    sent = len(approving.ntfy.sent)
+    assert approving.running.section("helper")["day_limit"] == 5
+    assert approving.post("/api/settings", {"changes": {"helper.day_limit": 5}})[1]["success"]
     assert len(approving.ntfy.sent) == sent
 
 
