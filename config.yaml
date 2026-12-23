@@ -321,6 +321,15 @@ web_search:
 # The news Nova tells when asked "what's the news". The outlets are read from their own
 # published feeds when asked, and a story is left out once it is 48 hours old; a topic is
 # searched for on the sites below instead.
+# A separate helper program which Nova hands jobs she has no tool for to - it only looks, and
+# says what it found. Its key goes in ~/.config/nova/.env as HELPER_KEY. Read at each request.
+helper:
+  # The helper's address, e.g. "http://helper.local:8780". Blank means no helper.
+  url: ""
+  # The most dollars one job may spend, and the most all of a day's may.
+  job_limit: 1
+  day_limit: 5
+
 news:
   # Which outlets to read. All off means there is no news to tell.
   bbc: true
