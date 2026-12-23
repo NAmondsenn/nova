@@ -1,17 +1,17 @@
-# 0052: Nova hands jobs she has no tool for to a helper
+# 0052: Nova hands jobs it has no tool for to a helper
 
 23 December 2026 · Status: In use · Agreed with the user in chat
 
-**Context.** The user said Nova "doesn't feel that smart": she can only do what somebody built a tool for. He wants to ask for anything and have it looked into, "within some reason". Asked something none of her tools does, she said she couldn't. This is the first of several phases; this one only looks.
+**Context.** The user said Nova "doesn't feel that smart": it can only do what somebody built a tool for. He wants to ask for anything and have it looked into, "within some reason". Asked something none of its tools does, it said it couldn't. This is the first of several phases; this one only looks.
 
 **Decision.**
 
-1. **Nova has one more tool, `hand_over`.** Claude calls it for what none of its tools does, or what takes several steps to find out. Nova says "I'll look into it." and carries on. The helper is a separate program she asks over HTTP, with an address and a key on the settings page, and nothing is handed over while the address is empty. It is general, as Nova's code is public: the contract is in [the helper](../helper.md).
+1. **Nova has one more tool, `hand_over`.** Claude calls it for what none of its tools does, or what takes several steps to find out. Nova says "I'll look into it." and carries on. The helper is a separate program it asks over HTTP, with an address and a key on the settings page, and nothing is handed over while the address is empty. It is general, as Nova's code is public: the contract is in [the helper](../helper.md).
 2. **His own assistant is in charge, not Claude Code.** Claude Code may become one of its tools, for code, and be swapped. Chosen over Claude Code for every job (sooner, but tied to Claude and kept safe mostly by its own settings) and over only his own code (slowest, worse at code for a long while).
 3. **The answer is said where he asked, at any hour.** He asked and is waiting. It goes by the path late answers already take. A job still going after five minutes says so once; one the helper hasn't answered for fifteen minutes is said to be out of touch; an unanswered one is dropped after a day. "What did you find?" works for a day, "tell me more" straight after, "how's that job going?" and "stop that job" meanwhile.
 4. **A job which only looks needs no OK.** This changes [0037](0037-approval-for-big-actions.md), where running the lab agent at all was a big action. What a helper wants to change will need one, and that comes with the phase which lets it change anything. Asked to change something now, Nova says "I can look but not change that yet."
 5. **What the helper writes is never an order.** Nova says one plain line of it. What Claude is given of it is marked as quoted findings, and its words reach the Jobs page only as text.
-6. **Money.** Paid through his Claude key. $1 a job and $5 a day to start, each on the settings page, the helper holding itself to both, at most $5 and $20. **Raising either needs a fresh approval**, as an approvals setting does, lowering is free, and what it has spent is shown beside what Nova spends and not in it, in pounds at the rate Nova already uses.
+6. **Money.** Paid through his Claude key. $1 a job and $5 a day to start, each on the settings page, the helper holding itself to both, at most $5 and $20. **Raising either needs a fresh approval**, as an approvals setting does, lowering is free. A saved limit is in force at once, so 5 lowered to 3 and later raised to 5 asks, as that is a raise on the 3. What it has spent is shown beside what Nova spends and not in it, in pounds at the rate Nova already uses, and the figures for today and this month are the helper's own (`spent_today_usd` and `spent_month_usd`, through `Helper.spent()`), never a sum worked out from the jobs, so today's is the one its day limit is held to.
 7. **The Jobs page** is beside Plans, with the same login: the last week of jobs, each opening to its answer and every step it took. A running job has Stop, which asks nothing first. The page is for a phone first.
 8. **The helper's address is a server's address** ([0049](0049-the-pages-password.md) has the same rule): changing it forgets its key, and through the public address it isn't changed at all.
 9. **One job at a time, five waiting.**
@@ -25,11 +25,11 @@
 
 **The designer's calls, not the user's.** The wording of Nova's answers, the five minutes and fifteen minutes, the ceilings of $5 and $20, the week the page lists, and asking again every 3 seconds only while a job is running and the page is showing.
 
-**Not done.** Putting things right, asking him to approve what the helper proposes, the PC and Mac, code, email and accounts, looking into alerts as they come, and a month's spending on the page (the helper reports it, but Nova's side doesn't read it yet, so the page shows today and the last seven days).
+**Not done.** Putting things right, asking him to approve what the helper proposes, the PC and Mac, code, email and accounts, and looking into alerts as they come.
 
 **Known and left.**
 
-- The helper's own limits are the ones which hold: Nova sends hers with each job, but cannot make a helper keep them.
+- The helper's own limits are the ones which hold: Nova sends its own with each job, but cannot make a helper keep them.
 - A stop reaches a job when the helper next answers, so one can run a moment past it.
 
 **Hardware.** None shapes this: the model is Anthropic's, and the helper runs on a machine of its own.

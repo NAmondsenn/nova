@@ -73,6 +73,7 @@ Your voice is turned into words on the brain, and speech is made there: no recor
 - [The calendar and journeys](docs/calendar-and-journeys.md)
 - [Notifications and approvals](docs/notifications-and-approvals.md)
 - [Football](docs/football.md)
+- [The helper](docs/helper.md)
 
 **The settings page**
 

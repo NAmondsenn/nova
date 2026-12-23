@@ -1,14 +1,14 @@
 # The helper
 
-When you ask Nova for something none of her tools does, she can hand the job to a helper: a separate program which looks into it, and answers a few minutes later. She says "I'll look into it." and carries on. When the helper has an answer she says it, at the satellite you asked at. Everything the helper did, step by step, and what it cost, is on the Jobs page.
+When you ask Nova for something none of its tools does, it can hand the job to a helper: a separate program which looks into it, and answers a few minutes later. It says "I'll look into it." and carries on. When the helper has an answer it says it, at the satellite you asked at. Everything the helper did, step by step, and what it cost, is on the Jobs page.
 
-The helper is not part of Nova. Nova ships only her side of it: an address and a key on the settings page, and off while the address is empty. This page says what Nova sends, what comes back, and what the two say to each other, in enough detail to write a helper of your own. The reasons are in decision [0052](decisions/0052-the-helper.md).
+The helper is not part of Nova. Nova ships only its side of it: an address and a key on the settings page, and off while the address is empty. This page says what Nova sends, what comes back, and what the two say to each other, in enough detail to write a helper of your own. The reasons are in decision [0052](decisions/0052-the-helper.md).
 
 ## What a helper is
 
 A program you run yourself, on a machine of your own, which takes a job in words, looks into it with whatever it can reach, and says what it found. Nova decides when a job is one for the helper (Claude calls the `hand_over` tool when it has no tool of its own for what you asked, or the answer takes several steps to find). Lights, music, timers, the news and questions are still Nova's own, and as quick as before.
 
-In this version a helper only **looks**: it may read logs, files, status and the web, and change nothing. Asked to change something, Nova says "I can look but not change that yet." Asked for something the helper says it can't do, she says "I can't do that one yet." A job which only looks needs no OK from you, which changes decision [0037](decisions/0037-approval-for-big-actions.md): there, running a helper at all counted as a big action.
+In this version a helper only **looks**: it may read logs, files, status and the web, and change nothing. Asked to change something, Nova says "I can look but not change that yet." Asked for something the helper says it can't do, it says "I can't do that one yet." A job which only looks needs no OK from you, which changes decision [0037](decisions/0037-approval-for-big-actions.md): there, running a helper at all counted as a big action.
 
 ## What it is sent
 
@@ -35,29 +35,29 @@ A job costs what the helper's model costs, which it counts and reports in dollar
 - **Most one job may cost, in dollars**: 1.00 unless you change it, and 0.10 to 5 at most.
 - **Most your helper may spend in a day, in dollars**: 5.00 unless you change it, and 0.50 to 20 at most.
 
-The helper holds itself to both, and stops a job which reaches one (the job ends as "Reached its limit", with what it found so far). **Raising either needs a fresh approval** on your phone or a satellite you approve on, as raising an approval setting does ([0037](decisions/0037-approval-for-big-actions.md)). Lowering one is free, and so is putting one back up to what it was a moment before, or below.
+The helper holds itself to both, and stops a job which reaches one (the job ends as "Reached its limit", with what it found so far). **Raising either needs a fresh approval** on your phone or a satellite you approve on, as raising an approval setting does ([0037](decisions/0037-approval-for-big-actions.md)). A limit you save is in force at once, so lowering it from 5 to 3 and later raising it to 5 again asks for an OK, as that is a raise on the 3. Lowering one is free, and so is saving one at what is in force already, or below it.
 
-The Jobs page shows each job's cost in pounds, at "Pounds per dollar, for what Claude costs" under Claude, with "under 1p" for less than a penny, and what was spent today and over the last seven days. It is counted apart from what Nova spends.
+The Jobs page shows each job's cost in pounds, at "Pounds per dollar, for what Claude costs" under Claude, with "under 1p" for less than a penny, and, over the list, what was spent today and this month. Those two figures are the helper's own (`spent_today_usd` and `spent_month_usd` from `GET /v1/about`, in pounds at the same rate), so today's is the one its day limit is held to, not a sum of the jobs shown. The page asks for them when it opens, when a job ends and otherwise at most every 30 seconds; with no figure from the helper the line isn't drawn. They are counted apart from what Nova spends.
 
 ## How to stop it
 
 - **On the Jobs page**, open the job and press Stop. It asks nothing first: stopping loses nothing which can't be asked for again.
 - **By voice**: "stop that job". "How's that job going?" says how it stands.
-- **For good**: empty "The helper's address" under Helper. With no address Nova hands nothing over, and forgets the jobs she was waiting on.
+- **For good**: empty "The helper's address" under Helper. With no address Nova hands nothing over, and forgets the jobs it was waiting on.
 
 ## The Jobs page
 
-On the settings page, under Helper, "Open the jobs"; or `/jobs` at the page's address, with the page's login. It lists the last week, newest first: what each is about, when it was asked, how it stands ("Waiting", "Looking into it", "Done", "Couldn't finish", "Reached its limit" or "Stopped") and what it cost. Tapping a job shows its full answer, then every step it took, each opening to what came back. While a job is running or waiting the page asks again every 3 seconds, if it is showing. If the helper isn't set up, or can't be reached, the page says which, and links to the settings.
+On the settings page, under Helper, "Open the jobs"; or `/jobs` at the page's address, with the page's login. It lists the last week, newest first: what each is about, when it was asked, how it stands ("Waiting", "Looking into it", "Done", "Couldn't finish", "Reached its limit" or "Stopped") and what it cost. Tapping a job shows its full answer, then every step it took, each opening to what came back. While a job is running or waiting the page asks again every 3 seconds, if it is showing, and stops when the login has ended. Stop says "Stopping..." until the job has ended. A step the helper lists while it is still running is filled in where it is when the helper finishes it. If the helper isn't set up, or can't be reached, the page says which, and links to the settings.
 
 ## Settings and key
 
 Under Helper on the settings page, used straight away:
 
-- **The helper's address**, for example `http://helper.example:8780`. Blank means no helper. Changing it to another address forgets the key, to be typed again, so Nova never sends a saved key to an address somebody else put there. At the page's public address (through a reverse proxy) the address is not changed at all, as every server's isn't: see [The settings page](settings-page.md).
+- **The helper's address**, for example `http://helper.example:8780`. Blank means no helper. Changing it to another address forgets the key, to be typed again under Helper, so Nova never sends a saved key to an address somebody else put there. At the page's public address (through a reverse proxy) the address is not changed at all, as every server's isn't: see [The settings page](settings-page.md).
 - **The two limits** above.
-- **Your helper's key**, saved with the others and never shown again. It is `HELPER_KEY` in the keys file. Nova reads it from her environment at each request, and fills that from the file as she starts, so a new key is used once Nova restarts.
+- **Your helper's key**, saved with the others and never shown again. It is `HELPER_KEY` in the keys file. Nova reads it from its environment at each request, and fills that from the file as it starts, so a new key is used once Nova restarts.
 
-The jobs Nova is waiting on are kept in `helper_jobs.json` in her data folder, with what each was asked and about, so a restart loses none. A job still unanswered after a day is dropped, unsaid.
+The jobs Nova is waiting on are kept in `helper_jobs.json` in its data folder, with what each was asked and about, so a restart loses none. A job still unanswered after a day is dropped, unsaid.
 
 ## The contract
 
@@ -81,6 +81,6 @@ Plain HTTP and JSON. The helper Nova was written against listens on port 8780, b
 - `started_at` and `finished_at` are null until they happen.
 - `say` is there once a job has ended: the answer in a sentence or two, as it should be said aloud.
 
-**A job in full** adds `full`, the whole answer (the page draws up to 20,000 characters; Nova gives Claude the first 6,000), and `steps`, each `{"at", "what", "source", "ok", "output"}`: when it was done, its name in words, where what it read came from, whether it worked, and what came back, up to 2,000 characters.
+**A job in full** adds `full`, the whole answer (the page draws up to 20,000 characters, and says when it has cut it, and shows up to 200 steps, saying how many there were; Nova gives Claude the first 6,000), and `steps`, each `{"at", "what", "source", "ok", "output"}`: when it was done, its name in words, where what it read came from, whether it worked, and what came back, up to 2,000 characters (the Jobs page shows up to 20,000 characters of each, and says when it has cut one).
 
-**How Nova uses it.** After handing a job over she asks after it, every 2 seconds in the first minute and then every 5, and says its `say` at the satellite once it has ended. She says it is still looking after five minutes. If the helper has not answered for fifteen minutes she says she can't tell how it went. "What did you find?" works for a day afterwards. A stop is sent again until the helper says it has stopped or has no such job.
+**How Nova uses it.** After handing a job over Nova asks after it, every 2 seconds in the first minute and then every 5, and says its `say` at the satellite once it has ended. It says it is still looking after five minutes. If the helper has not answered for fifteen minutes it says it can't tell how it went. "What did you find?" works for a day afterwards. A stop is sent again until the helper says it has stopped or has no such job.
