@@ -1181,7 +1181,8 @@ class LLMHandler:
             logger.info(f"LLM response: '{response_text}'" + (f" (actions: {asked})" if actions else ""),
                         extra=TRANSCRIPT)
 
-            answers = (turn.asked_to_know or turn.held
+            # What the helper found is asked to be told, as the news is, whatever is called beside reading it.
+            answers = (turn.asked_to_know or turn.held or any(read["name"] == "helper_jobs" for read in turn.read_so_far)
                        or called_last and response_text in (COULDNT_FIND_OUT, SEARCH_IS_OFF))
             # Returns a dictionary containing the model's response, the actions it asked for, and whether the transaction was successful
             return {"response": response_text, "actions": actions, "success": True,

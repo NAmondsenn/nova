@@ -1674,7 +1674,7 @@ def test_the_tools_which_only_say_something_are_declared_so():
                  "read_list", "list_memories", "get_batteries", "tell_me_more"):
         assert tools[name].tool["changes"] is False, name
     for name in ("control_playback", "check_missed", "read_notifications", "manage_list", "journey",
-                 "find_device", "set_timer", "add_to_calendar", "undo_last_change"):
+                 "find_device", "set_timer", "add_to_calendar", "undo_last_change", "stop_job"):
         assert tools[name].tool["changes"] is True, name
 
 
@@ -5027,18 +5027,24 @@ def test_a_helper_tool_called_with_no_helper_says_so(helper, name):
 
 
 def test_nothing_changes_for_somebody_without_a_helper():
-    # The tools and the prompt as they were before the helper, as the API's cache of both holds.
-    import hashlib
-
+    # With plenty of parts set up, so there's a good many tools to compare: with a helper, the same but for its three.
     from voice_assistant.llm import LLMHandler
 
+    parts = dict(home=SimpleNamespace(find_my_names=lambda: []), calendar=SimpleNamespace(
+        activity_calendars=lambda: {}), clock=object(), memory=None, news=object(), ntfy=object(), lists=object(),
+                 weather=object(), volume=object(), football=SimpleNamespace(names=lambda: []))
+    plain = ActionExecutor(**parts).tool_schemas()
+    assert len(plain) > 20
     for helper in (None, FakeHelper(set_up=False)):
-        tools = json.dumps(ActionExecutor(helper=helper).tool_schemas(), sort_keys=True)
-        assert hashlib.sha256(tools.encode()).hexdigest() == (
-            "04c1698614b1d38724a626cd30a73fbd6f37346b64b05a4c30ab07416e8ecac1")
-    prompt = LLMHandler(api_key=None, helper_set_up=lambda: False)._system_prompt()
-    assert hashlib.sha256(prompt.encode()).hexdigest() == (
-        "8a22c381d63319eadf434aab4c9b79a45b3856146b977c3093e287aefa2ce0e2")
+        assert ActionExecutor(helper=helper, **parts).tool_schemas() == plain
+    with_one = ActionExecutor(helper=FakeHelper(), **parts).tool_schemas()
+    assert [tool for tool in with_one if tool["name"] not in HELPER_TOOLS] == plain
+    assert [tool["name"] for tool in with_one if tool["name"] in HELPER_TOOLS] == HELPER_TOOLS
+    # And the prompt, but for its one line.
+    without = LLMHandler(api_key=None, helper_set_up=lambda: False)._system_prompt()
+    told = LLMHandler(api_key=None, helper_set_up=lambda: True)._system_prompt()
+    assert told.startswith(without + " ") and told[len(without) + 1:].startswith("When something the user wants")
+    assert LLMHandler(api_key=None)._system_prompt() == without
 
 
 def test_what_the_helper_can_do_is_in_the_description_and_the_tools_hold_still_while_it_is_the_same():
@@ -5054,22 +5060,26 @@ def test_what_the_helper_can_do_is_in_the_description_and_the_tools_hold_still_w
     assert json.dumps(executor.tool_schemas()) == json.dumps(executor.tool_schemas())
     helper.can = "Look into the backup, the lab and the logs"
     told = hand_over()["description"]
-    assert " What it can do now: Look into the backup, the lab and the logs. Never tell the user" in told
+    assert " What it can do now: Look into the backup, the lab and the logs. Before you tell the user" in told
     assert NOTHING_ELSE not in told
     assert json.dumps(executor.tool_schemas()) == json.dumps(executor.tool_schemas())
     # Its own full stop is kept and none added twice.
     helper.can = "Look at logs."
-    assert " What it can do now: Look at logs. Never tell the user" in hand_over()["description"]
+    assert " What it can do now: Look at logs. Before you tell the user" in hand_over()["description"]
 
 
 def test_hand_over_is_described_as_the_brief_words_it():
     executor = ActionExecutor(helper=FakeHelper())
     tools = {tool["name"]: tool for tool in executor.tool_schemas()}
-    assert tools["hand_over"]["description"].startswith(
-        "Hand a job to your helper, who looks into it for a minute or more and gives you the answer to tell the user.")
-    assert tools["hand_over"]["description"].endswith(
-        "Not for what another tool gives, for facts or news on the web, which are look_up's, or for chat. "
-        "What happens next is said for you, so just reply 'Okay.'")
+    assert tools["hand_over"]["description"] == (
+        "Hand a job to your helper, who looks into it for a minute or more. Its answer is said to the user for you "
+        "when it comes. Use it whenever none of your other tools can find something out, or it takes several steps, "
+        "such as why something isn't working. " + NOTHING_ELSE + " Before you tell the user you can't find "
+        "something out or do it, call this, unless another tool's answer says what to tell them. Call it once, "
+        "with everything they want looked into in one job. Not for what another tool gives, for facts or news on "
+        "the web, which are look_up's, or for chat. What happens next is said for you, so just reply 'Okay.'")
+    assert tools["hand_over"]["input_schema"]["properties"]["job"]["description"] == (
+        "The whole job, in the user's words, 2,000 characters at most.")
     assert tools["hand_over"]["input_schema"]["required"] == ["job", "kind"]
     assert set(tools["hand_over"]["input_schema"]["properties"]) == {"job", "kind", "about", "background"}
     assert tools["hand_over"]["input_schema"]["properties"]["kind"]["enum"] == ["look", "change", "other"]
@@ -5101,14 +5111,29 @@ def test_what_the_helper_refuses_is_said_as_it_was_refused():
     {}, {"job": "", "kind": "look"}, {"job": "   ", "kind": "look"}, {"job": 5, "kind": "look"},
     {"job": ["why"], "kind": "look"}, {"job": "why", "kind": "delete"}, {"job": "why", "kind": None},
     {"job": "why"}, {"job": "why", "kind": ["look"]}, {"job": "x" * 2001, "kind": "look"},
-    {"job": "why", "kind": "look", "about": "x" * 81}, {"job": "why", "kind": "look", "about": 3},
-    {"job": "why", "kind": "look", "background": "x" * 2001}, {"job": "why", "kind": "look", "background": {}},
+    {"job": "why", "kind": "look", "about": 3}, {"job": "why", "kind": "look", "background": {}},
 ])
 def test_a_bad_job_is_answered_as_a_bad_argument_is_and_never_sent(params):
     helper = FakeHelper()
     result = ActionExecutor(helper=helper).execute(Action("hand_over", params, from_model=True))
     assert result.ok is False and result.say
     assert helper.handed == []
+
+
+def test_a_label_or_background_which_is_too_long_is_cut_at_a_word_not_refused():
+    helper = FakeHelper()
+    result = ActionExecutor(helper=helper).execute(Action("hand_over", {
+        "job": "why", "kind": "look", "about": "the backup sync " * 10, "background": "word " * 600}))
+    assert result.ok
+    _, about, _, background, _ = helper.handed[0]
+    assert 0 < len(about) <= 80 and about.endswith("sync") and about == about.strip()
+    assert 0 < len(background) <= 2000 and background.endswith("word")
+
+
+def test_a_jobs_words_are_never_in_the_log():
+    action = Action("hand_over", {"job": "secret job", "kind": "look", "about": "secret", "background": "secret too"})
+    shown = action.for_log().params
+    assert shown["kind"] == "look" and all("secret" not in str(shown[name]) for name in ("job", "about", "background"))
 
 
 def test_the_longest_job_the_contract_allows_is_sent():

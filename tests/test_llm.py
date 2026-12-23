@@ -3040,3 +3040,29 @@ def test_a_fault_in_asking_whether_the_helper_is_set_up_leaves_the_prompt_as_it_
         raise RuntimeError("settings unreadable")
 
     assert LLMHandler(api_key=None, helper_set_up=broken)._system_prompt().endswith(LOOK_UP_LINES)
+
+
+def _helper_reader():
+    return LLMHandler(api_key=None, read_tools=["helper_jobs"])
+
+
+def test_what_the_helper_found_is_said_whatever_is_called_beside_reading_it():
+    # "What did you find, and find out what filled it": Claude's words after reading were dropped for the hand-over's.
+    for beside in ("hand_over", "control_lights"):
+        llm = _helper_reader()
+        # Read first, then answered beside what's to be done: the words are only said if they're what was asked to know.
+        llm.client = FakeClient([_reply("", _tool("helper_jobs", use_id="t1")),
+                                 _reply("It was the backup, and I'll look at what filled it.",
+                                        _tool(beside, use_id="t2"))])
+        result = llm.process_query("what did you find, and find out what filled it",
+                                   read=lambda action: "The backup ran out of room.")
+        assert result["response"] == "It was the backup, and I'll look at what filled it."
+        assert result["answers"] is True
+
+
+def test_a_stop_beside_a_read_of_the_helper_adds_no_couldnt_find_out():
+    llm = _helper_reader()
+    llm.client = FakeClient([_reply("", _tool("helper_jobs", use_id="t1"), _tool("stop_job", use_id="t2")),
+                             _reply("Okay.")])
+    result = llm.process_query("what did you find, and stop that", read=lambda action: "Nothing yet.")
+    assert llm_module.COULDNT_FIND_OUT not in result["response"]

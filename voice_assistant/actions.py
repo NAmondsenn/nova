@@ -35,7 +35,7 @@ from voice_assistant.football_words import describe as describe_football
 from voice_assistant.listening_words import describe as describe_listening
 from voice_assistant.wrapped import describe as describe_wrapped
 from voice_assistant.google_calendar import named_by_address
-from voice_assistant.helper import MOST_ABOUT, MOST_JOB
+from voice_assistant.helper import MOST_ABOUT, MOST_JOB, one_line
 from voice_assistant.home_assistant import CANT_REACH, SET_UP as SET_UP_HOME, HomeAssistant, NotAllowed
 from voice_assistant.lists import NO_ANSWER, names_list
 from voice_assistant.music import NOT_CHOSEN, SET_UP_NAVIDROME
@@ -192,7 +192,8 @@ NOT_A_COMMAND = "\u200b"
 # A note's text is the user's own writing, or notes Claude made for them, and the lines which say
 # what was asked for are kept with the transcripts: without this every note would be in backend.log.
 # What's searched for on a computer is his own, too.
-NOT_LOGGED = {("save_note", "text"), ("search_on_computer", "words")}
+NOT_LOGGED = {("save_note", "text"), ("search_on_computer", "words"), ("hand_over", "job"), ("hand_over", "about"),
+              ("hand_over", "background")}
 # Those logged by their host alone: the rest of a web address can hold what's his.
 HOST_ONLY = {("open_web_page", "url")}
 
@@ -3690,15 +3691,16 @@ class ActionExecutor:
 
     # What's said is the helper's own words - see Helper.hand_over - so Claude is only to say 'Okay.'.
     @tool(
-        "Hand a job to your helper, who looks into it for a minute or more and gives you the answer to tell the "
-        "user. Use it whenever none of your other tools can find something out, or it takes several steps, such as "
-        "why something isn't working. What it can do now: {can} Never tell the user you can't do or check something "
-        "without calling this first. Not for what another tool gives, for facts or news on the web, which are "
-        "look_up's, or for chat. What happens next is said for you, so just reply 'Okay.'",
+        "Hand a job to your helper, who looks into it for a minute or more. Its answer is said to the user for you "
+        "when it comes. Use it whenever none of your other tools can find something out, or it takes several steps, "
+        "such as why something isn't working. What it can do now: {can} Before you tell the user you can't find "
+        "something out or do it, call this, unless another tool's answer says what to tell them. Call it once, with "
+        "everything they want looked into in one job. Not for what another tool gives, for facts or news on the web, "
+        "which are look_up's, or for chat. What happens next is said for you, so just reply 'Okay.'",
         needs="helper",
         not_in_routines="A routine can't hand over a job.",
         required=["job", "kind"],
-        job={"type": "string", "description": "The whole job, in the user's words."},
+        job={"type": "string", "description": "The whole job, in the user's words, 2,000 characters at most."},
         kind={"type": "string", "enum": list(JOB_KINDS),
               "description": "look if it only needs finding out, change if anything would be changed, restarted, "
                              "installed, deleted or sent, other if it isn't something the helper can do now."},
@@ -3714,8 +3716,12 @@ class ActionExecutor:
         if about is not None and not isinstance(about, str) or background is not None and not isinstance(background, str):
             return {"success": False, "message": "I didn't catch what that job's about."}
         about, background = about or "", background or ""
-        if len(job) > MOST_JOB or len(background) > MOST_JOB or len(about) > MOST_ABOUT:
+        if len(job) > MOST_JOB:
             return {"success": False, "message": "That job is too long. Put it in fewer words."}
+        # A label and a background are Claude's own, so cut to fit rather than refused.
+        about = one_line(about, MOST_ABOUT)
+        if len(background) > MOST_JOB:
+            background = (background[:MOST_JOB].rsplit(None, 1) or [""])[0]
         return self.helper.hand_over(job, about, kind, background, self.satellite)
 
     # Only ever read, by Claude, to answer from - Helper.describe quotes what the helper wrote, which isn't the
@@ -3733,7 +3739,6 @@ class ActionExecutor:
         "Stop the job your helper is doing now, for 'stop that job' or 'never mind looking into that'. Not for "
         "music, timers or anything else. It's said for you, so just reply 'Okay.'",
         needs="helper",
-        changes=False,
     )
     def stop_job(self):
         return self.helper.stop_latest()

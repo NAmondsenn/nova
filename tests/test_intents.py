@@ -1859,7 +1859,14 @@ def test_list_plans_is_only_the_whole_request():
     lambda: LocalIntents(clock=SimpleNamespace(), home=HOME, ntfy=FakeNtfy(), music_playing=lambda: True,
                          activities=lambda: WORK_AND_UNI),
     lambda: LocalIntents(clock=SimpleNamespace(), home=HOME, ntfy=FakeNtfy(just_said=True),
-                         conversation=OpenConversation(lambda: {"enabled": True}), satellite="kitchen", plans_ready=lambda: True),
+                         conversation=OpenConversation(lambda: {"enabled": True}), satellite="kitchen",
+                         plans_ready=lambda: True),
+    # With a computer, Find My's devices and other satellites set up as well.
+    lambda: LocalIntents(clock=SimpleNamespace(), home=HOME, ntfy=FakeNtfy(just_said=True), music_playing=lambda: True,
+                         computer=ComputerHooks.for_satellite(ComputerBrain(), "pc"),
+                         find_my_names=lambda: ["Galaxy Phone", "Wallet"], rang_lately=lambda: True,
+                         names_satellite=SATELLITE_WORDS.__contains__, wake_word="Hey Nova",
+                         football=FOLLOWED, activities=lambda: WORK_AND_UNI),
 ])
 def test_what_is_said_of_the_helpers_jobs_is_left_to_claude(said, make):
     assert make().match(said) is None

@@ -61,10 +61,6 @@ POWER_TOOLS = ("pc_power", "press_pc_button", "mac_power", "offer_pc_power")
 # listening for the answer, as a routine may run by itself.
 OFFER_NOT_IN_A_ROUTINE = "A routine can't stop to ask, so the PC was left as it was."
 
-# Said for a second job handed to the helper in one turn, which it looks into one at a time: Claude is told so in
-# the tool's answer kept in its history, and puts what's wanted in one job.
-ONE_JOB_A_TURN = "One job is already on its way: put everything in one job."
-
 # Said for an action which raised - see Conversation._execute.
 COULDNT_DO = "I couldn't do that."
 
@@ -559,7 +555,7 @@ class Conversation:
         # after every reply anyway.
         listen_again = response_text.rstrip().endswith("?") and (self.follow_ups < self.max_follow_ups
                                                                  or self.conversing())
-        if result.get("news"):
+        if result.get("news") or result.get("helper_read"):
             # Listened after or not, "tell me more" is about it now.
             self.intents.news_given()
         # The news is listened after too, for more of it - not when it ends in a question, whose rules hold
@@ -649,11 +645,15 @@ class Conversation:
         # which worked makes the reply news - as long as the request itself then succeeded, so a failed or refused
         # one is not the news and Nova doesn't listen on for more of it.
         news_read = []
+        # And whether the helper's findings were: "tell me more" is then about them, not an alert said before.
+        helper_read = []
 
         def read(action):
             outcome = self.actions.execute(action)
             if action.tool == "get_news":
                 news_read.append(outcome.ok)
+            elif action.tool == "helper_jobs":
+                helper_read.append(outcome.ok)
             return outcome.say
 
         # What Claude reads, such as home_status, goes back to it to answer from.
@@ -666,6 +666,8 @@ class Conversation:
         self.progress()
         if result.get("success") and any(news_read):
             result = {**result, "news": True}
+        if result.get("success") and any(helper_read):
+            result = {**result, "helper_read": True}
         if result.get("not_for_me"):
             result["playing"] = playing
         return result
@@ -717,7 +719,6 @@ class Conversation:
         self.music.wait()
         refused = ActionExecutor.routine_refusals() if in_routine else {}
         results = []
-        handed_over = False
         for action in actions:
             if action.tool in refused:
                 result = ActionResult(False, refused[action.tool])
@@ -725,12 +726,8 @@ class Conversation:
                 result = ActionResult(False, POWER_NOT_IN_A_ROUTINE)
             elif in_routine and action.tool == "offer_pc_power":
                 result = ActionResult(False, OFFER_NOT_IN_A_ROUTINE)
-            elif action.tool == "hand_over" and handed_over:
-                # The helper looks into one job at a time: two said together are better put as one.
-                result = ActionResult(False, ONE_JOB_A_TURN)
             else:
                 result = self._execute(action)
-                handed_over = handed_over or action.tool == "hand_over" and result.ok
             results.append(result)
         return results
 

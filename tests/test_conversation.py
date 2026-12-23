@@ -1443,19 +1443,52 @@ def test_a_lamp_and_a_job_in_one_turn_do_the_lamp_once_and_hand_over_once_and_sa
     assert reply.say == "The lamp's off. I'll look into it."
 
 
-def test_a_second_job_in_the_same_turn_is_refused_with_the_first_on_its_way():
+def test_a_second_job_in_one_turn_goes_to_the_helper_like_any_other_and_is_said_as_it_says_it():
     first = Action("hand_over", {"job": "why the backup failed", "kind": "look"})
     second = Action("hand_over", {"job": "and why the lab is slow", "kind": "look"})
     llm = FakeLLM(_answer("Okay.", first, second))
-    actions = FakeActions({"hand_over": ActionResult(True, "I'll look into it.")})
-    conversation = _conversation(llm=llm, actions=actions)
-    reply = conversation.handle("find out why the backup failed and why the lab is slow")
-    assert actions.run == ["hand_over"]
-    assert reply.say == "I'll look into it. One job is already on its way: put everything in one job."
-    # The next turn is a turn of its own.
-    conversation.llm.replies.append(_answer("Okay.", first))
-    conversation.handle("and again")
+    answers = iter([ActionResult(True, "I'll look into it."),
+                    ActionResult(True, "I'll look into it once I've finished the last one.")])
+
+    class TwoJobs(FakeActions):
+        def execute(self, action):
+            self.run.append(action.tool)
+            return next(answers)
+
+    actions = TwoJobs()
+    reply = _conversation(llm=llm, actions=actions).handle("find out why the backup failed and why the lab is slow")
     assert actions.run == ["hand_over", "hand_over"]
+    assert reply.say == "I'll look into it. I'll look into it once I've finished the last one."
+
+
+def test_a_hand_over_alone_says_exactly_what_the_helper_says():
+    llm = FakeLLM(_answer("Okay.", Action("hand_over", {"job": "why", "kind": "look"})))
+    actions = FakeActions({"hand_over": ActionResult(True, "I'll look into it.")})
+    assert _conversation(llm=llm, actions=actions).handle("find out why").say == "I'll look into it."
+
+
+def test_tell_me_more_after_what_did_you_find_is_about_that_and_not_an_earlier_alert():
+    given = []
+
+    class Noting(FakeIntents):
+        def news_given(self):
+            given.append("given")
+
+    found = {"response": "It ran out of space.", "actions": [], "success": True, "helper_read": True}
+    _conversation(intents=Noting(), llm=FakeLLM(found)).handle("what did you find?")
+    assert given == ["given"]
+    # Not listened after, as the news is: nothing was asked.
+    conversation = _conversation(intents=Noting(), llm=FakeLLM(found))
+    assert conversation.handle("what did you find?").listen_again is False
+
+
+def test_a_read_of_the_helpers_jobs_is_marked_on_the_result_when_it_worked():
+    llm = FakeLLM({"response": "Done.", "actions": [], "success": True})
+    llm.to_read = [Action("helper_jobs")]
+    conversation = _conversation(llm=llm)
+    assert conversation._ask_claude("what did you find?").get("helper_read") is True
+    llm = FakeLLM({"response": "Done.", "actions": [], "success": True})
+    assert "helper_read" not in _conversation(llm=llm)._ask_claude("what's up")
 
 
 # Asking before shutting the PC down
