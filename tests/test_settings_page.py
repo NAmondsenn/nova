@@ -7987,7 +7987,10 @@ def test_a_helper_limit_a_file_holds_lower_than_what_runs_asks_nothing_to_raise_
 def test_a_helper_limit_above_the_helpers_own_ceiling_is_refused_with_the_numbers_and_asks_nothing(approving, files):
     sent = len(approving.ntfy.sent)
     said = approving.post("/api/settings", {"changes": {"helper.job_limit": 6}})
-    assert said == (200, {"success": False, "message": "Most one job may cost, in dollars should be from 0.1 to 5."})
+    assert said == (200, {"success": False, "message": "Most one job may cost, in dollars should be from 0.25 to 5."})
+    # Under the lowest a job may be held to, as the first call's worst case is above it.
+    said = approving.post("/api/settings", {"changes": {"helper.job_limit": 0.1}})
+    assert said == (200, {"success": False, "message": "Most one job may cost, in dollars should be from 0.25 to 5."})
     said = approving.post("/api/settings", {"changes": {"helper.day_limit": 25}})
     assert said == (200, {"success": False,
                           "message": "Most your helper may spend in a day, in dollars should be from 0.5 to 20."})

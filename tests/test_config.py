@@ -383,7 +383,7 @@ IN_AND_OUT = {
     ("ntfy", "alerts"): ([["home-lab_1", "b"], []], [["home lab"], ["a/b"], [""], "homelab"]),
     ("news", "stories"): ([1, 4, 8], [0, 9, 2.5, True]),
     ("helper", "url"): (["http://helper.local:8780", ""], ["helper.local", "ftp://helper.local"]),
-    ("helper", "job_limit"): ([0.1, 1, 5], [0, 0.05, 5.5, True, "1"]),
+    ("helper", "job_limit"): ([0.25, 1, 5], [0, 0.05, 0.1, 0.24, 5.5, True, "1"]),
     ("helper", "day_limit"): ([0.5, 5, 20], [0, 0.4, 21, True, "5"]),
     ("news", "sites"): ([[], ["bbc.co.uk"], ["a.com"] * 60],
                         [["https://bbc.co.uk"], ["bbc.co.uk/news"], ["localhost"], "bbc.co.uk", ["a.com"] * 61,
