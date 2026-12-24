@@ -104,7 +104,7 @@ function descendants(node) {
   return node.children.flatMap((child) => [child, ...descendants(child)]);
 }
 
-const SECTION_IDS = ["status", "music", "clock", "devices", "batteries", "displays", "journeys", "football", "news",
+const SECTION_IDS = ["status", "music", "clock", "devices", "batteries", "displays", "journeys", "football", "news", "article",
                      "calendars", "routines", "satellites", "setup", "approvals", "updates", "sound", "claude", "helper", "conversation", "plans", "notifications", "memory", "keys",
                      "else"];
 

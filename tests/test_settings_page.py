@@ -537,6 +537,27 @@ def test_the_news_settings_are_on_the_page_in_a_section_of_their_own_and_used_st
     assert (running.section("news")["sky"], running.section("news")["stories"]) == (False, 6)
 
 
+def test_article_rows_on_page(files):
+    page, running = _running(files)
+    settings = {s["key"]: s for s in page.state()["settings"]}
+    labels = {"article.enabled": "Write a daily article", "article.weekday_time": "Weekdays at",
+              "article.weekend_time": "Weekends at",
+              "article.spoken": "Nova says a short version when you first talk to her",
+              "article.lab": "Lab problems", "article.nova": "Nova herself", "article.coming_up": "Coming up",
+              "article.leaving": "Leaving time", "article.weather": "Weather", "article.football": "Football",
+              "article.news": "The news"}
+    assert {key for key in settings if key.startswith("article.")} == set(labels)
+    for key, label in labels.items():
+        assert settings[key]["label"] == label, key
+        assert settings[key]["used"] == page_module.NOW, key
+    assert not page.save_settings({"article.weekday_time": "8am"}, LOGIN)["success"]
+    assert page.save_settings({"article.weekday_time": "07:30"}, LOGIN)["success"]
+    assert running.section("article")["weekday_time"] == "07:30"
+    with open(os.path.join(page_module.WEB_FOLDER, "settings_list.js")) as file:
+        script = file.read()
+    assert script.index('id: "news"') < script.index('id: "article"') < script.index('id: "calendars"')
+
+
 def test_the_sites_for_a_topics_news_are_saved_as_a_list_whatever_the_spacing(files):
     page, running = _running(files)
     assert page.save_settings({"news.sites": " npr.org ,  pbs.org,, cnn.com, "}, LOGIN)["success"]

@@ -31,6 +31,7 @@
     { id: "journeys", name: "Journeys", group: "daily", icon: "i-car", starts: ["journeys."] },
     { id: "football", name: "Football", group: "daily", icon: "i-football", starts: ["football."] },
     { id: "news", name: "News", group: "daily", icon: "i-news", starts: ["news."] },
+    { id: "article", name: "Daily article", group: "daily", icon: "i-news", starts: ["article."] },
     { id: "calendars", name: "Calendars and lists", group: "daily", icon: "i-calendar", starts: [] },
     { id: "routines", name: "Routines", group: "daily", icon: "i-routine", starts: [] },
     { id: "satellites", name: "Satellites", group: "nova", icon: "i-microphone", starts: ["computer."] },
@@ -307,6 +308,11 @@
       const said = on.length > 1 ? `${on.slice(0, -1).join(", ")} and ${on[on.length - 1]}` : on[0];
       // "The Guardian" when it's the only one.
       return { text: said[0].toUpperCase() + said.slice(1) };
+    },
+    article: (view) => {
+      const article = view.article;
+      if (!article) return { text: "" };
+      return { text: article.on ? `${article.weekday} weekdays, ${article.weekend} weekends` : "Off" };
     },
     // Everything else is a place to look in, not a state to show.
     else: () => ({ text: "" }),

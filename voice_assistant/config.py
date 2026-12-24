@@ -85,6 +85,8 @@ LIMITS: Dict[Tuple[str, str], Limit] = {
     ("ntfy", "alerts"): Limit("topics"),
     ("news", "stories"): Limit("number", 1, 8, True),
     ("news", "sites"): Limit("sites"),
+    ("article", "weekday_time"): Limit("time"),
+    ("article", "weekend_time"): Limit("time"),
     ("helper", "url"): Limit("address"),
     # In pounds. The first call's worst case is above 10 cents, so a job under 20p could be stopped before it began;
     # and the helper has ceilings of its own, 5 dollars a job and 20 a day, which these stay under at 70p a dollar or

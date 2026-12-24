@@ -363,6 +363,25 @@ def test_a_journey_setting_which_cant_work_is_refused_by_name(tmp_path, setting,
     assert f"'journeys.{setting}'" in str(caught.value)
 
 
+def test_article_defaults(tmp_path):
+    (tmp_path / "config.yaml").write_text("")
+    article = Config(path=str(tmp_path / "config.yaml")).section("article")
+    assert article["enabled"] is False
+    assert (article["weekday_time"], article["weekend_time"]) == ("08:00", "10:00")
+    assert article["spoken"] is True
+    for part in ("lab", "nova", "coming_up", "leaving", "weather", "football", "news"):
+        assert article[part] is True, part
+
+
+def test_article_times_must_be_times(tmp_path):
+    (tmp_path / "config.yaml").write_text('article:\n  weekday_time: "8am"\n')
+    with pytest.raises(ConfigError) as caught:
+        Config(path=str(tmp_path / "config.yaml"))
+    assert "'article.weekday_time' should be a time of day" in str(caught.value)
+    (tmp_path / "config.yaml").write_text('article:\n  weekday_time: "08:00"\n')
+    assert Config(path=str(tmp_path / "config.yaml")).section("article")["weekday_time"] == "08:00"
+
+
 def test_a_distance_unit_which_isnt_miles_or_km_is_refused(tmp_path):
     (tmp_path / "config.yaml").write_text("journeys:\n  distance_unit: furlongs\n")
     with pytest.raises(ConfigError) as caught:
@@ -374,6 +393,8 @@ def test_a_distance_unit_which_isnt_miles_or_km_is_refused(tmp_path):
 IN_AND_OUT = {
     ("ntfy", "quiet_from"): (["23:59", "00:00"], ["24:00", "7:00", "11pm", 2300, ""]),
     ("ntfy", "quiet_until"): (["07:00"], ["24:00", "7:00", "11pm"]),
+    ("article", "weekday_time"): (["08:00", "23:59"], ["8am", "8:00", "24:00"]),
+    ("article", "weekend_time"): (["10:00"], ["10am", "25:00"]),
     ("navidrome", "url"): (["http://music.local:4533", ""], ["music.local", "ftp://music.local"]),
     ("home_assistant", "url"): (["https://ha.local:8123", ""], ["ha.local"]),
     ("ntfy", "url"): (["https://ntfy.example.com", ""], ["ntfy.example.com"]),

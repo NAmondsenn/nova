@@ -550,6 +550,24 @@ football:
   # settings page, and read at each look, so a change is used straight away.
   kickoff_minutes: 15
 
+# The daily article: Nova writes one each morning and tells a short version of it when you first
+# talk to her. Every setting here is on the settings page. Off until switched on there.
+article:
+  enabled: false
+  # When the article is ready, on weekdays and bank holidays, and on Saturdays and Sundays.
+  weekday_time: "08:00"
+  weekend_time: "10:00"
+  # Whether Nova says a short version when you first talk to her.
+  spoken: true
+  # The parts, in the order they are written.
+  lab: true
+  nova: true
+  coming_up: true
+  leaving: true
+  weather: true
+  football: true
+  news: true
+
 journeys:
   # Nova works out how long a journey takes, and when to leave for it, from Home Assistant's Google
   # Maps Travel Time - see voice_assistant/journeys.py. Every setting here is on the settings page,
