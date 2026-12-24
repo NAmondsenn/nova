@@ -916,16 +916,12 @@ test("a step's output cut at 20,000 characters says so inside the step", async (
   assert.equal(second.children.length, 2);
 });
 
-test("steps left out say how many there were, or that they are the first 200 when the number isn't known", async () => {
+test("steps left out say how many there were", async () => {
   const steps = (count) => Array.from({ length: count }, (_, number) => RUNNING({ what: `Step ${number}`, output: "x" }));
   const known = standIn((path) => (path.startsWith("/api/jobs/job")
     ? { body: { ...summary(ID), full: "x", steps: steps(200), steps_total: 340 } } : { body: LISTED([summary(ID)]) }), `#${ID}`);
   await known.ready;
   assert.equal(known.nodes["steps-title"].textContent, "Steps (200 of 340)");
-  const unknown = standIn((path) => (path.startsWith("/api/jobs/job")
-    ? { body: { ...summary(ID), full: "x", steps: steps(200) } } : { body: LISTED([summary(ID)]) }), `#${ID}`);
-  await unknown.ready;
-  assert.equal(unknown.nodes["steps-title"].textContent, "Steps (the first 200)");
   const whole = standIn((path) => (path.startsWith("/api/jobs/job")
     ? { body: { ...summary(ID), full: "x", steps: steps(3), steps_total: 3 } } : { body: LISTED([summary(ID)]) }), `#${ID}`);
   await whole.ready;

@@ -41,7 +41,6 @@
 
   // The most characters of an answer or a step's output the page is sent, and steps: what is cut says so.
   const MOST_TEXT = 20000;
-  const MOST_STEPS = 200;
 
   // How each status of a job is said.
   const STATUS_WORDS = {
@@ -379,7 +378,7 @@
   // The answer as the page draws it: parsed, not set as markup. Cut where the page was sent no more, and says so.
   function drawFound(found) {
     const text = String(found.full || found.say || "");
-    const cut = found.full_cut === true || (found.full_cut === undefined && String(found.full || "").length >= MOST_TEXT);
+    const cut = found.full_cut === true;
     const key = `${found.status}|${cut}|${text}`;
     if (key === drawnFound) return;
     drawnFound = key;
@@ -403,7 +402,7 @@
 
   // Whether what a step sent back was cut to the size the page is sent.
   function cutShort(step) {
-    return step.cut === true || (step.cut === undefined && String(step.output || "").length >= MOST_TEXT);
+    return step.cut === true;
   }
 
   // A step's box, drawn or brought up to date once it has been opened: it holds the newest of what came.
@@ -452,7 +451,6 @@
   function stepsTitle(shown, total) {
     if (!shown) return "Steps";
     if (Number.isFinite(total) && total > shown) return `Steps (${shown} of ${total})`;
-    if (!Number.isFinite(total) && shown >= MOST_STEPS) return `Steps (the first ${MOST_STEPS})`;
     return `Steps (${shown})`;
   }
 

@@ -718,18 +718,11 @@ class Conversation:
         # to have landed first.
         self.music.wait()
         refused = ActionExecutor.routine_refusals() if in_routine else {}
-        results = []
-        for action in actions:
-            if action.tool in refused:
-                result = ActionResult(False, refused[action.tool])
-            elif in_routine and _power(action):
-                result = ActionResult(False, POWER_NOT_IN_A_ROUTINE)
-            elif in_routine and action.tool == "offer_pc_power":
-                result = ActionResult(False, OFFER_NOT_IN_A_ROUTINE)
-            else:
-                result = self._execute(action)
-            results.append(result)
-        return results
+        return [ActionResult(False, refused[action.tool]) if action.tool in refused
+                else ActionResult(False, POWER_NOT_IN_A_ROUTINE) if in_routine and _power(action)
+                else ActionResult(False, OFFER_NOT_IN_A_ROUTINE) if in_routine and action.tool == "offer_pc_power"
+                else self._execute(action)
+                for action in actions]
 
     def _execute(self, action: Action) -> ActionResult:
         """
