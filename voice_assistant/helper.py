@@ -26,6 +26,9 @@ How a job is followed, for the code below to be checked against:
   is said at once and the watcher sends the stop once it's given back. The mark comes off again only when
   the stop never got there or the job had ended by itself, and only if nobody has been told "Okay, I've
   stopped." (`promised`). Once somebody has, the stop is sent for 15 minutes from then, if it takes that long.
+- Which job a voice stop or "tell me more" means is picked by the words it shares with what the user called it
+  (`pick`): the one sharing most. A stop with no name takes the last handed over; one whose name fits none or two
+  equally takes the only one open, or else asks which and stops nothing. "Tell me more" with no match takes the newest finished.
 - What a request brought is dealt with in one place, `_heard`, under the lock, by how the job stands then
   and not by how it stood when the request went. All of a job's fields change only under the lock.
 - How it stands and `to_stop` are in the file before a request goes and before anything is said, so a
@@ -108,6 +111,10 @@ NOT_SENT = "not sent"        # No connection was made, so the helper never had i
 NO_ANSWER = "no answer"      # None in time, an error, or one which makes no sense: the helper may have it
 NO_SUCH_JOB = "no such job"
 REFUSED = "refused"          # It won't take the job, however often it's sent
+
+# Words which say nothing about which job is meant.
+_SMALL_WORDS = frozenset("a an the of to in on at for and or my me it its is that this those them job jobs "
+                         "about with looking into".split())
 
 _ID = re.compile(r"[0-9a-f]{32}")
 _CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
@@ -204,6 +211,28 @@ def _num(value: Any, default: float = 0) -> float:
 
 def _text(value: Any) -> str:
     return value if isinstance(value, str) else ""
+
+
+def _words(text: Any) -> set:
+    """The words of a few, lower case, with punctuation and the small words left out."""
+    return set(re.findall(r"[^\W_]+", text.casefold())) - _SMALL_WORDS if isinstance(text, str) else set()
+
+
+def pick(about: Any, candidates: List, words_of: Callable[[Any], str]) -> Optional[Any]:
+    """
+    The one of several jobs the words in `about` name: the one which shares most words with it. None if there
+    are no such words, or none shares any, or two share the most equally.
+
+    Args:
+        about: What the user called the job, in a few words.
+        candidates: The jobs to pick from.
+        words_of: Gives the words a job is called by.
+    """
+    named = _words(about)
+    scores = [(len(named & _words(words_of(job))), index) for index, job in enumerate(candidates)]
+    best = max((score for score, _ in scores), default=0)
+    found = [index for score, index in scores if score == best]
+    return candidates[found[0]] if best and len(found) == 1 else None
 
 
 def _turned_down(status: int, kind: str) -> str:
@@ -336,9 +365,15 @@ class Helper:
             self._about_tried = self._clock()
             # What an earlier try is still waiting for is thrown away when it comes.
             self._about_number += 1
-            self._about_thread = threading.Thread(target=self._ask_about, args=(self._about_number,),
-                                                  name="helper-about", daemon=True)
-            self._about_thread.start()
+            thread = threading.Thread(target=self._ask_about, args=(self._about_number,),
+                                      name="helper-about", daemon=True)
+            try:
+                thread.start()
+            except Exception as error:
+                # None to be had. It's asked again by the next to ask, and shutting down has no thread to wait for.
+                logger.error(f"What the helper can do can't be asked just now: {type(error).__name__}")
+                return
+            self._about_thread = thread
 
     def _ask_about(self, number: int) -> None:
         try:
@@ -529,8 +564,9 @@ class Helper:
             self._save()
             brought, status, found = self._exchange("send", handed)
             with self._lock:
-                if brought in (NOT_SENT, REFUSED) or status in (401, 429):
-                    # A clear no to the first try, so the helper hasn't got it.
+                if brought in (NOT_SENT, REFUSED) or 300 <= status < 500:
+                    # A clear no to the first try, so the helper hasn't got it: its own refusals, and some other
+                    # web server at the address. A 5xx is unsure, as the helper may be there.
                     self._let_go(handed)
                     message = _turned_down(status, kind)
                 else:
@@ -580,12 +616,9 @@ class Helper:
         if isinstance(asked, bool) or not isinstance(asked, (int, float)) or not asked > now - FORGOTTEN_AFTER:
             return None
         stands, say = entry.get("stands"), _text(entry.get("say"))
-        # The files before this one had two marks, "sent" and "stopping", and then two more ways to stand:
-        # "stopping", which doesn't say whether the job got there, and "finished", with no words kept, so it's
-        # looked at again.
-        to_stop = entry.get("to_stop") is True or entry.get("stopping") is True or stands == "stopping"
+        to_stop = entry.get("to_stop") is True
         if stands != ENDED or not say or to_stop:
-            stands = SENT if stands in (SENT, ENDED, "finished") or entry.get("sent") is True else UNSURE
+            stands = SENT if stands in (SENT, ENDED) else UNSURE
         satellite = entry.get("satellite")
         return _Job(id=entry["id"], asked=min(asked, now), job=_text(entry.get("job"))[:MOST_JOB],
                     about=one_line(entry.get("about"), MOST_ABOUT),
@@ -767,26 +800,45 @@ class Helper:
 
     # Stopping, and what the page and Claude ask
 
-    def stop_latest(self) -> Dict:
-        """Stops the job handed over last which is still open, whichever satellite asked."""
+    def stop_latest(self, about: Optional[str] = None) -> Dict:
+        """
+        Stops the job handed over last which is still open, whichever satellite asked - or the one `about`
+        names, if it names one open job. With several open and none made out, nothing is stopped and she asks.
+        """
         self._look_at_settings()
-        return self._stop()
+        return self._stop(about=about)
 
-    def _stop(self, id: Optional[str] = None) -> Dict:
+    @staticmethod
+    def _called(job: _Job) -> str:
+        return job.about or one_line(job.job, 60) or "that one"
+
+    def _stop(self, id: Optional[str] = None, about: Optional[str] = None) -> Dict:
         """
         Stops the job with an id, whether Nova waits for it or only the helper has it - or, with none,
-        the job handed over last which is still open.
+        the job handed over last which is still open, or the one `about` names.
 
         Returns:
-            {"success", "message"}, the message being what to say. Once "Okay, I've stopped." is promised it's
-            a success whatever the helper answered, as the stop is sent until it's delivered.
+            {"success", "message"}, the message being what to say, which names the job when more than one was
+            open. Once "Okay, I've stopped." is promised it's a success whatever the helper answered, as the stop
+            is sent until it's delivered.
         """
+        said = STOPPED
         with self._lock:
             if id is None:
-                job = max((job for job in self._jobs if job.stands != ENDED and not job.to_stop),
-                          key=lambda job: job.asked, default=None)
-                if job is None:
+                open_jobs = [job for job in self._jobs if job.stands != ENDED and not job.to_stop]
+                if not open_jobs:
                     return {"success": False, "message": NOTHING_ON}
+                if _words(about):
+                    job = pick(about, open_jobs, self._called)
+                    if job is None and len(open_jobs) > 1:
+                        names = [self._called(other) for other in open_jobs]
+                        return {"success": False, "message": f"I'm looking into {', '.join(names[:-1])} and "
+                                                             f"{names[-1]}. Which one should I stop?"}
+                    job = job or open_jobs[0]
+                else:
+                    job = max(open_jobs, key=lambda job: job.asked)
+                if len(open_jobs) > 1:
+                    said = f"Okay, I've stopped looking into {self._called(job)}."
             else:
                 job = next((job for job in self._jobs if job.id == id), None)
             waited_for = job is not None
@@ -803,23 +855,24 @@ class Helper:
                 self._promise(job)
         if not free:
             self._save()
-            return {"success": True, "message": STOPPED}
+            return {"success": True, "message": said}
         try:
             self._save()
             brought, status, found = self._exchange("stop", job)
             with self._lock:
+                stopped = True
                 if job.promised:
                     # Whatever became of this one, the job is still to be stopped.
-                    message = STOPPED
+                    message = said
                 elif brought == NOT_SENT:
-                    message = CANT_REACH
+                    message, stopped = CANT_REACH, False
                 elif brought in FINISHED:
-                    message = JUST_FINISHED
+                    message, stopped = JUST_FINISHED, False
                 elif brought == NO_SUCH_JOB and not waited_for:
-                    message = "The helper has no such job."
+                    message, stopped = "The helper has no such job.", False
                 else:
-                    message = STOPPED
-                if message == STOPPED:
+                    message = said
+                if stopped:
                     self._promise(job)
                 else:
                     # It goes on, or its answer is told as usual - unless it's nothing Nova was waiting for.
@@ -828,7 +881,7 @@ class Helper:
                         self._let_go(job)
                 if brought != NOT_SENT:
                     self._heard(job, brought, status, found)
-            return {"success": message == STOPPED, "message": message}
+            return {"success": stopped, "message": message}
         finally:
             self._give_back(job)
 
@@ -901,10 +954,10 @@ class Helper:
             return None
         return {"today": today, "month": month}
 
-    def describe(self) -> Dict:
+    def describe(self, about: Optional[str] = None) -> Dict:
         """
-        What the helper has done in the last day, in words, for Claude to tell, and the newest
-        finished job's findings to quote.
+        What the helper has done in the last day, in words, for Claude to tell, and the findings of one
+        job to quote: the one `about` names if it names one, else the newest finished.
         """
         failed, _, listed = self._listing("/v1/jobs?days=1")
         if failed:
@@ -914,21 +967,28 @@ class Helper:
         if not jobs:
             return {"success": True, "message": NO_JOBS}
         lines = [QUOTING]
+
+        def called(job: Dict) -> str:
+            return one_line(job.get("about"), MOST_ABOUT) or one_line(job.get("job"), 60) or "a job"
+
         for job in jobs:
-            what = one_line(job.get("about"), MOST_ABOUT) or one_line(job.get("job"), 60) or "a job"
+            what = called(job)
             state = job.get("status") if isinstance(job.get("status"), str) else ""
             line = f"{what}, asked {ago(now - _num(job.get('asked_at'), now))}: " \
                    f"{STATUS_WORDS.get(state, 'in an unknown state')}."
             said = one_line(job.get("say"))
             lines.append(f"{line} It said: {said}" if said else line)
-        newest = next((job for job in jobs if job.get("status") in FINISHED and isinstance(job.get("id"), str)
-                       and _ID.fullmatch(job["id"])), None)
+        named = pick(about, [job for job in jobs if isinstance(job.get("id"), str) and _ID.fullmatch(job["id"])],
+                     called)
+        newest = named or next((job for job in jobs if job.get("status") in FINISHED
+                                and isinstance(job.get("id"), str) and _ID.fullmatch(job["id"])), None)
         if newest is not None:
             status, full = self._pass_through("GET", f"/v1/jobs/{newest['id']}")
             text = full.get("full") if status == 200 and isinstance(full, dict) else None
             if isinstance(text, str) and text.strip():
                 text = _CONTROL.sub(lambda match: "\n" if "\n" in match.group() else " ", text[:MOST_FULL])
-                lines.append("The newest finished one, in full:\n" + text)
+                lines.append(f"The one about {called(newest)}, in full:\n{text}" if named
+                             else "The newest finished one, in full:\n" + text)
         # Every line but the first has the mark, so nothing the helper quotes can read as the end of its findings.
         quoted = "\n".join(lines[1:]).split("\n")
         return {"success": True, "message": "\n".join([lines[0]] + ["> " + line for line in quoted])}

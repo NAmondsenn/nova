@@ -3728,20 +3728,23 @@ class ActionExecutor:
     # user's, and says so at its head.
     @tool(
         "Read what your helper found and how its jobs are going, for 'what did you find?', 'how's that job going?', "
-        "and 'tell me more' or any question about something it found.",
+        "and 'tell me more' or any question about something it found. It gives the full findings of the newest "
+        "finished job, or of the one named in about.",
         needs="helper",
         reads=True,
+        about={"type": "string", "description": "Which job, in a few words, if the user named one."},
     )
-    def helper_jobs(self):
-        return self.helper.describe()
+    def helper_jobs(self, about=None):
+        return self.helper.describe(about if isinstance(about, str) else None)
 
     @tool(
-        "Stop the job your helper is doing now, for 'stop that job' or 'never mind looking into that'. Not for "
-        "music, timers or anything else. It's said for you, so just reply 'Okay.'",
+        "Stop the last job you handed to your helper, or the one the user names, for 'stop that job' or 'never mind "
+        "looking into that'. Not for music, timers or anything else. It's said for you, so just reply 'Okay.'",
         needs="helper",
+        about={"type": "string", "description": "Which job, in a few words, if the user named one."},
     )
-    def stop_job(self):
-        return self.helper.stop_latest()
+    def stop_job(self, about=None):
+        return self.helper.stop_latest(about if isinstance(about, str) else None)
 
     # Undoing
 
