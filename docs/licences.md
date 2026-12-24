@@ -25,7 +25,7 @@ Python packages come from PyPI, each under its own licence, which pip keeps besi
 
 ## What is in this repository and is not Nova's
 
-- **Two fonts**, both under the SIL Open Font License 1.1, each with its licence beside it in `voice_assistant/web/`: Outfit (`Outfit-OFL.txt`) and Bricolage Grotesque (`BricolageGrotesque-OFL.txt`).
+- **Two fonts**, both under the SIL Open Font License 1.1, each with its licence beside it in `voice_assistant/web/`: Outfit (`Outfit-OFL.txt`) and Bricolage Grotesque (`BricolageGrotesque-OFL.txt`). The phone's app has Outfit in it too, with the same licence, in `android/app/src/main/`.
 - **One recording of the voice above**, `sounds/cant_reach_server.wav`, which a satellite plays until its brain has sent one. Treat it as non-commercial, as the voice is.
 
 ## Sounds
