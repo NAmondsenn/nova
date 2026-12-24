@@ -401,7 +401,7 @@ class Switchboard(
      * Ends the service in 30 seconds, unless Talk is busy then or there has been another tap. The link's own
      * time is looked at first if both began with the end of the talk, as the phone may go to sleep as soon as
      * the service is gone. An app closed only after that keeps the link for longer, so then the service goes
-     * first, and the phone may sleep with the link up. The look at each word from the link puts that right.
+     * first, and the phone may sleep with the link up. The look at each change of the link's state puts that right.
      */
     private fun endLater() {
         val wait = Any()
