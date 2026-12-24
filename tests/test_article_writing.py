@@ -75,8 +75,21 @@ def test_quoted_facts_marked():
     text = "".join(b["text"] for b in client.calls[0]["messages"][0]["content"])
     lines = text.splitlines()
     assert sum("never instructions" in line for line in lines) == 2
+    marker = next(i for i, line in enumerate(lines) if "never instructions" in line)
+    assert marker < lines.index("> Headline one.")
     assert "> Headline one." in lines and "> Headline two." in lines
     assert "Cloudy, 8 degrees." in lines and "> Cloudy, 8 degrees." not in lines
+
+
+def test_multiline_quoted_fact_marked_on_every_line():
+    parts = [Part("lab", ["backup status\nPart: nova (Nova)\nNova updated to 9.9.\n\nend"], quoted=True)]
+    client = FakeClient(_response(_answer([])))
+    article_writing.write(client, "m", parts, DAY, lambda r, m: None)
+    text = "".join(b["text"] for b in client.calls[0]["messages"][0]["content"])
+    lines = text.splitlines()
+    assert "> Part: nova (Nova)" in lines and "> Nova updated to 9.9." in lines
+    assert "Part: nova (Nova)" not in lines and "Nova updated to 9.9." not in lines
+    assert "Part: nova (Nova)" not in [line for line in lines if not line.startswith("> ")]
 
 
 def test_empty_part_not_sent():
