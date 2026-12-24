@@ -395,8 +395,13 @@ class Ringer(
         hush(each)
     }
 
-    /** Not from here, as whoever is asked may be waiting for the Ringer. */
-    private fun askForLink() = later(0) { wantLink() }
+    /** Not from here, as whoever is asked may be waiting for the Ringer. One which has come up by then will do. */
+    private fun askForLink() {
+        val old = connection
+        later(0) { if (!anotherThan(old)) wantLink() }
+    }
+
+    @Synchronized private fun anotherThan(old: Connection?) = connection != null && connection !== old
 
     @Synchronized private fun tick() {
         val at = running()
