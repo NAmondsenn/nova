@@ -128,8 +128,9 @@ class PhoneMouth(context: Context) : Mouth {
     private fun makeTrack(rate: Int, channels: Int): AudioTrack? {
         val layout = if (channels == 2) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO
         val smallest = AudioTrack.getMinBufferSize(rate, layout, AudioFormat.ENCODING_PCM_16BIT)
+        var made: AudioTrack? = null
         try {
-            val track = AudioTrack.Builder()
+            made = AudioTrack.Builder()
                 .setAudioAttributes(VOICE)
                 .setAudioFormat(AudioFormat.Builder().setSampleRate(rate)
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(layout).build())
@@ -138,10 +139,11 @@ class PhoneMouth(context: Context) : Mouth {
                 .setBufferSizeInBytes(max(smallest, rate / 2 * channels * 2))
                 .build()
             // Otherwise nothing is heard until all of that half second has come.
-            track.setStartThresholdInFrames(rate / 10)
-            return track
+            made.setStartThresholdInFrames(rate / 10)
+            return made
         } catch (e: RuntimeException) {
             // What Android throws when it has no more to give, or can't play sound like this.
+            made?.release()
             return null
         }
     }

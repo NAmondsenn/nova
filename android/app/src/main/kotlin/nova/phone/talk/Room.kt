@@ -13,7 +13,10 @@ import android.os.Looper
 
 /** The rest of the phone's sound: its calls, what it plays through, and the other apps. */
 interface Room {
-    /** Whether a call is ringing or going on, another app's included. */
+    /**
+     * Whether a call is going on, another app's included, or is ringing aloud. One which rings on
+     * vibrate or silent isn't noticed until it is answered.
+     */
     val inCall: Boolean
 
     /** Whether what Nova says goes to the user's ears alone, so that the microphone can't hear it. */
@@ -72,7 +75,9 @@ class PhoneRoom(context: Context) : Room {
         }, main)
     }
 
-    // WhatsApp's calls and other apps' have a mode of their own, and so has a phone which is ringing.
+    // WhatsApp's calls and other apps' have a mode of their own, and so has a phone which rings aloud.
+    // On vibrate or silent it has none, and seeing it ring would take the permission to look at the
+    // phone's calls. It is done without, as answering it ends whatever Nova is doing.
     override val inCall get() = audio.mode != AudioManager.MODE_NORMAL
 
     override val headphones: Boolean
@@ -88,6 +93,10 @@ class PhoneRoom(context: Context) : Room {
             .setAudioAttributes(PhoneMouth.VOICE)
             // Otherwise Android only turns Nova down while the map speaks, and says nothing of it.
             .setWillPauseWhenDucked(true)
+            // Android says a call is over a moment before the call lets go of the sound, and until
+            // then would refuse this for good: music would come back over a conversation. Like this
+            // it is only put off, and held all the same.
+            .setAcceptsDelayedFocusGain(true)
             .setOnAudioFocusChangeListener({ change -> changed(request, change) }, main)
             .build()
         // Before it is asked for, as it can be lost again before the answer has been looked at.
