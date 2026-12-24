@@ -483,6 +483,18 @@ class TalkTest {
         assertEquals(2, cantReach())
     }
 
+    @Test fun `a tap cuts it off saying that it can't be reached`() {
+        linked(false)
+        tap()
+        pass(3000)
+        val first = mouth.sounds.keys.single()
+        tap()
+        assertEquals("stop $first", log.last())
+        pass(3000)
+        assertEquals(2, cantReach())
+        assertEquals(1, mouth.sounds.size)
+    }
+
     @Test fun `a tap before the brain is reached waits for it, then is an ordinary tap`() {
         tap()
         pass(1000)
@@ -699,6 +711,16 @@ class TalkTest {
         assertEquals(0, cantReach())
     }
 
+    @Test fun `a call closes the microphone and stops what plays before anything is sent`() {
+        connect()
+        converse()
+        reply("20")
+        log.clear()
+        call(true)
+        // A send can wait a long time on a bad signal, and Nova would talk over the call meanwhile.
+        assertEquals(listOf("ear closes", "stop 20", "others play", "audio_end", "played"), log)
+    }
+
     @Test fun `a call ends a tap's wait for the brain`() {
         tap()
         call(true)
@@ -806,6 +828,35 @@ class TalkTest {
         // Late word of it is of nothing which is playing now.
         map(speaks = true)
         assertFalse(mouth.sounds.getValue("15").paused)
+    }
+
+    @Test fun `a tap takes the sound back from an app which has it for a moment`() {
+        connect()
+        tap()
+        take("stop_listening", "recording" to "wake-1")
+        reply("14")
+        map(speaks = true)
+        log.clear()
+        tap()
+        // Otherwise a voice message would play on, into the recording.
+        assertEquals(listOf("stop 14", "others play", "others quiet", "wake"), log.take(4))
+        take("stop_listening", "recording" to "wake-2")
+        reply("15")
+        assertFalse(mouth.sounds.getValue("15").paused)
+        finish("15")
+        // So does one which cuts in on a reply.
+        converse()
+        reply("16")
+        map(speaks = true)
+        log.clear()
+        tap()
+        assertEquals(listOf("stop 16", "others play", "others quiet", "cut_in"), log.take(4))
+        // And one which finds no brain, whose answer would wait for that app to finish.
+        linked(false)
+        map(speaks = true)
+        tap()
+        pass(3000)
+        assertFalse(mouth.sounds.values.last().paused)
     }
 
     @Test fun `another app which takes the sound for good stops the reply`() {
