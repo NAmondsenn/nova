@@ -5,13 +5,13 @@
 # the examples of what it and the brain say to each other, which checks.yml holds the brain to.
 # What that builds is only to see that it can be, and is kept nowhere.
 #
-# Started by hand on main, it then makes a release as well: the app signed, under the
-# tag phone- and the number in android/app.properties. That is the release job, the one job here
-# whose token may write and the one which is given a secret. The two there are, the key the app is
-# signed with and its password, are kept in the environment phone-app in the repository's settings,
-# which GitHub opens only to a job which names it, on main. A phone takes an
-# update only from the key its app was signed with, and takes any from that: nothing here prints it,
-# and it is in a file only while the app is signed.
+# Started by hand on main, it then makes a release as well: the app signed, under the tag phone- and
+# the number in android/app.properties. That is the release job, the one job here whose token may
+# write and the one which is given a secret. The two there are, the key the app is signed with and
+# its password, are kept in the environment phone-app in the repository's settings, which GitHub opens
+# only to a job which names it, on main, and only once its reviewer has approved that run. A phone
+# takes an update only from the key its app was signed with, and takes any from that. So one step
+# alone is given the two, with Gradle's work over, and nothing prints them.
 #
 # Nova is never started. The only action is checks.yml's own checkout at its pin, nothing is cached,
 # and Gradle is fetched from its makers and held to its checksum.
@@ -177,25 +177,35 @@ jobs:
 
       - *fetch
 
-      - name: Put the key in a file only this job's user can read
-        timeout-minutes: 1
-        working-directory: .
+      # With no key on the machine yet, as Gradle runs whatever its plugins and the app's libraries bring.
+      - name: Build the app, without a signature
+        timeout-minutes: 15
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          "build/gradle-$GRADLE/bin/gradle" --no-daemon --console=plain assembleRelease
+
+      # The one step which is given the key and its password, and it runs only Android's own tools. Gradle
+      # has aligned the app already, which is only checked here. Which kinds of signature it needs, apksigner
+      # knows from the oldest Android the app runs on. The fourth kind is a file of its own, and no use to a
+      # phone which fetches the app from a link.
+      - name: Sign the app, and check the signature
+        timeout-minutes: 3
         env:
           PHONE_KEY: ${{ secrets.PHONE_KEY }}
+          PHONE_KEY_PASSWORD: ${{ secrets.PHONE_KEY_PASSWORD }}
         run: |
           umask 077
           if ! printf '%s' "$PHONE_KEY" | base64 -d > "$RUNNER_TEMP/nova-phone.p12"; then
               echo "::error::PHONE_KEY isn't the key's file in base64, so the app can't be signed and no release was made"
               exit 1
           fi
-
-      - name: Build and sign the app
-        timeout-minutes: 15
-        env:
-          PHONE_KEY_PASSWORD: ${{ secrets.PHONE_KEY_PASSWORD }}
-        run: |
-          export JAVA_HOME="$JAVA_HOME_21_X64" PHONE_KEY_FILE="$RUNNER_TEMP/nova-phone.p12"
-          "build/gradle-$GRADLE/bin/gradle" --no-daemon --console=plain assembleRelease
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          tools=$(printf '%s\n' "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/nova-phone.p12" --ks-type PKCS12 --ks-key-alias nova-phone \
+              --ks-pass env:PHONE_KEY_PASSWORD --key-pass env:PHONE_KEY_PASSWORD --v4-signing-enabled false \
+              --out "$RUNNER_TEMP/nova-phone.apk" app/build/outputs/apk/release/app-release-unsigned.apk
+          "$tools/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/nova-phone.apk"
+          "$tools/zipalign" -c -P 16 4 "$RUNNER_TEMP/nova-phone.apk"
 
       # Before the app goes anywhere, and whatever became of the signing.
       - name: Delete the key's file
@@ -204,14 +214,6 @@ jobs:
         working-directory: .
         run: rm -f "$RUNNER_TEMP/nova-phone.p12"
 
-      # One which was built without a signature has another name, and isn't found here.
-      - name: The app is signed
-        timeout-minutes: 2
-        run: |
-          export JAVA_HOME="$JAVA_HOME_21_X64"
-          newest=$(printf '%s\n' "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-          "$newest/apksigner" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
-
       # Never the newest release of the repository, which is Nova's own.
       - name: Make the release
         timeout-minutes: 5
@@ -219,11 +221,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.number.outputs.tag }}
         run: |
-          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/nova-phone.apk"
           notes="Nova's app for Android phones, which the app and Nova's settings page link to while a phone has an older one."
           notes+=" Nova's own releases are the ones whose tags start with v, such as v1.0.0."
-          if ! gh release create "$TAG" "$RUNNER_TEMP/nova-phone.apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-                  --prerelease --latest=false --title "Phone app ${TAG#phone-}" --notes "$notes"; then
-              echo "::error::GitHub didn't make the release $TAG, for the reason above. It never lets a job make one from a branch whose workflows aren't the same as main's: from main it does"
-              exit 1
-          fi
+          gh release create "$TAG" "$RUNNER_TEMP/nova-phone.apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --prerelease --latest=false --title "Phone app ${TAG#phone-}" --notes "$notes"
