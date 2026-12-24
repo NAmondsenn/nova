@@ -54,7 +54,7 @@ class OrbMathTest {
         assertEquals(8 * 7, looked)
     }
 
-    /** The colour Android gives a gradient [at] that stop, each of its own first multiplied by its alpha: red, green, blue, alpha. */
+    /** What Android has a gradient be [at] that stop: it mixes its colours with their alpha multiplied in, as a page does. */
     private fun colourAt(part: Part, at: Float): FloatArray {
         val next = part.stops.indexOfFirst { it > at }
         val along = (at - part.stops[next - 1]) / (part.stops[next] - part.stops[next - 1])
@@ -109,8 +109,11 @@ class OrbMathTest {
         assertWhole(0.74, 0.34, 0.9, orb)
         assertFalse(orb.moves)
         for ((was, pose) in before.zip(orb.poses)) assertArrayEquals(was, of(pose), 0f)
-        orb.move(Face.IDLE, 0.0)
+        // It wasn't drawn for as long as there was no link, so the next frame comes after all of that.
+        orb.move(Face.IDLE, 60.0)
         for ((was, pose) in before.zip(orb.poses)) assertArrayEquals(was, of(pose), 0f)
-        assertTrue(orb.moves)
+        assertWhole(0.74, 0.34, 0.9, orb)
+        orb.move(Face.IDLE, 0.2)
+        assertWhole(0.74, 0.56, 0.45, orb)
     }
 }
