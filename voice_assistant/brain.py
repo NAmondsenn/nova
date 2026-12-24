@@ -2506,6 +2506,8 @@ class Brain:
                 session.llm.note(f"You have just told them how your helper got on with {about or 'a job'}. "
                                  "helper_jobs has what it found, word for word.")
                 session.intents.news_given()
+                # "Send that to my phone" straight afterwards sends the answer, as it does an alert's.
+                session.actions.last_answer = (about or "Your helper", message)
             except Exception:
                 logger.exception("A helper message couldn't be noted for Claude")
         return True

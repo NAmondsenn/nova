@@ -35,6 +35,7 @@ from voice_assistant import pairing, paths, protocol
 from voice_assistant import routines as routines_module
 from voice_assistant import session as session_module
 from voice_assistant import settings_page as settings_page_module
+from voice_assistant.actions import Action, ActionExecutor
 from voice_assistant.approvals import Approvals
 from voice_assistant.batteries import Battery, BatteryChoices, BatteryWatcher
 from voice_assistant.config import Config
@@ -166,7 +167,8 @@ class FakeSession:
         self.announced, self.alerts, self.routines = [], [], []
         # What announce and alert return, as the real ones do - whether it was said.
         self.said = True
-        self.volume, self.music_player, self.actions, self.home = (object() for _ in range(4))
+        self.volume, self.music_player, self.home = (object() for _ in range(3))
+        self.actions = SimpleNamespace(last_answer=None)
         self.closed = threading.Event()
         # Never stuck, unless a test says it is.
         self.moved_at = float("inf")
@@ -4604,6 +4606,30 @@ def test_the_brain_starts_the_helper_after_the_plans_and_stops_it_after_them(sto
     with pytest.raises(SystemExit):
         stopping.run()
     assert order == ["plans start", "helper start", "plans stop", "helper close"]
+
+
+def test_send_that_to_my_phone_after_a_helper_answer_sends_the_answer(brain, connect):
+    # With a real executor: the phone gets what was said, under the job's name, and not "I'll look into it."
+    brain.ntfy = FakeNtfy()
+    brain.ntfy.send = lambda topic, text, title="": brain.ntfy.sent.append((topic, title, text)) or True
+    serving(brain)
+    connect(brain, "kitchen", KITCHEN)
+    kitchen = connected(brain, "kitchen")
+    kitchen.actions = ActionExecutor(ntfy=brain.ntfy)
+    kitchen.actions.last_answer = ("why did the backup sync fail", "I'll look into it.")
+    brain._say_helper("kitchen", "About the backup sync: It failed because the PC was off.", "the backup sync")
+    assert kitchen.actions.execute(Action("send_to_phone")).ok
+    assert brain.ntfy.sent == [("phone", "the backup sync", "About the backup sync: It failed because the PC was off.")]
+
+
+def test_what_isnt_an_answer_leaves_what_was_last_said_to_send_alone(brain, connect):
+    brain.ntfy = FakeNtfy()
+    serving(brain)
+    connect(brain, "kitchen", KITCHEN)
+    kitchen = connected(brain, "kitchen")
+    kitchen.actions.last_answer = ("asked", "said")
+    brain._say_helper("kitchen", "I'm still looking into the disk.", None)
+    assert kitchen.actions.last_answer == ("asked", "said")
 
 
 def test_a_helper_message_goes_to_the_phone_when_it_cant_be_said(brain, connect):
