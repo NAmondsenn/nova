@@ -641,6 +641,9 @@ class RingerTest {
         ringer.set()
         brainPlays()
         brainRings()
+        dismiss()
+        assertTrue(brainPlays())
+        assertEquals(RingState.TELLING, ringer.state)
     }
 
     // Taking over

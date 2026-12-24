@@ -7,6 +7,7 @@ import nova.phone.talk.text
 import nova.phone.talk.volume
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.max
 import kotlin.math.min
 
 /** How long the brain has to ring one itself, in milliseconds, from when it came due or the brain was reached. */
@@ -15,7 +16,7 @@ private const val BRAIN_WAIT = 4000L
 /** The longest a ring here is put off for the brain, however often the link comes and goes meanwhile. */
 private const val LONGEST_WAIT = 8000L
 
-/** How long the brain is waited for once one is dismissed. */
+/** How long the brain is waited for once one is dismissed, and once more on a fresh link. */
 private const val TELL_FOR = 8000L
 
 /** How far ahead of the phone's clock the brain's may be. */
@@ -67,10 +68,12 @@ enum class RingState {
  * [now] is the phone's clock, which can be changed at any time, and [running] one which can't and
  * goes on while the phone sleeps. [later] runs something after so many milliseconds, one at a time on
  * a thread of its own. [wakeAt] has [goneOff] called at a time of the phone's clock, even if the app
- * is closed by then, or at no time. [linked] is whether the phone seems to be connected, and
- * [wantLink] asks for a connection made afresh, as the brain only hears [connected]'s report on a new
- * one: it is called on [later]'s thread, and a ring waits while it holds that up. [onMissed] is told
- * of one whose end came in a phone call, where it makes no sound.
+ * is closed by then, or at no time. [linked] is whether the phone seems to be connected. [tell] sends
+ * the brain "away" with the report it is given on the link there is, or says false if it can't, and
+ * [wantLink] asks for a connection made afresh. Both are called on [later]'s thread, and a ring waits
+ * while they hold that up. [hushBrain] has Talk stop what the brain is playing of a ring. It is called
+ * with this locked, so it mustn't wait. [onMissed] is told of one whose end came in a phone call, where
+ * it makes no sound.
  *
  * Its functions can be called from any thread. Those of [mouth] and [room] are called one at a time.
  */
@@ -91,10 +94,13 @@ class Ringer(
     private enum class By { NOBODY, BRAIN, PHONE }
 
     /**
-     * One which has come due and isn't over. [by] is who rings it, [began] when the wait for the brain
-     * did, and [until] when that ends, or the ring here.
+     * One which has come due and isn't over. [since] is when it came due, by the clock which can't be
+     * changed. [by] is who rings it, [began] when the wait for the brain did, and [until] when that
+     * ends, or the ring here.
      */
-    private class Due(val alarm: Alarm, val began: Long, var until: Long = began + BRAIN_WAIT, var by: By = By.NOBODY) {
+    private class Due(
+        val alarm: Alarm, val since: Long, val began: Long, var until: Long = began + BRAIN_WAIT, var by: By = By.NOBODY,
+    ) {
         // Whether the brain was told of it as the link last came up.
         var told = false
 
@@ -112,11 +118,18 @@ class Ringer(
     // When the link came up, by the phone's clock, or null while there is none.
     private var connectedAt: Long? = null
 
-    // What the brain was told on this connection, until it has saved it, and whether it has.
+    // What the brain has been told and has yet to say that it has saved, and whether it has said so on
+    // this connection. It is only told one thing at a time, as its answer doesn't say what it is to.
     private var report: Map<String, List<String>>? = null
     private var settled = false
 
+    // Until when it is waited for after one was dismissed, and whether that is on a fresh link already.
     private var tellUntil: Long? = null
+    private var afresh = false
+
+    // Whether what the brain says next goes with the sound of one which was stopped here.
+    private var refusing = false
+
     private var alarmSet = 0L
     private var ticking = false
     private var quieting = false
@@ -131,10 +144,15 @@ class Ringer(
     @Volatile var state = RingState.NOTHING
         private set
 
-    /** Whether one rings from here, so that a tap means [dismiss]. What the brain rings, a tap tells the brain to stop. */
+    /** Whether the phone rings one by itself, so that a tap means [dismiss], whatever else is going on. */
     val ringing get() = state >= RingState.TIMER
 
-    val ringsHere get() = false
+    /**
+     * Whether one rings here, whoever rings it. A tap means [dismiss] then too, as the user can't tell
+     * the two apart, but not while [nova.phone.talk.Talk.inTurn], as then it is for Talk. Talk's own
+     * tap wouldn't stop it: it starts a recording, and the ring comes back if nothing is said.
+     */
+    val ringsHere get() = state >= RingState.BRAINS_TIMER
 
     init {
         mouth.onEnded = { id, _, _ -> ended(id) }
@@ -162,26 +180,70 @@ class Ringer(
             // Never more than a whole ring, even if the phone's clock has been put back since.
             val left = min(RING_LIMIT, each.since + RING_LIMIT - now())
             if (left <= 0) copy.ended(each.alarm.id)
-            else here[each.alarm.id] = Due(each.alarm, running(), running() + left, By.PHONE)
+            else here[each.alarm.id] = newDue(each.alarm).apply {
+                until = began + left
+                by = By.PHONE
+            }
         }
         val new = copy.due(EARLY).filter { it.id !in here }
-        for (alarm in new) here[alarm.id] = Due(alarm, running())
+        for (alarm in new) here[alarm.id] = newDue(alarm)
         if (new.isNotEmpty() && !linked()) askForLink()
         update()
     }
+
+    /** One which wasn't here yet. How long ago it came due is asked of the phone's clock now, before that is changed. */
+    private fun newDue(alarm: Alarm) = Due(alarm, running() - max(0L, now() - alarm.due), running())
 
     /** The user has stopped what rings, whoever rings it. One nobody has heard yet still will. */
     @Synchronized fun dismiss() {
         val rings = here.values.filter { it.by != By.NOBODY }
         if (rings.isEmpty()) return
+        if (rings.any { it.by == By.BRAIN }) {
+            refusing = true
+            hushBrain()
+        }
         for (each in rings) {
             drop(each)
             copy.dismissed(each.alarm.id)
         }
-        tellUntil = running() + TELL_FOR
-        askForLink()
+        if (connectedAt == null) {
+            tellAfresh()
+        } else {
+            tellUntil = running() + TELL_FOR
+            afresh = false
+            tellBrain()
+        }
         update()
     }
+
+    /**
+     * Says on the link there is what was dismissed. While the brain has yet to settle what it was told
+     * before, this waits for that, as [takeOver] comes back to it.
+     */
+    private fun tellBrain() {
+        if (report != null) return
+        val new = newReport()
+        report = new
+        later(0) {
+            // On a link made since, the brain has been told already.
+            if (awaited(new) && !tell(new)) tellAfresh()
+        }
+    }
+
+    /** Has the brain told on a new link, which begins with all it hasn't said that it has. */
+    @Synchronized private fun tellAfresh() {
+        tellUntil = running() + TELL_FOR
+        afresh = true
+        askForLink()
+    }
+
+    @Synchronized private fun awaited(which: Map<String, List<String>>) = report === which
+
+    /**
+     * All the brain is to hear, as it stands. What is here is in it even if nobody rings it yet, as a
+     * brain which was off as one came due only knows that it missed it.
+     */
+    private fun newReport() = copy.awayReport() + ("ringing" to here.keys.toList())
 
     /** The link is up. Returns what the brain is to be told in "away", the first thing on each connection. */
     @Synchronized fun connected(): Map<String, List<String>> {
@@ -192,8 +254,7 @@ class Ringer(
             if (each.by == By.NOBODY) each.until = min(each.began + LONGEST_WAIT, running() + BRAIN_WAIT)
         }
         update()
-        // With those nobody rings yet, as a brain which was off as one came due only knows that it missed it.
-        return (copy.awayReport() + ("ringing" to here.keys.toList())).also { report = it }
+        return newReport().also { report = it }
     }
 
     /** The link is down, or was never up: this may be called at any time. */
@@ -207,22 +268,31 @@ class Ringer(
         connectedAt = null
         report = null
         settled = false
-        val due = copy.due().map { it.id }
-        // One which began too long ago isn't made up for, as it wouldn't be by an app which had been closed.
-        val (again, over) = here.values.filter { it.by == By.BRAIN }.partition { it.alarm.id in due }
-        for (each in again) here[each.alarm.id] = Due(each.alarm, running())
+        refusing = false
+        // One which came due too long ago isn't made up for, as it wouldn't be by an app which had been closed.
+        val (again, over) = here.values.filter { it.by == By.BRAIN }.partition { running() - it.since <= GRACE }
+        for (each in again) here[each.alarm.id] = Due(each.alarm, each.since, running())
         for (each in over) drop(each)
         return again.isNotEmpty()
     }
 
-    /** One message from the brain, in the order it sent them. Those which aren't about alarms are passed over. */
+    /**
+     * One message from the brain, in the order it sent them. Those which aren't about alarms are passed
+     * over. Gives whether it is more of a ring which was stopped here, by a brain which has yet to hear
+     * of that, for Talk to refuse.
+     */
     @Synchronized fun take(message: Message): Boolean {
         val fields = message.fields
         when (message.type) {
             "alarms" -> (fields.opt("entries") as? JSONArray)?.let { takeCopy(alarmsIn(it)) }
             "away_settled" -> takeOver()
             "state" -> (fields.opt("volumes") as? JSONObject)?.volume("alarm")?.let { copy.volume = it }
-            "play_sound" -> if (fields.text("kind") == "announcement") heardBrain(fields.text("name")?.substringAfterLast('/'))
+            "play_sound" -> if (fields.text("kind") == "announcement") {
+                refusing = heardBrain(fields.text("name")?.substringAfterLast('/'))
+                return refusing
+            }
+            // The words which follow a ring's sound don't say what they are about.
+            "play_stream" -> return refusing && fields.text("kind") == "announcement"
         }
         return false
     }
@@ -244,34 +314,45 @@ class Ringer(
         update()
     }
 
-    /** The brain has saved what it was told, and rings what it was told of. */
+    /** The brain has saved what it was told, and rings what it was told of as the link came up. */
     private fun takeOver() {
         copy.settled(report ?: return)
         report = null
+        val first = !settled
         settled = true
-        // One dismissed since then is still to be told, on the next connection.
-        if (copy.awayReport().getValue("dismissed").isEmpty()) tellUntil = null
+        if (copy.awayReport().getValue("dismissed").isEmpty()) {
+            tellUntil = null
+            refusing = false
+        } else {
+            // One was dismissed since then.
+            tellBrain()
+        }
         dropUnlisted()
         // In a call the brain's own ring wouldn't be heard, nor seen.
-        if (!room.inCall) for (each in here.values.filter { it.told }) leaveToBrain(each.alarm)
+        if (first && !room.inCall) for (each in here.values.filter { it.told }) leaveToBrain(each.alarm)
         update()
     }
 
-    /** The brain plays one of Nova's sounds here, and a ring is known by its sound. */
-    private fun heardBrain(sound: String?) {
+    /**
+     * The brain plays one of Nova's sounds here, and a ring is known by its sound. Gives whether it is
+     * only of one which was stopped here, which goes on at the brain until it has heard.
+     */
+    private fun heardBrain(sound: String?): Boolean {
         // In a call it is refused, so nobody hears it.
-        if (room.inCall) return
-        // What was stopped here goes on at the brain until it has been told.
+        if (room.inCall) return false
         val dismissed = copy.awayReport().getValue("dismissed")
-        for (alarm in copy.listed) {
-            if (alarm.sound == sound && alarm.due - SLACK <= now() && alarm.id !in dismissed) leaveToBrain(alarm)
-        }
+        // One which is here or was stopped has come due, though the phone's clock may have been put back since.
+        val (stopped, rings) = copy.listed
+            .filter { it.sound == sound && (it.id in here || it.id in dismissed || it.due - SLACK <= now()) }
+            .partition { it.id in dismissed }
+        for (alarm in rings) leaveToBrain(alarm)
         update()
+        return rings.isEmpty() && stopped.isNotEmpty()
     }
 
     /** The brain rings this one, so it doesn't here. */
     private fun leaveToBrain(alarm: Alarm) {
-        val each = here.getOrPut(alarm.id) { Due(alarm, running()) }
+        val each = here.getOrPut(alarm.id) { newDue(alarm) }
         if (each.by == By.PHONE) {
             hush(each)
             copy.takenOver(alarm.id)
@@ -316,7 +397,10 @@ class Ringer(
                 }
             }
         }
-        if (tellUntil?.let { at >= it } == true) tellUntil = null
+        if (tellUntil?.let { at >= it } == true) {
+            // The link may have died without a word, so it is given up for another, once.
+            if (afresh) tellUntil = null else tellAfresh()
+        }
         sound()
         if (here.size != before || (here.isNotEmpty() && at >= alarmSet + RENEW)) set()
         ticking = false

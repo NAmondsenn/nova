@@ -33,12 +33,12 @@ private const val BYTES_A_SECOND = 32_000
  * What plays is kept account of in [Sounds], and the rest is here.
  *
  * It has no threads or locks of its own, as all of it runs on one thread which the app gives it.
- * [tap], [take], [linked] and [quit] are called on that thread, [take] and [linked] in the order the
- * link said them. [later] runs something on it after so many milliseconds, and with 0 as soon as
- * whatever is running, and whatever was handed over before, is done. The ear, the mouth and the room
- * may call back from any thread and at any moment, as each such call is handed over here with later(0).
- * [onFace] and [onBusy] are called on Talk's thread. It must not be Android's main one, which may
- * not use the network, as [send] does.
+ * [tap], [take], [linked], [stopRing] and [quit] are called on that thread, and [inTurn] is asked
+ * there. [take] and [linked] are called in the order the link said them. [later] runs something on it
+ * after so many milliseconds, and with 0 as soon as whatever is running, and whatever was handed over
+ * before, is done. The ear, the mouth and the room may call back from any thread and at any moment, as
+ * each such call is handed over here with later(0). [onFace] and [onBusy] are called on Talk's thread.
+ * It must not be Android's main one, which may not use the network, as [send] does.
  *
  * [onFace] is given each new face, from IDLE. [onBusy] is given true from a tap until its reply or
  * its conversation is over, and while anything the brain started plays here, so that nothing cuts
@@ -78,6 +78,12 @@ class Talk(
     // From a tap, or the brain listening by itself, until the brain's allow, which ends every turn.
     private var turn = false
     private var conversing = false
+
+    /**
+     * Whether a tap's turn or a conversation is going on, from the tap's wait for the brain to its end,
+     * so that another tap is for that. It isn't while the brain only plays something.
+     */
+    val inTurn get() = waiting != null || turn || conversing
 
     // Whether a recording has ended for the brain to answer, and it has neither spoken nor ended the turn since.
     private var thinking = false
@@ -165,11 +171,20 @@ class Talk(
         endAll()
     }
 
-    val inTurn get() = false
+    /**
+     * The user stopped a ring, which [nova.phone.alarms.Ringer] has the brain told of. What the brain
+     * plays of it ends at once, and whatever else is going on goes on.
+     */
+    fun stopRing() {
+        sounds.stop { it.kind == "announcement" }
+        settle()
+    }
 
-    fun stopRing() {}
-
-    /** The brain sent a message. A field which is missing or makes no sense has it passed over, as the brain may be newer. */
+    /**
+     * The brain sent a message. A field which is missing or makes no sense has it passed over, as the
+     * brain may be newer. A sound isn't played if it is [refused], which the Ringer says of more of a
+     * ring which was stopped.
+     */
     fun take(message: Message, refused: Boolean) {
         // Left over from a connection known to be gone, a listen would open the microphone for nobody.
         if (up != true) return
@@ -178,8 +193,8 @@ class Talk(
             "listen" -> listen(fields)
             "stop_listening" -> stopListening(fields)
             "conversation" -> (fields.opt("on") as? Boolean)?.let { converse(it) }
-            "play_sound" -> sounds.playSound(fields, inCall, recordingTap())
-            "play_stream" -> if (sounds.playStream(fields, inCall, recordingTap())) thinking = false
+            "play_sound" -> sounds.playSound(fields, inCall || refused, recordingTap())
+            "play_stream" -> if (sounds.playStream(fields, inCall || refused, recordingTap())) thinking = false
             "stream_audio" -> sounds.streamAudio(fields, message.payload)
             "stream_end" -> sounds.streamEnd(fields)
             "set_playback" -> sounds.setPlayback(fields)
@@ -453,7 +468,6 @@ class Talk(
 
     /** Brings the other apps, the app's own keeping alive and the screen into line with all the above. */
     private fun settle() {
-        val inTurn = waiting != null || turn || conversing
         val quiet = !inCall && (inTurn || sounds.any { it.kind == "reply" })
         if (quiet && !quieting) quietOthers()
         if (!quiet && quieting) {
