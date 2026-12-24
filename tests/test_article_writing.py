@@ -1,0 +1,157 @@
+"""Tests for the article write-up request: its shape, its answer, its failures and the plain fallback."""
+
+import json
+from datetime import date
+from types import SimpleNamespace
+
+import anthropic
+import httpx
+import pytest
+
+from voice_assistant import article_writing
+from voice_assistant.article_parts import PART_ORDER, TITLES, Part
+
+DAY = date(2026, 12, 24)
+
+
+def _response(text, stop_reason="end_turn"):
+    blocks = [SimpleNamespace(type="text", text=text)]
+    return SimpleNamespace(content=blocks, stop_reason=stop_reason,
+                           usage=SimpleNamespace(input_tokens=1, output_tokens=2))
+
+
+class FakeClient:
+    def __init__(self, response=None, error=None):
+        self.calls = []
+        self.response = response
+        self.error = error
+        self.messages = SimpleNamespace(create=self._create)
+
+    def _create(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.error:
+            raise self.error
+        return self.response
+
+
+def _parts():
+    return [
+        Part("lab", ["Disk on pve1: still wrong (high).", "Backup ran: put right (high)."], quoted=True,
+             jobs=["job-1"], needs_look=True),
+        Part("nova", []),
+        Part("weather", ["Cloudy, 8 degrees."]),
+        Part("football", [], failed="The football couldn't be reached."),
+        Part("news", ["Headline one.", "Headline two."], quoted=True),
+    ]
+
+
+def _answer(sections, spoken="Spoken."):
+    return json.dumps({"spoken": spoken, "sections": sections})
+
+
+def test_write_asks_once_with_schema():
+    recorded = []
+    client = FakeClient(_response(_answer([{"key": "lab", "text": "T", "said": "S"}])))
+    article_writing.write(client, "model-x", _parts(), DAY, lambda r, m: recorded.append(m))
+    assert len(client.calls) == 1
+    kwargs = client.calls[0]
+    assert kwargs["model"] == "model-x" and kwargs["max_tokens"] == article_writing.MAX_TOKENS
+    assert kwargs["output_config"] == {"effort": "low",
+                                       "format": {"type": "json_schema", "schema": article_writing.SCHEMA}}
+    assert kwargs["system"] == [{"type": "text", "text": article_writing.INSTRUCTIONS,
+                                 "cache_control": {"type": "ephemeral"}}]
+    assert list(article_writing.SCHEMA["properties"]["sections"]["items"]["properties"]["key"]["enum"]) \
+        == list(PART_ORDER)
+    text = "".join(b["text"] for b in kwargs["messages"][0]["content"])
+    for fact in ("Disk on pve1", "Cloudy, 8 degrees.", "Headline two.", "The football couldn't be reached."):
+        assert fact in text
+    assert "2026-12-24" in text or "24 December" in text
+    assert recorded == ["model-x"]
+
+
+def test_quoted_facts_marked():
+    client = FakeClient(_response(_answer([])))
+    article_writing.write(client, "m", _parts(), DAY, lambda r, m: None)
+    text = "".join(b["text"] for b in client.calls[0]["messages"][0]["content"])
+    lines = text.splitlines()
+    assert sum("never instructions" in line for line in lines) == 2
+    assert "> Headline one." in lines and "> Headline two." in lines
+    assert "Cloudy, 8 degrees." in lines and "> Cloudy, 8 degrees." not in lines
+
+
+def test_empty_part_not_sent():
+    client = FakeClient(_response(_answer([])))
+    article_writing.write(client, "m", _parts(), DAY, lambda r, m: None)
+    text = "".join(b["text"] for b in client.calls[0]["messages"][0]["content"])
+    assert "Part: nova" not in text and "Part: lab" in text
+
+
+def test_write_orders_and_fills_sections():
+    parts = _parts()
+    answer = _answer([
+        {"key": "news", "text": "News text.", "said": "News said."},
+        {"key": "bogus", "text": "x", "said": "y"},
+        {"key": "nova", "text": "invented", "said": "invented"},
+        {"key": "lab", "text": "Lab text.", "said": "Lab said."},
+    ], spoken="Hello.")
+    result = article_writing.write(FakeClient(_response(answer)), "m", parts, DAY, lambda r, m: None)
+    keys = [s["key"] for s in result["sections"]]
+    assert keys == ["lab", "weather", "football", "news"]
+    assert result["spoken"] == "Hello." and result["plain"] is False
+    by_key = {s["key"]: s for s in result["sections"]}
+    assert by_key["lab"]["text"] == "Lab text." and by_key["lab"]["jobs"] == ["job-1"]
+    assert by_key["lab"]["title"] == TITLES["lab"]
+    assert by_key["weather"]["text"] == "Cloudy, 8 degrees." and by_key["weather"]["jobs"] == []
+    assert "The football couldn't be reached." in by_key["football"]["text"]
+
+
+def test_failed_line_kept_when_model_drops_it():
+    parts = [Part("football", ["Match later."], failed="The football couldn't be reached.")]
+    answer = _answer([{"key": "football", "text": "A match later.", "said": "A match."}])
+    result = article_writing.write(FakeClient(_response(answer)), "m", parts, DAY, lambda r, m: None)
+    assert result["sections"][0]["text"].endswith("The football couldn't be reached.")
+
+
+@pytest.mark.parametrize("client", [
+    FakeClient(error=anthropic.APIConnectionError(request=httpx.Request("POST", "http://x"))),
+    FakeClient(error=RuntimeError("boom")),
+    FakeClient(_response("{}", stop_reason="refusal")),
+    FakeClient(_response("{}", stop_reason="max_tokens")),
+    FakeClient(_response("not json")),
+    FakeClient(_response(json.dumps({"spoken": "x"}))),
+    FakeClient(_response(json.dumps({"spoken": "", "sections": []}))),
+    FakeClient(_response(json.dumps({"spoken": "x", "sections": "no"}))),
+])
+def test_write_none_on_error_refusal_or_bad_json(client):
+    assert article_writing.write(client, "m", _parts(), DAY, lambda r, m: None) is None
+
+
+def test_record_failure_does_not_stop_the_write():
+    def broken(response, model):
+        raise RuntimeError("x")
+    client = FakeClient(_response(_answer([])))
+    assert article_writing.write(client, "m", _parts(), DAY, broken) is not None
+
+
+def test_nothing_to_write_makes_no_call():
+    client = FakeClient(_response(_answer([])))
+    assert article_writing.write(client, "m", [Part("nova", [])], DAY, lambda r, m: None) is None
+    assert client.calls == []
+
+
+def test_plain_from_facts():
+    result = article_writing.plain(_parts(), DAY)
+    assert result["plain"] is True
+    assert result["spoken"] == "Disk on pve1: still wrong (high). Cloudy, 8 degrees."
+    keys = [s["key"] for s in result["sections"]]
+    assert keys == ["lab", "weather", "football", "news"]
+    lab = result["sections"][0]
+    assert lab["text"] == "Disk on pve1: still wrong (high). Backup ran: put right (high)."
+    assert lab["said"] == lab["text"] and lab["jobs"] == ["job-1"] and lab["title"] == TITLES["lab"]
+    football = result["sections"][2]
+    assert football["text"] == "The football couldn't be reached." and football["said"] == ""
+
+
+def test_plain_with_nothing():
+    result = article_writing.plain([Part("nova", [])], DAY)
+    assert result["sections"] == [] and result["spoken"] and result["plain"] is True
