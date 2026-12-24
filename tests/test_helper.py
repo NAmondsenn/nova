@@ -2609,6 +2609,7 @@ def test_ask_quietly_none_on_timeout(helper, server, clock):
     takes_quoted(helper, server)
     assert helper.ask_quietly("look", "lab", "x", 30) is None
     assert len(server.posts()) == 1 and clock.at >= 1_800_000_030
+    assert stops(server) == [server.posts()[0]["json"]["id"]] and helper._jobs == []
 
 
 def test_ask_quietly_none_when_out_of_reach(helper, server):
@@ -2668,4 +2669,21 @@ def test_stop_latest_ignores_article_job(helper, server):
     takes_quoted(helper, server)
     helper.ask_quietly("look", "lab", "x", 10)
     assert helper.stop_latest()["message"] == helper_module.NOTHING_ON
-    assert stops(server) == []
+    # Only the give-up stop of the article job itself, none from stop_latest.
+    assert stops(server) == [server.posts()[0]["json"]["id"]]
+
+
+def test_ask_quietly_reads_about_itself_on_the_first_call(tmp_path, server, said, clock, settings):
+    fresh = make(tmp_path, server, said, clock, settings)
+    server.about = dict(server.about, takes=["quoted", "items"])
+    finish_on_look(server)
+    assert fresh.ask_quietly("look", "lab", "x", 60) is not None
+    assert len(server.posts()) == 1
+    fresh.close()
+
+
+def test_ask_quietly_none_on_first_call_when_about_has_no_takes(tmp_path, server, said, clock, settings):
+    fresh = make(tmp_path, server, said, clock, settings)
+    assert fresh.ask_quietly("look", "lab", "x", 60) is None
+    assert server.posts() == []
+    fresh.close()

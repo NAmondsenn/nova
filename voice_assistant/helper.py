@@ -621,7 +621,13 @@ class Helper:
         """
         try:
             self._look_at_settings()
-            if not self.set_up or "quoted" not in self.takes():
+            if not self.set_up:
+                return None
+            self.can
+            if not self._takes:
+                # Nothing heard of the helper yet: asked here once, not left to the thread which asks as well.
+                self._ask_about(self._about_number)
+            if "quoted" not in self._takes:
                 return None
             id = uuid.uuid4().hex
             limits = self._settings() or {}
@@ -646,6 +652,9 @@ class Helper:
                 return None
             while True:
                 if self._clock() - started >= wait:
+                    # Not left running at the helper: asked to stop once, and no more is done about it.
+                    with suppress(_Never, _Maybe):
+                        self._request("POST", f"/v1/jobs/{id}/stop")
                     return None
                 self._sleep(SLOW_EVERY)
                 try:
