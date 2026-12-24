@@ -16,7 +16,8 @@ How a job is followed, for the code below to be checked against:
   So no job ever has two requests at once: the watcher passes over a taken one.
 - What there is to say of a job later is said from a thread of its own, one thing at a time, as it may
   wait for a conversation to end, and the watcher goes on meanwhile. That thread makes no request, and
-  lets an ended job go once it has been said.
+  lets an ended job go once it has been said. One which hadn't been as Nova shut down is kept, and is
+  said at the next start.
 - It stands as UNSURE (not known to have got there, so it's sent again with the same id), SENT (the
   helper has it, so it's looked at) or ENDED (what's to be said of it is kept with it, and waits to be).
 - `to_stop` is a mark beside that. While it's there only a stop is sent for the job and nothing is said
@@ -249,7 +250,7 @@ class Helper:
     """
 
     def __init__(self, settings: Callable[[], Dict], key: Callable[[], Optional[str]],
-                 say: Callable[[Optional[str], str, Optional[str]], None], path: str,
+                 say: Callable[[Optional[str], str, Optional[str]], Optional[bool]], path: str,
                  ask=requests.request, now=time.time, clock=time.monotonic,
                  ready: Callable[[Optional[str]], bool] = lambda satellite: True):
         """
@@ -258,7 +259,8 @@ class Helper:
             key: Returns the key as it is now, or None.
             say: Says a message where a job was asked for: (satellite, message, about). About is
                 what an ended job was about, and None for anything else said (still looking, lost
-                touch). Never raises.
+                touch). Returns False if it wasn't said as it's no longer to be (see still_wanted),
+                and an ended job is then kept. Never raises.
             path: The file jobs waiting for an answer are kept in.
             ask: Makes a request, as requests.request does.
             now: The time in seconds since 1970.
@@ -716,24 +718,29 @@ class Helper:
             self._say_it(*what)
 
     def _say_it(self, job: _Job, ended: bool, message: str, about: Optional[str]) -> None:
-        """Says something of a job, and lets go of one which has ended only once that's done."""
+        """
+        Says something of a job, and lets go of one which has ended only once that's done: one it wasn't
+        said of is kept, for the next look or the next start.
+        """
         try:
-            self._say(job.satellite, message, about)
+            done = self._say(job.satellite, message, about) is not False
         except Exception as error:
-            # Kept, so an answer is said at the next look.
             logger.error(f"What there was to say of one of the helper's jobs couldn't be: {type(error).__name__}")
-            ended = False
+            done = False
         with self._lock:
             self._saying = None
-            if ended:
+            if ended and done:
                 self._let_go(job)
         self._save()
 
     def still_wanted(self) -> bool:
         """
         Whether what `say` was last given is still to be said. It may wait for a conversation to end, and
-        "I'm still looking into it." isn't said once the job has been stopped in it, or has ended.
+        "I'm still looking into it." isn't said once the job has been stopped in it, or has ended. Nothing
+        is once Nova is shutting down.
         """
+        if self._closing.is_set():
+            return False
         with self._lock:
             if self._saying is None:
                 return True

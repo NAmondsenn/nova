@@ -8,6 +8,7 @@ the two really agree. Needs numpy and soxr installed (as they are on the Pi), an
 skipped anywhere they aren't.
 """
 
+import json
 import queue
 import threading
 import time
@@ -454,6 +455,87 @@ def test_a_question_is_asked_and_its_answer_heard(world):
     # Both said, and played on the satellite as they arrived.
     assert world.piper.said[1:] == ["Pasta or curry?", "Pasta it is."]
     assert all(reply.pieces and not reply.stopped for reply in replies("reply"))
+
+
+# What a helper found
+
+class HelperReply:
+    """An answer of the helper program's, as requests gives one."""
+
+    headers = {}
+
+    def __init__(self, status, data):
+        self.status_code, self.raw = status, self
+        self._left = json.dumps(data).encode()
+
+    def read1(self, size, decode_content=False):
+        read, self._left = self._left, b""
+        return read
+
+    def close(self):
+        pass
+
+
+def give_a_helper(brain):
+    """Sets a brain's helper up with a stand-in for the program, which has finished a job by the first look at it."""
+    def ask(method, url, json=None, **more):
+        if url.endswith("/about"):
+            return HelperReply(200, {"may": ["look"], "can": "look"})
+        if method == "POST":
+            return HelperReply(201, {"job": {"id": json["id"], "status": "running"}, "ahead": 0})
+        return HelperReply(200, {"id": url.rsplit("/", 1)[1], "status": "done", "say": "The PC was off."})
+
+    brain.helper._settings = lambda: {"url": "http://helper.test:8780", "job_limit": 1, "day_limit": 5}
+    brain.helper._key, brain.helper._ask = lambda: "a key", ask
+
+
+@pytest.mark.parametrize("phone", ["phone", ""])
+@pytest.mark.parametrize("stopped_by", ["a signal", "a restart"])
+def test_an_answer_waiting_to_be_said_as_the_brain_stops_is_said_by_the_next(world, tmp_path, stopped_by, phone):
+    # It waits for the user to finish with Nova. It went to a phone the brain was too far gone to reach, or nowhere,
+    # and was forgotten.
+    answer, kept, sent = "About the backup sync: The PC was off.", tmp_path / "helper_jobs.json", []
+    first = world.make_brain()
+    give_a_helper(first)
+    first.ntfy = SimpleNamespace(phone=phone, stop=lambda: None,
+                                 send_soon=lambda topic, message, **more: sent.append(message))
+    satellite = world.make_satellite(first)
+    assert wait_for(lambda: caught_up(first) and satellite.wake.listening)
+    thinking, thought = threading.Event(), threading.Event()
+
+    def think(text, **more):
+        thinking.set()
+        thought.wait(20)
+        return {"response": "Pasta.", "actions": [], "success": True}
+
+    world.claude.process_query = think
+    world.nemotron.texts = ["What should I cook tonight?"]
+    satellite.microphone.say(0.8, after=0.2)
+    satellite.wake.say()
+    assert thinking.wait(10)
+    assert first.helper.hand_over("why did it fail", "the backup sync", "look", "", "bedroom")["success"]
+    assert wait_for(lambda: first.helper._saying is not None)
+
+    if stopped_by == "a signal":
+        # Listening ends, and then everything is closed down, the satellites near the last of it.
+        first._server.shutdown()
+    else:
+        # The satellites are let go first.
+        first.stop()
+    first.serving.join(5)
+    first._clean_up()
+    thought.set()
+    assert wait_for(lambda: not any(thread.name == "helper-say" for thread in threading.enumerate()))
+    assert sent == [] and answer not in world.piper.said
+    assert [job["stands"] for job in json.loads(kept.read_text())] == ["ended"]
+
+    second = world.make_brain(port=first.port)
+    give_a_helper(second)
+    assert wait_for(lambda: caught_up(second))
+    second.helper.start()
+    assert wait_for(lambda: kept.read_text() == "[]")
+    second.helper.close()
+    assert world.piper.said.count(answer) == 1
 
 
 def test_the_voice_check_setting_reaches_the_satellites_wake_word(world):

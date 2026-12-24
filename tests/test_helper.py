@@ -1853,6 +1853,28 @@ def test_still_looking_isnt_said_once_the_job_has_ended_and_its_answer_is(tmp_pa
     assert said == [("I'm still looking into the backup sync.", False), *answer] and helper._jobs == []
 
 
+@pytest.mark.parametrize("in_full", [False, True])
+def test_an_answer_being_said_as_nova_shuts_down_is_told_at_the_next_start_unless_all_of_it_was(
+        tmp_path, server, said, clock, settings, in_full):
+    wanted = []
+
+    def say(satellite, message, about):
+        helper.close()
+        wanted.append(helper.still_wanted())
+        return in_full
+
+    helper = make(tmp_path, server, None, clock, settings)
+    helper._say = say
+    hand(helper)
+    server.finish(the_job(server))
+    looks(helper, clock)
+    assert wanted == [False] and len(kept(helper)) == (0 if in_full else 1)
+    after = make(tmp_path, server, said, clock, settings)
+    after.start()
+    looks(after, clock)
+    assert len(said) == (0 if in_full else 1) and kept(after) == []
+
+
 def test_with_no_thread_to_be_had_an_answer_is_said_all_the_same(helper, server, said, clock, monkeypatch):
     # Or it would count as being said for good, and nothing after it ever would be.
     hand(helper)
@@ -2025,8 +2047,9 @@ class Story:
             self.meanwhile(self.ids.get((re.findall(r"job \d+", message) or [""])[0]))
         finally:
             self.saying, self.looking = False, looking
-        if not getattr(self.nova, "still_wanted", lambda: True)():
-            return self.note(f"not said after all: {message}")
+        if self.nova._closing.is_set() or not self.nova.still_wanted():
+            self.note(f"not said after all: {message}")
+            return False
         self.note(f"said: {message}")
         # Only what the helper won't do is said with no name: it's of one of those it turned down.
         name = (re.findall(r"job \d+", message) or [*sorted((self.turned_down & self.taken_on) - self.stopped), "?"])[0]

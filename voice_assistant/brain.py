@@ -2472,7 +2472,7 @@ class Brain:
         """
         self._say_late(satellite, message, "A download message", "Music download")
 
-    def _say_helper(self, satellite: Optional[str], message: str, about: Optional[str]) -> None:
+    def _say_helper(self, satellite: Optional[str], message: str, about: Optional[str]) -> bool:
         """
         Says what the helper found, or that it's still looking, on the satellite which asked,
         as _say_download has a download said - at any hour, and to the phone (titled "Helper")
@@ -2481,23 +2481,34 @@ class Brain:
         heads the user's own message and the answer may quote what somebody else wrote: Claude
         fetches it, marked as quoted, from helper_jobs. Nothing is noted for a message which isn't
         an answer, nor said of a job which was told to stop while its message waited for a conversation
-        to end. Never raises, and never logs the helper's words.
+        to end. Once the brain is stopping nothing is said or sent to the phone, as the helper keeps an
+        answer for the next start. Never raises, and never logs the helper's words.
 
         Args:
             satellite: The satellite which asked, or None for the default one.
             message: What to say, e.g. "About the backup sync: It failed because the PC was off."
             about: What the job was about, in a few words, for an ended job; None for any other message.
+
+        Returns:
+            False if it wasn't said as it's no longer to be, and True once it has been dealt with: said, sent
+            to the phone, or with nowhere to go.
         """
+        def wanted() -> bool:
+            # A restart lets go of the satellites (see stop) before the helper is closed.
+            return not self._stopped.is_set() and self.helper.still_wanted()
+
         session = self._say_late(satellite, message, "A helper message", "Helper", log_message=False,
-                                 still_wanted=self.helper.still_wanted)
-        if session is None or about is None:
-            return
-        try:
-            session.llm.note(f"You have just told them how your helper got on with {about or 'a job'}. "
-                             "helper_jobs has what it found, word for word.")
-            session.intents.news_given()
-        except Exception:
-            logger.exception("A helper message couldn't be noted for Claude")
+                                 still_wanted=wanted)
+        if session is None:
+            return wanted()
+        if about is not None:
+            try:
+                session.llm.note(f"You have just told them how your helper got on with {about or 'a job'}. "
+                                 "helper_jobs has what it found, word for word.")
+                session.intents.news_given()
+            except Exception:
+                logger.exception("A helper message couldn't be noted for Claude")
+        return True
 
     def _satellite_caught_up(self, satellite: Optional[str]) -> bool:
         """Whether a satellite can be spoken on - connected and caught up - or needs no waiting for (the phone)."""
@@ -2539,7 +2550,7 @@ class Brain:
                 # The satellite going away mid-sentence, most likely.
                 logger.exception(f"{what} couldn't be said on {where}")
         if still_wanted is not None and not still_wanted():
-            logger.info(f"{what} isn't wanted any more, so it isn't said")
+            logger.info(f"{what} isn't to be said any more, so it isn't")
             return None
         # Read once, so a topic cleared on the settings page meanwhile is never sent to as "".
         phone = self.ntfy.phone if self.ntfy else ""
@@ -3185,7 +3196,8 @@ class Brain:
         self.clean_schedule.stop()
         # Before the ntfy it tells of a plan which could not be written, and with what is half-written kept.
         self.plans.stop()
-        # After the plans, as a job's answer is said and its watch ended with nothing left to keep.
+        # After the plans, and before the satellites are let go, so an answer still waiting to be said is kept for
+        # the next start.
         self.helper.close()
         # Before the downloads stop the Swapper, so the check never starts a swap which would
         # only be saved and dropped; the song it's on, cut short as the worker closes, is

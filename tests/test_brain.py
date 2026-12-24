@@ -4616,6 +4616,22 @@ def test_a_helper_message_goes_to_the_phone_when_it_cant_be_said(brain, connect)
     assert bedroom.announced == [] and bedroom.llm._notes == []
 
 
+def test_the_helper_is_told_its_answer_wasnt_said_only_as_the_brain_stops(brain, connect):
+    # So it's kept, and said at the next start. Said, on the phone or with nowhere to go, it's been dealt with.
+    brain.ntfy = FakeNtfy()
+    serving(brain)
+    connect(brain, "kitchen", KITCHEN)
+    connected(brain, "kitchen")
+    assert brain._say_helper("kitchen", "About the disk: Fine.", "the disk") is True
+    assert brain._say_helper("bedroom", "About the disk: Fine.", "the disk") is True and len(brain.ntfy.sent) == 1
+    brain.ntfy.phone = ""
+    assert brain._say_helper("bedroom", "About the disk: Fine.", "the disk") is True
+    brain.ntfy.phone = "phone"
+    # A restart lets go of the satellites first, and only then has the helper closed.
+    brain._stopped.set()
+    assert brain._say_helper("bedroom", "About the disk: Fine.", "the disk") is False and len(brain.ntfy.sent) == 1
+
+
 def test_a_helper_message_is_said_in_the_quiet_hours_too(brain, connect, monkeypatch):
     brain.ntfy = FakeNtfy()
     brain.ntfy.quiet = lambda: True
