@@ -885,6 +885,21 @@ class TalkTest {
         assertFalse(mouth.sounds.values.last().paused)
     }
 
+    @Test fun `a ring held back for the map isn't let out by the tap which stops it`() {
+        connect()
+        tap()
+        take("stop_listening", "recording" to "wake-1")
+        reply("14")
+        take("allow", "kind" to "announcement")
+        map(speaks = true)
+        reply("15", kind = "announcement")
+        val ring = mouth.sounds.getValue("15")
+        assertTrue(ring.paused)
+        tap()
+        assertFalse("15" in mouth.sounds)
+        assertTrue(ring.paused)
+    }
+
     @Test fun `another app which takes the sound for good stops the reply`() {
         connect()
         tap()
