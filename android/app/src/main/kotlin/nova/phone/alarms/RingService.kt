@@ -14,6 +14,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.text.format.DateFormat
 import nova.phone.NovaApp
+import nova.phone.screen.showApp
 import java.util.Date
 
 private const val GONE_OFF = "nova.phone.GONE_OFF"
@@ -48,7 +49,7 @@ class RingService : Service() {
     override fun onBind(intent: Intent?) = null
 
     override fun onCreate() {
-        nova.ringer.onChanged = { mainExecutor.execute { show() } }
+        nova.onRing = { mainExecutor.execute { show() } }
     }
 
     /** [intent] is null if Android had ended the app and starts it again, for a ring to carry on. */
@@ -64,7 +65,7 @@ class RingService : Service() {
     }
 
     override fun onDestroy() {
-        nova.ringer.onChanged = {}
+        nova.onRing = {}
         nova.awake.release()
     }
 
@@ -97,6 +98,7 @@ class RingService : Service() {
         val stop = broadcast(this, STOP)
         return Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(rings)
+            .setContentIntent(showApp(this))
             .setCategory(Notification.CATEGORY_ALARM)
             // All of it over the lock screen, with its button.
             .setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -131,7 +133,7 @@ fun wakeAt(context: Context, at: Long?) {
         return
     }
     // Then too, as the service may not be allowed to start: this goes off five seconds later, and allows it.
-    alarms.setAlarmClock(AlarmManager.AlarmClockInfo(at, null), goneOff)
+    alarms.setAlarmClock(AlarmManager.AlarmClockInfo(at, showApp(context)), goneOff)
     if (at > System.currentTimeMillis() + EARLY) return
     try {
         context.startForegroundService(Intent(context, RingService::class.java))
@@ -156,6 +158,7 @@ fun showMissed(context: Context, alarm: Alarm) {
     val what = if (alarm.kind == "alarm") "An alarm" else "A timer"
     post(context, MISSED, Notification.Builder(context, CHANNEL).setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
         .setContentTitle("$what went off at $time").setContentText("Nova is silent during calls.")
+        .setContentIntent(showApp(context)).setAutoCancel(true)
         .setCategory(Notification.CATEGORY_ALARM).setVisibility(Notification.VISIBILITY_PUBLIC).build(), alarm.id)
 }
 
