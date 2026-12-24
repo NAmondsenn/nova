@@ -2,14 +2,12 @@ package nova.phone
 
 import nova.phone.alarms.AlarmCopy
 import nova.phone.alarms.RingState
-import nova.phone.alarms.Ringer
 import nova.phone.link.Hello
 import nova.phone.link.Link
 import nova.phone.link.LinkState
 import nova.phone.link.Message
 import nova.phone.link.Protocol
 import nova.phone.talk.Ear
-import nova.phone.talk.Talk
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -79,8 +77,7 @@ class SwitchboardThreadsTest {
 
     private val sender = worker("sender")
     private lateinit var switchboard: Switchboard
-    private lateinit var ringer: Ringer
-    private lateinit var whereabouts: Whereabouts
+    private val ringer get() = switchboard.ringer
 
     private fun watched(what: () -> Unit) {
         try {
@@ -117,15 +114,9 @@ class SwitchboardThreadsTest {
             },
             stopService = { service = false },
         )
-        ringer = Ringer(AlarmCopy(File(folder.root, "alarms.json"), System::currentTimeMillis), PretendMouth(), PretendRoom(),
-            System::currentTimeMillis, running, later = worker("ringer"), wakeAt = {}, linked = { switchboard.linked },
-            tell = switchboard::tell, wantLink = switchboard::wantLink, hushBrain = switchboard::hushBrain, onMissed = {})
-        ringer.onBusy = switchboard::ringing
-        ringer.onChanged = switchboard::ringChanged
-        whereabouts = Whereabouts(switchboard::atHome)
-        switchboard.ringer = ringer
-        switchboard.whereabouts = whereabouts
-        switchboard.talk = Talk(switchboard::send, ear, voice, room, switchboard::onTalk, switchboard::face, switchboard::talking)
+        switchboard.join(ear, voice, room, AlarmCopy(File(folder.root, "alarms.json"), System::currentTimeMillis),
+            PretendMouth(), PretendRoom(), System::currentTimeMillis, ringerLater = worker("ringer"), wakeAt = {},
+            onMissed = {}, onRing = {})
         switchboard.use(Account("brain.example", "phone", PASSWORD))
     }
 
@@ -273,7 +264,7 @@ class SwitchboardThreadsTest {
             4 -> ringer.goneOff()
             5 -> ringer.dismiss()
             6 -> ringer.set()
-            7 -> whereabouts.moved(listOf(InetAddress.getByName("192.168.${Random.nextInt(1, 3)}.5")))
+            7 -> switchboard.whereabouts.moved(listOf(InetAddress.getByName("192.168.${Random.nextInt(1, 3)}.5")))
             8 -> ear.open?.invoke(ByteArray(3200))
             9 -> voice.finish()
             10 -> {

@@ -13,7 +13,6 @@ import android.os.HandlerThread
 import android.os.PowerManager
 import android.os.SystemClock
 import nova.phone.alarms.AlarmCopy
-import nova.phone.alarms.Ringer
 import nova.phone.alarms.makeChannel
 import nova.phone.alarms.showMissed
 import nova.phone.alarms.wakeAt
@@ -24,7 +23,6 @@ import nova.phone.link.watchNetwork
 import nova.phone.talk.PhoneEar
 import nova.phone.talk.PhoneMouth
 import nova.phone.talk.PhoneRoom
-import nova.phone.talk.Talk
 import nova.phone.talk.TalkService
 import nova.phone.talk.makeTalkChannel
 import java.io.File
@@ -33,8 +31,7 @@ import java.io.File
 class NovaApp : Application() {
     lateinit var switchboard: Switchboard
         private set
-    lateinit var ringer: Ringer
-        private set
+    val ringer get() = switchboard.ringer
     private lateinit var accounts: Accounts
 
     /** Called when the Ringer's state has changed, from any thread, for its service. It mustn't wait for anything. */
@@ -67,28 +64,15 @@ class NovaApp : Application() {
             mayListen = { checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED },
             startService = ::startTalkService, stopService = { onTalkOver() },
         )
-        ringer = Ringer(
+        switchboard.join(PhoneEar(this), PhoneMouth(this), PhoneRoom(this),
             AlarmCopy(File(filesDir, "alarms.json"), System::currentTimeMillis),
-            PhoneMouth(this), PhoneRoom(this, PhoneMouth.ALARM),
-            now = System::currentTimeMillis, running = SystemClock::elapsedRealtime,
-            later = worker("ringer"), wakeAt = { wakeAt(this, it) },
-            linked = { switchboard.linked }, tell = switchboard::tell, wantLink = switchboard::wantLink,
-            hushBrain = switchboard::hushBrain, onMissed = { showMissed(this, it) },
-        )
-        ringer.onBusy = switchboard::ringing
-        ringer.onChanged = {
-            onRing()
-            switchboard.ringChanged()
-        }
-        val whereabouts = Whereabouts(switchboard::atHome)
-        switchboard.ringer = ringer
-        switchboard.whereabouts = whereabouts
-        switchboard.talk = Talk(switchboard::send, PhoneEar(this), PhoneMouth(this), PhoneRoom(this), switchboard::onTalk,
-            switchboard::face, switchboard::talking)
+            PhoneMouth(this), PhoneRoom(this, PhoneMouth.ALARM), now = System::currentTimeMillis,
+            ringerLater = worker("ringer"), wakeAt = { wakeAt(this, it) }, onMissed = { showMissed(this, it) },
+            onRing = { onRing() })
         // First of all on that thread, which can wait for Android's keystore.
         own(0) { switchboard.use(accounts.load()) }
         ringer.set()
-        watchAddresses(this, whereabouts::moved)
+        watchAddresses(this, switchboard.whereabouts::moved)
         watchNetwork(this, switchboard::network)
         registerActivityLifecycleCallbacks(Fronts())
     }

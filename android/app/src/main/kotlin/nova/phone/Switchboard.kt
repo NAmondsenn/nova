@@ -1,10 +1,15 @@
 package nova.phone
 
+import nova.phone.alarms.Alarm
+import nova.phone.alarms.AlarmCopy
 import nova.phone.alarms.Ringer
 import nova.phone.link.Line
 import nova.phone.link.LinkState
 import nova.phone.link.Message
+import nova.phone.talk.Ear
 import nova.phone.talk.Face
+import nova.phone.talk.Mouth
+import nova.phone.talk.Room
 import nova.phone.talk.Talk
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -39,8 +44,8 @@ data class Look(val face: Face, val words: String)
  * Stopping a link waits for the callback it is in. That takes the Ringer's lock, then Whereabouts', and
  * [sending], one after another. So whoever stops a link holds none of the three, and whoever holds one
  * of them never waits for a link to stop, nor for a thread which may be stopping one:
- * - The Ringer and Whereabouts are locked as they call [linked], [hushBrain], [ringing], [ringChanged]
- *   and [atHome]. Those, and all else others call here, read a volatile or hand something over, and return.
+ * - The Ringer and Whereabouts are locked through most of what they call here. That, and all else others
+ *   call here, reads a volatile or hands something over, and returns.
  * - The sender has [sending] through a write. Whoever else takes it has first had the socket closed,
  *   which ends the write, and the sender takes no lock but the link's own.
  * - Talk has no lock. It may wait for the Ringer's, which is only ever held for as long as it takes to
@@ -68,10 +73,12 @@ class Switchboard(
     /** The [network] the phone uses, or null for none, and what carries it. */
     private class Way(val network: Any?, val carriers: Set<Int>)
 
-    // Set as the app starts, before anything here is called, as each of them is made with this.
+    // Made by join, before anything else here is called.
     lateinit var ringer: Ringer
-    lateinit var talk: Talk
+        private set
     lateinit var whereabouts: Whereabouts
+        private set
+    private lateinit var talk: Talk
 
     // The connection there is. Set on the link's thread, and once that link is stopped by whoever stopped it.
     @Volatile private var up: Connection? = null
@@ -115,6 +122,32 @@ class Switchboard(
 
     /** Called when [look] has changed, on Talk's thread. */
     @Volatile var onLook: () -> Unit = {}
+
+    /**
+     * Makes the three which this joins, each with what it needs of the others. It is called once, as the
+     * app starts and before anything else here, by the app and by the tests alike, so that nothing can be
+     * joined in the one and not in the other.
+     *
+     * [ear], [voice] and [room] are Talk's. [bell], [bellsRoom], [now], [ringerLater], [wakeAt] and
+     * [onMissed] are the Ringer's, with [alarms], and [onRing] is called as its state changes, from any
+     * thread. It mustn't wait for anything.
+     */
+    fun join(
+        ear: Ear, voice: Mouth, room: Room, alarms: AlarmCopy, bell: Mouth, bellsRoom: Room, now: () -> Long,
+        ringerLater: (Long, () -> Unit) -> Unit, wakeAt: (Long?) -> Unit, onMissed: (Alarm) -> Unit, onRing: () -> Unit,
+    ) {
+        ringer = Ringer(alarms, bell, bellsRoom, now, running, ringerLater, wakeAt, linked = { linked },
+            tell = { report -> send(up, "away", report) }, wantLink = ::wantLink,
+            hushBrain = { onTalk { talk.stopRing() } }, onMissed = onMissed)
+        ringer.onBusy = { on -> event { rings = on } }
+        ringer.onChanged = {
+            onRing()
+            // With it, what a tap does may have changed.
+            onTalk {}
+        }
+        whereabouts = Whereabouts { home -> send(up, "at_home", mapOf("home" to home)) }
+        talk = Talk(::send, ear, voice, room, ::onTalk, onFace = { face = it }, onBusy = ::talkBusy)
+    }
 
     // From the app and its screen
 
@@ -194,16 +227,13 @@ class Switchboard(
         }
     }
 
-    // What the Ringer, Whereabouts and Talk are made with
+    // What the Ringer and Talk are made with
 
-    /** Whether there is a connection, for the Ringer. */
+    /** Whether there is a connection. */
     val linked get() = up != null
 
-    /** Sends the Ringer's report on the connection there is. False if there is none. */
-    fun tell(report: Map<String, List<String>>) = send(up, "away", report)
-
     /** Has a connection made afresh, for the Ringer. */
-    fun wantLink() {
+    internal fun wantLink() {
         val stale = up
         event {
             // One which came up since it asked will do, and so will one which is still being made.
@@ -211,23 +241,12 @@ class Switchboard(
         }
     }
 
-    /** The user stopped a ring which the brain plays here. */
-    fun hushBrain() = onTalk { talk.stopRing() }
-
-    /** Whether the Ringer has anything to do, each time that changes. */
-    fun ringing(on: Boolean) = event { rings = on }
-
-    /** What the Ringer is doing has changed, and with it perhaps what a tap does. */
-    fun ringChanged() = onTalk {}
-
-    /** Tells the brain whether the phone is at home, for Whereabouts. False if there is no connection. */
-    fun atHome(home: Boolean) = send(up, "at_home", mapOf("home" to home))
-
     /** Sends what Talk says, on the connection it has been told of. False if that is no longer there. */
-    fun send(type: String, fields: Map<String, Any?>, payload: ByteArray): Boolean = send(talksOn, type, fields, payload)
+    internal fun send(type: String, fields: Map<String, Any?>, payload: ByteArray): Boolean =
+        send(talksOn, type, fields, payload)
 
     /** Whether Talk is busy, each time that changes. On its thread. */
-    fun talking(on: Boolean) {
+    private fun talkBusy(on: Boolean) {
         busy = on
         if (!on) endLater()
         event {
@@ -236,13 +255,8 @@ class Switchboard(
         }
     }
 
-    /** Talk's face, each time that changes. On its thread. */
-    fun face(new: Face) {
-        face = new
-    }
-
     /** Runs something on Talk's thread, after so many milliseconds. Talk's own waits come this way too. */
-    fun onTalk(wait: Long = 0, what: () -> Unit) = talkLater(wait) {
+    internal fun onTalk(wait: Long = 0, what: () -> Unit) = talkLater(wait) {
         what()
         // After all which runs there, as what a tap does can change with no change of face.
         show()

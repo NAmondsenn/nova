@@ -2,7 +2,6 @@ package nova.phone
 
 import nova.phone.alarms.AlarmCopy
 import nova.phone.alarms.RingState
-import nova.phone.alarms.Ringer
 import nova.phone.link.Line
 import nova.phone.link.LinkState
 import nova.phone.link.Message
@@ -10,7 +9,6 @@ import nova.phone.talk.Ear
 import nova.phone.talk.Face
 import nova.phone.talk.Mouth
 import nova.phone.talk.Room
-import nova.phone.talk.Talk
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -215,8 +213,8 @@ class SwitchboardTest {
     private var serviceAllowed = true
 
     private lateinit var switchboard: Switchboard
-    private lateinit var ringer: Ringer
-    private lateinit var whereabouts: Whereabouts
+    private val ringer get() = switchboard.ringer
+    private val whereabouts get() = switchboard.whereabouts
 
     /** What NovaApp does as the app starts. */
     @Before fun make() {
@@ -243,15 +241,8 @@ class SwitchboardTest {
                 service = false
             },
         )
-        ringer = Ringer(AlarmCopy(File(folder.root, "alarms.json")) { now }, bell, PretendRoom(), { now }, { running },
-            later = by(ringers), wakeAt = {}, linked = { switchboard.linked }, tell = switchboard::tell,
-            wantLink = switchboard::wantLink, hushBrain = switchboard::hushBrain, onMissed = {})
-        ringer.onBusy = switchboard::ringing
-        ringer.onChanged = switchboard::ringChanged
-        whereabouts = Whereabouts(switchboard::atHome)
-        switchboard.ringer = ringer
-        switchboard.whereabouts = whereabouts
-        switchboard.talk = Talk(switchboard::send, ear, voice, room, switchboard::onTalk, switchboard::face, switchboard::talking)
+        switchboard.join(ear, voice, room, AlarmCopy(File(folder.root, "alarms.json")) { now }, bell, PretendRoom(), { now },
+            ringerLater = by(ringers), wakeAt = {}, onMissed = {}, onRing = {})
     }
 
     private fun pass(milliseconds: Long = 0) {
