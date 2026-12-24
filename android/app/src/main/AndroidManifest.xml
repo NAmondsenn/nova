@@ -5,5 +5,8 @@
     <!-- To tell Bluetooth headphones from a car or a speaker, which Android gives the same type. -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
+    <!-- To see whether the phone is at home. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
     <application android:label="Nova" />
 </manifest>
