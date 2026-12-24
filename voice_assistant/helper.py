@@ -75,6 +75,8 @@ WAIT_FOR_SATELLITE = 120
 
 # Seconds before what the helper can do is asked for again when it's read.
 ABOUT_EVERY = 600
+# Seconds before it's asked again when no thread could be had for it.
+ABOUT_RETRY = 5
 
 # The most characters of a job's findings Claude is given, and of one line Nova says.
 MOST_FULL = 6000
@@ -114,7 +116,9 @@ REFUSED = "refused"          # It won't take the job, however often it's sent
 
 # Words which say nothing about which job is meant.
 _SMALL_WORDS = frozenset("a an the of to in on at for and or my me it its is that this those them job jobs "
-                         "about with looking into".split())
+                         "about with looking into last other second first".split())
+# On its own it names nothing ("that one"): it only tells "server one" from "server two", or settles a tie.
+_ONE = "one"
 
 _ID = re.compile(r"[0-9a-f]{32}")
 _CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
@@ -215,7 +219,10 @@ def _text(value: Any) -> str:
 
 def _words(text: Any) -> set:
     """The words of a few, lower case, with punctuation and the small words left out."""
-    return set(re.findall(r"[^\W_]+", text.casefold())) - _SMALL_WORDS if isinstance(text, str) else set()
+    if not isinstance(text, str):
+        return set()
+    # A possessive's "s" would match another's.
+    return set(re.findall(r"[^\W_]+", re.sub(r"['\u2019]s\b", "", text.casefold()))) - _SMALL_WORDS
 
 
 def pick(about: Any, candidates: List, words_of: Callable[[Any], str]) -> Optional[Any]:
@@ -229,7 +236,14 @@ def pick(about: Any, candidates: List, words_of: Callable[[Any], str]) -> Option
         words_of: Gives the words a job is called by.
     """
     named = _words(about)
-    scores = [(len(named & _words(words_of(job))), index) for index, job in enumerate(candidates)]
+
+    def score(job: Any) -> int:
+        shared = named & _words(words_of(job))
+        # Sharing only "one" is nothing; with more shared, it breaks a tie.
+        others = len(shared - {_ONE})
+        return others * 2 + (_ONE in shared) if others else 0
+
+    scores = [(score(job), index) for index, job in enumerate(candidates)]
     best = max((score for score, _ in scores), default=0)
     found = [index for score, index in scores if score == best]
     return candidates[found[0]] if best and len(found) == 1 else None
@@ -372,6 +386,8 @@ class Helper:
             except Exception as error:
                 # None to be had. It's asked again by the next to ask, and shutting down has no thread to wait for.
                 logger.error(f"What the helper can do can't be asked just now: {type(error).__name__}")
+                # Looked at again by `can` in a few seconds, not in ten minutes.
+                self._about_tried = self._clock() - ABOUT_EVERY + ABOUT_RETRY
                 return
             self._about_thread = thread
 
@@ -828,16 +844,18 @@ class Helper:
                 open_jobs = [job for job in self._jobs if job.stands != ENDED and not job.to_stop]
                 if not open_jobs:
                     return {"success": False, "message": NOTHING_ON}
-                if _words(about):
+                if _words(about) - {_ONE}:
                     job = pick(about, open_jobs, self._called)
-                    if job is None and len(open_jobs) > 1:
+                    called = {self._called(other).casefold() for other in open_jobs}
+                    if job is None and len(called) > 1:
                         names = [self._called(other) for other in open_jobs]
                         return {"success": False, "message": f"I'm looking into {', '.join(names[:-1])} and "
                                                              f"{names[-1]}. Which one should I stop?"}
-                    job = job or open_jobs[0]
+                    # None fits, and one is open or all are called the same: the last handed over.
+                    job = job or max(open_jobs, key=lambda job: job.asked)
                 else:
                     job = max(open_jobs, key=lambda job: job.asked)
-                if len(open_jobs) > 1:
+                if len(open_jobs) > 1 or _words(about) - {_ONE}:
                     said = f"Okay, I've stopped looking into {self._called(job)}."
             else:
                 job = next((job for job in self._jobs if job.id == id), None)

@@ -569,6 +569,50 @@ def two_open(helper, server, clock):
     return [post["json"]["id"] for post in server.posts()]
 
 
+@pytest.mark.parametrize("named", ["that one", "the last one", "the second one", "the other one", "first one"])
+def test_one_and_its_neighbours_name_nothing(helper, server, clock, named):
+    first, last = two_open(helper, server, clock)
+    assert helper.stop_latest(named)["message"] == "Okay, I've stopped looking into the film server."
+    assert stops(server) == [last]
+
+
+def test_the_film_server_one_is_the_film_server(helper, server, clock):
+    first, last = two_open(helper, server, clock)
+    assert helper.stop_latest("the film server one")["success"] is True
+    assert stops(server) == [last]
+
+
+@pytest.mark.parametrize("named,which", [("server one", 0), ("Server two", 1)])
+def test_one_and_two_still_tell_servers_apart(helper, server, clock, named, which):
+    hand(helper, about="server one")
+    hand(helper, about="server two")
+    ids = [post["json"]["id"] for post in server.posts()]
+    assert helper.stop_latest(named)["success"] is True
+    assert stops(server) == [ids[which]]
+
+
+def test_a_possessive_s_names_nothing(helper, server, clock):
+    hand(helper, about="Sam's laptop")
+    hand(helper, about="the website")
+    assert helper.stop_latest("Alex's printer")["success"] is False
+    assert stops(server) == []
+
+
+def test_two_jobs_called_the_same_stop_the_last_handed_over(helper, server, clock):
+    hand(helper)
+    clock.at += 5
+    hand(helper)
+    last = server.posts()[1]["json"]["id"]
+    assert helper.stop_latest("the backup sync")["success"] is True
+    assert stops(server) == [last]
+
+
+def test_a_name_which_fits_none_with_one_open_stops_it_and_says_which(helper, server):
+    hand(helper, about="the film server")
+    assert helper.stop_latest("the backup") == {"success": True,
+                                                "message": "Okay, I've stopped looking into the film server."}
+
+
 def test_stopping_the_one_named_stops_it_and_says_which(helper, server, clock):
     first, last = two_open(helper, server, clock)
     assert helper.stop_latest("Server one") == {"success": True, "message": "Okay, I've stopped looking into server one."}
@@ -598,7 +642,7 @@ def test_stopping_two_which_match_equally_asks_which(helper, server, clock):
 
 def test_stopping_a_name_which_matches_none_stops_the_only_one_open(helper, server):
     hand(helper, about="server one")
-    assert helper.stop_latest("the backup") == {"success": True, "message": "Okay, I've stopped."}
+    assert helper.stop_latest("the backup") == {"success": True, "message": "Okay, I've stopped looking into server one."}
     assert len(stops(server)) == 1
 
 
@@ -2011,9 +2055,13 @@ def test_with_no_thread_to_ask_what_the_helper_can_do_from_nobody_is_raised_at_a
     # Shutting down is no trouble for a thread which never was.
     helper.close()
     out.clear()
-    helper._ask_about_later()
+    # Read often, it isn't tried again at once, but after a few seconds, and not after ten minutes.
+    helper.can
+    assert server.abouts == []
+    clock.at += 6
+    helper.can
     helper._about_thread.join(5)
-    assert helper.can == "look at logs"
+    assert len(server.abouts) == 1 and helper.can == "look at logs"
     helper.close()
 
 
@@ -2333,7 +2381,7 @@ class Story:
             self.taken_on.discard(about)
 
     def open_in_file(self):
-        """What each job still open is about, the last handed over first. (Some of the words are an older file's.)"""
+        """What each job still open is about, the last handed over first."""
         self.nova._save()
         still = [job for job in json.loads(self.file)
                  if not job.get("to_stop") and job["stands"] != "ended"]

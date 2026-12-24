@@ -42,7 +42,7 @@ The Jobs page shows each job's cost in pounds, at "Pounds per dollar, for what C
 ## How to stop it
 
 - **On the Jobs page**, open the job and press Stop. It asks nothing first: stopping loses nothing which can't be asked for again.
-- **By voice**: "stop that job" stops the last job handed over; "stop the film server" stops the one named. With more than one on, Nova says which she stopped, and if she can't tell which you mean she asks. "How's that job going?" says how it stands, and "tell me more about the backup" gives the findings of the one named.
+- **By voice**: "stop that job" stops the last job handed over; "stop looking into the film server" stops the one named. With more than one on, Nova says which one it stopped, and if it can't tell which you mean it asks. "How's that job going?" says how it stands, and "tell me more about the backup" gives the findings of the one named.
 - **For good**: empty "The helper's address" under Helper. With no address Nova hands nothing over, and forgets the jobs it was waiting on.
 
 ## The Jobs page

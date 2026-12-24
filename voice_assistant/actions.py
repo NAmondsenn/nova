@@ -193,7 +193,7 @@ NOT_A_COMMAND = "\u200b"
 # what was asked for are kept with the transcripts: without this every note would be in backend.log.
 # What's searched for on a computer is his own, too.
 NOT_LOGGED = {("save_note", "text"), ("search_on_computer", "words"), ("hand_over", "job"), ("hand_over", "about"),
-              ("hand_over", "background")}
+              ("hand_over", "background"), ("stop_job", "about"), ("helper_jobs", "about")}
 # Those logged by their host alone: the rest of a web address can hold what's his.
 HOST_ONLY = {("open_web_page", "url")}
 

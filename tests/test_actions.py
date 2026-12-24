@@ -5171,6 +5171,11 @@ def test_stop_job_stops_the_latest_job_and_says_what_the_helper_does():
     assert helper.stopped == [None]
 
 
+def test_the_job_named_to_stop_or_read_is_never_logged():
+    for tool in ("stop_job", "helper_jobs"):
+        assert Action(tool, {"about": "server one"}).for_log().params == {"about": "<10 characters>"}
+
+
 @pytest.mark.parametrize("given,passed", [("server one", "server one"), (None, None), (7, None), ("", "")])
 def test_the_job_named_is_what_helper_jobs_and_stop_job_pass_on(given, passed):
     helper = FakeHelper()
