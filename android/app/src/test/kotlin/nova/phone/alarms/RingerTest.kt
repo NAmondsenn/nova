@@ -604,12 +604,14 @@ class RingerTest {
 
     @Test fun `the brain lost as it rings is made up for, whatever the phone's clock was changed to meanwhile`() {
         for ((id, moved) in listOf("alarm-1@1" to -60 * MINUTE, "alarm-2@1" to 60 * MINUTE)) {
-            left(entry(id, now + MINUTE))
+            val at = now + MINUTE
+            left(entry(id, at))
             arrive()
             pass(MINUTE + 300)
             brainPlays()
             now += moved
             ringer.set()
+            copy(entry(id, at + 100))
             pass(MINUTE)
             brainRings()
             lose()
@@ -630,6 +632,21 @@ class RingerTest {
         pass(MINUTE)
         assertEquals(0, mouth.started)
         assertNull(alarm)
+    }
+
+    @Test fun `one the brain took over long after its time is made up for all the same`() {
+        left(entry())
+        // The brain was off as it came due.
+        pass(9 * MINUTE)
+        connect()
+        copy(entry(due = now))
+        take("away_settled")
+        brainRings()
+        pass(4 * MINUTE)
+        lose()
+        pass(4500)
+        assertEquals(listOf("alarm_sound.b.wav"), heard())
+        assertEquals("The app was let go meanwhile", listOf(true), busy)
     }
 
     @Test fun `the clock put back while it rings here doesn't have the brain ring over it`() {
