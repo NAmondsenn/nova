@@ -165,6 +165,33 @@ def release_tag(project: str, version: Optional[str]) -> Optional[str]:
     return None
 
 
+# Where Nova's code is published, as a line to paste or a link may name it: https, a host and a path
+# of plain characters, with no login, no query and nothing a terminal would read as anything but part
+# of one word - a line it goes into is copied and pasted into one.
+_PUBLISHED = re.compile(r"https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)+")
+
+
+def published(repository) -> Optional[str]:
+    """
+    Where Nova's code is published, for what names it: the settings page's lines for a new
+    satellite, and the link to the phone's app.
+
+    Args:
+        repository: settings_page.repository as the settings have it, which may be anything.
+
+    Returns:
+        E.g. "https://github.com/someone/nova", without git's ".git" or a stroke on its end, or
+        None if it isn't a plain https address.
+    """
+    if not isinstance(repository, str):
+        return None
+    repository = repository.strip().rstrip("/").removesuffix(".git")
+    # ".." is all of a path's characters, and no part of a repository's address.
+    if not _PUBLISHED.fullmatch(repository) or ".." in repository:
+        return None
+    return repository
+
+
 def file_at(project: str, version: Optional[str], name: str) -> Optional[str]:
     """
     A file of Nova's code as a commit had it.

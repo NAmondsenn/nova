@@ -90,6 +90,15 @@ def test_the_commit_date(tmp_path):
     assert code_version.commit_date(str(tmp_path), None) is None
 
 
+def test_where_the_code_is_published_is_a_plain_https_address_or_none():
+    for written in ("https://github.com/example/nova", " https://github.com/example/nova.git ",
+                    "https://github.com/example/nova/"):
+        assert code_version.published(written) == "https://github.com/example/nova"
+    for written in (None, 7, "", "http://github.com/example/nova", "https://github.com", "https://github.com/a/../b",
+                    "https://someone@github.com/example/nova", "https://github.com/example/nova; reboot"):
+        assert code_version.published(written) is None
+
+
 def test_short_is_seven_characters_or_unknown():
     assert code_version.short(COMMIT) == "ccccccc"
     assert code_version.short(None) == "unknown"

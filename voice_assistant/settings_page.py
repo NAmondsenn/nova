@@ -535,10 +535,6 @@ VAULT_ADDRESS = ("plans", "repository")
 # goes from the settings file once it's saved, so it can never come back from under it.
 PAGE_ADDRESS = ("settings_page", "address")
 OLD_PAGE_ADDRESS = ("wrapped", "link")
-# Where Nova's code is published, as the set-up section's lines may name it: https, a host and a path
-# of plain characters, with no login, no query and nothing a terminal would read as anything but part
-# of one word - the line it goes into is copied and pasted into one. See SettingsPage._set_up.
-REPOSITORY = re.compile(r"https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?:/[A-Za-z0-9_-][A-Za-z0-9._-]*)+")
 # Said under its row while it's blank, which an empty box alone didn't say it may be.
 NO_PAGE_ADDRESS = ("Left blank, Nova works it out itself once this page is opened at the brain's Tailscale address "
                    "or a passkey is added. Until then, Settings in the computers' menus stays greyed.")
@@ -1327,10 +1323,10 @@ class SettingsPage:
             {"release", "tag", "repository", "brain_address"}, each None where it isn't known:
             the release the brain's code is, e.g. "1.0.1"; its tag, e.g. "v1.0.1", only where the
             brain is on exactly that release; where Nova's code is published, only as a plain
-            https address (see REPOSITORY); and where a satellite reaches the brain, which is the
-            name this very request came in at - believed only as page_address.tailnet_address
-            believes one - with the port Nova listens for satellites on. The address is worked out
-            afresh for each request and kept nowhere.
+            https address (see code_version.published); and where a satellite reaches the brain,
+            which is the name this very request came in at - believed only as
+            page_address.tailnet_address believes one - with the port Nova listens for satellites
+            on. The address is worked out afresh for each request and kept nowhere.
         """
         def setting(section: str, name: str):
             # As Nova is running, which is what a new satellite will meet; before that is known, as saved.
@@ -1341,11 +1337,7 @@ class SettingsPage:
 
         updates = self.brain.updates
         release, tag = updates.brain_release() if updates is not None else (None, None)
-        repository = setting("settings_page", "repository")
-        repository = repository.strip().rstrip("/").removesuffix(".git") if isinstance(repository, str) else ""
-        # ".." is all of a path's characters, and no part of a repository's address.
-        if not REPOSITORY.fullmatch(repository) or ".." in repository:
-            repository = None
+        repository = code_version.published(setting("settings_page", "repository"))
         seen_at = page_address.tailnet_address(host, proto)
         port = setting("backend", "port")
         address = None
