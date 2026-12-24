@@ -127,6 +127,10 @@ FILES = {"/": ("settings.html", "text/html; charset=utf-8"),
          "/jobs": ("jobs.html", "text/html; charset=utf-8"),
          "/jobs.js": ("jobs.js", "text/javascript; charset=utf-8"),
          "/jobs.css": ("jobs.css", "text/css; charset=utf-8"),
+         # The article page - see article.py - which asks /api/article for the kept articles.
+         "/article": ("article.html", "text/html; charset=utf-8"),
+         "/article.js": ("article.js", "text/javascript; charset=utf-8"),
+         "/article.css": ("article.css", "text/css; charset=utf-8"),
          # The phone's approval page's script - the page itself is at /approve/<request id>.
          "/approve.js": ("approve.js", "text/javascript; charset=utf-8"),
          # Outfit, by The Outfit Project Authors, under the SIL Open Font License -
@@ -1683,6 +1687,25 @@ class SettingsPage:
         if wrapped is not None:
             wrapped = {name: value for name, value in wrapped.items() if name != "told"}
         return {"keys": keys, "wrapped": wrapped}
+
+    def article_list(self) -> Dict:
+        """
+        The kept articles for the article page, newest first.
+
+        Returns:
+            {"articles": each with "day", "written_at", "spoken", "plain" and its "sections" (each "key",
+            "title", "text" and "jobs"), or an empty list while there is no article store. Never the raw
+            lab part, when it was had, or what each section said aloud.
+        """
+        article = getattr(self.brain, "article", None)
+        if article is None:
+            return {"articles": []}
+        return {"articles": [{"day": each.get("day"), "written_at": each.get("written_at"),
+                              "spoken": each.get("spoken"), "plain": each.get("plain"),
+                              "sections": [{"key": part.get("key"), "title": part.get("title"),
+                                            "text": part.get("text"), "jobs": part.get("jobs") or []}
+                                           for part in each.get("sections") or []]}
+                             for each in article.store.all()]}
 
     def plans_list(self) -> Dict:
         """
@@ -4522,6 +4545,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_json({"success": False, "message": "There's no plan by that name."}, 404)
             else:
                 self._send_json({"name": name, "text": text})
+        elif path == "/api/article":
+            self._send_json(page.article_list())
         elif path == "/api/jobs":
             self._send_json(page.jobs_list(parse_qs(url.query).get("spent") == ["1"]))
         elif path == "/api/jobs/job":

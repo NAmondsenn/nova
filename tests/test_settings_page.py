@@ -6685,6 +6685,44 @@ def test_plans_api_lists_newest_first(plans_served):
         "set_up": True, "enabled": True, "fetch_failed": False}
 
 
+def _kept(day, text):
+    return {"day": day, "written_at": 1_800_000_000, "version": 1, "spoken": "Morning.", "plain": False,
+            "sections": [{"key": "lab", "title": "The lab", "text": text, "said": "said aloud", "jobs": ["a1" * 16]}],
+            "lab": {"raw": "RAW-LAB-FACTS"}, "lab_at": 1_799_999_000}
+
+
+def test_article_api_needs_password(served):
+    # Through Tailscale as someone not let in, or not through it at all.
+    assert _ask(served, "/api/article", login="Someone@github")[0] == 403
+    assert _ask(served, "/api/article", login=None)[0] == 403
+
+
+def test_article_api_lists_newest_first_without_raw_lab(served):
+    served.brain.article = SimpleNamespace(store=SimpleNamespace(
+        all=lambda: [_kept("2026-12-24", "Today."), _kept("2026-12-23", "Before.")]))
+    status, headers, body = _ask(served, "/api/article")
+    found = json.loads(body)
+    assert status == 200 and headers["Content-Type"] == "application/json"
+    assert [each["day"] for each in found["articles"]] == ["2026-12-24", "2026-12-23"]
+    assert found["articles"][0]["sections"] == [
+        {"key": "lab", "title": "The lab", "text": "Today.", "jobs": ["a1" * 16]}]
+    assert set(found["articles"][0]) == {"day", "written_at", "spoken", "plain", "sections"}
+    assert b"RAW-LAB-FACTS" not in body and b"said aloud" not in body
+
+
+def test_article_api_is_empty_while_there_is_no_article(served):
+    served.brain.article = None
+    assert json.loads(_ask(served, "/api/article")[2]) == {"articles": []}
+
+
+@pytest.mark.parametrize("path", ["/article", "/article.js", "/article.css"])
+def test_article_page_served_with_safety_headers(served, path):
+    status, headers, body = _ask(served, path)
+    assert status == 200 and headers["Content-Type"] == page_module.FILES[path][1] and body
+    for name, value in page_module.SAFETY_HEADERS.items():
+        assert headers[name] == value
+
+
 def test_plans_api_says_whether_plans_are_set_up_and_switched_on(served):
     # So the plans page can say why there are none, where "write that up" would write nothing.
     for set_up, enabled in ((False, True), (True, False), (True, True)):
