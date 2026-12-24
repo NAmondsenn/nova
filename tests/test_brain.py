@@ -5637,6 +5637,24 @@ def test_at_home_the_mac_rings_on_the_rooms_always_on_satellite(named, connect):
     assert named.ring_on("mac") == "bedroom"
 
 
+def test_a_timer_set_at_a_phone_at_home_rings_on_the_pi_and_away_on_the_phone(named, connect, passwords):
+    # 0041's rule for a computer pressed to talk, which the phone is too: it is held in a pocket, not on a wall.
+    passwords.add("phone", "the-phones-password")
+    named.rooms.set_area("bedroom", "Bedroom")
+    named.rooms.set_area("phone", "Bedroom")
+    serving(named)
+    connect(named, "bedroom", BEDROOM)
+    phone = connect(named, "phone", "the-phones-password", push_to_talk=True, machine="phone")
+    session = connected(named, "phone")
+    connected(named, "bedroom")
+    phone.say("at_home", home=True)
+    assert wait_for(lambda: session.satellite.away is False)
+    assert named.rooms.machine("phone") == "phone"
+    assert named.ring_on("phone") == "bedroom"
+    session.satellite.away = True
+    assert named.ring_on("phone") == "phone"
+
+
 def test_a_satellite_not_connected_or_put_in_by_hand_is_at_home(named):
     assert named.away("mac") is False
     put_in_session(named, "pc")

@@ -47,6 +47,13 @@ def test_machine_words_cover_every_machine_and_are_plain():
         assert all(word == plain(word) for word in words)
 
 
+def test_a_phone_is_called_your_phone_and_found_by_its_words():
+    assert satellite_names.MACHINE_WORDS["phone"] == ("phone", "mobile")
+    assert spoken("phone", "phone", []) == "your phone"
+    assert matching("my mobile", {"phone": ("phone", [])}) == ["phone"]
+    assert matching("my phone", {"home-assistant": ("pi", []), "phone": ("phone", [])}) == ["phone"]
+
+
 def test_machine_words_find_it():
     satellites = {"home-assistant": ("pi", []), "pc": ("pc", [])}
     assert matching("my pi", satellites) == ["home-assistant"]

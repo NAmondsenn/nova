@@ -878,6 +878,14 @@ def test_with_no_player_chosen_the_music_section_says_to_choose_one_below_not_un
         "Music needs a music player, which isn't set up. Choose Navidrome or Spotify on the settings page, under Music.")
 
 
+def test_a_phone_with_no_player_is_not_told_to_set_up_music(spotify):
+    # Nobody could fix it by choosing Navidrome: a phone plays no music from Nova yet.
+    page = _page(running=spotify, sessions={"phone": FakeSession(push_to_talk=True)}, known=["phone"])
+    page.brain.rooms.machine = lambda name: "phone"
+    assert page.music_state("phone")["why"] == music_module.PHONE_MUSIC
+    assert page.play("pause", LOGIN) == {"success": False, "message": music_module.PHONE_MUSIC}
+
+
 def test_the_page_tells_a_satellite_which_is_away_from_one_which_doesnt_exist(spotify):
     page = _page(running=spotify, sessions={"bedroom": FakeSession()}, known=["bedroom", "garage"])
     # Away, with no sign of a player to blame.

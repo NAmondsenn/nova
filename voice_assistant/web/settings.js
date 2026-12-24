@@ -191,6 +191,12 @@ const DOING = { listening: "Listening", thinking: "Thinking", speaking: "Speakin
 // it - and the masthead too, for the one looked after.
 const NOT_CONNECTED = "Not connected";
 const KEY_PRESS = "Waiting for a press";
+// The phone has no key to press: it is tapped.
+const TAP = "Waiting for a tap";
+// What a push-to-talk satellite waits for: a press of its key, or a tap on a phone.
+function pressWait(satellite) {
+  return satellite.machine === "phone" ? TAP : KEY_PRESS;
+}
 // What the masthead and Sound and voice say before any satellite has been added, and what the masthead says
 // while those added have never connected: where the list's own row for it leads, in the same words.
 const NO_SATELLITE = "No satellite yet: set one up under Set-up";
@@ -452,7 +458,7 @@ function capitalised(text) {
 
 // A machine name which is only the kind of machine, in its usual case, for a satellite the brain has
 // no other word for yet: one added and not yet heard from.
-const MACHINE_NAMES = { pc: "PC", pi: "Pi", mac: "Mac" };
+const MACHINE_NAMES = { pc: "PC", pi: "Pi", mac: "Mac", phone: "Phone" };
 
 // How a satellite is said in the middle of a line: "the PC", "Desk".
 function spokenOf(satellite) {
@@ -1341,7 +1347,7 @@ function waitingFor() {
   // One never heard from is not yet a satellite which is away: its set-up is still to run.
   if (lookedAfter && satellites.every(neverHeardFrom)) return NONE_HEARD_FROM;
   if (lookedAfter && !lookedAfter.connected) return notConnected(lookedAfter);
-  if (lookedAfter && lookedAfter.push_to_talk) return KEY_PRESS;
+  if (lookedAfter && lookedAfter.push_to_talk) return pressWait(lookedAfter);
   return muted ? "Microphone muted" : `Waiting for “${wakeWord}”`;
 }
 
@@ -1500,7 +1506,9 @@ function showSatellites(state) {
       what.append(" ", element("small", satellite.name, "machine"));
     }
     if (MACHINES[satellite.machine]) what.append(element("span", MACHINES[satellite.machine], "badge"));
-    if (satellite.push_to_talk) what.append(element("span", "push-to-talk", "badge"));
+    // A phone is tapped rather than pressed, so it says that instead.
+    if (satellite.machine === "phone") what.append(element("span", "tap to talk", "badge"));
+    else if (satellite.push_to_talk) what.append(element("span", "push-to-talk", "badge"));
     // What belongs to no satellite - ntfy's alerts, say - goes to this one.
     if (satellite.default) what.append(element("span", "Default", "badge"));
     // Its own wake word, as it said: one satellite's may be "Hey Nova" and another's a stock one.
@@ -1508,7 +1516,7 @@ function showSatellites(state) {
     const listening = satellite.wake_word ? `Listening for “${satellite.wake_word}”` : "Listening for its wake word";
     what.append(element("span",
       satellite.connected ? (DOING[satellite.activity] || (satellite.muted ? "Microphone muted"
-        : satellite.push_to_talk ? KEY_PRESS : listening))
+        : satellite.push_to_talk ? pressWait(satellite) : listening))
         : NOT_CONNECTED, "detail"));
     // Said whatever it's doing, as saying the wake word it was set up with does nothing there.
     if (satellite.wake_word && satellite.wake_stand_in) {
@@ -1551,17 +1559,20 @@ function showSatellites(state) {
     actions.append(called);
     // Whether it plays a sound once it has started and is ready, on every satellite as any can. On unless he
     // turned it off. Sent as it's changed, and the rows drawn again whatever the brain says.
-    const readySound = element("label", undefined, "choice");
-    const readySoundBox = element("input");
-    Object.assign(readySoundBox, { type: "checkbox", checked: satellite.ready_sound !== false });
-    readySoundBox.setAttribute("role", "switch");
-    readySoundBox.addEventListener("change", () =>
-      change("/api/satellites/ready-sound", { name: satellite.name, on: readySoundBox.checked }, () => {
-        delete drawn.satellites;
-        return load();
-      }));
-    readySound.append(element("span", "Sound when it's ready"), readySoundBox);
-    actions.append(readySound);
+    // Not on a phone, which has no ready sound of its own to switch.
+    if (satellite.machine !== "phone") {
+      const readySound = element("label", undefined, "choice");
+      const readySoundBox = element("input");
+      Object.assign(readySoundBox, { type: "checkbox", checked: satellite.ready_sound !== false });
+      readySoundBox.setAttribute("role", "switch");
+      readySoundBox.addEventListener("change", () =>
+        change("/api/satellites/ready-sound", { name: satellite.name, on: readySoundBox.checked }, () => {
+          delete drawn.satellites;
+          return load();
+        }));
+      readySound.append(element("span", "Sound when it's ready"), readySoundBox);
+      actions.append(readySound);
+    }
     // Where a computer plays Nova's music, when its app can drive Feishin and Navidrome is the player, or it is set to
     // Feishin already: the brain says so, and says why not for a connected one whose app can't, beside the choice when
     // it's set to Feishin, so there's always a way back to Nova. Sent as it's changed, and the rows drawn again
@@ -1591,8 +1602,8 @@ function showSatellites(state) {
     }
     // The keys a push-to-talk computer listens on, typed as "Ctrl+Alt+N" and sent as it's left, as the
     // names are: the brain says why if it isn't one, and the rows are drawn again whatever it says. An
-    // empty box is none. A wake-word satellite has no keys to press, so none is drawn for it.
-    if (satellite.push_to_talk) {
+    // empty box is none. A wake-word satellite has no keys to press, so none is drawn for it, nor for a phone.
+    if (satellite.push_to_talk && satellite.machine !== "phone") {
       const shortcut = element("label", undefined, "choice called");
       const shortcutBox = element("input");
       Object.assign(shortcutBox, { type: "text", value: satellite.shortcut || "", autocomplete: "off",
@@ -2414,7 +2425,8 @@ function cantMute() {
   if (lookedAfter === null) return "No satellite to mute yet";
   if (lookedAfter && !lookedAfter.connected) return notConnected(lookedAfter);
   if (lookedAfter && lookedAfter.push_to_talk) {
-    return `${nameOf(lookedAfter)} only listens when its shortcut is pressed, so there's nothing to mute`;
+    const how = lookedAfter.machine === "phone" ? "you tap it" : "its shortcut is pressed";
+    return `${nameOf(lookedAfter)} only listens when ${how}, so there's nothing to mute`;
   }
   return null;
 }

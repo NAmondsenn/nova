@@ -611,7 +611,7 @@ class Session:
                                       updater=lambda: {"success": True,
                                                        "message": brain.update.start(self.satellite.name)},
                                       # Why there's no music, if there isn't, from the settings as they are now.
-                                      no_music=lambda: why_no_music(config), helper=brain.helper)
+                                      no_music=lambda: why_no_music(config, machine), helper=brain.helper)
 
         # The everyday commands handled without Claude - see intents.py. The activities are
         # the calendars' names, so "when's gym tomorrow?" is heard once there's a Gym calendar.
@@ -771,9 +771,9 @@ class Session:
             How the satellite should show Nova's orb on its screen - {"on", "place",
             "size"}, as the settings are now so a save reaches it with no restart - or
             None for a satellite which listens for a wake word, which has no screen
-            to show it on.
+            to show it on - or a phone, which shows its own.
         """
-        if not self.satellite.push_to_talk:
+        if not self.satellite.push_to_talk or self.brain.rooms.machine(self.satellite.name) == "phone":
             return None
         computer = self.brain.config.section("computer")
         # Sent as the satellite takes them, which is only as the settings page writes them.
@@ -796,7 +796,8 @@ class Session:
             home network is computer.home_network, or while that's blank the brain's own networks:
             only the Mac reads it, to say when it's away. Feishin is always there, true
             or false: the app leaves what it has when a state says nothing of it, so a false left out
-            could never stop a remote which is running.
+            could never stop a remote which is running. A phone is given only the page and the home
+            network: it has no shortcut, no microphone to auto-mute and no Feishin.
         """
         if not self.satellite.push_to_talk:
             return None
@@ -807,6 +808,8 @@ class Session:
             minutes = MIC_MUTE_MINUTES
         home = self.brain.config.section("computer").get("home_network")
         home = home.strip() if isinstance(home, str) else ""
+        if self.brain.rooms.machine(self.satellite.name) == "phone":
+            return {"page": page.strip() if isinstance(page, str) else "", "home_network": home or self.brain.own_networks}
         return {"shortcut": self.brain.rooms.shortcut(self.satellite.name),
                 "page": page.strip() if isinstance(page, str) else "", "mic_mute_minutes": minutes,
                 "home_network": home or self.brain.own_networks, "feishin": plays_in_feishin(self.brain, self.satellite.name)}
@@ -1767,7 +1770,9 @@ class Session:
         starting = spoken[:1].upper() + spoken[1:]
         if self.brain.rooms.push_to_talk(name):
             # A press works whatever the mute (0026), so muting it would change nothing.
-            return {"success": False, "message": f"{starting} only listens while you hold the key, so there's "
+            how = ("when you tap it" if self.brain.rooms.machine(name) == "phone"
+                   else "while you hold the key")
+            return {"success": False, "message": f"{starting} only listens {how}, so there's "
                                                  f"nothing to {'mute' if muted else 'unmute'}."}
         session = self.brain.session_for(name)
         if session is None:

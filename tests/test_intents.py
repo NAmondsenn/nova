@@ -16,6 +16,7 @@ from voice_assistant.clock_words import ClockWords
 from voice_assistant.computers import ComputerHooks, Computers
 from voice_assistant.intents import LocalIntents, calendar_days, told_to_end, told_to_stop
 from voice_assistant.open_conversation import OpenConversation
+from voice_assistant.satellite_names import matching
 
 
 # Stands in for Home Assistant, which the Assist shapes need to be there at all.
@@ -499,6 +500,18 @@ def test_the_news_given_without_ntfy_leaves_tell_me_more_to_claude():
 def test_without_ntfy_notification_commands_go_to_claude():
     for said in ("Any notifications?", "Send that to my phone.", "Tell me more."):
         assert LocalIntents().match(said) is None
+
+
+@pytest.mark.parametrize("said", ["where's my phone", "ring my phone", "stop my phone ringing",
+                                  "how's my phone's battery", "send that to my phone", "put that on my phone"])
+def test_a_phone_satellite_changes_none_of_what_my_phone_means(said):
+    # A satellite called "phone" is a name the brain knows: "my phone" is still the device, whether or not it does.
+    def handled(names):
+        return LocalIntents(home=HOME, ntfy=FakeNtfy(), names_satellite=names).match(said)
+
+    satellites = {"phone": ("phone", [])}
+    assert handled(lambda where: False) is not None
+    assert handled(lambda where: bool(matching(where, satellites))) == handled(lambda where: False)
 
 
 @pytest.mark.parametrize("text, params", [

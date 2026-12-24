@@ -72,7 +72,7 @@ from voice_assistant.google_calendar import READ_FAILURES, ClientRefused, Google
 from voice_assistant.lists import joined
 from voice_assistant.logging_setup import TRANSCRIPT
 from voice_assistant.memory import MOST_FACTS
-from voice_assistant.music import _chosen, why_no_player
+from voice_assistant.music import PHONE_MUSIC, _chosen, why_no_player
 from voice_assistant.navidrome import CLIP_BITRATE, NavidromeError
 from voice_assistant.ntfy import RETOPIC
 from voice_assistant.page_password import LOGIN_DAYS, Logins, PagePassword, WrongTries
@@ -465,7 +465,7 @@ SATELLITES_UNREADABLE = "The satellites' file can't be read, so nothing was chan
 
 # A satellite's machine name which is only the kind of machine, as it's written - for one with no other word
 # for it yet, as the page's MACHINE_NAMES has it. See SettingsPage._said.
-_MACHINE_NAMES = {"pc": "PC", "pi": "Pi", "mac": "Mac"}
+_MACHINE_NAMES = {"pc": "PC", "pi": "Pi", "mac": "Mac", "phone": "Phone"}
 
 # How many other names a satellite can be given on the page, and how long each can be - so
 # the box stays something to read, and what's said in a reply stays short.
@@ -1412,7 +1412,7 @@ class SettingsPage:
             # for not having while it's away.
             shown = {"available": False, "why": self._no_session(satellite)}
         elif music is None:
-            shown = {"available": False, "why": self._why_no_player()}
+            shown = {"available": False, "why": self._why_no_player(name)}
         else:
             shown = {"available": True, "player": getattr(music, "name", "Music"), "now": music.now_playing(),
                      "playlists": self._user_playlists(name, music)}
@@ -1430,8 +1430,17 @@ class SettingsPage:
             return f"There's no satellite called {satellite}."
         return "No satellite is connected right now."
 
-    def _why_no_player(self) -> str:
-        """Why the satellite has no player, or - with none chosen, or Nova's config not known - that it hasn't."""
+    def _why_no_player(self, name: Optional[str]) -> str:
+        """
+        Args:
+            name: The satellite which has no player, or None for none in particular.
+
+        Returns:
+            Why it has none, or - with none chosen, or Nova's config not known - that it hasn't. For a phone, that
+            it can't yet, as setting up Navidrome would never give it one.
+        """
+        if name is not None and self.brain.rooms.machine(name) == "phone":
+            return PHONE_MUSIC
         return why_no_player(self.running) if self.running is not None and _chosen(self.running) else NO_PLAYER
 
     def _user_playlists(self, name: str, music) -> List[str]:
@@ -2562,7 +2571,7 @@ class SettingsPage:
         if session is None:
             return self._not_connected(name)
         if session.music_player is None or session.actions is None:
-            return {"success": False, "message": self._why_no_player()}
+            return {"success": False, "message": self._why_no_player(name)}
         if action == "play":
             # Without the offer to download what Navidrome hasn't got: the page can't hear a yes.
             result = session.actions.play_without_offer(str(query).strip() or None)

@@ -2092,6 +2092,36 @@ def test_mute_the_pc_says_it_only_listens_on_the_key(pi_and_pc, brain):
     assert not pi.muted and not pc.muted
 
 
+def test_muting_a_phone_says_it_only_listens_when_tapped(pi_and_pc, brain, connect, make_session):
+    pi = pi_and_pc.pi
+    phone = make_session(connect("phone", machine="phone", push_to_talk=True)[0])
+    brain.rooms.seen("phone", True, "phone")
+    brain.satellites = lambda: ["bedroom", "pc", "phone"]
+    pi_and_pc.sessions["phone"] = phone
+    for muted, word in ((True, "mute"), (False, "unmute")):
+        result = pi.actions.execute(Action("mute_microphone", {"muted": muted, "where": "the phone"}))
+        assert not result.ok
+        assert result.say == f"Your phone only listens when you tap it, so there's nothing to {word}."
+    assert not pi.muted and not phone.muted
+
+
+def test_a_phone_is_told_only_its_page_and_home_network_and_has_no_orb(make_session, connect, brain):
+    brain.rooms.seen("phone", True, "phone")
+    phone = make_session(connect("phone", machine="phone", push_to_talk=True)[0])
+    assert phone._screen_orb() is None
+    assert set(phone._app()) == {"page", "home_network"}
+
+
+def test_a_phone_has_no_player_and_its_answer_for_music_is_its_own(make_session, connect, brain):
+    brain.rooms.seen("phone", True, "phone")
+    brain.rooms.seen("pi", False, "pi")
+    phone = make_session(connect("phone", machine="phone", push_to_talk=True)[0])
+    pi = make_session(connect("pi")[0])
+    assert phone.music_player is None
+    assert phone.actions.no_music() == music.PHONE_MUSIC
+    assert pi.actions.no_music() != music.PHONE_MUSIC
+
+
 @pytest.fixture
 def pi_ringing(brain, monkeypatch):
     """An alarm ringing on the Pi ("bedroom"), which the clock dismisses where it's asked to."""

@@ -23,10 +23,11 @@ MACHINE_WORDS: Dict[str, Tuple[str, ...]] = {
     "pc": ("pc", "computer", "desktop"),
     "mac": ("mac", "macbook", "laptop", "computer"),
     "linux": (),
+    "phone": ("phone", "mobile"),
 }
 
 # What a reply calls a machine which has no name set on the settings page.
-SPOKEN = {"pi": "the Pi", "pc": "the PC", "mac": "the Mac"}
+SPOKEN = {"pi": "the Pi", "pc": "the PC", "mac": "the Mac", "phone": "your phone"}
 
 # Said before a name, and dropped: "my PC", "the PC" and "this PC" are all "pc".
 _ARTICLES = ("the", "my", "this", "that")

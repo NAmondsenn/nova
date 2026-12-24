@@ -98,7 +98,7 @@ OWN_NAMES = {"next_track": "Next song", "previous_track": "Previous song", "back
 
 # What each kind of machine a satellite can say it is - machine.MACHINES - is called as a device's
 # model in Home Assistant.
-MODELS = {"pi": "Raspberry Pi", "pc": "Windows PC", "mac": "Mac", "linux": "Linux computer"}
+MODELS = {"pi": "Raspberry Pi", "pc": "Windows PC", "mac": "Mac", "linux": "Linux computer", "phone": "Android phone"}
 
 # Nova's volumes, each with its control's id, its name in Home Assistant and its icon.
 VOLUMES = (("general", "volume", "Volume", "mdi:volume-high"),
