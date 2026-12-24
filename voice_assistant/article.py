@@ -6,9 +6,10 @@ asking, and its spoken version added once a day after his first reply (decision 
 
 Each minute a look sees whether it's due. With the morning switch on, it's written from ten minutes
 before the set time (08:00 on weekdays, 10:00 at weekends, bank holidays going by their day of the
-week), so it lands on time, and as late as 18:00 for a brain which was down; one not written by then
-waits for tomorrow. At or after the set time the notification goes, once. Asking for it works with
-the switch off: written then if there's none today, and said when ready.
+week), so it lands on time, and as late as 18:00 for a brain which was down, or two hours after a set
+time later than that; one not written by then waits for tomorrow. At or after the set time the
+notification goes, once. Asking for it works with the switch off: written then if there's none today,
+and said when ready.
 
 What's been done, the day it was spoken and the day it was sent, is in the file with the articles,
 and both are kept before anything is said or sent, so a restart neither says it twice nor sends two
@@ -35,7 +36,7 @@ logger = logging.getLogger(__name__)
 
 ARTICLE_FILE = os.path.join(paths.DATA_DIR, "articles.json")
 # Days kept; seconds before the set time it's written; seconds a lab part is good for; the hour after
-# which a morning's article is no longer written.
+# which a late article is no longer written, bar WRITES_FOR.
 KEEP_DAYS, EARLY, LAB_REUSE, LATEST_HOUR = 14, 600, 3600, 18
 TITLE = "Your day"
 GIVE_ME_A_MINUTE = "I'll put it together, give me a minute."
@@ -45,11 +46,14 @@ ON_ITS_WAY = "It's on its way."
 TELL_ME_MORE = "Say tell me more for the rest."
 SENT = "I've sent it to your phone."
 NO_PHONE = "There's no phone topic set for ntfy, so I can't send it."
+NOT_SENT = "I couldn't send it to your phone just now."
 READY = "Your article for {weekday} is ready."
 NEEDS_A_LOOK = " Something in the lab needs a look."
 
 # What a time is read as when the setting is missing or isn't one: config.yaml's defaults.
 WEEKDAY_TIME, WEEKEND_TIME = "08:00", "10:00"
+# Seconds after the set time a late article may still be written, so a set time of 18:00 or later gets one.
+WRITES_FOR = 2 * 3600
 # Seconds between looks; each is at the start of a minute, so none is stepped over.
 LOOK_EVERY = 60
 # Since when the first article counts, with none before it.
@@ -101,10 +105,21 @@ class ArticleStore:
     which fails is logged and held here until a restart, so a minute's look can't send it again.
     """
 
-    def __init__(self, path: str):
+    def __init__(self, path: str, today: Callable[[], date] = date.today):
+        """
+        Args:
+            path: The file.
+            today: Gives today, only replaced by the tests: articles older than KEEP_DAYS are dropped when
+                the file is read, so they go even with the morning article off.
+        """
         self.path = path
         self._lock = threading.RLock()
         self._articles, self._spoken_on, self._sent_on = self._load()
+        oldest = today() - timedelta(days=KEEP_DAYS)
+        recent = [entry for entry in self._articles if date.fromisoformat(entry["day"]) > oldest]
+        if len(recent) < len(self._articles):
+            self._articles = recent
+            self._save()
 
     def _load(self) -> Tuple[List[Dict], Optional[str], Optional[str]]:
         try:
@@ -249,7 +264,11 @@ class Article:
             return
         now = self._now()
         if self.store.for_day(now.date()) is None:
-            if now >= self._due(now) - timedelta(seconds=EARLY) and now.hour < LATEST_HOUR:
+            due = self._due(now)
+            # Until 18:00 for a brain which was down, or two hours after a set time later than that.
+            until = max(datetime.combine(now.date(), dt_time(LATEST_HOUR), tzinfo=now.tzinfo),
+                        due + timedelta(seconds=WRITES_FOR))
+            if due - timedelta(seconds=EARLY) <= now < until:
                 self._start_write()
             return
         self._send_due()
@@ -404,10 +423,10 @@ class Article:
             return NO_PHONE
         with self._lock:
             self.store.sent_on = article["day"]
-        self._deliver(article, topic)
-        return SENT
+        return SENT if self._deliver(article, topic) else NOT_SENT
 
-    def _deliver(self, article: Dict, topic: str) -> None:
+    def _deliver(self, article: Dict, topic: str) -> bool:
+        """Sends the notification, True if it went; one which didn't is logged, without its words."""
         title, message = self.notification(article)
         link = self._link()
         link = link.strip().rstrip("/") if isinstance(link, str) else ""
@@ -416,16 +435,18 @@ class Article:
             sent = self._send(topic, message, title, f"{link}/article" if link else "")
         except Exception as error:
             logger.warning(f"The daily article's notification couldn't be sent: {type(error).__name__}")
-            return
-        if sent:
-            logger.info("The daily article's notification was sent")
-        else:
+            return False
+        if not sent:
             logger.warning("The daily article's notification couldn't be sent")
+            return False
+        logger.info("The daily article's notification was sent")
+        return True
 
     def send_to_phone(self) -> str:
         """
-        Sends today's to the phone: SENT, or NO_PHONE with no topic. With none written today it's written
-        first and sent when ready: SENDING_SOON, or ON_ITS_WAY if a write is already under way.
+        Sends today's to the phone: SENT, NOT_SENT if it didn't go, or NO_PHONE with no topic. With none
+        written today it's written first and sent when ready: SENDING_SOON, or ON_ITS_WAY if a write is
+        already under way.
         """
         if not self._topic():
             return NO_PHONE

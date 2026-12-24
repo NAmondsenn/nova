@@ -16,8 +16,8 @@ from zoneinfo import ZoneInfo
 
 from voice_assistant import article
 from voice_assistant.article import (
-    AGAIN, GIVE_ME_A_MINUTE, KEEP_DAYS, NO_PHONE, ON_ITS_WAY, SENDING_SOON, SENT, TELL_ME_MORE, TITLE, Article,
-    ArticleStore)
+    AGAIN, GIVE_ME_A_MINUTE, KEEP_DAYS, NO_PHONE, NOT_SENT, ON_ITS_WAY, SENDING_SOON, SENT, TELL_ME_MORE, TITLE,
+    Article, ArticleStore)
 from voice_assistant.article_parts import PART_ORDER, TITLES, Part
 
 LONDON = ZoneInfo("Europe/London")
@@ -90,15 +90,17 @@ def settings(**changes):
 
 
 class Made:
-    def __init__(self, tmp_path, now=None, chosen=None, writer=None, announce=True, phone=PHONE, needs_look=True):
+    def __init__(self, tmp_path, now=None, chosen=None, writer=None, announce=True, phone=PHONE, needs_look=True,
+                 sends=True):
         self.clock = Clock(now or at(7, 0))
         self.chosen = chosen if chosen is not None else settings()
         self.parts = FakeParts(needs_look)
         self.writer = writer or FakeWriter()
-        self.send = Calls()
+        self.send = Calls(sends)
         self.announce = Calls(announce)
         self.path = str(tmp_path / "articles.json")
-        self.article = Article(lambda: self.chosen, self.parts, self.writer, ArticleStore(self.path), self.send,
+        store = ArticleStore(self.path, today=lambda: self.clock.now.date())
+        self.article = Article(lambda: self.chosen, self.parts, self.writer, store, self.send,
                                lambda: phone, lambda: LINK, self.announce, lambda: "0.9.21", now=self.clock)
 
     def at(self, when):
@@ -159,6 +161,20 @@ def test_look_late_start_writes_until_six(tmp_path):
     assert evening.writer.calls == [] and evening.send.calls == []
 
 
+def test_late_set_time_still_written(tmp_path):
+    made = Made(tmp_path / "seven", chosen=settings(weekday_time="19:00"))
+    made.at(at(18, 49))
+    assert made.writer.calls == []
+    made.at(at(18, 50))
+    assert len(made.writer.calls) == 1 and made.send.calls == []
+    made.at(at(19, 0))
+    assert made.send.calls == [notified()]
+    # Two hours after a set time later than six, it waits for tomorrow.
+    late = Made(tmp_path / "half-nine", chosen=settings(weekday_time="19:00"))
+    late.at(at(21, 30))
+    assert late.writer.calls == [] and late.send.calls == []
+
+
 def test_restart_after_writing_sends_once(tmp_path):
     first = Made(tmp_path)
     first.at(at(7, 50))
@@ -215,7 +231,7 @@ def test_notification_has_no_lab_detail(tmp_path, caplog):
 
 def test_keeps_fourteen_days(tmp_path):
     path = str(tmp_path / "articles.json")
-    store = ArticleStore(path)
+    store = ArticleStore(path, today=lambda: date(2026, 7, 16))
     first = date(2026, 7, 1)
     days = [(first + timedelta(days=n)).isoformat() for n in range(16)]
     for day in days:
@@ -229,7 +245,7 @@ def test_keeps_fourteen_days(tmp_path):
     assert store.latest()["spoken"] == "Again."
     assert store.for_day(first) is None
     assert store.for_day(date(2026, 7, 3))["spoken"] == "For 2026-07-03."
-    assert [kept["day"] for kept in ArticleStore(path).all()] == newest_first
+    assert [kept["day"] for kept in ArticleStore(path, today=lambda: date(2026, 7, 16)).all()] == newest_first
 
 
 def test_take_spoken_only_once_across_threads(tmp_path):
@@ -249,7 +265,7 @@ def test_take_spoken_only_once_across_threads(tmp_path):
         thread.join(5)
     assert sorted(taken, key=lambda text: text is None) == [f"Spoken 1. {TELL_ME_MORE}", None]
     assert made.article.take_spoken() is None
-    assert ArticleStore(made.path).spoken_on == "2026-07-15"
+    assert ArticleStore(made.path, today=lambda: WEDNESDAY).spoken_on == "2026-07-15"
 
 
 def test_take_spoken_needs_its_switch(tmp_path):
@@ -318,6 +334,19 @@ def test_ask_send(tmp_path):
     assert no_phone.writer.calls == [] and no_phone.send.calls == []
 
 
+def test_failed_send_says_so_and_is_not_tried_again(tmp_path, caplog):
+    made = Made(tmp_path, sends=False)
+    made.at(at(7, 50))
+    made.at(at(8, 0))
+    assert made.send.calls == [notified()]
+    assert "couldn't be sent" in caplog.text and "Wednesday is ready" not in caplog.text
+    made.at(at(8, 1))
+    assert len(made.send.calls) == 1
+    assert ArticleStore(made.path, today=lambda: WEDNESDAY).sent_on == "2026-07-15"
+    assert made.article.ask("pi", "send") == NOT_SENT
+    assert made.article.send_to_phone() == NOT_SENT
+
+
 def test_ask_again_reuses_lab_under_an_hour(tmp_path):
     made = Made(tmp_path)
     yesterday = at(8, 0, WEDNESDAY - timedelta(days=1))
@@ -365,6 +394,17 @@ def test_start_looks_and_stop_ends(tmp_path):
         made.article.stop()
     settle(made.article)
     assert made.article._thread is None
+
+
+def test_old_articles_dropped_on_loading(tmp_path):
+    path = tmp_path / "articles.json"
+    kept = [{"day": day, "written_at": 1.0, "version": "0.9.21", "spoken": f"For {day}.", "sections": [],
+             "plain": True, "lab": None} for day in ("2026-07-14", "2026-06-25")]
+    path.write_text(json.dumps({"articles": kept, "spoken_on": None, "sent_on": None}))
+    store = ArticleStore(str(path), today=lambda: WEDNESDAY)
+    assert [article["day"] for article in store.all()] == ["2026-07-14"]
+    # Gone from the file too, with nothing else written to it.
+    assert [article["day"] for article in json.loads(path.read_text())["articles"]] == ["2026-07-14"]
 
 
 def test_unreadable_file_kept_aside(tmp_path):
