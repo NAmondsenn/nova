@@ -9,6 +9,7 @@ import gc
 import json
 import logging
 import threading
+import time
 import weakref
 from datetime import datetime
 from types import SimpleNamespace
@@ -1871,11 +1872,13 @@ def test_a_note_older_than_the_limit_goes_whenever_the_history_is_looked_at(llm)
 
 def test_a_note_held_for_an_exchange_taken_back_is_not_lost_to_its_age(llm):
     # Asked again at once, so the notes are for the message which is coming, however long ago they were made.
-    llm.note(STOPPED, at=0.0)
-    llm.history = [{"user": "play that one", "assistant": "Which one?", "at": 900.0, "notes": [STOPPED]}]
+    # By the real clock, as take_back goes by it: a machine just switched on is seconds past nothing.
+    now = time.monotonic()
+    llm.note(STOPPED, at=now - 1000)
+    llm.history = [{"user": "play that one", "assistant": "Which one?", "at": now - 100, "notes": [STOPPED]}]
     llm._notes.clear()
     llm.take_back()
-    llm.forget_stale_history(now=1000.0)
+    llm.forget_stale_history(now=now)
     assert llm._notes == [STOPPED]
 
 
