@@ -19,10 +19,12 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Nothing of it is backed up: the password's key never leaves the phone, and its alarms are its own. -->
-    <application android:name=".NovaApp" android:label="Nova" android:allowBackup="false"
-        android:dataExtractionRules="@xml/extraction_rules">
-        <!-- Opened from a notification, the screen which is there comes back. -->
-        <activity android:name=".screen.MainActivity" android:exported="true" android:launchMode="singleTop">
+    <application android:name=".NovaApp" android:label="Nova" android:icon="@mipmap/icon" android:theme="@style/Nova"
+        android:allowBackup="false" android:dataExtractionRules="@xml/extraction_rules">
+        <!-- Opened from a notification, the screen which is there comes back. Turned or resized it isn't made
+             anew, so that the orb goes on as it was. -->
+        <activity android:name=".screen.MainActivity" android:exported="true" android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

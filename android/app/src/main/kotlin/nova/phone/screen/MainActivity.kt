@@ -9,26 +9,21 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
-import android.view.Gravity
-import android.widget.TextView
 import nova.phone.NovaApp
 
-/** The app's one screen. For now it is only its words, and all of it is the button. */
+/** The app's one screen, which shows what the switchboard says and passes on the taps. [Stage] has its look. */
 class MainActivity : Activity() {
     private val switchboard get() = (application as NovaApp).switchboard
-    private lateinit var words: TextView
+    private lateinit var stage: Stage
 
     // One of its own, so that it can tell whether the switchboard still has it.
     private val redraw = { runOnUiThread { draw() } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        words = TextView(this).apply {
-            gravity = Gravity.CENTER
-            textSize = 24f
-            setOnClickListener { switchboard.tap { refused -> runOnUiThread { ask(refused) } } }
-        }
-        setContentView(words)
+        stage = Stage(this)
+        stage.orb.setOnClickListener { switchboard.tap { refused -> runOnUiThread { ask(refused) } } }
+        setContentView(stage)
     }
 
     override fun onStart() {
@@ -43,9 +38,7 @@ class MainActivity : Activity() {
         if (switchboard.onLook === redraw) switchboard.onLook = {}
     }
 
-    private fun draw() {
-        words.text = switchboard.look.words
-    }
+    private fun draw() = stage.show(switchboard.look)
 
     /** Asks for the microphone, or once the user has said no opens Android's page for the app, which has its permissions. */
     private fun ask(refused: Boolean) {
