@@ -280,7 +280,7 @@ class TalkTest {
 
         take("state", "longest_request" to 15.0)
         // None of these is a length a recording can have.
-        for (senseless in listOf(0.5, 31, "20", true, null)) take("state", "longest_request" to senseless)
+        for (senseless in listOf(0.5, "20", true, null)) take("state", "longest_request" to senseless)
         forget()
         tap()
         hear(149)
@@ -291,6 +291,14 @@ class TalkTest {
         take("listen", "recording" to "listen-1")
         hear(150)
         assertEquals(2, all("audio_end").size)
+        // Longer than any satellite records for, which is half a minute, is that and not passed over.
+        take("state", "longest_request" to 90)
+        tap()
+        hear(299)
+        assertEquals(2, all("audio_end").size)
+        hear()
+        assertEquals(3, all("audio_end").size)
+        assertNull(ear.open)
     }
 
     @Test fun `a conversation's recording has no limit, and goes on under its new number`() {
