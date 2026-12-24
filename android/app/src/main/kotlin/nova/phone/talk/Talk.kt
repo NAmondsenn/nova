@@ -3,6 +3,7 @@ package nova.phone.talk
 import nova.phone.link.Message
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.min
 
 /** What the screen shows of Nova. */
 enum class Face {
@@ -20,6 +21,9 @@ enum class Face {
 private const val LINK_WAIT = 3000L
 private const val NO_AUDIO = 3000L
 private const val CALL_SHOWN = 3000L
+
+// The longest one request is recorded for, in seconds, whatever the brain's setting says.
+private const val MOST_SECONDS = 30.0
 
 // 16-bit sound at 16 kHz, as the ear gives it, and the rates a stream can sensibly have.
 private const val BYTES_A_SECOND = 32_000
@@ -415,7 +419,7 @@ class Talk(
 
     private fun takeState(fields: JSONObject) {
         fields.optJSONObject("volumes")?.volume("general")?.let { general = it }
-        fields.number("longest_request")?.takeIf { it in 1.0..30.0 }?.let { longestRequest = it }
+        fields.number("longest_request")?.takeIf { it >= 1 }?.let { longestRequest = min(it, MOST_SECONDS) }
     }
 
     /** Ends all the brain was doing here, as nothing will now come to end it, and says so if the user was waiting for it. */
