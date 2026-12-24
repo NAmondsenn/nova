@@ -192,6 +192,24 @@ class AlarmCopyTest {
         }
     }
 
+    @Test fun `one dismissed stays rung until the brain has heard, whatever it lists meanwhile`() {
+        val copy = read()
+        val all = listOf(alarm("alarm-1@1"))
+        copy.replace(all)
+        copy.rang(alarm("alarm-1@1"))
+        copy.dismissed("alarm-1@1")
+        // A brain which was off as it came due lists it only once it has heard that it rang here.
+        copy.replace(emptyList())
+        copy.replace(all)
+        for (each in listOf(copy, read())) assertEquals(emptyList<Alarm>(), each.due())
+        copy.settled(copy.awayReport())
+        copy.replace(all)
+        assertEquals(emptyList<Alarm>(), copy.due())
+        copy.replace(emptyList())
+        copy.replace(all)
+        assertEquals(listOf("alarm-1@1"), ids(copy.due()))
+    }
+
     @Test fun `a copy which can't be saved still rings this time`() {
         val copy = AlarmCopy(File(folder.root, "missing/alarms.json")) { now }
         copy.replace(listOf(alarm("alarm-1@1")))

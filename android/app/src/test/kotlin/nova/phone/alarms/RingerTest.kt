@@ -708,7 +708,10 @@ class RingerTest {
         asked = 0
         connect()
         dismiss()
+        // The brain only knows that it missed it, until it has the report. Then it rings it.
+        copy()
         copy(entry(due = NOW + 100))
+        assertEquals(RingState.TELLING, ringer.state)
         // Never before the report, which the brain waits for first of all.
         assertEquals(emptyList<Any>(), told)
         take("away_settled")
@@ -717,12 +720,33 @@ class RingerTest {
         assertEquals(RingState.TELLING, ringer.state)
         // A brain lost before it has saved that hears it again.
         lose()
+        pass(4500)
+        assertEquals(RingState.TELLING, ringer.state)
+        assertEquals(1, mouth.started)
         assertEquals(dismissal, connect())
         take("away_settled")
         assertFalse(service)
         pass(MINUTE)
         assertEquals(1, mouth.started)
         assertEquals(0, asked)
+    }
+
+    @Test fun `more of a ring which was stopped is refused though the brain has yet to list it`() {
+        left(entry())
+        pass(MINUTE + 4000)
+        connect()
+        copy()
+        dismiss()
+        // Told that it rang here, the brain rings it, and its copy follows.
+        assertTrue(brainPlays())
+        assertTrue(brainSays())
+        assertEquals(RingState.TELLING, ringer.state)
+        take("away_settled")
+        assertTrue(brainPlays())
+        // Once it has heard of that too, whatever has the same sound is another.
+        take("away_settled")
+        assertFalse(brainPlays())
+        assertFalse(service)
     }
 
     @Test fun `what the brain no longer lists stops, but not before it has heard what rings here`() {
@@ -906,6 +930,42 @@ class RingerTest {
         // It is said whenever the brain is next reached.
         lose()
         assertEquals(report(dismissed = listOf("alarm-1@1")), connect())
+    }
+
+    @Test fun `a link which comes by itself after a stop isn't given up for another while the brain catches up`() {
+        left(entry())
+        arrive()
+        pass(MINUTE + 500)
+        brainPlays()
+        dismiss()
+        pass(7000)
+        lose()
+        assertEquals(report(dismissed = listOf("alarm-1@1")), connect())
+        pass(7999)
+        assertEquals(0, asked)
+        assertEquals(RingState.TELLING, ringer.state)
+        pass(1)
+        assertFalse(service)
+        pass(MINUTE)
+        assertEquals(0, asked)
+    }
+
+    @Test fun `a link which was asked for after a stop is kept as long once it comes`() {
+        left(entry())
+        pass(MINUTE + 4000)
+        dismiss()
+        assertEquals(2, asked)
+        pass(7000)
+        connect()
+        pass(7999)
+        assertEquals(RingState.TELLING, ringer.state)
+        pass(1)
+        assertFalse(service)
+        // One which comes once the wait is over has nothing to wait for.
+        lose()
+        connect()
+        assertFalse(service)
+        assertEquals(2, asked)
     }
 
     @Test fun `one stopped while the brain hears of another is told after it`() {
