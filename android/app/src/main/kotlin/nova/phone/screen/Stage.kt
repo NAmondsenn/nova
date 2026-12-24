@@ -113,8 +113,10 @@ class Stage(context: Context) : ViewGroup(context) {
         setMeasuredDimension(width, height)
         // The same on both sides, whichever the camera is on, or the words wouldn't be under the orb.
         val side = max(bars.left, bars.right) + px(EDGE)
-        // No wider than they are themselves, as they take a tap: one on the black beside them isn't meant for
-        // Nova. With no words there is no width, but still the height of a line, so the orb stays where it is.
+        // No wider than they are themselves, as they take a tap. With the phone on its side, one on the black
+        // beside them isn't meant for Nova and does nothing. Upright it does count, as the orb's own square is as
+        // wide as the phone and lies under them: so large a target is easy to hit without looking. With no words
+        // there is no width, but still the height of a line, so the orb stays where it is.
         words.measure(MeasureSpec.makeMeasureSpec(max(0, width - 2 * side), MeasureSpec.AT_MOST),
             MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
         gear.measure(exactly(px(TOUCH)), exactly(px(TOUCH)))
