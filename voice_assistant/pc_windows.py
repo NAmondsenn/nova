@@ -7,8 +7,8 @@ docs/decisions/0034.
 
 A window is closed only as its own X closes it, with WM_CLOSE, so the program can ask
 about unsaved work: nothing is ever terminated. Nova's own process and Windows' shell
-(Explorer, the Start menu, search, the desktop and the taskbar) are never closed, and
-never count as open. Minimising to the taskbar loses nothing, but leaves the same ones alone.
+(the Start menu, search, the desktop and the taskbar) are never closed, and never count as
+open; a folder's window, though Explorer's too, is File Explorer's. Minimising to the taskbar loses nothing, but leaves the same ones alone.
 
 Windows itself is reached through _Win32, made by load() only on Windows; tests give
 this module a fake of it instead, so it imports anywhere and the tests run on the Pi.
@@ -26,9 +26,13 @@ from voice_assistant.computers import plain
 
 logger = logging.getLogger(__name__)
 
-# The programs of Windows' shell, by exe name, lower-case: never closed, never listed.
+# The programs of Windows' shell, by exe name, lower-case: never closed, never listed - but
+# for a folder's window, which closes as any program's does and leaves the rest of Explorer be.
 SHELL = frozenset({"explorer.exe", "shellexperiencehost.exe", "searchhost.exe", "startmenuexperiencehost.exe",
                    "textinputhost.exe"})
+
+FOLDER_CLASS = "CabinetWClass"
+FILE_EXPLORER = "File Explorer"
 
 # The desktop and the taskbar, by window class - Explorer's, so never closed anyway, but
 # named too, as close_front could otherwise be handed them.
@@ -149,7 +153,8 @@ def _program(hwnd: int) -> Optional[Dict[str, str]]:
         the exe's, lower-case; or None for the desktop, the taskbar, Nova
         itself, Windows' shell, or a program which can't be told.
     """
-    if _api.window_class(hwnd) in SHELL_CLASSES:
+    kind = _api.window_class(hwnd)
+    if kind in SHELL_CLASSES:
         return None
     pid = _api.pid(hwnd)
     if not pid or pid == os.getpid():
@@ -158,9 +163,11 @@ def _program(hwnd: int) -> Optional[Dict[str, str]]:
     if not path:
         return None
     exe = ntpath.basename(path).lower()
+    own = _name(path)
+    if exe == "explorer.exe" and kind == FOLDER_CLASS:
+        return {"name": FILE_EXPLORER, "own": own, "exe": exe}
     if exe in SHELL:
         return None
-    own = _name(path)
     return {"name": _installed_name(path) or _start_name(pid, path) or own, "own": own, "exe": exe}
 
 

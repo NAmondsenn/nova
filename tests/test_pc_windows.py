@@ -143,14 +143,14 @@ FIREFOX = (40, ("MozillaWindowClass", 7000, r"C:\Program Files\Mozilla Firefox\f
 
 
 def test_open_windows_names_programs_once_never_the_shell_or_nova(windows):
-    fake = windows(dict([DESKTOP, TASKBAR, FOLDER, START, NOVA, DISCORD, DISCORD_TOO, NOTEPAD]))
+    fake = windows(dict([DESKTOP, TASKBAR, START, NOVA, DISCORD, DISCORD_TOO, NOTEPAD]))
     fake.descriptions[r"C:\Windows\notepad.exe"] = "Notepad"
     # Discord's exe says nothing of itself, so it's named after the exe.
     assert pc_windows.open_windows() == ["Discord", "Notepad"]
 
 
-def test_close_never_explorer_or_self(windows):
-    fake = windows(dict([DESKTOP, TASKBAR, FOLDER, START, NOVA, DISCORD, DISCORD_TOO]))
+def test_close_never_the_shell_or_self(windows):
+    fake = windows(dict([DESKTOP, TASKBAR, START, NOVA, DISCORD, DISCORD_TOO]))
     assert pc_windows.close("explorer") is None
     assert pc_windows.close("Windows Explorer") is None
     assert pc_windows.close("pythonw") is None
@@ -204,6 +204,17 @@ def test_a_window_is_named_and_closed_as_the_start_menu_names_it(windows):
     assert pc_windows.close("PP Launcher") == "Pixel Painter" and fake.closed == [20, 21]
 
 
+def test_a_folder_is_file_explorers_window_and_closes(windows):
+    fake = windows(dict([FOLDER, TASKBAR, DESKTOP]), front=12)
+    fake.descriptions = {r"C:\Windows\explorer.exe": "Windows Explorer"}
+    assert pc_windows.open_windows() == ["File Explorer"]
+    assert pc_windows.close("File Explorer") == "File Explorer"
+    assert pc_windows.hide("File Explorer") == "File Explorer"
+    assert pc_windows.close_front() == "File Explorer"
+    # Only the folder's window: never the taskbar or the desktop, which are Explorer's too.
+    assert fake.closed == [12, 12] and fake.minimised == [12]
+
+
 def test_close_of_something_not_open_closes_nothing(windows):
     fake = windows(dict([NOTEPAD]))
     assert pc_windows.close("Steam") is None
@@ -240,10 +251,10 @@ def test_a_program_windows_wont_let_nova_minimise_is_refused_not_hidden(windows)
     assert pc_windows.hide("notepad") == "notepad"
 
 
-@pytest.mark.parametrize("front", [0, 10, 11, 12, 13, 14])
+@pytest.mark.parametrize("front", [0, 10, 11, 13, 14])
 def test_close_front_never_desktop(windows, front):
-    # Nothing in front, the desktop, the taskbar, a folder, the Start menu, or Nova itself.
-    fake = windows(dict([DESKTOP, TASKBAR, FOLDER, START, NOVA, NOTEPAD]), front=front)
+    # Nothing in front, the desktop, the taskbar, the Start menu, or Nova itself.
+    fake = windows(dict([DESKTOP, TASKBAR, START, NOVA, NOTEPAD]), front=front)
     assert pc_windows.close_front() is None
     assert fake.closed == []
 
@@ -271,10 +282,10 @@ def test_hide_of_something_not_open_minimises_nothing(windows):
     assert fake.minimised == []
 
 
-@pytest.mark.parametrize("front", [0, 10, 11, 12, 13, 14])
+@pytest.mark.parametrize("front", [0, 10, 11, 13, 14])
 def test_hide_front_never_desktop(windows, front):
-    # Nothing in front, the desktop, the taskbar, a folder, the Start menu, or Nova itself.
-    fake = windows(dict([DESKTOP, TASKBAR, FOLDER, START, NOVA, NOTEPAD]), front=front)
+    # Nothing in front, the desktop, the taskbar, the Start menu, or Nova itself.
+    fake = windows(dict([DESKTOP, TASKBAR, START, NOVA, NOTEPAD]), front=front)
     assert pc_windows.hide_front() is None
     assert fake.minimised == []
 
