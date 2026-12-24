@@ -34,6 +34,14 @@ enum class LinkState {
     STOPPED,
 }
 
+/** What the rest of the app uses of a [Link], so that a test can stand in for the network. */
+interface Line {
+    fun start()
+    fun stop()
+    fun hurry()
+    fun send(type: String, fields: Map<String, Any?> = emptyMap(), payload: ByteArray = ByteArray(0)): Boolean
+}
+
 /**
  * Keeps the phone connected to the brain from [start] to [stop], over a network which comes and
  * goes, much as voice_assistant/satellite_link.py keeps the other satellites.
@@ -58,7 +66,7 @@ class Link(
     private val firstWait: Duration = 2.seconds,
     // Short, as this only runs while somebody is looking at the phone or talking to it.
     private val longestWait: Duration = 5.seconds,
-) {
+) : Line {
     // Guards the four below it, and is never held through anything which can take time.
     private val lock = ReentrantLock()
     private val changed = lock.newCondition()
@@ -86,14 +94,14 @@ class Link(
     private val runner = thread(start = false, isDaemon = true, name = "link") { keepConnected() }
 
     /** Starts connecting, and keeps at it until [stop]. Once only, as a Link which was stopped is done with. */
-    fun start() = runner.start()
+    override fun start() = runner.start()
 
     /**
      * Ends the connection and the trying, for good: nothing is called back once this has returned.
      * It never waits for the network. It does wait for a callback which is going on, unless called
      * from inside it, so a callback must never wait for the thread which calls this.
      */
-    fun stop() {
+    override fun stop() {
         val last = lock.withLock {
             state = LinkState.STOPPED
             changed.signalAll()
@@ -105,7 +113,7 @@ class Link(
     }
 
     /** Tries at once, unless a try is going on, and has the waits start again from the first either way. */
-    fun hurry() = lock.withLock {
+    override fun hurry() = lock.withLock {
         nextWait = firstWait
         resting = false
         changed.signalAll()
@@ -117,7 +125,7 @@ class Link(
      * now, or the thread was interrupted before its turn to write. Where the signal has gone it can
      * take as long as the silence limit to say so.
      */
-    fun send(type: String, fields: Map<String, Any?> = emptyMap(), payload: ByteArray = ByteArray(0)): Boolean {
+    override fun send(type: String, fields: Map<String, Any?>, payload: ByteArray): Boolean {
         val current = lock.withLock { if (state == LinkState.CONNECTED) socket else null } ?: return false
         // A write can be stuck for ever, as Java gives it no limit. Mostly the brain's silence ends the
         // connection and so the write, but not when it is the link's own thread which is stuck, as
