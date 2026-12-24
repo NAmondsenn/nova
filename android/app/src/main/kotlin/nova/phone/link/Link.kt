@@ -114,14 +114,22 @@ class Link(
     /**
      * Sends the brain a message, from any thread but Android's main one, which may not use the
      * network. False means it wasn't sent and won't be: there is no connection, or it failed just
-     * now. Where the signal has gone it can take as long as the silence limit to say so.
+     * now, or the thread was interrupted before its turn to write. Where the signal has gone it can
+     * take as long as the silence limit to say so.
      */
     fun send(type: String, fields: Map<String, Any?> = emptyMap(), payload: ByteArray = ByteArray(0)): Boolean {
         val current = lock.withLock { if (state == LinkState.CONNECTED) socket else null } ?: return false
         // A write can be stuck for ever, as Java gives it no limit. Mostly the brain's silence ends the
         // connection and so the write, but not when it is the link's own thread which is stuck, as
         // then nothing listens for that silence. The next to write, a ping if nothing else, ends it.
-        if (!writing.tryLock(silentFor.inWholeMilliseconds, TimeUnit.MILLISECONDS)) {
+        val free = try {
+            writing.tryLock(silentFor.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+        } catch (e: InterruptedException) {
+            // Nothing was written, so the connection is as good as it was. The interrupt is the caller's to act on.
+            Thread.currentThread().interrupt()
+            return false
+        }
+        if (!free) {
             hangUp(current)
             return false
         }
@@ -220,7 +228,7 @@ class Link(
 
     /** Calls back, unless it has been stopped. */
     private fun tell(callback: () -> Unit) {
-        run {
+        calling.withLock {
             if (state == LinkState.STOPPED) return
             try {
                 callback()

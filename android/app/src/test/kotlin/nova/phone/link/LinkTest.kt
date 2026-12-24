@@ -136,6 +136,8 @@ class LinkTest {
 
         fun say(type: String, fields: Map<String, Any?> = emptyMap()) = Protocol.write(socket.getOutputStream(), type, fields)
 
+        fun sayPart(text: String) = socket.getOutputStream().write(text.toByteArray())
+
         /** The first half of the handshake. Gives the phone's hello. */
         fun challenge(): Message {
             val hello = read()
@@ -221,9 +223,18 @@ class LinkTest {
         }
         phone.readToEnd()
         val silence = heard.elapsedNow()
-        assertTrue("$silence", silence >= limit)
+        assertTrue("$silence", silence >= limit && silence < 10.seconds)
         // And neither side's pings are anyone else's business.
         expect("CONNECTING", "CONNECTED", "NO_ANSWER")
+    }
+
+    @Test fun `a ping which falls due half way through a message leaves it whole`() {
+        make(pingEvery = 100.milliseconds).start()
+        val phone = letIn()
+        phone.sayPart("{\"type\": \"phr")
+        repeat(2) { assertEquals("ping", phone.read().type) }
+        phone.sayPart("ase\"}\n")
+        expect("CONNECTING", "CONNECTED", "phrase")
     }
 
     @Test fun `no network is no answer, and so is a brain which takes the connection and says nothing`() {
@@ -237,10 +248,10 @@ class LinkTest {
     }
 
     @Test fun `it tries again after a lost connection, waiting longer each time up to five seconds`() {
-        make(unclean = true, firstWait = 300.milliseconds, longestWait = 1500.milliseconds).start()
+        make(unclean = true, firstWait = 300.milliseconds, longestWait = 3.seconds).start()
         var phone = accept()
         assertEquals(true, phone.letIn().fields.get("unclean"))
-        val waits = List(5) {
+        val waits = List(6) {
             val (next, wait) = measureTimedValue {
                 phone.hangUp()
                 accept()
@@ -248,9 +259,10 @@ class LinkTest {
             phone = next
             wait
         }
-        // The last two would be 2400 and 4800 if they went on doubling.
-        for ((wait, least) in waits.zip(listOf(300, 600, 1200, 1500, 1500))) assertTrue("$waits", wait >= least.milliseconds)
-        assertTrue("$waits", waits.last() < 4500.milliseconds)
+        // The last two would be 4800 and 9600 if they went on doubling.
+        val least = listOf(300, 600, 1200, 2400, 3000, 3000)
+        for ((wait, shortest) in waits.zip(least)) assertTrue("$waits", wait >= shortest.milliseconds)
+        assertTrue("$waits", waits.last() < 9.seconds)
 
         // One which was up starts them again from the first. It says no second time that the app was cut off.
         assertEquals(false, phone.letIn().fields.get("unclean"))
@@ -258,7 +270,7 @@ class LinkTest {
             phone.hangUp()
             accept()
         }
-        assertTrue("$again", again >= 300.milliseconds && again < 1400.milliseconds)
+        assertTrue("$again", again >= 300.milliseconds && again < 2900.milliseconds)
         // The screen is told once that there's no answer, however many tries fail.
         expect("CONNECTING", "CONNECTED", "NO_ANSWER", "CONNECTED", "NO_ANSWER")
     }
@@ -362,6 +374,19 @@ class LinkTest {
         assertFalse(link.send("late"))
         phone = letIn()
         expect("CONNECTED")
+        assertTrue(link.send("wake"))
+        assertEquals("wake", phone.read().type)
+    }
+
+    @Test fun `send in an interrupted thread is false, and the connection stays up`() {
+        val link = make()
+        link.start()
+        val phone = letIn()
+        expect("CONNECTING", "CONNECTED")
+        Thread.currentThread().interrupt()
+        assertFalse(link.send("early"))
+        // Which also takes the interrupt away again, so the rest of the test is as any other.
+        assertTrue(Thread.interrupted())
         assertTrue(link.send("wake"))
         assertEquals("wake", phone.read().type)
     }
