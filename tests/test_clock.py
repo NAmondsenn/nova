@@ -2315,3 +2315,13 @@ def test_each_part_of_the_clock_imports_on_its_own():
                                 capture_output=True, text=True,
                                 cwd=os.path.dirname(os.path.dirname(voice_assistant.__file__)))
         assert result.returncode == 0, f"{name}: {result.stderr}"
+
+
+def test_due_by(make_clock):
+    clock = make_clock()
+    clock.set_timer(600, label="pizza")
+    clock.set_alarm(7, 0)
+    for alarm in clock._alarms.values():
+        alarm["due_at"] = time.time() + 86400 + 3600
+    assert clock.due_by(time.time() + 3600) == [line for line in clock.describe_all() if line.startswith("pizza")]
+    assert len(clock.due_by(time.time() + 3 * 86400)) == 2

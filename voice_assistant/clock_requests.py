@@ -195,6 +195,14 @@ class ClockRequests:
             alarms = sorted(self._alarms.values(), key=lambda a: a["due_at"])
         return [self._list_entry(timer, for_claude=True) for timer in timers] + [self._describe_alarm(a) for a in alarms]
 
+    def due_by(self, until: float) -> List[str]:
+        """describe_all()'s lines for the timers, reminders and alarms due before this epoch time."""
+        with self._lock:
+            timers = sorted(self._timers.values(), key=lambda t: t["due_at"])
+            alarms = sorted(self._alarms.values(), key=lambda a: a["due_at"])
+        return ([self._list_entry(t, for_claude=True) for t in timers if t["due_at"] < until]
+                + [self._describe_alarm(a) for a in alarms if a["due_at"] < until])
+
     @staticmethod
     def _kept_private(reply: Dict, told_claude: str, timers: List[Dict]) -> Dict:
         """

@@ -602,3 +602,16 @@ def test_days_change_at_local_midnight(tmp_path):
     summary = log.summary()
     assert summary["today_pounds"] == 2.0
     assert summary["windows"]["24h"]["pounds"] == 3.0
+
+
+def test_spent_on(tmp_path):
+    clock = Clock(local(2026, 11, 2, 12))
+    log = make_log(tmp_path, clock)
+    log.record(dollar_reply(1.0), "m")
+    clock.now = local(2026, 11, 2, 13)
+    log.record(dollar_reply(0.5), "m")
+    clock.now = local(2026, 11, 3, 9)
+    log.record(dollar_reply(2.0), "m")
+    assert log.spent_on(datetime(2026, 11, 2).date()) == 1.5
+    assert log.spent_on(datetime(2026, 11, 3).date()) == 2.0
+    assert log.spent_on(datetime(2026, 11, 1).date()) == 0.0

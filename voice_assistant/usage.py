@@ -31,7 +31,7 @@ import queue
 import threading
 import time
 from calendar import monthrange
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import storage
@@ -428,6 +428,12 @@ class UsageLog:
             if when == day:
                 total += event["dollars"]
         return total
+
+    def spent_on(self, day: date) -> float:
+        """Pounds recorded on this local day."""
+        with self._lock:
+            rate = _price(self._settings(), "pounds_per_dollar") or 1.0
+            return round(self._dollars_on(day) * rate, 4)
 
     def _save(self, event: Dict, today):
         """

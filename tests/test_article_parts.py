@@ -1,0 +1,219 @@
+"""
+Article Parts Test
+Checks the article's parts are gathered in order, that a slow, failing or missing source never stops
+the rest, and what each part says - with stand-ins for every module and a fixed time.
+"""
+
+import threading
+from datetime import date, datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import pytest
+
+from voice_assistant import article_parts
+from voice_assistant.article_parts import PART_ORDER, Part, Parts
+from voice_assistant.football import Match, Reading, Team
+from voice_assistant.google_calendar import SignInNeeded
+from voice_assistant.news import Headline
+from voice_assistant.ntfy import Alert
+
+NOW = datetime(2026, 12, 24, 8, 0)
+TODAY = NOW.date()
+SINCE = NOW.timestamp() - 86400
+
+
+def alert(title, message="", at=None):
+    return Alert(topic="lab", title=title, message=message, at=at or SINCE + 3600)
+
+
+class Helper:
+    def __init__(self, answer=None):
+        self.answer = answer
+        self.calls = []
+
+    def ask_quietly(self, job, about, quoted, wait):
+        self.calls.append((job, about, quoted, wait))
+        return self.answer
+
+
+def done(items, say="", id="job1"):
+    return {"id": id, "status": "done", "say": say, "full": say, "items": items}
+
+
+def match(id, home, away, kickoff, state="pre", scores=(None, None), league="Premier League"):
+    return Match(id=id, kickoff=kickoff.astimezone(timezone.utc), state=state, phase=None, clock="",
+                 home=home, away=away, home_id="1", away_id="2", home_score=scores[0], away_score=scores[1],
+                 league=league, winner=None, shootout=None, extra_time=False, venue=None, odds=None)
+
+
+def team(name="Liverpool", stale=False, now=None, next=(), last=()):
+    return Team(id="1", name=name, asked=None, stale=stale, now=now, next=tuple(next), last=tuple(last))
+
+
+def make(**given):
+    calendar = SimpleNamespace(
+        events=lambda first, days, calendar_ids=None, leave_out=frozenset(): [],
+        left_out=lambda: set(), activity_calendars=lambda: {})
+    base = dict(
+        helper=Helper(), ntfy=SimpleNamespace(since=lambda when: []), calendar=calendar,
+        clock=SimpleNamespace(due_by=lambda until: []), journeys=SimpleNamespace(ask=lambda *a, **k: {}),
+        weather=SimpleNamespace(forecast=lambda day: {"success": True, "message": "Sunny."}),
+        football=SimpleNamespace(read=lambda: Reading((), (), False)),
+        news=SimpleNamespace(headlines=lambda: []),
+        usage=SimpleNamespace(summary=lambda: {"daily_limit_pounds": 1.0}, spent_on=lambda day: 0.0),
+        version=lambda: "0.9.22", unclean_since=lambda since: [], pis_away=lambda: [], now=lambda: NOW)
+    base.update(given)
+    return Parts(**base)
+
+
+def test_gather_keeps_order_and_skips_off_parts():
+    parts = make().gather(["news", "weather", "lab", "nova"], SINCE, "0.9.22")
+    assert [part.key for part in parts] == ["lab", "nova", "weather", "news"]
+    assert all(key in PART_ORDER for key in (part.key for part in parts))
+
+
+def test_slow_part_left_out_with_line(monkeypatch):
+    monkeypatch.setattr(article_parts, "PART_WAIT", 0.2)
+    stop = threading.Event()
+    slow = SimpleNamespace(forecast=lambda day: stop.wait(30))
+    try:
+        parts = make(weather=slow).gather(["weather", "news"], SINCE, "")
+    finally:
+        stop.set()
+    assert parts[0] == Part("weather", [], failed="The weather couldn't be had.")
+    assert parts[1].key == "news" and not parts[1].failed
+
+
+def test_failing_part_never_stops_the_rest():
+    def boom(day):
+        raise ValueError("secret words")
+    parts = make(weather=SimpleNamespace(forecast=boom)).gather(["weather", "news"], SINCE, "")
+    assert parts[0].failed == "The weather couldn't be had." and parts[0].facts == []
+    assert parts[1].key == "news"
+
+
+def test_lab_sends_alerts_quoted():
+    helper = Helper(done({"items": [{"what": "Backup sync failed", "state": "still_wrong", "sure": "high"},
+                                    {"what": "Disk full", "state": "put_right", "sure": "medium"}],
+                          "ideas": ["Move the logs", "  "]}))
+    alerts = [alert("Backup", "sync failed"), alert("Disk", "full")]
+    part = make(helper=helper, ntfy=SimpleNamespace(since=lambda when: alerts)).lab(SINCE)
+    assert helper.calls[0][2] == "Backup. sync failed.\nDisk. full."
+    assert "Wednesday" in helper.calls[0][0]
+    assert part.facts == ["Backup sync failed: still wrong (high).", "Disk full: put right (medium).",
+                          "Idea: Move the logs"]
+    assert part.needs_look and part.quoted and part.jobs == ["job1"] and not part.failed
+
+
+def test_lab_with_everything_put_right_needs_no_look():
+    helper = Helper(done({"items": [{"what": "Disk full", "state": "put_right", "sure": "low"}], "ideas": []}))
+    part = make(helper=helper, ntfy=SimpleNamespace(since=lambda when: [alert("Disk")])).lab(SINCE)
+    assert not part.needs_look
+
+
+def test_lab_with_plain_text_answer_uses_say_and_headlines():
+    helper = Helper(done(None, say="One backup failed overnight."))
+    part = make(helper=helper, ntfy=SimpleNamespace(since=lambda when: [alert("Backup late", "x")])).lab(SINCE)
+    assert part.facts == ["One backup failed overnight.", "Backup late"]
+    assert part.needs_look and part.quoted and part.jobs == ["job1"] and not part.failed
+
+
+def test_lab_with_plain_text_answer_and_no_alerts_needs_no_look():
+    part = make(helper=Helper(done(None, say="All quiet."))).lab(SINCE)
+    assert part.facts == ["All quiet."] and not part.needs_look
+
+
+@pytest.mark.parametrize("answer", [None, {"id": "j", "status": "failed", "say": "", "full": "", "items": None}])
+def test_lab_falls_back_to_alerts(answer):
+    sentence = "My helper couldn't be asked, so these are the alerts alone."
+    part = make(helper=Helper(answer), ntfy=SimpleNamespace(since=lambda when: [alert("Backup late")])).lab(SINCE)
+    assert part.facts == ["Backup late"] and part.failed == sentence and part.jobs == []
+    part = make(helper=Helper(answer)).lab(SINCE)
+    assert part.facts == ["No alerts came in."] and part.failed == sentence
+
+
+def test_lab_reused_when_under_an_hour():
+    helper = Helper(done({"items": [], "ideas": []}))
+    kept = Part("lab", ["Kept."], jobs=["old"])
+    parts = make(helper=helper).gather(["lab"], SINCE, "", reuse_lab=kept)
+    assert parts == [kept] and helper.calls == []
+
+
+def test_nova_part_only_when_something_happened():
+    assert make().nova(SINCE, "0.9.22", False).facts == []
+    assert make().nova(SINCE, "0.9.21", False).facts == ["Nova updated to 0.9.22."]
+    assert make(unclean_since=lambda since: ["Nova restarted after a problem."]).nova(
+        SINCE, "0.9.22", False).facts == ["Nova restarted after a problem."]
+    assert make(pis_away=lambda: ["bedroom"]).nova(SINCE, "0.9.22", False).facts == [
+        "The Pi called bedroom isn't connected."]
+    assert make().nova(SINCE, "0.9.22", True).facts == ["Google needs you to sign in again on the settings page."]
+    usage = SimpleNamespace(summary=lambda: {"daily_limit_pounds": 1.0},
+                            spent_on=lambda day: 1.2 if day == TODAY - timedelta(days=1) else 0.0)
+    assert make(usage=usage).nova(SINCE, "0.9.22", False).facts == [
+        "Yesterday Claude cost £1.20, over your £1.00 limit."]
+
+
+def test_coming_up_today_and_tomorrow():
+    events = [{"summary": "Dentist", "start": datetime(2026, 12, 24, 9, 30), "all_day": False},
+              {"summary": "Christmas Eve", "start": date(2026, 12, 24), "all_day": True},
+              {"summary": "Gym", "start": datetime(2026, 12, 25, 7, 0), "all_day": False}]
+    calendar = SimpleNamespace(events=lambda first, days, leave_out=frozenset(): events, left_out=lambda: set())
+    clock = SimpleNamespace(due_by=lambda until: ["7:00 AM alarm"])
+    part, sign_in = make(calendar=calendar, clock=clock).coming_up()
+    assert part.facts == ["Today at 09:30: Dentist.", "Today: Christmas Eve.", "Tomorrow at 07:00: Gym.",
+                          "Due today: 7:00 AM alarm."]
+    assert part.quoted and not sign_in
+
+
+def test_coming_up_says_when_google_needs_a_sign_in():
+    def refuse(*args, **kwargs):
+        raise SignInNeeded("no")
+    calendar = SimpleNamespace(events=refuse, left_out=lambda: set())
+    part, sign_in = make(calendar=calendar).coming_up()
+    assert sign_in and part.failed and part.facts == []
+    parts = make(calendar=calendar).gather(["coming_up", "nova"], SINCE, "0.9.22")
+    assert parts[0].facts == ["Google needs you to sign in again on the settings page."]
+
+
+def test_leaving_only_for_activity_today():
+    asked = []
+
+    def ask(place, mode, leave, day):
+        asked.append((place, mode, leave, day))
+        return {"success": True, "message": "Leave by 08:15."}
+    seen = {"events": [{"summary": "Shift", "start": datetime(2026, 12, 24, 9, 0), "all_day": False}]}
+    calendar = SimpleNamespace(activity_calendars=lambda: {"work": {"id": "w"}},
+                               events=lambda first, days, calendar_ids=None: seen["events"])
+    parts = make(calendar=calendar, journeys=SimpleNamespace(ask=ask))
+    assert parts.leaving().facts == ["Leave by 08:15."]
+    assert asked == [("Work", "driving", True, "2026-12-24")]
+    seen["events"] = []
+    asked.clear()
+    assert parts.leaving().facts == [] and asked == []
+
+
+def test_football_today_and_results_since():
+    local = NOW.astimezone()
+    today_game = match("1", "Liverpool", "Arsenal", local.replace(hour=17, minute=30))
+    result = match("2", "Liverpool", "Arsenal", local - timedelta(hours=10), "post", (2, 1))
+    old = match("3", "Liverpool", "Chelsea", local - timedelta(days=5), "post", (0, 0))
+    football = SimpleNamespace(read=lambda: Reading((
+        team(next=[today_game], last=[result, old]),
+        team("Stale FC", stale=True, next=[match("4", "Stale FC", "Other", local.replace(hour=12))])),
+        (), False))
+    part = make(football=football).football(SINCE)
+    assert part.facts == ["Liverpool play Arsenal at 17:30 (Premier League).",
+                          "Liverpool 2, Arsenal 1, full time (Premier League)."]
+
+
+def test_football_all_stale_says_it_couldnt_be_reached():
+    football = SimpleNamespace(read=lambda: Reading((team(stale=True),), (), False))
+    assert make(football=football).football(SINCE).failed == "The football couldn't be reached."
+
+
+def test_news_headlines_quoted():
+    stories = [Headline("BBC News", "Big thing happens.", "More about it.", None),
+               Headline("BBC News", "Second", "", None)]
+    part = make(news=SimpleNamespace(headlines=lambda: stories)).news()
+    assert part.facts == ["BBC News: Big thing happens. More about it.", "BBC News: Second."]
+    assert part.quoted
