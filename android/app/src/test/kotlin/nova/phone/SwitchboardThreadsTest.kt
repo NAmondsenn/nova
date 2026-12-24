@@ -13,6 +13,7 @@ import nova.phone.talk.Talk
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Rule
@@ -129,11 +130,11 @@ class SwitchboardThreadsTest {
 
     @After fun tidy() {
         // Before the threads are gone, which is an error to whatever still hands something to one.
-        val all = thrown.toList()
+        val first = thrown.peek()
         for (each in threads) each.shutdownNow()
         for (link in links) link.stop()
         server.close()
-        assertEquals(emptyList<Throwable>(), all)
+        if (first != null) throw first
     }
 
     private fun dial(): Socket {
@@ -294,6 +295,7 @@ class SwitchboardThreadsTest {
         }
         val end = System.nanoTime() + 5_000_000_000L
         List(3) { thread(isDaemon = true) { while (System.nanoTime() < end) watched { doAnything() } } }.forEach { it.join() }
+        assertTrue("Only ${links.size} links were made", links.size > 10)
         calm = true
         room.inCall = false
         // The user goes, with all of it stopped.

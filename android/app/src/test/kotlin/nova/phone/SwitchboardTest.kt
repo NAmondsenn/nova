@@ -62,10 +62,7 @@ internal class PretendMouth : Mouth {
 
     /** Everything which is heard has been played to its end. */
     fun finish() {
-        for (id in heard.keys.toList()) {
-            heard -= id
-            onEnded(id, false, 48_000)
-        }
+        for (id in heard.keys) if (heard.remove(id) != null) onEnded(id, false, 48_000)
     }
 }
 

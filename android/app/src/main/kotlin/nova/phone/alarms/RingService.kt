@@ -152,7 +152,7 @@ fun makeChannel(context: Context) {
     context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
 }
 
-/** Says that one ran out in a phone call, where it makes no sound. It stays until it is swiped away. */
+/** Says that one ran out in a phone call, where it makes no sound. It stays until it is tapped or swiped away. */
 fun showMissed(context: Context, alarm: Alarm) {
     val time = DateFormat.getTimeFormat(context).format(Date(alarm.due))
     val what = if (alarm.kind == "alarm") "An alarm" else "A timer"
