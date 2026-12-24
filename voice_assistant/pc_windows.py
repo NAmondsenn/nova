@@ -380,6 +380,7 @@ class _Win32:
             (user32.EnumChildWindows, [HWND, self._each, wintypes.LPARAM], BOOL),
             (user32.IsWindowVisible, [HWND], BOOL),
             (user32.GetWindowTextLengthW, [HWND], ctypes.c_int),
+            (user32.GetWindowTextW, [HWND, wintypes.LPWSTR, ctypes.c_int], ctypes.c_int),
             (user32.GetWindowLongW, [HWND, ctypes.c_int], wintypes.LONG),
             (user32.GetWindow, [HWND, UINT], HWND),
             (user32.GetWindowThreadProcessId, [HWND, ctypes.POINTER(DWORD)], DWORD),
@@ -406,6 +407,8 @@ class _Win32:
             function.argtypes = arguments
             function.restype = result
         self._user32, self._kernel32, self._version, self._dwmapi = user32, kernel32, version, dwmapi
+        # The app each Store app's window was last seen to belong to, as (pid, exe) - see pid.
+        self._framed: Dict[int, Tuple[int, str]] = {}
 
     def _counts(self, hwnd) -> bool:
         """
@@ -453,7 +456,12 @@ class _Win32:
         return pid.value
 
     def pid(self, hwnd) -> int:
-        """The process a window belongs to - for a Store app's, the app's, not its frame host's."""
+        """
+        The process a window belongs to - for a Store app's, the app's, not its frame host's.
+
+        Windows takes a minimised Store app's own window out of its frame, so one hidden is
+        known by whose it was when last seen, or by the app's window of the same title.
+        """
         pid = self._pid_of(hwnd)
         path = self.exe(pid)
         if not path or ntpath.basename(path).lower() != self.FRAME_HOST:
@@ -470,7 +478,32 @@ class _Win32:
             return True
 
         self._user32.EnumChildWindows(hwnd, self._each(each), 0)
-        return inner[0] if inner else pid
+        if not inner:
+            known, exe = self._framed.get(hwnd, (0, ""))
+            if known and self.exe(known) == exe:
+                return known
+            title = self._title(hwnd)
+
+            def same(other, _):
+                try:
+                    if self.window_class(other) == self.CORE_WINDOW and self._title(other) == title:
+                        inner.append(self._pid_of(other))
+                        return False
+                except Exception:
+                    pass
+                return True
+
+            if title:
+                self._user32.EnumWindows(self._each(same), 0)
+        if not inner:
+            return pid
+        self._framed[hwnd] = (inner[0], self.exe(inner[0]) or "")
+        return inner[0]
+
+    def _title(self, hwnd) -> str:
+        buffer = self._ctypes.create_unicode_buffer(256)
+        self._user32.GetWindowTextW(hwnd, buffer, 256)
+        return buffer.value
 
     def thread_of(self, hwnd) -> int:
         return self._user32.GetWindowThreadProcessId(hwnd, None) if hwnd else 0

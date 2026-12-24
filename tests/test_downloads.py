@@ -2143,6 +2143,7 @@ def test_the_album_count_is_the_setting(approving, clock, make_config, monkeypat
     downloads.download("Rumours by Fleetwood Mac", "album", "kitchen")
 
     assert fake.asked == [("Download the album Rumours by Fleetwood Mac (5 albums in 5 minutes)", "kitchen")]
+    assert fake.undone == ["downloaded Rumours by Fleetwood Mac"]
 
 
 def _with_trust_minutes(make_config, monkeypatch, minutes):

@@ -5536,8 +5536,8 @@ def test_an_approval_outcome_is_said_where_it_was_asked_else_sent_to_the_phone(b
     assert kitchen.announced == ["Okay, I won't."] and bedroom.announced == [] and brain.ntfy.sent == []
 
     # With no satellite, the default one says it.
-    brain._say_approval_outcome(None, "No answer, so I haven't.", "Remove 'Dentist'")
-    assert bedroom.announced == ["No answer, so I haven't."]
+    brain._say_approval_outcome(None, "You didn't approve it, so I haven't done it.", "Remove 'Dentist'")
+    assert bedroom.announced == ["You didn't approve it, so I haven't done it."]
 
     # Not said to the end, it goes to the phone, titled by what it is and saying what it was about:
     # "Okay, I won't." under "Nova" on a lock screen said nothing.
@@ -5552,10 +5552,10 @@ def test_an_approval_outcome_is_said_where_it_was_asked_else_sent_to_the_phone(b
     kitchen.announce = fail
     brain._say_approval_outcome("kitchen", "Okay, I won't.", "Download Blue")
     # Asked from a satellite which isn't connected, the default doesn't say it in its place.
-    brain._say_approval_outcome("study", "No answer, so I haven't.", "Download Blue")
+    brain._say_approval_outcome("study", "You didn't approve it, so I haven't done it.", "Download Blue")
     assert brain.ntfy.sent[1:] == [("phone", "Approval", "\"Download Blue\": Okay, I won't."),
-                                   ("phone", "Approval", "\"Download Blue\": No answer, so I haven't.")]
-    assert bedroom.announced == ["No answer, so I haven't."]
+                                   ("phone", "Approval", "\"Download Blue\": You didn't approve it, so I haven't done it.")]
+    assert bedroom.announced == ["You didn't approve it, so I haven't done it."]
 
     # With no phone topic either, it's only logged - never raising, and never naming what was done.
     brain.ntfy.phone = ""

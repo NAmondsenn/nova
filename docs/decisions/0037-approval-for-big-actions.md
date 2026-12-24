@@ -13,7 +13,7 @@
    - *A passkey everywhere, the PC included:* one mechanism, but a browser window at the PC is clunkier than Hello's own prompt.
 4. **Asked everywhere at once.** The phone always gets a notification; the PC, if it is connected and may approve, shows a Hello prompt at the same moment. The first answer counts and the other is withdrawn (the PC's prompt cancelled; the phone's page says "Already answered."). The Mac's Touch ID joins the same way when the Mac satellite exists.
 5. **One approval lasts five minutes** and covers any big action asked in that time, on any device.
-6. **The words, exactly.** "That needs your OK. Check your phone." (or "Check your phone or the PC." when the PC can answer, or "Check the PC." when only it can); "Okay, I won't." after a refusal; "No answer, so I haven't." on a timeout; "That needs your OK, but there's no way to give it yet. Add a passkey on Nova's settings page." when nothing can approve; the notification's title "Approve?"; the phone page's "Already answered.".
+6. **The words, exactly.** "That needs your OK. Check your phone." (or "Check your phone or the PC." when the PC can answer, or "Check the PC." when only it can); "Okay, I won't." after a refusal; "No answer, so I haven't." on a timeout (since 24 December 2026 it names what wasn't done, as two minutes on it made no sense: "You didn't approve it, so I haven't removed Dentist."); "That needs your OK, but there's no way to give it yet. Add a passkey on Nova's settings page." when nothing can approve; the notification's title "Approve?"; the phone page's "Already answered.".
 
 **What was built.**
 

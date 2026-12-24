@@ -1339,7 +1339,7 @@ def test_a_routine_step_removing_an_event_asks_first():
 
         def find_removal(self, search, day=None, at=None, following=False, calendar=None, today=None, now=None):
             return Removal("Remove 'Gym', Mon 23 Nov 08:00", lambda: self.removed.append(search) or {
-                "success": True, "message": "Removed Gym, Monday at 8 AM."})
+                "success": True, "message": "Removed Gym, Monday at 8 AM."}, "removed Gym")
 
     calendar = RemovingCalendar()
     approvals = FakeApprovals("wait")
@@ -1348,6 +1348,7 @@ def test_a_routine_step_removing_an_event_asks_first():
     routine = {"name": "Rest day", "phrases": ["rest day"], "steps": ["cancel the gym"]}
     reply = _conversation(llm=llm, actions=actions, routines=FakeRoutines(routine)).handle("rest day")
     assert approvals.asked == [("Remove 'Gym', Mon 23 Nov 08:00", "kitchen")]
+    assert approvals.undone == ["removed Gym"]
     assert calendar.removed == []
     assert pending_said(["your phone"]) in reply.say + reply.shown
 

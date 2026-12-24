@@ -7,6 +7,7 @@ This page takes a Raspberry Pi from a new card to a satellite that answers its w
 - [The brain](brain.md) running, with its settings page open on your phone or laptop.
 - A Raspberry Pi with Raspberry Pi OS (64-bit). A Raspberry Pi 5 is what is promised to work.
 - A USB speaker and a USB microphone, or one USB device that is both, such as a speakerphone. Plug them in before you start. The Pi's own HDMI and headphone outputs are not used.
+  - The author's Pi uses a Veetop omnidirectional USB microphone, and a UGREEN USB sound adapter into Edifier R1280DBs speakers. Other USB ones should work too, but these are the ones known to.
 - A name for the Pi in lower-case letters, digits and hyphens, such as `kitchen`, given when you write its card. It is the name Nova knows this satellite by.
 - [Tailscale](tailscale.md) installed and signed in on the Pi, in the same account as the brain, with key expiry switched off for it.
 

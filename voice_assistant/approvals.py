@@ -52,7 +52,8 @@ NOT_CONNECTED = ("That needs your OK, but the computer you approve on isn't conn
 CANT_ASK = ("Nova can't reach your phone or a computer you approve on to ask. Set the phone's ntfy "
             "topic under Notifications, or wake the computer first.")
 REFUSED_SAID = "Okay, I won't."
-TIMED_OUT_SAID = "No answer, so I haven't."
+# Said minutes after he asked, so it names what wasn't done - see gate's undone.
+TIMED_OUT_SAID = "You didn't approve it, so I haven't {}."
 # Said when the phone was the only way asked and its notification never went: nothing could
 # answer, so the request ends at once, not done, rather than waiting out the minutes.
 UNREACHED_SAID = "I couldn't reach your phone to ask, so I haven't."
@@ -421,7 +422,7 @@ class Approvals:
 
     def gate(self, description: str, do: Callable[[], Dict], satellite: Optional[str],
              done: Optional[Callable[[Dict], None]] = None,
-             ended: Optional[Callable[[str], None]] = None) -> Dict:
+             ended: Optional[Callable[[str], None]] = None, undone: str = "done it") -> Dict:
         """Runs a big action once it's approved, without holding up whoever asked.
 
         Args:
@@ -431,6 +432,7 @@ class Approvals:
             done: Given do's reply, once it has run after waiting, e.g. to keep it for "undo that".
             ended: Given what to tell Claude of how it ended, one of ENDED_NOTES, once it has after
                 waiting - before it's said, so the user's answer to it is sent with it.
+            undone: What it wasn't, said when nobody answers: "removed Dentist".
 
         Returns:
             do's reply at once when the trust window is open; a refusal when there's no
@@ -444,12 +446,13 @@ class Approvals:
             return {"success": False, "message": self._no_way_said()}
         if request.outcome == "stopped":
             return {"success": False, "message": STOPPED_SAID}
-        threading.Thread(target=self._carry_out, args=(request, do, satellite, done, ended), name="approval-wait",
-                         daemon=True).start()
+        threading.Thread(target=self._carry_out, args=(request, do, satellite, done, ended, undone),
+                         name="approval-wait", daemon=True).start()
         return {"success": True, "message": pending_said(request.asked)}
 
     def _carry_out(self, request: Request, do: Callable[[], Dict], satellite: Optional[str],
-                   done: Optional[Callable[[Dict], None]], ended: Optional[Callable[[str], None]] = None):
+                   done: Optional[Callable[[Dict], None]], ended: Optional[Callable[[str], None]] = None,
+                   undone: str = "done it"):
         """Waits for the request, then does the action or says why not."""
         outcome = self.wait(request)
         if outcome == "approved":
@@ -467,7 +470,7 @@ class Approvals:
         elif outcome == "refused":
             message = REFUSED_SAID
         elif outcome == "timeout":
-            message = TIMED_OUT_SAID
+            message = TIMED_OUT_SAID.format(undone)
         elif outcome == "unreached":
             message = UNREACHED_SAID
         else:

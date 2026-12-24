@@ -160,27 +160,28 @@ def _swept(frequencies: np.ndarray, attack: float, ring: Optional[float], releas
 
 # The chime which stands in for "Okay.", many times a day: short, soft, and nothing to
 # tire of. It mustn't be taken for the two rising notes of the microphone coming on (C5
-# to G5) or of Nova listening (E5 to B5).
+# to G5) or of Nova listening (E5 to B5). Each holds its sound long enough to be heard over
+# a room: ones which died away in a twentieth of a second were missed, however high their peak.
 
 def _success_bell() -> np.ndarray:
-    track = _track(0.53)
-    _lay(track, 0.01, _note(A5, 0.5, _PLAIN, ring=0.085, release=0.06))
+    track = _track(0.75)
+    _lay(track, 0.01, _note(A5, 0.72, _PLAIN, ring=0.2, release=0.08))
     return track
 
 
 def _success_step() -> np.ndarray:
-    track = _track(0.53)
-    _lay(track, 0.01, _note(C6, 0.075, _PLAIN, ring=0.085))
-    _lay(track, 0.085, _note(E6, 0.42, _PLAIN, ring=0.075, release=0.06))
+    track = _track(0.75)
+    _lay(track, 0.01, _note(C6, 0.1, _PLAIN, ring=0.25))
+    _lay(track, 0.105, _note(E6, 0.62, _PLAIN, ring=0.15, release=0.08))
     return track
 
 
 def _success_drop() -> np.ndarray:
-    track = _track(0.53)
-    # The pitch climbs a fifth, from A5 to E6, in its first 45 thousandths of a second.
-    time = np.arange(int(round(0.16 * RATE))) / RATE
-    frequencies = A5 * (E6 / A5) ** np.minimum(time / 0.045, 1.0)
-    _lay(track, 0.01, _swept(frequencies, attack=0.003, ring=0.03, release=0.03))
+    track = _track(0.75)
+    # The pitch climbs a fifth, from A5 to E6, in its first 70 thousandths of a second.
+    time = np.arange(int(round(0.2 * RATE))) / RATE
+    frequencies = A5 * (E6 / A5) ** np.minimum(time / 0.07, 1.0)
+    _lay(track, 0.01, _swept(frequencies, attack=0.003, ring=None, release=0.12))
     return track
 
 
@@ -332,11 +333,11 @@ class Sound(NamedTuple):
 
 # The lengths and loudnesses are those of the files these replace (sounds/ as it was on
 # 17 December 2026, measured with loudness() below), so each plays for as long and as loud
-# as before at the volumes already set - but for the chime for done, made louder since. A
-# short sound's loudness is taken over its loudest eighth of a second, which is about how
-# long the ear takes to judge one; the alarm's over three seconds, a burst of it. The alarm
-# in use faded in and out: its loudest burst measured -19.4 dB and its middle ones about
-# -20.7, and its candidates are between the two all through.
+# as before at the volumes already set - but for the chime for done, made longer and
+# louder since. A short sound's loudness is taken over its loudest eighth of a second,
+# which is about how long the ear takes to judge one; the alarm's over three seconds, a
+# burst of it. The alarm in use faded in and out: its loudest burst measured -19.4 dB and
+# its middle ones about -20.7, and its candidates are between the two all through.
 SOUNDS: Dict[str, Sound] = {
     "alarm_sound": Sound(
         "What an alarm rings with, in bursts of three seconds which grow from quiet to full.",
@@ -379,10 +380,10 @@ SOUNDS: Dict[str, Sound] = {
     "success_chime": Sound(
         'Stands in for "Okay." when something was done.',
         "It is heard many times a day. Play it ten times over: does it still sit well?",
-        # 4.5 dB over the one it replaces, which was hard to hear: as loud as an announcement's sound.
-        0.53, -13.0, 0.125, (
+        # 10 dB over the one it replaces, which was hard to hear, and as loud as the bell can be.
+        0.75, -7.2, 0.125, (
             Candidate("a", _success_bell,
-                      "One soft bell note which dies away in half a second.",
+                      "One soft bell note which dies away in three quarters of a second.",
                       "One note is the least there is to tire of, many times a day."),
             Candidate("b", _success_step,
                       "Two quick high notes, the second a step up: a small ta-da.",
@@ -390,7 +391,7 @@ SOUNDS: Dict[str, Sound] = {
                       "the microphone coming on, so the two aren't mixed up."),
             Candidate("c", _success_drop,
                       "A drop of water: one short blip which slides upwards, with no ring.",
-                      "The shortest and driest, over in a tenth of a second."),
+                      "The shortest and driest, over in a fifth of a second."),
         )),
     "timer_beep": Sound(
         "What a timer with no name rings with, before Nova says which timer it is.",

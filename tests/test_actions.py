@@ -1291,7 +1291,7 @@ class RecordingChangeCalendar:
         def run():
             self.removed.append(name)
             return {"success": True, "message": f"Removed {name}.", "undo": self._undo}
-        return Removal(f"Remove '{name}', Thu 26 Nov 15:00", run)
+        return Removal(f"Remove '{name}', Thu 26 Nov 15:00", run, f"removed {name}")
 
     def change(self, search, day=None, at=None, start=None, end=None, summary=None, following=False, calendar=None,
                today=None, now=None):
@@ -4555,7 +4555,7 @@ def test_update_nova_asks_his_ok_first():
     calls, approvals = [], FakeApprovals("wait")
     executor = ActionExecutor(updater=_updater(calls), approvals=approvals, satellite="kitchen")
     result = executor.execute(Action("update_nova"))
-    assert approvals.asked == [("Update Nova on every machine", "kitchen")]
+    assert approvals.asked == [("Update Nova on every machine", "kitchen")] and approvals.undone == ["updated"]
     assert (result.ok, result.say) == (True, pending_said(["your phone"]))
     # Nothing starts while it waits; once approved, what the update says is what is said.
     assert calls == []
