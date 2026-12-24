@@ -132,7 +132,10 @@ class Talk(
         settle()
     }
 
-    /** The brain was reached, or can't be. */
+    /**
+     * The brain was reached, or can't be. Each loss has to be told, even of a link which is about to
+     * be replaced by another, as it may be all which closes the microphone.
+     */
     fun linked(yes: Boolean) {
         up = yes
         if (yes) {
