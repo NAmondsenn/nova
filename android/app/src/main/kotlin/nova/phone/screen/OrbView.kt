@@ -47,8 +47,12 @@ class OrbView(context: Context) : View(context) {
         ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(1 - grey / GREYS.toFloat()) })
     }
 
-    // When it was last drawn, or 0 if it hasn't been since it was last out of sight.
+    // When it was last drawn, or 0 if it hasn't been since it was last out of sight or kept still.
     private var last = 0L
+
+    // The phone's animations can be turned off and on with the app in front, and an orb which is still asks for
+    // no frame of its own. Android may call this from any thread, and holds on to it too weakly to be its only holder.
+    private val animations = ValueAnimator.DurationScaleChangeListener { postInvalidate() }
 
     /** What Nova is doing. */
     var face = Face.IDLE
@@ -67,6 +71,16 @@ class OrbView(context: Context) : View(context) {
     /** TalkBack says that it is a button, after its words. */
     override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        ValueAnimator.registerDurationScaleChangeListener(animations)
+    }
+
+    override fun onDetachedFromWindow() {
+        ValueAnimator.unregisterDurationScaleChangeListener(animations)
+        super.onDetachedFromWindow()
+    }
+
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)
         last = 0
@@ -78,7 +92,7 @@ class OrbView(context: Context) : View(context) {
         val moving = ValueAnimator.areAnimatorsEnabled()
         // As it comes into sight it is at once what it is to be, as nobody has seen what it was before.
         if (moving && last != 0L) orb.move(face, (now - last) / 1000.0) else orb.settle(face)
-        last = now
+        last = if (moving) now else 0L
 
         val whole = canvas.save()
         val grey = (orb.grey * GREYS).roundToInt()
