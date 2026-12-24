@@ -1473,7 +1473,7 @@ def test_the_away_report_is_sent_on_connecting(brain, make, tmp_path):
                              "media_controls": False, "opens": False, "system_volume": False,
                              "approves": False, "conversations": True, "fresh": True, "slept": False,
                              "wake_word": "Hey Nova", "wake_stand_in": False, "checks_voice": True,
-                             "feishin": False, "version": None, "updates": False, "update_format": None}]
+                             "feishin": False, "app": None, "version": None, "updates": False, "update_format": None}]
 
 
 def test_the_satellite_says_what_its_wake_word_really_is(brain, make, monkeypatch):

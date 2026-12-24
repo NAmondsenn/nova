@@ -255,7 +255,7 @@ def test_the_link_connects_and_reports_it(brain, make):
                              "saves_notes": False, "media_controls": False, "opens": False,
                              "system_volume": False, "approves": False, "conversations": False,
                              "fresh": True, "slept": False, "wake_word": None, "wake_stand_in": False,
-                             "checks_voice": None, "feishin": False, "version": None, "updates": False,
+                             "checks_voice": None, "feishin": False, "app": None, "version": None, "updates": False,
                              "update_format": None}]
 
 
