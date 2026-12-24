@@ -332,11 +332,11 @@ class Sound(NamedTuple):
 
 # The lengths and loudnesses are those of the files these replace (sounds/ as it was on
 # 17 December 2026, measured with loudness() below), so each plays for as long and as loud
-# as before at the volumes already set. A short sound's loudness is taken over its loudest
-# eighth of a second, which is about how long the ear takes to judge one; the alarm's over
-# three seconds, a burst of it. The alarm in use faded in and out: its loudest burst
-# measured -19.4 dB and its middle ones about -20.7, and its candidates are between the
-# two all through.
+# as before at the volumes already set - but for the chime for done, made louder since. A
+# short sound's loudness is taken over its loudest eighth of a second, which is about how
+# long the ear takes to judge one; the alarm's over three seconds, a burst of it. The alarm
+# in use faded in and out: its loudest burst measured -19.4 dB and its middle ones about
+# -20.7, and its candidates are between the two all through.
 SOUNDS: Dict[str, Sound] = {
     "alarm_sound": Sound(
         "What an alarm rings with, in bursts of three seconds which grow from quiet to full.",
@@ -379,7 +379,8 @@ SOUNDS: Dict[str, Sound] = {
     "success_chime": Sound(
         'Stands in for "Okay." when something was done.',
         "It is heard many times a day. Play it ten times over: does it still sit well?",
-        0.53, -17.5, 0.125, (
+        # 4.5 dB over the one it replaces, which was hard to hear: as loud as an announcement's sound.
+        0.53, -13.0, 0.125, (
             Candidate("a", _success_bell,
                       "One soft bell note which dies away in half a second.",
                       "One note is the least there is to tire of, many times a day."),
