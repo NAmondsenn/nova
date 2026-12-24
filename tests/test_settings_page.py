@@ -6691,10 +6691,18 @@ def _kept(day, text):
             "lab": {"raw": "RAW-LAB-FACTS"}, "lab_at": 1_799_999_000}
 
 
-def test_article_api_needs_password(served):
+def test_article_api_needs_password(npm):
+    npm.brain.article = SimpleNamespace(store=SimpleNamespace(all=lambda: [_kept("2026-12-24", "Today.")]))
+    for path in ("/article", "/article.js", "/article.css"):
+        assert _through_npm(npm, path)[0] == 200, path
+    status, _, body = _through_npm(npm, "/api/article")
+    assert (status, json.loads(body)) == (401, {"success": False, "message": "Log in first."})
+    _, token = _log_in(npm)
+    status, _, body = _through_npm(npm, "/api/article", cookie=token)
+    assert status == 200 and [each["day"] for each in json.loads(body)["articles"]] == ["2026-12-24"]
     # Through Tailscale as someone not let in, or not through it at all.
-    assert _ask(served, "/api/article", login="Someone@github")[0] == 403
-    assert _ask(served, "/api/article", login=None)[0] == 403
+    assert _ask(npm, "/api/article", login="someone@else.com")[0] == 403
+    assert _ask(npm, "/api/article", login=None)[0] == 403
 
 
 def test_article_api_lists_newest_first_without_raw_lab(served):
