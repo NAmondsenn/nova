@@ -71,7 +71,7 @@ class Talk(
         var stopped = false
     }
 
-    // Null until the link has first said.
+    // Null until the link has first said, and again from quit until the next one says.
     private var up: Boolean? = null
 
     // The recording being sent. The microphone is open while there is one, and at no other time.
@@ -161,6 +161,13 @@ class Talk(
      * conversation at the brain. A tap after it waits for the next link.
      */
     fun quit() {
+        // Something the brain said before it knew would otherwise start things up again.
+        if (up == true) up = null
+        turn = false
+        conversing = false
+        thinking = false
+        callShown = null
+        endAll()
     }
 
     /** The brain sent a message. A field which is missing or makes no sense has it passed over, as the brain may be newer. */
