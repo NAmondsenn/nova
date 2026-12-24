@@ -472,6 +472,13 @@ class Helper:
                 with suppress(Exception):
                     response.close()
 
+    def _limits(self) -> Dict:
+        """The job and day limits, set in pounds, as dollars at the rate as it is now."""
+        limits = self._settings() or {}
+        rate = limits.get("pounds_per_dollar") or 1
+        return {"job_usd": round(limits.get("job_limit", 0.8) / rate, 4),
+                "day_usd": round(limits.get("day_limit", 4) / rate, 4)}
+
     def _exchange(self, what: str, job: _Job) -> Tuple[str, int, Dict]:
         """
         Makes one request for a job its caller has taken: to "send" it, again if need be, as the
@@ -487,13 +494,9 @@ class Helper:
         if what == "stop":
             path += "/stop"
         elif sending:
-            limits = self._settings() or {}
-            rate = limits.get("pounds_per_dollar") or 1
             path, body = "/v1/jobs", {
                 "id": job.id, "job": job.job, "about": job.about, "background": job.background, "kind": job.kind,
-                "from": job.satellite or "",
-                "limits": {"job_usd": round(limits.get("job_limit", 0.8) / rate, 4),
-                           "day_usd": round(limits.get("day_limit", 4) / rate, 4)}}
+                "from": job.satellite or "", "limits": self._limits()}
         try:
             status, data = self._request(method, path, body)
         except (_Never, _Maybe) as error:
@@ -630,13 +633,8 @@ class Helper:
             if "quoted" not in self._takes:
                 return None
             id = uuid.uuid4().hex
-            limits = self._settings() or {}
-            rate = limits.get("pounds_per_dollar") or 1
             body = {"id": id, "job": _text(job)[:MOST_JOB], "about": one_line(about, MOST_ABOUT), "background": "",
-                    "kind": "look", "from": ARTICLE_FROM,
-                    "limits": {"job_usd": round(limits.get("job_limit", 0.8) / rate, 4),
-                               "day_usd": round(limits.get("day_limit", 4) / rate, 4)},
-                    "quoted": "", "answer": "items"}
+                    "kind": "look", "from": ARTICLE_FROM, "limits": self._limits(), "quoted": "", "answer": "items"}
             # requests escapes every non-ASCII character, up to 12 bytes each, so the room left is counted so.
             room = MOST_BODY - len(json.dumps(body))
             kept = []
@@ -651,7 +649,7 @@ class Helper:
             if status not in (200, 201) or not isinstance(data, dict) or not isinstance(data.get("job"), dict):
                 return None
             while True:
-                if self._clock() - started >= wait:
+                if self._closing.is_set() or self._clock() - started >= wait:
                     # Not left running at the helper: asked to stop once, and no more is done about it.
                     with suppress(_Never, _Maybe):
                         self._request("POST", f"/v1/jobs/{id}/stop")

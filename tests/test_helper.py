@@ -2687,3 +2687,11 @@ def test_ask_quietly_none_on_first_call_when_about_has_no_takes(tmp_path, server
     assert fresh.ask_quietly("look", "lab", "x", 60) is None
     assert server.posts() == []
     fresh.close()
+
+
+def test_ask_quietly_stops_looking_once_closed(helper, server):
+    takes_quoted(helper, server)
+    server.in_get = lambda id: helper.close()
+    assert helper.ask_quietly("look", "lab", "x", 10_000) is None
+    gets = [call for call in server.calls if call["method"] == "GET" and call["path"].startswith("/v1/jobs/")]
+    assert len(gets) == 1 and len(stops(server)) == 1
