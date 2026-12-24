@@ -79,14 +79,15 @@ internal fun part(wav: Wav, start: Double, length: Double?): ByteArray {
     return ByteArray(count * 2) { wav.pcm[(from * 2 + it) % (samples * 2)] }
 }
 
-/** What Android is told a [kind] of sound is, which settles whose volume it has. */
-internal fun usageOf(kind: String) = AudioAttributes.USAGE_ASSISTANT
-
 /**
- * The phone's speaker, or whatever is connected to it. Everything but [onEnded] is for one thread.
- * [attributes] is what Android is told the sound is, which settles whose volume it has.
+ * What Android is told a [kind] of sound is, which settles whose volume it has. An assistant's voice
+ * has that of music and videos, which may be turned right down for the night. An announcement goes off
+ * by itself, a timer or an alarm most of all, so it has the alarms' own.
  */
-class PhoneMouth(context: Context, private val attributes: AudioAttributes = VOICE) : Mouth {
+internal fun usageOf(kind: String) = if (kind == "announcement") AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_ASSISTANT
+
+/** The phone's speaker, or whatever is connected to it. Everything but [onEnded] is for one thread. */
+class PhoneMouth(context: Context) : Mouth {
     private val assets = context.assets
     private val voices = ConcurrentHashMap<String, Voice>()
 
@@ -94,14 +95,14 @@ class PhoneMouth(context: Context, private val attributes: AudioAttributes = VOI
 
     override fun sound(id: String, name: String, kind: String, volume: Float, start: Double, length: Double?): Boolean {
         val wav = load(name) ?: return false
-        if (!begin(id, wav.rate, 1, volume, paused = false)) return false
+        if (!begin(id, kind, wav.rate, 1, volume, paused = false)) return false
         add(id, part(wav, start, length))
         end(id)
         return true
     }
 
     override fun stream(id: String, kind: String, rate: Int, channels: Int, volume: Float, paused: Boolean) {
-        if (!begin(id, rate, channels, volume, paused)) onEnded(id, false, 0)
+        if (!begin(id, kind, rate, channels, volume, paused)) onEnded(id, false, 0)
     }
 
     override fun add(id: String, pcm: ByteArray) { voices[id]?.add(pcm) }
@@ -118,8 +119,8 @@ class PhoneMouth(context: Context, private val attributes: AudioAttributes = VOI
         null
     }
 
-    private fun begin(id: String, rate: Int, channels: Int, volume: Float, paused: Boolean): Boolean {
-        val track = makeTrack(rate, channels) ?: return false
+    private fun begin(id: String, kind: String, rate: Int, channels: Int, volume: Float, paused: Boolean): Boolean {
+        val track = makeTrack(if (usageOf(kind) == AudioAttributes.USAGE_ALARM) ALARM else VOICE, rate, channels) ?: return false
         val voice = Voice(track, volume, paused)
         voices[id] = voice
         thread(name = "mouth-$id") {
@@ -131,7 +132,7 @@ class PhoneMouth(context: Context, private val attributes: AudioAttributes = VOI
         return true
     }
 
-    private fun makeTrack(rate: Int, channels: Int): AudioTrack? {
+    private fun makeTrack(attributes: AudioAttributes, rate: Int, channels: Int): AudioTrack? {
         val layout = if (channels == 2) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO
         val smallest = AudioTrack.getMinBufferSize(rate, layout, AudioFormat.ENCODING_PCM_16BIT)
         var made: AudioTrack? = null
@@ -155,11 +156,11 @@ class PhoneMouth(context: Context, private val attributes: AudioAttributes = VOI
     }
 
     companion object {
-        /** An assistant speaking, as nearly all of Nova's sound is. */
+        /** An assistant speaking. */
         val VOICE: AudioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
 
-        /** A timer or an alarm the phone rings by itself, at the phone's alarm volume, which its silent mode leaves alone. */
+        /** What goes off by itself, which the phone's silent mode leaves alone too. */
         val ALARM: AudioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
     }

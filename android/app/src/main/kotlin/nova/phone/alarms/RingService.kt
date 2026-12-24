@@ -25,13 +25,16 @@ private const val CHANNEL = "alarms"
 private const val RINGING = 1
 private const val MISSED = 2
 
-/** Longer than it can last, so that the phone goes to sleep again whatever goes wrong. */
-private const val AWAKE_LIMIT = RING_LIMIT + 60_000L
+/**
+ * Longer than one can last, so that the phone goes to sleep again whatever goes wrong: the brain gives
+ * an alarm up after a quarter of an hour, and a conversation may hold each round of it back for a minute.
+ */
+private const val AWAKE_LIMIT = 30 * 60_000L
 
 /**
  * Keeps the app going and the phone awake from when a timer comes due until the [Ringer] has nothing
- * left to do, and shows what rings. The Ringer decides everything, and is told from here that the
- * phone's alarm has gone off.
+ * left to do, whether the brain rings it or the phone, and shows what rings, with a way to stop it. The
+ * Ringer decides everything, and is told from here that the phone's alarm has gone off.
  */
 class RingService : Service() {
     private val nova get() = application as NovaApp
@@ -39,8 +42,8 @@ class RingService : Service() {
     // The number of the last start, so that stopping can't undo one which is on its way.
     private var started = 0
 
-    // What the notification says.
-    private var shown = RingState.NOTHING
+    // What rings, as the notification has it, or null while it says that the brain is being looked for.
+    private var shown: String? = null
 
     override fun onBind(intent: Intent?) = null
 
@@ -52,7 +55,7 @@ class RingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         started = startId
         nova.awake.acquire(AWAKE_LIMIT)
-        shown = nova.ringer.state
+        shown = whatRings()
         // First, and at every start, or Android ends the app.
         startForeground(RINGING, notification(shown), ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
         nova.ringer.goneOff()
@@ -65,19 +68,27 @@ class RingService : Service() {
         nova.awake.release()
     }
 
-    private fun show() {
-        val state = nova.ringer.state
-        when {
-            state == RingState.NOTHING -> stopSelf(started)
-            state == RingState.TELLING -> stopForeground(STOP_FOREGROUND_REMOVE)
-            // A wait is over before Android shows its notification, so that only ever takes the place of a ring's.
-            state != shown && maxOf(state, shown) >= RingState.TIMER -> post(this, RINGING, notification(state))
-        }
-        shown = state
+    private fun whatRings() = when (nova.ringer.state) {
+        RingState.ALARM, RingState.BRAINS_ALARM -> "Alarm"
+        RingState.TIMER, RingState.BRAINS_TIMER -> "Timer"
+        RingState.WAITING, RingState.TELLING, RingState.NOTHING -> null
     }
 
-    private fun notification(state: RingState): Notification {
-        if (state < RingState.TIMER) {
+    private fun show() {
+        when (nova.ringer.state) {
+            RingState.NOTHING -> stopSelf(started)
+            RingState.TELLING -> stopForeground(STOP_FOREGROUND_REMOVE)
+            // Only as it changes, as Android brings it up over the screen each time.
+            else -> {
+                val rings = whatRings()
+                if (rings != shown) post(this, RINGING, notification(rings))
+                shown = rings
+            }
+        }
+    }
+
+    private fun notification(rings: String?): Notification {
+        if (rings == null) {
             return Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
                 .setContentTitle("Looking for Nova").setOnlyAlertOnce(true)
                 // Android holds it back for about ten seconds, by when the brain rings or the phone does.
@@ -85,7 +96,7 @@ class RingService : Service() {
         }
         val stop = broadcast(this, STOP)
         return Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle(if (state == RingState.ALARM) "Alarm" else "Timer")
+            .setContentTitle(rings)
             .setCategory(Notification.CATEGORY_ALARM)
             // All of it over the lock screen, with its button.
             .setVisibility(Notification.VISIBILITY_PUBLIC)

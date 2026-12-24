@@ -93,17 +93,17 @@ class AlarmCopy(private val file: File, private val now: () -> Long) {
     fun next(except: Set<String> = emptySet()): Long? =
         entries.filter { it.id !in rung && it.id !in except && now() <= it.due + GRACE }.minOfOrNull { it.due }
 
-    /** One has started to ring. */
+    /** One has started to ring here. The brain's latest may be without it, as one it only knows it missed. */
     fun rang(alarm: Alarm) {
-        if (alarm !in entries) return
         rung += alarm.id
         rang += alarm.id
         going.getOrPut(alarm.id) { Going(alarm, now()) }
         save()
     }
 
-    /** The user has stopped one which rang. */
+    /** The user has stopped one, whether it rang here or the brain rang it. */
     fun dismissed(id: String) {
+        rung += id
         dismissed += id
         going -= id
         save()

@@ -31,7 +31,7 @@ class NovaApp : Application() {
         val thread = Handler(HandlerThread("ringer").apply { start() }.looper)
         ringer = Ringer(
             AlarmCopy(File(filesDir, "alarms.json"), System::currentTimeMillis),
-            PhoneMouth(this, PhoneMouth.ALARM), PhoneRoom(this, PhoneMouth.ALARM),
+            PhoneMouth(this), PhoneRoom(this, PhoneMouth.ALARM),
             now = System::currentTimeMillis, running = SystemClock::elapsedRealtime,
             later = { wait, what -> thread.postDelayed(what, wait) }, wakeAt = { wakeAt(this, it) },
             // Nothing makes a link yet, so whatever comes due rings from here.
