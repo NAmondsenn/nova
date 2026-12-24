@@ -48,6 +48,9 @@ class Places(val middle: Float, val scale: Float, val words: Float)
  * They are as far down as in the picture. Words which have no room there, as when they are large and
  * the window is low, stand as much higher as they need, and the orb with them. The orb is smaller than
  * its full size only where it would reach the words or the sides.
+ *
+ * In a window only about 300 dp high, four lines in the largest letters begin as high as the gear, which may
+ * then be over the end of one. That is left so: narrower they would be more lines, and go out at the top.
  */
 fun placesFor(width: Float, height: Float, bar: Float, words: Float): Places {
     val top = min(height * WORDS / PICTURE, height - bar - EDGE - words)
@@ -110,7 +113,10 @@ class Stage(context: Context) : ViewGroup(context) {
         setMeasuredDimension(width, height)
         // The same on both sides, whichever the camera is on, or the words wouldn't be under the orb.
         val side = max(bars.left, bars.right) + px(EDGE)
-        words.measure(exactly(max(0, width - 2 * side)), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        // No wider than they are themselves, as they take a tap: one on the black beside them isn't meant for
+        // Nova. With no words there is no width, but still the height of a line, so the orb stays where it is.
+        words.measure(MeasureSpec.makeMeasureSpec(max(0, width - 2 * side), MeasureSpec.AT_MOST),
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
         gear.measure(exactly(px(TOUCH)), exactly(px(TOUCH)))
         places = placesFor(dp(width), dp(height), dp(bars.bottom), dp(words.measuredHeight))
         orb.measure(exactly(px(ORB * places.scale)), exactly(px(ORB * places.scale)))
