@@ -52,7 +52,6 @@ class NovaApp : Application() {
         makeTalkChannel(this)
         accounts = Accounts(File(filesDir, "account.json"), ::phoneKey)
         // The Switchboard says what runs on each of these.
-        val own = worker("switchboard")
         val sender = worker("sender")
         val app = packageManager.getPackageInfo(packageName, 0).longVersionCode.toInt()
         switchboard = Switchboard(
@@ -60,7 +59,8 @@ class NovaApp : Application() {
             makeLine = { account, onMessage, onState ->
                 Link({ dial(account.address) }, Hello(account.name, Build.MODEL, app), account.password, onMessage, onState)
             },
-            running = SystemClock::elapsedRealtime, later = own, talkLater = worker("talk"), sender = { sender(0, it) },
+            load = accounts::load, running = SystemClock::elapsedRealtime,
+            later = worker("switchboard"), talkLater = worker("talk"), sender = { sender(0, it) },
             mayListen = { checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED },
             startService = ::startTalkService, stopService = { onTalkOver() },
         )
@@ -69,8 +69,6 @@ class NovaApp : Application() {
             PhoneMouth(this), PhoneRoom(this, PhoneMouth.ALARM), now = System::currentTimeMillis,
             ringerLater = worker("ringer"), wakeAt = { wakeAt(this, it) }, onMissed = { showMissed(this, it) },
             onRing = { onRing() })
-        // First of all on that thread, which can wait for Android's keystore.
-        own(0) { switchboard.use(accounts.load()) }
         ringer.set()
         watchAddresses(this, switchboard.whereabouts::moved)
         watchNetwork(this, switchboard::network)

@@ -8,11 +8,11 @@ data class Look(val face: Face, val words: String)
 
 /**
  * What the screen shows for Talk's [face], and [link], which is what the link last said, or null while
- * there is none. [added] is false once it is known that the phone is none of Nova's satellites, [stops]
- * is whether a tap would stop a ring, and [refused] whether the user has said no to the microphone.
+ * there is none. [stops] is whether a tap would stop a ring, and [refused] whether the user has said no
+ * to the microphone.
  */
-fun lookFor(face: Face, link: LinkState?, added: Boolean, stops: Boolean, refused: Boolean): Look {
-    val stranger = !added || link == LinkState.UNKNOWN_NAME || link == LinkState.WRONG_PASSWORD
+fun lookFor(face: Face, link: LinkState?, added: Added, stops: Boolean, refused: Boolean): Look {
+    val stranger = added == Added.NO || link == LinkState.UNKNOWN_NAME || link == LinkState.WRONG_PASSWORD
     val shown = when {
         face == Face.IDLE && stranger -> Face.NO_LINK
         // Talk shows this from when the last link was dropped. It is only true once the next one has

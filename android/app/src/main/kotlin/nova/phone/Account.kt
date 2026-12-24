@@ -24,6 +24,17 @@ class Account(val address: String, val name: String, val password: String) {
     override fun toString() = "An account"
 }
 
+/** Whether the phone has been added to Nova. */
+enum class Added {
+    /** That hasn't been read yet, which it is a moment after the app has started. */
+    UNREAD,
+    NO,
+    YES,
+
+    /** It has been, but the account can't be read for now. */
+    UNREADABLE,
+}
+
 private const val CIPHER = "AES/GCM/NoPadding"
 
 /** How long what each password is sealed with anew is, in bytes, and how long the proof that it wasn't changed, in bits. */

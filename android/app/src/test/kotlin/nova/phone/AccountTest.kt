@@ -50,17 +50,23 @@ class AccountTest {
         assertEquals(listOf("account.json"), folder.root.list()!!.toList())
     }
 
-    @Test fun `one which can't be read is as none`() {
+    @Test fun `one whose key is gone for good is as none`() {
         accounts().save(account)
+        // Android's keystore gives a new one then.
         assertNull(accounts(newKey()).load())
-        assertNull(Accounts(file) { throw KeyStoreException("The key is gone") }.load())
+    }
+
+    @Test fun `one which can't be read for now is an error, not none, and is there afterwards`() {
+        accounts().save(account)
+        assertThrows(KeyStoreException::class.java) { Accounts(file) { throw KeyStoreException("Busy") }.load() }
+        assertSaved("brain.example", "phone", PASSWORD)
         val whole = file.readText()
         for (damaged in listOf("", "{}", "[]", whole.dropLast(20),
             whole.replace("\"phone\"", "\"\""), whole.replace("\"name\"", "\"other\""),
             """{"address": "brain.example", "name": "phone", "password": "not base64"}""",
             """{"address": "brain.example", "name": "phone", "password": "AAAA"}""")) {
             file.writeText(damaged)
-            assertNull(damaged, accounts().load())
+            assertThrows(damaged, Exception::class.java) { accounts().load() }
         }
         file.writeText(whole)
         assertSaved("brain.example", "phone", PASSWORD)

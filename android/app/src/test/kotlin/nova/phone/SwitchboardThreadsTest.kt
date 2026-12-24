@@ -29,6 +29,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.milliseconds
@@ -106,7 +107,7 @@ class SwitchboardThreadsTest {
                     longestWait = 50.milliseconds)
                     .also { links.add(it) }
             },
-            running = running, later = worker("switchboard"), talkLater = worker("talk"), sender = { sender(0, it) },
+            load = { Account("brain.example", "phone", PASSWORD) }, running = running, later = worker("switchboard"), talkLater = worker("talk"), sender = { sender(0, it) },
             mayListen = { true },
             startService = {
                 service = true
@@ -117,7 +118,6 @@ class SwitchboardThreadsTest {
         switchboard.join(ear, voice, room, AlarmCopy(File(folder.root, "alarms.json"), System::currentTimeMillis),
             PretendMouth(), PretendRoom(), System::currentTimeMillis, ringerLater = worker("ringer"), wakeAt = {},
             onMissed = {}, onRing = {})
-        switchboard.use(Account("brain.example", "phone", PASSWORD))
     }
 
     @After fun tidy() {
@@ -126,7 +126,8 @@ class SwitchboardThreadsTest {
         for (each in threads) each.shutdownNow()
         for (link in links) link.stop()
         server.close()
-        if (first != null) throw first
+        // Where it was thrown is said first, as GitHub shows only the first few lines.
+        if (first != null) throw AssertionError("With the seed $seed: ${first.stackTraceToString()}")
     }
 
     private fun dial(): Socket {
@@ -217,24 +218,33 @@ class SwitchboardThreadsTest {
         assertEquals("""["alarm-1@1"]""", away.fields.getJSONArray("dismissed").toString())
     }
 
+    // What everything at once is chosen by: put the number a failure gives here, and the same is chosen again.
+    private val seed = Random.nextLong()
+    private val choosers = AtomicInteger()
+
+    /** Chooses for one thread, as what several take from the same one depends on which comes first. */
+    private fun chooser() = Random(seed + choosers.incrementAndGet())
+
     // Whether the brain has stopped saying things by itself.
     @Volatile private var calm = false
 
     /** A brain which says anything at any time, and answers what has to be answered. */
     private fun sayAnything(phone: Phone) {
+        val chance = chooser()
+        val answers = chooser()
         thread(isDaemon = true) {
             try {
                 while (!calm) {
-                    when (Random.nextInt(9)) {
-                        0 -> phone.say("listen", "recording" to "listen-1", "open" to Random.nextBoolean())
+                    Thread.sleep(1)
+                    when (chance.nextInt(8)) {
+                        0 -> phone.say("listen", "recording" to "listen-1", "open" to chance.nextBoolean())
                         1 -> phone.say("stop_listening")
-                        2 -> phone.say("conversation", "on" to Random.nextBoolean())
+                        2 -> phone.say("conversation", "on" to chance.nextBoolean())
                         3 -> phone.say("allow", "kind" to "announcement")
                         4 -> phone.ring()
                         5 -> phone.say("play_stream", "id" to "72", "rate" to 22050, "kind" to "reply")
                         6 -> phone.say("state", "app" to mapOf("home_network" to "192.168.1.0/24"))
-                        7 -> phone.sayCopy("alarm-${Random.nextInt(3)}@1")
-                        else -> Thread.sleep(2)
+                        7 -> phone.sayCopy("alarm-${chance.nextInt(3)}@1")
                     }
                 }
             } catch (e: IOException) {
@@ -245,7 +255,7 @@ class SwitchboardThreadsTest {
             try {
                 while (true) {
                     if (phone.read().type != "away") continue
-                    if (calm) phone.sayCopy() else phone.sayCopy("alarm-${Random.nextInt(3)}@1")
+                    if (calm) phone.sayCopy() else phone.sayCopy("alarm-${answers.nextInt(3)}@1")
                     phone.say("away_settled")
                 }
             } catch (e: IOException) {
@@ -255,27 +265,29 @@ class SwitchboardThreadsTest {
     }
 
     /** What the user, the phone and Android may do at any moment, on whichever thread. */
-    private fun doAnything() {
-        when (Random.nextInt(12)) {
-            0 -> switchboard.front(Random.nextBoolean())
-            1 -> switchboard.network("network ${Random.nextInt(2)}", setOf(Random.nextInt(2)))
+    private fun doAnything(chance: Random) {
+        when (chance.nextInt(11)) {
+            0 -> switchboard.front(chance.nextBoolean())
+            1 -> switchboard.network("network ${chance.nextInt(2)}", setOf(chance.nextInt(2)))
             2 -> switchboard.tap {}
             3 -> switchboard.quit()
             4 -> ringer.goneOff()
             5 -> ringer.dismiss()
             6 -> ringer.set()
-            7 -> switchboard.whereabouts.moved(listOf(InetAddress.getByName("192.168.${Random.nextInt(1, 3)}.5")))
+            7 -> switchboard.whereabouts.moved(listOf(InetAddress.getByName("192.168.${chance.nextInt(1, 3)}.5")))
             8 -> ear.open?.invoke(ByteArray(3200))
             9 -> voice.finish()
             10 -> {
-                room.inCall = Random.nextInt(4) == 0
+                room.inCall = chance.nextInt(4) == 0
                 room.onChanged()
             }
-            else -> Thread.sleep(2)
         }
     }
 
     @Test fun `with everything happening at once nothing waits for ever, and nothing is left running`() {
+        println("With the seed $seed")
+        // Before the brain has any, so that these have the same ones each time.
+        val chances = List(3) { chooser() }
         thread(isDaemon = true) {
             while (!server.isClosed) {
                 try {
@@ -286,15 +298,23 @@ class SwitchboardThreadsTest {
             }
         }
         val end = System.nanoTime() + 5_000_000_000L
-        List(3) { thread(isDaemon = true) { while (System.nanoTime() < end) watched { doAnything() } } }.forEach { it.join() }
-        assertTrue("Only ${links.size} links were made", links.size > 10)
+        val all = chances.map { chance ->
+            thread(isDaemon = true) {
+                while (System.nanoTime() < end) {
+                    Thread.sleep(1)
+                    watched { doAnything(chance) }
+                }
+            }
+        }
+        for (one in all) one.join()
+        assertTrue("With the seed $seed only ${links.size} links were made", links.size > 10)
         calm = true
         room.inCall = false
         // The user goes, with all of it stopped.
         switchboard.front(false)
         ringer.dismiss()
         switchboard.quit()
-        waitFor("the microphone, the ring, the service and the link to be gone", seconds = 45) {
+        waitFor("with the seed $seed, for the microphone, the ring, the service and the link to be gone", seconds = 45) {
             ear.open == null && ringer.state == RingState.NOTHING && !service && !switchboard.linked &&
                 links.all { it.state == LinkState.STOPPED }
         }

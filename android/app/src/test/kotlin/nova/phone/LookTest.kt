@@ -9,7 +9,8 @@ private const val STRANGER = "Nova doesn't know this phone. Add it again in sett
 
 class LookTest {
     private fun look(
-        face: Face, link: LinkState? = LinkState.CONNECTED, added: Boolean = true, stops: Boolean = false, refused: Boolean = false,
+        face: Face, link: LinkState? = LinkState.CONNECTED, added: Added = Added.YES,
+        stops: Boolean = false, refused: Boolean = false,
     ) = lookFor(face, link, added, stops, refused)
 
     @Test fun `each face has its words`() {
@@ -21,11 +22,19 @@ class LookTest {
 
     @Test fun `the brain is only out of reach once it has been tried`() {
         for (link in listOf(null, LinkState.CONNECTING)) assertEquals(Look(Face.IDLE, "Tap to talk"), look(Face.NO_LINK, link))
+        assertEquals(Look(Face.IDLE, "Tap to talk"), look(Face.IDLE, link = null, added = Added.UNREAD))
+    }
+
+    @Test fun `it is out of reach too while the account can't be read, which isn't to be added again`() {
+        for (face in listOf(Face.IDLE, Face.NO_LINK)) {
+            assertEquals(Look(Face.NO_LINK, "Can't reach Nova"), look(face, link = null, added = Added.UNREADABLE))
+        }
+        assertEquals(Look(Face.THINKING, ""), look(Face.THINKING, link = null, added = Added.UNREADABLE))
     }
 
     @Test fun `a phone which Nova doesn't know says so, unless something goes on`() {
         for (face in listOf(Face.IDLE, Face.NO_LINK)) {
-            assertEquals(Look(Face.NO_LINK, STRANGER), look(face, link = null, added = false))
+            assertEquals(Look(Face.NO_LINK, STRANGER), look(face, link = null, added = Added.NO))
             for (link in listOf(LinkState.UNKNOWN_NAME, LinkState.WRONG_PASSWORD)) {
                 assertEquals(Look(Face.NO_LINK, STRANGER), look(face, link))
             }
@@ -38,7 +47,7 @@ class LookTest {
         for (face in Face.entries) assertEquals("Tap to stop", look(face, stops = true).words)
         // Nova may be speaking all the same.
         assertEquals(Face.SPEAKING, look(Face.SPEAKING, stops = true).face)
-        assertEquals("Tap to stop", look(Face.IDLE, link = null, added = false, stops = true, refused = true).words)
+        assertEquals("Tap to stop", look(Face.IDLE, link = null, added = Added.NO, stops = true, refused = true).words)
     }
 
     @Test fun `a refused microphone is said while nothing goes on`() {
@@ -47,6 +56,6 @@ class LookTest {
         assertEquals(Look(Face.NO_LINK, refused), look(Face.NO_LINK, LinkState.NO_ANSWER, refused = true))
         assertEquals("", look(Face.SPEAKING, refused = true).words)
         // Until it has been added there is nobody to talk to anyway.
-        assertEquals(STRANGER, look(Face.IDLE, added = false, refused = true).words)
+        assertEquals(STRANGER, look(Face.IDLE, added = Added.NO, refused = true).words)
     }
 }

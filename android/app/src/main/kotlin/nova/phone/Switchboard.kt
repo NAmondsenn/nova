@@ -48,7 +48,9 @@ private const val MARGIN = 100L
  * - Talk has no lock. It may wait for the Ringer's, which is only ever held for as long as it takes to
  *   save a small file or start a sound.
  *
- * [makeLine] makes a link which isn't started yet, from an account and what it is to call back.
+ * [makeLine] makes a link which isn't started yet, from an account and what it is to call back. [load]
+ * reads the account, on the switchboard's own thread: null if there is none, and it throws if that can't
+ * be told for now.
  * [running] is a clock which goes on while the phone sleeps, where [later] and [talkLater] may not.
  * [mayListen] is whether the microphone is allowed, [startService] starts what lets the app be heard
  * and hear once it is no longer in front, or says false if Android won't have it, and [stopService]
@@ -56,6 +58,7 @@ private const val MARGIN = 100L
  */
 class Switchboard(
     private val makeLine: (Account, (Message) -> Unit, (LinkState) -> Unit) -> Line,
+    private val load: () -> Account?,
     private val running: () -> Long,
     private val later: (Long, () -> Unit) -> Unit,
     private val talkLater: (Long, () -> Unit) -> Unit,
@@ -86,9 +89,6 @@ class Switchboard(
     // Held by the sender from its look at whether the connection is still there until it has written to it.
     private val sending = ReentrantLock()
 
-    // Whether the phone is none of Nova's satellites yet, once that is known.
-    @Volatile private var unknown = false
-
     // From here to the next blank line, for the switchboard's own thread alone.
     private var line: Line? = null
     private var account: Account? = null
@@ -109,6 +109,10 @@ class Switchboard(
     private var face = Face.IDLE
     private var refused = false
 
+    /** Whether the phone has been added to Nova, from any thread. As it turns out not to have been, [look] changes too. */
+    @Volatile var added = Added.UNREAD
+        private set
+
     /** Whether the service is to run, which it looks at as it starts. Only changed on Talk's thread. */
     @Volatile var serving = false
         private set
@@ -123,7 +127,7 @@ class Switchboard(
     /**
      * Makes the three which this joins, each with what it needs of the others. It is called once, as the
      * app starts and before anything else here, by the app and by the tests alike, so that nothing can be
-     * joined in the one and not in the other.
+     * joined in the one and not in the other. The account is read first of all.
      *
      * [ear], [voice] and [room] are Talk's. [bell], [bellsRoom], [now], [ringerLater], [wakeAt] and
      * [onMissed] are the Ringer's, with [alarms], and [onRing] is called as its state changes, from any
@@ -144,14 +148,14 @@ class Switchboard(
         }
         whereabouts = Whereabouts { home -> send(up, "at_home", mapOf("home" to home)) }
         talk = Talk(::send, ear, voice, room, ::onTalk, onFace = { face = it }, onBusy = ::talkBusy)
+        event { have(load()) }
     }
 
     // From the app and its screen
 
-    /** The account to use from now on, or null if there is none. A link is made afresh with it. */
-    fun use(new: Account?) = event {
-        account = new
-        unknown = new == null
+    /** The account to use from now on, which has been saved. A link is made afresh with it. */
+    fun use(new: Account) = event {
+        have(new)
         drop()
     }
 
@@ -187,7 +191,7 @@ class Switchboard(
     fun tap(ask: (Boolean) -> Unit) = onTalk {
         when {
             tapStops() -> ringer.dismiss()
-            unknown -> {}
+            added == Added.NO -> {}
             !mayListen() -> ask(refused)
             // Before the microphone is opened, as Android closes it to an app which is no longer in front
             // and has no such service. One which can't be started has the user gone already.
@@ -260,6 +264,11 @@ class Switchboard(
     }
 
     // Whether there is a link, on the switchboard's own thread
+
+    private fun have(new: Account?) {
+        account = new
+        added = if (new == null) Added.NO else Added.YES
+    }
 
     /** Something has changed which may bear on whether there is to be a link. */
     private fun event(what: () -> Unit) = later(0) {
@@ -388,5 +397,5 @@ class Switchboard(
         onLook()
     }
 
-    private fun lookNow() = lookFor(face, state, added = !unknown, stops = tapStops(), refused = refused && !mayListen())
+    private fun lookNow() = lookFor(face, state, added, stops = tapStops(), refused = refused && !mayListen())
 }
