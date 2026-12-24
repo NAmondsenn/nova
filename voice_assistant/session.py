@@ -3119,7 +3119,8 @@ class Session:
             volume = self.volume.get("general")
         # Never over an announcement begun in a gap of a conversation here - see _say.
         self._announcement_over()
-        self._wait_for(self.speaker.play_file(self._sound_file(name), volume=volume))
+        self._wait_for(self.speaker.play_file(self._sound_file(name),
+                                              volume=sounds.volume_of(name, volume, self.brain.config)))
 
     def _sound_file(self, name: str) -> str:
         """Where one of Nova's sounds is, as the one chosen in the settings - see sounds.py."""
@@ -3563,7 +3564,8 @@ class Session:
                 return False
             self._last_hearing = self.speaker.play_file(
                 str(self.brain.sounds_folder / sounds.file_of(name, option)),
-                volume=self.volume.get(sounds.CHOICES[name].volume), length=HEAR_SECONDS)
+                volume=sounds.volume_of(name, self.volume.get(sounds.CHOICES[name].volume), self.brain.config),
+                length=HEAR_SECONDS)
             return True
 
     def _busy_to_hear(self) -> bool:

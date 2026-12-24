@@ -2734,6 +2734,20 @@ def test_each_sound_plays_as_chosen_in_the_settings(brain, connect, make_session
         "alarm_sound.b.wav", "success_chime.c.wav", "volume_beep.b.wav", "listening.wav"]
 
 
+def test_the_chime_for_done_plays_as_much_louder_as_its_set_and_hear_it_does_too(brain, connect, make_session):
+    satellite, pi = connect()
+    session = make_session(satellite)
+    session.volume.set("general", 40)
+    brain.config.apply({("sounds", "chime_loudness"): 150})
+    # As a reply plays it, and at the volume it's played at otherwise.
+    session._play_sound("success_chime.wav", volume=session.volume.get("general"))
+    session._play_sound("success_chime.wav")
+    session._play_sound("listening.wav")
+    assert session.hear_sound("success_chime.wav", "drop of water")
+    assert wait_for(lambda: len(pi.messages("play_sound")) == 4)
+    assert [message["volume"] for message in pi.messages("play_sound")] == pytest.approx([0.6, 0.6, 0.4, 0.6])
+
+
 def test_a_sound_is_heard_from_the_page_before_its_saved_unless_nova_is_busy(brain, connect, make_session):
     satellite, pi = connect()
     session = make_session(satellite)

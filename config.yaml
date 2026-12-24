@@ -462,6 +462,9 @@ sounds:
   announcement_sound: "climbing bells"
   # The chime for done: "soft bell", "two quick notes" or "drop of water".
   chime_sound: "soft bell"
+  # How loud the chime for done is, in percent of Nova's volume, from 50 to 200. It never
+  # plays past full volume.
+  chime_loudness: 100
   # Played at a volume just set: "plain beep", "two pips" or "wooden note".
   volume_sound: "plain beep"
   # How much "turn it up" or "down" changes the volume, in percentage points, from 1 to 50.

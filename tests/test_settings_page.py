@@ -2564,6 +2564,17 @@ def test_the_five_sounds_are_chosen_on_the_page_and_used_straight_away(files):
     assert not page.save_settings({"sounds.alarm_sound": "a brass band"}, LOGIN)["success"]
 
 
+def test_how_loud_the_chime_is_sits_under_its_choice_and_is_kept_from_50_to_200(files):
+    page = _page()
+    rows = page.state()["settings"]
+    at = [row["key"] for row in rows].index("sounds.chime_loudness")
+    assert rows[at - 1]["key"] == "sounds.chime_sound"
+    assert (rows[at]["value"], rows[at]["used"]) == (100, NOW)
+    assert page.save_settings({"sounds.chime_loudness": 200}, LOGIN)["success"]
+    for wrong in (49, 201, "loud"):
+        assert not page.save_settings({"sounds.chime_loudness": wrong}, LOGIN)["success"]
+
+
 def test_longest_request_is_on_the_page_from_5_to_30(files):
     page = _page()
     (shown,) = [setting for setting in page.state()["settings"] if setting["key"] == "thresholds.recording_timeout"]
@@ -3048,6 +3059,8 @@ def test_what_a_label_alone_doesnt_say_is_a_help_line_of_its_own_and_not_in_brac
                                 "Sends each song's artist and title to Deezer and LRCLIB"),
         "computer.home_network": ("Home network, for telling when a computer is away", "Blank for the brain's own"),
         "thresholds.voice_check": ("How sure Nova must be it's your voice", "0 for no check"),
+        "sounds.chime_loudness": ("Loudness of the chime for done, in percent of Nova's volume",
+                                  "100 for the same; save a change before you press Hear it"),
         "settings_page.address": ("This page's address", "For links in notifications and the computer apps' menu"),
         "news.sites": ("Sites searched for a topic's news, separated by commas",
                        "Blank for any site; some, such as the BBC, don't allow it"),

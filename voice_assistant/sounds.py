@@ -54,6 +54,21 @@ def chosen(name: str, config) -> str:
     return name if choice is None else file_of(name, config.section("sounds").get(choice.setting))
 
 
+def volume_of(name: str, volume: float, config) -> float:
+    """
+    How loud a sound plays - as Nova's volume says, but for the chime for done, which
+    `sounds.chime_loudness` makes a percentage of that, and never more than full.
+
+    Args:
+        name: The sound's own name, e.g. "success_chime.wav".
+        volume: The volume it plays at, from 0 to 1.
+        config: The settings, read as it's played so a save is used at once.
+    """
+    if name != "success_chime.wav":
+        return volume
+    return min(1.0, volume * config.section("sounds").get("chime_loudness", 100) / 100)
+
+
 def of_setting(setting) -> Optional[str]:
     """The name of the sound a setting chooses, e.g. "alarm_sound.wav" for "alarm_sound", or None."""
     return next((name for name, choice in CHOICES.items() if choice.setting == setting), None)

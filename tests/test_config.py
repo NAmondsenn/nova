@@ -398,6 +398,7 @@ IN_AND_OUT = {
     ("conversation", "idle_minutes"): ([1, 30, 5, 2.5], [0.9, 0.5, 31, True, 0]),
     ("conversation", "dip_level"): ([0.1, 0.8, 0.3], [0.09, 0.81, 1, True, 0]),
     ("conversation", "history_exchanges"): ([20, 300, 100], [19, 301, 100.5, True, 0]),
+    ("sounds", "chime_loudness"): ([50, 100, 200], [49, 201, 99.5, True, 0]),
     ("mqtt", "host"): (["192.168.1.20", "ha.local", ""], ["http://ha.local", "ha local"]),
     ("mqtt", "port"): ([1, 1883, 65535], [0, 65536, 1883.5]),
     ("satellite", "press_port"): ([1024, 10401, 65535], [1023, 65536, 10401.5, True, "10401"]),
