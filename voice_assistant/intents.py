@@ -435,6 +435,7 @@ class LocalIntents:
     def __init__(self, clock=None, ntfy=None, home=None, activities: Optional[Callable[[], Dict[str, str]]] = None,
                  wake_word: str = DEFAULT_WAKE_WORD, football: Optional[Callable[[], List[str]]] = None,
                  names_satellite: Optional[Callable[[str], bool]] = None, computer: Optional[ComputerHooks] = None,
+                 names_computer: Optional[Callable[[str], bool]] = None,
                  find_my_names: Optional[Callable[[], List[str]]] = None,
                  rang_lately: Optional[Callable[[], bool]] = None,
                  conversation: Optional[OpenConversation] = None, satellite: Optional[str] = None,
@@ -459,6 +460,9 @@ class LocalIntents:
             wake_word: The wake word, e.g. "Hey Nova" - its last word, run into a command
                 said in the same breath ("Novopause."), is taken off it, and so are the
                 words before that ("Hey Novopause.").
+            names_computer: Says whether some words name a satellite which could be a computer, which a phone is
+                not - Brain.names_computer. Opening, closing and searching take only those as where. Without it,
+                any satellite named counts, as names_satellite says.
             names_satellite: Says whether some words name a satellite - Brain.names_satellite.
                 Without it, "play it on my Pi" and the like are left to Claude, as there's no
                 telling "the PC" from "the next song".
@@ -487,6 +491,7 @@ class LocalIntents:
         self.activities = activities
         self.football = football
         self.names_satellite = names_satellite
+        self.names_computer = names_computer or names_satellite
         self.computer = computer
         self.find_my_names = find_my_names
         self.rang_lately = rang_lately
@@ -1249,9 +1254,13 @@ class LocalIntents:
             they're part of what: "search for pizza on deliveroo" is all one search.
         """
         what, where = found[name], found["where"]
-        if where and not (self.names_satellite is not None and self.names_satellite(where)):
+        if where and not self._names_a_computer(where):
             return f"{what} on {where}", None
         return what, where
+
+    def _names_a_computer(self, where: str) -> bool:
+        """Whether some words name a satellite which could be a computer: opening, closing and searching take no other."""
+        return self.names_computer is not None and self.names_computer(where)
 
     @staticmethod
     def _computer_action(tool: str, params: Dict, where: Optional[str]) -> Dict:
@@ -1263,7 +1272,7 @@ class LocalIntents:
         # Only a web address said with its dots, as the speech recogniser wrote it.
         sites = [site for site in DOMAIN.findall(self._said.lower()) if _tidied(site) == found["site"]]
         where = found["where"]
-        if not sites or (where and not (self.names_satellite is not None and self.names_satellite(where))):
+        if not sites or (where and not self._names_a_computer(where)):
             return None
         site = sites[0]
         # His app of the same name wins: "go to youtube.com" opens his YouTube app, but "go to google.com"
@@ -1309,7 +1318,7 @@ class LocalIntents:
             return None
         where = found["where"]
         if where:
-            if self.names_satellite is None or not self.names_satellite(where):
+            if not self._names_a_computer(where):
                 return None
         elif not self.computer.at_pc():
             return None

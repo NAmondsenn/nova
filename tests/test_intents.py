@@ -1135,6 +1135,25 @@ def _computer(text, at_pc=True, somewhere=True, **brain):
     return None if result is None else result["actions"]
 
 
+@pytest.mark.parametrize("text", ["Google how to take a screenshot on my phone.", "Search for pizza on my phone.",
+                                  "Open the calculator on my phone.", "Close the calculator on my phone.",
+                                  "Hide the calculator on my phone.", "Close this on my phone.",
+                                  "Go to bbc.co.uk on my phone."])
+def test_a_phone_satellite_changes_nothing_of_opening_closing_or_searching(text):
+    # "My phone" names a satellite once one is added, but not one which could be a computer, so each phrase is
+    # handled exactly as it is with no phone.
+    hooks = ComputerHooks.for_satellite(ComputerBrain(), "pc")
+
+    def handled(names_satellite, names_computer):
+        found = LocalIntents(home=HOME, names_satellite=names_satellite, names_computer=names_computer,
+                             computer=hooks).match(text)
+        return None if found is None else found["actions"]
+
+    without = handled(SATELLITE_WORDS.__contains__, None)
+    with_phone = handled((SATELLITE_WORDS | {"my phone"}).__contains__, SATELLITE_WORDS.__contains__)
+    assert with_phone == without
+
+
 def _not_computers(actions):
     """Whether actions, or None, have nothing opened, closed or searched on a computer."""
     return actions is None or all(not action.tool.endswith(("_on_computer", "_web_page")) for action in actions)

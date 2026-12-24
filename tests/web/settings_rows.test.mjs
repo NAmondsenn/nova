@@ -1205,26 +1205,37 @@ test("a satellite's row says what machine it is, if it says, and whether it save
                "false true true false false");
 });
 
-test("a phone's row is called Phone, is tapped to talk, and has no shortcut, ready sound, music or app names", async () => {
-  const phone = { name: "phone", connected: true, default: false, travels: false, machine: "phone", called: [],
-                  saves_notes: false, push_to_talk: true, shortcut: "", opens: false, music_in_offered: false };
-  const shown = page({ state: { ...STATE, satellites: [phone, ...MACHINES_SEEN], satellite: "phone" } });
+test("a phone's row is called Your phone, is tapped to talk, and has no shortcut, ready sound, music or app names", async () => {
+  // As the brain sends a phone it has heard from, and a computer pressed to talk beside it.
+  const phone = { name: "phone", spoken: "your phone", connected: true, default: false, travels: false, machine: "phone",
+                  called: [], saves_notes: false, push_to_talk: true, shortcut: "", opens: false, music_in_offered: false };
+  const pc = { ...MACHINES_SEEN[1], push_to_talk: true, shortcut: "ctrl+alt+n" };
+  const shown = page({ state: { ...STATE, satellites: [phone, pc], satellite: "phone" } });
   await shown.context.load();
   const row = satelliteRow(shown, "phone");
-  assert.equal(headOf(row), "Phone");
+  assert.equal(headOf(row), "Your phone");
   assert.equal(badgesOf(row).join("|"), "tap to talk");
   const labels = row.querySelectorAll("label").map((one) => one.textContent);
   assert.equal(labels.some((words) => /^(Shortcut to listen|Sound when it's ready|Play music in|Apps also called)/.test(words)),
                false);
   assert.equal(shortcutBox(row), undefined);
-  // The computers keep the badge and the shortcut box they had, and the Pi its ready sound.
-  assert.equal(badgesOf(satelliteRow(shown, "pc")).join("|"), "PC");
-  assert.equal(labels.length > 0, true);
-  assert.equal(readySwitch(satelliteRow(shown, "pc")) !== undefined, true);
+  // The computer keeps the badge, the shortcut box and the ready sound it had.
+  const pcRow = satelliteRow(shown, "pc");
+  assert.equal(badgesOf(pcRow).join("|"), "PC|push-to-talk");
+  assert.equal(shortcutBox(pcRow).value, "ctrl+alt+n");
+  assert.equal(readySwitch(pcRow) !== undefined, true);
   // Waiting is a tap, not a press of a key, and there is nothing to mute.
   assert.equal(detailsOf(row)[0], "Waiting for a tap");
   assert.equal(shown.node("doing").textContent, "Waiting for a tap");
-  assert.equal(shown.node("mute-detail").textContent, "Phone only listens when you tap it, so there's nothing to mute");
+  assert.equal(shown.node("mute-detail").textContent, "Your phone only listens when you tap it, so there's nothing to mute");
+});
+
+test("a phone not heard from yet is only called Phone", async () => {
+  const phone = { name: "phone", connected: false, default: false, travels: false, machine: "phone", called: [],
+                  saves_notes: false, push_to_talk: true };
+  const shown = page({ state: { ...STATE, satellites: [phone], satellite: "phone" } });
+  await shown.context.load();
+  assert.equal(headOf(satelliteRow(shown, "phone")), "Phone");
 });
 
 test("a satellite's row says the wake word it listens for, and a stand-in says why and what to do", async () => {

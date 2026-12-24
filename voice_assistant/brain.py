@@ -1093,6 +1093,22 @@ class Brain:
             logger.warning(f"Couldn't read the satellites to find whether one was named: {e}")
             return False
 
+    def names_computer(self, said: str) -> bool:
+        """
+        Args:
+            said: Words which may name a satellite which opens things, e.g. "the PC".
+
+        Returns:
+            Whether they name one which is not a phone, as a phone is no computer to open, close or
+            search on. False if the satellites can't be read, as for names_satellite.
+        """
+        try:
+            satellites = self._named_satellites()
+            return any(satellites[name][0] != "phone" for name in satellite_names.matching(said, satellites))
+        except (OSError, ValueError) as e:
+            logger.warning(f"Couldn't read the satellites to find whether a computer was named: {e}")
+            return False
+
     def spoken_name(self, name: str) -> str:
         """
         Args:

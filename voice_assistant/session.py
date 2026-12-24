@@ -623,6 +623,7 @@ class Session:
                                     activities=brain.calendar.activity_words if brain.calendar else None,
                                     football=brain.football.known_as if brain.football else None,
                                     wake_word=self.wake_word, names_satellite=brain.names_satellite,
+                                    names_computer=lambda said: brain.names_computer(said),
                                     computer=ComputerHooks.for_satellite(brain, satellite.name),
                                     find_my_names=self.home.find_my_names if self.home else None,
                                     rang_lately=lambda: bool(brain.find_my_rang.lately()),
@@ -848,13 +849,18 @@ class Session:
         """
         try:
             name = self.satellite.name
-            kind = "push-to-talk" if self.brain.rooms.push_to_talk(name) else "wake word"
-            device = f"{self.brain.spoken_name(name)} ({kind})"
+            def told(each: str) -> str:
+                # Said to Claude, not to the user, so "your phone" is the user's.
+                return self.brain.spoken_name(each).replace("your phone", "the user's phone")
+
+            phone = self.brain.rooms.machine(name) == "phone"
+            kind = "tap to talk" if phone else "push-to-talk" if self.brain.rooms.push_to_talk(name) else "wake word"
+            device = f"{told(name)} ({kind})"
             if self._typing:
                 here = f"The user typed this in Home Assistant's Ask Nova box, and the reply is said through {device}."
             else:
                 here = f"You're speaking through {device}."
-            others = [self.brain.spoken_name(other) for other in self.brain.room_of(name) if other != name]
+            others = [told(other) for other in self.brain.room_of(name) if other != name]
             if others:
                 here += f" Also in this room: {', '.join(others)}."
             return here

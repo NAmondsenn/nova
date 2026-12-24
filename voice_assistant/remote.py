@@ -927,7 +927,7 @@ class RemoteSatellite:
                 know it ignores it.
             app: What its app needs - {"shortcut": str, "page": str, "mic_mute_minutes": int} - or
                 None to leave it as it is. Only a push-to-talk satellite is given it, and one
-                which doesn't know it ignores it.
+                which doesn't know it ignores it. A phone's has just "page" and "home_network".
             usual_wake_confidence: How sure it must usually be that it heard its wake word,
                 beside wake_confidence, which is higher while something plays in its room -
                 for it to log a wake which only the higher one dropped. None to send none,

@@ -656,6 +656,14 @@ def test_find_satellite_ambiguous_among_three_says_which(named, passwords):
     assert named.find_satellite("computer") == (None, "Which one: the PC, the Mac or Study PC?")
 
 
+def test_a_phone_is_a_satellite_but_not_a_computer(named, passwords):
+    passwords.add("phone", "the-phones-password")
+    named.rooms.seen("phone", True, "phone")
+    assert named.names_satellite("my phone") and not named.names_computer("my phone")
+    assert named.names_computer("the PC") and named.names_computer("the computer")
+    assert not named.names_computer("the kitchen")
+
+
 def test_find_satellite_none_lists_them(named, passwords):
     passwords.remove("mac")
     assert named.find_satellite("the phone") == (None, "You don't have a satellite called the phone. There's the Pi and the PC.")

@@ -103,7 +103,8 @@ and what the brain sends a satellite:
             and where on its screen to show Nova's orb, and how big),
             "app"?: {"shortcut": ..., "page": ..., "mic_mute_minutes": ..., "home_network": ...,
             "feishin"?: ...}  (a
-            push-to-talk satellite only: the keys its app listens on as "ctrl+alt+n", "" for none; the
+            push-to-talk satellite only. A phone is given just "page" and "home_network", and the rest
+            is for a computer: the keys its app listens on as "ctrl+alt+n", "" for none; the
             settings page's address, "" for none; how long its microphone stays muted; the home
             network as whereabouts.parse reads it, "192.168.1.0/24,10.0.0.0/8", "" for none known; and
             feishin, true when this satellite is set to play its music in Feishin - see

@@ -5731,6 +5731,18 @@ def test_the_device_is_said_with_its_kind_and_the_others_in_its_room(brain, make
     assert session._here() == "You're speaking through Nathaniel's PC (push-to-talk). Also in this room: the bedroom Pi."
 
 
+def test_a_phone_is_said_to_claude_as_the_users_phone_and_tapped_to_talk(brain, make_session, connect):
+    session = make_session(connect(name="phone")[0])
+    brain.spoken_name = {"phone": "your phone", "home-assistant": "the bedroom Pi"}.get
+    brain.rooms.seen("phone", True, "phone")
+    brain.room_of = lambda name: ["phone", "home-assistant"]
+    assert session._here() == "You're speaking through the user's phone (tap to talk). Also in this room: the bedroom Pi."
+    # And as another in the room of the Pi it is speaking through.
+    pi = make_session(connect(name="home-assistant")[0])
+    brain.room_of = lambda name: ["home-assistant", "phone"]
+    assert pi._here() == "You're speaking through the bedroom Pi (wake word). Also in this room: the user's phone."
+
+
 def test_a_wake_word_satellite_alone_is_said_so(brain, make_session, connect):
     session = make_session(connect(name="home-assistant")[0])
     brain.spoken_name = {"home-assistant": "the bedroom Pi"}.get

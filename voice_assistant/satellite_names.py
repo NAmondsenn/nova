@@ -109,7 +109,7 @@ def spoken(name: str, machine: Optional[str], called: List[str]) -> str:
 
     Returns:
         The first name set on the settings page which isn't one of the machine's own words,
-        as it's what he calls it; otherwise "the Pi", "the PC" or "the Mac"; otherwise the
+        as it's what he calls it; otherwise "the Pi", "the PC", "the Mac" or "your phone"; otherwise the
         satellite's own name. The case is as it is in the middle of a sentence - the caller
         capitalises one it starts.
     """
