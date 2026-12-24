@@ -1,7 +1,6 @@
 package nova.phone.talk
 
 import nova.phone.link.Message
-import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.min
 
@@ -25,13 +24,13 @@ private const val CALL_SHOWN = 3000L
 // The longest one request is recorded for, in seconds, whatever the brain's setting says.
 private const val MOST_SECONDS = 30.0
 
-// 16-bit sound at 16 kHz, as the ear gives it, and the rates a stream can sensibly have.
+// 16-bit sound at 16 kHz, as the ear gives it.
 private const val BYTES_A_SECOND = 32_000
-private val RATES = 4000..192_000
 
 /**
  * What a tap and each of the brain's messages do: the phone's version of what satellite.py does for
  * a satellite which is pressed to talk. voice_assistant/protocol.py says what each message means.
+ * What plays is kept account of in [Sounds], and the rest is here.
  *
  * It has no threads or locks of its own, as all of it runs on one thread which the app gives it.
  * [tap], [take] and [linked] are called on that thread, the last two in the order the link said
@@ -65,21 +64,13 @@ class Talk(
         var bytes = 0L
     }
 
-    /** Something being played. [spoken] is that it is Nova's voice, and [brains] that the brain started it. */
-    private class Playing(val id: String, val kind: String, val spoken: Boolean, val brains: Boolean, var paused: Boolean) {
-        // From the moment it is told to stop, which is a little before it has.
-        var stopped = false
-    }
-
     // Null until the link has first said, and again from quit until the next one says.
     private var up: Boolean? = null
 
     // The recording being sent. The microphone is open while there is one, and at no other time.
     private var recording: Recording? = null
-    private val playing = LinkedHashMap<String, Playing>()
 
-    // The kinds of sound which are refused, until the brain allows them.
-    private val silenced = mutableSetOf<String>()
+    private val sounds = Sounds(mouth) { type, fields -> send(type, fields, ByteArray(0)) }
 
     // The tap which is waiting for the brain to be reached.
     private var waiting: Any? = null
@@ -94,9 +85,8 @@ class Talk(
     private var inCall = room.inCall
     private var callShown: Any? = null
 
-    // Whether other apps have been asked to be quiet, and one of them, such as the map, is speaking all the same.
+    // Whether other apps have been asked to be quiet.
     private var quieting = false
-    private var interrupted = false
 
     // What the brain was last told of the headphones, and whether of a microphone which gave nothing.
     private var unheard: Boolean? = null
@@ -115,9 +105,14 @@ class Talk(
     private var busy = false
 
     init {
-        mouth.onEnded = { id, stopped, position -> later(0) { ended(id, stopped, position) } }
+        mouth.onEnded = { id, stopped, position ->
+            later(0) {
+                sounds.ended(id, stopped, position)
+                settle()
+            }
+        }
         room.onChanged = { later(0) { roomChanged() } }
-        room.onInterrupted = { on -> later(0) { if (quieting) interrupt(on) } }
+        room.onInterrupted = { on -> later(0) { if (quieting) sounds.interrupt(on) } }
         room.onTaken = { later(0) { soundTaken() } }
     }
 
@@ -130,7 +125,7 @@ class Talk(
             // Tapped again before the brain was reached, which gives the first tap up.
             waiting != null -> waiting = null
             current == null -> if (up == true) begin() else waitForBrain()
-            current.open && replying() -> cutIn(current)
+            current.open && sounds.replying() -> cutIn(current)
             else -> endRecording("pressed", answered = true)
         }
         settle()
@@ -179,13 +174,13 @@ class Talk(
             "listen" -> listen(fields)
             "stop_listening" -> stopListening(fields)
             "conversation" -> (fields.opt("on") as? Boolean)?.let { converse(it) }
-            "play_sound" -> playSound(fields)
-            "play_stream" -> playStream(fields)
-            "stream_audio" -> named(fields)?.let { mouth.add(it.id, message.payload) }
-            "stream_end" -> named(fields)?.let { mouth.end(it.id) }
-            "set_playback" -> named(fields)?.let { setPlayback(it, fields) }
-            "stop" -> stopSounds(fields)
-            "silence" -> fields.text("kind")?.let { silence(it) }
+            "play_sound" -> sounds.playSound(fields, inCall, recordingTap())
+            "play_stream" -> if (sounds.playStream(fields, inCall, recordingTap())) thinking = false
+            "stream_audio" -> sounds.streamAudio(fields, message.payload)
+            "stream_end" -> sounds.streamEnd(fields)
+            "set_playback" -> sounds.setPlayback(fields)
+            "stop" -> sounds.stopSounds(fields)
+            "silence" -> fields.text("kind")?.let { sounds.silence(it) }
             "allow" -> fields.text("kind")?.let { allow(it) }
             "state" -> takeState(fields)
             "phrase" -> {
@@ -203,7 +198,7 @@ class Talk(
 
     private fun waitForBrain() {
         // The last tap's answer, that the brain can't be reached.
-        stop { it.kind == "reply" }
+        sounds.stop { it.kind == "reply" }
         quietOthers()
         val wait = Any()
         waiting = wait
@@ -217,10 +212,10 @@ class Talk(
     }
 
     private fun begin() {
-        val talkedOver = replying()
-        stop { it.kind == "reply" }
+        val talkedOver = sounds.replying()
+        sounds.stop { it.kind == "reply" }
         quietOthers()
-        silence("announcement")
+        sounds.silence("announcement")
         turn = true
         val id = "wake-${++taps}"
         if (!tell("wake", "talked_over" to talkedOver, "pre_roll" to 0, "recording" to id, "pressed" to true)) {
@@ -233,7 +228,7 @@ class Talk(
 
     /** A tap over a reply in a conversation: the recording goes on, as what the user says next is already in it. */
     private fun cutIn(current: Recording) {
-        stop { it.kind == "reply" }
+        sounds.stop { it.kind == "reply" }
         quietOthers()
         if (tell("cut_in", "recording" to current.id)) playTapped() else linked(false)
     }
@@ -326,93 +321,19 @@ class Talk(
         if (id == null || id in current.ids) endRecording(null, answered = true)
     }
 
+    /**
+     * Whether a tap is being recorded. A reply would play into the microphone and come back as the
+     * user's next request. A conversation's recording is meant to be played over, and so is the
+     * answer to a question, by its chime.
+     */
+    private fun recordingTap() = recording?.let { it.tapped && !it.open } == true
+
     private fun converse(on: Boolean) {
         conversing = on
         if (on) turn = true else if (recording?.open == true) endRecording(null, answered = false)
     }
 
-    // Playing
-
-    private fun playSound(fields: JSONObject) = play(fields, stream = false) { id, kind, volume ->
-        val name = fields.text("name")?.substringAfterLast('/')
-        name != null && mouth.sound(id, name, kind, volume, fields.number("start") ?: 0.0, fields.number("length"))
-    }
-
-    private fun playStream(fields: JSONObject) = play(fields, stream = true) { id, kind, volume ->
-        val rate = fields.opt("rate")
-        val channels = fields.opt("channels") ?: 1
-        if (rate !is Int || rate !in RATES || channels !is Int || channels !in 1..2) return@play false
-        mouth.stream(id, kind, rate, channels, volume, fields.opt("paused") == true)
-        true
-    }
-
-    private fun play(fields: JSONObject, stream: Boolean, start: (String, String, Float) -> Boolean) {
-        val id = fields.text("id") ?: return
-        val kind = fields.text("kind") ?: "reply"
-        // It would play into the microphone and come back as the user's next request. A conversation's
-        // recording is meant to be played over, and so is the answer to a question, by its chime.
-        val overTap = kind == "reply" && recording?.let { it.tapped && !it.open } == true
-        if (overTap || inCall || kind in silenced || !start(id, kind, fields.volume() ?: 1f)) {
-            // The brain waits for everything it starts to end.
-            tell("played", "id" to id, "stopped" to overTap, "position" to 0)
-            return
-        }
-        val spoken = stream && (kind == "reply" || kind == "announcement")
-        if (spoken) thinking = false
-        keep(Playing(id, kind, spoken, brains = true, paused = stream && fields.opt("paused") == true))
-    }
-
-    private fun keep(new: Playing) {
-        playing[new.id] = new
-        if (interrupted) mouth.set(new.id, paused = true, volume = null, fade = null)
-    }
-
-    private fun ended(id: String, stopped: Boolean, position: Long) {
-        val over = playing.remove(id) ?: return
-        if (over.brains) tell("played", "id" to id, "stopped" to stopped, "position" to position)
-        settle()
-    }
-
-    /** The sound a message is about, unless it is over. */
-    private fun named(fields: JSONObject): Playing? = fields.text("id")?.let { playing[it] }?.takeIf { !it.stopped }
-
-    private fun setPlayback(which: Playing, fields: JSONObject) {
-        val paused = fields.opt("paused") as? Boolean
-        if (paused != null) which.paused = paused
-        mouth.set(which.id, paused?.let { it || interrupted }, fields.volume(), fields.number("fade"))
-    }
-
-    private fun stopSounds(fields: JSONObject) {
-        val kinds = fields.opt("kinds")
-        when {
-            fields.has("id") -> named(fields)?.let { one -> stop { it === one } }
-            fields.isNull("kinds") -> stop { true }
-            kinds is JSONArray -> stop { each -> (0 until kinds.length()).any { kinds.opt(it) == each.kind } }
-        }
-    }
-
-    private fun stop(which: (Playing) -> Boolean) {
-        for (each in playing.values) {
-            if (each.stopped || !which(each)) continue
-            each.stopped = true
-            mouth.stop(each.id)
-        }
-    }
-
-    private fun silence(kind: String) {
-        silenced += kind
-        stop { it.kind == kind }
-    }
-
-    /** The brain sends this as each turn ends, whatever came of it, and in a gap of a conversation. */
-    private fun allow(kind: String) {
-        silenced -= kind
-        thinking = false
-        // With a recording going, it is the end of the turn before.
-        if (recording == null && !conversing) turn = false
-    }
-
-    private fun replying() = playing.values.any { it.brains && it.kind == "reply" && !it.stopped }
+    // Nova's own sounds, which the brain knows nothing of
 
     /** The sound which answers a tap. It is over in a moment, so nothing keeps account of it. */
     private fun playTapped() {
@@ -430,10 +351,18 @@ class Talk(
         } else if (!mouth.sound(id, "cant_reach_server.wav", "reply", general, 0.0, null)) {
             return
         }
-        keep(Playing(id, "reply", spoken = true, brains = false, paused = false))
+        sounds.keep(Sounds.Playing(id, "reply", spoken = true, brains = false, paused = false))
     }
 
     // The brain, the room and the screen
+
+    /** The brain sends this as each turn ends, whatever came of it, and in a gap of a conversation. */
+    private fun allow(kind: String) {
+        sounds.allow(kind)
+        thinking = false
+        // With a recording going, it is the end of the turn before.
+        if (recording == null && !conversing) turn = false
+    }
 
     private fun takeState(fields: JSONObject) {
         fields.optJSONObject("volumes")?.volume("general")?.let { general = it }
@@ -447,10 +376,7 @@ class Talk(
         thinking = false
         turn = false
         conversing = false
-        silenced.clear()
-        stop { it.brains }
-        // Their ends are nobody's to hear, and the next brain may use the same numbers.
-        playing.values.removeAll { it.brains }
+        sounds.forgetBrain()
         if (waitedFor) sayCantReach()
     }
 
@@ -474,7 +400,7 @@ class Talk(
         val recorded = recording != null
         waiting = null
         endRecording(null, answered = false)
-        stop { true }
+        sounds.stop { true }
         settle()
         if (recorded) tell("audio_end", "reason" to "cancelled")
     }
@@ -501,11 +427,12 @@ class Talk(
     /**
      * Asked at each tap, too, as another app may have taken the sound for good since the last. One
      * which has it for a moment doesn't keep it from a tap: a voice message would play on into the
-     * recording. It is only given back before that app has finished if it is let go of and asked for afresh.
+     * recording. Android only gives it back before that app has finished if it is let go of and
+     * asked for afresh.
      */
     private fun quietOthers() {
-        if (interrupted) {
-            interrupt(false)
+        if (sounds.interrupted) {
+            sounds.interrupt(false)
             room.letOthersPlay()
         }
         quieting = true
@@ -514,30 +441,23 @@ class Talk(
 
     /** Another app has the sound for good: a video the user started, say. */
     private fun soundTaken() {
-        stop { it.kind == "reply" }
-        interrupt(false)
+        sounds.stop { it.kind == "reply" }
+        sounds.interrupt(false)
         settle()
-    }
-
-    private fun interrupt(on: Boolean) {
-        interrupted = on
-        for (each in playing.values) {
-            if (!each.stopped) mouth.set(each.id, paused = each.paused || on, volume = null, fade = null)
-        }
     }
 
     /** Brings the other apps, the app's own keeping alive and the screen into line with all the above. */
     private fun settle() {
         val inTurn = waiting != null || turn || conversing
-        val quiet = !inCall && (inTurn || playing.values.any { it.kind == "reply" })
+        val quiet = !inCall && (inTurn || sounds.any { it.kind == "reply" })
         if (quiet && !quieting) quietOthers()
         if (!quiet && quieting) {
             quieting = false
             // Nobody says when the map has finished once the sound isn't asked for.
-            interrupt(false)
+            sounds.interrupt(false)
             room.letOthersPlay()
         }
-        val busyNow = inTurn || playing.isNotEmpty()
+        val busyNow = inTurn || sounds.any { true }
         if (busyNow != busy) {
             busy = busyNow
             onBusy(busyNow)
@@ -547,7 +467,7 @@ class Talk(
             recording != null -> Face.LISTENING
             waiting != null -> Face.THINKING
             up == false -> Face.NO_LINK
-            playing.values.any { it.spoken && !it.stopped } -> Face.SPEAKING
+            sounds.any { it.spoken && !it.stopped } -> Face.SPEAKING
             thinking -> Face.THINKING
             else -> Face.IDLE
         }
@@ -557,9 +477,3 @@ class Talk(
         }
     }
 }
-
-private fun JSONObject.text(name: String) = opt(name) as? String
-
-private fun JSONObject.number(name: String) = (opt(name) as? Number)?.toDouble()?.takeIf { it.isFinite() }
-
-private fun JSONObject.volume(name: String = "volume") = number(name)?.coerceIn(0.0, 1.0)?.toFloat()
