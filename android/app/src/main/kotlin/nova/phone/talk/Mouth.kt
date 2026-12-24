@@ -79,6 +79,9 @@ internal fun part(wav: Wav, start: Double, length: Double?): ByteArray {
     return ByteArray(count * 2) { wav.pcm[(from * 2 + it) % (samples * 2)] }
 }
 
+/** What Android is told a [kind] of sound is, which settles whose volume it has. */
+internal fun usageOf(kind: String) = AudioAttributes.USAGE_ASSISTANT
+
 /**
  * The phone's speaker, or whatever is connected to it. Everything but [onEnded] is for one thread.
  * [attributes] is what Android is told the sound is, which settles whose volume it has.

@@ -1,5 +1,6 @@
 package nova.phone.talk
 
+import android.media.AudioAttributes
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -18,6 +19,12 @@ class MouthTest {
             val wav = readWav(File(inTheApp, name).readBytes())!!
             assertTrue(name, wav.rate in listOf(22_050, 48_000) && wav.pcm.size > wav.rate / 5)
         }
+    }
+
+    @Test fun `what goes off by itself has the phone's alarm volume, and all else its media volume`() {
+        // With the media turned down for the night, a ring of the brain's would otherwise be silent.
+        assertEquals(AudioAttributes.USAGE_ALARM, usageOf("announcement"))
+        for (kind in listOf("reply", "music", "something_new")) assertEquals(kind, AudioAttributes.USAGE_ASSISTANT, usageOf(kind))
     }
 
     @Test fun `part of a sound is taken as if it went round and round`() {

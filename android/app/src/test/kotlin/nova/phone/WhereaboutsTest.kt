@@ -103,15 +103,21 @@ class WhereaboutsTest {
         assertEquals(listOf(true), heard())
     }
 
-    @Test fun `what couldn't be sent is said on the next connection`() {
+    @Test fun `what couldn't be sent is said as soon as there is reason to look again`() {
         whereabouts.moved(at("203.0.113.57"))
         reachable = false
         whereabouts.connected()
         network("203.0.113.0/24")
+        reachable = true
+        // On the same connection: still at home, which the brain was never told.
+        whereabouts.moved(at("203.0.113.58"))
+        assertEquals(listOf(true), heard())
+        reachable = false
+        whereabouts.moved(at("192.0.2.1"))
         whereabouts.lost()
         reachable = true
         whereabouts.connected()
-        assertEquals(listOf(true), heard())
+        assertEquals(listOf(false), heard())
     }
 
     @Test fun `a home network which makes no sense, or isn't said, stays as it was`() {

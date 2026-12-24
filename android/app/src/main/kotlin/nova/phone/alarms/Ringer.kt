@@ -37,9 +37,16 @@ enum class RingState {
     /** One has come due, and the brain is given a moment to ring it. */
     WAITING,
 
+    /** The brain rings a timer here, or is about to. */
+    BRAINS_TIMER,
+
+    /** The brain rings an alarm here, perhaps with a timer. */
+    BRAINS_ALARM,
+
+    /** The phone rings a timer by itself. */
     TIMER,
 
-    /** An alarm rings, perhaps with a timer. */
+    /** The phone rings an alarm by itself, perhaps with a timer. */
     ALARM,
 }
 
@@ -104,6 +111,9 @@ class Ringer(
 
     /** Called when [state] has changed, from any thread. It mustn't wait for anything. */
     @Volatile var onChanged: () -> Unit = {}
+
+    /** Given true while there is anything to do, for which the link has to last. As with [onChanged], it mustn't wait. */
+    @Volatile var onBusy: (Boolean) -> Unit = {}
 
     @Volatile var state = RingState.NOTHING
         private set
@@ -260,7 +270,7 @@ class Ringer(
         val at = running()
         for (each in waiting.values.filter { at >= it.until }) {
             waiting -= each.alarm.id
-            copy.rang(each.alarm.id)
+            copy.rang(each.alarm)
             rings[each.alarm.id] = Ring(each.alarm, at + RING_LIMIT)
         }
         for (ring in rings.values.filter { at >= it.until }) {

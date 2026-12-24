@@ -94,11 +94,11 @@ class AlarmCopy(private val file: File, private val now: () -> Long) {
         entries.filter { it.id !in rung && it.id !in except && now() <= it.due + GRACE }.minOfOrNull { it.due }
 
     /** One has started to ring. */
-    fun rang(id: String) {
-        val alarm = entries.find { it.id == id } ?: return
-        rung += id
-        rang += id
-        going.getOrPut(id) { Going(alarm, now()) }
+    fun rang(alarm: Alarm) {
+        if (alarm !in entries) return
+        rung += alarm.id
+        rang += alarm.id
+        going.getOrPut(alarm.id) { Going(alarm, now()) }
         save()
     }
 

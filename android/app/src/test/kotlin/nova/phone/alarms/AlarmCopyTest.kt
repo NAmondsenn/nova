@@ -9,6 +9,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
 
 /** When these tests begin, in milliseconds. */
 private const val NOW = 1_798_135_200_000L
@@ -44,7 +46,7 @@ class AlarmCopyTest {
         now = NOW + GRACE + 1
         assertEquals(emptyList<Alarm>(), copy.due())
         now = NOW
-        copy.rang("alarm-1@1")
+        copy.rang(alarm("alarm-1@1"))
         assertEquals(emptyList<Alarm>(), copy.due())
     }
 
@@ -55,7 +57,7 @@ class AlarmCopyTest {
         assertEquals(NOW, copy.next())
         // One the Ringer already sees to.
         assertEquals(NOW + 2 * MINUTE, copy.next(except = setOf("alarm-1@1")))
-        copy.rang("alarm-1@1")
+        copy.rang(alarm("alarm-1@1"))
         assertEquals(NOW + 2 * MINUTE, copy.next())
         // Too late to ring, it would only set the phone's alarm off again and again.
         now = NOW + 2 * MINUTE + GRACE + 1
@@ -68,7 +70,7 @@ class AlarmCopyTest {
         val copy = read()
         val both = listOf(alarm("alarm-1@1"), alarm("alarm-2@1", NOW + MINUTE))
         copy.replace(both)
-        copy.rang("alarm-1@1")
+        copy.rang(alarm("alarm-1@1"))
         // While it still rings here it is rung, listed or not, or it would ring a second time over the first.
         copy.replace(both.drop(1))
         copy.replace(both)
@@ -87,9 +89,9 @@ class AlarmCopyTest {
         val copy = read()
         assertEquals(report(emptyList(), emptyList()), copy.awayReport())
         copy.replace(listOf(alarm("alarm-1@1"), alarm("timer-3@1")))
-        copy.rang("alarm-1@1")
+        copy.rang(alarm("alarm-1@1"))
         copy.dismissed("alarm-1@1")
-        copy.rang("timer-3@1")
+        copy.rang(alarm("timer-3@1"))
         val sent = copy.awayReport()
         assertEquals(report(listOf("alarm-1@1", "timer-3@1"), listOf("alarm-1@1")), sent)
         // Dismissed while the brain was taking the report, which is for it to hear the next time.
@@ -102,13 +104,13 @@ class AlarmCopyTest {
     @Test fun `a ring is going until it is dismissed, has rung out or is the brain's`() {
         val copy = read()
         copy.replace(listOf(alarm("alarm-1@1"), alarm("alarm-2@1"), alarm("alarm-3@1"), alarm("alarm-4@1")))
-        for (id in 1..4) copy.rang("alarm-$id@1")
+        for (id in 1..4) copy.rang(alarm("alarm-$id@1"))
         copy.dismissed("alarm-1@1")
         copy.ended("alarm-2@1")
         copy.takenOver("alarm-3@1")
         // It began when it first did, however often it is said to ring.
         now += MINUTE
-        copy.rang("alarm-4@1")
+        copy.rang(alarm("alarm-4@1"))
         for (each in listOf(copy, read())) {
             assertEquals(listOf(alarm("alarm-4@1") to NOW), each.going().map { it.alarm to it.since })
         }
@@ -124,7 +126,7 @@ class AlarmCopyTest {
         assertEquals(1f, copy.volume)
         copy.volume = 0.8f
         copy.replace(listOf(alarm("timer-2@1", NOW + 250, "timer", "timer_beep.b.wav"), alarm("alarm-1@1", NOW)))
-        copy.rang("alarm-1@1")
+        copy.rang(alarm("alarm-1@1"))
         val again = read()
         assertEquals(0.8f, again.volume)
         assertEquals(copy.awayReport(), again.awayReport())
@@ -138,7 +140,7 @@ class AlarmCopyTest {
     @Test fun `a file which makes no sense starts empty, and is written over`() {
         val copy = read()
         copy.replace(listOf(alarm("alarm-1@1")))
-        copy.rang("alarm-1@1")
+        copy.rang(alarm("alarm-1@1"))
         val whole = file.readText()
         val nonsense = listOf("", "{", "[]", "null", "7", whole.dropLast(1), whole.take(whole.length / 2), "\u0000".repeat(200),
             """{"entries": 7, "rung": {}, "report": [], "going": "x", "volume": "loud"}""",
@@ -155,13 +157,39 @@ class AlarmCopyTest {
         }
     }
 
-    @Test fun `a phone which dies half way through saving still has the old file`() {
+    @Test fun `a save which fails part way leaves the old file whole`() {
         read().replace(listOf(alarm("alarm-1@1")))
-        // As it writes the new one beside it.
-        File(folder.root, "alarms.json.new").writeText("""{"entries": [{"id": "al""")
+        val old = file.readText()
+        // Opens like any other file, and is full as soon as something is written to it.
+        val beside = Files.createSymbolicLink(File(folder.root, "alarms.json.new").toPath(), Path.of("/dev/full"))
+        val copy = read()
+        copy.replace(listOf(alarm("alarm-2@1")))
+        assertEquals(old, file.readText())
         assertEquals(listOf("alarm-1@1"), ids(read().due()))
-        read().rang("alarm-1@1")
-        assertEquals(emptyList<Alarm>(), read().due())
+        // With room again, or half of a new file left beside it by a phone which died, the next save is whole.
+        Files.delete(beside)
+        beside.toFile().writeText("""{"entries": [{"id": "al""")
+        copy.rang(alarm("alarm-2@1"))
+        assertEquals(listOf("alarm-2@1"), read().going().map { it.alarm.id })
+    }
+
+    @Test fun `one the brain never listed is kept all the same once it rings`() {
+        val copy = read()
+        copy.rang(alarm("alarm-1@1"))
+        for (each in listOf(copy, read())) {
+            assertEquals(listOf(alarm("alarm-1@1")), each.going().map { it.alarm })
+            assertEquals(report(listOf("alarm-1@1"), emptyList()), each.awayReport())
+        }
+    }
+
+    @Test fun `one dismissed as the brain rang it doesn't ring here afterwards`() {
+        val copy = read()
+        copy.replace(listOf(alarm("alarm-1@1")))
+        copy.dismissed("alarm-1@1")
+        for (each in listOf(copy, read())) {
+            assertEquals(emptyList<Alarm>(), each.due())
+            assertEquals(report(emptyList(), listOf("alarm-1@1")), each.awayReport())
+        }
     }
 
     @Test fun `a copy which can't be saved still rings this time`() {
@@ -169,7 +197,7 @@ class AlarmCopyTest {
         copy.replace(listOf(alarm("alarm-1@1")))
         copy.volume = 0.5f
         assertEquals(listOf("alarm-1@1"), ids(copy.due()))
-        copy.rang("alarm-1@1")
+        copy.rang(alarm("alarm-1@1"))
         assertEquals(1, copy.going().size)
     }
 
