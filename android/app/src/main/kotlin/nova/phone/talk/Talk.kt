@@ -53,9 +53,9 @@ class Talk(
     /**
      * One recording being sent to the brain. [tapped] is that a tap began it, and not the brain's
      * listen. An [open] one is a conversation's, which its replies play over and which only the
-     * brain or a tap ends, and [capped] is that it may last no longer than one request.
+     * brain or a tap ends.
      */
-    private class Recording(var id: String?, val tapped: Boolean, var open: Boolean, val capped: Boolean) {
+    private class Recording(var id: String?, val tapped: Boolean, var open: Boolean) {
         // Every number the brain may stop it by, of which id is the latest.
         val ids = mutableSetOf(id)
         var bytes = 0L
@@ -206,8 +206,7 @@ class Talk(
             return
         }
         playTapped()
-        // A turn of a conversation has no limit but the brain's own, which is far longer.
-        record(Recording(id, tapped = true, open = false, capped = !conversing))
+        record(Recording(id, tapped = true, open = false))
     }
 
     /** A tap over a reply in a conversation: the recording goes on, as what the user says next is already in it. */
@@ -234,7 +233,7 @@ class Talk(
         // over, a conversation would listen again at once, and go on so all through the call.
         if (inCall) return
         turn = true
-        record(Recording(id, tapped = false, open = open, capped = !open))
+        record(Recording(id, tapped = false, open = open))
     }
 
     /** The one place which opens the microphone. */
@@ -267,7 +266,9 @@ class Talk(
             return
         }
         from.bytes += piece.size
-        if (from.capped && !from.open && from.bytes >= longestRequest * BYTES_A_SECOND) {
+        // A tap's turn of a conversation has the brain's own limit, which is far longer, for as long as that lasts.
+        val limited = !from.open && !(from.tapped && conversing)
+        if (limited && from.bytes >= longestRequest * BYTES_A_SECOND) {
             endRecording("limit", answered = true)
             settle()
         } else {
