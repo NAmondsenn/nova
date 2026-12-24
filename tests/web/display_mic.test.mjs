@@ -220,3 +220,15 @@ test("with the clock's satellite away, a mark says so and the microphone isn't o
   // With it there, no mark.
   assert.equal((await clock()).away(), false);
 });
+
+test("on Home the microphone is a round button, and on the other pages the small mark", async () => {
+  const page = await clock();
+  assert.equal(page.mic.classes.has("on-home"), true);
+  page.tap(new Node("time"));
+  assert.equal(page.page(), "coming-up");
+  assert.equal(page.mic.classes.has("on-home"), false);
+  page.tap(new Node("events"));
+  page.tap(new Node("title"));
+  assert.equal(page.page(), "home");
+  assert.equal(page.mic.classes.has("on-home"), true);
+});
