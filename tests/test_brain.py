@@ -57,6 +57,7 @@ from voice_assistant.journeys import JourneyWatcher
 from voice_assistant.listening import Listening
 from voice_assistant.wrapped import WrappedStore, WrappedWatcher
 from voice_assistant.media_watch import MediaWatcher
+from voice_assistant.music import PHONE_MUSIC
 from voice_assistant.music_device import MusicDevice
 from voice_assistant.music_search import Board, MusicSearch
 from voice_assistant.navidrome import NavidromeLibrary, normalise
@@ -1087,6 +1088,18 @@ class Moving:
 def moving(named):
     """The Pi (bedroom), the PC and the Mac of `named`, with sessions added as each test says."""
     return Moving(named)
+
+
+@pytest.mark.parametrize("connected", [True, False])
+def test_music_moved_to_a_phone_says_it_cant_play_there_and_stays_playing(moving, passwords, connected):
+    passwords.add("phone", "the-phones-password")
+    moving.brain.rooms.seen("phone", True, "phone")
+    playing = moving.add("bedroom", music=True, playing=True)
+    if connected:
+        moving.add("phone")
+    assert moving.brain.move_music("bedroom", "my phone") == {"success": False, "message": PHONE_MUSIC}
+    # Nothing was paused, handed over or looked for: it goes on playing where it is.
+    assert moving.moved() == [] and playing.playing
 
 
 def test_move_from_the_satellite_spoken_to(moving):

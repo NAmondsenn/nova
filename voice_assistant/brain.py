@@ -61,6 +61,7 @@ from voice_assistant.lyrics import Lyrics
 from voice_assistant.logging_setup import TRANSCRIPT
 from voice_assistant.media_watch import MediaWatcher
 from voice_assistant.memory import Memory
+from voice_assistant.music import PHONE_MUSIC
 from voice_assistant.music_device import MusicDevice
 from voice_assistant.music_folder import MusicFolder
 from voice_assistant.music_resume import MusicResume
@@ -1349,6 +1350,9 @@ class Brain:
         name, problem = self.find_satellite(said, here=spoken_at)
         if name is None:
             return {"success": False, "message": problem}
+        if self.rooms.machine(name) == "phone":
+            # Said before anything is paused or looked for, so the music goes on where it is.
+            return {"success": False, "message": PHONE_MUSIC}
         # A session stays in the brain's list for a moment after its satellite goes.
         everyone = [session for session in self.connected_sessions() if session.satellite.connected]
         source = _music_source(self.room_sessions(spoken_at), everyone)

@@ -1083,6 +1083,16 @@ def test_move_during_a_reply_waits_for_it_and_the_source_stays_quiet(brain, conn
     assert len(pi_speaker.started) == 1 and pi_speaker.started[0].stopped
 
 
+@pytest.mark.parametrize("connected", [True, False])
+def test_playing_on_a_phone_says_it_cant_yet_whether_or_not_it_is_connected(brain, connect, make_session, connected):
+    pi = make_session(connect("bedroom")[0])
+    phone = make_session(connect("phone")[0])
+    brain.rooms.seen("phone", True, "phone")
+    brain.find_satellite = lambda said, here=None: ("phone", None)
+    brain.session_for = {"bedroom": pi, **({"phone": phone} if connected else {})}.get
+    assert pi.actions.elsewhere("my phone") == (None, music.PHONE_MUSIC)
+
+
 def test_elsewhere_gives_the_named_sessions_executor(brain, connect, make_session):
     pi, pc = make_session(connect("bedroom")[0]), make_session(connect("pc")[0])
     named = {"the Pi": "bedroom", "the PC": "pc", "the Mac": "mac"}

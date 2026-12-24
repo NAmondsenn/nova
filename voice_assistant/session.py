@@ -45,7 +45,7 @@ from voice_assistant.long_recordings import note_long_recording
 from voice_assistant.media_controls import EVERY as MEDIA_EVERY
 from voice_assistant.media_controls import NowPlayingFeed
 from voice_assistant.logging_setup import TRANSCRIPT, transcripts_logged
-from voice_assistant.music import MusicHold, in_feishin, make_player, why_no_music
+from voice_assistant.music import PHONE_MUSIC, MusicHold, in_feishin, make_player, why_no_music
 from voice_assistant.network import online
 from voice_assistant.notes import MOST_TEXT, TOO_LONG
 from voice_assistant.pc import own_devices
@@ -1710,6 +1710,9 @@ class Session:
         name, problem = self.brain.find_satellite(said, here=self.satellite.name)
         if name is None:
             return None, problem
+        if self.brain.rooms.machine(name) == "phone":
+            # Whether or not it is connected, as nothing there plays music yet.
+            return None, PHONE_MUSIC
         session = self.brain.session_for(name)
         if session is None:
             away = self.brain.spoken_name(name)
