@@ -124,6 +124,7 @@ class ProtocolTest {
 
     @Test fun `what isn't a message is refused`() {
         for (line in listOf("not a message", "[\"ping\"]", "{\"kind\": \"ping\"}", "{\"type\": 5}", "{\"type\": \"ping\"",
+                "{\"type\":\"pong\"}rubbish",
                 "{\"type\": \"phrase\", \"bytes\": ${Protocol.MAX_AUDIO + 1}}", "{\"type\": \"phrase\", \"bytes\": 99999999999}",
                 "{\"type\": \"phrase\", \"bytes\": -1}", "{\"type\": \"phrase\", \"bytes\": true}")) {
             assertThrows(line, ProtocolError::class.java) { Protocol.read(input(line)) }

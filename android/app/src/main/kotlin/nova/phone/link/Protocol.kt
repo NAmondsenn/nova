@@ -2,6 +2,7 @@ package nova.phone.link
 
 import org.json.JSONException
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.IOException
@@ -56,6 +57,8 @@ object Protocol {
      * should be a buffered one, and the same one for as long as the connection lasts.
      *
      * Throws [ProtocolError] for what isn't a message, and [EOFException] once the brain has gone.
+     * Whatever it throws ends the connection, a read which timed out part way too: the half of the
+     * message already read is lost, so there is nothing to carry on from.
      */
     fun read(input: InputStream): Message {
         val line = ByteArrayOutputStream()
@@ -67,17 +70,25 @@ object Protocol {
             line.write(byte)
         }
         val text = String(line.toByteArray())
-        val json = try {
-            JSONObject(text)
-        } catch (e: JSONException) {
-            throw ProtocolError("Not a message: ${text.take(80)}")
-        }
+        val json = parse(text) ?: throw ProtocolError("Not a message: ${text.take(80)}")
         val type = json.remove("type") as? String ?: throw ProtocolError("Not a message: ${text.take(80)}")
         val size = json.remove("bytes") ?: 0
         if (size !is Int || size !in 0..MAX_AUDIO) throw ProtocolError("Can't take $size bytes of audio in one message")
         val payload = input.readNBytes(size)
         if (payload.size != size) throw EOFException("The connection was closed part way through a message")
         return Message(type, json, payload)
+    }
+
+    /** The JSON object which is the whole of [text], or null for anything else. */
+    private fun parse(text: String): JSONObject? = try {
+        val rest = JSONTokener(text)
+        // JSONObject stops at its closing brace, where the brain refuses a line which goes on after it.
+        JSONObject(rest).takeIf { rest.nextClean() == '\u0000' }
+    } catch (e: JSONException) {
+        null
+    } catch (e: StackOverflowError) {
+        // Android's reads a list in a list by calling itself, and a line has room for thousands of them.
+        null
     }
 
     /**
@@ -97,6 +108,8 @@ object Protocol {
      * Throws [UnknownSatellite] when the brain doesn't know the name, and [WrongPassword] when the
      * brain's proof is wrong, in which case it has been given nothing made from the password, or
      * when it says the phone's is. [ProtocolError] and [EOFException] are as [read] throws them.
+     * An empty [password] throws IllegalArgumentException, which is no IOException: Java makes no
+     * key of nothing.
      */
     fun greet(input: InputStream, out: OutputStream, hello: Hello, password: String, nonce: String = newNonce()) {
         write(out, "hello", mapOf("name" to hello.name, "hostname" to hello.hostname, "sample_rate" to SAMPLE_RATE,
