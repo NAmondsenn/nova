@@ -12,6 +12,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.os.PowerManager
 import nova.phone.NovaApp
+import nova.phone.R
 import nova.phone.screen.showApp
 
 private const val CHANNEL = "talking"
@@ -71,7 +72,7 @@ class TalkService : Service() {
 
     private fun notification(): Notification {
         val stop = PendingIntent.getBroadcast(this, 0, Intent(this, TalkReceiver::class.java), PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_btn_speak_now)
+        return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.star)
             .setContentTitle("Talking to Nova")
             .setContentIntent(showApp(this))
             // All of it over the lock screen, with its button, and at once.

@@ -14,6 +14,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.text.format.DateFormat
 import nova.phone.NovaApp
+import nova.phone.R
 import nova.phone.screen.showApp
 import java.util.Date
 
@@ -90,13 +91,13 @@ class RingService : Service() {
 
     private fun notification(rings: String?): Notification {
         if (rings == null) {
-            return Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.star)
                 .setContentTitle("Looking for Nova").setOnlyAlertOnce(true)
                 // Android holds it back for about ten seconds, by when the brain rings or the phone does.
                 .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_DEFERRED).build()
         }
         val stop = broadcast(this, STOP)
-        return Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+        return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.star)
             .setContentTitle(rings)
             .setContentIntent(showApp(this))
             .setCategory(Notification.CATEGORY_ALARM)
@@ -156,7 +157,7 @@ fun makeChannel(context: Context) {
 fun showMissed(context: Context, alarm: Alarm) {
     val time = DateFormat.getTimeFormat(context).format(Date(alarm.due))
     val what = if (alarm.kind == "alarm") "An alarm" else "A timer"
-    post(context, MISSED, Notification.Builder(context, CHANNEL).setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+    post(context, MISSED, Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.star)
         .setContentTitle("$what went off at $time").setContentText("Nova is silent during calls.")
         .setContentIntent(showApp(context)).setAutoCancel(true)
         .setCategory(Notification.CATEGORY_ALARM).setVisibility(Notification.VISIBILITY_PUBLIC).build(), alarm.id)
