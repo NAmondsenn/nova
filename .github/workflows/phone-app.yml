@@ -13,6 +13,8 @@
 # takes an update only from the key its app was signed with, and takes any from that. So one step
 # alone is given the two, with Gradle's work over, and nothing prints them.
 #
+# When to start it is in docs/release-checklist.md, under Releasing: before Update Nova.
+#
 # Nova is never started. The only action is checks.yml's own checkout at its pin, nothing is cached,
 # and Gradle is fetched from its makers and held to its checksum.
 name: Phone app
