@@ -211,6 +211,32 @@ class TalkTest {
         pass()
     }
 
+    private fun quit() {
+        talk.quit()
+        pass()
+    }
+
+    /** Nothing goes on here after quit, and nothing comes to as the app drops the link. */
+    private fun assertOver() {
+        assertOverNow()
+        // What the brain sent before it knew.
+        take("listen", "recording" to "listen-9", "open" to true)
+        reply("99")
+        assertEquals(Face.IDLE, faces.last())
+        linked(false)
+        pass(10_000)
+        assertOverNow()
+        assertEquals(0, cantReach())
+    }
+
+    private fun assertOverNow() {
+        assertNull(ear.open)
+        // The tap's own sound is over by itself.
+        assertEquals(emptyList<String>(), mouth.sounds.values.map { it.name } - "listening.wav")
+        assertFalse(room.quiet)
+        assertEquals(false, busy.last())
+    }
+
     private fun all(type: String) = said.filter { it.type == type }.map { it.fields }
 
     private fun cantReach() = log.count { it == "sound cant_reach_server.wav" }
@@ -875,6 +901,65 @@ class TalkTest {
         assertFalse(room.quiet)
         tap()
         assertTrue(room.quiet)
+    }
+
+    @Test fun `quit ends a tap's recording`() {
+        connect()
+        tap()
+        hear()
+        log.clear()
+        quit()
+        assertEquals(listOf("ear closes", "others play", "audio_end"), log)
+        assertEquals(listOf(mapOf("reason" to "cancelled")), all("audio_end"))
+        assertOver()
+    }
+
+    @Test fun `quit ends a reply`() {
+        connect()
+        tap()
+        take("stop_listening", "recording" to "wake-1")
+        reply("14")
+        quit()
+        assertEquals(listOf(mapOf("id" to "14", "stopped" to true, "position" to 0L)), all("played"))
+        assertEquals(emptyList<Any>(), all("audio_end"))
+        assertOver()
+    }
+
+    @Test fun `quit ends a conversation`() {
+        connect()
+        converse()
+        reply("20")
+        quit()
+        assertEquals(listOf(mapOf("reason" to "cancelled")), all("audio_end"))
+        assertOver()
+        // The next recording is an ordinary one, with a limit.
+        connect()
+        tap()
+        hear(100)
+        assertEquals(listOf(mapOf("reason" to "limit")), all("audio_end"))
+    }
+
+    @Test fun `quit gives up a tap's wait for the brain`() {
+        tap()
+        pass(1000)
+        quit()
+        assertOver()
+        linked(true)
+        pass(5000)
+        assertEquals(0, ear.opened)
+    }
+
+    @Test fun `a tap after quit waits for the next link, as the last is about to go`() {
+        connect()
+        quit()
+        assertEquals(emptyList<String>(), log)
+        assertEquals(emptyList<Boolean>(), busy)
+        tap()
+        assertEquals(emptyList<Any>(), all("wake"))
+        linked(false)
+        linked(true)
+        assertEquals(1, all("wake").size)
+        assertEquals(1, ear.opened)
     }
 
     @Test fun `echo_ready is said on connecting and as headphones come and go`() {

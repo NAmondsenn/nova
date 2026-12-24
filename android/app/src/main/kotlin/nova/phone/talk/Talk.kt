@@ -155,6 +155,14 @@ class Talk(
         settle()
     }
 
+    /**
+     * The user said stop, on the notification. Whatever is going on here ends at once, with nothing
+     * said, and nothing more is taken from this link, which the app then drops: only that ends a
+     * conversation at the brain. A tap after it waits for the next link.
+     */
+    fun quit() {
+    }
+
     /** The brain sent a message. A field which is missing or makes no sense has it passed over, as the brain may be newer. */
     fun take(message: Message) {
         // Left over from a connection known to be gone, a listen would open the microphone for nobody.
