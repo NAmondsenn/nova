@@ -24,6 +24,9 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // Nova's own sounds, from where the brain has them, so that there is one copy of each.
+    sourceSets.getByName("main").assets.directories.add(rootProject.file("../sounds").path)
+
     // So that a test can look at what is put into the app.
     testOptions.unitTests.isIncludeAndroidResources = true
 }
