@@ -158,9 +158,14 @@ def test_a_candidate_is_as_loud_as_the_sound_it_replaces(name, letter):
     assert abs(_loudness(_made(name, letter), OVER[name]) - _loudness_in_use(name)) <= 1.0
 
 
-def test_the_chime_for_done_is_as_loud_as_the_sound_before_an_announcement():
-    # At 4.5 dB less it could hardly be heard. Both play at the same volume.
-    assert abs(_loudness_in_use("success_chime") - _loudness_in_use("announcement_sound")) <= 1.0
+@pytest.mark.parametrize("letter", "abc")
+def test_the_chime_for_done_is_loud_and_lasts_long_enough_to_hear(letter):
+    # As loud as an announcement's sound it was still missed: it had died away in a twentieth of a second.
+    made = _made("success_chime", letter)
+    assert _loudness(made, 0.125) >= _loudness_in_use("announcement_sound") + 4
+    # Still within 10 dB of its loudest an eighth of a second after it starts.
+    levels = _levels(made, 0.02, 0.01)
+    assert levels[13] >= levels.max() - 10
 
 
 @each_candidate
