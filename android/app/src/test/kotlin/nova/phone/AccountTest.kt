@@ -1,0 +1,82 @@
+package nova.phone
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.security.KeyStoreException
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+
+private const val PASSWORD = "a password for the tests"
+
+/** On a computer, with a key such as Android's keystore makes, which only a phone has. */
+class AccountTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    private val file by lazy { File(folder.root, "account.json") }
+    private val key = newKey()
+    private val account = Account("brain.example", "phone", PASSWORD)
+
+    private fun newKey(): SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+
+    private fun accounts(key: SecretKey = this.key) = Accounts(file) { key }
+
+    private fun assertSaved(address: String, name: String, password: String) {
+        val saved = accounts().load()!!
+        assertEquals(listOf(address, name, password), listOf(saved.address, saved.name, saved.password))
+    }
+
+    @Test fun `there is none until one is saved, which another replaces`() {
+        assertNull(accounts().load())
+        accounts().save(account)
+        assertSaved("brain.example", "phone", PASSWORD)
+        accounts().save(Account("other.example", "tablet", "pässwörd ✓"))
+        assertSaved("other.example", "tablet", "pässwörd ✓")
+    }
+
+    @Test fun `the password isn't in the file, nor is it sealed twice alike`() {
+        accounts().save(account)
+        val first = file.readText()
+        assertFalse(PASSWORD in first)
+        accounts().save(account)
+        assertNotEquals(first, file.readText())
+        assertSaved("brain.example", "phone", PASSWORD)
+        assertEquals(listOf("account.json"), folder.root.list()!!.toList())
+    }
+
+    @Test fun `one which can't be read is as none`() {
+        accounts().save(account)
+        assertNull(accounts(newKey()).load())
+        assertNull(Accounts(file) { throw KeyStoreException("The key is gone") }.load())
+        val whole = file.readText()
+        for (damaged in listOf("", "{}", "[]", whole.dropLast(20), whole.replace("\"phone\"", "\"\""), whole.replace("\"name\"", "\"other\""),
+            """{"address": "brain.example", "name": "phone", "password": "not base64"}""",
+            """{"address": "brain.example", "name": "phone", "password": "AAAA"}""")) {
+            file.writeText(damaged)
+            assertNull(damaged, accounts().load())
+        }
+        file.writeText(whole)
+        assertSaved("brain.example", "phone", PASSWORD)
+    }
+
+    @Test fun `one which can't be saved is an error, and leaves what there was`() {
+        accounts().save(account)
+        val broken = Accounts(file) { throw KeyStoreException("There is no key to be had") }
+        assertThrows(KeyStoreException::class.java) { broken.save(Account("other.example", "tablet", "another password")) }
+        assertSaved("brain.example", "phone", PASSWORD)
+    }
+
+    @Test fun `nothing in it can be blank, and nothing of it is in its text`() {
+        for ((address, name, password) in listOf(listOf("", "phone", PASSWORD), listOf("brain.example", " ", PASSWORD),
+            listOf("brain.example", "phone", ""))) {
+            assertThrows(IllegalArgumentException::class.java) { Account(address, name, password) }
+        }
+        assertEquals("An account", "$account")
+    }
+}
