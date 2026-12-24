@@ -23,6 +23,7 @@ from typing import Callable, Dict, List, Optional, Tuple, Union
 
 from voice_assistant.actions import (CONVERSATION_ENDED, LET_ME_THINK, Action, ActionExecutor, ActionResult, Choice,
                                      confirm)
+from voice_assistant.article import TELL_ME_MORE
 from voice_assistant.clock_ringing import Where, heard_in
 from voice_assistant.devices import told_claude
 from voice_assistant.intents import told_to_end, told_to_stop
@@ -40,7 +41,7 @@ NOTHING_RINGING = {"insistent": False, "insistent_entries": [], "reminder": None
 # What start() sets afresh for each request: what was ringing as it began, how it began, and the
 # questions asked in it - kept aside by aside().
 TURN = ("ringing", "talked_over", "pressed", "ignore_lone_word", "follow_ups", "reminder_offered",
-        "reminder_answer_pending", "asked_first", "after_news")
+        "reminder_answer_pending", "asked_first", "after_news", "after_article")
 
 # Seconds to wait for Home Assistant's lights before asking Claude without them. Every
 # request to Claude includes the lights, so a Home Assistant which is slow or down must
@@ -99,8 +100,8 @@ class Reply:
         sounds: Sounds to play first, as (file name, volume category) pairs.
         shown: A line to show without saying it - what a chime stood for, when the
             chime is switched off and nothing needs saying.
-        listen_again: Whether the assistant asked something, or gave the news, and should
-            listen for the answer, or for more, without the wake word.
+        listen_again: Whether the assistant asked something, or gave the news or the day's
+            article, and should listen for the answer, or for more, without the wake word.
         after: Things to do once the reply has been said, each giving {"success",
             "message"} - the PC's sleep, so it isn't put to sleep mid-sentence.
         claude_answered: Whether Claude answered it, rather than Nova's own rules -
@@ -232,6 +233,8 @@ class Conversation:
         # Whether the reply just given was the news, listened after for "tell me more" - which, as no
         # question was asked, is no answer to one: what's said next is taken as after the wake word.
         self.after_news = False
+        # The same for the day's article, said by request or added after a reply (see Session._reply_to).
+        self.after_article = False
         # Earlier conversations are only remembered for a few minutes, so this
         # morning's "play that one" doesn't colour tonight's "yes".
         self.llm.forget_stale_history()
@@ -245,6 +248,18 @@ class Conversation:
         would shut down or restart a computer, or forget everything.
         """
         return _may_stand(self.asked_first)
+
+    def wants_quiet(self, text: str) -> bool:
+        """
+        Whether the turn wants nothing added after its reply, as the day's article is (see Session._reply_to):
+        it was said over a reply, or as a timer or alarm went off, or it only stops something. Asked before
+        handle, which quietens what was ringing.
+
+        Args:
+            text: What the user said.
+        """
+        return (self.talked_over or bool(self.ringing.get("insistent")) or self.clock.looks_like_dismissal(text)
+                or told_to_stop(text))
 
     @contextmanager
     def aside(self):
@@ -268,8 +283,9 @@ class Conversation:
 
         Args:
             text: What they said, as transcribed, without the wake word.
-            follow_up: True when it answers a question the assistant just asked, or is
-                what was said after the news - which is then taken as after the wake word.
+            follow_up: True when it answers a question the assistant just asked, or is what
+                was said after the news or the day's article - which is then taken as after the
+                wake word.
             timeline: The Timeline to mark each stage on, if it's being timed.
             in_routine: True for a step of a routine, said for the user - see run_routine.
             typed: True when it was typed rather than said, so no microphone is opened for more.
@@ -285,10 +301,11 @@ class Conversation:
         # never the model's. A question with set answers ("The microphone or the sound?") runs the
         # one said back.
         asked_first, self.asked_first = self.asked_first, None
-        # Only the turn straight after the news is heard so. It still counts towards max_follow_ups, which
-        # start() alone resets, so the microphone can't be kept open by what a television says.
+        # Only the turn straight after the news, or the day's article, is heard so. It still counts towards
+        # max_follow_ups, which start() alone resets, so the microphone can't be kept open by what a television says.
         after_news, self.after_news = self.after_news, False
-        if after_news and follow_up:
+        after_article, self.after_article = self.after_article, False
+        if (after_news or after_article) and follow_up:
             follow_up = False
             # Nor is the wake word's being said over a reply, or a press, still what's going on: nobody is
             # talking over anything, so "Stop." and "Mute." are commands, and a film's line may be heard.
@@ -558,15 +575,21 @@ class Conversation:
         if result.get("news") or result.get("helper_read"):
             # Listened after or not, "tell me more" is about it now.
             self.intents.news_given()
-        # The news is listened after too, for more of it - not when it ends in a question, whose rules hold
-        # as they are, nor in a routine, whose next step would be taken for what's asked, nor in an open
+        # The day's article said, ending "Say tell me more for the rest." - not one still being written, said when
+        # it's ready.
+        article = any(action.tool == "read_article" and outcome.ok and outcome.say.rstrip().endswith(TELL_ME_MORE)
+                      for action, outcome in zip(actions, action_results))
+        if article:
+            self.intents.article_given()
+        # The news is listened after too, for more of it, and the article - not when it ends in a question, whose
+        # rules hold as they are, nor in a routine, whose next step would be taken for what's asked, nor in an open
         # conversation, which listens after every reply anyway, nor when it was typed, which opens no
         # microphone.
-        news = (not listen_again and bool(result.get("news")) and not in_routine and not typed
+        more = (not listen_again and (bool(result.get("news")) or article) and not in_routine and not typed
                 and not self.conversing() and self.follow_ups < self.max_follow_ups)
-        if news:
+        if more:
             self.follow_ups += 1
-            self.after_news = True
+            self.after_news, self.after_article = bool(result.get("news")), article
             listen_again = True
         elif listen_again:
             self.follow_ups += 1

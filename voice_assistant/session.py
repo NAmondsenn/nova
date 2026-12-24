@@ -2482,7 +2482,7 @@ class Session:
                 # Nemotron failed, as it was made and heard again whole - not the user
                 # not being caught.
                 self._apologise()
-            elif follow_up and self.conversation.after_news:
+            elif follow_up and (self.conversation.after_news or self.conversation.after_article):
                 # Nova asked nothing, so it's most likely a cough or the television, not something said
                 # to it which it should own up to missing.
                 self._not_heard(pressed)
@@ -2505,10 +2505,11 @@ class Session:
         if heard_over is not None or not asked or conversation_on or self._conversation_here():
             return heard_over
 
-        if self.conversation.after_news and self.muted and not self.satellite.push_to_talk:
-            # Muted while the news was worked out or said - by "mute the microphone and tell me the news", or
-            # from the page. No question waits for an answer, so the microphone stays shut, and anything typed
-            # meanwhile is a fresh request.
+        if (self.conversation.after_news or self.conversation.after_article) and self.muted \
+                and not self.satellite.push_to_talk:
+            # Muted while the news or the day's article was worked out or said - by "mute the microphone and tell
+            # me the news", or from the page. No question waits for an answer, so the microphone stays shut, and
+            # anything typed meanwhile is a fresh request.
             self._close_answer(keep=True)
             return None
 
@@ -2627,7 +2628,7 @@ class Session:
             (the wake word heard over the reply, or None) and whether the reply asked
             the user something - in which case what's typed from now on is the answer,
             until the caller has it or gives up on it - or, said rather than typed, gave
-            the news, which is listened after for more.
+            the news or the day's article, which is listened after for more.
         """
         timeline.note(text_chars=len(text))
         self.heard = text
@@ -2648,6 +2649,9 @@ class Session:
             # Asked before the conversation takes the question this may answer: whether it may be left
             # standing, should this turn out to be no answer to it (see _still_asked).
             may_stand = follow_up and self.conversation.question_may_stand()
+            # And whether it wants nothing added after its reply, as the day's article is - before the reply
+            # quietens what was ringing.
+            quiet = self.conversation.wants_quiet(text)
             try:
                 reply = self.conversation.handle(text, follow_up=follow_up, timeline=timeline, typed=self._typing)
             finally:
@@ -2685,7 +2689,49 @@ class Session:
             # it is a fresh request, after the one just begun.
             self._close_answer(keep=True)
             return heard_over, bool(reply.listen_again)
+        # The day's article, once, after the first reply which leaves the user free to hear it: not a question,
+        # nor in a conversation, which is busy, nor after a stop, which wants quiet. Typed, nothing is listened for.
+        if (not reply.listen_again and not reply.not_for_me and not reply.ignored and number is None
+                and not self._typing and not quiet and not self._conversation_here()):
+            spoken = self._spoken_article()
+            if spoken:
+                return self._say_article(spoken), True
         return None, bool(reply.listen_again)
+
+    def _spoken_article(self) -> Optional[str]:
+        """The day's article to add after a reply, if it's due now - see Article.take_spoken - or None. Never raises."""
+        article = getattr(self.brain, "article", None)
+        if article is None:
+            return None
+        try:
+            return article.take_spoken()
+        except Exception as e:
+            logger.warning(f"Couldn't read the daily article to add after the reply ({type(e).__name__})")
+            return None
+
+    def _say_article(self, spoken: str) -> Optional[Dict]:
+        """
+        Says the day's article after a reply, then has "tell me more" read the rest of it: listened after for
+        that, as the news is, or said with the wake word for a moment after. Its words are shown only as any
+        reply's are (see _show), never put in a log line.
+
+        Args:
+            spoken: Its spoken version, as Article.take_spoken gives it.
+
+        Returns:
+            The wake word heard over it, as _say gives it, or None.
+        """
+        logger.info("Adding the daily article after the reply")
+        # Known before it's said, so "tell me more" typed back while it is still counts.
+        self._open_answer()
+        heard_over = self._say(spoken, listen=True)
+        with self._conversation_lock:
+            self.conversation.intents.article_given()
+            self.conversation.after_article = True
+        if heard_over is not None:
+            # Talked over, so anything typed for it is a fresh request, after the one just begun.
+            self._close_answer(keep=True)
+        return heard_over
 
     def _still_asked(self):
         """

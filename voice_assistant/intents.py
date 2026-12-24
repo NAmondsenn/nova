@@ -18,6 +18,7 @@ come first.
 
 import logging
 import re
+import time
 import unicodedata
 from datetime import date, datetime, timedelta
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
@@ -27,6 +28,7 @@ from voice_assistant.clock import spoken_clock_time
 from voice_assistant.computers import ONLY_AT_THE_MAC, ComputerHooks
 from voice_assistant.lists import names_list
 from voice_assistant.logging_setup import TRANSCRIPT
+from voice_assistant.ntfy import TELL_MORE_WITHIN
 from voice_assistant.open_conversation import OpenConversation
 from voice_assistant.wake_phrase import DEFAULT_WAKE_WORD
 
@@ -143,6 +145,8 @@ END_COMMAND_SAID = (r"\W*\b(?:end\W+(?:the\W+)?conversation(?:\W+mode)?|stop\W+t
 # one, "pause" does. Not "stop listening", which is the microphone's, as outside one.
 _STOP = r"(?:stop(?: it| talking| speaking)?|be quiet|shut up)"
 STOP_CONVERSATION = rf"(?:(?:okay|ok|alright|no|just|nova) )*{_STOP}(?: (?:{_STOP}|now|man|mate|nova))*"
+# Asking for more of what was just said: an alert, the day's article, or else whatever Claude was talking about.
+TELL_MORE = r"tell me more|what was that(?: about)?"
 # Asking for the plan being talked through to be written up, only in a conversation, and for the latest plans
 # to be read out.
 WRITE_UP_PLAN = r"(?:write (?:that|it|this) up|save (?:this|that|it) as a plan|make a note of this plan)"
@@ -438,7 +442,8 @@ class LocalIntents:
                  find_my_names: Optional[Callable[[], List[str]]] = None,
                  rang_lately: Optional[Callable[[], bool]] = None,
                  conversation: Optional[OpenConversation] = None, satellite: Optional[str] = None,
-                 music_playing: Optional[Callable[[], bool]] = None, plans_ready: Optional[Callable[[], bool]] = None):
+                 music_playing: Optional[Callable[[], bool]] = None, plans_ready: Optional[Callable[[], bool]] = None,
+                 article=None):
         """
         Args:
             clock: The Clock, to check there's exactly one timer before cancelling
@@ -480,6 +485,7 @@ class LocalIntents:
                 heard, only pauses it then, and otherwise is left to Claude. Without it, never.
             plans_ready: Says whether plans are set up - Plans.ready - so the plans phrases are only
                 taken then, and otherwise left to Claude, as the calendar's. Without it, never.
+            article: The brain's daily Article - see article.py. Without it, asking for it is left to Claude.
         """
         self.clock = clock
         self.ntfy = ntfy
@@ -496,8 +502,12 @@ class LocalIntents:
         self.satellite = satellite
         self.music_playing = music_playing
         self.plans_ready = plans_ready
-        # The last alert said before the user was given the news here - see news_given.
+        self.article = article
+        # The last alert said before the user was given the news or the day's article here - see news_given.
         self._alert_before_news = None
+        # When the day's article was last said here, by time.monotonic - see article_given. None once anything
+        # else has been since.
+        self._article_at: Optional[float] = None
         # How the wake word's last word starts a lone word it's been run into - and, for
         # "Nova", how Nemotron heard it so: "Nova, pause." said in one breath was "Novopause.".
         ending = (wake_word.split() or [""])[-1].lower()
@@ -637,7 +647,12 @@ class LocalIntents:
             # Notifications - see ntfy.py.
             (r"(?:are there |have i got |do i have )?any (?:new )?notifications|what(?:'s| are) my notifications"
              r"|read (?:me )?my notifications", self._notifications),
-            (r"tell me more|what was that(?: about)?", self._tell_more),
+            # The daily article - see article.py.
+            (r"read (?:me )?(?:my |today's )?(?:daily )?article|what(?:'s| is) in (?:my |today's )?article",
+             self._article("read_article")),
+            (r"send (?:me )?(?:my |today's )?article to my phone", self._article("send_article")),
+            (r"(?:update|redo|write again) (?:my |today's )?article", self._article("update_article")),
+            (TELL_MORE, self._tell_more),
             # The batteries - see batteries.py. A device is only the one word, so "what's on my
             # phone" or "how's my phone's screen" are never taken for a battery.
             (rf"(?:how(?:'s| is)|what(?:'s| is)) (?:the |my )(?P<device>{BATTERY_DEVICE})(?:'s)? battery"
@@ -759,6 +774,9 @@ class LocalIntents:
         request = _tidied(text)
         request = re.sub(POLITE_END, "", re.sub(POLITE_START, "", request)).strip()
         self._said = text
+        # The article is "tell me more"'s only straight after it: anything else asked since is what more is of.
+        if not re.fullmatch(TELL_MORE, request):
+            self._article_at = None
 
         for pattern, handle in self._rules:
             found = re.fullmatch(pattern, request)
@@ -1186,11 +1204,34 @@ class LocalIntents:
     def news_given(self):
         """
         Notes that the user has just been given the news here, so "tell me more" is about that and no longer
-        about an alert said before it. One said since is another alert, and is asked about as ever.
+        about an alert said before it, or the day's article. One said since is another alert, and is asked about
+        as ever.
         """
         self._alert_before_news = self.ntfy.last_said if self.ntfy else None
+        self._article_at = None
+
+    def article_given(self):
+        """
+        Notes that the day's article has just been said here, so "tell me more" reads the rest of it, once - for
+        ntfy.TELL_MORE_WITHIN, while no alert is said, the news isn't given and nothing else is asked - and is no
+        longer about an alert said before it.
+        """
+        self._article_at = time.monotonic()
+        self._alert_before_news = self.ntfy.last_said if self.ntfy else None
+
+    def _article(self, tool: str):
+        """The handler for asking for the daily article, which is Claude's without one."""
+        def handle(found) -> Optional[Dict]:
+            return self._result("Okay.", [Action(tool)]) if self.article is not None else None
+        return handle
 
     def _tell_more(self, found) -> Optional[Dict]:
+        # The rest of the day's article, said a moment ago with nothing since - an alert said after it wins - read
+        # in one go, so more after that is Claude's.
+        if (self._article_at is not None and time.monotonic() - self._article_at < TELL_MORE_WITHIN
+                and (not self.ntfy or self.ntfy.last_said is self._alert_before_news)):
+            self._article_at = None
+            return self._result("Okay.", [Action("read_article_rest")])
         # Only about an alert said a moment ago, with no news given since. Otherwise it's a
         # follow-up to whatever was being talked about - "tell me more" about the weather -
         # which is Claude's.

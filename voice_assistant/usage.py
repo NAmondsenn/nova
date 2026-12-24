@@ -68,6 +68,7 @@ OTHER = "Other"
 CHAT = "Chat and questions"
 SEARCH = "Web search"
 PLANS = "Plans"
+ARTICLE = "Daily article"
 
 # Which kind each of Claude's tools belongs to. A tool not listed here is "Other", so a
 # newly added tool still shows up, just not under a heading of its own until it's added.
@@ -84,6 +85,7 @@ KINDS: Dict[str, str] = {
          "set_alarm", "list_alarms", "next_alarm", "cancel_alarm"), TIMERS),
     **dict.fromkeys(("get_news", "look_up"), SEARCH),
     **dict.fromkeys(("get_calendar", "get_activity", "add_to_calendar", "manage_list"), CALENDAR),
+    **dict.fromkeys(("read_article", "send_article", "update_article", "read_article_rest"), ARTICLE),
 }
 
 # The periods the dashboard's switch offers, in seconds.

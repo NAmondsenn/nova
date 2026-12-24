@@ -97,6 +97,7 @@ UNAVAILABLE = {
     # Nothing to start an update with, as in a test or a brain without one.
     "updater": f"I started without a way to update. {RESTART}",
     "helper": "I haven't got a helper set up. Add its address on the settings page, under Helper.",
+    "article": f"I started without the daily article. {RESTART}",
 }
 
 # What a job handed to the helper may be: the kinds it is told of, in this order.
@@ -563,7 +564,7 @@ class ActionExecutor:
                  muted: Callable[[], bool] = lambda: False, converses: Callable[[], bool] = lambda: True,
                  noted: Optional[Callable[[str], None]] = None,
                  updater: Optional[Callable[[], Dict]] = None, plans=None,
-                 no_music: Optional[Callable[[], str]] = None, helper=None):
+                 no_music: Optional[Callable[[], str]] = None, helper=None, article=None):
         """
         Args:
             music: The music player - SpotifyController - or None if there isn't one.
@@ -663,6 +664,7 @@ class ActionExecutor:
                 music.why_no_music - or None for UNAVAILABLE's sentence.
             helper: The brain's Helper, which jobs are handed to and its findings read from, or None for none.
                 Its tools are only offered while it has an address and a key - see Helper.set_up.
+            article: The brain's daily Article, asked for and said from here, or None for none.
         """
         self.music = music
         self.clock = clock
@@ -707,6 +709,7 @@ class ActionExecutor:
         self.updater = updater
         self.plans = plans
         self.helper = helper
+        self.article = article
         self.no_music = no_music
         # Which open conversation the turn being answered was heard in, as OpenConversation numbers them,
         # while the session answers one of a conversation's (see Session._reply_to): what the turn asks
@@ -3747,6 +3750,43 @@ class ActionExecutor:
     )
     def stop_job(self, about=None):
         return self.helper.stop_latest(about if isinstance(about, str) else None)
+
+    # The daily article - see article.py. What's said is the article's own, or that it's being written.
+
+    @tool(
+        "Say today's daily article, its short spoken version, for 'what's in my article?', 'read me my article' or "
+        "'anything I should know today?'. One not written yet is written now and said when it's ready. It's said "
+        "for you, so just reply 'Okay.'",
+        needs="article",
+        changes=False,
+    )
+    def read_article(self):
+        return {"success": True, "message": self.article.ask(self.satellite, "say")}
+
+    @tool(
+        "Send today's daily article to the user's phone, for 'send my article to my phone'. One not written yet is "
+        "written now and sent when it's ready. What happens is said for you, so just reply 'Okay.'",
+        needs="article",
+    )
+    def send_article(self):
+        return {"success": True, "message": self.article.ask(self.satellite, "send")}
+
+    @tool(
+        "Write today's daily article again and say it when it's ready, for 'update my article' or 'redo my "
+        "article'. What happens is said for you, so just reply 'Okay.'",
+        needs="article",
+    )
+    def update_article(self):
+        return {"success": True, "message": self.article.ask(self.satellite, "again")}
+
+    @tool(
+        "Read out the rest of today's daily article, part by part, for 'tell me more' or 'read me the rest' just "
+        "after its spoken version was said. It's read out for you, so just reply 'Okay.'",
+        needs="article",
+        changes=False,
+    )
+    def read_article_rest(self):
+        return {"success": True, "message": self.article.rest()}
 
     # Undoing
 
