@@ -5830,6 +5830,19 @@ def test_a_satellite_behind_is_sent_the_brains_commit_as_it_connects(make_brain,
         satellite.go()
 
 
+def test_a_phone_behind_is_known_to_the_update_and_its_link_comes_from_the_settings(make_brain, passwords):
+    brain = make_brain(settings_page={"repository": "https://github.com/example/nova"})
+    brain.updates.newest_app = 2
+    assert brain.updates.phone_app() == {
+        "newest": 2, "get": "https://github.com/example/nova/releases/download/phone-2/nova-phone.apk"}
+    hello = {"hostname": "a-phone", "sample_rate": 48000, "unclean": False, "machine": "phone", "app": 1}
+    brain.updates.seen(RemoteSatellite(SimpleNamespace(), {"name": "phone", **hello}))
+    # One no longer let in is no phone of his.
+    assert brain.update._phone_behind() is False
+    passwords.add("phone", "the-phones-password")
+    assert brain.update._phone_behind() is True
+
+
 # The brain's own update - see brain_update.py
 
 def test_busy_reason_names_what_holds_an_update(brain, monkeypatch):

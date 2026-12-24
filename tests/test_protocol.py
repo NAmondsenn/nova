@@ -122,8 +122,8 @@ def test_the_handshake_admits_a_satellite_which_knows_its_password():
                                 "approves": False, "conversations": False, "fresh": False,
                                 "slept": False, "wake_word": None, "wake_stand_in": False,
                                 "checks_voice": None,
-                                "feishin": False, "version": None, "updates": False, "update_format": None,
-                                "nonces": outcome["brain"]["nonces"]}
+                                "feishin": False, "app": None, "version": None, "updates": False,
+                                "update_format": None, "nonces": outcome["brain"]["nonces"]}
     assert len(outcome["brain"]["nonces"]) == 2
     assert outcome["satellite"] == outcome["brain"]["nonces"]
     assert sent == ["challenge", "ready"]
@@ -458,6 +458,17 @@ def test_hello_feishin_flag_defaults_false():
         assert _admitted(feishin=said)["feishin"] is False
 
 
+def test_admit_reads_the_number_of_a_phones_app():
+    assert _admitted(app=3)["app"] == 3
+    assert _admitted()["app"] is None
+
+
+@pytest.mark.parametrize("said", [0, -1, 1.5, True, "2", None, [1], {}])
+def test_an_app_number_which_makes_no_sense_is_unknown_not_refused(said):
+    # A phone is let in whatever its app says of itself: Nova must be there to tell him to get the newer one.
+    assert _admitted(app=said)["app"] is None
+
+
 def _feishin_state(**changes):
     """Feishin's state as a satellite would send it, with these changed."""
     state = {"song": {"id": "s1", "title": "Song", "artist": "Artist", "album": "Album", "duration": 215.5},
@@ -566,7 +577,8 @@ def test_a_hello_without_a_speaker_still_connects():
                                               "system_volume": False, "approves": False,
                                               "conversations": False, "fresh": False, "slept": False,
                                               "wake_word": None, "wake_stand_in": False, "checks_voice": None,
-                                              "feishin": False, "version": None, "updates": False, "update_format": None}
+                                              "feishin": False, "app": None, "version": None, "updates": False,
+                                              "update_format": None}
     # Up to 64 characters, of any language.
     assert _admitted(speaker="x" * 64)["speaker"] == "x" * 64
     assert _admitted(speaker="Cuisine de Zoë")["speaker"] == "Cuisine de Zoë"
@@ -980,7 +992,7 @@ def test_the_examples_handshake_lets_the_phone_in(monkeypatch, caplog):
 
     assert said.getvalue() == _bytes(_example("challenge")) + _bytes(_example("ready"))
     assert (admitted["machine"], admitted["push_to_talk"], admitted["conversations"]) == ("phone", True, True)
-    assert admitted["hostname"] == "Beyoncé's phone"
+    assert (admitted["hostname"], admitted["app"]) == ("Beyoncé's phone", 1)
     assert [record.message for record in caplog.records if record.levelno >= logging.WARNING] == []
 
 

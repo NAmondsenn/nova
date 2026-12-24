@@ -798,7 +798,8 @@ class Session:
             only the Mac reads it, to say when it's away. Feishin is always there, true
             or false: the app leaves what it has when a state says nothing of it, so a false left out
             could never stop a remote which is running. A phone is given only the page and the home
-            network: it has no shortcut, no microphone to auto-mute and no Feishin.
+            network, with the newest app there is for it - see Updates.phone_app: it has no shortcut, no
+            microphone to auto-mute and no Feishin.
         """
         if not self.satellite.push_to_talk:
             return None
@@ -810,7 +811,8 @@ class Session:
         home = self.brain.config.section("computer").get("home_network")
         home = home.strip() if isinstance(home, str) else ""
         if self.brain.rooms.machine(self.satellite.name) == "phone":
-            return {"page": page.strip() if isinstance(page, str) else "", "home_network": home or self.brain.own_networks}
+            return {"page": page.strip() if isinstance(page, str) else "", "home_network": home or self.brain.own_networks,
+                    **self.brain.updates.phone_app()}
         return {"shortcut": self.brain.rooms.shortcut(self.satellite.name),
                 "page": page.strip() if isinstance(page, str) else "", "mic_mute_minutes": minutes,
                 "home_network": home or self.brain.own_networks, "feishin": plays_in_feishin(self.brain, self.satellite.name)}

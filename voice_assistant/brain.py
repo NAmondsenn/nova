@@ -351,10 +351,12 @@ class Brain:
         # as it connects - see Updates. The brain's commit is read once, as it starts.
         self.updates = Updates(paths.PROJECT_DIRECTORY, code_version.running_version(), self.passwords.get,
                                os.path.join(paths.DATA_DIR, "update"))
+        self.updates.repository = lambda: self.config.section("settings_page").get("repository")
         # The brain's own update, from "Update Nova" to "I'm updated." - see brain_update.py. The
         # same folder as the updater's, and the commit Updates read, so both agree on what runs.
         self.update = BrainUpdate(self, self.updates.version, os.path.join(paths.DATA_DIR, "update"),
-                                  lambda: self.config.section("updates"))
+                                  lambda: self.config.section("updates"),
+                                  phone_behind=lambda: self.updates.phone_behind(self.satellites()))
         # The music each satellite was playing as an update restarted it or the brain, to carry on
         # where it was - in the update folder, as it must outlast the brain's own restart.
         self.music_resume = MusicResume(os.path.join(paths.DATA_DIR, "update", "music.json"))

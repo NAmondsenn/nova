@@ -308,6 +308,8 @@ def brain(tmp_path, monkeypatch, make_config):
                            approvals=None,
                            playlist_changes=None, journeys=None, last_change=LastChange(), find_my_rang=RangLately(),
                            open_conversation=None, plans=None, own_networks="192.0.2.0/24",
+                           # No newer app for a phone, unless a test gives one.
+                           updates=SimpleNamespace(phone_app=lambda: {}),
                            # From the settings alone, as no passkey or page opened is kept here.
                            page_address=lambda: page_address.address(config),
                            tts=FakePiper(), stt=FakeSpeechToText(), sounds_folder=Path(paths.SOUNDS_DIR))
@@ -2120,6 +2122,17 @@ def test_a_phone_is_told_only_its_page_and_home_network_and_has_no_orb(make_sess
     phone = make_session(connect("phone", machine="phone", push_to_talk=True)[0])
     assert phone._screen_orb() is None
     assert set(phone._app()) == {"page", "home_network"}
+
+
+def test_only_a_phone_is_told_the_newest_app_and_where_it_is(make_session, connect, brain):
+    apk = "https://github.com/example/nova/releases/download/phone-2/nova-phone.apk"
+    brain.updates.phone_app = lambda: {"newest": 2, "get": apk}
+    brain.rooms.seen("phone", True, "phone")
+    brain.rooms.seen("pc", True, "pc")
+    phone = make_session(connect("phone", machine="phone", push_to_talk=True)[0])
+    assert (phone._app()["newest"], phone._app()["get"]) == (2, apk)
+    pc = make_session(connect("pc", machine="pc", push_to_talk=True)[0])
+    assert not {"newest", "get"} & set(pc._app())
 
 
 def test_a_phone_has_no_player_and_its_answer_for_music_is_its_own(make_session, connect, brain):

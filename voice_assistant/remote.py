@@ -678,6 +678,9 @@ class RemoteSatellite:
         # Whether it has been told a conversation is on there, as set_conversation last said - so a
         # wake's feed is as uncapped as the recording the satellite then sends for it.
         self.conversing: bool = False
+        # The number of the app a phone runs, which is updated by itself and not with Nova's code -
+        # None from a satellite which doesn't say, as only a phone does.
+        self.app: Optional[int] = hello.get("app")
         # What it said of its code and updates, as admit passes them on: the commit it runs
         # (40 hex digits), whether it takes an update, in what format ("zip" or "bundle"),
         # and the (its nonce, the brain's nonce) of this connection, which an update's proof
