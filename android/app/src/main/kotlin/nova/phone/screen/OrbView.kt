@@ -76,7 +76,7 @@ class OrbView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         val now = drawingTime
         val moving = ValueAnimator.areAnimatorsEnabled()
-        // What it was before it could be seen is nothing to change from slowly.
+        // As it comes into sight it is at once what it is to be, as nobody has seen what it was before.
         if (moving && last != 0L) orb.move(face, (now - last) / 1000.0) else orb.settle(face)
         last = now
 
