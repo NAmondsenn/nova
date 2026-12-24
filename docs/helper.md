@@ -1,6 +1,6 @@
 # The helper
 
-When you ask Nova for something none of its tools does, it can hand the job to a helper: a separate program which looks into it, and answers a few minutes later. It says "I'll look into it." and carries on. When the helper has an answer it says it, at the satellite you asked at. Everything the helper did, step by step, and what it cost, is on the Jobs page.
+When you ask Nova for something none of its tools does, it can hand the job to a helper: a separate program which looks into it, and answers a few minutes later. It says "I'll look into it." and carries on. When the helper has an answer it says it, at the satellite you asked at. If that satellite isn't connected, the answer goes to your phone instead, as a notification titled "Helper" (through ntfy, as other late messages do). Everything the helper did, step by step, and what it cost, is on the Jobs page.
 
 The helper is not part of Nova. Nova ships only its side of it: an address and a key on the settings page, and off while the address is empty. This page says what Nova sends, what comes back, and what the two say to each other, in enough detail to write a helper of your own. The reasons are in decision [0052](decisions/0052-the-helper.md).
 
@@ -26,13 +26,13 @@ Nothing else: not your memory, your lights, your calendar or the last few exchan
 
 - **Not a way to change things.** In this version nothing it does changes anything on any machine.
 - **Not an assistant of its own.** You talk to Nova, never to the helper.
-- **Not trusted with its words.** What the helper says is somebody else's text: it may quote a log or a web page. Nova speaks one plain line of it, with links as their words and nothing which reads as an order. When Claude is given more of it ("what did you find?"), it's marked as the helper's findings, quoted, and never as instructions. On the Jobs page it is only ever drawn as text.
+- **Not trusted with its words.** What the helper says is somebody else's text: it may quote a log or a web page. Nova speaks one plain line of it, with markup taken out and links as their words. What it means isn't checked: a line which reads as an order is spoken as it is, and is only words. When Claude is given more of it ("what did you find?"), it's marked as the helper's findings, quoted, and never as instructions. On the Jobs page it is only ever drawn as text.
 
 ## What it costs
 
 A job costs what the helper's model costs, which it counts and reports in dollars. The settings page, under Helper, has two limits:
 
-- **Most one job may cost, in dollars**: 1.00 unless you change it, and 0.10 to 5 at most.
+- **Most one job may cost, in dollars**: 1.00 unless you change it, and 0.25 to 5 at most.
 - **Most your helper may spend in a day, in dollars**: 5.00 unless you change it, and 0.50 to 20 at most.
 
 The helper holds itself to both, and stops a job which reaches one (the job ends as "Reached its limit", with what it found so far). **Raising either needs a fresh approval** on your phone or a satellite you approve on, as raising an approval setting does ([0037](decisions/0037-approval-for-big-actions.md)). A limit you save is in force at once, so lowering it from 5 to 3 and later raising it to 5 again asks for an OK, as that is a raise on the 3. Lowering one is free, and so is saving one at what is in force already, or below it.
@@ -42,7 +42,7 @@ The Jobs page shows each job's cost in pounds, at "Pounds per dollar, for what C
 ## How to stop it
 
 - **On the Jobs page**, open the job and press Stop. It asks nothing first: stopping loses nothing which can't be asked for again.
-- **By voice**: "stop that job". "How's that job going?" says how it stands.
+- **By voice**: "stop that job" stops the last job handed over; "stop the film server" stops the one named. With more than one on, Nova says which she stopped, and if she can't tell which you mean she asks. "How's that job going?" says how it stands, and "tell me more about the backup" gives the findings of the one named.
 - **For good**: empty "The helper's address" under Helper. With no address Nova hands nothing over, and forgets the jobs it was waiting on.
 
 ## The Jobs page

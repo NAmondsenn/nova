@@ -101,7 +101,7 @@ Each is a line here and a full comment in `config.yaml`. On the brain unless it 
 
 ## The helper
 
-The `helper` section of `config.yaml` has the helper's `url` (blank means no helper), and `job_limit` and `day_limit`, the most dollars one job and all of a day's may cost: 1 and 5 unless changed, and at most 5 and 20. All three are on the settings page, under Helper, and used straight away. Raising a limit asks for an approval first. The key is `HELPER_KEY` in the keys file. [The helper](helper.md) has the rest.
+The `helper` section of `config.yaml` has the helper's `url` (blank means no helper), and `job_limit` and `day_limit`, the most dollars one job and all of a day's may cost: 1 and 5 unless changed, and from 0.25 to 5 for a job and 0.50 to 20 for a day. All three are on the settings page, under Helper, and used straight away. Raising a limit asks for an approval first. The key is `HELPER_KEY` in the keys file. [The helper](helper.md) has the rest.
 
 ## What Nova spends is shown in pounds
 
