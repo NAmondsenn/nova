@@ -180,8 +180,12 @@ def test_a_slow_calendar_doesnt_starve_nova(monkeypatch):
         stop.wait(30)
         return []
     calendar = SimpleNamespace(events=slow, left_out=lambda: set())
+
+    def pis_away():
+        time.sleep(0.1)
+        return ["bedroom"]
     try:
-        parts = make(calendar=calendar, pis_away=lambda: ["bedroom"]).gather(["nova", "coming_up"], SINCE, "0.9.22")
+        parts = make(calendar=calendar, pis_away=pis_away).gather(["nova", "coming_up"], SINCE, "0.9.22")
     finally:
         stop.set()
     assert parts[0].facts == ["The Pi called bedroom isn't connected."] and not parts[0].failed
