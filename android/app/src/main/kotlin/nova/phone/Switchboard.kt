@@ -150,7 +150,7 @@ class Switchboard(
         }
         whereabouts = Whereabouts { home -> send(up, "at_home", mapOf("home" to home)) }
         talk = Talk(::send, ear, voice, room, ::onTalk, onFace = { face = it }, onBusy = ::talkBusy)
-        event { have(load()) }
+        event { read() }
     }
 
     // From the app and its screen
@@ -164,7 +164,7 @@ class Switchboard(
     /** Whether any of the app is in front, each time that changes. */
     fun front(yes: Boolean) = event {
         front = yes
-        if (yes) line?.hurry() else linger()
+        if (yes) hurry() else linger()
     }
 
     /**
@@ -181,7 +181,7 @@ class Switchboard(
         val before = way
         way = Way(now, carriers)
         when {
-            before == null -> line?.hurry()
+            before == null -> hurry()
             before.network != now -> drop()
             before.carriers != carriers && !(talking && linked) -> drop()
         }
@@ -207,7 +207,7 @@ class Switchboard(
                 event {
                     // Straight after a Stop, Talk was busy all along and doesn't say it again.
                     if (on) talking = true
-                    line?.hurry()
+                    hurry()
                 }
             }
         }
@@ -242,8 +242,8 @@ class Switchboard(
     internal fun wantLink() {
         val stale = up
         event {
-            // One which came up since it asked will do, and so will one which is still being made.
-            if (stale != null && up === stale) drop() else line?.hurry()
+            // One which has come up by now will do, and so will one which is still being made.
+            if (stale != null && up === stale) drop() else hurry()
         }
     }
 
@@ -270,6 +270,15 @@ class Switchboard(
 
     // Whether there is a link, on the switchboard's own thread
 
+    private fun read() {
+        try {
+            have(load())
+        } catch (e: Exception) {
+            // Whatever it is mustn't end the app, which has alarms to ring.
+            added = Added.UNREADABLE
+        }
+    }
+
     private fun have(new: Account?) {
         account = new
         added = if (new == null) Added.NO else Added.YES
@@ -290,6 +299,12 @@ class Switchboard(
         val wanted = front || talking || rings || running() < until
         val use = account
         if (use == null || !wanted) drop() else if (line == null) connect(use)
+    }
+
+    /** The brain is wanted now. */
+    private fun hurry() {
+        if (added == Added.UNREADABLE) read()
+        line?.hurry()
     }
 
     private fun linger() {

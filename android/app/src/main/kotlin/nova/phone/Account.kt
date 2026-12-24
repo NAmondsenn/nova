@@ -4,8 +4,10 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import org.json.JSONObject
 import java.io.File
+import java.io.FileNotFoundException
 import java.security.KeyStore
 import java.util.Base64
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -31,7 +33,7 @@ enum class Added {
     NO,
     YES,
 
-    /** It has been, but the account can't be read for now. */
+    /** It has been, but the account can't be read. That is tried again whenever the brain is wanted. */
     UNREADABLE,
 }
 
@@ -46,13 +48,18 @@ private const val PROOF = 128
  * thread, as its keystore can take a while.
  */
 class Accounts(private val file: File, private val key: () -> SecretKey) {
-    /** The account, or null if there is none. */
+    /**
+     * The account, or null if there is none. Throws if it can't be read, which may be for now only, as
+     * Android's keystore has passing faults.
+     */
     fun load(): Account? = try {
         val saved = JSONObject(file.readText())
         Account(saved.getString("address"), saved.getString("name"), open(saved.getString("password")))
-    } catch (e: Exception) {
-        // There is no file until the phone has been added. One which can't be read, or a key which is
-        // gone, has it added again. Whatever it is mustn't end the app, which has alarms to ring.
+    } catch (e: FileNotFoundException) {
+        // The phone has yet to be added.
+        null
+    } catch (e: AEADBadTagException) {
+        // The key it was sealed with is gone for good, and this is a new one. Only adding the phone again helps.
         null
     }
 

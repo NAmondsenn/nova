@@ -13,12 +13,13 @@ data class Look(val face: Face, val words: String)
  */
 fun lookFor(face: Face, link: LinkState?, added: Added, stops: Boolean, refused: Boolean): Look {
     val stranger = added == Added.NO || link == LinkState.UNKNOWN_NAME || link == LinkState.WRONG_PASSWORD
+    val cantReach = added == Added.UNREADABLE || link == LinkState.NO_ANSWER
     val shown = when {
-        face == Face.IDLE && stranger -> Face.NO_LINK
-        // Talk shows this from when the last link was dropped. It is only true once the next one has
+        face != Face.IDLE && face != Face.NO_LINK -> face
+        // Talk shows no link from when the last one was dropped. It is only true once the next has
         // failed, or the app would begin with it each time it is opened.
-        face == Face.NO_LINK && !stranger && link != LinkState.NO_ANSWER -> Face.IDLE
-        else -> face
+        stranger || cantReach -> Face.NO_LINK
+        else -> Face.IDLE
     }
     return Look(shown, when {
         stops -> "Tap to stop"

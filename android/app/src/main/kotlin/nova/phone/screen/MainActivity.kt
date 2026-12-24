@@ -18,6 +18,9 @@ class MainActivity : Activity() {
     private val switchboard get() = (application as NovaApp).switchboard
     private lateinit var words: TextView
 
+    // One of its own, so that it can tell whether the switchboard still has it.
+    private val redraw = { runOnUiThread { draw() } }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         words = TextView(this).apply {
@@ -30,13 +33,14 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        switchboard.onLook = { runOnUiThread { draw() } }
+        switchboard.onLook = redraw
         draw()
     }
 
     override fun onStop() {
         super.onStop()
-        switchboard.onLook = {}
+        // Another screen of the app has started before this one stops, and may have put its own there.
+        if (switchboard.onLook === redraw) switchboard.onLook = {}
     }
 
     private fun draw() {
