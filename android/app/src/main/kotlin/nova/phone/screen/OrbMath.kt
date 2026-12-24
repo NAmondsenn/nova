@@ -122,8 +122,8 @@ private const val EASE = 0.4
 
 /**
  * How the orb moves: the clock's own, with the same numbers as voice_assistant/orb_drawing.py, whose
- * comments say how they come from display.css. That has the PC's and the Mac's orb, and OrbMathTest
- * holds this one to it.
+ * comments say how they come from display.css. OrbMathTest holds this orb to numbers written down from
+ * that one, and tests/test_orb_drawing.py sees that they still are that one's.
  *
  * Each movement keeps its own place in its cycle, which each frame moves on by the time since the last.
  * So a change of face changes how fast everything goes, and nothing jumps.
