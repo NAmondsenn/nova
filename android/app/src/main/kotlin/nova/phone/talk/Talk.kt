@@ -187,6 +187,9 @@ class Talk(
     // Recording
 
     private fun waitForBrain() {
+        // The last tap's answer, that the brain can't be reached.
+        stop { it.kind == "reply" }
+        quietOthers()
         val wait = Any()
         waiting = wait
         later(LINK_WAIT) {
@@ -200,8 +203,8 @@ class Talk(
 
     private fun begin() {
         val talkedOver = replying()
-        quietOthers()
         stop { it.kind == "reply" }
+        quietOthers()
         silence("announcement")
         turn = true
         val id = "wake-${++taps}"
@@ -215,8 +218,8 @@ class Talk(
 
     /** A tap over a reply in a conversation: the recording goes on, as what the user says next is already in it. */
     private fun cutIn(current: Recording) {
-        quietOthers()
         stop { it.kind == "reply" }
+        quietOthers()
         if (tell("cut_in", "recording" to current.id)) playTapped() else linked(false)
     }
 
@@ -445,10 +448,20 @@ class Talk(
     private fun lookForCall() {
         val before = inCall
         inCall = room.inCall
-        if (before || !inCall) return
+        if (inCall && !before) endAll()
+    }
+
+    /**
+     * Ends whatever is recorded and played here. The brain is told last, as on a bad signal a send
+     * can wait a long time, and Nova would talk on over a call meanwhile.
+     */
+    private fun endAll() {
+        val recorded = recording != null
         waiting = null
-        endRecording("cancelled", answered = false)
+        endRecording(null, answered = false)
         stop { true }
+        settle()
+        if (recorded) tell("audio_end", "reason" to "cancelled")
     }
 
     private fun showCall() {
@@ -470,8 +483,16 @@ class Talk(
         if (told) unheard = on
     }
 
-    /** Asked at each tap, too, as another app may have taken the sound for good since the last. */
+    /**
+     * Asked at each tap, too, as another app may have taken the sound for good since the last. One
+     * which has it for a moment doesn't keep it from a tap: a voice message would play on into the
+     * recording. It is only given back before that app has finished if it is let go of and asked for afresh.
+     */
     private fun quietOthers() {
+        if (interrupted) {
+            interrupt(false)
+            room.letOthersPlay()
+        }
         quieting = true
         room.quietOthers()
     }
