@@ -95,11 +95,11 @@ class Ringer(
 
     /**
      * One which has come due and isn't over. [since] is when it came due, by the clock which can't be
-     * changed. [by] is who rings it, [began] when the wait for the brain did, and [until] when that
-     * ends, or the ring here.
+     * changed, or when the brain began it if that was later. [by] is who rings it, [began] when the
+     * wait for the brain did, and [until] when that ends, or the ring here.
      */
     private class Due(
-        val alarm: Alarm, val since: Long, val began: Long, var until: Long = began + BRAIN_WAIT, var by: By = By.NOBODY,
+        val alarm: Alarm, var since: Long, val began: Long, var until: Long = began + BRAIN_WAIT, var by: By = By.NOBODY,
     ) {
         // Whether the brain was told of it as the link last came up.
         var told = false
@@ -191,8 +191,10 @@ class Ringer(
         update()
     }
 
-    /** One which wasn't here yet. How long ago it came due is asked of the phone's clock now, before that is changed. */
-    private fun newDue(alarm: Alarm) = Due(alarm, running() - max(0L, now() - alarm.due), running())
+    private fun newDue(alarm: Alarm) = Due(alarm, cameDue(alarm), running())
+
+    /** When it came due, by the clock which can't be changed. Asked at once, as the phone's may be changed later. */
+    private fun cameDue(alarm: Alarm) = running() - max(0L, now() - alarm.due)
 
     /** The user has stopped what rings, whoever rings it. One nobody has heard yet still will. */
     @Synchronized fun dismiss() {
@@ -300,6 +302,9 @@ class Ringer(
     private fun takeCopy(entries: List<Alarm>) {
         val before = copy.listed.associate { it.id to it.due }
         copy.replace(entries)
+        // The brain lists what it rings as due from when it began, which is late for one it was off for.
+        // Never earlier than it was, as the phone's clock may have been put forward since.
+        for (alarm in copy.listed) here[alarm.id]?.let { it.since = max(it.since, cameDue(alarm)) }
         val since = connectedAt
         if (since != null && !room.inCall) {
             // The brain was here as it came due and still lists it afterwards, so it rings it, if
