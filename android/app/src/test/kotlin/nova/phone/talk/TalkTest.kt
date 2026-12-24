@@ -324,6 +324,10 @@ class TalkTest {
         take("conversation", "on" to false)
         hear()
         assertEquals(2, all("audio").size)
+        // It is held to the longest request like any other now, or nothing here would ever close the microphone.
+        hear(99)
+        assertEquals(listOf(mapOf("reason" to "limit")), all("audio_end"))
+        assertNull(ear.open)
     }
 
     @Test fun `a tap over a reply in a conversation says cut_in and goes on listening`() {
