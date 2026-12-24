@@ -53,33 +53,51 @@ class Recorder(orb_drawing.OrbPainter):
 
 def line(*values):
     """
-    Prints values with spaces between them.
+    Puts values in a line, with spaces between them.
 
     Args:
         *values: Names, and numbers which are rounded.
+
+    Returns:
+        The line.
     """
-    print(*(round(float(value), 6) if isinstance(value, float) else value for value in values))
+    # Adding nothing makes a rounded -0.0 a plain 0.0.
+    return " ".join(str(round(float(value), 6) + 0.0 if isinstance(value, float) else value) for value in values)
 
 
-line("# Written by android/make_orb_expected.py, which says how. The parts are in the order they are drawn.")
-line("# gradient <part> <how far out it reaches, across and down>")
-line("# colour <part> <how far out, of that> <red, green, blue, each times the alpha, and the alpha>")
-line("# face <face> <seconds since the last> <the whole orb's scale>")
-line("# pose <part> <x> <y> <turn in degrees> <stretch across and down> <opacity>")
-painter = Recorder()
-painter.frame("listening", 0, 1, 1)
-for number, (gradient, _) in enumerate(painter.parts):
-    line("gradient", number, gradient.reach_x, gradient.reach_y)
-    for sample in SAMPLES:
-        blue, green, red, alpha = (float(value) for value in gradient.table[:, sample])
-        line("colour", number, (sample + 0.5) / 1024, red, green, blue, alpha)
-for face, (state, scale) in FACES.items():
+def expected():
+    """
+    Draws each part once for its colours, and then each face at a few moments for its places.
+
+    Returns:
+        The lines of the file, without their ends.
+    """
+    lines = ["# Written by android/make_orb_expected.py, which says how. The parts are in the order they are drawn.",
+             "# gradient <part> <how far out it reaches, across and down>",
+             "# colour <part> <how far out, of that> <red, green, blue, each times the alpha, and the alpha>",
+             "# face <face> <seconds since the last> <the whole orb's scale>",
+             "# pose <part> <x> <y> <turn in degrees> <stretch across and down> <opacity>"]
     painter = Recorder()
-    # A quarter of the first lobe's orbit at a time, by when each of the rest is somewhere of its own.
-    quarter = float(orb_drawing._PERIODS[state][0]) / 4
-    for seconds in (0.0, quarter, quarter):
-        painter.parts = []
-        painter.frame(state, seconds, 1, scale)
-        line("face", face, seconds, painter.parts[0][1][0])
-        for number, (_, (_, *pose)) in enumerate(painter.parts):
-            line("pose", number, *(float(value) for value in pose))
+    painter.frame("listening", 0, 1, 1)
+    for number, (gradient, _) in enumerate(painter.parts):
+        lines.append(line("gradient", number, gradient.reach_x, gradient.reach_y))
+        for sample in SAMPLES:
+            blue, green, red, alpha = (float(value) for value in gradient.table[:, sample])
+            lines.append(line("colour", number, (sample + 0.5) / 1024, red, green, blue, alpha))
+    for face, (state, scale) in FACES.items():
+        painter = Recorder()
+        # A quarter of the first lobe's orbit at a time takes the slow movements far enough to show
+        # their speeds. While Nova speaks it is also a whole turn of six of the quick ones, which
+        # would look right if they stood still, so the last step is a whole turn of nothing.
+        quarter = float(orb_drawing._PERIODS[state][0]) / 4
+        for seconds in (0.0, quarter, quarter, 0.25):
+            painter.parts = []
+            painter.frame(state, seconds, 1, scale)
+            lines.append(line("face", face, seconds, painter.parts[0][1][0]))
+            for number, (_, (_, *pose)) in enumerate(painter.parts):
+                lines.append(line("pose", number, *(float(value) for value in pose)))
+    return lines
+
+
+if __name__ == "__main__":
+    print("\n".join(expected()))

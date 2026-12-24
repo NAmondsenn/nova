@@ -3,8 +3,13 @@ Orb Drawing Test
 Checks the orb the PC's screen shows while Nova listens, thinks and speaks: that each
 frame is a square of premultiplied BGRA, that it is clear at the corners and bright in
 the middle, that the colours are the clock's blue and violet, and that time and the
-state move it - without any Windows, as the drawing is plain numpy.
+state move it - without any Windows, as the drawing is plain numpy. The phone draws the
+same orb in its own code, whose tests hold it to numbers written down from this one, so
+that those are still this one's is checked as well.
 """
+
+import importlib.util
+import os
 
 import pytest
 
@@ -13,6 +18,17 @@ np = pytest.importorskip("numpy")
 from voice_assistant.orb_drawing import SIZES, OrbPainter, window_side
 
 STATES = ("listening", "thinking", "speaking")
+
+ANDROID = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "android")
+
+
+def load_make_orb_expected():
+    """Imports android/make_orb_expected.py, which isn't in a package."""
+    path = os.path.join(ANDROID, "make_orb_expected.py")
+    spec = importlib.util.spec_from_file_location("make_orb_expected", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _mean_difference(a, b):
@@ -163,3 +179,21 @@ def test_a_bigger_body_is_a_bigger_orb_of_the_same_look():
 def test_an_unknown_state_is_refused():
     with pytest.raises(ValueError):
         OrbPainter(64).frame("dancing", 0.03, 1, 1)
+
+
+def _with_numbers(line):
+    """A line's words, with those which are numbers as numbers."""
+    return [float(word) if word[-1].isdigit() else word for word in line.split()]
+
+
+def test_the_phones_orb_is_held_to_this_one():
+    path = os.path.join(ANDROID, "app", "src", "test", "resources", "orb_expected.txt")
+    with open(path, encoding="utf-8") as file:
+        kept = file.read().splitlines()
+    drawn = load_make_orb_expected().expected()
+    # The last number may round one way on an ARM processor and another on an Intel one.
+    differ = [f"{now} (kept: {was})" for now, was in zip(drawn, kept)
+              if _with_numbers(now) != pytest.approx(_with_numbers(was), abs=0.00001)]
+    message = "Write the file anew as android/make_orb_expected.py says, and have OrbMath.kt follow it"
+    assert not differ, message
+    assert len(drawn) == len(kept), message

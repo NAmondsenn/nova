@@ -34,7 +34,7 @@ class OrbMathTest {
                 looked++
             }
         }
-        assertEquals(4 * 3 * 8, looked)
+        assertEquals(4 * 4 * 8, looked)
     }
 
     @Test fun `every part has the clock's colours, as far out as it goes`() {
