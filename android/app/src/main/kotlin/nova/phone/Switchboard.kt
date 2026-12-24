@@ -249,11 +249,11 @@ class Switchboard(
     /** Whether Talk is busy, each time that changes. On its thread. */
     private fun talkBusy(on: Boolean) {
         busy = on
-        if (!on) endLater()
         event {
             if (talking && !on) linger()
             talking = on
         }
+        if (!on) endLater()
     }
 
     /** Runs something on Talk's thread, after so many milliseconds. Talk's own waits come this way too. */
@@ -330,6 +330,9 @@ class Switchboard(
             lost()
             onTalk { if (now != LinkState.CONNECTING) talkLost() }
         }
+        // The look at the end of its time waits while the phone sleeps, and it may be word of this which has
+        // woken it. A link whose time is over would connect again and again otherwise, with the app closed.
+        later(0) { follow() }
     }
 
     private fun heard(message: Message) {
@@ -374,11 +377,15 @@ class Switchboard(
         return serving
     }
 
-    /** Ends the service in 30 seconds, unless Talk is busy then or there has been another tap. */
+    /**
+     * Ends the service in 30 seconds, unless Talk is busy then or there has been another tap. Only once the
+     * link's own time has been looked at, as the phone may go to sleep as soon as the service is gone.
+     */
     private fun endLater() {
         val wait = Any()
         ending = wait
-        onTalk(LINGER) { if (ending === wait && !busy) end() }
+        // From the same thread as that, and after it has begun to wait.
+        later(0) { later(LINGER + MARGIN) { onTalk { if (ending === wait && !busy) end() } } }
     }
 
     private fun end() {
