@@ -147,6 +147,8 @@ _STOP = r"(?:stop(?: it| talking| speaking)?|be quiet|shut up)"
 STOP_CONVERSATION = rf"(?:(?:okay|ok|alright|no|just|nova) )*{_STOP}(?: (?:{_STOP}|now|man|mate|nova))*"
 # Asking for more of what was just said: an alert, the day's article, or else whatever Claude was talking about.
 TELL_MORE = r"tell me more|what was that(?: about)?"
+# The music paused or stopped, as each is heard - see the rule which takes it.
+PAUSE_MUSIC = r"(?:pause|stop|soap|so|cause|paws)(?: the)?(?: music| song| spotify)?"
 # Asking for the plan being talked through to be written up, only in a conversation, and for the latest plans
 # to be read out.
 WRITE_UP_PLAN = r"(?:write (?:that|it|this) up|save (?:this|that|it) as a plan|make a note of this plan)"
@@ -387,6 +389,19 @@ def told_to_stop(text: str) -> bool:
     return re.fullmatch(STOP_CONVERSATION, request) is not None
 
 
+def told_to_pause(text: str) -> bool:
+    """
+    Args:
+        text: What the user said.
+
+    Returns:
+        Whether it is only pausing or stopping the music - PAUSE_MUSIC, as the rules see it - after which
+        nothing more is said (see Conversation.wants_quiet).
+    """
+    request = re.sub(POLITE_END, "", re.sub(POLITE_START, "", _tidied(text))).strip()
+    return re.fullmatch(PAUSE_MUSIC, request) is not None
+
+
 def told_to_end(text: str) -> bool:
     """
     Args:
@@ -549,7 +564,7 @@ class LocalIntents:
             # "Soap" or "so", "scap" and "quiter" are how Moonshine heard "stop", "skip"
             # and "quieter" said on their own - see speech_to_text.py. "Cause" and
             # "paws" are how Nemotron, hearing it again said twice, heard "pause".
-            (r"(?:pause|stop|soap|so|cause|paws)(?: the)?(?: music| song| spotify)?", self._pause),
+            (PAUSE_MUSIC, self._pause),
             (r"(?:resume|unpause|play)(?: the)?(?: music| spotify)?|carry on playing", self._resume),
             (r"(?:skip|next|scap)(?: (?:this|the))?(?: song| track| one)?", self._playback("skip")),
             (r"(?:previous|last) (?:song|track)|go back(?: a (?:song|track))?", self._playback("previous")),

@@ -2690,48 +2690,62 @@ class Session:
             self._close_answer(keep=True)
             return heard_over, bool(reply.listen_again)
         # The day's article, once, after the first reply which leaves the user free to hear it: not a question,
-        # nor in a conversation, which is busy, nor after a stop, which wants quiet. Typed, nothing is listened for.
-        if (not reply.listen_again and not reply.not_for_me and not reply.ignored and number is None
-                and not self._typing and not quiet and not self._conversation_here()):
-            spoken = self._spoken_article()
-            if spoken:
-                return self._say_article(spoken), True
+        # nor in a conversation, which is busy, nor after a stop, which wants quiet, nor once the computer is put to
+        # sleep or off. Typed, nothing is listened for.
+        if (not reply.listen_again and not reply.not_for_me and not reply.ignored and not reply.after
+                and number is None and not self._typing and not quiet and not self._conversation_here()):
+            added = self._add_article()
+            if added is not None:
+                return added
         return None, bool(reply.listen_again)
 
-    def _spoken_article(self) -> Optional[str]:
-        """The day's article to add after a reply, if it's due now - see Article.take_spoken - or None. Never raises."""
+    def _add_article(self) -> Optional[Tuple[Optional[Dict], bool]]:
+        """
+        Says the day's article after a reply, if it's due (see Article.take_spoken), then has "tell me more" read
+        the rest of it: listened after for that, as the news is, while follow-ups are left, or said with the wake
+        word for a moment after. Its words are shown only as any reply's are (see _show), never put in a log line.
+        Not over his next request, already begun, nor while a timer or alarm he can hear rings: it waits for the
+        next reply then, as it does when he wakes Nova again before any of it is heard.
+
+        Returns:
+            None when nothing was said; else the wake word heard over it, as _say gives it, or None - and whether
+            it's listened after.
+        """
         article = getattr(self.brain, "article", None)
-        if article is None:
+        ringing = self.brain.clock.ringing_state(satellite=heard_in(self.brain.room_of(self.satellite.name)))
+        if article is None or not self.satellite.wakes.empty() or ringing["insistent"]:
             return None
         try:
-            return article.take_spoken()
+            spoken = article.take_spoken()
         except Exception as e:
             logger.warning(f"Couldn't read the daily article to add after the reply ({type(e).__name__})")
             return None
-
-    def _say_article(self, spoken: str) -> Optional[Dict]:
-        """
-        Says the day's article after a reply, then has "tell me more" read the rest of it: listened after for
-        that, as the news is, or said with the wake word for a moment after. Its words are shown only as any
-        reply's are (see _show), never put in a log line.
-
-        Args:
-            spoken: Its spoken version, as Article.take_spoken gives it.
-
-        Returns:
-            The wake word heard over it, as _say gives it, or None.
-        """
+        if not spoken:
+            return None
+        with self._conversation_lock:
+            more = self.conversation.follow_ups < self.conversation.max_follow_ups
         logger.info("Adding the daily article after the reply")
-        # Known before it's said, so "tell me more" typed back while it is still counts.
-        self._open_answer()
-        heard_over = self._say(spoken, listen=True)
+        if more:
+            # Known before it's said, so "tell me more" typed back while it is still counts.
+            self._open_answer()
+        # Its own, for whether any of it was said: the speech starting marks tts_done.
+        saying = Timeline()
+        heard_over = self._say(spoken, timeline=saying, listen=True)
+        if heard_over is not None and more:
+            # Woken over it, so anything typed for it is a fresh request, after the one just begun.
+            self._close_answer(keep=True)
+        if heard_over is not None and ("tts_done" not in saying.marks or not heard_over["talked_over"]):
+            # Woken before it began, or before it reached the satellite: none of it was heard.
+            logger.info("Woken again before the daily article was heard, so it waits for the next reply")
+            article.give_back_spoken()
+            return heard_over, False
         with self._conversation_lock:
             self.conversation.intents.article_given()
-            self.conversation.after_article = True
-        if heard_over is not None:
-            # Talked over, so anything typed for it is a fresh request, after the one just begun.
-            self._close_answer(keep=True)
-        return heard_over
+            if more:
+                # Counted as the news is, so the microphone isn't kept open for ever.
+                self.conversation.follow_ups += 1
+                self.conversation.after_article = True
+        return heard_over, more
 
     def _still_asked(self):
         """

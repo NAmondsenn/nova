@@ -26,7 +26,7 @@ from voice_assistant.actions import (CONVERSATION_ENDED, LET_ME_THINK, Action, A
 from voice_assistant.article import TELL_ME_MORE
 from voice_assistant.clock_ringing import Where, heard_in
 from voice_assistant.devices import told_claude
-from voice_assistant.intents import told_to_end, told_to_stop
+from voice_assistant.intents import told_to_end, told_to_pause, told_to_stop
 from voice_assistant.journeys import LEAVE_REMINDER_SET
 from voice_assistant.journeys import told_claude as journey_told_claude
 from voice_assistant.logging_setup import TRANSCRIPT
@@ -252,14 +252,14 @@ class Conversation:
     def wants_quiet(self, text: str) -> bool:
         """
         Whether the turn wants nothing added after its reply, as the day's article is (see Session._reply_to):
-        it was said over a reply, or as a timer or alarm went off, or it only stops something. Asked before
-        handle, which quietens what was ringing.
+        it was said over a reply, or as a timer or alarm went off, or it only stops something - the music
+        among them. Asked before handle, which quietens what was ringing.
 
         Args:
             text: What the user said.
         """
         return (self.talked_over or bool(self.ringing.get("insistent")) or self.clock.looks_like_dismissal(text)
-                or told_to_stop(text))
+                or told_to_stop(text) or told_to_pause(text))
 
     @contextmanager
     def aside(self):

@@ -237,6 +237,9 @@ class Article:
         # What to do when the write under way is done: ("say", satellite) or ("send", None).
         self._then: List[Tuple[str, Optional[str]]] = []
         self._writer: Optional[threading.Thread] = None
+        # The spoken day as it was before take_spoken last took it, for give_back_spoken; None once given back
+        # or heard.
+        self._before_take: Optional[Tuple[Optional[str]]] = None
         self._stopping = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
@@ -470,6 +473,8 @@ class Article:
 
     def _mark_spoken(self, day: str) -> None:
         with self._lock:
+            # Said as asked for, so one taken meanwhile is heard after all.
+            self._before_take = None
             if self.store.spoken_on != day:
                 self.store.spoken_on = day
 
@@ -508,8 +513,20 @@ class Article:
         with self._lock:
             if self.store.spoken_on == article["day"]:
                 return None
+            self._before_take = (self.store.spoken_on,)
             self.store.spoken_on = article["day"]
         return self._spoken(article)
+
+    def give_back_spoken(self) -> None:
+        """
+        Gives back the spoken version take_spoken last gave, which wasn't heard - he woke Nova again before any of
+        it was said - so it's added after his next reply instead. Kept, so a restart has it back too.
+        """
+        with self._lock:
+            if self._before_take is None:
+                return
+            before, self._before_take = self._before_take[0], None
+            self.store.spoken_on = before
 
     def rest(self) -> str:
         """Every section's said, in order: what "tell me more" reads."""

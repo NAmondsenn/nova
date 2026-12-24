@@ -287,6 +287,35 @@ def test_spoken_waits_for_the_set_time(tmp_path):
     assert made.article.take_spoken() == f"Spoken 1. {TELL_ME_MORE}"
 
 
+def test_spoken_given_back_waits_for_the_next_reply(tmp_path):
+    # Taken to add after a reply, then not heard - he woke Nova again first - so it's given back.
+    made = Made(tmp_path)
+    made.at(at(7, 50))
+    made.at(at(8, 0))
+    # Nothing taken, nothing to give back.
+    made.article.give_back_spoken()
+    assert made.article.store.spoken_on is None
+    made.article.store.spoken_on = "2026-07-14"
+    assert made.article.take_spoken() == f"Spoken 1. {TELL_ME_MORE}"
+    made.article.give_back_spoken()
+    made.article.give_back_spoken()
+    # Saved as it was before the take, so a restart doesn't lose it either.
+    assert ArticleStore(made.path, today=lambda: WEDNESDAY).spoken_on == "2026-07-14"
+    assert made.article.take_spoken() == f"Spoken 1. {TELL_ME_MORE}"
+    assert made.article.take_spoken() is None
+
+
+def test_spoken_asked_for_meanwhile_isnt_given_back(tmp_path):
+    made = Made(tmp_path)
+    made.at(at(7, 50))
+    made.at(at(8, 0))
+    assert made.article.take_spoken() == f"Spoken 1. {TELL_ME_MORE}"
+    # Said at another satellite as it was asked for there, so it was heard after all.
+    assert made.article.ask("pc", "say") == f"Spoken 1. {TELL_ME_MORE}"
+    made.article.give_back_spoken()
+    assert made.article.take_spoken() is None
+
+
 def test_on_demand_before_time_then_schedule(tmp_path):
     made = Made(tmp_path)
     made.clock.now = at(7, 0)

@@ -3245,9 +3245,13 @@ INSISTENT = {**NOTHING_RINGING, "insistent": True, "insistent_entries": [{"kind"
     ("Okay, thanks.", INSISTENT, False, True),
     ("What's the weather?", INSISTENT, False, True),
     ("What's the weather?", None, True, True),
+    ("Pause.", None, False, True),
+    ("Pause the music.", None, False, True),
+    ("Stop the music.", None, False, True),
     ("What's the weather?", None, False, False),
-], ids=["stop", "be quiet", "a dismissal while ringing", "anything while ringing", "talked over", "a request"])
-def test_quiet_is_wanted_after_stop_something_ringing_or_a_reply_talked_over(said, ringing, talked_over, quiet):
+], ids=["stop", "be quiet", "a dismissal while ringing", "anything while ringing", "talked over", "pause",
+        "pause the music", "stop the music", "a request"])
+def test_quiet_is_wanted_after_stop_pause_something_ringing_or_a_reply_talked_over(said, ringing, talked_over, quiet):
     conversation = _conversation()
     conversation.start(ringing, talked_over=talked_over)
     assert conversation.wants_quiet(said) is quiet
