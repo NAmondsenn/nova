@@ -4,7 +4,6 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import org.json.JSONObject
 import java.io.File
-import java.io.FileNotFoundException
 import java.security.KeyStore
 import java.util.Base64
 import javax.crypto.AEADBadTagException
@@ -53,11 +52,11 @@ class Accounts(private val file: File, private val key: () -> SecretKey) {
      * Android's keystore has passing faults.
      */
     fun load(): Account? = try {
+        // The phone has yet to be added. A file which is there and can't be opened is another matter, though
+        // reading it says that it wasn't found, too.
+        if (!file.exists()) return null
         val saved = JSONObject(file.readText())
         Account(saved.getString("address"), saved.getString("name"), open(saved.getString("password")))
-    } catch (e: FileNotFoundException) {
-        // The phone has yet to be added.
-        null
     } catch (e: AEADBadTagException) {
         // The key it was sealed with is gone for good, and this is a new one. Only adding the phone again helps.
         null
