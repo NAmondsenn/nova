@@ -8507,3 +8507,11 @@ def test_set_to_feishin_shows_no_now_playing_and_sends_no_media_keys(brain, make
     assert made.media.shown[2][:4] == ("playing", "Other", "Band", "Album")
     made.media.on_button("pause")
     assert wait_for(lambda: brain.messages("media") == [{"type": "media", "action": "pause"}])
+
+
+def test_a_satellite_knows_every_message_of_the_examples_a_phone_is_held_to(make):
+    # tests/test_protocol.py holds the brain to the same file. The handshake and pong are the link's own.
+    with open(os.path.join(os.path.dirname(__file__), "fixtures", "protocol_examples.json"), encoding="utf-8") as file:
+        messages = json.load(file)["messages"]
+    kinds = {one["type"] for one in messages if one["from"] == "brain"} - {"challenge", "ready", "refused", "pong"}
+    assert kinds and kinds <= set(make(start=False)._handlers)

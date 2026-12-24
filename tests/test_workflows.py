@@ -18,8 +18,8 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = ROOT / ".github" / "workflows"
 # Every workflow there is, each known by this test, so a new one is never let in unread.
-KNOWN = {"checks.yml", "installers.yml", "bare-brain.yml", "release.yml"}
-# The workflows written for the installers and the release: held to more than checks.yml is.
+KNOWN = {"checks.yml", "installers.yml", "bare-brain.yml", "phone-app.yml", "release.yml"}
+# The workflows written for the installers, the phone and the release: held to more than checks.yml is.
 NEW = KNOWN - {"checks.yml"}
 
 
@@ -477,6 +477,76 @@ def test_on_debian_12_the_brains_setup_stops_with_its_python_sentence():
 def test_without_systemd_the_brains_setup_stops_with_its_sentence_unless_told_no_service():
     _refusal("no-systemd-refused", "debian:13", "bash /home/nova/nova/setup.sh --brain --yes",
              "The brain runs as a systemd service, and systemd isn't running this machine")
+
+
+# The phone's app.
+
+def test_the_phones_app_is_built_when_a_file_it_is_made_of_or_held_to_changes():
+    triggers = load("phone-app.yml")["on"]
+    paths = triggers["push"]["paths"]
+    # On any branch, but not for a tag, which a release of Nova itself is.
+    assert triggers == {"push": {"branches": ["**"], "paths": paths}, "pull_request": {"paths": paths}}
+    assert set(paths) == {"android/**", "sounds/**", "tests/fixtures/protocol_examples.json",
+                          ".github/workflows/phone-app.yml"}
+    for held_to in ("tests/fixtures/protocol_examples.json", "android/app/build.gradle.kts", "sounds/listening.wav"):
+        assert (ROOT / held_to).is_file()
+
+
+def test_the_phones_app_is_tested_and_built_by_a_gradle_checked_before_it_is_opened():
+    found = job("phone-app.yml", "build")
+    assert found["runs-on"] == "ubuntu-latest" and re.fullmatch(r"[0-9a-f]{64}", found["env"]["GRADLE_SHA"])
+    fetch = step(found, "Fetch Gradle, and check it is the one meant")["run"]
+    assert fetch.index("curl -fsSL") < fetch.index('echo "$GRADLE_SHA  build/gradle.zip" | sha256sum -c') < fetch.index("unzip")
+    assert " testDebugUnitTest assembleDebug " in step(found, "Test and build")["run"]
+    # GitHub's bash has pipefail only when it is asked for by name: without it, a build which failed
+    # into tee would pass.
+    assert found["defaults"]["run"] == {"shell": "bash", "working-directory": "android"}
+    # The app is kept nowhere: nothing but the checkout is an action, and nothing is sent anywhere.
+    assert all(action.startswith("actions/checkout@") for action in actions_of("phone-app.yml"))
+    assert not re.search(r"\bgh |upload|\bgit ", runs(found))
+
+
+def _phones_notices(folder, results="", log=None):
+    """What the phone's last step says for a test's results, as Gradle writes them, and the build's log."""
+    tested = folder / "app/build/test-results/testDebugUnitTest"
+    tested.mkdir(parents=True, exist_ok=True)
+    (tested / "TEST-nova.phone.link.ProtocolTest.xml").write_text(
+        f'<?xml version="1.0" encoding="UTF-8"?>\n<testsuite name="nova.phone.link.ProtocolTest">{results}</testsuite>')
+    if log is not None:
+        (folder / "build").mkdir(exist_ok=True)
+        (folder / "build/log.txt").write_text(log)
+    last = steps(job("phone-app.yml", "build"))[-1]
+    # Whatever came before it, as a build which failed is when it is wanted.
+    assert last["if"] == "always()"
+    ran = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", last["run"]], cwd=folder,
+                         env={"PATH": os.environ["PATH"]}, capture_output=True, text=True, timeout=30)
+    assert ran.returncode == 0, ran.stderr
+    return ran.stdout.splitlines()
+
+
+def test_what_failed_in_the_phones_app_and_how_much_was_tested_is_said_where_anyone_can_read_it(tmp_path):
+    test = '<testcase name="{}" classname="nova.phone.link.ProtocolTest" time="0.1">{}</testcase>'
+    broken = '<failure message="m" type="t">java.lang.AssertionError: 50% off\n\tat one\n\tat two\n\tat 3\n\tat 4\n\tat 5\n\tat 6</failure>'
+    results = (test.format("it works", "") + test.format("it's broken", broken) + test.format("not today", "<skipped/>")
+               + "<system-out><![CDATA[Examples read: 25\nExamples read: 16\n]]></system-out>")
+    failed = "\n* What went wrong:\nExecution failed for task ':app:testDebugUnitTest'.\n\n* Try:\n> Run with --info\n"
+    assert _phones_notices(tmp_path, results, failed) == [
+        "::error title=A test failed::nova.phone.link.ProtocolTest: it's broken%0A"
+        "java.lang.AssertionError: 50%25 off%0A\tat one%0A\tat two%0A\tat 3%0A\tat 4%0A\tat 5",
+        "::notice title=The phone's tests::2 ran, 1 failed, 1 skipped. Examples read: 41."]
+
+
+def test_the_phones_compile_errors_are_said_nine_at_most_and_gradles_own_fault_only_alone(tmp_path):
+    none = "::notice title=The phone's tests::0 ran, 0 failed, 0 skipped. Examples read: 0."
+    wrong = "* What went wrong:\nSDK location not found.\n\nDefine it.\n\n* Try:\n> Run with --info\n"
+    assert _phones_notices(tmp_path, log=wrong) == [
+        "::error title=The build failed::SDK location not found.%0A%0ADefine it.", none]
+    lines = [f"e: file:///nova/android/ProtocolTest.kt:{line}:9 Unresolved reference 'Protocol'." for line in range(12)]
+    assert _phones_notices(tmp_path, log="\n".join(["> Task :app:compile", "w: a warning", *lines, "", wrong])) == [
+        *(f"::error title=The app didn't compile::{line}" for line in lines[:9]), none]
+    # Nor does it fail by itself when nothing was ever built.
+    (tmp_path / "build/log.txt").unlink()
+    assert _phones_notices(tmp_path) == [none]
 
 
 # The release.

@@ -1,0 +1,39 @@
+import java.util.Properties
+
+plugins {
+    id("com.android.application")
+}
+
+val number: String = Properties().apply { rootProject.file("app.properties").inputStream().use { load(it) } }.getProperty("number")
+
+android {
+    namespace = "nova.phone"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "nova.phone"
+        minSdk = 35
+        targetSdk = 36
+        versionCode = number.toInt()
+        versionName = number
+        ndk { abiFilters += "arm64-v8a" }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+    // The tests run on a computer, where Android's own JSON is only an empty shell.
+    testImplementation("org.json:json:20261213")
+}
+
+tasks.withType<Test>().configureEach {
+    // What the phone and the brain say to each other, which the brain's own tests are held to too.
+    val examples = rootProject.file("../tests/fixtures/protocol_examples.json")
+    inputs.file(examples)
+    systemProperty("protocol.examples", examples.path)
+}

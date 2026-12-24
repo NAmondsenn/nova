@@ -1,0 +1,109 @@
+# Builds the phone's app, which is in android/, and runs its tests, on GitHub's machine: the
+# one place it is ever built, as nothing else of Nova's needs Java or Android's tools.
+#
+# It runs when a file the app is made of or held to changes: its own, the sounds it plays, and
+# the examples of what it and the brain say to each other, which checks.yml holds the brain to.
+#
+# Nova is never started. The token can only read, no secret is used, the only action is
+# checks.yml's own checkout at its pin, and Gradle is fetched from its makers and held to its
+# checksum. The app built here is only looked at for whether it builds: it is kept nowhere.
+name: Phone app
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "android/**"
+      - "sounds/**"
+      - tests/fixtures/protocol_examples.json
+      - .github/workflows/phone-app.yml
+  # The same list.
+  pull_request:
+    paths:
+      - "android/**"
+      - "sounds/**"
+      - tests/fixtures/protocol_examples.json
+      - .github/workflows/phone-app.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: android
+    env:
+      GRADLE: "9.9.4"
+      GRADLE_SHA: b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b
+    steps:
+      - uses: actions/checkout@v7
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+
+      - name: Fetch Gradle, and check it is the one meant
+        timeout-minutes: 5
+        run: |
+          mkdir -p build
+          curl -fsSL -o build/gradle.zip "https://services.gradle.org/distributions/gradle-$GRADLE-bin.zip"
+          echo "$GRADLE_SHA  build/gradle.zip" | sha256sum -c
+          unzip -q build/gradle.zip -d build
+
+      - name: Test and build
+        timeout-minutes: 20
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          "build/gradle-$GRADLE/bin/gradle" --no-daemon --console=plain testDebugUnitTest assembleDebug 2>&1 | tee build/log.txt
+
+      # A job's log can be read only by someone signed in to GitHub, and its notices by anyone, so
+      # they say what failed and how much was tested. GitHub shows ten errors of a step at most.
+      - name: What failed, and how much was tested
+        if: always()
+        timeout-minutes: 5
+        run: |
+          python3 -I - <<'PY'
+          import glob
+          import os
+          import re
+          import xml.etree.ElementTree as ElementTree
+
+          ran = failed = skipped = examples = 0
+          errors = []
+          for path in sorted(glob.glob("app/build/test-results/testDebugUnitTest/*.xml")):
+              suite = ElementTree.parse(path).getroot()
+              for test in suite.iter("testcase"):
+                  if test.find("skipped") is not None:
+                      skipped += 1
+                      continue
+                  ran += 1
+                  why = test.find("failure")
+                  if why is not None:
+                      failed += 1
+                      first = "\n".join((why.text or "").splitlines()[:6])
+                      errors.append(("A test failed", f"{test.get('classname')}: {test.get('name')}\n{first}"))
+              said = suite.findtext("system-out") or ""
+              examples += sum(int(count) for count in re.findall(r"^Examples read: (\d+)$", said, re.M))
+
+          log = ""
+          if os.path.exists("build/log.txt"):
+              with open("build/log.txt", encoding="utf-8", errors="replace") as file:
+                  log = file.read()
+          errors += [("The app didn't compile", line) for line in log.splitlines() if line.startswith("e: ")]
+          # Any other fault is Gradle's own to say, and is only worth it when nothing above says more.
+          wrong = re.search(r"^\* What went wrong:\n(.*?)\s*^\* ", log, re.M | re.S)
+          if wrong and not errors:
+              errors.append(("The build failed", wrong.group(1)))
+
+          for title, text in errors[:9]:
+              # On one line, with the marks GitHub reads in a notice written as it wants them.
+              text = text[:1000].replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              print(f"::error title={title}::{text}")
+          print(f"::notice title=The phone's tests::{ran} ran, {failed} failed, {skipped} skipped. "
+                f"Examples read: {examples}.")
+          PY
