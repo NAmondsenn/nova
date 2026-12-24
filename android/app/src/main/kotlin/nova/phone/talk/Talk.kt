@@ -33,8 +33,8 @@ private const val BYTES_A_SECOND = 32_000
  * What plays is kept account of in [Sounds], and the rest is here.
  *
  * It has no threads or locks of its own, as all of it runs on one thread which the app gives it.
- * [tap], [take] and [linked] are called on that thread, the last two in the order the link said
- * them. [later] runs something on it after so many milliseconds, and with 0 as soon as whatever is
+ * [tap], [take], [linked] and [quit] are called on that thread, [take] and [linked] in the order the
+ * link said them. [later] runs something on it after so many milliseconds, and with 0 as soon as whatever is
  * running, and whatever was handed over before, is done. The ear, the mouth and the room may call
  * back from any thread and at any moment, as each such call is handed over here with later(0).
  * [onFace] and [onBusy] are called on Talk's thread. It must not be Android's main one, which may
@@ -214,8 +214,9 @@ class Talk(
     private fun begin() {
         val talkedOver = sounds.replying()
         sounds.stop { it.kind == "reply" }
-        quietOthers()
+        // Before the other apps are quietened, which lets out whatever waits here for the map.
         sounds.silence("announcement")
+        quietOthers()
         turn = true
         val id = "wake-${++taps}"
         if (!tell("wake", "talked_over" to talkedOver, "pre_roll" to 0, "recording" to id, "pressed" to true)) {
