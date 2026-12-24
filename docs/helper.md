@@ -30,14 +30,16 @@ Nothing else: not your memory, your lights, your calendar or the last few exchan
 
 ## What it costs
 
-A job costs what the helper's model costs, which it counts and reports in dollars. The settings page, under Helper, has two limits:
+A job costs what the helper's model costs, which it counts and reports in dollars. The settings page, under Helper, has two limits, in pounds:
 
-- **Most one job may cost, in dollars**: 1.00 unless you change it, and 0.25 to 5 at most.
-- **Most your helper may spend in a day, in dollars**: 5.00 unless you change it, and 0.50 to 20 at most.
+- **Most one job may cost, in pounds**: 0.80 unless you change it, and from 0.20 to 3.50.
+- **Most your helper may spend in a day, in pounds**: 4.00 unless you change it, and from 0.40 to 14.
 
-The helper holds itself to both, and stops a job which reaches one (the job ends as "Reached its limit", with what it found so far). **Raising either needs a fresh approval** on your phone or a satellite you approve on, as raising an approval setting does ([0037](decisions/0037-approval-for-big-actions.md)). A limit you save is in force at once, so lowering it from 5 to 3 and later raising it to 5 again asks for an OK, as that is a raise on the 3. Lowering one is free, and so is saving one at what is in force already, or below it.
+Each job is sent with both turned into dollars, at "Pounds per dollar, for what Claude costs" under Claude.
 
-The Jobs page shows each job's cost in pounds, at "Pounds per dollar, for what Claude costs" under Claude, with "under 1p" for less than a penny, and, over the list, what was spent today and this month. Those two figures are the helper's own (`spent_today_usd` and `spent_month_usd` from `GET /v1/about`, in pounds at the same rate), so today's is the one its day limit is held to, not a sum of the jobs shown. The page asks for them when it opens, when a job ends and otherwise at most every 30 seconds; with no figure from the helper the line isn't drawn. They are counted apart from what Nova spends.
+The helper holds itself to both, and stops a job which reaches one (the job ends as "Reached its limit", with what it found so far). **Raising either needs a fresh approval** on your phone or a satellite you approve on, as raising an approval setting does ([0037](decisions/0037-approval-for-big-actions.md)). A limit you save is in force at once, so lowering it from 4 to 3 and later raising it to 4 again asks for an OK, as that is a raise on the 3. Lowering one is free, and so is saving one at what is in force already, or below it. Lowering "Pounds per dollar" asks too while a helper is set up, as it makes the same limits more dollars.
+
+The Jobs page shows each job's cost in pounds, at the same rate, with "under 1p" for less than a penny, and, over the list, what was spent today and this month. Those two figures are the helper's own (`spent_today_usd` and `spent_month_usd` from `GET /v1/about`, in pounds at the same rate), so today's is the one its day limit is held to, not a sum of the jobs shown. The page asks for them when it opens, when a job ends and otherwise at most every 30 seconds; with no figure from the helper the line isn't drawn. They are counted apart from what Nova spends.
 
 ## How to stop it
 

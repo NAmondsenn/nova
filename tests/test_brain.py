@@ -4541,6 +4541,13 @@ def test_the_brains_helper_tells_through_it(brain):
     assert isinstance(brain.helper, Helper) and brain.helper._say == brain._say_helper
 
 
+def test_the_helper_is_given_its_limits_with_the_rate_as_it_is_now(brain):
+    for limit, rate in ((4, 0.79), (3, 0.5)):
+        brain.apply_settings({("usage", "pounds_per_dollar"): rate, ("helper", "day_limit"): limit})
+        given = brain.helper._settings()
+        assert (given["day_limit"], given["pounds_per_dollar"]) == (limit, rate)
+
+
 def test_a_helper_answer_is_said_on_the_satellite_that_asked_and_noted_for_claude(brain, connect, monkeypatch):
     brain.ntfy = FakeNtfy()
     serving(brain)

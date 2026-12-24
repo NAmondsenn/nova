@@ -86,10 +86,11 @@ LIMITS: Dict[Tuple[str, str], Limit] = {
     ("news", "stories"): Limit("number", 1, 8, True),
     ("news", "sites"): Limit("sites"),
     ("helper", "url"): Limit("address"),
-    # The first call's worst case is above 10 cents, so a job under 25 cents could be stopped before it began, and
-    # over 5 dollars it would use a day's.
-    ("helper", "job_limit"): Limit("number", 0.25, 5),
-    ("helper", "day_limit"): Limit("number", 0.5, 20),
+    # In pounds. The first call's worst case is above 10 cents, so a job under 20p could be stopped before it began;
+    # and the helper has ceilings of its own, 5 dollars a job and 20 a day, which these stay under at 70p a dollar or
+    # more, so what is set here is what it's held to.
+    ("helper", "job_limit"): Limit("number", 0.2, 3.5),
+    ("helper", "day_limit"): Limit("number", 0.4, 14),
     ("thresholds", "silence_duration"): Limit("number", 0.2, 3),
     # Under 6 dB the dips between one word and the next would count as the voice dropping away, and over
     # 40 dB hardly any sound is quiet enough to.

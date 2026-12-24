@@ -94,3 +94,12 @@ test("the helper key's button is spoken as the key it is, not with its name said
   await shown.click(opener);
   assert.equal(opener.getAttribute("aria-label"), "Cancel changing your helper's key");
 });
+
+test("fewer pounds to the dollar needs his OK only with a helper set up, as it makes its limits more dollars", async () => {
+  const input = (value, saved) => ({ name: "usage.pounds_per_dollar", value, dataset: { saved } });
+  const withOne = (await withHelper(reaching())).context.needsOk;
+  assert.equal(withOne(input("0.5", "0.79")), true);
+  assert.equal(withOne(input("0.9", "0.79")), false);
+  const without = (await withHelper(reaching({ set_up: false }))).context.needsOk;
+  assert.equal(without(input("0.5", "0.79")), false);
+});

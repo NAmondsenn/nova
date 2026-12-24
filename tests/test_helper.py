@@ -246,6 +246,17 @@ def test_the_request_carries_the_key_the_limits_and_waits_five_seconds(helper, s
     assert call["timeout"] == 5 and call["redirects"] is False
 
 
+def test_the_limits_are_set_in_pounds_and_sent_in_dollars_at_the_rate_as_it_is_now(helper, server, settings):
+    settings.update(job_limit=0.8, day_limit=4, pounds_per_dollar=0.8)
+    hand(helper)
+    assert server.posts()[0]["json"]["limits"] == {"job_usd": 1, "day_usd": 5}
+    settings["pounds_per_dollar"] = 0.79
+    server.finish(the_job(server))
+    helper._look()
+    hand(helper)
+    assert server.posts()[1]["json"]["limits"] == {"job_usd": 1.0127, "day_usd": 5.0633}
+
+
 def test_a_job_is_picked_up_after_a_restart_and_said_once(tmp_path, server, said, clock, settings):
     first = make(tmp_path, server, said, clock, settings)
     hand(first)

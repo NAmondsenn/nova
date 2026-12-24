@@ -5224,11 +5224,15 @@ function followSaveBar() {
 }
 
 // Whether a changed setting needs his OK before Nova saves it: raising an approval setting or one of the
-// helper's two spending limits, which loosens what each is held to, or changing where the phone's approvals go.
+// helper's two spending limits, which loosens what each is held to, lowering the rate those limits are turned into
+// dollars at with a helper set up, which does the same, or changing where the phone's approvals go.
 // The same ones voice_assistant/settings_page.py asks for (_approve_raises).
 const HELPER_LIMITS = ["helper.job_limit", "helper.day_limit"];
 function needsOk(input) {
   if (input.name === "ntfy.phone" || input.name === "ntfy.url") return true;
+  if (input.name === "usage.pounds_per_dollar") {
+    return Boolean(helper && helper.set_up) && Number(input.value) < Number(input.dataset.saved);
+  }
   const loosens = input.name.startsWith("approvals.") || HELPER_LIMITS.includes(input.name);
   return loosens && Number(input.value) > Number(input.dataset.saved);
 }

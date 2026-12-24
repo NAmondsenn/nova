@@ -298,7 +298,8 @@ class Helper:
                  ready: Callable[[Optional[str]], bool] = lambda satellite: True):
         """
         Args:
-            settings: Returns the helper's settings as they are now: url, job_limit, day_limit.
+            settings: Returns the helper's settings as they are now: url, and job_limit and day_limit, in
+                pounds; with pounds_per_dollar, the rate they're turned into dollars at.
             key: Returns the key as it is now, or None.
             say: Says a message where a job was asked for: (satellite, message, about). About is
                 what an ended job was about, and None for anything else said (still looking, lost
@@ -476,10 +477,12 @@ class Helper:
             path += "/stop"
         elif sending:
             limits = self._settings() or {}
+            rate = limits.get("pounds_per_dollar") or 1
             path, body = "/v1/jobs", {
                 "id": job.id, "job": job.job, "about": job.about, "background": job.background, "kind": job.kind,
                 "from": job.satellite or "",
-                "limits": {"job_usd": limits.get("job_limit", 1), "day_usd": limits.get("day_limit", 5)}}
+                "limits": {"job_usd": round(limits.get("job_limit", 0.8) / rate, 4),
+                           "day_usd": round(limits.get("day_limit", 4) / rate, 4)}}
         try:
             status, data = self._request(method, path, body)
         except (_Never, _Maybe) as error:

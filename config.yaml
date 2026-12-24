@@ -323,9 +323,10 @@ web_search:
 helper:
   # The helper's address, e.g. "http://helper.local:8780". Blank means no helper.
   url: ""
-  # The most dollars one job may spend, and the most all of a day's may.
-  job_limit: 1
-  day_limit: 5
+  # The most pounds one job may spend, and the most all of a day's may. The helper counts in
+  # dollars, so it is told each in dollars, at usage's pounds_per_dollar.
+  job_limit: 0.8
+  day_limit: 4
 
 # The news Nova tells when asked "what's the news". The outlets are read from their own
 # published feeds when asked, and a story is left out once it is 48 hours old; a topic is

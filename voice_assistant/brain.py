@@ -494,7 +494,7 @@ class Brain:
         self.news = News(lambda: self.config.section("news"))
         # Jobs handed to the helper program, which it's watched for an answer to and said where they were
         # asked for. Its settings and key are read as they are now. Started by run().
-        self.helper = Helper(lambda: self.config.section("helper"), lambda: os.getenv("HELPER_KEY"),
+        self.helper = Helper(self._helper_settings, lambda: os.getenv("HELPER_KEY"),
                              self._say_helper, os.path.join(paths.DATA_DIR, "helper_jobs.json"),
                              ready=self._satellite_caught_up)
         # What it says by itself of a followed team's match, from that same reading. Started by run().
@@ -695,6 +695,11 @@ class Brain:
         quiet = (self.ntfy or self._night).quiet
         return FootballWatcher(self.football, choices, say=self._say_football, quiet=quiet,
                                home_now=lambda: user_home(self.home), settings=self._football_settings)
+
+    def _helper_settings(self) -> Dict[str, Any]:
+        """The helper's settings, with the rate its limits, set in pounds, are turned into its dollars at."""
+        return {**self.config.section("helper"),
+                "pounds_per_dollar": self.config.section("usage").get("pounds_per_dollar")}
 
     def _football_settings(self) -> Dict[str, Any]:
         """

@@ -7945,17 +7945,17 @@ def test_the_helpers_address_is_refused_through_the_proxy_and_its_key_is_a_tile(
     tile = next(key for key in npm.state()["keys"] if key["name"] == "HELPER_KEY")
     assert tile == {"name": "HELPER_KEY", "label": "Your helper's key", "set": False}
     assert [setting["label"] for setting in npm.state()["settings"] if setting["key"].startswith("helper.")] == [
-        "The helper's address", "Most one job may cost, in dollars", "Most your helper may spend in a day, in dollars"]
+        "The helper's address", "Most one job may cost, in pounds", "Most your helper may spend in a day, in pounds"]
 
 
-def test_the_helpers_limits_start_at_one_and_five_dollars(files):
+def test_the_helpers_limits_are_in_pounds_and_start_at_80p_and_four(files):
     shown = {setting["key"]: setting["value"] for setting in _page().state()["settings"]}
-    assert (shown["helper.job_limit"], shown["helper.day_limit"]) == (1, 5)
+    assert (shown["helper.job_limit"], shown["helper.day_limit"]) == (0.8, 4)
 
 
 def test_raising_a_helper_limit_needs_an_approval_and_lowering_one_doesnt(approving, files):
-    for key, label, raised in (("job_limit", "Most one job may cost, in dollars", 2),
-                               ("day_limit", "Most your helper may spend in a day, in dollars", 10)):
+    for key, label, raised in (("job_limit", "Most one job may cost, in pounds", 2),
+                               ("day_limit", "Most your helper may spend in a day, in pounds", 10)):
         before = (files / "config.yaml").read_text()
         said = approving.asked("/api/settings", {"changes": {f"helper.{key}": raised}}, approving.refuse)
         assert said == (200, {"success": False, "message": NEEDS_OK})
@@ -7971,14 +7971,14 @@ def test_raising_a_helper_limit_needs_an_approval_and_lowering_one_doesnt(approv
 
 
 def test_a_helper_limit_lowered_and_then_raised_again_asks_as_the_lower_one_is_in_force_at_once(approving, files):
-    label = "Most your helper may spend in a day, in dollars"
+    label = "Most your helper may spend in a day, in pounds"
     assert approving.post("/api/settings", {"changes": {"helper.day_limit": 3}})[1]["success"]
     assert approving.running.section("helper")["day_limit"] == 3
-    # Back up to 5, where it started, is a raise on 3.
+    # Back up to 4, where it started, is a raise on 3.
     before = (files / "config.yaml").read_text()
-    said = approving.asked("/api/settings", {"changes": {"helper.day_limit": 5}}, approving.refuse)
+    said = approving.asked("/api/settings", {"changes": {"helper.day_limit": 4}}, approving.refuse)
     assert said == (200, {"success": False, "message": NEEDS_OK})
-    assert approving.ntfy.sent[-1]["message"] == f"Change '{label}' to 5"
+    assert approving.ntfy.sent[-1]["message"] == f"Change '{label}' to 4"
     assert (files / "config.yaml").read_text() == before
     # Staying at 3, or going lower, asks nothing.
     sent = len(approving.ntfy.sent)
@@ -7988,25 +7988,41 @@ def test_a_helper_limit_lowered_and_then_raised_again_asks_as_the_lower_one_is_i
 
 
 def test_a_helper_limit_a_file_holds_lower_than_what_runs_asks_nothing_to_raise_to_what_runs(approving, files):
-    # Edited by hand to 3 while Nova runs on 5: saving 5 is no raise on what is in force.
+    # Edited by hand to 3 while Nova runs on 4: saving 4 is no raise on what is in force.
     path = files / "config.yaml"
     path.write_text(path.read_text() + "helper:\n  day_limit: 3\n")
     sent = len(approving.ntfy.sent)
-    assert approving.running.section("helper")["day_limit"] == 5
-    assert approving.post("/api/settings", {"changes": {"helper.day_limit": 5}})[1]["success"]
+    assert approving.running.section("helper")["day_limit"] == 4
+    assert approving.post("/api/settings", {"changes": {"helper.day_limit": 4}})[1]["success"]
     assert len(approving.ntfy.sent) == sent
 
 
-def test_a_helper_limit_above_the_helpers_own_ceiling_is_refused_with_the_numbers_and_asks_nothing(approving, files):
+def test_fewer_pounds_to_the_dollar_asks_as_it_raises_both_limits_only_with_a_helper_set_up(approving, files):
+    def rate(pounds):
+        return "/api/settings", {"changes": {"usage.pounds_per_dollar": pounds}}
+    # With no helper there is no limit for it to loosen.
+    assert approving.post(*rate(0.75))[1]["success"] and approving.ntfy.sent == []
+    approving.page.brain.helper = SimpleNamespace(set_up=True)
+    before = (files / "config.yaml").read_text()
+    assert approving.asked(*rate(0.5), approving.refuse) == (200, {"success": False, "message": NEEDS_OK})
+    assert approving.ntfy.sent[-1]["message"] == "Change 'Pounds per dollar, for what Claude costs' to 0.5"
+    assert (files / "config.yaml").read_text() == before
+    assert approving.asked(*rate(0.5), approving.approve_with(approving.phones[0]))[1]["success"]
+    # More pounds to the dollar makes both limits fewer dollars, so asks nothing.
     sent = len(approving.ntfy.sent)
-    said = approving.post("/api/settings", {"changes": {"helper.job_limit": 6}})
-    assert said == (200, {"success": False, "message": "Most one job may cost, in dollars should be from 0.25 to 5."})
+    assert approving.post(*rate(0.9))[1]["success"] and len(approving.ntfy.sent) == sent
+
+
+def test_a_helper_limit_outside_its_range_is_refused_with_the_numbers_and_asks_nothing(approving, files):
+    sent = len(approving.ntfy.sent)
+    said = approving.post("/api/settings", {"changes": {"helper.job_limit": 4}})
+    assert said == (200, {"success": False, "message": "Most one job may cost, in pounds should be from 0.2 to 3.5."})
     # Under the lowest a job may be held to, as the first call's worst case is above it.
     said = approving.post("/api/settings", {"changes": {"helper.job_limit": 0.1}})
-    assert said == (200, {"success": False, "message": "Most one job may cost, in dollars should be from 0.25 to 5."})
+    assert said == (200, {"success": False, "message": "Most one job may cost, in pounds should be from 0.2 to 3.5."})
     said = approving.post("/api/settings", {"changes": {"helper.day_limit": 25}})
     assert said == (200, {"success": False,
-                          "message": "Most your helper may spend in a day, in dollars should be from 0.5 to 20."})
+                          "message": "Most your helper may spend in a day, in pounds should be from 0.4 to 14."})
     assert len(approving.ntfy.sent) == sent
 
 

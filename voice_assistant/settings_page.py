@@ -291,8 +291,8 @@ EDITABLE = [
     # Read at each request to the helper and each job handed over - see helper.py. Raising a limit needs an
     # approval, as an approvals setting does - see _approve_raises.
     ("helper", "url", "The helper's address", "now"),
-    ("helper", "job_limit", "Most one job may cost, in dollars", "now"),
-    ("helper", "day_limit", "Most your helper may spend in a day, in dollars", "now"),
+    ("helper", "job_limit", "Most one job may cost, in pounds", "now"),
+    ("helper", "day_limit", "Most your helper may spend in a day, in pounds", "now"),
     ("wrapped", "enabled", "Make a Wrapped of your listening", "now"),
     ("wrapped", "monthly", "A smaller one each month", "now"),
     ("wrapped", "yearly_month", "Month the yearly one is ready, on the 1st", "now"),
@@ -524,6 +524,9 @@ KEYS_ARE_UNDER = {"The helper's": "Helper"}
 # The helper's two limits on what it may spend: raising either needs an approval, as raising an approvals
 # setting does, as each loosens what the helper is held to. Lowering one is free.
 HELPER_LIMITS = (("helper", "job_limit"), ("helper", "day_limit"))
+# The rate those two are turned into the helper's dollars at: fewer pounds to the dollar makes the same limit more
+# dollars, so with a helper set up lowering it is a raise of both.
+HELPER_RATE = ("usage", "pounds_per_dollar")
 # The plans vault's git address: no key goes there, but the vault's copy does, history and all,
 # so through NPM it's refused with the server addresses.
 VAULT_ADDRESS = ("plans", "repository")
@@ -2441,8 +2444,9 @@ class SettingsPage:
         Asks for approval of each approval setting raised above the one running - a
         longer trust window or wait, or more albums before a download is big - as each
         loosens what approval guards, and of each of the helper's two spending limits
-        (HELPER_LIMITS), which loosen what the helper is held to, and of a change to the phone's ntfy topic or
-        server, which could send his requests where he'd never see them. Lowering one
+        (HELPER_LIMITS), which loosen what the helper is held to, or the rate they're turned into dollars at
+        lowered, which does the same, and of a change to the phone's ntfy topic or
+        server, which could send his requests where he'd never see them. Lowering a limit
         tightens it, so is free; and so is any change while no way to approve is set up,
         or approvals could never be set up. With one set up but none reachable now, a
         raise is refused; the phone's topic and server are still free then, as setting
@@ -2455,6 +2459,7 @@ class SettingsPage:
         approvals = getattr(self.brain, "approvals", None)
         if approvals is None:
             return None
+        helper = getattr(self.brain, "helper", None)
         raised, rerouted = [], []
         for key, given in changes.items():
             section, name, label, _ = editable[key]
@@ -2463,7 +2468,8 @@ class SettingsPage:
                 if str(given if given is not None else "").strip() != str(running if running is not None else "").strip():
                     rerouted.append(label)
                 continue
-            if section != "approvals" and (section, name) not in HELPER_LIMITS:
+            rate = (section, name) == HELPER_RATE and helper is not None and helper.set_up
+            if section != "approvals" and (section, name) not in HELPER_LIMITS and not rate:
                 continue
             default = self.defaults[section][name]
             try:
@@ -2473,7 +2479,9 @@ class SettingsPage:
             if limit_problem(section, name, value):
                 continue
             running = self.running.section(section).get(name, default) if self.running is not None else default
-            if _number(value) is not None and _number(running) is not None and _number(value) > _number(running):
+            if _number(value) is None or _number(running) is None:
+                continue
+            if _number(value) < _number(running) if rate else _number(value) > _number(running):
                 raised.append((label, value))
         if not (raised or rerouted) or not approvals.guarded():
             return None
@@ -2482,7 +2490,7 @@ class SettingsPage:
                 logger.info(f"Settings page: {who} wasn't let raise {raised[0][0]}, as no way to approve could be asked")
                 return CANT_ASK
             return None
-        for description in [f"Change '{label}' to {value}" for label, value in raised] + [
+        for description in [f"Change '{label}' to {value:g}" for label, value in raised] + [
                 f"Change '{label}'" for label in rerouted]:
             refused = self._not_approved(approvals, description, who, fresh=True)
             if refused:
