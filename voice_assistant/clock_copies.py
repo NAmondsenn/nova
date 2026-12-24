@@ -210,7 +210,8 @@ class SatelliteCopies:
     def apply_away(self, satellite: str, rang: List[str], dismissed: List[str], ringing: Iterable[str] = ()):
         """
         Catches up on what a satellite did while it couldn't reach the brain, which
-        it reports by the ids copy_for gave it.
+        it reports by the ids copy_for gave it - or, while it can reach it, on a ring
+        its user has stopped there, whether it or the brain was ringing it.
 
         What was dismissed there is dealt with as if it had been dismissed here: a
         timer goes, an alarm moves on to its next occurrence (or goes, if it doesn't
@@ -307,7 +308,7 @@ class SatelliteCopies:
         for entry in started:
             self._run_round(self._first_round, entry)
         if rang or dismissed or ringing:
-            logger.info(f"While {satellite} was away, {len(rang)} rang and {len(dismissed)} were dismissed; "
+            logger.info(f"The {satellite} satellite rang {len(rang)} itself and had {len(dismissed)} dismissed there; "
                         f"{len(started)} still ringing there ring on here")
         if not saved:
-            raise OSError(f"Couldn't save what {satellite} said happened while it couldn't reach the brain")
+            raise OSError(f"Couldn't save what {satellite} said rang and was dismissed there")

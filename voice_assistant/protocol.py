@@ -23,7 +23,12 @@ After the handshake, what a satellite sends the brain:
         stops or its microphone gives nothing)
     played  {"id": ..., "stopped": ..., "position": ...}
     progress  {"id": ..., "position": ...}
-    away  {"rang": [ids], "dismissed": [ids], "ringing": [ids]}
+    away  {"rang": [ids], "dismissed": [ids], "ringing": [ids]}  (what rang and was dismissed on
+        the satellite and the brain hasn't said it has, and what rings there now, by the ids of the
+        alarms the brain sent. Said as it connects, before the brain counts it as there, and by a
+        phone at any time after, as its user stops a ring there, whoever rings it. Each is answered
+        by an away_settled, in order, once the brain has saved it. Until then the satellite keeps
+        what it said, to say it again on its next connection)
     note_saved  {"id": ..., "file": ...} or {"id": ..., "error": ...}  (the answer to a
         save_note: the name of the file made, or a sentence saying why not)
     media  {"action": "play"|"pause"|"next"|"previous"}  (a button of Windows' media
@@ -111,7 +116,7 @@ and what the brain sends a satellite:
             docs/decisions/0046 - false or left out when it plays Nova's own)}
     alarms  {"entries": [{"id": ..., "due": ..., "kind": ..., "sound": ...}]}
     phrase  {"rate": ...}  (payload)
-    away_settled  (once the brain has saved what away said)
+    away_settled  (once the brain has saved what an away said, one for each)
     save_note  {"id": ..., "title": ...}  (payload: the note's text, as UTF-8 - a line of
         JSON is only MAX_LINE long, and a note may be far more)
     quiet  {"on": ...}  (Nova has started, or stopped, speaking on another satellite, so

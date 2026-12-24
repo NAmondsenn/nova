@@ -703,7 +703,8 @@ class RemoteSatellite:
         self.wakes: "queue.Queue[Dict]" = queue.Queue()
         # What rang and what was dismissed on the satellite while it couldn't reach
         # the brain, and what was still ringing as it did, as {"rang": [ids],
-        # "dismissed": [ids], "ringing": [ids]} - which it says as it connects.
+        # "dismissed": [ids], "ringing": [ids]} - which it says as it connects, and a
+        # phone again as its user stops a ring there.
         self.away_reports: "queue.Queue[Dict]" = queue.Queue()
         # How many rings were left off the last copy sent, as too many for one message
         # (see send_alarms).

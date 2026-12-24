@@ -2406,6 +2406,99 @@ def test_a_satellite_which_says_nothing_of_while_it_was_away_is_let_go_to_say_it
     assert len(brain.clock._missed) == 1
 
 
+def test_a_ring_stopped_on_a_connected_satellite_stops_here_too(brain, connect):
+    # Stop on the phone's notification, while the brain rings the timer there. What was dismissed
+    # was read only as a satellite connected, so the phone had to drop the link for the brain to
+    # hear of it, and any conversation going on there with it.
+    #
+    # The thread sending copies is held up, as by a satellite which has stalled, so the copy which
+    # comes is the one sent before it's told it's settled.
+    brain._send_alarms = lambda: None
+    serving(brain)
+    brain.clock.set_timer(60, satellite="bedroom")
+    brain.clock.set_timer(600, satellite="bedroom")
+    satellite = connect(brain)
+    session = connected(brain)
+    brain.clock._tick(time.time() + 61)
+    stopped, later = [entry["id"] for entry in brain.clock.copy_for("bedroom")]
+    # Asked all the while the sound plays, so this is what stops it part way through.
+    still_wanted = session.still_wanted[-1]
+    assert still_wanted()
+
+    satellite.say("away", rang=[], dismissed=[stopped], ringing=[])
+    assert wait_for(lambda: len(satellite.messages("away_settled")) == 2)
+    assert not still_wanted() and not brain.clock.is_ringing()
+    assert [message["type"] for message, _ in satellite.received][-2:] == ["alarms", "away_settled"]
+    assert [entry["id"] for entry in satellite.copy()] == [later]
+    # On the connection there was.
+    assert brain.session_for("bedroom") is session and not satellite.gone.is_set()
+
+
+def test_a_dismissal_the_brain_has_already_or_knows_nothing_of_is_settled_all_the_same(brain, connect):
+    # The phone waits to be told, and connects again if it isn't. The first comes before the
+    # brain has caught the satellite up.
+    brain.clock.set_timer(600, satellite="bedroom")
+    brain.clock.set_timer(900, satellite="bedroom")
+    dismissed, kept = [entry["id"] for entry in brain.clock.copy_for("bedroom")]
+    serving(brain)
+    satellite = connect(brain)
+    for ids in ([dismissed], [dismissed], ["timer-9@1700000000"], []):
+        satellite.say("away", rang=[], dismissed=ids, ringing=[])
+
+    assert wait_for(lambda: len(satellite.messages("away_settled")) == 5)
+    assert [entry["id"] for entry in brain.clock.copy_for("bedroom")] == [kept]
+
+
+def test_dismissals_told_close_together_are_taken_in_order_and_hold_nothing_else_up(brain, connect, monkeypatch):
+    serving(brain)
+    satellite = connect(brain)
+    connected(brain)
+    taken, slow = [], threading.Event()
+
+    def applying(name, rang, dismissed, ringing=()):
+        # Held up by the clock's lock or the disk.
+        slow.wait(5)
+        taken.append(dismissed)
+
+    monkeypatch.setattr(brain.clock, "apply_away", applying)
+    told = [[f"timer-{number}@1700000000"] for number in range(1, 4)]
+    for ids in told:
+        satellite.say("away", rang=[], dismissed=ids, ringing=[])
+    # What the satellite says is still read, or it would take the brain for gone.
+    satellite.say("ping")
+    assert wait_for(lambda: satellite.messages("pong"))
+    assert taken == []
+
+    slow.set()
+    assert wait_for(lambda: len(satellite.messages("away_settled")) == 4)
+    assert taken == told
+
+
+def test_a_ring_stopped_on_a_connected_satellite_isnt_settled_until_its_saved(brain, connect, monkeypatch):
+    serving(brain)
+    brain.clock.set_timer(60, satellite="bedroom")
+    satellite = connect(brain)
+    connected(brain)
+    brain.clock._tick(time.time() + 61)
+    timer = brain.clock.copy_for("bedroom")[0]["id"]
+    save_json = clock_module.storage.save_json
+
+    def full(path, data):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(clock_module.storage, "save_json", full)
+    satellite.say("away", rang=[], dismissed=[timer], ringing=[])
+    # It stops all the same, and the satellite keeps its connection and what it said.
+    assert wait_for(lambda: not brain.clock.is_ringing())
+    monkeypatch.setattr(clock_module.storage, "save_json", save_json)
+    satellite.say("away", rang=[], dismissed=[timer], ringing=[])
+    assert wait_for(lambda: len(satellite.messages("away_settled")) == 2)
+    # Taken in order, so the first would have been answered by now.
+    satellite.say("ping")
+    assert wait_for(lambda: satellite.messages("pong"))
+    assert len(satellite.messages("away_settled")) == 2 and not satellite.gone.is_set()
+
+
 def _real_sessions(monkeypatch):
     """Has the brain make real Sessions, with speech told apart by how loud it is and no music player."""
     monkeypatch.setattr(brain_module, "Session", session_module.Session)

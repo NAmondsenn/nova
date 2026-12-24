@@ -146,6 +146,10 @@ ALARMS_RESENT = 3600
 # ringing it, so nothing took the ringing over when the report came again.
 AWAY_WAIT = 2.0
 
+# How often waiting for a satellite to say that a ring was stopped on it checks that the
+# satellite is still there, in seconds.
+AWAY_CHECK = 1.0
+
 # The sound a satellite is played, from the sounds folder, once it has started and is ready to listen.
 READY_SOUND = "ready.wav"
 
@@ -2034,15 +2038,10 @@ class Brain:
             logger.warning(f"The {satellite.name} satellite didn't say what happened while it couldn't reach "
                            f"the brain, so it's let go, to connect again and say")
             return False
-        self.clock.apply_away(satellite.name, away["rang"], away["dismissed"], away["ringing"])
-        # Its copy as that left it, before it's told it's settled - which has it stop
-        # ringing what it was, and its copy ring that again if the brain is lost, as due
-        # from when the brain began ringing it, as only this copy says. The thread
-        # sending copies could get to it only after, held up by another satellite.
-        self._send_alarms_to(satellite)
-        # Only now it's saved does the satellite stop ringing what it was, and forget
-        # what it said - lost before then, the next brain hears it all again.
-        satellite.settle_away()
+        self._take_away(satellite, away)
+        # A ring stopped there from now on is told of in the same way.
+        threading.Thread(target=self._take_later_aways, args=(satellite,), daemon=True,
+                         name=f"away-{satellite.name}").start()
         # All of it, from the hello, counts against the satellite's SETTLE_WAIT - even
         # starting its session, which that leaves out - so it's logged, to be watched.
         logger.info(f"The {satellite.name} satellite was caught up {time.monotonic() - hello_at:.2f} seconds "
@@ -2082,6 +2081,49 @@ class Brain:
                                 f"carried on")
         except Exception as e:
             logger.warning(f"Couldn't look at the music kept for the {name} satellite: {e}")
+
+    def _take_away(self, satellite: RemoteSatellite, away: Dict):
+        """
+        Has the clock deal with what a satellite says rang and was dismissed on it, then
+        tells the satellite that the brain has it.
+
+        Args:
+            satellite: The satellite.
+            away: What it said, as in its away_reports.
+
+        Raises:
+            OSError: It couldn't be saved, so the satellite wasn't told that it was.
+        """
+        self.clock.apply_away(satellite.name, away["rang"], away["dismissed"], away["ringing"])
+        # Its copy as that left it, before it's told it's settled - which has it stop
+        # ringing what it was, and its copy ring that again if the brain is lost, as due
+        # from when the brain began ringing it, as only this copy says. The thread
+        # sending copies could get to it only after, held up by another satellite.
+        self._send_alarms_to(satellite)
+        # Only now it's saved does the satellite stop ringing what it was, and forget
+        # what it said - lost before then, the next brain hears it all again.
+        satellite.settle_away()
+
+    def _take_later_aways(self, satellite: RemoteSatellite):
+        """
+        Takes whatever a satellite says was dismissed on it once it's caught up, as its
+        user stops a ring there, one report after another until it goes. On a thread of
+        its own, as the clock's lock and the disk can be waited for, and neither reading
+        the satellite nor its session may be held up by that.
+
+        Args:
+            satellite: The satellite.
+        """
+        while satellite.connected:
+            try:
+                away = satellite.away_reports.get(timeout=AWAY_CHECK)
+            except queue.Empty:
+                continue
+            try:
+                self._take_away(satellite, away)
+            except Exception:
+                # Never told that it's settled, the satellite says it again as it next connects.
+                logger.exception(f"Couldn't take what the {satellite.name} satellite said was dismissed on it")
 
     def _play_ready_sound(self, session: Session) -> None:
         """
