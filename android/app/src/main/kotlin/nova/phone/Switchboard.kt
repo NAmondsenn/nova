@@ -20,9 +20,6 @@ private const val LINGER = 30_000L
 /** What is waited beyond that before looking, as Android's two clocks can round a millisecond apart. */
 private const val MARGIN = 100L
 
-/** What the screen shows: Nova's [face], and the [words] under it, which may be none. */
-data class Look(val face: Face, val words: String)
-
 /**
  * Joins the link with the brain to [Talk], the [Ringer] and [Whereabouts], which know nothing of each
  * other. It decides when there is a link, passes what that says to them and what they send to it, in
@@ -391,25 +388,5 @@ class Switchboard(
         onLook()
     }
 
-    private fun lookNow(): Look {
-        val now = state
-        val stranger = unknown || now == LinkState.UNKNOWN_NAME || now == LinkState.WRONG_PASSWORD
-        val shown = when {
-            face == Face.IDLE && stranger -> Face.NO_LINK
-            // Talk shows this from when the last link was dropped. It is only true once the next one has
-            // failed, or the app would begin with it each time it is opened.
-            face == Face.NO_LINK && !stranger && now != LinkState.NO_ANSWER -> Face.IDLE
-            else -> face
-        }
-        return Look(shown, when {
-            tapStops() -> "Tap to stop"
-            shown == Face.IN_CALL -> "You're on a call"
-            shown == Face.LISTENING -> "Listening"
-            shown == Face.THINKING || shown == Face.SPEAKING -> ""
-            stranger -> "Nova doesn't know this phone. Add it again in settings."
-            refused && !mayListen() -> "Nova isn't allowed to use the microphone."
-            shown == Face.NO_LINK -> "Can't reach Nova"
-            else -> "Tap to talk"
-        })
-    }
+    private fun lookNow() = lookFor(face, state, added = !unknown, stops = tapStops(), refused = refused && !mayListen())
 }
