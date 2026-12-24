@@ -3,6 +3,7 @@ package nova.phone.screen
 import android.Manifest
 import android.app.Activity
 import android.app.PendingIntent
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -23,6 +24,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         stage = Stage(this)
         stage.orb.setOnClickListener { switchboard.tap { refused -> runOnUiThread { ask(refused) } } }
+        stage.newer.setOnClickListener { switchboard.look.newer?.let(::fetch) }
         setContentView(stage)
     }
 
@@ -39,6 +41,15 @@ class MainActivity : Activity() {
     }
 
     private fun draw() = stage.show(switchboard.look)
+
+    /** Opens a newer app's address in the browser, which downloads it for the user to install. */
+    private fun fetch(address: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address)))
+        } catch (e: ActivityNotFoundException) {
+            // A phone with no browser has nothing to fetch it with, and the settings page has the same link.
+        }
+    }
 
     /** Asks for the microphone, or once the user has said no opens Android's page for the app, which has its permissions. */
     private fun ask(refused: Boolean) {

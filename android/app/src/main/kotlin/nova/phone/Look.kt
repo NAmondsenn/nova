@@ -37,7 +37,7 @@ fun lookFor(face: Face, link: LinkState?, added: Added, stops: Boolean, refused:
         refused -> "Nova isn't allowed to use the microphone."
         shown == Face.NO_LINK -> "Can't reach Nova"
         else -> "Tap to talk"
-    })
+    }, newer)
 }
 
 /**
@@ -46,5 +46,8 @@ fun lookFor(face: Face, link: LinkState?, added: Added, stops: Boolean, refused:
  * which is where Nova is published.
  */
 fun newerApp(state: JSONObject, app: Int): String? {
-    return null
+    val said = state.opt("app") as? JSONObject ?: return null
+    val newest = said.opt("newest") as? Int ?: return null
+    val get = said.opt("get") as? String ?: return null
+    return get.takeIf { newest > app && it.startsWith("https://github.com/") }
 }

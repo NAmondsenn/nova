@@ -89,6 +89,10 @@ class Switchboard(
     // What the link last said, or null while there is none.
     @Volatile private var state: LinkState? = null
 
+    // Where a newer app is fetched from, as the brain last said, or null for none. It outlasts the link, as
+    // it is as true without one.
+    @Volatile private var newer: String? = null
+
     // Held by the sender from its look at whether the connection is still there until it has written to it.
     private val sending = ReentrantLock()
 
@@ -361,6 +365,8 @@ class Switchboard(
         val on = up
         val refused = ringer.take(message)
         whereabouts.take(message)
+        // Shown by what is handed to Talk's thread below.
+        if (message.type == "state") newer = newerApp(message.fields, app)
         // Nothing starts for a connection which is gone already, only to end again at once.
         onTalk { if (on === up) talk.take(message, refused) }
     }
@@ -428,5 +434,5 @@ class Switchboard(
         onLook()
     }
 
-    private fun lookNow() = lookFor(face, state, added, stops = tapStops(), refused = refused && !mayListen())
+    private fun lookNow() = lookFor(face, state, added, stops = tapStops(), refused = refused && !mayListen(), newer = newer)
 }

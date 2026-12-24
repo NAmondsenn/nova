@@ -7,6 +7,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.widget.Button
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
@@ -30,10 +31,16 @@ private const val BODY = 150f
 private const val GAP = 16f
 private const val EDGE = 24f
 
-/** How much of the corner takes a touch meant for the gear, and how far that is from the top and the side. */
+/**
+ * How much of the corner takes a touch meant for the gear, which is also the least for what is under it, and
+ * how far that is from the top and the side.
+ */
 private const val TOUCH = 48f
 private const val GEAR_TOP = 44f
 private const val GEAR_SIDE = 10f
+
+/** How far in from the side of that the gear as drawn ends, and with it the words under it. */
+private const val GEAR_IN = 13f
 
 private const val PLAIN = 0xFFECECEC.toInt()
 private const val FAINT = 0xFFA3A3A8.toInt()
@@ -59,7 +66,10 @@ fun placesFor(width: Float, height: Float, bar: Float, words: Float): Places {
     return Places(middle, (room / BODY).coerceIn(0f, 1f), top)
 }
 
-/** All of the screen: the orb, its words under it, and the gear in the corner, on the window's black. */
+/**
+ * All of the screen: the orb, its words under it, and the gear in the corner with word of a newer app under
+ * it, on the window's black.
+ */
 class Stage(context: Context) : ViewGroup(context) {
     /** TalkBack says its new words without being asked, but for while the microphone is open. */
     val orb = OrbView(context).apply { accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE }
@@ -83,6 +93,20 @@ class Stage(context: Context) : ViewGroup(context) {
         contentDescription = "Settings"
     }
 
+    /** Only there while there is a newer app. It is quiet, as nothing depends on it, and stays while Nova talks. */
+    val newer = Button(context, null, 0).apply {
+        text = "New version"
+        typeface = resources.getFont(R.font.outfit)
+        textSize = 14f
+        includeFontPadding = false
+        setTextColor(FAINT)
+        // Close under the gear, with the rest of what takes its touch below.
+        gravity = Gravity.TOP or Gravity.END
+        setPadding(px(GEAR_IN), 0, px(GEAR_IN), 0)
+        minWidth = px(TOUCH)
+        minHeight = px(TOUCH)
+    }
+
     // What the system's bars and the camera take of each side.
     private var bars = Insets.NONE
     private var places = Places(0f, 0f, 0f)
@@ -91,6 +115,7 @@ class Stage(context: Context) : ViewGroup(context) {
         addView(orb)
         addView(words)
         addView(gear)
+        addView(newer)
     }
 
     fun show(look: Look) {
@@ -99,6 +124,7 @@ class Stage(context: Context) : ViewGroup(context) {
         // With the picture's apostrophe.
         words.text = look.words.replace('\'', '’')
         words.setTextColor(if (look.face == Face.NO_LINK) FAINT else PLAIN)
+        newer.visibility = if (look.newer == null) GONE else VISIBLE
     }
 
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
@@ -120,6 +146,7 @@ class Stage(context: Context) : ViewGroup(context) {
         words.measure(MeasureSpec.makeMeasureSpec(max(0, width - 2 * side), MeasureSpec.AT_MOST),
             MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
         gear.measure(exactly(px(TOUCH)), exactly(px(TOUCH)))
+        newer.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
         places = placesFor(dp(width), dp(height), dp(bars.bottom), dp(words.measuredHeight))
         orb.measure(exactly(px(ORB * places.scale)), exactly(px(ORB * places.scale)))
     }
@@ -127,7 +154,10 @@ class Stage(context: Context) : ViewGroup(context) {
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         put(orb, (width - orb.measuredWidth) / 2, px(places.middle) - orb.measuredHeight / 2)
         put(words, (width - words.measuredWidth) / 2, px(places.words))
-        put(gear, width - max(px(GEAR_SIDE), bars.right) - gear.measuredWidth, max(px(GEAR_TOP), bars.top))
+        val side = width - max(px(GEAR_SIDE), bars.right)
+        val under = max(px(GEAR_TOP), bars.top) + gear.measuredHeight
+        put(gear, side - gear.measuredWidth, under - gear.measuredHeight)
+        put(newer, side - newer.measuredWidth, under)
     }
 
     private fun put(view: View, x: Int, y: Int) = view.layout(x, y, x + view.measuredWidth, y + view.measuredHeight)
