@@ -79,8 +79,11 @@ internal fun part(wav: Wav, start: Double, length: Double?): ByteArray {
     return ByteArray(count * 2) { wav.pcm[(from * 2 + it) % (samples * 2)] }
 }
 
-/** The phone's speaker, or whatever is connected to it. Everything but [onEnded] is for one thread. */
-class PhoneMouth(context: Context) : Mouth {
+/**
+ * The phone's speaker, or whatever is connected to it. Everything but [onEnded] is for one thread.
+ * [attributes] is what Android is told the sound is, which settles whose volume it has.
+ */
+class PhoneMouth(context: Context, private val attributes: AudioAttributes = VOICE) : Mouth {
     private val assets = context.assets
     private val voices = ConcurrentHashMap<String, Voice>()
 
@@ -131,7 +134,7 @@ class PhoneMouth(context: Context) : Mouth {
         var made: AudioTrack? = null
         try {
             made = AudioTrack.Builder()
-                .setAudioAttributes(VOICE)
+                .setAudioAttributes(attributes)
                 .setAudioFormat(AudioFormat.Builder().setSampleRate(rate)
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(layout).build())
                 .setTransferMode(AudioTrack.MODE_STREAM)
@@ -149,9 +152,13 @@ class PhoneMouth(context: Context) : Mouth {
     }
 
     companion object {
-        /** What Android is told Nova's sound is: an assistant speaking. */
+        /** An assistant speaking, as nearly all of Nova's sound is. */
         val VOICE: AudioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+
+        /** A timer or an alarm the phone rings by itself, at the phone's alarm volume, which its silent mode leaves alone. */
+        val ALARM: AudioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
     }
 }
 

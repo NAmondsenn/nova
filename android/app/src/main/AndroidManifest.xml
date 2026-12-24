@@ -8,5 +8,24 @@
     <!-- To see whether the phone is at home. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <application android:label="Nova" />
+    <!-- To ring timers and alarms on time without the brain, with the app closed and after a restart of the phone. -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application android:name=".NovaApp" android:label="Nova">
+        <!-- Android's name for what apps which set exact alarms may run, for as long as one rings. -->
+        <service android:name=".alarms.RingService" android:exported="false" android:foregroundServiceType="systemExempted" />
+
+        <receiver android:name=".alarms.RingReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+            </intent-filter>
+        </receiver>
+    </application>
 </manifest>

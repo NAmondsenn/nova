@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothManager
 import android.content.Context
+import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
@@ -54,8 +55,11 @@ fun isHeadphones(type: Int, bluetoothClass: Int?): Boolean = when (type) {
     else -> false
 }
 
-/** The phone's own. It lasts as long as the app does. Its calls back come on Android's main thread. */
-class PhoneRoom(context: Context) : Room {
+/**
+ * The phone's own, for sound of these [attributes]. It lasts as long as the app does. Its calls back
+ * come on Android's main thread.
+ */
+class PhoneRoom(context: Context, private val attributes: AudioAttributes = PhoneMouth.VOICE) : Room {
     private val audio = context.getSystemService(AudioManager::class.java)
     private val bluetooth = context.getSystemService(BluetoothManager::class.java)?.adapter
     private val main = Handler(Looper.getMainLooper())
@@ -82,7 +86,7 @@ class PhoneRoom(context: Context) : Room {
 
     override val headphones: Boolean
         get() {
-            val through = audio.getAudioDevicesForAttributes(PhoneMouth.VOICE)
+            val through = audio.getAudioDevicesForAttributes(attributes)
             return through.isNotEmpty() && through.all { isHeadphones(it.type, classOf(it)) }
         }
 
@@ -90,7 +94,7 @@ class PhoneRoom(context: Context) : Room {
         if (held != null) return
         lateinit var request: AudioFocusRequest
         request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-            .setAudioAttributes(PhoneMouth.VOICE)
+            .setAudioAttributes(attributes)
             // Otherwise Android only turns Nova down while the map speaks, and says nothing of it.
             .setWillPauseWhenDucked(true)
             // Android says a call is over a moment before the call lets go of the sound, and until

@@ -1,0 +1,157 @@
+package nova.phone.alarms
+
+import android.app.AlarmManager
+import android.app.ForegroundServiceStartNotAllowedException
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
+import android.text.format.DateFormat
+import nova.phone.NovaApp
+import java.util.Date
+
+private const val GONE_OFF = "nova.phone.GONE_OFF"
+private const val STOP = "nova.phone.STOP"
+
+private const val CHANNEL = "alarms"
+
+// The notifications' numbers.
+private const val RINGING = 1
+private const val MISSED = 2
+
+/** Longer than it can last, so that the phone goes to sleep again whatever goes wrong. */
+private const val AWAKE_LIMIT = RING_LIMIT + 60_000L
+
+/**
+ * Keeps the app going and the phone awake from when a timer comes due until the [Ringer] has nothing
+ * left to do, and shows what rings. The Ringer decides everything, and is told from here that the
+ * phone's alarm has gone off.
+ */
+class RingService : Service() {
+    private val nova get() = application as NovaApp
+
+    // The number of the last start, so that stopping can't undo one which is on its way.
+    private var started = 0
+
+    // Whether the notification is a ring's.
+    private var ringShown = false
+
+    override fun onBind(intent: Intent?) = null
+
+    override fun onCreate() {
+        nova.ringer.onChanged = { mainExecutor.execute { show() } }
+    }
+
+    /** [intent] is null if Android had ended the app and starts it again, for a ring to carry on. */
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        started = startId
+        nova.awake.acquire(AWAKE_LIMIT)
+        // First, and at every start, or Android ends the app.
+        startForeground(RINGING, notification(nova.ringer.state), ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
+        nova.ringer.goneOff()
+        show()
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        nova.ringer.onChanged = {}
+        nova.awake.release()
+    }
+
+    private fun show() {
+        val state = nova.ringer.state
+        when (state) {
+            RingState.NOTHING -> stopSelf(started)
+            RingState.TELLING -> stopForeground(STOP_FOREGROUND_REMOVE)
+            // Most are over before Android shows their notification, so it is only seen to if a ring's is still up.
+            RingState.WAITING -> if (ringShown) post(this, RINGING, notification(state))
+            RingState.TIMER, RingState.ALARM -> post(this, RINGING, notification(state))
+        }
+        ringShown = state >= RingState.TIMER
+    }
+
+    private fun notification(state: RingState): Notification {
+        if (state < RingState.TIMER) {
+            return Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                .setContentTitle("Looking for Nova").setOnlyAlertOnce(true)
+                // Android holds it back for about ten seconds, by when the brain rings or the phone does.
+                .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_DEFERRED).build()
+        }
+        val stop = broadcast(this, STOP)
+        return Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle(if (state == RingState.ALARM) "Alarm" else "Timer")
+            .setCategory(Notification.CATEGORY_ALARM)
+            // All of it over the lock screen, with its button.
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+            .setOngoing(true)
+            .addAction(Notification.Action.Builder(null as Icon?, "Stop", stop).build())
+            // It can be swiped away all the same, which would leave a ring with nothing to stop it.
+            .setDeleteIntent(stop).build()
+    }
+}
+
+/**
+ * Hears that the phone's alarm has gone off, that "Stop" was pressed, and what loses the phone's alarm
+ * or changes which is next: the phone restarted, the app updated or the clock put right.
+ *
+ * Android tells of a restart only once the phone has been unlocked, so nothing rings before that.
+ */
+class RingReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val ringer = (context.applicationContext as NovaApp).ringer
+        // What has come due starts the service, as setting the alarm for the past does.
+        if (intent.action == STOP) ringer.dismiss() else ringer.set()
+    }
+}
+
+/** Sets the phone's one alarm for [at], or for never. For a time which has come, the service starts right away. */
+fun wakeAt(context: Context, at: Long?) {
+    val alarms = context.getSystemService(AlarmManager::class.java)
+    val goneOff = broadcast(context, GONE_OFF)
+    if (at == null) {
+        alarms.cancel(goneOff)
+        return
+    }
+    // Then too, as the service may not be allowed to start: this goes off five seconds later, and allows it.
+    alarms.setAlarmClock(AlarmManager.AlarmClockInfo(at, null), goneOff)
+    if (at > System.currentTimeMillis() + EARLY) return
+    try {
+        context.startForegroundService(Intent(context, RingService::class.java))
+    } catch (e: ForegroundServiceStartNotAllowedException) {
+        return
+    }
+    // Until the service has begun, as the phone may sleep again the moment its alarm has been heard.
+    (context.applicationContext as NovaApp).awake.acquire(AWAKE_LIMIT)
+}
+
+/** One notification kind for all of this. It makes no sound, as the ring is Nova's own. */
+fun makeChannel(context: Context) {
+    // High enough to come up over whatever is on the screen, a phone call included.
+    val channel = NotificationChannel(CHANNEL, "Timers and alarms", NotificationManager.IMPORTANCE_HIGH)
+    channel.setSound(null, null)
+    context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+}
+
+/** Says that one ran out in a phone call, where it makes no sound. It stays until it is swiped away. */
+fun showMissed(context: Context, alarm: Alarm) {
+    val time = DateFormat.getTimeFormat(context).format(Date(alarm.due))
+    val what = if (alarm.kind == "alarm") "An alarm" else "A timer"
+    post(context, MISSED, Notification.Builder(context, CHANNEL).setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+        .setContentTitle("$what went off at $time").setContentText("Nova is silent during calls.")
+        .setCategory(Notification.CATEGORY_ALARM).setVisibility(Notification.VISIBILITY_PUBLIC).build(), alarm.id)
+}
+
+private fun post(context: Context, number: Int, notification: Notification, tag: String? = null) =
+    context.getSystemService(NotificationManager::class.java).notify(tag, number, notification)
+
+private fun broadcast(context: Context, action: String): PendingIntent {
+    val intent = Intent(action, null, context, RingReceiver::class.java)
+    return PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+}
