@@ -23,6 +23,9 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    // So that a test can look at what is put into the app.
+    testOptions.unitTests.isIncludeAndroidResources = true
 }
 
 dependencies {

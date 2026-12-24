@@ -1,0 +1,970 @@
+package nova.phone.talk
+
+import nova.phone.link.Message
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/** 100 ms of sound, as the ear gives it. */
+private val PIECE = ByteArray(3200) { 1 }
+
+/** The brain's own recording of not being reached. */
+private val WORDS = byteArrayOf(1, 2, 3, 4)
+
+/**
+ * Each test plays the brain, the user and the room, on a pretend clock. Talk's one thread is this
+ * one: whatever it is handed runs when the test lets time pass, if only none of it.
+ */
+class TalkTest {
+    // What Talk did to everything round it, in the order it did it.
+    private val log = mutableListOf<String>()
+    private val faces = mutableListOf<Face>()
+    private val busy = mutableListOf<Boolean>()
+
+    private class Said(val type: String, val fields: Map<String, Any?>, val payload: ByteArray)
+
+    private val said = mutableListOf<Said>()
+
+    // Whether what is sent goes.
+    private var reachable = true
+
+    private class Due(val at: Long, val what: () -> Unit)
+
+    private var now = 0L
+    private val due = mutableListOf<Due>()
+
+    private inner class PretendEar : Ear {
+        var works = true
+        var opened = 0
+        var open: ((ByteArray) -> Unit)? = null
+
+        // The last it was opened with, for a piece which comes late.
+        var last: (ByteArray) -> Unit = {}
+
+        override fun open(onPiece: (ByteArray) -> Unit): Boolean {
+            assertNull("The microphone was opened twice", open)
+            if (!works) return false
+            log += "ear opens"
+            opened++
+            open = onPiece
+            last = onPiece
+            return true
+        }
+
+        override fun close() {
+            if (open != null) log += "ear closes"
+            open = null
+        }
+    }
+
+    private class Sound(val name: String, val kind: String, val volume: Float, var paused: Boolean) {
+        var pcm = ByteArray(0)
+        var ended = false
+        val set = mutableListOf<List<Any?>>()
+    }
+
+    private inner class PretendMouth : Mouth {
+        val sounds = mutableMapOf<String, Sound>()
+        override var onEnded: (id: String, stopped: Boolean, position: Long) -> Unit = { _, _, _ -> }
+
+        override fun sound(id: String, name: String, kind: String, volume: Float, start: Double, length: Double?): Boolean {
+            if (!name.endsWith(".wav")) return false
+            log += "sound $name"
+            sounds[id] = Sound(name, kind, volume, paused = false)
+            return true
+        }
+
+        override fun stream(id: String, kind: String, rate: Int, channels: Int, volume: Float, paused: Boolean) {
+            log += "stream $id"
+            sounds[id] = Sound("$rate/$channels", kind, volume, paused)
+        }
+
+        override fun add(id: String, pcm: ByteArray) {
+            sounds.getValue(id).pcm += pcm
+        }
+
+        override fun end(id: String) {
+            sounds.getValue(id).ended = true
+        }
+
+        override fun set(id: String, paused: Boolean?, volume: Float?, fade: Double?) {
+            if (paused != null) sounds.getValue(id).paused = paused
+            if (volume != null) sounds.getValue(id).set.add(listOf(volume, fade))
+        }
+
+        override fun stop(id: String) {
+            log += "stop $id"
+            finish(id, stopped = true, position = 0)
+        }
+
+        fun finish(id: String, stopped: Boolean, position: Long) {
+            sounds.remove(id)
+            onEnded(id, stopped, position)
+        }
+    }
+
+    private inner class PretendRoom : Room {
+        override var inCall = false
+        override var headphones = false
+        override var onChanged: () -> Unit = {}
+        override var onInterrupted: (Boolean) -> Unit = {}
+        override var onTaken: () -> Unit = {}
+        var quiet = false
+
+        override fun quietOthers() {
+            if (!quiet) log += "others quiet"
+            quiet = true
+        }
+
+        override fun letOthersPlay() {
+            if (quiet) log += "others play"
+            quiet = false
+        }
+    }
+
+    private val ear = PretendEar()
+    private val mouth = PretendMouth()
+    private val room = PretendRoom()
+    private val talk = Talk(this::send, ear, mouth, room, { wait, what -> due += Due(now + wait, what) }, { faces += it }, { busy += it })
+
+    private fun send(type: String, fields: Map<String, Any?>, payload: ByteArray): Boolean {
+        if (!reachable) return false
+        log += type
+        said += Said(type, fields, payload)
+        return true
+    }
+
+    private fun pass(milliseconds: Long = 0) {
+        val until = now + milliseconds
+        while (true) {
+            // The first of those due at the same moment, as they were handed over in that order.
+            val next = due.filter { it.at <= until }.minByOrNull { it.at } ?: break
+            due -= next
+            now = next.at
+            next.what()
+        }
+        now = until
+    }
+
+    private fun tap() {
+        talk.tap()
+        pass()
+    }
+
+    private fun linked(yes: Boolean) {
+        talk.linked(yes)
+        pass()
+    }
+
+    private fun take(type: String, vararg fields: Pair<String, Any?>, payload: ByteArray = ByteArray(0)) {
+        val json = JSONObject()
+        for ((name, value) in fields) json.put(name, JSONObject.wrap(value))
+        talk.take(Message(type, json, payload))
+        pass()
+    }
+
+    /** Has the microphone hear so many pieces, in the time they take. */
+    private fun hear(pieces: Int = 1) = repeat(pieces) {
+        ear.open!!(PIECE)
+        pass(100)
+    }
+
+    /** The brain is reached, and has said how loud things are. Nothing before this is of interest. */
+    private fun connect() {
+        linked(true)
+        take("state", "volumes" to mapOf("general" to 0.6, "alarm" to 0.8, "music" to 0.4), "muted" to false)
+        forget()
+    }
+
+    private fun forget() {
+        log.clear()
+        said.clear()
+        faces.clear()
+        busy.clear()
+    }
+
+    private fun reply(id: String, kind: String = "reply") =
+        take("play_stream", "id" to id, "rate" to 22050, "channels" to 1, "volume" to 0.5, "kind" to kind, "paused" to false)
+
+    private fun finish(id: String, position: Long = 48_000) {
+        mouth.finish(id, stopped = false, position = position)
+        pass()
+    }
+
+    private fun converse() {
+        take("conversation", "on" to true)
+        take("listen", "recording" to "listen-1", "open" to true)
+    }
+
+    private fun call(on: Boolean) {
+        room.inCall = on
+        room.onChanged()
+        pass()
+    }
+
+    private fun map(speaks: Boolean) {
+        room.onInterrupted(speaks)
+        pass()
+    }
+
+    private fun all(type: String) = said.filter { it.type == type }.map { it.fields }
+
+    private fun cantReach() = log.count { it == "sound cant_reach_server.wav" }
+
+    @Test fun `a tap stops the reply, says wake, plays the listening sound, then sends pieces`() {
+        connect()
+        reply("14")
+        log.clear()
+        tap()
+        hear(2)
+        // The brain hears of the tap before it hears that the reply was cut off by it.
+        assertEquals(listOf("stop 14", "wake", "sound listening.wav", "ear opens", "played", "audio", "audio"), log)
+        assertEquals(listOf(mapOf("talked_over" to true, "pre_roll" to 0, "recording" to "wake-1", "pressed" to true)), all("wake"))
+        assertTrue(said.last().payload contentEquals PIECE)
+    }
+
+    @Test fun `a tap over a chime or over nothing talks over nothing`() {
+        connect()
+        reply("14", kind = "announcement")
+        tap()
+        assertEquals(false, all("wake").single()["talked_over"])
+    }
+
+    @Test fun `a second tap ends the recording and nothing is sent after audio_end pressed`() {
+        connect()
+        tap()
+        hear(3)
+        // One is on its way as the user taps, and another comes later still.
+        ear.open!!(PIECE)
+        tap()
+        ear.last(PIECE)
+        pass(10_000)
+        assertEquals(3, all("audio").size)
+        assertEquals(mapOf("reason" to "pressed"), said.last().fields)
+        assertEquals("audio_end", said.last().type)
+        assertNull(ear.open)
+        assertEquals(listOf(Face.LISTENING, Face.THINKING), faces)
+    }
+
+    @Test fun `the brain's stop ends only the recording it names`() {
+        connect()
+        tap()
+        take("stop_listening", "recording" to "wake-1")
+        assertNull(ear.open)
+        assertEquals(emptyList<Any>(), all("audio_end"))
+        tap()
+        take("stop_listening", "recording" to "wake-1")
+        hear()
+        assertEquals(1, all("audio").size)
+        take("stop_listening", "recording" to "wake-2")
+        assertNull(ear.open)
+        // One which says no number means whichever is being sent.
+        tap()
+        take("stop_listening")
+        assertNull(ear.open)
+    }
+
+    @Test fun `a recording ends at the brain's longest request, and ten seconds before it has said one`() {
+        connect()
+        tap()
+        hear(99)
+        assertEquals(emptyList<Any>(), all("audio_end"))
+        hear()
+        assertEquals(listOf(mapOf("reason" to "limit")), all("audio_end"))
+        assertNull(ear.open)
+        assertEquals(100, all("audio").size)
+
+        take("state", "longest_request" to 15.0)
+        // None of these is a length a recording can have.
+        for (senseless in listOf(0.5, 31, "20", true, null)) take("state", "longest_request" to senseless)
+        forget()
+        tap()
+        hear(149)
+        assertEquals(emptyList<Any>(), all("audio_end"))
+        hear()
+        assertEquals(listOf(mapOf("reason" to "limit")), all("audio_end"))
+        // The brain's own listens are held to it too.
+        take("listen", "recording" to "listen-1")
+        hear(150)
+        assertEquals(2, all("audio_end").size)
+    }
+
+    @Test fun `a conversation's recording has no limit, and goes on under its new number`() {
+        connect()
+        converse()
+        hear(400)
+        take("listen", "recording" to "listen-2", "open" to true)
+        hear(400)
+        assertEquals(1, ear.opened)
+        assertEquals(800, all("audio").size)
+        assertEquals(emptyList<Any>(), all("audio_end"))
+        take("stop_listening", "recording" to "listen-2")
+        assertNull(ear.open)
+        // A turn of it which a tap began has none either.
+        tap()
+        hear(400)
+        assertEquals(emptyList<Any>(), all("audio_end"))
+    }
+
+    @Test fun `the end of a conversation ends its open recording, with nothing to wait for`() {
+        connect()
+        converse()
+        hear()
+        take("conversation", "on" to false)
+        assertNull(ear.open)
+        assertEquals(emptyList<Any>(), all("audio_end"))
+        assertEquals(Face.IDLE, faces.last())
+        // One a tap began just before is still a request.
+        take("conversation", "on" to true)
+        tap()
+        take("conversation", "on" to false)
+        hear()
+        assertEquals(2, all("audio").size)
+    }
+
+    @Test fun `a tap over a reply in a conversation says cut_in and goes on listening`() {
+        connect()
+        converse()
+        take("listen", "recording" to "listen-2", "open" to true)
+        reply("20")
+        assertEquals(emptyList<Any>(), all("played"))
+        log.clear()
+        tap()
+        assertEquals(listOf("stop 20", "cut_in", "sound listening.wav", "played"), log)
+        assertEquals(listOf(mapOf("recording" to "listen-2")), all("cut_in"))
+        hear()
+        assertEquals(1, ear.opened)
+        assertEquals(emptyList<Any>(), all("audio_end"))
+        // With nothing being said, a tap ends the turn as any other.
+        tap()
+        assertEquals(listOf(mapOf("reason" to "pressed")), all("audio_end"))
+        assertNull(ear.open)
+    }
+
+    @Test fun `a reply which starts while a tap is being recorded is stopped and said to be`() {
+        connect()
+        tap()
+        reply("14")
+        take("play_sound", "id" to "15", "name" to "not_heard.wav", "volume" to 1.0, "kind" to "reply")
+        assertEquals(listOf(mapOf("id" to "14", "stopped" to true, "position" to 0),
+            mapOf("id" to "15", "stopped" to true, "position" to 0)), all("played"))
+        // What is still on its way for it goes nowhere.
+        take("stream_audio", "id" to "14", payload = PIECE)
+        take("stream_end", "id" to "14")
+        hear()
+        assertEquals(1, all("audio").size)
+        take("stop_listening", "recording" to "wake-1")
+        // The sound which says it is time to answer is meant to play over the answer's recording.
+        take("listen", "recording" to "listen-1")
+        take("play_sound", "id" to "16", "name" to "listening.wav", "volume" to 0.4, "kind" to "reply")
+        assertEquals(2, all("played").size)
+        assertTrue("16" in mouth.sounds)
+    }
+
+    @Test fun `every sound the brain starts is told when it ends, one it cannot play at once`() {
+        connect()
+        take("play_sound", "id" to "12", "name" to "timer_beep.b.wav", "volume" to 0.8, "kind" to "announcement", "start" to 1.5, "length" to null)
+        reply("13")
+        take("stream_audio", "id" to "13", payload = byteArrayOf(1, 2))
+        take("stream_audio", "id" to "13", payload = byteArrayOf(3, 4))
+        take("stream_end", "id" to "13")
+        assertTrue(mouth.sounds.getValue("13").run { ended && pcm contentEquals WORDS })
+        assertEquals(emptyList<Any>(), all("played"))
+        finish("13", position = 72_000)
+        take("stop", "id" to "12")
+        assertEquals(listOf(mapOf("id" to "13", "stopped" to false, "position" to 72_000L),
+            mapOf("id" to "12", "stopped" to true, "position" to 0L)), all("played"))
+
+        said.clear()
+        take("play_sound", "id" to "1", "name" to "a sound it hasn't got", "volume" to 1.0)
+        take("play_sound", "id" to "2")
+        take("play_stream", "id" to "3", "channels" to 1)
+        take("play_stream", "id" to "4", "rate" to 22050, "channels" to 7)
+        take("play_stream", "id" to "5", "rate" to 1, "channels" to 1)
+        assertEquals(listOf("1", "2", "3", "4", "5"), all("played").map { it["id"] })
+        // Nobody could be told of the end of this one.
+        take("play_sound", "name" to "listening.wav")
+        assertEquals(emptyMap<String, Any>(), mouth.sounds)
+    }
+
+    @Test fun `silence refuses a kind until allow`() {
+        connect()
+        reply("1", kind = "announcement")
+        reply("2")
+        take("silence", "kind" to "announcement")
+        assertEquals(listOf("2"), mouth.sounds.keys.toList())
+        reply("3", kind = "announcement")
+        assertEquals(mapOf("id" to "3", "stopped" to false, "position" to 0), all("played").last())
+        take("allow", "kind" to "announcement")
+        reply("4", kind = "announcement")
+        assertEquals(listOf("2", "4"), mouth.sounds.keys.toList())
+    }
+
+    @Test fun `stop ends one sound, some kinds, or everything`() {
+        connect()
+        fun play() = listOf("1" to "reply", "2" to "announcement", "3" to "alarm").forEach { (id, kind) -> reply(id, kind) }
+        play()
+        take("stop", "id" to "2")
+        assertEquals(setOf("1", "3"), mouth.sounds.keys)
+        take("stop", "kinds" to listOf("reply", "announcement"))
+        assertEquals(setOf("3"), mouth.sounds.keys)
+        take("stop", "kinds" to null)
+        assertEquals(emptySet<String>(), mouth.sounds.keys)
+        assertEquals(listOf("2", "1", "3"), all("played").map { it["id"] })
+    }
+
+    @Test fun `a sound is as loud as its message says, and the tap's own at the general volume`() {
+        connect()
+        reply("14")
+        assertEquals(0.5f, mouth.sounds.getValue("14").volume)
+        take("set_playback", "id" to "14", "volume" to 0.15, "fade" to 0.25)
+        take("set_playback", "id" to "14", "volume" to 7)
+        assertEquals(listOf(listOf(0.15f, 0.25), listOf(1f, null)), mouth.sounds.getValue("14").set)
+        take("set_playback", "id" to "14", "paused" to true)
+        assertTrue(mouth.sounds.getValue("14").paused)
+        tap()
+        assertEquals(0.6f, mouth.sounds.values.single().volume)
+    }
+
+    @Test fun `a tap over something ringing is a press, and its next round isn't heard over it`() {
+        connect()
+        take("play_sound", "id" to "1", "name" to "timer_beep.wav", "volume" to 0.8, "kind" to "announcement")
+        reply("2", kind = "alarm")
+        tap()
+        assertEquals(1, all("wake").size)
+        assertFalse("1" in mouth.sounds)
+        // The brain quietens any kind the tap itself doesn't.
+        assertTrue("2" in mouth.sounds)
+        reply("3", kind = "announcement")
+        assertFalse("3" in mouth.sounds)
+        take("stop_listening", "recording" to "wake-1")
+        take("allow", "kind" to "announcement")
+        reply("4", kind = "announcement")
+        assertTrue("4" in mouth.sounds)
+    }
+
+    @Test fun `a tap with no brain says it can't be reached and opens no microphone`() {
+        connect()
+        linked(false)
+        forget()
+        tap()
+        pass(2999)
+        assertEquals(0, cantReach())
+        assertEquals(listOf(Face.THINKING), faces)
+        pass(1)
+        assertEquals(listOf("others quiet", "sound cant_reach_server.wav"), log)
+        assertEquals(0.6f, mouth.sounds.values.single().volume)
+        assertEquals(0, ear.opened)
+        assertEquals(listOf(Face.THINKING, Face.NO_LINK), faces)
+        assertEquals(listOf(true), busy)
+        finish(mouth.sounds.keys.single())
+        assertEquals("others play", log.last())
+        assertEquals(listOf(true, false), busy)
+        assertEquals(emptyList<Any>(), said)
+        // Each tap is answered.
+        tap()
+        pass(3000)
+        assertEquals(2, cantReach())
+    }
+
+    @Test fun `a tap before the brain is reached waits for it, then is an ordinary tap`() {
+        tap()
+        pass(1000)
+        // A try which failed is no reason to stop waiting.
+        linked(false)
+        pass(1000)
+        assertEquals(emptyList<Any>(), said)
+        linked(true)
+        hear()
+        assertEquals(listOf("echo_ready", "wake", "audio"), said.map { it.type })
+        assertEquals(listOf(Face.THINKING, Face.LISTENING), faces)
+        pass(1000)
+        assertEquals(0, cantReach())
+    }
+
+    @Test fun `a second tap while it waits for the brain gives up the wait`() {
+        tap()
+        pass(1000)
+        tap()
+        assertEquals(listOf(Face.THINKING, Face.IDLE), faces)
+        assertEquals(listOf(true, false), busy)
+        // A wait which was given up doesn't end the next one early.
+        tap()
+        pass(2500)
+        assertEquals(0, cantReach())
+        tap()
+        linked(true)
+        pass(5000)
+        assertEquals(0, cantReach())
+        assertEquals(0, ear.opened)
+        assertFalse(room.quiet)
+    }
+
+    @Test fun `losing the brain while waiting says it can't be reached, once, and closes the microphone`() {
+        connect()
+        tap()
+        hear()
+        linked(false)
+        assertNull(ear.open)
+        assertEquals(1, cantReach())
+        // Trying again and failing is the same loss.
+        linked(false)
+        pass(10_000)
+        assertEquals(1, cantReach())
+        assertEquals(Face.NO_LINK, faces.last())
+
+        // With the recording over and the answer still to come, or part way through it.
+        connect()
+        tap()
+        take("stop_listening", "recording" to "wake-2")
+        linked(false)
+        assertEquals(1, cantReach())
+        connect()
+        tap()
+        take("stop_listening", "recording" to "wake-3")
+        reply("9")
+        linked(false)
+        assertEquals(1, cantReach())
+        assertFalse("9" in mouth.sounds)
+
+        // Nobody was waiting for this one.
+        connect()
+        linked(false)
+        assertEquals(0, cantReach())
+    }
+
+    @Test fun `a piece or a tap which can't be sent is the brain being lost`() {
+        connect()
+        tap()
+        reachable = false
+        hear()
+        assertNull(ear.open)
+        assertEquals(1, cantReach())
+        assertEquals(Face.NO_LINK, faces.last())
+        // What the brain said before it went finds nobody to do it.
+        take("listen", "recording" to "listen-1")
+        reply("14")
+        assertNull(ear.open)
+        assertFalse("14" in mouth.sounds)
+        linked(false)
+        assertEquals(1, cantReach())
+
+        connect()
+        tap()
+        assertNull(ear.open)
+        assertEquals(1, cantReach())
+        linked(false)
+        assertEquals(1, cantReach())
+    }
+
+    @Test fun `it can't be reached is said in the brain's own words once it has sent them`() {
+        connect()
+        take("phrase", "rate" to 22050, payload = WORDS)
+        tap()
+        linked(false)
+        val words = mouth.sounds.values.last()
+        assertEquals("22050/1", words.name)
+        assertEquals(0.6f, words.volume)
+        assertTrue(words.ended && words.pcm contentEquals WORDS)
+        assertEquals(0, cantReach())
+    }
+
+    @Test fun `losing the brain in a conversation ends it here, and says so once`() {
+        connect()
+        converse()
+        hear()
+        linked(false)
+        assertNull(ear.open)
+        assertEquals(1, cantReach())
+        finish(mouth.sounds.keys.single())
+        assertEquals(false, busy.last())
+        // The next recording is an ordinary one, with a limit.
+        connect()
+        tap()
+        hear(100)
+        assertEquals(listOf(mapOf("reason" to "limit")), all("audio_end"))
+    }
+
+    @Test fun `three seconds of nothing from the microphone gives the recording up and says so`() {
+        connect()
+        tap()
+        hear()
+        // The last piece took a tenth of the three seconds.
+        pass(2899)
+        assertEquals(emptyList<Any>(), all("audio_end"))
+        pass(1)
+        assertNull(ear.open)
+        assertEquals(listOf("audio_end" to mapOf("reason" to "cancelled"), "microphone" to mapOf("problem" to "mic_silent"),
+            "say" to mapOf("what" to "mic_silent")), said.takeLast(3).map { it.type to it.fields })
+        assertEquals(Face.IDLE, faces.last())
+
+        // A brain which has just connected hears of it too, and then that it is over.
+        linked(false)
+        said.clear()
+        linked(true)
+        assertEquals(listOf(mapOf("problem" to "mic_silent")), all("microphone"))
+        tap()
+        hear(2)
+        assertEquals(listOf(mapOf("problem" to "mic_silent"), mapOf("problem" to null)), all("microphone"))
+    }
+
+    @Test fun `a microphone which can't be had is said at once after a tap, and never over and over`() {
+        connect()
+        ear.works = false
+        tap()
+        assertEquals(listOf("wake", "audio_end", "microphone", "say"), said.map { it.type })
+        // A conversation listens again as soon as a turn ends, so it is neither hurried nor told twice.
+        said.clear()
+        take("conversation", "on" to true)
+        repeat(3) {
+            take("listen", "recording" to "listen-$it", "open" to true)
+            pass(2999)
+            assertEquals(it, said.size)
+            pass(1)
+        }
+        assertEquals(listOf("audio_end", "audio_end", "audio_end"), said.map { it.type })
+    }
+
+    @Test fun `a piece which comes late never reaches the next recording`() {
+        connect()
+        tap()
+        val first = ear.last
+        tap()
+        tap()
+        hear()
+        first(PIECE)
+        pass()
+        assertEquals(1, all("audio").size)
+    }
+
+    @Test fun `a tap in a phone call does nothing but say so on the screen`() {
+        connect()
+        // Told of the call or not.
+        room.inCall = true
+        tap()
+        pass(1000)
+        tap()
+        pass(2999)
+        assertEquals(listOf(Face.IN_CALL), faces)
+        pass(1)
+        assertEquals(listOf(Face.IN_CALL, Face.IDLE), faces)
+        assertEquals(emptyList<String>(), log)
+        assertEquals(emptyList<Boolean>(), busy)
+        // It isn't in the way of a tap once the call is over.
+        tap()
+        call(false)
+        tap()
+        assertEquals(Face.LISTENING, faces.last())
+    }
+
+    @Test fun `a call coming in stops the reply and the recording`() {
+        connect()
+        reply("14")
+        call(true)
+        assertEquals(emptySet<String>(), mouth.sounds.keys)
+        assertEquals(listOf(mapOf("id" to "14", "stopped" to true, "position" to 0L)), all("played"))
+        assertFalse(room.quiet)
+        // Nor does anything start during it.
+        reply("15")
+        assertEquals(2, all("played").size)
+        assertEquals(emptySet<String>(), mouth.sounds.keys)
+        call(false)
+
+        tap()
+        hear()
+        call(true)
+        assertNull(ear.open)
+        assertEquals(listOf(mapOf("reason" to "cancelled")), all("audio_end"))
+        assertFalse(room.quiet)
+        // The brain gone as well is no reason to talk over it.
+        linked(false)
+        assertEquals(0, cantReach())
+        call(false)
+        assertEquals(0, cantReach())
+    }
+
+    @Test fun `a call ends a tap's wait for the brain`() {
+        tap()
+        call(true)
+        linked(true)
+        pass(5000)
+        assertEquals(0, ear.opened)
+        assertEquals(0, cantReach())
+    }
+
+    @Test fun `a conversation waits for a call to end`() {
+        connect()
+        converse()
+        call(true)
+        said.clear()
+        // Not answered: told it was over at once, the brain would only ask again at once.
+        take("listen", "recording" to "listen-2", "open" to true)
+        pass(5000)
+        assertEquals(emptyList<Any>(), said)
+        assertEquals(1, ear.opened)
+        call(false)
+        assertTrue(room.quiet)
+        take("listen", "recording" to "listen-3", "open" to true)
+        hear()
+        assertEquals(1, all("audio").size)
+    }
+
+    @Test fun `other apps are paused from the tap to the end of the reply, and through a conversation`() {
+        connect()
+        tap()
+        assertEquals("others quiet", log.first())
+        take("stop_listening", "recording" to "wake-1")
+        pass(20_000)
+        reply("14")
+        finish("14")
+        assertTrue(room.quiet)
+        take("allow", "kind" to "announcement")
+        assertFalse(room.quiet)
+        // With no tap, for a reply and not for what goes off by itself.
+        reply("15", kind = "announcement")
+        assertFalse(room.quiet)
+        reply("16")
+        assertTrue(room.quiet)
+        finish("16")
+        assertFalse(room.quiet)
+
+        log.clear()
+        converse()
+        take("stop_listening", "recording" to "listen-1")
+        reply("17")
+        finish("17")
+        // Let back in a gap for something which goes off, with the conversation going on.
+        take("allow", "kind" to "announcement")
+        take("conversation", "on" to false)
+        reply("18")
+        finish("18")
+        assertEquals(1, log.count { it == "others quiet" })
+        assertEquals(0, log.count { it == "others play" })
+        take("allow", "kind" to "announcement")
+        assertEquals("others play", log.last())
+    }
+
+    @Test fun `the end of the turn before doesn't end one which has just begun`() {
+        connect()
+        tap()
+        take("allow", "kind" to "announcement")
+        assertTrue(room.quiet)
+        assertEquals(listOf(true), busy)
+        hear()
+        assertEquals(1, all("audio").size)
+    }
+
+    @Test fun `a direction from the map pauses the reply, and it carries on afterwards`() {
+        connect()
+        tap()
+        take("stop_listening", "recording" to "wake-1")
+        reply("14")
+        map(speaks = true)
+        assertTrue(mouth.sounds.getValue("14").paused)
+        // Nor does the brain start it again over the map, or another.
+        take("set_playback", "id" to "14", "paused" to false)
+        assertTrue(mouth.sounds.getValue("14").paused)
+        reply("15")
+        assertTrue(mouth.sounds.getValue("15").paused)
+        map(speaks = false)
+        assertFalse(mouth.sounds.getValue("14").paused)
+        assertFalse(mouth.sounds.getValue("15").paused)
+        // One the brain paused itself stays paused.
+        take("set_playback", "id" to "14", "paused" to true)
+        map(speaks = true)
+        map(speaks = false)
+        assertTrue(mouth.sounds.getValue("14").paused)
+        assertEquals(emptyList<Any>(), all("played"))
+    }
+
+    @Test fun `the map is forgotten once other apps are let play, as nobody says when it has finished`() {
+        connect()
+        tap()
+        take("stop_listening", "recording" to "wake-1")
+        map(speaks = true)
+        reply("15", kind = "alarm")
+        assertTrue(mouth.sounds.getValue("15").paused)
+        take("allow", "kind" to "announcement")
+        assertFalse(room.quiet)
+        assertFalse(mouth.sounds.getValue("15").paused)
+        // Late word of it is of nothing which is playing now.
+        map(speaks = true)
+        assertFalse(mouth.sounds.getValue("15").paused)
+    }
+
+    @Test fun `another app which takes the sound for good stops the reply`() {
+        connect()
+        tap()
+        take("stop_listening", "recording" to "wake-1")
+        reply("14")
+        map(speaks = true)
+        room.quiet = false
+        room.onTaken()
+        pass()
+        assertEquals(listOf(mapOf("id" to "14", "stopped" to true, "position" to 0L)), all("played"))
+        // It isn't taken back for what is left of the turn, only by the next tap.
+        reply("15")
+        assertFalse(mouth.sounds.getValue("15").paused)
+        assertFalse(room.quiet)
+        tap()
+        assertTrue(room.quiet)
+    }
+
+    @Test fun `echo_ready is said on connecting and as headphones come and go`() {
+        linked(true)
+        room.headphones = true
+        room.onChanged()
+        room.onChanged()
+        pass()
+        room.headphones = false
+        room.onChanged()
+        pass()
+        val ready = mapOf("ready" to true, "unheard" to true)
+        val not = mapOf("ready" to false)
+        assertEquals(listOf(not, ready, not), all("echo_ready"))
+        // The brain which comes next hears it as it is, whatever the last was told.
+        linked(false)
+        room.headphones = true
+        room.onChanged()
+        pass()
+        linked(true)
+        linked(false)
+        linked(true)
+        assertEquals(listOf(not, ready, not, ready, ready), all("echo_ready"))
+    }
+
+    @Test fun `a second listen while busy never opens the microphone twice`() {
+        connect()
+        tap()
+        take("listen", "recording" to "listen-1")
+        take("listen", "recording" to "listen-2")
+        take("listen")
+        hear()
+        assertEquals(1, ear.opened)
+        // What is being sent is the answer, so it is stopped by the answer's number.
+        take("stop_listening", "recording" to "listen-1")
+        assertNull(ear.open)
+        assertEquals(1, ear.opened)
+    }
+
+    @Test fun `every way a recording ends closes the microphone`() {
+        val ends = mapOf<String, () -> Unit>(
+            "a tap" to { tap() },
+            "the brain" to { take("stop_listening") },
+            "its limit" to { hear(99) },
+            "silence" to { pass(3000) },
+            "a call" to { call(true) },
+            "the link" to { linked(false) },
+            "a piece which can't be sent" to { reachable = false; hear() },
+            "the end of its conversation" to {
+                take("listen", "recording" to "listen-1", "open" to true)
+                take("conversation", "on" to false)
+            },
+        )
+        for ((why, end) in ends) {
+            reachable = true
+            room.inCall = false
+            room.onChanged()
+            connect()
+            tap()
+            hear()
+            end()
+            assertNull(why, ear.open)
+            // Nor is it opened again by itself.
+            val opened = ear.opened
+            pass(10_000)
+            assertEquals(why, opened, ear.opened)
+        }
+    }
+
+    @Test fun `the face is listening over speaking over thinking over idle`() {
+        connect()
+        take("listen", "recording" to "listen-1", "open" to true)
+        // Two at once are both waited for.
+        reply("1")
+        reply("2", kind = "announcement")
+        take("stop_listening", "recording" to "listen-1")
+        finish("1")
+        finish("2")
+        assertEquals(listOf(Face.LISTENING, Face.SPEAKING, Face.THINKING), faces)
+        // Neither a chime nor music is Nova speaking.
+        take("play_sound", "id" to "3", "name" to "success_chime.wav", "volume" to 1.0)
+        reply("4", kind = "music")
+        assertEquals(Face.THINKING, faces.last())
+        take("allow", "kind" to "announcement")
+        assertEquals(Face.IDLE, faces.last())
+        // Its words have come, so once they are over there is nothing to wait for.
+        tap()
+        tap()
+        reply("5")
+        finish("5")
+        assertEquals(listOf(Face.LISTENING, Face.THINKING, Face.SPEAKING, Face.IDLE), faces.takeLast(4))
+        take("allow", "kind" to "announcement")
+        linked(false)
+        assertEquals(Face.NO_LINK, faces.last())
+        linked(true)
+        assertEquals(Face.IDLE, faces.last())
+    }
+
+    @Test fun `it is busy until the turn is over, and while anything the brain started plays`() {
+        connect()
+        tap()
+        take("stop_listening", "recording" to "wake-1")
+        reply("14")
+        finish("14")
+        assertEquals(listOf(true), busy)
+        take("allow", "kind" to "announcement")
+        assertEquals(listOf(true, false), busy)
+        reply("15", kind = "announcement")
+        assertEquals(listOf(true, false, true), busy)
+        finish("15")
+        assertEquals(listOf(true, false, true, false), busy)
+        converse()
+        take("stop_listening", "recording" to "listen-1")
+        take("conversation", "on" to false)
+        assertEquals(true, busy.last())
+        take("allow", "kind" to "announcement")
+        assertEquals(false, busy.last())
+    }
+
+    @Test fun `what a phone hasn't got, and what it has never heard of, is passed over`() {
+        connect()
+        for (type in listOf("computer", "feishin", "now_playing", "save_note", "approval", "approval_withdraw", "restart",
+            "update_offer", "update_chunk", "update_end", "alarms", "away_settled", "quiet", "something newer")) {
+            take(type, "id" to "1", "on" to true, "action" to "open")
+        }
+        assertEquals(emptyList<String>(), log)
+        assertEquals(emptyList<Face>(), faces)
+        assertEquals(emptyList<Boolean>(), busy)
+    }
+
+    @Test fun `no message the brain can send ends the app, with any field missing or senseless`() {
+        val examples = JSONObject(File(System.getProperty("protocol.examples")!!).readText()).getJSONArray("messages")
+        val senseless = listOf(null, "", "x", -1, 0, 1e300, 9_000_000_000, true, JSONObject.NULL, listOf(1, null), mapOf("a" to 1))
+        var tried = 0
+        for (index in 0 until examples.length()) {
+            val example = examples.getJSONObject(index)
+            if (example.getString("from") != "brain") continue
+            val payload = example.getString("payload_hex").hexToByteArray()
+            val names = example.getJSONObject("fields").keys().asSequence().toList()
+            for (name in names + "nothing") for (value in senseless) for (playing in listOf(true, false)) {
+                connect()
+                // Something for it to be about, with the ids of the examples.
+                if (playing) for (id in listOf("12", "13", "14")) reply(id)
+                val fields = JSONObject(example.getJSONObject("fields").toString())
+                fields.remove(name)
+                if (value != null) fields.put(name, JSONObject.wrap(value))
+                talk.take(Message(example.getString("type"), fields, payload))
+                pass(100)
+                linked(false)
+                assertNull(ear.open)
+                tried++
+            }
+        }
+        assertTrue(tried > 500)
+    }
+}
