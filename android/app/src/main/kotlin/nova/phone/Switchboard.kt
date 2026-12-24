@@ -79,6 +79,7 @@ class Switchboard(
     lateinit var whereabouts: Whereabouts
         private set
     private lateinit var talk: Talk
+    private lateinit var room: Room
 
     // The connection there is. Set on the link's thread, and once that link is stopped by whoever stopped it.
     @Volatile private var up: Connection? = null
@@ -137,6 +138,7 @@ class Switchboard(
         ear: Ear, voice: Mouth, room: Room, alarms: AlarmCopy, bell: Mouth, bellsRoom: Room, now: () -> Long,
         ringerLater: (Long, () -> Unit) -> Unit, wakeAt: (Long?) -> Unit, onMissed: (Alarm) -> Unit, onRing: () -> Unit,
     ) {
+        this.room = room
         ringer = Ringer(alarms, bell, bellsRoom, now, running, ringerLater, wakeAt, linked = { linked },
             tell = { report -> send(up, "away", report) }, wantLink = ::wantLink,
             hushBrain = { onTalk { talk.stopRing() } }, onMissed = onMissed)
@@ -172,7 +174,8 @@ class Switchboard(
      * A connection over a network which is no longer used can look alive for 15 seconds after it has died,
      * so another is made. With Tailscale on, though, the network is Tailscale's, which stays the same from
      * WiFi to mobile, and by its own account carries the connections over it along. So then a talk is
-     * left to go on, and another connection is only made when there is none to cut off.
+     * left to go on, and another connection is only made when there is none to cut off, as while a tap
+     * still waits for one.
      */
     fun network(now: Any?, carriers: Set<Int>) = event {
         val before = way
@@ -180,7 +183,7 @@ class Switchboard(
         when {
             before == null -> line?.hurry()
             before.network != now -> drop()
-            before.carriers != carriers && !talking -> drop()
+            before.carriers != carriers && !(talking && linked) -> drop()
         }
     }
 
@@ -193,6 +196,8 @@ class Switchboard(
             tapStops() -> ringer.dismiss()
             added == Added.NO -> {}
             !mayListen() -> ask(refused)
+            // Talk only says so. Nothing is recorded, so no notification is to say that the user is talking.
+            room.inCall -> talk.tap()
             // Before the microphone is opened, as Android closes it to an app which is no longer in front
             // and has no such service. One which can't be started has the user gone already.
             serving || serve() -> {
