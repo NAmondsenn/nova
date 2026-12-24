@@ -368,8 +368,10 @@ def world(tmp_path, monkeypatch, make_config):
         A brain, listening for satellites - its clock ringing what comes due, if asked,
         started first, as Brain.run starts it - with config.yaml's thresholds, if given.
         """
+        # A night which is over as it begins, so that a satellite is played the ready sound at any hour.
         config = make_config(assistant={"name": "Nova", "wake_word": "Hey Nova"}, backend={"port": port},
-                             timers={"alarm_ring_duration": 10}, thresholds=thresholds or {})
+                             timers={"alarm_ring_duration": 10}, thresholds=thresholds or {},
+                             ntfy={"quiet_from": "00:00", "quiet_until": "00:00"})
         made = brain_module.Brain(config)
         brains.append(made)
         if clock:
