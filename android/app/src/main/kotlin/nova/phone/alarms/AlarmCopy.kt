@@ -3,14 +3,12 @@ package nova.phone.alarms
 import nova.phone.talk.number
 import nova.phone.talk.text
 import nova.phone.talk.volume
+import nova.phone.writeWhole
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import kotlin.math.roundToLong
 
 /** How late one may be and still ring, in milliseconds, so that a phone turned on at noon doesn't ring the 7am alarm. */
@@ -159,19 +157,13 @@ class AlarmCopy(private val file: File, private val now: () -> Long) {
         loudness = saved.volume() ?: 1f
     }
 
-    /** Leaves the old file or the new one, whole, should the phone die half way through. */
     private fun save() {
         val report = awayReport().mapValues { (_, ids) -> JSONArray(ids) }
         val all = JSONObject().put("entries", JSONArray(entries.map { json(it) })).put("rung", JSONArray(rung))
             .put("report", JSONObject(report)).put("volume", volume.toDouble())
             .put("going", JSONArray(going.values.map { json(it.alarm).put("since", it.since) }))
-        val new = File("${file.path}.new")
         try {
-            FileOutputStream(new).use {
-                it.write(all.toString().toByteArray())
-                it.fd.sync()
-            }
-            Files.move(new.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            writeWhole(file, all.toString())
         } catch (e: IOException) {
             // What is in memory still rings, for as long as Android leaves the app running.
         }
