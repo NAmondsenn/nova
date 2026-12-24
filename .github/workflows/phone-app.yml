@@ -5,11 +5,11 @@
 # the examples of what it and the brain say to each other, which checks.yml holds the brain to.
 # What that builds is only to see that it can be, and is kept nowhere.
 #
-# Started by hand, on main or phone-app, it then makes a release as well: the app signed, under the
+# Started by hand on main, it then makes a release as well: the app signed, under the
 # tag phone- and the number in android/app.properties. That is the release job, the one job here
 # whose token may write and the one which is given a secret. The two there are, the key the app is
 # signed with and its password, are kept in the environment phone-app in the repository's settings,
-# which GitHub opens only to a job which names it, on the branches its rules let in. A phone takes an
+# which GitHub opens only to a job which names it, on main. A phone takes an
 # update only from the key its app was signed with, and takes any from that: nothing here prints it,
 # and it is in a file only while the app is signed.
 #
@@ -126,7 +126,7 @@ jobs:
     needs: build
     # Never at a push or for a pull request, and from no other branch. A changed copy of this file could
     # say otherwise, but not get round the environment's own rules, which are in the settings.
-    if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/phone-app')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: phone-app

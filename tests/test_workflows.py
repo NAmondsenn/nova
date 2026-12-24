@@ -585,11 +585,10 @@ def _stand_in(folder, name, script):
     (folder / name).chmod(0o755)
 
 
-def test_the_app_is_released_only_by_hand_from_two_branches_after_the_build_and_in_its_environment():
+def test_the_app_is_released_only_by_hand_from_main_after_the_build_and_in_its_environment():
     release = job(*PHONE_RELEASE)
     assert release["needs"] == "build" and release["environment"] == "phone-app"
-    assert release["if"] == ("github.event_name == 'workflow_dispatch' && "
-                             "(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/phone-app')")
+    assert release["if"] == "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
     # The environment is where the secrets are, so no other job may name it.
     assert [(name, job_name) for name, job_name, found in jobs() if "environment" in found] == [PHONE_RELEASE]
 
