@@ -6,6 +6,7 @@ fake of the few Windows calls it makes - Windows itself is never asked.
 
 import logging
 import os
+from types import SimpleNamespace
 
 import pytest
 
@@ -320,3 +321,66 @@ def test_off_windows_nothing_loads(monkeypatch):
     monkeypatch.setattr(pc_windows, "_api", None)
     monkeypatch.setattr(pc_windows.sys, "platform", "linux")
     assert pc_windows.load() is False
+
+
+class FakeUser32:
+    """The few calls _Win32.pid makes: each window's class, title and process, and the frame it is in."""
+
+    def __init__(self, windows):
+        # hwnd: [class, title, pid, the frame it's in or None]
+        self.shown = windows
+
+    def GetWindowThreadProcessId(self, hwnd, pid):
+        pid.value = self.shown[hwnd][2]
+
+    def GetClassNameW(self, hwnd, buffer, size):
+        buffer.value = self.shown[hwnd][0]
+
+    def GetWindowTextW(self, hwnd, buffer, size):
+        buffer.value = self.shown[hwnd][1]
+
+    def _give(self, each, frame):
+        for hwnd, window in list(self.shown.items()):
+            if window[3] == frame and not each(hwnd, 0):
+                break
+
+    def EnumChildWindows(self, hwnd, each, _):
+        self._give(each, hwnd)
+
+    def EnumWindows(self, each, _):
+        self._give(each, None)
+
+
+@pytest.fixture
+def store_apps():
+    """A _Win32 over FakeUser32, with Calculator (process 7) and Photos (8) in frames of the frame host (5)."""
+    core, frame = pc_windows._Win32.CORE_WINDOW, "ApplicationFrameWindow"
+    api = object.__new__(pc_windows._Win32)
+    api._user32 = FakeUser32({50: [frame, "Calculator", 5, None], 70: [core, "Calculator", 7, 50],
+                              60: [frame, "Photos", 5, None], 80: [core, "Photos", 8, 60]})
+    api._ctypes = SimpleNamespace(byref=lambda pid: pid, create_unicode_buffer=lambda size: SimpleNamespace(value=""))
+    api._wintypes = SimpleNamespace(DWORD=lambda: SimpleNamespace(value=0))
+    api._each = lambda function: function
+    api._framed = {}
+    api.exes = {5: r"C:\Windows\ApplicationFrameHost.exe", 7: r"C:\Apps\CalculatorApp.exe", 8: r"C:\Apps\Photos.exe"}
+    api.exe = api.exes.get
+    return api
+
+
+def test_a_hidden_store_app_is_still_known_by_its_own_name(store_apps):
+    # Windows takes a minimised Store app's window out of its frame, and "close Calculator"
+    # straight after "hide this" answered "Calculator isn't open."
+    assert store_apps.pid(50) == 7 and store_apps.pid(60) == 8
+    store_apps._user32.shown[70][3] = None
+    assert store_apps.pid(50) == 7
+    # With no window of its own left at all, as it was last seen.
+    del store_apps._user32.shown[70]
+    assert store_apps.pid(50) == 7
+    # But never by a process which has gone, or whose number another program has now.
+    store_apps.exes[7] = r"C:\Apps\Other.exe"
+    assert store_apps.pid(50) == 5
+
+
+def test_a_store_app_first_seen_hidden_is_known_by_its_title(store_apps):
+    store_apps._user32.shown[70][3] = store_apps._user32.shown[80][3] = None
+    assert store_apps.pid(50) == 7 and store_apps.pid(60) == 8
