@@ -5,7 +5,8 @@ import nova.phone.talk.Face
 
 /** What the screen shows: Nova's [face], and the [words] under it, which may be none. */
 data class Look(val face: Face, val words: String) {
-    val spoken get() = words
+    /** What is said to someone who can't see it: the words, or what goes on while there are none. */
+    val spoken get() = words.ifEmpty { if (face == Face.THINKING) "Thinking" else "Nova is speaking" }
 }
 
 /**
