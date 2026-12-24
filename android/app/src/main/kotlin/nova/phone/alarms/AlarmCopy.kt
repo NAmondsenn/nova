@@ -79,10 +79,13 @@ class AlarmCopy(private val file: File, private val now: () -> Long) {
     /** What the brain last sent. */
     val listed get() = entries
 
-    /** Takes the brain's latest. What rang stays rung for as long as the brain lists it or it still rings here. */
+    /**
+     * Takes the brain's latest. What rang stays rung for as long as the brain lists it, it still rings
+     * here, or the brain has yet to hear that it was dismissed, as it may only list it then.
+     */
     fun replace(new: List<Alarm>) {
         entries = new.associateBy { it.id }.values.toList()
-        rung = rung.filter { id -> id in going || entries.any { it.id == id } }.toSet()
+        rung = rung.filter { id -> id in going || id in dismissed || entries.any { it.id == id } }.toSet()
         save()
     }
 
