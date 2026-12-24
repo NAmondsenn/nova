@@ -320,7 +320,10 @@ class Switchboard(
         onTalk { if (on === up) talk.take(message, refused) }
     }
 
-    /** The connection is gone, if there was one, and its socket is closed. Also on the switchboard's thread, once the link is stopped. */
+    /**
+     * The connection is gone, if there was one, and its socket is closed. This is on the switchboard's own
+     * thread as well, once the link is stopped.
+     */
     private fun lost() {
         up = null
         // Nothing which was queued for it goes out from here on, not even what the sender is in the middle of.

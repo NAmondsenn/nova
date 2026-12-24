@@ -339,7 +339,8 @@ class SwitchboardTest {
     private fun brainReplies() =
         say("play_stream", "id" to "14", "rate" to 22050, "channels" to 1, "volume" to 0.5, "kind" to "reply", "paused" to false)
 
-    private fun alarm(due: Long = now) = mapOf("id" to "alarm-1@1", "due" to due / 1000.0, "kind" to "alarm", "sound" to "alarm_sound.b.wav")
+    private fun alarm(due: Long = now) =
+        mapOf("id" to "alarm-1@1", "due" to due / 1000.0, "kind" to "alarm", "sound" to "alarm_sound.b.wav")
 
     private fun copy(vararg entries: Map<String, Any?>) = say("alarms", "entries" to entries.toList())
 

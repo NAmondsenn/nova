@@ -105,7 +105,8 @@ class SwitchboardThreadsTest {
             makeLine = { account, onMessage, onState ->
                 // Only a stop ends a write which is stuck: the silence of the brain would take five minutes.
                 Link(::dial, Hello("phone", "tablet", app = 1), account.password, { watched { onMessage(it) } },
-                    { watched { onState(it) } }, silentFor = 5.minutes, firstWait = 20.milliseconds, longestWait = 50.milliseconds)
+                    { watched { onState(it) } }, silentFor = 5.minutes, firstWait = 20.milliseconds,
+                    longestWait = 50.milliseconds)
                     .also { links.add(it) }
             },
             running = running, later = worker("switchboard"), talkLater = worker("talk"), sender = { sender(0, it) },

@@ -110,7 +110,7 @@ class NovaApp : Application() {
         false
     }
 
-    /** Runs things after so many milliseconds, one at a time on a thread of its own, and in order those which are due together. */
+    /** Runs things after so many milliseconds, on a thread of its own, and those which are due together in their order. */
     private fun worker(name: String): (Long, () -> Unit) -> Unit {
         val thread = Handler(HandlerThread(name).apply { start() }.looper)
         return { wait, what -> thread.postDelayed(what, wait) }

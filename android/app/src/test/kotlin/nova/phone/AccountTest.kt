@@ -55,7 +55,8 @@ class AccountTest {
         assertNull(accounts(newKey()).load())
         assertNull(Accounts(file) { throw KeyStoreException("The key is gone") }.load())
         val whole = file.readText()
-        for (damaged in listOf("", "{}", "[]", whole.dropLast(20), whole.replace("\"phone\"", "\"\""), whole.replace("\"name\"", "\"other\""),
+        for (damaged in listOf("", "{}", "[]", whole.dropLast(20),
+            whole.replace("\"phone\"", "\"\""), whole.replace("\"name\"", "\"other\""),
             """{"address": "brain.example", "name": "phone", "password": "not base64"}""",
             """{"address": "brain.example", "name": "phone", "password": "AAAA"}""")) {
             file.writeText(damaged)
