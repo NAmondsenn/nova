@@ -5126,6 +5126,24 @@ def test_the_updates_section_lists_every_machine_and_its_state(files):
         "what": "talking", "satellite": "pi"}
 
 
+def test_where_a_phones_app_is_fetched_from_is_told_only_at_the_tailscale_address(npm):
+    # It names where Nova's code is published, which nothing through the proxy does: the page there
+    # says that there's a newer app, and where to open the page for it.
+    class WithPhone(FakeRelease):
+        def versions(self, known):
+            return {"brain": {}, "satellites": [
+                {"name": "phone", "state": "new_app", "app": 1, "newest": 2,
+                 "get": "https://github.com/example/nova/releases/download/phone-2/nova-phone.apk"}]}
+
+    npm.brain.updates, npm.brain.update = WithPhone(), FakeBrainUpdate()
+    status, _, body = _through_npm(npm, "/api/state", cookie=npm.logins.make())
+    phone, = json.loads(body)["updates"]["versions"]["satellites"]
+    assert (status, phone["state"], phone["newest"], phone["get"]) == (200, "new_app", 2, None)
+    assert b"github.com" not in body
+    phone, = json.loads(_ask(npm, "/api/state")[2])["updates"]["versions"]["satellites"]
+    assert phone["get"] == "https://github.com/example/nova/releases/download/phone-2/nova-phone.apk"
+
+
 def test_update_nova_starts_one_and_says_who(files, caplog):
     caplog.set_level(logging.INFO)
     update = FakeBrainUpdate()

@@ -790,6 +790,8 @@ const UPDATE_STATES = {
   // One whose code takes no update - from before satellites could update themselves, or a Mac's run from a
   // checkout - until it is set up again. Update Nova passes it by.
   old: ["Too old to update itself: set it up again once", "off"],
+  // A phone whose app has a newer one: Android asks him about every app, so only he can install it.
+  new_app: ["New app to install on the phone", "warning"],
   // The brain's last update, which never began as Nova was busy.
   busy: ["Didn't start", "warning"],
 };
@@ -924,7 +926,9 @@ function updateRow(machine) {
   // leads, or that it isn't known, as it isn't for a commit the brain's own copy of the code doesn't have.
   const commit = [machine.short, commitDate(machine.date)].filter(Boolean).join(", ");
   const release = machine.release ? `Nova ${machine.release}` : "Version not known";
-  const version = machine.version ? `${release} \u00b7 ${commit}` : "Version not known";
+  // A phone's app has a number of its own, and no commit.
+  const known = machine.app ? `App ${machine.app}` : machine.version ? `${release} \u00b7 ${commit}` : null;
+  const version = known || "Version not known";
   what.append(element("span", version, "detail version"));
   const state = element("span", undefined, "detail state");
   state.append(dot(mood));
@@ -939,8 +943,17 @@ function updateRow(machine) {
   if (machine.state === "updating" && machine.waiting) what.append(element("span", machine.waiting, "detail"));
   if (over) what.append(element("span", over, "detail where"));
   for (const command of machine.commands) what.append(commandLine(command));
+  if (machine.state === "new_app") what.append(newApp(machine));
   row.append(what);
   return row;
+}
+
+// What a phone's newer app is downloaded by, or why there is nothing to: through NPM Nova names nowhere
+// its code comes from, and an install can have an address of its own which no link can be made with.
+function newApp(machine) {
+  if (typeof machine.get === "string" && machine.get.startsWith("https://")) return linkOut(`Download app ${machine.newest}`, machine.get);
+  return element("span", loginState && loginState.route === "npm" ? "The link to it is on this page at its Tailscale address."
+    : "There's no link to it, as settings_page.repository in config.yaml isn't an https address.", "detail");
 }
 
 // Says how an update ended, once, when the page has seen one run (or begun one) and an outcome
@@ -995,6 +1008,8 @@ function showUpdates(updates) {
     const command = OLD_DEPLOYS.has(one.command) ? OLD_DEPLOYS.get(one.command)() : one.command;
     machines.push({ name: capitalised(spokenByName(one.name)), state: one.state, reason: one.reason, commands: command ? [command] : [],
                     version: one.version, short: one.short, date: one.date, release: one.release, offline: !one.connected,
+                    // Only a phone has these.
+                    app: one.app, newest: one.newest, get: one.get,
                     // The kind of machine it is, as the brain last heard it say.
                     where: (satellites.find((satellite) => satellite.name === one.name) || {}).machine });
   }

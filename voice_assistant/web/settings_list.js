@@ -238,10 +238,12 @@
       const behind = machines.filter((machine) => machine.state === "behind").length;
       const updating = machines.filter((machine) => machine.state === "updating").length;
       const old = machines.filter((machine) => machine.state === "old").length;
+      const apps = machines.filter((machine) => machine.state === "new_app").length;
       const parts = [];
       if (behind) parts.push(`${behind} behind`);
       if (updating) parts.push(`${updating} updating`);
       if (old) parts.push(`${old} to set up again`);
+      if (apps) parts.push(count(apps, "new app", "new apps"));
       return { text: parts.length ? parts.join(", ") : "All up to date" };
     },
     sound: (view) => ({ text: view.voice == null ? "" : `Voice at ${view.voice}%` }),

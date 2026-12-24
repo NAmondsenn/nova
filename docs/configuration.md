@@ -65,7 +65,7 @@ Each is a line here and a full comment in `config.yaml`. On the brain unless it 
 
 - `port`, `allow`: the page's port, and the Tailscale logins let in. See [The brain](install/brain.md#if-something-stops-you).
 - `proxy_port`, `proxy_from`: the second port for a public address. See [The settings page](settings-page.md#at-a-public-address-through-a-reverse-proxy).
-- `repository`: where Nova's code is published, as a plain `https` address. It is what the lines in the page's Set-up section fetch a new satellite's code from, and nothing else. Update Nova never reads it: an update comes from where the brain's own code was cloned from. Change it only for a fork of your own.
+- `repository`: where Nova's code is published, as a plain `https` address. It is what the lines in the page's Set-up section fetch a new satellite's code from, and where the link to a new version of the phone's app leads, and nothing else. Update Nova never reads it: an update comes from where the brain's own code was cloned from. Change it only for a fork of your own.
 
 **`conversation`** and **`web_search`**
 

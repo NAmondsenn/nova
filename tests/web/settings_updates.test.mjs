@@ -25,6 +25,7 @@ class Node {
     this.className = "";
     this.dataset = {};
     this.style = {};
+    this.attributes = {};
     this.listeners = {};
     this.classList = { add() {}, remove() {}, toggle() {}, contains: () => false };
   }
@@ -57,7 +58,9 @@ class Node {
     (this.listeners[kind] ||= []).push(listener);
   }
 
-  setAttribute() {}
+  setAttribute(name, value) {
+    this.attributes[name] = value;
+  }
 
   querySelector() {
     return null;
@@ -647,4 +650,41 @@ test("a row leads with Nova's release, or that it isn't known, and never shows a
   assert.equal(lines[2], "Version not known \u00b7 ccccccc, 25 Nov");
   assert.equal(lines[3], "Version not known \u00b7 ccccccc");
   assert.equal(lines[4], "Version not known");
+});
+
+// A phone, whose app has a number of its own and says no commit.
+const PHONE = { name: "phone", version: null, short: "unknown", date: null, release: null, connected: false,
+                state: "new_app", reason: null, command: null, app: 1, newest: 2,
+                get: "https://github.com/example/nova/releases/download/phone-2/nova-phone.apk" };
+const links = (row) => all(row, "a").map((link) => `${link.textContent} ${link.attributes.href} ${link.attributes.rel}`);
+const phoneRow = (shown, changes = {}) => {
+  shown.context.showUpdates(updates({ versions: { brain: BRAIN, satellites: [{ ...PHONE, ...changes }] } }));
+  return rows(shown)[1];
+};
+
+test("a phone with an older app has the newer one to download, and which it has", () => {
+  const row = phoneRow(page());
+  assert.deepEqual(details(row), ["App 1", "New app to install on the phone"]);
+  assert.deepEqual(links(row), [`Download app 2 ${PHONE.get} noopener noreferrer`]);
+  assert.deepEqual(commands(row), []);
+});
+
+test("a phone with the newest app is up to date, with nothing to download", () => {
+  const row = phoneRow(page(), { state: "current", app: 2 });
+  assert.deepEqual(details(row), ["App 2", "Up to date"]);
+  assert.deepEqual(links(row), []);
+  // One which hasn't said its app's number yet.
+  assert.deepEqual(details(phoneRow(page(), { state: "current", app: null, newest: null, get: null })),
+                   ["Version not known", "Up to date"]);
+});
+
+test("a new app with no link says why: where to open the page, or that Nova has no address for its code", () => {
+  const proxied = page();
+  vm.runInContext('loginState = { route: "npm" };', proxied.context);
+  assert.equal(details(phoneRow(proxied, { get: null })).at(-1), "The link to it is on this page at its Tailscale address.");
+  for (const get of [null, "http://example.test/nova-phone.apk", "javascript:alert(1)", 7]) {
+    const row = phoneRow(page(), { get });
+    assert.equal(details(row).at(-1), "There's no link to it, as settings_page.repository in config.yaml isn't an https address.");
+    assert.deepEqual(links(row), []);
+  }
 });

@@ -2702,6 +2702,7 @@ p.login { color: var(--moon); }
 }
 
 /* What to fetch, as one of the page's buttons, under the row it belongs to. */
+.updates a.button,
 .set-up a.button {
   display: inline-block;
   margin-top: 8px;
