@@ -59,7 +59,7 @@ class NovaApp : Application() {
             makeLine = { account, onMessage, onState ->
                 Link({ dial(account.address) }, Hello(account.name, Build.MODEL, app), account.password, onMessage, onState)
             },
-            load = accounts::load, running = SystemClock::elapsedRealtime,
+            app = app, load = accounts::load, running = SystemClock::elapsedRealtime,
             later = worker("switchboard"), talkLater = worker("talk"), sender = { sender(0, it) },
             mayListen = { checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED },
             startService = ::startTalkService, stopService = { onTalkOver() },

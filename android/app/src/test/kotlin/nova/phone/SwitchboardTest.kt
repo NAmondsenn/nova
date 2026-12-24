@@ -232,6 +232,7 @@ class SwitchboardTest {
                     lines += it
                 }
             },
+            app = 1,
             load = {
                 assertSame(own, on)
                 load()
@@ -843,6 +844,21 @@ class SwitchboardTest {
         connect()
         assertEquals(listOf("away", "at_home", "echo_ready"), line.types())
         assertEquals(mapOf("home" to false), line.sent[1].fields)
+    }
+
+    @Test fun `a newer app is shown as soon as the brain says so, and goes when it no longer does`() {
+        val get = "https://github.com/example/nova/releases/download/phone-2/nova-phone.apk"
+        begin()
+        assertNull(switchboard.look.newer)
+        say("state", "app" to mapOf("page" to "", "newest" to 2, "get" to get))
+        assertEquals(get, switchboard.look.newer)
+        // It is still so with the brain away, and what else the brain says has nothing to do with it.
+        say("pong")
+        lose()
+        assertEquals(get, switchboard.look.newer)
+        connect()
+        say("state", "app" to mapOf("page" to ""))
+        assertNull(switchboard.look.newer)
     }
 
     // Stop, on the talk's notification

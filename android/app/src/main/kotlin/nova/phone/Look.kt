@@ -2,19 +2,23 @@ package nova.phone
 
 import nova.phone.link.LinkState
 import nova.phone.talk.Face
+import org.json.JSONObject
 
-/** What the screen shows: Nova's [face], and the [words] under it, which may be none. */
-data class Look(val face: Face, val words: String) {
+/**
+ * What the screen shows: Nova's [face], the [words] under it, which may be none, and where a [newer] app
+ * is fetched from, or null while there is none.
+ */
+data class Look(val face: Face, val words: String, val newer: String? = null) {
     /** What is said to someone who can't see it: the words, or what goes on while there are none. */
     val spoken get() = words.ifEmpty { if (face == Face.THINKING) "Thinking" else "Nova is speaking" }
 }
 
 /**
  * What the screen shows for Talk's [face], and [link], which is what the link last said, or null while
- * there is none. [stops] is whether a tap would stop a ring, and [refused] whether the user has said no
- * to the microphone.
+ * there is none. [stops] is whether a tap would stop a ring, [refused] whether the user has said no to
+ * the microphone, and [newer] is as [newerApp] has it.
  */
-fun lookFor(face: Face, link: LinkState?, added: Added, stops: Boolean, refused: Boolean): Look {
+fun lookFor(face: Face, link: LinkState?, added: Added, stops: Boolean, refused: Boolean, newer: String? = null): Look {
     val stranger = added == Added.NO || link == LinkState.UNKNOWN_NAME || link == LinkState.WRONG_PASSWORD
     val cantReach = added == Added.UNREADABLE || link == LinkState.NO_ANSWER
     val shown = when {
@@ -34,4 +38,13 @@ fun lookFor(face: Face, link: LinkState?, added: Added, stops: Boolean, refused:
         shown == Face.NO_LINK -> "Can't reach Nova"
         else -> "Tap to talk"
     })
+}
+
+/**
+ * Where a newer app than this one, whose number is [app], is fetched from, by a [state] of the brain's, or
+ * null if it says of none. What it says is opened outside the app, so it is only ever a page of GitHub's,
+ * which is where Nova is published.
+ */
+fun newerApp(state: JSONObject, app: Int): String? {
+    return null
 }

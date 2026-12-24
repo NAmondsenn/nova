@@ -48,7 +48,8 @@ private const val MARGIN = 100L
  * - Talk has no lock. It may wait for the Ringer's, which is only ever held for as long as it takes to
  *   save a small file or start a sound.
  *
- * [makeLine] makes a link which isn't started yet, from an account and what it is to call back. [load]
+ * [makeLine] makes a link which isn't started yet, from an account and what it is to call back. [app] is
+ * the app's own number. [load]
  * reads the account, on the switchboard's own thread: null if there is none, and it throws if that can't
  * be told for now.
  * [running] is a clock which goes on while the phone sleeps, where [later] and [talkLater] may not.
@@ -58,6 +59,7 @@ private const val MARGIN = 100L
  */
 class Switchboard(
     private val makeLine: (Account, (Message) -> Unit, (LinkState) -> Unit) -> Line,
+    private val app: Int,
     private val load: () -> Account?,
     private val running: () -> Long,
     private val later: (Long, () -> Unit) -> Unit,

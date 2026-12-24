@@ -107,7 +107,7 @@ class SwitchboardThreadsTest {
                     longestWait = 50.milliseconds)
                     .also { links.add(it) }
             },
-            load = { Account("brain.example", "phone", PASSWORD) },
+            app = 1, load = { Account("brain.example", "phone", PASSWORD) },
             running = running, later = worker("switchboard"), talkLater = worker("talk"), sender = { sender(0, it) },
             mayListen = { true },
             startService = {

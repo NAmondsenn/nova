@@ -2,10 +2,14 @@ package nova.phone
 
 import nova.phone.link.LinkState
 import nova.phone.talk.Face
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 private const val STRANGER = "Nova doesn't know this phone. Add it again in settings."
+
+private const val APK = "https://github.com/example/nova/releases/download/phone-2/nova-phone.apk"
 
 class LookTest {
     private fun look(
@@ -64,5 +68,39 @@ class LookTest {
         assertEquals("", look(Face.SPEAKING, refused = true).words)
         // Until it has been added there is nobody to talk to anyway.
         assertEquals(STRANGER, look(Face.IDLE, added = Added.NO, refused = true).words)
+    }
+
+    /** What the brain says for an app in its state, if anything. */
+    private fun state(vararg app: Pair<String, Any?>) =
+        JSONObject().put("app", JSONObject().apply { for ((name, value) in app) put(name, value) })
+
+    @Test fun `a newer app is one whose number is above this one's`() {
+        assertEquals(APK, newerApp(state("newest" to 2, "get" to APK), app = 1))
+        assertNull(newerApp(state("newest" to 2, "get" to APK), app = 2))
+        // As with one built from work the brain hasn't been given yet.
+        assertNull(newerApp(state("newest" to 2, "get" to APK), app = 3))
+    }
+
+    @Test fun `a brain which says nothing of a newer app, or no sense, has none`() {
+        assertNull(newerApp(JSONObject(), app = 1))
+        assertNull(newerApp(JSONObject().put("app", 7), app = 1))
+        assertNull(newerApp(state("page" to ""), app = 1))
+        assertNull(newerApp(state("newest" to 2), app = 1))
+        assertNull(newerApp(state("get" to APK), app = 1))
+        for (newest in listOf("2", true, 2.5, JSONObject.NULL)) assertNull(newerApp(state("newest" to newest, "get" to APK), app = 1))
+        assertNull(newerApp(state("newest" to 2, "get" to 7), app = 1))
+    }
+
+    @Test fun `only GitHub is ever opened`() {
+        for (get in listOf("", "http://github.com/a/b.apk", "https://github.com.example/a/b.apk", "https://example.com/https://github.com/",
+            "https://github.com@example.com/b.apk", "intent://github.com/#Intent;end", "file:///sdcard/b.apk", " $APK")) {
+            assertNull(get, newerApp(state("newest" to 2, "get" to get), app = 1))
+        }
+    }
+
+    @Test fun `a newer app is shown whatever goes on`() {
+        for (face in Face.entries) {
+            assertEquals(APK, lookFor(face, LinkState.CONNECTED, Added.YES, stops = false, refused = false, newer = APK).newer)
+        }
     }
 }
