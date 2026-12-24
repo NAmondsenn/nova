@@ -17,7 +17,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application android:name=".NovaApp" android:label="Nova">
-        <!-- Android's name for what apps which set exact alarms may run, for as long as one rings. -->
+        <!-- The type Android keeps for a few kinds of app, of which one is those with exact alarms to ring. -->
         <service android:name=".alarms.RingService" android:exported="false" android:foregroundServiceType="systemExempted" />
 
         <receiver android:name=".alarms.RingReceiver" android:exported="false">

@@ -39,8 +39,8 @@ class RingService : Service() {
     // The number of the last start, so that stopping can't undo one which is on its way.
     private var started = 0
 
-    // Whether the notification is a ring's.
-    private var ringShown = false
+    // What the notification says.
+    private var shown = RingState.NOTHING
 
     override fun onBind(intent: Intent?) = null
 
@@ -52,8 +52,9 @@ class RingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         started = startId
         nova.awake.acquire(AWAKE_LIMIT)
+        shown = nova.ringer.state
         // First, and at every start, or Android ends the app.
-        startForeground(RINGING, notification(nova.ringer.state), ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
+        startForeground(RINGING, notification(shown), ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
         nova.ringer.goneOff()
         show()
         return START_STICKY
@@ -66,14 +67,13 @@ class RingService : Service() {
 
     private fun show() {
         val state = nova.ringer.state
-        when (state) {
-            RingState.NOTHING -> stopSelf(started)
-            RingState.TELLING -> stopForeground(STOP_FOREGROUND_REMOVE)
-            // Most are over before Android shows their notification, so it is only seen to if a ring's is still up.
-            RingState.WAITING -> if (ringShown) post(this, RINGING, notification(state))
-            RingState.TIMER, RingState.ALARM -> post(this, RINGING, notification(state))
+        when {
+            state == RingState.NOTHING -> stopSelf(started)
+            state == RingState.TELLING -> stopForeground(STOP_FOREGROUND_REMOVE)
+            // A wait is over before Android shows its notification, so that only ever takes the place of a ring's.
+            state != shown && maxOf(state, shown) >= RingState.TIMER -> post(this, RINGING, notification(state))
         }
-        ringShown = state >= RingState.TIMER
+        shown = state
     }
 
     private fun notification(state: RingState): Notification {

@@ -34,9 +34,9 @@ private const val BYTES_A_SECOND = 32_000
  *
  * It has no threads or locks of its own, as all of it runs on one thread which the app gives it.
  * [tap], [take], [linked] and [quit] are called on that thread, [take] and [linked] in the order the
- * link said them. [later] runs something on it after so many milliseconds, and with 0 as soon as whatever is
- * running, and whatever was handed over before, is done. The ear, the mouth and the room may call
- * back from any thread and at any moment, as each such call is handed over here with later(0).
+ * link said them. [later] runs something on it after so many milliseconds, and with 0 as soon as
+ * whatever is running, and whatever was handed over before, is done. The ear, the mouth and the room
+ * may call back from any thread and at any moment, as each such call is handed over here with later(0).
  * [onFace] and [onBusy] are called on Talk's thread. It must not be Android's main one, which may
  * not use the network, as [send] does.
  *
