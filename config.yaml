@@ -303,7 +303,7 @@ approvals:
   # Minutes one approval lasts: anything big asked in this time goes ahead without asking
   # again. A whole number from 0 to 60; 0 asks every time.
   trust_minutes: 5
-  # Minutes to wait for an answer before saying "No answer, so I haven't." A whole number
+  # Minutes to wait for an answer before saying it wasn't approved. A whole number
   # from 1 to 10.
   wait_minutes: 2
   # Albums that make a download need approval: the one which makes this many asked for

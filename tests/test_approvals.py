@@ -10,7 +10,7 @@ import pytest
 from tests.fake_authenticator import ORIGIN, FakeAuthenticator
 from voice_assistant import approvals as approvals_module
 from voice_assistant.approvals import (ALREADY, NO_PHONE_TOPIC, NO_WAY, NOT_CONNECTED, REFUSED_SAID, RUN_OUT,
-                                       TIMED_OUT_SAID, Approvals, pending_said)
+                                       Approvals, pending_said)
 from voice_assistant.passkeys import Passkey, PasskeyStore
 from voice_assistant.webauthn import b64url
 
@@ -331,14 +331,15 @@ def test_an_outcome_is_said_with_what_it_was_about_for_the_phone(tmp_path, made)
 def test_no_answer_in_time_says_so(tmp_path, made):
     world = World(tmp_path, made)
     do = Doing()
-    world.service.gate("Remove 'Dentist'", do, "kitchen")
+    world.service.gate("Remove 'Dentist'", do, "kitchen", undone="removed Dentist")
     request = world.service.lookup(world.last_id())
     world.clock.move(119)
     time.sleep(0.05)
     assert request.outcome is None
     world.clock.move(2)
     _until(lambda: world.said)
-    assert world.said == [("kitchen", "No answer, so I haven't.")] and TIMED_OUT_SAID == "No answer, so I haven't."
+    # Minutes after he asked, so it says what of: "No answer, so I haven't." made no sense by then.
+    assert world.said == [("kitchen", "You didn't approve it, so I haven't removed Dentist.")]
     assert request.outcome == "timeout"
     assert world.approve(request) == {"success": False, "message": RUN_OUT}
     assert do.runs == 0

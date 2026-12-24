@@ -682,7 +682,7 @@ class Downloads:
             return {"success": True, "message": f"Downloading {wanted.name}.", "later": True}
 
         return self._approvals.gate(f"Download the album {wanted.name} ({count} albums in {self._album_minutes()} "
-                                    f"minutes)", do, satellite, ended=ended)
+                                    f"minutes)", do, satellite, ended=ended, undone=f"downloaded {wanted.name}")
 
     def _is_waiting(self, wanted: Wanted) -> bool:
         """Whether the same request is already waiting."""

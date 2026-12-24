@@ -139,7 +139,7 @@ class OneEventCalendar:
         return {}
 
     def find_removal(self, search, day=None, at=None, following=False, calendar=None, today=None, now=None):
-        return Removal("Remove 'Dentist', Thu 26 Nov 15:00", self._remove)
+        return Removal("Remove 'Dentist', Thu 26 Nov 15:00", self._remove, "removed Dentist")
 
     def _remove(self):
         self.on = False

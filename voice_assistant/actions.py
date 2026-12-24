@@ -1026,7 +1026,7 @@ class ActionExecutor:
         elif method.tool["changes"] and not method.tool["reads"]:
             self.last_change.note_other()
 
-    def _approved(self, description: str, do: Callable[[], Dict], tool: Callable) -> Dict:
+    def _approved(self, description: str, do: Callable[[], Dict], tool: Callable, undone: str) -> Dict:
         """
         Does a big action once he's approved it, the tool having found what it will do - see
         approvals.py. Every way to the tool comes here, local commands, Claude, routines alike,
@@ -1036,6 +1036,7 @@ class ActionExecutor:
             description: What it will do, as he's shown it - "Remove 'Dentist', Tue 25 Nov 10:00".
             do: Does it, giving the tool's reply.
             tool: The tool, for keeping what it did once approved for "undo that" - see _keep_or_note.
+            undone: What it wasn't, said if he never answers - "removed Dentist".
 
         Returns:
             do's reply when the trust window is open; else the words saying where to look, its
@@ -1045,7 +1046,8 @@ class ActionExecutor:
         if self.approvals is None:
             return {"success": False, "message": NO_WAY}
         return self.approvals.gate(description, do, self.satellite,
-                                   done=lambda reply: self._keep_or_note(tool, reply), ended=self.noted)
+                                   done=lambda reply: self._keep_or_note(tool, reply), ended=self.noted,
+                                   undone=undone)
 
     # Updating
 
@@ -1056,7 +1058,7 @@ class ActionExecutor:
         not_in_routines="A routine can't update Nova: ask me yourself.",
     )
     def update_nova(self):
-        return self._approved("Update Nova on every machine", self.updater, ActionExecutor.update_nova)
+        return self._approved("Update Nova on every machine", self.updater, ActionExecutor.update_nova, "updated")
 
     # Music
 
@@ -2671,7 +2673,7 @@ class ActionExecutor:
                                      following=following is True, calendar=calendar)
         if isinstance(found, dict):
             return found
-        return self._approved(found.description, found.run, ActionExecutor.remove_from_calendar)
+        return self._approved(found.description, found.run, ActionExecutor.remove_from_calendar, found.undone)
 
     @tool(
         "Move or rename an event on the user's Google calendar, for 'move the dentist to Friday at 4', 'push my "

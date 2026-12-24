@@ -21,10 +21,13 @@ class FakeApprovals:
         self.waiting = []
         # What each gate call was given to tell Claude how it ended.
         self.ended = []
+        # What each says it hasn't done if nobody answers.
+        self.undone = []
 
-    def gate(self, description, do, satellite, done=None, ended=None):
+    def gate(self, description, do, satellite, done=None, ended=None, undone="done it"):
         self.asked.append((description, satellite))
         self.ended.append(ended)
+        self.undone.append(undone)
         if self.answer == "approve":
             return do()
         if self.answer == "none":

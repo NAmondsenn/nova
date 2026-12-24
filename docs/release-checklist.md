@@ -111,8 +111,8 @@ These need a passkey added under Approvals, and buzz your phone.
 
 - **A1.** **Sound** Make a throwaway event, then "cancel" it. Nova says "That needs your OK. Check your phone." (with "or the PC" or "or the Mac" if one can approve). The phone's notification "Approve?" names the event. Approve with your fingerprint: Nova removes it. "Undo that" puts it back with no approval asked.
 - **A2.** **Sound** The same at a computer that can approve, with the phone left alone: Windows Hello or Touch ID comes to the front, and your finger approves it.
-- **A3.** **Sound** Ask again and refuse on the phone: "Okay, I won't." and the event stays.
-- **A4.** **Sound** Ask again and answer nothing: after two minutes, "No answer, so I haven't.", and the phone's page says No answer.
+- **A3.** **Sound** Once five minutes have passed since the last approval, which covers anything asked in them: ask again and refuse on the phone: "Okay, I won't." and the event stays.
+- **A4.** **Sound** Ask again and answer nothing: after two minutes, "You didn't approve it, so I haven't removed" it, and the phone's page says No answer.
 
 ## Updating
 

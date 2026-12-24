@@ -2308,7 +2308,7 @@ def test_find_removal_describes_one_event(for_changing):
     calendar = for_changing(personal=[DENTIST_THURSDAY], answers={f"DELETE {dentist}": [DELETED]})
     found = calendar.find_removal("dentist", today=NOVEMBER_21)
     assert isinstance(found, Removal)
-    assert found.description == "Remove 'Dentist', Thu 26 Nov 15:00"
+    assert found.description == "Remove 'Dentist', Thu 26 Nov 15:00" and found.undone == "removed Dentist"
     assert calendar._session.sent == []
     reply = found.run()
     assert _said(reply) == {"success": True, "message": "Removed Dentist, Thursday at 3 PM."}
@@ -2338,6 +2338,7 @@ def test_find_removal_describes_a_series_from_then_on(for_changing):
         series: [GYM], f"{series}/instances": [_events_page()], f"PATCH {series}": [GYM]})
     found = calendar.find_removal("gym", following=True, today=NOVEMBER_21)
     assert found.description == "Remove 'Gym', Tue 24 Nov 18:00, and every time after it"
+    assert found.undone == "removed Gym"
     assert calendar._session.sent == []
     assert _said(found.run()) == {"success": True, "message": "Removed Gym from Tuesday on."}
     assert [sent["method"] for sent in calendar._session.sent] == ["PATCH"]
@@ -2347,7 +2348,7 @@ def test_find_removal_describes_several(for_changing):
     calendar = for_changing(personal=SESSIONS, answers=_answers(SESSIONS, "DELETE", DELETED))
     found = calendar.find_removal("gym", following=True, today=NOVEMBER_21)
     # From the first found, whether a day was said or not.
-    assert found.description == "Remove 5 'Gym' events from Mon 23 Nov on"
+    assert found.description == "Remove 5 'Gym' events from Mon 23 Nov on" and found.undone == "removed them"
     assert calendar._session.sent == []
     assert _said(found.run()) == {"success": True, "message": "Removed 5 Gym events."}
     assert len(calendar._session.sent) == 5

@@ -1154,16 +1154,16 @@ class GoogleCalendar:
             return {"success": False, "message": found}
         if not isinstance(found, _Found):
             return Removal(f"Remove '{found['summary']}', {_approval_when(found)}",
-                           lambda: self._remove_one(found, False, today))
+                           lambda: self._remove_one(found, False, today), f"removed {found['summary']}")
         if len(found.units) > 1:
             first = min((_day_of(unit) for unit in found.units))
             return Removal(_several_described(found.units, search, first),
-                           lambda: self._remove_all(found, day, today))
+                           lambda: self._remove_all(found, day, today), "removed them")
         unit = found.units[0]
         # One time of a series takes every time after it - however many, as one with no end has no count.
         after = ", and every time after it" if unit["recurring_id"] else ""
         return Removal(f"Remove '{unit['summary']}', {_approval_when(unit)}{after}",
-                       lambda: _and_left(self._remove_one(unit, True, today), found.left))
+                       lambda: _and_left(self._remove_one(unit, True, today), found.left), f"removed {unit['summary']}")
 
     def _remove_one(self, found: Dict, following: bool, today: date) -> Dict:
         """
@@ -2081,6 +2081,8 @@ class Removal(NamedTuple):
     description: str
     # Removes it, giving what remove would: 'success', the 'message', and an 'undo' once it's removed.
     run: Callable[[], Dict]
+    # What it hasn't done, said if the user never approves it: "removed Dentist".
+    undone: str
 
 
 class _Found(NamedTuple):
