@@ -361,7 +361,9 @@ class Ringer(
             .filter { it.sound == sound && it.id !in dismissed && (it.id in here || it.due - SLACK <= now()) }
         for (alarm in rings) leaveToBrain(alarm)
         update()
-        return rings.isEmpty() && (copy.listed + stopped).any { it.sound == sound && it.id in dismissed }
+        // One still to ring here has perhaps yet to be listed, by a brain which was off as it came due.
+        val another = rings.isNotEmpty() || here.values.any { it.alarm.sound == sound }
+        return !another && (copy.listed + stopped).any { it.sound == sound && it.id in dismissed }
     }
 
     /** The brain rings this one, so it doesn't here. */
