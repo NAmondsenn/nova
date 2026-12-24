@@ -51,15 +51,17 @@ class Accounts(private val file: File, private val key: () -> SecretKey) {
      * The account, or null if there is none. Throws if it can't be read, which may be for now only, as
      * Android's keystore has passing faults.
      */
-    fun load(): Account? = try {
+    fun load(): Account? {
         // The phone has yet to be added. A file which is there and can't be opened is another matter, though
         // reading it says that it wasn't found, too.
         if (!file.exists()) return null
-        val saved = JSONObject(file.readText())
-        Account(saved.getString("address"), saved.getString("name"), open(saved.getString("password")))
-    } catch (e: AEADBadTagException) {
-        // The key it was sealed with is gone for good, and this is a new one. Only adding the phone again helps.
-        null
+        return try {
+            val saved = JSONObject(file.readText())
+            Account(saved.getString("address"), saved.getString("name"), open(saved.getString("password")))
+        } catch (e: AEADBadTagException) {
+            // The key it was sealed with is gone for good, and this is a new one. Only adding the phone again helps.
+            null
+        }
     }
 
     /** Puts it in place of whatever there was. Throws if it can't be saved, and then nothing has changed. */
