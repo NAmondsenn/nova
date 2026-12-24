@@ -341,10 +341,14 @@ class Article:
         since = before["written_at"] if before and _number(before.get("written_at")) \
             else now.timestamp() - FIRST_SINCE
         last_version = before.get("version") if before and isinstance(before.get("version"), str) else ""
-        reuse = None
-        if latest and _number(latest.get("written_at")) and now.timestamp() - latest["written_at"] < LAB_REUSE:
+        reuse, lab_at = None, now.timestamp()
+        # By when the lab was gathered, not when it was last written in, so reuse can't carry it past the hour.
+        gathered = latest.get("lab_at") if latest else None
+        if _number(gathered) and 0 <= now.timestamp() - gathered < LAB_REUSE:
             # No second helper job for a quick re-ask; a lab part which couldn't be had is asked again.
             reuse = _lab_part(latest.get("lab"))
+            if reuse is not None:
+                lab_at = gathered
         parts = self._parts.gather(keys, since, last_version, reuse_lab=reuse)
         try:
             written = self._write_it(parts, today)
@@ -361,7 +365,7 @@ class Article:
             version = ""
         article = {"day": today.isoformat(), "written_at": now.timestamp(), "version": version,
                    "spoken": written["spoken"], "sections": written["sections"], "plain": written.get("plain") is True,
-                   "lab": asdict(lab) if lab else None}
+                   "lab": asdict(lab) if lab else None, "lab_at": lab_at if lab else None}
         self.store.keep(article)
         logger.info(f"The daily article for {today.strftime('%A')} was written"
                     + (" from the facts alone" if article["plain"] else ""))
@@ -489,12 +493,17 @@ class Article:
         return AGAIN if then == "again" else GIVE_ME_A_MINUTE
 
     def take_spoken(self) -> Optional[str]:
-        """The spoken version, once a day, for adding after his first reply: None if it's off, unwritten or said."""
+        """
+        The spoken version, once a day, for adding after his first reply: None if it's off, unwritten, said,
+        or the set time hasn't come.
+        """
         settings = self._settings() or {}
         if settings.get("enabled") is not True or settings.get("spoken", True) is False:
             return None
-        article = self.today()
-        if article is None:
+        now = self._now()
+        article = self.store.for_day(now.date())
+        # Written early only so it lands on time: not added before the set time.
+        if article is None or now < self._due(now):
             return None
         with self._lock:
             if self.store.spoken_on == article["day"]:

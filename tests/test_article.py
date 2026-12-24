@@ -251,6 +251,7 @@ def test_keeps_fourteen_days(tmp_path):
 def test_take_spoken_only_once_across_threads(tmp_path):
     made = Made(tmp_path)
     made.at(at(7, 50))
+    made.at(at(8, 0))
     together = threading.Barrier(2)
     taken = []
 
@@ -271,8 +272,18 @@ def test_take_spoken_only_once_across_threads(tmp_path):
 def test_take_spoken_needs_its_switch(tmp_path):
     made = Made(tmp_path, chosen=settings(spoken=False))
     made.at(at(7, 50))
+    made.at(at(8, 0))
     assert made.article.take_spoken() is None
     made.chosen["spoken"] = True
+    assert made.article.take_spoken() == f"Spoken 1. {TELL_ME_MORE}"
+
+
+def test_spoken_waits_for_the_set_time(tmp_path):
+    made = Made(tmp_path)
+    made.at(at(7, 50))
+    made.clock.now = at(7, 55)
+    assert made.article.take_spoken() is None
+    made.clock.now = at(8, 1)
     assert made.article.take_spoken() == f"Spoken 1. {TELL_ME_MORE}"
 
 
@@ -354,7 +365,7 @@ def test_ask_again_reuses_lab_under_an_hour(tmp_path):
                              "spoken": "Yesterday.", "sections": [], "plain": True, "lab": None})
     made.at(at(7, 50))
     assert made.parts.calls[0]["reuse_lab"] is None
-    made.clock.now = at(8, 20)
+    made.clock.now = at(8, 40)
     assert made.article.ask("pi", "again") == AGAIN
     settle(made.article)
     assert len(made.writer.calls) == 2
@@ -365,10 +376,17 @@ def test_ask_again_reuses_lab_under_an_hour(tmp_path):
     assert made.announce.calls == [("pi", f"Spoken 2. {TELL_ME_MORE}")]
     assert [kept["day"] for kept in made.article.store.all()] == ["2026-07-15", "2026-07-14"]
     assert made.article.today()["spoken"] == "Spoken 2."
-    made.clock.now = at(9, 21)
+    assert made.article.today()["lab_at"] == at(7, 50).timestamp()
+    # The lab was gathered at 07:50, so at 09:30 it's over an hour old, though the last write was at 08:40.
+    made.clock.now = at(9, 30)
     made.article.ask("pi", "again")
     settle(made.article)
     assert made.parts.calls[2]["reuse_lab"] is None
+    # Gathered afresh at 09:30, it's good again for the next hour.
+    made.clock.now = at(10, 0)
+    made.article.ask("pi", "again")
+    settle(made.article)
+    assert made.parts.calls[3]["reuse_lab"] == made.parts.lab
 
 
 def test_rest_reads_every_said(tmp_path):
