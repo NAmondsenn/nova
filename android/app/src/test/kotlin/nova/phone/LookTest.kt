@@ -20,6 +20,13 @@ class LookTest {
         assertEquals(Look(Face.NO_LINK, "Can't reach Nova"), look(Face.NO_LINK, LinkState.NO_ANSWER))
     }
 
+    @Test fun `someone who can't see it hears the words, or what goes on without any`() {
+        assertEquals("Tap to talk", look(Face.IDLE).spoken)
+        assertEquals("Thinking", look(Face.THINKING).spoken)
+        assertEquals("Nova is speaking", look(Face.SPEAKING).spoken)
+        for (face in Face.entries) assertEquals("Tap to stop", look(face, stops = true).spoken)
+    }
+
     @Test fun `the brain is only out of reach once it has been tried`() {
         for (link in listOf(null, LinkState.CONNECTING)) assertEquals(Look(Face.IDLE, "Tap to talk"), look(Face.NO_LINK, link))
         assertEquals(Look(Face.IDLE, "Tap to talk"), look(Face.IDLE, link = null, added = Added.UNREAD))

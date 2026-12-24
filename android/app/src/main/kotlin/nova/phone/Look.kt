@@ -4,7 +4,9 @@ import nova.phone.link.LinkState
 import nova.phone.talk.Face
 
 /** What the screen shows: Nova's [face], and the [words] under it, which may be none. */
-data class Look(val face: Face, val words: String)
+data class Look(val face: Face, val words: String) {
+    val spoken get() = words
+}
 
 /**
  * What the screen shows for Talk's [face], and [link], which is what the link last said, or null while

@@ -1,0 +1,44 @@
+package nova.phone.screen
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class StageTest {
+    @Test fun `all is where the picture has it, in a window of the picture's size`() {
+        val places = placesFor(412f, 860f, bar = 24f, words = 30f)
+        assertEquals(387f, places.middle, 0.1f)
+        assertEquals(613f, places.words, 0.1f)
+        assertEquals(1f, places.scale)
+    }
+
+    @Test fun `a taller phone has it as far down, and no larger`() {
+        val places = placesFor(480f, 1040f, bar = 48f, words = 30f)
+        assertEquals(0.45f, places.middle / 1040, 0.001f)
+        assertEquals(1f, places.scale)
+    }
+
+    @Test fun `the orb, its words and the edges never meet, in any window and with letters of any size`() {
+        // From a small phone's half to a large one's whole, both ways up, and from one line to five large ones.
+        for (width in 220..1040 step 20) for (height in 220..1040 step 20) for (bar in listOf(0f, 24f, 48f)) {
+            for (words in listOf(30f, 66f, 102f, 250f)) {
+                // Letters which take up a window by themselves leave no room for anything.
+                if (height - bar < words + 80) continue
+                val places = placesFor(width.toFloat(), height.toFloat(), bar, words)
+                val of = "$width x $height, $bar, $words: ${places.middle}, ${places.scale}, ${places.words}"
+                val body = 150 * places.scale
+                assertTrue(of, body > 0 && body <= width / 2f + 0.01f)
+                assertTrue(of, places.middle - body > 0)
+                assertTrue(of, places.middle + body <= places.words - 15.99f)
+                assertTrue(of, places.words + words <= height - bar - 23.99f)
+            }
+        }
+    }
+
+    @Test fun `on its side the orb is smaller, and still something to see and to press`() {
+        val places = placesFor(915f, 412f, bar = 24f, words = 30f)
+        assertTrue("${places.scale}", places.scale > 0.6f)
+        // At its smallest too, on a small phone with the largest letters.
+        assertTrue(300 * placesFor(640f, 360f, bar = 24f, words = 102f).scale > 100)
+    }
+}
