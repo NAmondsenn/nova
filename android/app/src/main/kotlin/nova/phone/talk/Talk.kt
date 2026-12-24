@@ -165,8 +165,12 @@ class Talk(
         endAll()
     }
 
+    val inTurn get() = false
+
+    fun stopRing() {}
+
     /** The brain sent a message. A field which is missing or makes no sense has it passed over, as the brain may be newer. */
-    fun take(message: Message) {
+    fun take(message: Message, refused: Boolean) {
         // Left over from a connection known to be gone, a listen would open the microphone for nobody.
         if (up != true) return
         val fields = message.fields

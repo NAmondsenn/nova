@@ -160,10 +160,10 @@ class TalkTest {
         pass()
     }
 
-    private fun take(type: String, vararg fields: Pair<String, Any?>, payload: ByteArray = ByteArray(0)) {
+    private fun take(type: String, vararg fields: Pair<String, Any?>, payload: ByteArray = ByteArray(0), refused: Boolean = false) {
         val json = JSONObject()
         for ((name, value) in fields) json.put(name, JSONObject.wrap(value))
-        talk.take(Message(type, json, payload))
+        talk.take(Message(type, json, payload), refused)
         pass()
     }
 
@@ -483,6 +483,60 @@ class TalkTest {
         take("allow", "kind" to "announcement")
         reply("4", kind = "announcement")
         assertTrue("4" in mouth.sounds)
+    }
+
+    @Test fun `a ring which is stopped ends at once, and nothing else does`() {
+        connect()
+        converse()
+        reply("1")
+        take("play_sound", "id" to "2", "name" to "timer_beep.wav", "volume" to 0.8, "kind" to "announcement")
+        reply("3", kind = "announcement")
+        talk.stopRing()
+        pass()
+        assertEquals(setOf("1"), mouth.sounds.keys)
+        assertEquals(listOf(mapOf("id" to "2", "stopped" to true, "position" to 0L),
+            mapOf("id" to "3", "stopped" to true, "position" to 0L)), all("played"))
+        // The conversation goes on.
+        hear()
+        assertEquals(1, all("audio").size)
+        assertEquals(listOf(Face.LISTENING), faces)
+        assertEquals(listOf(true), busy)
+    }
+
+    @Test fun `more of a ring which was stopped is refused, and the brain told at once that it is over`() {
+        connect()
+        take("play_sound", "id" to "1", "name" to "timer_beep.wav", "volume" to 0.8, "kind" to "announcement", refused = true)
+        take("play_stream", "id" to "2", "rate" to 22050, "channels" to 1, "kind" to "announcement", refused = true)
+        assertEquals(emptyMap<String, Any>(), mouth.sounds)
+        assertEquals(listOf("1", "2"), all("played").map { it["id"] })
+        assertEquals(emptyList<Boolean>(), busy)
+        // That says nothing of the next.
+        reply("3", kind = "announcement")
+        assertEquals(setOf("3"), mouth.sounds.keys)
+    }
+
+    @Test fun `it is in a turn from a tap to the end of all which came of it, but not as the brain only plays something`() {
+        assertFalse(talk.inTurn)
+        // Waiting for the brain, then heard, then answered.
+        tap()
+        assertTrue(talk.inTurn)
+        linked(true)
+        assertTrue(talk.inTurn)
+        take("stop_listening", "recording" to "wake-1")
+        assertTrue(talk.inTurn)
+        take("allow", "kind" to "announcement")
+        assertFalse(talk.inTurn)
+        reply("1", kind = "announcement")
+        assertEquals(true, busy.last())
+        assertFalse(talk.inTurn)
+        converse()
+        assertTrue(talk.inTurn)
+        // Between two of its turns, too.
+        take("stop_listening", "recording" to "listen-1")
+        take("allow", "kind" to "announcement")
+        assertTrue(talk.inTurn)
+        quit()
+        assertFalse(talk.inTurn)
     }
 
     @Test fun `a tap with no brain says it can't be reached and opens no microphone`() {
@@ -1121,7 +1175,7 @@ class TalkTest {
                 val fields = JSONObject(example.getJSONObject("fields").toString())
                 fields.remove(name)
                 if (value != null) fields.put(name, JSONObject.wrap(value))
-                talk.take(Message(example.getString("type"), fields, payload))
+                talk.take(Message(example.getString("type"), fields, payload), refused = false)
                 pass(100)
                 linked(false)
                 assertNull(ear.open)

@@ -107,6 +107,13 @@ class RingerTest {
 
     private var linked = false
     private var asked = 0
+
+    // What the brain was told on the link there was, and whether that takes anything.
+    private val told = mutableListOf<Map<String, List<String>>>()
+    private var takes = true
+
+    // How often Talk was told to stop what the brain rings.
+    private var hushed = 0
     private val missed = mutableListOf<String>()
     private val busy = mutableListOf<Boolean>()
 
@@ -122,11 +129,14 @@ class RingerTest {
     private fun start(): Ringer {
         val new = Ringer(AlarmCopy(File(folder.root, "alarms.json")) { now }, mouth, room, { now }, { running },
             later = { wait, what -> due += Due(running + wait, what) }, wakeAt = { alarm = it },
-            linked = { linked }, wantLink = {
-                // Whoever makes the link may wait for a call of its own to the Ringer to be over.
+            linked = { linked }, tell = {
+                // Whoever has the link may wait for a call of its own to the Ringer to be over.
+                assertFalse(Thread.holdsLock(ringer))
+                linked && takes && told.add(it)
+            }, wantLink = {
                 assertFalse(Thread.holdsLock(ringer))
                 asked++
-            }, onMissed = { missed += it.id })
+            }, hushBrain = { hushed++ }, onMissed = { missed += it.id })
         new.onChanged = {
             if (new.state <= RingState.TELLING) foreground = false
             if (new.state == RingState.NOTHING) service = false
@@ -202,11 +212,11 @@ class RingerTest {
 
     private fun heard() = mouth.heard.values.map { it.first }
 
-    private fun take(type: String, vararg fields: Pair<String, Any?>) {
+    /** The brain sends a message. Gives whether Talk is to refuse it. */
+    private fun take(type: String, vararg fields: Pair<String, Any?>): Boolean {
         val json = JSONObject()
         for ((name, value) in fields) json.put(name, JSONObject.wrap(value))
-        ringer.take(Message(type, json))
-        pass()
+        return ringer.take(Message(type, json)).also { pass() }
     }
 
     private fun entry(id: String = "alarm-1@1", due: Long = NOW, kind: String = "alarm", sound: String = "alarm_sound.b.wav") =
@@ -236,6 +246,10 @@ class RingerTest {
     private fun brainPlays(name: String = "alarm_sound.b.wav", kind: String = "announcement") =
         take("play_sound", "id" to "71", "name" to name, "volume" to 1.0, "kind" to kind, "start" to 0, "length" to 3)
 
+    /** The brain says what has come due, which follows its sound. */
+    private fun brainSays() =
+        take("play_stream", "id" to "72", "rate" to 22050, "channels" to 1, "volume" to 1.0, "kind" to "announcement", "paused" to false)
+
     private fun dismiss() {
         ringer.dismiss()
         pass()
@@ -262,7 +276,6 @@ class RingerTest {
     private fun brainRings(state: RingState = RingState.BRAINS_ALARM) {
         assertEquals(state, ringer.state)
         assertEquals(emptyList<String>(), heard())
-        // For a tap, which goes to the brain as at any other time.
         assertFalse(ringer.ringing)
         assertTrue("The phone's alarm is a minute ahead at most", alarm!! in now + 1..now + MINUTE)
     }
@@ -280,11 +293,13 @@ class RingerTest {
         assertEquals(emptyList<String>(), heard())
         assertEquals(RingState.WAITING, ringer.state)
         assertFalse(ringer.ringing)
+        assertFalse(ringer.ringsHere)
         pass(1)
         // Its own sound, at the volume the brain last said.
         assertEquals(listOf("alarm_sound.b.wav" to 0.8f), mouth.heard.values.toList())
         assertEquals(RingState.ALARM, ringer.state)
         assertTrue(ringer.ringing)
+        assertTrue(ringer.ringsHere)
         // Round and round.
         repeat(3) {
             mouth.finish()
@@ -398,6 +413,8 @@ class RingerTest {
         assertTrue(service)
         brainPlays()
         brainRings()
+        // For a tap, which stops it unless it is for Talk.
+        assertTrue(ringer.ringsHere)
         // Each round of it, with the minutes of silence between, and however long it goes on.
         repeat(20) {
             pass(MINUTE)
@@ -585,6 +602,47 @@ class RingerTest {
         assertNull(alarm)
     }
 
+    @Test fun `the brain lost as it rings is made up for, whatever the phone's clock was changed to meanwhile`() {
+        for ((id, moved) in listOf("alarm-1@1" to -60 * MINUTE, "alarm-2@1" to 60 * MINUTE)) {
+            left(entry(id, now + MINUTE))
+            arrive()
+            pass(MINUTE + 300)
+            brainPlays()
+            now += moved
+            ringer.set()
+            pass(MINUTE)
+            brainRings()
+            lose()
+            pass(4500)
+            assertEquals("$moved", listOf("alarm_sound.b.wav"), heard())
+            dismiss()
+        }
+    }
+
+    @Test fun `one the brain had rung for long as the app was opened isn't made up for any later than another`() {
+        arrive()
+        copy(entry(due = now - 9 * MINUTE))
+        brainPlays()
+        brainRings()
+        pass(2 * MINUTE)
+        lose()
+        assertFalse(service)
+        pass(MINUTE)
+        assertEquals(0, mouth.started)
+        assertNull(alarm)
+    }
+
+    @Test fun `the clock put back while it rings here doesn't have the brain ring over it`() {
+        left(entry())
+        arrive()
+        pass(MINUTE + 5000)
+        assertEquals(listOf("alarm_sound.b.wav"), heard())
+        now -= 60 * MINUTE
+        ringer.set()
+        brainPlays()
+        brainRings()
+    }
+
     // Taking over
 
     @Test fun `on connecting the brain is told what rang and rings, and takes it over once it has saved that`() {
@@ -624,19 +682,27 @@ class RingerTest {
         assertEquals(told, connect())
     }
 
-    @Test fun `one dismissed while the brain takes the report is said the next time, and doesn't ring again`() {
+    @Test fun `one dismissed while the brain takes the report is told as soon as it has, and doesn't ring again`() {
         left(entry())
         pass(MINUTE + 4000)
+        asked = 0
         connect()
         dismiss()
         copy(entry(due = NOW + 100))
+        // Never before the report, which the brain waits for first of all.
+        assertEquals(emptyList<Any>(), told)
         take("away_settled")
-        // That was the report made before it, so the brain is still to be told.
+        val dismissal = report(dismissed = listOf("alarm-1@1"))
+        assertEquals(listOf(dismissal), told)
         assertEquals(RingState.TELLING, ringer.state)
+        // A brain lost before it has saved that hears it again.
         lose()
+        assertEquals(dismissal, connect())
+        take("away_settled")
+        assertFalse(service)
         pass(MINUTE)
         assertEquals(1, mouth.started)
-        assertEquals(report(dismissed = listOf("alarm-1@1")), connect())
+        assertEquals(0, asked)
     }
 
     @Test fun `what the brain no longer lists stops, but not before it has heard what rings here`() {
@@ -740,36 +806,139 @@ class RingerTest {
         assertEquals(2, heard().size)
         dismiss()
         assertEquals(emptyList<String>(), heard())
+        // The brain plays nothing here, but may be speaking.
+        assertEquals(0, hushed)
         pass(1000)
         assertEquals(listOf("alarm_sound.b.wav"), heard())
         assertEquals(report(rang = listOf("alarm-1@1", "timer-2@1", "alarm-3@1"), dismissed = listOf("alarm-1@1", "timer-2@1"),
             ringing = listOf("alarm-3@1")), connect())
     }
 
-    @Test fun `stop ends a ring of the brain's too, which it is told on a new connection`() {
+    @Test fun `stop ends a ring of the brain's too, which it is told on the link there is`() {
         left(entry())
         arrive()
         pass(MINUTE + 300)
         brainPlays()
+        copy(entry(due = NOW + 100))
         dismiss()
-        assertEquals(1, asked)
+        assertEquals(1, hushed)
+        assertEquals(listOf(report(dismissed = listOf("alarm-1@1"))), told)
         assertEquals(RingState.TELLING, ringer.state)
+        assertFalse(ringer.ringsHere)
         assertNull(alarm)
-        // Until the old connection has been dropped the brain knows nothing of it, and goes on.
-        brainPlays()
+        // Until it has heard, the brain goes on: with the words after the sound which was cut off, and another round.
+        assertTrue(brainSays())
+        assertTrue(brainPlays())
+        assertTrue(brainSays())
         copy(entry(due = NOW + 100))
-        assertEquals(RingState.TELLING, ringer.state)
-        lose()
-        pass(1000)
-        assertEquals(report(dismissed = listOf("alarm-1@1")), connect())
-        copy(entry(due = NOW + 100))
-        brainPlays()
         assertEquals(RingState.TELLING, ringer.state)
         copy()
         take("away_settled")
         assertFalse(service)
+        // What it says next is about something else.
+        assertFalse(brainSays())
         pass(10 * MINUTE)
         assertEquals(0, mouth.started)
+        assertEquals(0, asked)
+        assertEquals(report(), connect())
+    }
+
+    @Test fun `a link which can't take what was stopped is made afresh`() {
+        left(entry())
+        arrive()
+        pass(MINUTE + 300)
+        brainPlays()
+        takes = false
+        dismiss()
+        assertEquals(1, asked)
+        lose()
+        takes = true
+        assertEquals(report(dismissed = listOf("alarm-1@1")), connect())
+        // The brain rings it on here until it has read that.
+        copy(entry(due = NOW + 100))
+        assertTrue(brainPlays())
+        assertTrue(brainSays())
+        assertEquals(RingState.TELLING, ringer.state)
+        copy()
+        take("away_settled")
+        assertFalse(service)
+        assertEquals(1, asked)
+        assertEquals(emptyList<Any>(), told)
+    }
+
+    @Test fun `with no word that the brain has it a fresh link is asked for, once`() {
+        left(entry())
+        arrive()
+        pass(MINUTE + 500)
+        brainPlays()
+        dismiss()
+        pass(7999)
+        assertEquals(0, asked)
+        // The link may have died without a word.
+        pass(1)
+        assertEquals(1, asked)
+        pass(7999)
+        assertEquals(RingState.TELLING, ringer.state)
+        pass(1)
+        assertFalse(service)
+        pass(MINUTE)
+        assertEquals(1, asked)
+        // It is said whenever the brain is next reached.
+        lose()
+        assertEquals(report(dismissed = listOf("alarm-1@1")), connect())
+    }
+
+    @Test fun `one stopped while the brain hears of another is told after it`() {
+        left(entry(), timer(due = NOW + 2000))
+        arrive()
+        pass(MINUTE + 500)
+        brainPlays()
+        dismiss()
+        pass(2000)
+        brainPlays("timer_beep.wav")
+        dismiss()
+        assertEquals(1, told.size)
+        copy(timer(due = NOW + 2100))
+        take("away_settled")
+        assertEquals(listOf(report(dismissed = listOf("alarm-1@1")), report(dismissed = listOf("timer-2@1"))), told)
+        assertTrue(brainPlays("timer_beep.wav"))
+        assertEquals(RingState.TELLING, ringer.state)
+        copy()
+        take("away_settled")
+        assertFalse(service)
+        assertEquals(0, asked)
+        assertEquals(report(), connect())
+    }
+
+    @Test fun `what rings still goes on as it was once the brain has heard what was stopped`() {
+        left(entry(), timer(due = NOW + 6000))
+        arrive()
+        pass(MINUTE + 5000)
+        dismiss()
+        pass(6000)
+        assertEquals(listOf("timer_beep.wav"), heard())
+        take("away_settled")
+        pass(1000)
+        // Nothing yet has shown that the brain rings this one.
+        assertEquals(listOf("timer_beep.wav"), heard())
+        assertEquals(RingState.TIMER, ringer.state)
+        brainPlays("timer_beep.wav")
+        brainRings(RingState.BRAINS_TIMER)
+    }
+
+    @Test fun `another ring is never taken for more of the one which was stopped`() {
+        left(entry(), entry("alarm-2@1", NOW + 5000))
+        arrive()
+        pass(MINUTE + 500)
+        brainPlays()
+        dismiss()
+        pass(1000)
+        assertTrue(brainPlays())
+        pass(3500)
+        // It has the same sound, and the brain has yet to say that it has heard.
+        assertFalse(brainPlays())
+        assertFalse(brainSays())
+        brainRings()
     }
 
     @Test fun `one the brain begins to ring just after another was stopped keeps the app going as well`() {

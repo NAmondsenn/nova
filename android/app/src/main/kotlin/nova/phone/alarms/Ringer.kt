@@ -83,7 +83,9 @@ class Ringer(
     private val later: (Long, () -> Unit) -> Unit,
     private val wakeAt: (Long?) -> Unit,
     private val linked: () -> Boolean,
+    private val tell: (Map<String, List<String>>) -> Boolean,
     private val wantLink: () -> Unit,
+    private val hushBrain: () -> Unit,
     private val onMissed: (Alarm) -> Unit,
 ) {
     private enum class By { NOBODY, BRAIN, PHONE }
@@ -131,6 +133,8 @@ class Ringer(
 
     /** Whether one rings from here, so that a tap means [dismiss]. What the brain rings, a tap tells the brain to stop. */
     val ringing get() = state >= RingState.TIMER
+
+    val ringsHere get() = false
 
     init {
         mouth.onEnded = { id, _, _ -> ended(id) }
@@ -212,7 +216,7 @@ class Ringer(
     }
 
     /** One message from the brain, in the order it sent them. Those which aren't about alarms are passed over. */
-    @Synchronized fun take(message: Message) {
+    @Synchronized fun take(message: Message): Boolean {
         val fields = message.fields
         when (message.type) {
             "alarms" -> (fields.opt("entries") as? JSONArray)?.let { takeCopy(alarmsIn(it)) }
@@ -220,6 +224,7 @@ class Ringer(
             "state" -> (fields.opt("volumes") as? JSONObject)?.volume("alarm")?.let { copy.volume = it }
             "play_sound" -> if (fields.text("kind") == "announcement") heardBrain(fields.text("name")?.substringAfterLast('/'))
         }
+        return false
     }
 
     private fun takeCopy(entries: List<Alarm>) {

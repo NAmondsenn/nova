@@ -35,7 +35,7 @@ class NovaApp : Application() {
             now = System::currentTimeMillis, running = SystemClock::elapsedRealtime,
             later = { wait, what -> thread.postDelayed(what, wait) }, wakeAt = { wakeAt(this, it) },
             // Nothing makes a link yet, so whatever comes due rings from here.
-            linked = { false }, wantLink = {}, onMissed = { showMissed(this, it) },
+            linked = { false }, tell = { false }, wantLink = {}, hushBrain = {}, onMissed = { showMissed(this, it) },
         )
         ringer.set()
     }
