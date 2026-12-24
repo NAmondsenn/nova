@@ -586,3 +586,48 @@ def test_topics_and_night_changed_straight_away_leave_the_alerts_alone():
     assert (ntfy.phone, ntfy.reminders, ntfy.restarts) == ("my-phone", "", "restarts")
     assert (ntfy.quiet_from, ntfy.quiet_until) == ("22:00", "06:30") and ntfy.quiet()
     assert ntfy.alerts == ["homelab"]
+
+
+# Kept with when each came
+
+def test_alert_keeps_its_time():
+    ntfy, _ = _ntfy()
+    ntfy._received(_message(time=1700000000, id="a"))
+    assert ntfy._kept[-1].at == 1700000000
+    event = _message(id="b")
+    del event["time"]
+    ntfy._received(event)
+    assert ntfy._kept[-1].at == NOW
+
+
+def test_since_gives_alerts_after():
+    ntfy, _ = _ntfy(clock=lambda: 300, says=False)
+    for at in (100, 200, 300):
+        ntfy._received(_message(time=at, id=f"id{at}"))
+    assert [a.at for a in ntfy.since(200)] == [200, 300]
+    # Copies, so a caller can't change what's kept.
+    ntfy.since(200)[0].heard = True
+    assert not ntfy._kept[1].heard
+
+
+def test_kept_holds_a_hundred():
+    ntfy, _ = _ntfy(says=False)
+    for n in range(101):
+        ntfy._received(_message(message=f"m{n}", id=f"id{n}"))
+    assert len(ntfy._kept) == 100
+    assert ntfy._kept[0].message == "m1"
+
+
+def test_any_notifications_still_reads_only_the_latest_twenty():
+    ntfy, _ = _ntfy(says=False)
+    for n in range(30):
+        ntfy._received(_message(message=f"m{n}", id=f"id{n}"))
+    assert ntfy.unheard()["message"].startswith("20 notifications")
+
+
+def test_old_file_without_times_loads(tmp_path):
+    path = tmp_path / "alerts.json"
+    path.write_text(json.dumps([{"topic": "homelab", "title": "Old", "message": "m", "priority": 3, "heard": True}]))
+    ntfy, _ = _ntfy(path=str(path))
+    assert ntfy._kept[0].at == 0.0
+    assert ntfy.since(1) == []
