@@ -3,10 +3,18 @@
 #
 # It runs when a file the app is made of or held to changes: its own, the sounds it plays, and
 # the examples of what it and the brain say to each other, which checks.yml holds the brain to.
+# What that builds is only to see that it can be, and is kept nowhere.
 #
-# Nova is never started. The token can only read, no secret is used, the only action is
-# checks.yml's own checkout at its pin, and Gradle is fetched from its makers and held to its
-# checksum. The app built here is only looked at for whether it builds: it is kept nowhere.
+# Started by hand, on main or phone-app, it then makes a release as well: the app signed, under the
+# tag phone- and the number in android/app.properties. That is the release job, the one job here
+# whose token may write and the one which is given a secret. The two there are, the key the app is
+# signed with and its password, are kept in the environment phone-app in the repository's settings,
+# which GitHub opens only to a job which names it, on the branches its rules let in. A phone takes an
+# update only from the key its app was signed with, and takes any from that: nothing here prints it,
+# and it is in a file only while the app is signed.
+#
+# Nova is never started. The only action is checks.yml's own checkout at its pin, nothing is cached,
+# and Gradle is fetched from its makers and held to its checksum.
 name: Phone app
 
 on:
@@ -24,6 +32,8 @@ on:
       - "sounds/**"
       - tests/fixtures/protocol_examples.json
       - .github/workflows/phone-app.yml
+  # By hand, for a release of the app: it asks for nothing, as the number is in the code.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -38,16 +48,18 @@ jobs:
       run:
         shell: bash
         working-directory: android
-    env:
+    env: &gradle
       GRADLE: "9.9.4"
       GRADLE_SHA: b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b
     steps:
-      - uses: actions/checkout@v7
+      - &checkout
+        uses: actions/checkout@v7
         timeout-minutes: 5
         with:
           persist-credentials: false
 
-      - name: Fetch Gradle, and check it is the one meant
+      - &fetch
+        name: Fetch Gradle, and check it is the one meant
         timeout-minutes: 5
         run: |
           mkdir -p build
@@ -55,11 +67,13 @@ jobs:
           echo "$GRADLE_SHA  build/gradle.zip" | sha256sum -c
           unzip -q build/gradle.zip -d build
 
+      # The release is built too, with no signature as there is no key here, so that what would keep one
+      # from being made is found at a push.
       - name: Test and build
         timeout-minutes: 20
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
-          "build/gradle-$GRADLE/bin/gradle" --no-daemon --console=plain testDebugUnitTest assembleDebug 2>&1 | tee build/log.txt
+          "build/gradle-$GRADLE/bin/gradle" --no-daemon --console=plain testDebugUnitTest assembleDebug assembleRelease 2>&1 | tee build/log.txt
 
       # A job's log can be read only by someone signed in to GitHub, and its notices by anyone, so
       # they say what failed and how much was tested. GitHub shows ten errors of a step at most.
@@ -107,3 +121,109 @@ jobs:
           print(f"::notice title=The phone's tests::{ran} ran, {failed} failed, {skipped} skipped. "
                 f"Examples read: {examples}.")
           PY
+
+  release:
+    needs: build
+    # Never at a push or for a pull request, and from no other branch. A changed copy of this file could
+    # say otherwise, but not get round the environment's own rules, which are in the settings.
+    if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/phone-app')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: phone-app
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+        working-directory: android
+    env: *gradle
+    steps:
+      # Before anything else, and with only whether there is each, not what it is.
+      - name: The key and its password are there
+        timeout-minutes: 1
+        working-directory: .
+        env:
+          HAS_KEY: ${{ secrets.PHONE_KEY != '' }}
+          HAS_PASSWORD: ${{ secrets.PHONE_KEY_PASSWORD != '' }}
+        run: |
+          missing=""
+          if [ "$HAS_KEY" != true ]; then missing="PHONE_KEY"; fi
+          if [ "$HAS_PASSWORD" != true ]; then missing="${missing:+$missing and }PHONE_KEY_PASSWORD"; fi
+          if [ -n "$missing" ]; then
+              echo "::error::The environment phone-app has no secret $missing, so the app can't be signed and no release was made"
+              exit 1
+          fi
+
+      - *checkout
+
+      - name: The number is one with no release yet
+        id: number
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          number=$(sed -n 's/^number=//p' app.properties)
+          if ! [[ "$number" =~ ^[1-9][0-9]{0,8}$ ]]; then
+              echo "::error::android/app.properties has no number of the app's in it, so no release was made"
+              exit 1
+          fi
+          # All tags which begin with it, which is none for a new one: a question which failed is no answer.
+          tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/phone-$number" --jq '.[].ref')
+          if grep -qxF "refs/tags/phone-$number" <<< "$tags"; then
+              echo "::error::There is a release or a tag phone-$number already, so nothing was made: raise the number in android/app.properties"
+              exit 1
+          fi
+          echo "tag=phone-$number" >> "$GITHUB_OUTPUT"
+
+      - *fetch
+
+      - name: Put the key in a file only this job's user can read
+        timeout-minutes: 1
+        working-directory: .
+        env:
+          PHONE_KEY: ${{ secrets.PHONE_KEY }}
+        run: |
+          umask 077
+          if ! printf '%s' "$PHONE_KEY" | base64 -d > "$RUNNER_TEMP/nova-phone.p12"; then
+              echo "::error::PHONE_KEY isn't the key's file in base64, so the app can't be signed and no release was made"
+              exit 1
+          fi
+
+      - name: Build and sign the app
+        timeout-minutes: 15
+        env:
+          PHONE_KEY_PASSWORD: ${{ secrets.PHONE_KEY_PASSWORD }}
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64" PHONE_KEY_FILE="$RUNNER_TEMP/nova-phone.p12"
+          "build/gradle-$GRADLE/bin/gradle" --no-daemon --console=plain assembleRelease
+
+      # Before the app goes anywhere, and whatever became of the signing.
+      - name: Delete the key's file
+        if: always()
+        timeout-minutes: 1
+        working-directory: .
+        run: rm -f "$RUNNER_TEMP/nova-phone.p12"
+
+      # One which was built without a signature has another name, and isn't found here.
+      - name: The app is signed
+        timeout-minutes: 2
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          newest=$(printf '%s\n' "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          "$newest/apksigner" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
+
+      # Never the newest release of the repository, which is Nova's own.
+      - name: Make the release
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.number.outputs.tag }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/nova-phone.apk"
+          notes="Nova's app for Android phones, which the app and Nova's settings page link to while a phone has an older one."
+          notes+=" Nova's own releases are the ones whose tags start with v, such as v1.0.0."
+          if ! gh release create "$TAG" "$RUNNER_TEMP/nova-phone.apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+                  --prerelease --latest=false --title "Phone app ${TAG#phone-}" --notes "$notes"; then
+              echo "::error::GitHub didn't make the release $TAG, for the reason above. It never lets a job make one from a branch whose workflows aren't the same as main's: from main it does"
+              exit 1
+          fi

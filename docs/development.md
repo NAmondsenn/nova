@@ -44,13 +44,14 @@ From Nova's folder, in a Python environment of its own:
 
 ## What the tests show, and what they do not
 
-The tests run on Linux, with stand-ins for the microphone, the speaker, Claude and everything else Nova talks to. They show that Nova's own logic is right. They cannot show that Windows, macOS or a sound card does what the stand-in does. Four workflows on GitHub's machines (`.github/workflows/`) go further:
+The tests run on Linux, with stand-ins for the microphone, the speaker, Claude and everything else Nova talks to. They show that Nova's own logic is right. They cannot show that Windows, macOS or a sound card does what the stand-in does. Five workflows on GitHub's machines (`.github/workflows/`) go further:
 
 | Workflow | When it runs | What it does |
 |---|---|---|
 | Checks (`checks.yml`) | Every push and pull request | `ruff`, the tests on Python 3.11 and 3.13, and the web pages' tests. Then it looks up the pinned packages for known security faults, and does that part again every Monday. |
 | Installers (`installers.yml`) | Every push and pull request | On Windows and on an Apple silicon Mac: checks that every installer script can be read, builds Nova's app, loads the PC's and the Mac's code, then installs Nova and removes it. |
 | Bare brain (`bare-brain.yml`) | When a file it tests changes, or by hand | Sets a brain up in an empty Debian 13 container, and checks that set-up stops with one sentence where a brain cannot run. |
+| Phone app (`phone-app.yml`) | When a file it is made of changes, or by hand | Runs the phone app's tests and builds the app. Only when started by hand, it also signs it and publishes it as a release of its own, such as `phone-2`. |
 | Release (`release.yml`) | When a tag such as `v1.0.0` is pushed | Runs Checks, makes sure the tag is one Update Nova would move a brain to, and publishes the release with its notes from the changelog. |
 
 None of them hears or speaks, answers a question from Windows or macOS, has an ordinary Windows account, or runs the brain as a service. Those are checked by hand: [the release checklist](release-checklist.md) has each check, says how a release is made, and says when to use the scripts in `scripts/manual/`.

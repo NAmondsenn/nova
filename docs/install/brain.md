@@ -31,7 +31,7 @@ Everything here is typed on the brain, as root.
    runuser -u nova -- git clone --branch v1.0.0 https://github.com/NAmondsenn/nova.git /home/nova/nova
    ```
 
-   `v1.0.0` is a release. Put the newest one from [the releases list](https://github.com/NAmondsenn/nova/releases) in its place. git then says "You are in 'detached HEAD' state", which is how fetching a release looks: nothing is wrong. Without `--branch` and the release, the clone gets Nova's newest code, work in progress included.
+   `v1.0.0` is a release. Put the newest one whose tag starts with `v`, from [the releases list](https://github.com/NAmondsenn/nova/releases), in its place: the others there are of the phone's app. git then says "You are in 'detached HEAD' state", which is how fetching a release looks: nothing is wrong. Without `--branch` and the release, the clone gets Nova's newest code, work in progress included.
 5. Run set-up:
 
    ```bash

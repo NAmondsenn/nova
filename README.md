@@ -35,7 +35,7 @@ cd /home/nova/nova
 bash setup.sh --brain
 ```
 
-`v1.0.0` is a release: use the newest from [the releases list](https://github.com/NAmondsenn/nova/releases). Set-up asks a few questions, then prints two `tailscale serve` lines to run and the settings page's address. Open the page: its Set-up section has the lines for [a Raspberry Pi](docs/install/pi.md), [a PC](docs/install/pc.md) or [a Mac](docs/install/mac.md). [The brain](docs/install/brain.md) has every step.
+`v1.0.0` is a release: use the newest whose tag starts with `v` from [the releases list](https://github.com/NAmondsenn/nova/releases). Set-up asks a few questions, then prints two `tailscale serve` lines to run and the settings page's address. Open the page: its Set-up section has the lines for [a Raspberry Pi](docs/install/pi.md), [a PC](docs/install/pc.md) or [a Mac](docs/install/mac.md). [The brain](docs/install/brain.md) has every step.
 
 ## What it can do
 
