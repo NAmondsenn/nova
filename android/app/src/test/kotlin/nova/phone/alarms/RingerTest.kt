@@ -749,6 +749,21 @@ class RingerTest {
         assertFalse(service)
     }
 
+    @Test fun `the sound of one which is still to ring here is let through though another with it was stopped`() {
+        left(entry(), entry("alarm-2@1", NOW + 2000))
+        pass(MINUTE + 4000)
+        connect()
+        // The brain was off for both, and lists neither before it has the report.
+        copy()
+        dismiss()
+        assertEquals(RingState.WAITING, ringer.state)
+        assertFalse(brainPlays())
+        assertFalse(brainSays())
+        copy(entry("alarm-2@1", NOW + 5000))
+        take("away_settled")
+        brainRings()
+    }
+
     @Test fun `what the brain no longer lists stops, but not before it has heard what rings here`() {
         left(entry(), timer())
         pass(MINUTE + 4000)
