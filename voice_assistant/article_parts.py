@@ -28,13 +28,15 @@ LAB_JOB = ("What went wrong in the home lab since {since}, and is anything wrong
            "alert: is it still wrong or put right? Then up to two ideas for making something better.")
 LAB_ABOUT = "the home lab"
 LAB_WAIT, PART_WAIT = 480, 20   # seconds
+# Nova's own part has its own short wait, so a slow calendar before it can't starve it.
+NOVA_WAIT = 5
 
 # What a part says when it couldn't be had.
 FAILED = {
     "lab": "The lab couldn't be had.",
     "nova": "Nova's own news couldn't be had.",
     "coming_up": "The calendar couldn't be had.",
-    "leaving": "The time to leave couldn't be had.",
+    "leaving": "The time to leave couldn't be worked out.",
     "weather": "The weather couldn't be had.",
     "football": "The football couldn't be reached.",
     "news": "The news couldn't be had.",
@@ -144,7 +146,9 @@ class Parts:
                 target=run, args=("nova", lambda: self.nova(since, last_version, sign_in[0])), daemon=True)
             threads["nova"].start()
         for key, thread in threads.items():
-            if key != "lab":
+            if key == "nova":
+                thread.join(NOVA_WAIT)
+            elif key != "lab":
                 thread.join(max(0.0, deadline - time.monotonic()))
         if "lab" in threads:
             threads["lab"].join(max(0.0, started + LAB_WAIT + PART_WAIT - time.monotonic()))
@@ -213,9 +217,20 @@ class Parts:
             facts = []
             for event in events:
                 start = event["start"]
+                timed = isinstance(start, datetime) and not event.get("all_day")
                 day = start.date() if isinstance(start, datetime) else start
+                if day < today:
+                    # Google's window keeps what began earlier and runs into today, with its real start.
+                    until = event.get("end")
+                    if timed and until is not None:
+                        if until.astimezone() <= self._now().astimezone():
+                            continue
+                        facts.append(f"Today: {event['summary']}, until {_clock_time(until)}.")
+                    else:
+                        facts.append(f"Still on: {event['summary']}.")
+                    continue
                 word = "Today" if day == today else "Tomorrow"
-                when = "" if event.get("all_day") or not isinstance(start, datetime) else f" at {_clock_time(start)}"
+                when = f" at {_clock_time(start)}" if timed else ""
                 facts.append(f"{word}{when}: {event['summary']}.")
             midnight = datetime.combine(today + timedelta(days=1), day_time()).timestamp()
             facts += [f"Due today: {line}." for line in self._clock.due_by(midnight)]
@@ -231,17 +246,23 @@ class Parts:
         """When to leave for Work or Uni, only if the calendar has one today."""
         today = self._now().date()
         activities = self._calendar.activity_calendars()
-        facts = []
+        now = self._now().astimezone()
+        facts, failed = [], ""
         for word in ACTIVITIES:
             if word not in activities:
                 continue
             events = self._calendar.events(today, 1, calendar_ids=[activities[word]["id"]])
-            if not events:
+            # As Journeys counts them: timed, starting later today (an earlier start isn't the day's).
+            coming = [e for e in events if not e.get("all_day") and isinstance(e["start"], datetime)
+                      and now < e["start"].astimezone() and e["start"].astimezone().date() == today]
+            if not coming:
                 continue
-            answer = self._journeys.ask(word.title(), mode="driving", leave=True, day=today.isoformat())
+            answer = self._journeys.ask(word.title(), mode="driving", leave=True, day=today.isoformat(), offer=False)
             if answer.get("success") and answer.get("message"):
                 facts.append(answer["message"])
-        return Part("leaving", facts)
+            else:
+                failed = FAILED["leaving"]
+        return Part("leaving", facts, failed=failed)
 
     @_safe("weather")
     def weather(self) -> Part:
@@ -293,4 +314,4 @@ class Parts:
                     chosen.append(stories.pop(0))
         facts = [f"{story.outlet}: {story.title.rstrip('.')}." + (f" {story.summary}" if story.summary else "")
                  for story in chosen]
-        return Part("news", facts, quoted=bool(facts))
+        return Part("news", facts, quoted=True) if facts else _failed("news")

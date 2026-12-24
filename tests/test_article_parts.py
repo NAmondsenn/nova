@@ -5,6 +5,7 @@ the rest, and what each part says - with stand-ins for every module and a fixed 
 """
 
 import threading
+import time
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -73,15 +74,21 @@ def test_gather_keeps_order_and_skips_off_parts():
 
 
 def test_slow_part_left_out_with_line(monkeypatch):
-    monkeypatch.setattr(article_parts, "PART_WAIT", 0.2)
+    monkeypatch.setattr(article_parts, "PART_WAIT", 0.3)
     stop = threading.Event()
-    slow = SimpleNamespace(forecast=lambda day: stop.wait(30))
+
+    def slow(day):
+        stop.wait(30)
+        return {"success": True, "message": "Sunny."}
     try:
-        parts = make(weather=slow).gather(["weather", "news"], SINCE, "")
+        began = time.monotonic()
+        parts = make(weather=SimpleNamespace(forecast=slow)).gather(["weather", "news"], SINCE, "")
+        took = time.monotonic() - began
     finally:
         stop.set()
+    assert took < article_parts.PART_WAIT + 1
     assert parts[0] == Part("weather", [], failed="The weather couldn't be had.")
-    assert parts[1].key == "news" and not parts[1].failed
+    assert parts[1].key == "news"
 
 
 def test_failing_part_never_stops_the_rest():
@@ -165,6 +172,22 @@ def test_coming_up_today_and_tomorrow():
     assert part.quoted and not sign_in
 
 
+def test_a_slow_calendar_doesnt_starve_nova(monkeypatch):
+    monkeypatch.setattr(article_parts, "PART_WAIT", 0.3)
+    stop = threading.Event()
+
+    def slow(*args, **kwargs):
+        stop.wait(30)
+        return []
+    calendar = SimpleNamespace(events=slow, left_out=lambda: set())
+    try:
+        parts = make(calendar=calendar, pis_away=lambda: ["bedroom"]).gather(["nova", "coming_up"], SINCE, "0.9.22")
+    finally:
+        stop.set()
+    assert parts[0].facts == ["The Pi called bedroom isn't connected."] and not parts[0].failed
+    assert parts[1].failed
+
+
 def test_coming_up_says_when_google_needs_a_sign_in():
     def refuse(*args, **kwargs):
         raise SignInNeeded("no")
@@ -175,21 +198,40 @@ def test_coming_up_says_when_google_needs_a_sign_in():
     assert parts[0].facts == ["Google needs you to sign in again on the settings page."]
 
 
+def leaving_parts(events, answer=None, asked=None):
+    def ask(place, mode, leave, day, offer):
+        if asked is not None:
+            asked.append((place, mode, leave, day, offer))
+        return answer or {"success": True, "message": "Leave by 08:15."}
+    calendar = SimpleNamespace(activity_calendars=lambda: {"work": {"id": "w"}},
+                               events=lambda first, days, calendar_ids=None: events)
+    return make(calendar=calendar, journeys=SimpleNamespace(ask=ask), now=lambda: datetime(2026, 12, 26, 9, 50))
+
+
+def timed(hour, minute=0, day=26):
+    return {"summary": "Shift", "start": datetime(2026, 12, day, hour, minute), "all_day": False}
+
+
 def test_leaving_only_for_activity_today():
     asked = []
-
-    def ask(place, mode, leave, day):
-        asked.append((place, mode, leave, day))
-        return {"success": True, "message": "Leave by 08:15."}
-    seen = {"events": [{"summary": "Shift", "start": datetime(2026, 12, 24, 9, 0), "all_day": False}]}
-    calendar = SimpleNamespace(activity_calendars=lambda: {"work": {"id": "w"}},
-                               events=lambda first, days, calendar_ids=None: seen["events"])
-    parts = make(calendar=calendar, journeys=SimpleNamespace(ask=ask))
-    assert parts.leaving().facts == ["Leave by 08:15."]
-    assert asked == [("Work", "driving", True, "2026-12-24")]
-    seen["events"] = []
+    part = leaving_parts([timed(11)], asked=asked).leaving()
+    assert part.facts == ["Leave by 08:15."]
+    assert asked == [("Work", "driving", True, "2026-12-26", False)]
     asked.clear()
-    assert parts.leaving().facts == [] and asked == []
+    assert leaving_parts([], asked=asked).leaving().facts == [] and asked == []
+
+
+def test_leaving_ignores_events_all_day_started_or_over():
+    asked = []
+    started, all_day = timed(9), {"summary": "Away", "start": date(2026, 12, 26), "all_day": True}
+    part = leaving_parts([started, all_day], asked=asked).leaving()
+    assert part.facts == [] and not part.failed and asked == []
+
+
+def test_leaving_says_when_the_time_couldnt_be_worked_out():
+    refused = {"success": False, "message": "I couldn't get a journey time."}
+    part = leaving_parts([timed(11)], answer=refused).leaving()
+    assert part.facts == [] and part.failed == "The time to leave couldn't be worked out."
 
 
 def test_football_today_and_results_since():
@@ -217,3 +259,19 @@ def test_news_headlines_quoted():
     part = make(news=SimpleNamespace(headlines=lambda: stories)).news()
     assert part.facts == ["BBC News: Big thing happens. More about it.", "BBC News: Second."]
     assert part.quoted
+
+
+def test_news_with_no_stories_says_so():
+    part = make().news()
+    assert part.facts == [] and part.failed == "The news couldn't be had."
+
+
+def test_coming_up_counts_what_began_before_today_as_today():
+    events = [{"summary": "Night shift", "start": datetime(2026, 12, 23, 22, 0),
+               "end": datetime(2026, 12, 24, 10, 0), "all_day": False},
+              {"summary": "Early shift", "start": datetime(2026, 12, 23, 22, 0),
+               "end": datetime(2026, 12, 24, 6, 0), "all_day": False},
+              {"summary": "Christmas break", "start": date(2026, 12, 20), "end": None, "all_day": True}]
+    calendar = SimpleNamespace(events=lambda first, days, leave_out=frozenset(): events, left_out=lambda: set())
+    part, _ = make(calendar=calendar).coming_up()
+    assert part.facts == ["Today: Night shift, until 10:00.", "Still on: Christmas break."]

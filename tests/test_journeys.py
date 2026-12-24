@@ -492,6 +492,13 @@ def test_the_reminder_offered_carries_everything_the_yes_needs(store):
         "arrive": at(2026, 11, 18, 9).timestamp(), "leave_by": at(2026, 11, 18, 8, 26).timestamp(), "watch": True})
 
 
+def test_a_caller_which_only_reads_gets_no_offer_of_a_reminder(store):
+    home = FakeHome({"seconds": 1440, "clear_seconds": None, "metres": 10300})
+    answer = ask(make(store, home, work_at(at(2026, 11, 18, 9))), "work", leave=True, offer=False)
+    assert answer["message"] == "Work starts at 9:00 AM. The drive is 24 minutes, so leave by 8:26 AM."
+    assert "ask_first" not in answer
+
+
 def test_an_activity_is_found_by_a_word_for_it(store):
     calendar = work_at(at(2026, 11, 18, 9))
     home = FakeHome({"seconds": 1440, "clear_seconds": None, "metres": 10300})
