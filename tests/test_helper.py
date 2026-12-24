@@ -1686,8 +1686,8 @@ def test_a_job_which_never_got_there_and_is_stopped_is_let_go_after_fifteen_minu
     assert helper._jobs == [] and said == [] and len(server.posts()) == 1
 
 
-@pytest.mark.parametrize("first,told", [(NO_CONNECTION, CANT_REACH), ("done", STOPPED), ("running", STOPPED)])
-def test_a_stop_from_the_page_while_another_is_on_its_way_is_kept_to(helper, server, said, clock, first, told):
+@pytest.mark.parametrize("first", [NO_CONNECTION, "done", "running"])
+def test_a_stop_from_the_page_while_another_is_on_its_way_is_kept_to(helper, server, said, clock, first):
     # She has said "Okay, I've stopped." to the page, so nothing's said of it whatever comes back to the voice.
     hand(helper)
     id = the_job(server)
@@ -1700,7 +1700,7 @@ def test_a_stop_from_the_page_while_another_is_on_its_way_is_kept_to(helper, ser
 
     server.in_stop = once(page_too)
     server.stop = NO_CONNECTION if first is NO_CONNECTION else (lambda: Answer(200, server.jobs[id]))
-    assert helper.stop_latest() == told and second == [STOPPED]
+    assert helper.stop_latest() == STOPPED and second == [STOPPED]
     looks(helper, clock)
     assert said == [] and helper._jobs == []
     assert server.jobs[id]["status"] == ("done" if first == "done" else "stopped")
@@ -1722,7 +1722,8 @@ def test_a_second_stop_which_never_got_there_leaves_the_job_to_be_stopped(helper
     server.stop = requests.ReadTimeout()
     assert helper.stop_latest() == STOPPED
     server.stop = NO_CONNECTION
-    assert helper.stop_job(the_job(server)) == CANT_REACH
+    # It's still to be stopped, as was said, so it's no failure that this one didn't get there.
+    assert helper.stop_job(the_job(server)) == STOPPED
     looks(helper, clock)
     assert server.jobs[the_job(server)]["status"] == "stopped" and said == [] and helper._jobs == []
 
@@ -1875,21 +1876,52 @@ def test_an_answer_being_said_as_nova_shuts_down_is_told_at_the_next_start_unles
     assert len(said) == (0 if in_full else 1) and kept(after) == []
 
 
+def threads_run_out(monkeypatch, name):
+    """Has no thread of a name start, until what this gives is emptied."""
+    start, out = threading.Thread.start, [name]
+
+    def start_if_any(thread):
+        if thread.name in out:
+            raise RuntimeError("can't start new thread")
+        start(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", start_if_any)
+    return out
+
+
 def test_with_no_thread_to_be_had_an_answer_is_said_all_the_same(helper, server, said, clock, monkeypatch):
     # Or it would count as being said for good, and nothing after it ever would be.
     hand(helper)
     server.finish(the_job(server))
     helper.__dict__.pop("_say_aside")
-    start = threading.Thread.start
-
-    def none_left(thread):
-        if thread.name == "helper-say":
-            raise RuntimeError("can't start new thread")
-        start(thread)
-
-    monkeypatch.setattr(threading.Thread, "start", none_left)
+    threads_run_out(monkeypatch, "helper-say")
     looks(helper, clock)
     assert len(said) == 1 and helper._jobs == []
+
+
+def test_with_no_thread_to_watch_from_nobody_is_raised_at_and_the_next_to_ask_tries_again(
+        tmp_path, server, said, clock, settings, monkeypatch, caplog):
+    helper = make(tmp_path, server, said, clock, settings, watch=True)
+    out = threads_run_out(monkeypatch, "helper-watch")
+    assert hand(helper)["message"] == "I'll look into it."
+    server.stop = requests.ReadTimeout()
+    assert helper.stop_latest() == STOPPED
+    assert "RuntimeError" in caplog.text and "backup sync" not in caplog.text
+    out.clear()
+    hand(helper, about="the disk")
+    server.finish(the_job_of(server, -1))
+    # Both are watched now: the first one's stop is sent, and the second one's answer said.
+    assert in_a_while(lambda: kept(helper) == [])
+    assert server.jobs[the_job_of(server, 0)]["status"] == "stopped" and [about for _, _, about in said] == ["the disk"]
+    helper.close()
+
+
+def test_nova_shuts_down_with_no_thread_to_watch_from(tmp_path, server, said, clock, settings, monkeypatch):
+    helper = make(tmp_path, server, said, clock, settings, watch=True)
+    threads_run_out(monkeypatch, "helper-watch")
+    hand(helper)
+    helper.close()
+    assert len(kept(helper)) == 1
 
 
 def test_an_answer_which_couldnt_be_said_is_kept_and_said_at_the_next_look(tmp_path, server, clock, settings, caplog):
@@ -2258,6 +2290,8 @@ class Story:
                 self.failing[self.ids[about]] = self.clock.at
                 self.over.discard(about)
             self.stopped.add(about)
+        elif waiting and about in self.stopped:
+            self.fault(f"a stop of {about} was told {result}, though it's to be stopped as was said")
         elif message == JUST_FINISHED["message"]:
             # Of one Nova was still waiting for, its answer is to be said.
             if waiting and about not in self.over:

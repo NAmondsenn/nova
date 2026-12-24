@@ -627,8 +627,14 @@ class Helper:
                 return
             if not self._jobs or self._closing.is_set():
                 return
-            self._thread = threading.Thread(target=self._watch, name="helper-watch", daemon=True)
-            self._thread.start()
+            thread = threading.Thread(target=self._watch, name="helper-watch", daemon=True)
+            try:
+                thread.start()
+            except Exception as error:
+                # None to be had. Whoever's asking has had their job sent or stopped, and the next to ask tries again.
+                logger.error(f"The helper's jobs can't be watched just now: {type(error).__name__}")
+                return
+            self._thread = thread
 
     def _sleep(self, seconds: float) -> None:
         self._closing.wait(seconds)
@@ -802,14 +808,20 @@ class Helper:
             self._save()
             brought, status, found = self._exchange("stop", job)
             with self._lock:
-                if brought == NOT_SENT:
+                if job.promised:
+                    # Whatever became of this one, the job is still to be stopped.
+                    message = STOPPED
+                elif brought == NOT_SENT:
                     message = CANT_REACH
-                elif brought in FINISHED and not job.promised:
+                elif brought in FINISHED:
                     message = JUST_FINISHED
+                elif brought == NO_SUCH_JOB and not waited_for:
+                    message = "The helper has no such job."
                 else:
-                    message = STOPPED if waited_for or brought != NO_SUCH_JOB else "The helper has no such job."
+                    message = STOPPED
+                if message == STOPPED:
                     self._promise(job)
-                if not job.promised:
+                else:
                     # It goes on, or its answer is told as usual - unless it's nothing Nova was waiting for.
                     job.to_stop = False
                     if not waited_for:
