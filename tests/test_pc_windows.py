@@ -23,6 +23,8 @@ class FakeWindows:
         self.shown = dict(windows)
         self.front = front
         self.descriptions = {}
+        # The id Windows has for a Store app's process, by process.
+        self.app_ids = {}
         self.closed = []
         self.minimised = []
         self.raised = []
@@ -61,6 +63,9 @@ class FakeWindows:
 
     def description(self, path):
         return self.descriptions.get(path)
+
+    def app_id(self, pid):
+        return self.app_ids.get(pid)
 
     def foreground(self):
         return self.front
@@ -119,6 +124,7 @@ def windows(monkeypatch):
         monkeypatch.setattr(pc_windows, "_api", fake)
         monkeypatch.setattr(pc_windows, "_names", {})
         monkeypatch.setattr(pc_windows, "_installed", [])
+        monkeypatch.setattr(pc_windows, "_start_names", {})
         monkeypatch.setattr(pc_windows, "FRONT_EVERY", 0)
         monkeypatch.setattr(pc_windows, "BROWSER_SETTLE", 0)
         return fake
@@ -179,6 +185,23 @@ def test_a_games_window_is_named_and_closed_by_its_name_in_the_list(windows):
     # Its own name still closes it too.
     assert pc_windows.close("FortniteClient-Win64-Shipping") == "Fortnite"
     assert fake.closed == [50, 50]
+
+
+def test_a_window_is_named_and_closed_as_the_start_menu_names_it(windows):
+    # Snipping Tool's exe calls itself "SnippingTool.exe", and so "Snipping Tool isn't open."
+    snip, paint = r"C:\Program Files\WindowsApps\Snip_1\SnippingTool.exe", r"C:\Tools\Paint\pp.exe"
+    fake = windows(dict([(20, ("Snip", 100, snip)), (21, ("Paint", 101, paint)), (22, ("Pad", 102, r"C:\Other\pad.exe"))]))
+    fake.descriptions = {snip: "SnippingTool.exe", paint: "PP Launcher"}
+    fake.app_ids = {100: "Snip_8wekyb!App"}
+    assert pc_windows.open_windows() == ["pad", "PP Launcher", "SnippingTool.exe"]
+    pc_windows.set_installed([
+        {"name": "Snipping Tool", "target": "shell:AppsFolder\\snip_8wekyb!App"},
+        {"name": "Pixel Painter", "target": "shell:AppsFolder\\{6D809377-6AF0-444B-8957-A3773F02200E}\\Paint\\pp.exe"},
+        {"name": "Some Game", "target": "steam://rungameid/1"}, {"name": "No target"}])
+    assert pc_windows.open_windows() == ["pad", "Pixel Painter", "Snipping Tool"]
+    assert pc_windows.close("Snipping Tool") == "Snipping Tool" and fake.closed == [20]
+    # Its own name still does.
+    assert pc_windows.close("PP Launcher") == "Pixel Painter" and fake.closed == [20, 21]
 
 
 def test_close_of_something_not_open_closes_nothing(windows):
@@ -384,3 +407,18 @@ def test_a_hidden_store_app_is_still_known_by_its_own_name(store_apps):
 def test_a_store_app_first_seen_hidden_is_known_by_its_title(store_apps):
     store_apps._user32.shown[70][3] = store_apps._user32.shown[80][3] = None
     assert store_apps.pid(50) == 7 and store_apps.pid(60) == 8
+
+
+def test_the_id_windows_has_for_a_store_app_is_read_and_none_for_any_other(store_apps):
+    closed = []
+
+    def id_of(handle, length, buffer):
+        if handle != 7:
+            return 15700  # What Windows answers for a process which isn't a Store app's.
+        buffer.value = "Calculator_8wekyb!App"
+        return 0
+    store_apps._kernel32 = SimpleNamespace(OpenProcess=lambda access, inherit, pid: pid if pid != 9 else 0,
+                                           GetApplicationUserModelId=id_of, CloseHandle=closed.append)
+    store_apps._wintypes.UINT = lambda value: SimpleNamespace(value=value)
+    assert [store_apps.app_id(pid) for pid in (7, 8, 9)] == ["Calculator_8wekyb!App", None, None]
+    assert closed == [7, 8]
