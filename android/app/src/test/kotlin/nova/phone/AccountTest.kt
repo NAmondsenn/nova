@@ -9,6 +9,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.FileNotFoundException
 import java.security.KeyStoreException
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -70,6 +71,12 @@ class AccountTest {
         }
         file.writeText(whole)
         assertSaved("brain.example", "phone", PASSWORD)
+    }
+
+    @Test fun `one which is there but can't be opened is an error, not none`() {
+        // Java says of a folder, as of any file it can't open, that it wasn't found.
+        file.mkdir()
+        assertThrows(FileNotFoundException::class.java) { accounts().load() }
     }
 
     @Test fun `one which can't be saved is an error, and leaves what there was`() {
