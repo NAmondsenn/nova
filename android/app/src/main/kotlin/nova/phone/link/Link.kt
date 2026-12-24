@@ -220,7 +220,7 @@ class Link(
 
     /** Calls back, unless it has been stopped. */
     private fun tell(callback: () -> Unit) {
-        calling.withLock {
+        run {
             if (state == LinkState.STOPPED) return
             try {
                 callback()

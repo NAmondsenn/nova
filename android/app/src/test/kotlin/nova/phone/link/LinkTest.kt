@@ -24,6 +24,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -55,8 +56,11 @@ class LinkTest {
     // What a test does from inside a callback, given what it was called with.
     @Volatile private var inside: Link.(String) -> Unit = {}
     private var made: Link? = null
+    private val phones = mutableListOf<Phone>()
 
     @After fun tidy() {
+        // First, as a write stuck on one of them would hold up the stop of a Link which is broken.
+        for (phone in phones) phone.hangUp()
         made?.stop()
         server.close()
     }
@@ -94,7 +98,9 @@ class LinkTest {
 
     private fun accept(within: Duration = LIMIT): Phone {
         server.soTimeout = within.inWholeMilliseconds.toInt()
-        return Phone(server.accept())
+        val phone = Phone(server.accept())
+        phones.add(phone)
+        return phone
     }
 
     private fun letIn(): Phone {
@@ -380,6 +386,25 @@ class LinkTest {
         quiet()
         assertEquals(LinkState.STOPPED, link.state)
         assertFalse(link.send("wake"))
+    }
+
+    // Limited on its own, as a stop which waits before it closes the socket never returns here.
+    @Test(timeout = 20_000) fun `stop frees a callback stuck in a send, and waits for it to end`() {
+        server.receiveBufferSize = 8192
+        val ended = AtomicBoolean()
+        inside = {
+            if (it == "CONNECTED") {
+                send("audio", payload = ByteArray(Protocol.MAX_AUDIO))
+                // Time for a stop which doesn't wait to have returned.
+                Thread.sleep(200)
+                ended.set(true)
+            }
+        }
+        val link = make(connect = { narrow() })
+        link.start()
+        assertEquals('{'.code, letIn().readByte())
+        link.stop()
+        assertTrue(ended.get())
     }
 
     @Test fun `stop from inside a callback is the last of it`() {
