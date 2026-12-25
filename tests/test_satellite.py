@@ -5918,6 +5918,8 @@ def test_quit_tells_the_brain_before_the_connection_closes(brain, make):
     made = tray_pressable(brain, make)
     made.tray.on_choice("quit")
     assert wait_for(lambda: made.exited)
+    # Read on the stand-in brain's own thread, so it can come a moment after Nova has ended.
+    assert wait_for(lambda: brain.messages("quitting"))
     assert brain.messages("quitting") == [{"type": "quitting"}]
 
 
@@ -5926,6 +5928,8 @@ def test_macos_ending_the_app_tells_the_brain_too(brain, make):
     made.quitting()
     made.stop(satellite.QUIT_CODE)
     assert wait_for(lambda: made.exited)
+    # Read on the stand-in brain's own thread, so it can come a moment after Nova has ended.
+    assert wait_for(lambda: brain.messages("quitting"))
     assert brain.messages("quitting") == [{"type": "quitting"}]
 
 
