@@ -2086,7 +2086,7 @@ const DETACHED = "git says “You are in 'detached HEAD' state”, which is how 
 
 // What step 2 is for a phone, once its app is known of and before.
 const APP_HOW = "Press it on the phone itself. Android asks whether your browser may install apps: allow it.";
-const NO_APP = "Nova hasn't found an app to download yet. It looks on GitHub, so try again in a while.";
+const NO_APP = "This Nova has no address for its app. Fetch it from where the brain's code came from, and open it on the phone.";
 
 // Where the wake-word guide is in the repository, opened at the release the lines fetch.
 const WAKE_WORD_GUIDE = "docs/wake-word.md";
@@ -2216,11 +2216,16 @@ function listed(names) {
 }
 
 // The note over the steps: what a satellite is, before there is one; then which were added and haven't
-// connected, by the name each was added by, which is what its set-up is given. Nothing once all have.
-function setUpNote(waiting, none) {
+// connected, by the name each was added by, which is what its set-up is given - or, beside a phone's steps
+// (`phone`), what finishes one, as a phone has no set-up and its app knows its name. Nothing once all have.
+function setUpNote(waiting, none, phone) {
   if (none) {
-    return "Nova hears and speaks through its satellites: a Raspberry Pi with a speaker and a microphone, or a PC or a "
-      + "Mac running Nova's app. Set the first one up here.";
+    return "Nova hears and speaks through its satellites: a Raspberry Pi with a speaker and a microphone, or a PC, a Mac "
+      + "or an Android phone running Nova's app. Set the first one up here.";
+  }
+  if (phone && waiting.length) {
+    return `${listed(waiting.map(nameOf))} ${waiting.length === 1 ? "was added and hasn't" : "were added and haven't"} connected yet. `
+      + "To finish adding a phone, open Nova's app on it.";
   }
   if (waiting.length === 1) {
     return `${nameOf(waiting[0])} was added and hasn't connected yet. Run its set-up as below, and give it the name ${waiting[0].name}.`;
@@ -2258,9 +2263,10 @@ function showSetUp(state) {
   const added = waiting.find((one) => one.name === setUpAdded) || null;
   const only = added || (waiting.length === 1 ? waiting[0] : null);
 
-  drawIfChanged("setup-note", [waiting.map((one) => [one.name, spokenOf(one)]), known.length, state.satellites_unreadable], () => {
+  const phone = kind === "phone";
+  drawIfChanged("setup-note", [waiting.map((one) => [one.name, spokenOf(one)]), known.length, state.satellites_unreadable, phone], () => {
     const note = document.getElementById("setup-note");
-    const said = setUpNote(waiting, !known.length && !state.satellites_unreadable);
+    const said = setUpNote(waiting, !known.length && !state.satellites_unreadable, phone);
     note.hidden = !said;
     note.textContent = said;
   });

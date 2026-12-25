@@ -138,13 +138,17 @@ test("a brain which knows of no app says so, and an address which isn't one is n
                      "https://github.com/example/nova.apk?x=1", 7]) {
     const box = (await setUp({ told: { ...RELEASED, app }, kind: "Android phone" })).node("setup-app");
     assert.equal(box.querySelectorAll("a").length, 0, String(app));
-    assert.equal(box.textContent, "Nova hasn't found an app to download yet. It looks on GitHub, so try again in a while.", String(app));
+    assert.equal(box.textContent, "This Nova has no address for its app. Fetch it from where the brain's code came from, and open it "
+      + "on the phone.", String(app));
   }
 });
 
 test("a phone which has been added is seen to connect, and told how to try it", async () => {
   const shown = await setUp({ kind: "Android phone", satellites: [satellite("phone")] });
   assert.equal(shown.node("setup-waiting").textContent, "Phone" + "Added, not connected yet");
+  // The note over the steps speaks of what a phone has: no set-up to run, and no name to give it.
+  assert.equal(shown.node("setup-note").textContent, "Phone was added and hasn't connected yet. To finish adding a phone, open "
+    + "Nova's app on it.");
   // What helps with one which doesn't connect is about a computer's set-up.
   assert.equal(shown.node("setup-stuck").hidden, true);
   shown.given["/api/state"] = { ...STATE, set_up: RELEASED, satellites: [satellite("phone", { connected: true, machine: "phone" })] };
@@ -404,7 +408,7 @@ test("the note says what a satellite is before there is one, names those which w
     return found.hidden ? null : found.textContent;
   };
   assert.equal(await note([]), "Nova hears and speaks through its satellites: a Raspberry Pi with a speaker and a "
-    + "microphone, or a PC or a Mac running Nova's app. Set the first one up here.");
+    + "microphone, or a PC, a Mac or an Android phone running Nova's app. Set the first one up here.");
   assert.equal(await note([satellite("garage")]),
     "Garage was added and hasn't connected yet. Run its set-up as below, and give it the name garage.");
   assert.equal(await note([satellite("garage"), satellite("study")]),
@@ -414,6 +418,17 @@ test("the note says what a satellite is before there is one, names those which w
   assert.equal(await note([satellite("pc", { spoken: "the PC", connected: true, machine: "pc" })]), null);
   // One heard from before and not connected now has been set up.
   assert.equal(await note([satellite("pc", { spoken: "the PC", machine: "pc" })]), null);
+});
+
+test("beside a phone's steps the note says nothing of a set-up to run, and beside a computer's it does again", async () => {
+  const shown = await setUp({ satellites: [satellite("garage"), satellite("study")] });
+  const computers = "Garage and Study were added and haven't connected yet. Run each one's set-up as below, under the name it was added by.";
+  assert.equal(shown.node("setup-note").textContent, computers);
+  await shown.click(chip(shown, "Android phone"));
+  assert.equal(shown.node("setup-note").textContent, "Garage and Study were added and haven't connected yet. To finish adding a "
+    + "phone, open Nova's app on it.");
+  await shown.click(chip(shown, "PC"));
+  assert.equal(shown.node("setup-note").textContent, computers);
 });
 
 test("a satellite is listed from when it's added until it connects, and stays for the visit once it has", async () => {
