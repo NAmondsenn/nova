@@ -287,6 +287,10 @@ class ClockWords:
         "uh", "um", "very", "was", "well", "will", "would", "you", "your",
     }
 
+    # How a question made of nothing but those words begins: "um, are you okay", "okay, is that right".
+    QUESTION = (r"(?:(?:um|uh|oh|so|hey|well|and|but|okay|ok|alright|right|yeah|no) )*"
+                r"(?:are|is|was|am|did|do|have|has|had) (?:you|i|it|that|this|there)\b")
+
     @classmethod
     def looks_like_dismissal(cls, text: str) -> bool:
         """
@@ -319,6 +323,9 @@ class ClockWords:
         # Ending in "stop" or the like, it's taken as that - unless it's "don't stop".
         if words[-1] in cls.STOP_WORDS and not set(words) & cls.REFUSAL_WORDS:
             return True
+        # "Are you okay" is asked of Nova, though each word of it is one or the other.
+        if re.match(cls.QUESTION, " ".join(words)):
+            return False
         # Has to actually acknowledge something - filler alone isn't a dismissal.
         if not set(words) & cls.DISMISSAL_WORDS:
             return False
