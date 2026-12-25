@@ -1944,9 +1944,10 @@ function tellApp(message) {
 }
 
 // Asks the app which satellite this phone is, as the page has just heard from Nova which there are. Its
-// answer is what draws the notice.
+// answer is what draws the notice. Not while it saves a password: until that is done it would say what the
+// phone was before, and the page would take that for the end of it.
 function askThisPhone() {
-  if (window.novaPhone && !phoneBusy) tellApp({ type: "ready" });
+  if (window.novaPhone && !phoneBusy && phoneComing === null) tellApp({ type: "ready" });
 }
 
 function heardFromApp(event) {
@@ -1981,6 +1982,7 @@ function showThisPhone() {
 // now rather than from what the button was drawn from: a satellite of that name may have been added since.
 async function addThisPhone() {
   if (phoneBusy) return;
+  let sent = false;
   phoneBusy = true;
   passwordComing = true;
   phoneAdded = null;
@@ -1999,9 +2001,12 @@ async function addThisPhone() {
     // Nova's own words for one which worked are of a password shown, and this one isn't.
     const result = await change(offered.do === "again" ? "/api/satellites/password" : "/api/satellites/add",
                                 { name: offered.name }, load, CHANGE_WITHIN, (answer) => !answer.success);
-    if (result.success) tellApp({ type: "paired", name: offered.name, password: result.password });
-    else phoneComing = null;
+    if (!result.success) return;
+    tellApp({ type: "paired", name: offered.name, password: result.password });
+    sent = true;
   } finally {
+    // The app has a word to say only of a password it was sent.
+    if (!sent) phoneComing = null;
     phoneBusy = false;
     passwordComing = false;
     showThisPhone();

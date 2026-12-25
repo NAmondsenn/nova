@@ -158,6 +158,39 @@ test("a phone which is connected is offered nothing", async () => {
   assert.equal(box.hidden, true);
 });
 
+test("a look which ends while the app saves the password asks it nothing, so its next word is of the save", async () => {
+  // The app was asked which satellite it is, said what it still was, and the page took that for a failed save.
+  const { shown, told, say, go, said } = await inApp({ satellites: [satellite("phone")] });
+  takes(shown, "/api/satellites/password");
+  told.length = 0;
+  await shown.click(go);
+  assert.equal(types(told), "paired");
+  await shown.context.load();
+  await shown.context.load();
+  assert.equal(types(told), "paired");
+  assert.equal(`${said.textContent}|${go.hidden}|${shown.node("toast").textContent}`, "Adding this phone…|true|");
+  await say({ type: "phone", name: "phone" });
+  assert.equal(said.textContent, "This phone is added. Go back and tap the orb to talk.");
+  // And from then on it is asked as before.
+  await shown.context.load();
+  assert.equal(types(told), "paired ready");
+});
+
+test("a page which never sent the password doesn't wait for word of it", async () => {
+  const { shown, told, go, said } = await inApp();
+  // Something of the page fails between Nova's answer and the app being told.
+  shown.context.tellApp = () => {
+    throw new Error("made up");
+  };
+  takes(shown, "/api/satellites/add");
+  await assert.rejects(shown.context.addThisPhone(), /made up/);
+  assert.equal(shown.get("phoneComing"), null);
+  assert.equal(shown.get("passwordComing"), false);
+  assert.equal(`${go.disabled}|${go.hidden}|${go.textContent}|${said.textContent}`,
+               "false|false|Use phone again|This phone isn't connected to Nova.");
+  assert.equal(types(told).includes("paired"), false);
+});
+
 test("a phone added before is used again, once that has been asked", async () => {
   const { shown, told, say, box, said, go } = await inApp({ satellites: [PC, satellite("phone")] });
   assert.equal(`${box.hidden}|${said.textContent}|${go.textContent}`, "false|This phone isn't connected to Nova.|Use phone again");
