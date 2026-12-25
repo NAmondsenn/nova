@@ -555,6 +555,23 @@ class SwitchboardTest {
         assertTrue(switchboard.stranger)
     }
 
+    @Test fun `what the brain has against the last account is never said of the new one`() {
+        use(ACCOUNT)
+        front()
+        val first = line
+        // What the settings page would be told if it asked just then: which satellite the phone is, and
+        // whether the brain refused it.
+        val told = mutableListOf<Pair<String?, Boolean>>()
+        first.lastWord = {
+            first.says(LinkState.UNKNOWN_NAME)
+            told += switchboard.name to switchboard.stranger
+        }
+        use(Account("brain.example", "phone-2", "another password"))
+        assertEquals(listOf("phone" to true), told)
+        assertEquals("phone-2", switchboard.name)
+        assertFalse(switchboard.stranger)
+    }
+
     @Test fun `an account which can't be read is read again as the app comes to the front`() {
         load = { throw KeyStoreException("Busy") }
         front()
@@ -1013,6 +1030,23 @@ class SwitchboardTest {
         assertEquals(3, lines.size)
         assertEquals(1, open.size)
         assertEquals(RingState.WAITING, ringer.state)
+    }
+
+    @Test fun `Stop on a talk the brain rings in ends the talk, and the phone rings on if the brain doesn't`() {
+        begin()
+        converse()
+        say("allow", "kind" to "announcement")
+        brainRings()
+        // As when the app is swiped away, which does the same as Stop.
+        front(false)
+        quit()
+        assertNull(ear.open)
+        assertFalse(service)
+        assertEquals(RingState.WAITING, ringer.state)
+        assertEquals(1, open.size)
+        pass(4000)
+        assertEquals(RingState.ALARM, ringer.state)
+        assertEquals(listOf("alarm_sound.b.wav"), bell.heard.values.toList())
     }
 
     // What a tap does

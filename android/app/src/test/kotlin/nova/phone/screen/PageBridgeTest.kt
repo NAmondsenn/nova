@@ -139,7 +139,7 @@ class PageBridgeTest {
     }
 
     @Test fun `only the page's own address is shown inside`() {
-        for (url in listOf(ORIGIN, "$ORIGIN/", "$ORIGIN/#approvals", "$ORIGIN/wrapped", "$ORIGIN/jobs?job=1#top",
+        for (url in listOf(ORIGIN, "$ORIGIN/", "$ORIGIN/#approvals", "$ORIGIN/jobs?job=1#top",
             "$ORIGIN?a=b", "$ORIGIN#a")) {
             assertTrue(url, bridge.belongsInside(url))
         }
@@ -157,6 +157,13 @@ class PageBridgeTest {
         assertFalse(bridge.belongsInside("$ORIGIN/approve/0123456789abcdef"))
         assertFalse(bridge.belongsInside("$ORIGIN/approve/"))
         assertTrue(bridge.belongsInside("$ORIGIN/approve.js"))
+    }
+
+    @Test fun `a Wrapped opens in the browser, which can save its picture`() {
+        for (rest in listOf("", "?key=2026-11", "#top")) assertFalse(rest, bridge.belongsInside("$ORIGIN/wrapped$rest"))
+        for (rest in listOf("/wrapped.js", "/wrapped_story.js", "/#wrapped", "/?from=/wrapped")) {
+            assertTrue(rest, bridge.belongsInside("$ORIGIN$rest"))
+        }
     }
 
     @Test fun `only an address on the web goes to the browser`() {
