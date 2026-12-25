@@ -100,6 +100,22 @@ def test_where_the_page_was_opened_is_kept_through_a_restart_and_told_once_when_
     assert seen.address() == "https://other.tail1234.ts.net" and changes == [1, 1]
 
 
+def test_a_passkeys_page_can_approve_on_the_tailnet_and_elsewhere_only_while_the_password_address_does_everything():
+    class Settings:
+        def __init__(self, everything):
+            self.everything = everything
+
+        def section(self, name):
+            assert name == "settings_page"
+            return {} if self.everything is None else {"proxy_everything": self.everything}
+
+    for everything, elsewhere in ((True, True), (False, False), (None, False), ("yes", False)):
+        settings = Settings(everything)
+        assert page_address.approves("https://nova.tail1234.ts.net", settings) is True
+        assert page_address.approves("https://nova.example.com", settings) is elsewhere, everything
+    assert page_address.approves("http://nova.tail1234.ts.net", Settings(False)) is False
+
+
 @pytest.mark.parametrize("written", ["not json", json.dumps(["x"]), json.dumps({"address": "https://evil.example"}),
                                      json.dumps({"address": 5})])
 def test_a_kept_address_which_isnt_one_it_would_have_learnt_is_read_as_none(tmp_path, written):

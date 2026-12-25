@@ -16,6 +16,7 @@ from voice_assistant.clock_words import ClockWords
 from voice_assistant.computers import ComputerHooks, Computers
 from voice_assistant.intents import LocalIntents, calendar_days, told_to_end, told_to_stop
 from voice_assistant.open_conversation import OpenConversation
+from voice_assistant.satellite_names import matching
 
 
 # Stands in for Home Assistant, which the Assist shapes need to be there at all.
@@ -499,6 +500,18 @@ def test_the_news_given_without_ntfy_leaves_tell_me_more_to_claude():
 def test_without_ntfy_notification_commands_go_to_claude():
     for said in ("Any notifications?", "Send that to my phone.", "Tell me more."):
         assert LocalIntents().match(said) is None
+
+
+@pytest.mark.parametrize("said", ["where's my phone", "ring my phone", "stop my phone ringing",
+                                  "how's my phone's battery", "send that to my phone", "put that on my phone"])
+def test_a_phone_satellite_changes_none_of_what_my_phone_means(said):
+    # A satellite called "phone" is a name the brain knows: "my phone" is still the device, whether or not it does.
+    def handled(names):
+        return LocalIntents(home=HOME, ntfy=FakeNtfy(), names_satellite=names).match(said)
+
+    satellites = {"phone": ("phone", [])}
+    assert handled(lambda where: False) is not None
+    assert handled(lambda where: bool(matching(where, satellites))) == handled(lambda where: False)
 
 
 @pytest.mark.parametrize("text, params", [
@@ -1120,6 +1133,25 @@ def _computer(text, at_pc=True, somewhere=True, **brain):
     hooks = ComputerHooks.for_satellite(ComputerBrain(somewhere, **brain), "pc" if at_pc else "pi")
     result = LocalIntents(home=HOME, names_satellite=SATELLITE_WORDS.__contains__, computer=hooks).match(text)
     return None if result is None else result["actions"]
+
+
+@pytest.mark.parametrize("text", ["Google how to take a screenshot on my phone.", "Search for pizza on my phone.",
+                                  "Open the calculator on my phone.", "Close the calculator on my phone.",
+                                  "Hide the calculator on my phone.", "Close this on my phone.",
+                                  "Go to bbc.co.uk on my phone."])
+def test_a_phone_satellite_changes_nothing_of_opening_closing_or_searching(text):
+    # "My phone" names a satellite once one is added, but not one which could be a computer, so each phrase is
+    # handled exactly as it is with no phone.
+    hooks = ComputerHooks.for_satellite(ComputerBrain(), "pc")
+
+    def handled(names_satellite, names_computer):
+        found = LocalIntents(home=HOME, names_satellite=names_satellite, names_computer=names_computer,
+                             computer=hooks).match(text)
+        return None if found is None else found["actions"]
+
+    without = handled(SATELLITE_WORDS.__contains__, None)
+    with_phone = handled((SATELLITE_WORDS | {"my phone"}).__contains__, SATELLITE_WORDS.__contains__)
+    assert with_phone == without
 
 
 def _not_computers(actions):

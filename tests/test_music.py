@@ -12,7 +12,7 @@ import pytest
 
 from voice_assistant import spotify_controller
 from voice_assistant.feishin import FeishinPlayer
-from voice_assistant.music import MusicHold, make_player, means_liked_songs, why_no_music, why_no_player
+from voice_assistant.music import PHONE_MUSIC, MusicHold, make_player, means_liked_songs, why_no_music, why_no_player
 from voice_assistant.navidrome import NavidromePlayer
 
 
@@ -236,6 +236,18 @@ def test_make_player_gives_feishin_only_when_all_three_hold(make_config, monkeyp
         made.close()
     else:
         assert made == wanted
+
+
+def test_a_phone_has_no_player_and_says_why(make_config, monkeypatch):
+    # Navidrome fully set up: the Pi still gets a player, the phone none, and its answer is its own.
+    monkeypatch.setenv("NAVIDROME_PASSWORD", "secret")
+    monkeypatch.setattr(NavidromePlayer, "from_config", lambda *args, **kwargs: "navidrome")
+    config = make_config(music={"player": "navidrome"}, navidrome={"url": "http://nd:4533", "username": "nova"})
+    assert make_player(config, speaker=None, volume=None, machine="pi") == "navidrome"
+    assert make_player(config, speaker=None, volume=None, machine="phone", push_to_talk=True) is None
+    assert PHONE_MUSIC == "I can't play music on the phone yet."
+    assert why_no_music(config, machine="phone") == PHONE_MUSIC
+    assert why_no_music(config, machine="pi") == why_no_music(config)
 
 
 def test_feishin_only_for_a_push_to_talk_computer(make_config):

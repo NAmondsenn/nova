@@ -23,7 +23,12 @@ After the handshake, what a satellite sends the brain:
         stops or its microphone gives nothing)
     played  {"id": ..., "stopped": ..., "position": ...}
     progress  {"id": ..., "position": ...}
-    away  {"rang": [ids], "dismissed": [ids], "ringing": [ids]}
+    away  {"rang": [ids], "dismissed": [ids], "ringing": [ids]}  (what rang and was dismissed on
+        the satellite and the brain hasn't said it has, and what rings there now, by the ids of the
+        alarms the brain sent. Said as it connects, before the brain counts it as there, and by a
+        phone at any time after, as its user stops a ring there, whoever rings it. Each is answered
+        by an away_settled, in order, once the brain has saved it. Until then the satellite keeps
+        what it said, to say it again on its next connection)
     note_saved  {"id": ..., "file": ...} or {"id": ..., "error": ...}  (the answer to a
         save_note: the name of the file made, or a sentence saying why not)
     media  {"action": "play"|"pause"|"next"|"previous"}  (a button of Windows' media
@@ -102,15 +107,18 @@ and what the brain sends a satellite:
             "screen_orb"?: {"on": ..., "place": ..., "size": ...}  (a push-to-talk satellite only: whether
             and where on its screen to show Nova's orb, and how big),
             "app"?: {"shortcut": ..., "page": ..., "mic_mute_minutes": ..., "home_network": ...,
-            "feishin"?: ...}  (a
+            "feishin"?: ..., "newest"?: ..., "get"?: ...}  (a
             push-to-talk satellite only: the keys its app listens on as "ctrl+alt+n", "" for none; the
             settings page's address, "" for none; how long its microphone stays muted; the home
-            network as whereabouts.parse reads it, "192.168.1.0/24,10.0.0.0/8", "" for none known; and
+            network as whereabouts.parse reads it, "192.168.1.0/24,10.0.0.0/8", "" for none known;
             feishin, true when this satellite is set to play its music in Feishin - see
-            docs/decisions/0046 - false or left out when it plays Nova's own)}
+            docs/decisions/0046 - false or left out when it plays Nova's own; newest, the number of
+            the newest app there is for a phone; and get, the https address that is fetched from. A
+            computer is given all but the last two. A phone is given the page and the home network,
+            with the last two or neither)}
     alarms  {"entries": [{"id": ..., "due": ..., "kind": ..., "sound": ...}]}
     phrase  {"rate": ...}  (payload)
-    away_settled  (once the brain has saved what away said)
+    away_settled  (once the brain has saved what an away said, one for each)
     save_note  {"id": ..., "title": ...}  (payload: the note's text, as UTF-8 - a line of
         JSON is only MAX_LINE long, and a note may be far more)
     quiet  {"on": ...}  (Nova has started, or stopped, speaking on another satellite, so
@@ -151,13 +159,14 @@ brain's to the satellite, without the password itself ever being sent:
     hello  {name, hostname, sample_rate, unclean, nonce, speaker?, push_to_talk?, machine?,
             saves_notes?, media_controls?, opens?, system_volume?, approves?,
             conversations?, fresh?, slept?, wake_word?, wake_stand_in?, checks_voice?, feishin?,
-            version?, updates?, update_format?}    (satellite; slept:
+            app?, version?, updates?, update_format?}    (satellite; slept:
             true when its computer has slept since the brain last let it in; wake_word: what
             it is listening for, e.g. "Hey Jarvis", said only by one which listens for a wake
             word, with wake_stand_in: true when that is openWakeWord's stand-in for a wake
             word it has no model of, and checks_voice: true or false, whether it has a trained
             voice check, said either way by one which listens for a wake word; feishin:
-            true when its app can drive Feishin on its computer; version: the
+            true when its app can drive Feishin on its computer; app: the number of a phone's own
+            app, a whole number from 1; version: the
             40-digit commit its code is, updates: true and update_format: "zip" or "bundle", said
             only together with a version; the version is said alone by a satellite which can't update)
     challenge  {nonce, proof}    (brain; or refused, and the connection is closed)
@@ -559,6 +568,7 @@ def admit(stream: BinaryIO, password_for: Callable[[str], Optional[str]]) -> Dic
         for (wake_word), None if it doesn't say or says what can't be a wake word, and whether
         that is a stand-in (wake_stand_in), False in the same cases and with no wake word.
         Whether it has a trained voice check (checks_voice), None if it doesn't say either way.
+        The number of its app (app), None if it doesn't say or says what can't be one.
         Also its version (None unless it
         is a commit id), whether it updates (False unless it has a version and an
         update_format), its update_format (one of UPDATE_FORMATS, else None) and the
@@ -626,6 +636,11 @@ def admit(stream: BinaryIO, password_for: Callable[[str], Optional[str]]) -> Dic
                        f"as not said: {ascii(checks_voice)[:80]}")
         checks_voice = None
     feishin = _flag(name, hello, "feishin", "can drive Feishin")
+    app = hello.get("app")
+    if app is not None and not (_whole(app) and app >= 1):
+        logger.warning(f"{name} said a number for its app which can't be one, so it's taken as not said: "
+                       f"{ascii(app)[:80]}")
+        app = None
     version = hello.get("version")
     if version is not None and not (isinstance(version, str) and COMMIT.fullmatch(version)):
         logger.warning(f"{name} said a version which isn't a commit, so it's taken as unknown: "
@@ -644,7 +659,7 @@ def admit(stream: BinaryIO, password_for: Callable[[str], Optional[str]]) -> Dic
             "media_controls": media_controls, "opens": opens, "system_volume": system_volume,
             "approves": approves, "conversations": conversations, "fresh": fresh, "slept": slept,
             "wake_word": wake_word, "wake_stand_in": wake_stand_in, "checks_voice": checks_voice,
-            "feishin": feishin,
+            "feishin": feishin, "app": app,
             "version": version,
             "updates": updates, "update_format": update_format, "nonces": (nonce, brain_nonce)}
 

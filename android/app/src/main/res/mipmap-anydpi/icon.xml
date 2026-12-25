@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@android:color/black" />
+    <foreground android:drawable="@drawable/icon_front" />
+    <!-- For icons in the colours of the wallpaper: the star alone, as large as it is above. -->
+    <monochrome>
+        <inset android:drawable="@drawable/star" android:inset="20.8%" />
+    </monochrome>
+</adaptive-icon>

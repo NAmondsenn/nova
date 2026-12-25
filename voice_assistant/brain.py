@@ -64,6 +64,7 @@ from voice_assistant.lyrics import Lyrics
 from voice_assistant.logging_setup import TRANSCRIPT
 from voice_assistant.media_watch import MediaWatcher
 from voice_assistant.memory import Memory
+from voice_assistant.music import PHONE_MUSIC
 from voice_assistant.music_device import MusicDevice
 from voice_assistant.music_folder import MusicFolder
 from voice_assistant.music_resume import MusicResume
@@ -153,6 +154,10 @@ ALARMS_RESENT = 3600
 # brain said what it had missed, and let go of it, while the satellite might still be
 # ringing it, so nothing took the ringing over when the report came again.
 AWAY_WAIT = 2.0
+
+# How often waiting for a satellite to say that a ring was stopped on it checks that the
+# satellite is still there, in seconds.
+AWAY_CHECK = 1.0
 
 # The sound a satellite is played, from the sounds folder, once it has started and is ready to listen.
 READY_SOUND = "ready.wav"
@@ -355,10 +360,12 @@ class Brain:
         # as it connects - see Updates. The brain's commit is read once, as it starts.
         self.updates = Updates(paths.PROJECT_DIRECTORY, code_version.running_version(), self.passwords.get,
                                os.path.join(paths.DATA_DIR, "update"))
+        self.updates.repository = lambda: self.config.section("settings_page").get("repository")
         # The brain's own update, from "Update Nova" to "I'm updated." - see brain_update.py. The
         # same folder as the updater's, and the commit Updates read, so both agree on what runs.
         self.update = BrainUpdate(self, self.updates.version, os.path.join(paths.DATA_DIR, "update"),
-                                  lambda: self.config.section("updates"))
+                                  lambda: self.config.section("updates"),
+                                  phone_behind=lambda: self.updates.phone_behind(self.satellites()))
         # The music each satellite was playing as an update restarted it or the brain, to carry on
         # where it was - in the update folder, as it must outlast the brain's own restart.
         self.music_resume = MusicResume(os.path.join(paths.DATA_DIR, "update", "music.json"))
@@ -642,6 +649,7 @@ class Brain:
         self.passkeys = PasskeyStore(os.path.join(paths.DATA_DIR, "passkeys.json"))
         self.approvals = Approvals(lambda: self.config.section("approvals"), self.passkeys, ntfy=self.ntfy,
                                    approvers=self._approvers, guards=self._approver_kept,
+                                   opens=lambda origin: page_address.approves(origin, self.config),
                                    spoken=self.spoken_name,
                                    say=self._say_approval_outcome,
                                    log_path=os.path.join(paths.DATA_DIR, "approvals.json"))
@@ -1117,6 +1125,23 @@ class Brain:
             logger.warning(f"Couldn't read the satellites to find whether one was named: {e}")
             return False
 
+    def names_computer(self, said: str) -> bool:
+        """
+        Args:
+            said: Words which may name a satellite which opens things, e.g. "the PC".
+
+        Returns:
+            Whether they name one which is not a phone, as a phone is no computer to open, close or
+            search on. False if the satellites can't be read, as for names_satellite.
+        """
+        try:
+            satellites = self._named_satellites()
+            return any(not satellite_names.is_phone(name, satellites[name][0])
+                       for name in satellite_names.matching(said, satellites))
+        except (OSError, ValueError) as e:
+            logger.warning(f"Couldn't read the satellites to find whether a computer was named: {e}")
+            return False
+
     def spoken_name(self, name: str) -> str:
         """
         Args:
@@ -1382,6 +1407,9 @@ class Brain:
         name, problem = self.find_satellite(said, here=spoken_at)
         if name is None:
             return {"success": False, "message": problem}
+        if self.rooms.machine(name) == "phone":
+            # Said before anything is paused or looked for, so the music goes on where it is.
+            return {"success": False, "message": PHONE_MUSIC}
         # A session stays in the brain's list for a moment after its satellite goes.
         everyone = [session for session in self.connected_sessions() if session.satellite.connected]
         source = _music_source(self.room_sessions(spoken_at), everyone)
@@ -2047,15 +2075,10 @@ class Brain:
             logger.warning(f"The {satellite.name} satellite didn't say what happened while it couldn't reach "
                            f"the brain, so it's let go, to connect again and say")
             return False
-        self.clock.apply_away(satellite.name, away["rang"], away["dismissed"], away["ringing"])
-        # Its copy as that left it, before it's told it's settled - which has it stop
-        # ringing what it was, and its copy ring that again if the brain is lost, as due
-        # from when the brain began ringing it, as only this copy says. The thread
-        # sending copies could get to it only after, held up by another satellite.
-        self._send_alarms_to(satellite)
-        # Only now it's saved does the satellite stop ringing what it was, and forget
-        # what it said - lost before then, the next brain hears it all again.
-        satellite.settle_away()
+        self._take_away(satellite, away)
+        # A ring stopped there from now on is told of in the same way.
+        threading.Thread(target=self._take_later_aways, args=(satellite,), daemon=True,
+                         name=f"away-{satellite.name}").start()
         # All of it, from the hello, counts against the satellite's SETTLE_WAIT - even
         # starting its session, which that leaves out - so it's logged, to be watched.
         logger.info(f"The {satellite.name} satellite was caught up {time.monotonic() - hello_at:.2f} seconds "
@@ -2095,6 +2118,49 @@ class Brain:
                                 f"carried on")
         except Exception as e:
             logger.warning(f"Couldn't look at the music kept for the {name} satellite: {e}")
+
+    def _take_away(self, satellite: RemoteSatellite, away: Dict):
+        """
+        Has the clock deal with what a satellite says rang and was dismissed on it, then
+        tells the satellite that the brain has it.
+
+        Args:
+            satellite: The satellite.
+            away: What it said, as in its away_reports.
+
+        Raises:
+            OSError: It couldn't be saved, so the satellite wasn't told that it was.
+        """
+        self.clock.apply_away(satellite.name, away["rang"], away["dismissed"], away["ringing"])
+        # Its copy as that left it, before it's told it's settled - which has it stop
+        # ringing what it was, and its copy ring that again if the brain is lost, as due
+        # from when the brain began ringing it, as only this copy says. The thread
+        # sending copies could get to it only after, held up by another satellite.
+        self._send_alarms_to(satellite)
+        # Only now it's saved does the satellite stop ringing what it was, and forget
+        # what it said - lost before then, the next brain hears it all again.
+        satellite.settle_away()
+
+    def _take_later_aways(self, satellite: RemoteSatellite):
+        """
+        Takes whatever a satellite says was dismissed on it once it's caught up, as its
+        user stops a ring there, one report after another until it goes. On a thread of
+        its own, as the clock's lock and the disk can be waited for, and neither reading
+        the satellite nor its session may be held up by that.
+
+        Args:
+            satellite: The satellite.
+        """
+        while satellite.connected:
+            try:
+                away = satellite.away_reports.get(timeout=AWAY_CHECK)
+            except queue.Empty:
+                continue
+            try:
+                self._take_away(satellite, away)
+            except Exception:
+                # Never told that it's settled, the satellite says it again as it next connects.
+                logger.exception(f"Couldn't take what the {satellite.name} satellite said was dismissed on it")
 
     def _play_ready_sound(self, session: Session) -> None:
         """

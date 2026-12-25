@@ -81,6 +81,11 @@ def means_liked_songs(name: str) -> bool:
                for liked in LIKED_SONGS_NAMES)
 
 
+# What Nova says when music is asked for at a phone: the phone has no player of its own yet, and no
+# amount of setting up Navidrome or Spotify would give it one.
+PHONE_MUSIC = "I can't play music on the phone yet."
+
+
 def in_feishin(config, machine: Optional[str], music_in: str, push_to_talk: bool = False) -> bool:
     """
     Whether a satellite's music plays in Feishin - see docs/decisions/0046. The one test of it: the
@@ -129,6 +134,9 @@ def make_player(config, speaker, volume, spotify_speaker: Optional[str] = None, 
         The player, or None if it isn't set up - the assistant carries on without music. A satellite
         whose music plays in Feishin never gets Nova's own player instead, whatever goes wrong.
     """
+    if machine == "phone":
+        # Nothing on the phone plays Nova's music yet, so no player is made however Navidrome is set up.
+        return None
     choice = _chosen(config)
     if not choice:
         _note_no_music(config, why_no_player(config))
@@ -180,14 +188,18 @@ def why_no_player(config, spoken: bool = False) -> str:
     return f"{name} couldn't be set up. Recent problems, {_on_the_page(spoken)}under Status, says why."
 
 
-def why_no_music(config) -> str:
+def why_no_music(config, machine: Optional[str] = None) -> str:
     """
     What Nova says when it's asked for music and has no player: why_no_player, said.
 
     Args:
         config: Configs loaded from config.yaml, as make_player had them.
+        machine: What kind of machine the satellite runs on, as make_player had it.
+
+    Returns:
+        PHONE_MUSIC for a phone, whatever is set up; otherwise a sentence saying what to do.
     """
-    return why_no_player(config, spoken=True)
+    return PHONE_MUSIC if machine == "phone" else why_no_player(config, spoken=True)
 
 
 

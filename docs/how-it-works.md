@@ -5,13 +5,13 @@ This page says what Nova is made of, what runs where, and the names you will mee
 ## Two kinds of machine
 
 - **The brain** is one always-on machine, usually a small home server. It does all the work: it turns what you said into words, works out the answer, does it, and makes the speech that comes back. It also serves [the settings page](settings-page.md).
-- **A satellite** is where you talk to Nova: a Raspberry Pi with a microphone and speaker, a Windows PC or a Mac. It listens, sends what it hears to the brain as you speak, and plays what comes back. A house has one brain and as many satellites as you like.
+- **A satellite** is where you talk to Nova: a Raspberry Pi with a microphone and speaker, a Windows PC, a Mac or an Android phone. It listens, sends what it hears to the brain as you speak, and plays what comes back. A house has one brain and as many satellites as you like.
 
 They talk over [Tailscale](install/tailscale.md), a private network between your own devices. Each satellite has a password of its own, which the brain made when you added it, and each end proves it holds that password before anything else is sent.
 
 ## What happens when you speak
 
-1. **The satellite hears you start.** A Pi listens for its wake word all the time, on the Pi itself, so nothing leaves it until the wake word is heard. A PC or a Mac has no wake word: you press a shortcut.
+1. **The satellite hears you start.** A Pi listens for its wake word all the time, on the Pi itself, so nothing leaves it until the wake word is heard. A PC, a Mac or a phone has no wake word: you press a shortcut, or tap.
 2. **Your voice goes to the brain as you speak**, so most of the words are worked out by the time you stop. The brain decides when you have stopped.
 3. **The brain looks for an everyday command first.** Timers, pause, skip, the volume, the time, the weather, the lights, the calendar and the lists are recognised by Nova's own rules, with no request to Claude, so they are quick and most of them work with the internet down.
 4. **Anything else goes to Claude**, Anthropic's model, with the list of things Nova can do. Claude either answers in words or picks one of those things, and the brain does it. One of those things is looking something up: if an answer needs the web, Claude asks for that, Nova says "Let me check.", and the request is sent to Claude again with Anthropic's web search attached, which Anthropic runs. For "what's the news?" Nova reads the news feeds instead of searching: see [What it can do](what-it-can-do.md#the-news).
@@ -27,7 +27,7 @@ The pages say "the brain". Commands, files and settings made before that word wa
 
 - `nova-backend` is the brain's service: `systemctl status nova-backend` says how it is, and `journalctl -u nova-backend` shows its log.
 - `nova-satellite` is a Pi's service. It runs as your own user, so its commands take `--user`: `journalctl --user-unit nova-satellite`.
-- `backend.py` and `satellite.py` are the two programs those services run. On a PC or a Mac the satellite runs inside Nova's app.
+- `backend.py` and `satellite.py` are the two programs those services run. On a PC or a Mac the satellite runs inside Nova's app. A phone's app is a program of its own, in `android/`, which speaks to the brain as they do.
 - `voice_assistant` is the Python package that holds everything else. Every log line names the part of it that wrote the line, such as `voice_assistant.brain`.
 - `backend.address` and `NOVA_BACKEND_TOKEN`, in a satellite's own files, are the brain's address and that satellite's password.
 

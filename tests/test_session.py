@@ -320,6 +320,8 @@ def brain(tmp_path, monkeypatch, make_config):
                            approvals=None,
                            playlist_changes=None, journeys=None, last_change=LastChange(), find_my_rang=RangLately(),
                            open_conversation=None, plans=None, own_networks="192.0.2.0/24",
+                           # No newer app for a phone, unless a test gives one.
+                           updates=SimpleNamespace(phone_app=lambda: {}),
                            # From the settings alone, as no passkey or page opened is kept here.
                            page_address=lambda: page_address.address(config),
                            tts=FakePiper(), stt=FakeSpeechToText(), sounds_folder=Path(paths.SOUNDS_DIR))
@@ -1093,6 +1095,16 @@ def test_move_during_a_reply_waits_for_it_and_the_source_stays_quiet(brain, conn
     assert len(pc_speaker.started) == 1 and pc.music_player.is_playing()
     assert not pi.music_player.has_music() and not pi.music_player.is_playing()
     assert len(pi_speaker.started) == 1 and pi_speaker.started[0].stopped
+
+
+@pytest.mark.parametrize("connected", [True, False])
+def test_playing_on_a_phone_says_it_cant_yet_whether_or_not_it_is_connected(brain, connect, make_session, connected):
+    pi = make_session(connect("bedroom")[0])
+    phone = make_session(connect("phone")[0])
+    brain.rooms.seen("phone", True, "phone")
+    brain.find_satellite = lambda said, here=None: ("phone", None)
+    brain.session_for = {"bedroom": pi, **({"phone": phone} if connected else {})}.get
+    assert pi.actions.elsewhere("my phone") == (None, music.PHONE_MUSIC)
 
 
 def test_elsewhere_gives_the_named_sessions_executor(brain, connect, make_session):
@@ -2102,6 +2114,60 @@ def test_mute_the_pc_says_it_only_listens_on_the_key(pi_and_pc, brain):
     result = pc.actions.execute(Action("mute_microphone", {"muted": True}))
     assert result.say == "The PC only listens while you hold the key, so there's nothing to mute."
     assert not pi.muted and not pc.muted
+
+
+def test_muting_a_phone_says_it_only_listens_when_tapped(pi_and_pc, brain, connect, make_session):
+    pi = pi_and_pc.pi
+    phone = make_session(connect("phone", machine="phone", push_to_talk=True)[0])
+    brain.rooms.seen("phone", True, "phone")
+    brain.satellites = lambda: ["bedroom", "pc", "phone"]
+    pi_and_pc.sessions["phone"] = phone
+    for muted, word in ((True, "mute"), (False, "unmute")):
+        result = pi.actions.execute(Action("mute_microphone", {"muted": muted, "where": "the phone"}))
+        assert not result.ok
+        assert result.say == f"Your phone only listens when you tap it, so there's nothing to {word}."
+    assert not pi.muted and not phone.muted
+
+
+def test_my_phone_is_no_computer_to_a_request(brain, connect, make_session):
+    brain.rooms.seen("pc", True, "pc")
+    brain.names_satellite = lambda said: said in ("my phone", "my pc")
+    brain.names_computer = lambda said: said == "my pc"
+    brain.computer_meant = lambda spoken_at, where: ("pc", None)
+    pc = make_session(connect("pc", machine="pc", push_to_talk=True)[0])
+    # A computer is where to look something up, and a phone is a part of what is looked up.
+    for place, action in (("PC", {"words": "how to take a screenshot", "where": "my pc"}),
+                          ("phone", {"words": "how to take a screenshot on my phone"})):
+        found = pc.intents.match(f"Google how to take a screenshot on my {place}.")
+        assert [each.params for each in found["actions"]] == [action], place
+
+
+def test_a_phone_is_told_only_its_page_and_home_network_and_has_no_orb(make_session, connect, brain):
+    brain.rooms.seen("phone", True, "phone")
+    phone = make_session(connect("phone", machine="phone", push_to_talk=True)[0])
+    assert phone._screen_orb() is None
+    assert set(phone._app()) == {"page", "home_network"}
+
+
+def test_only_a_phone_is_told_the_newest_app_and_where_it_is(make_session, connect, brain):
+    apk = "https://github.com/example/nova/releases/download/phone-2/nova-phone.apk"
+    brain.updates.phone_app = lambda: {"newest": 2, "get": apk}
+    brain.rooms.seen("phone", True, "phone")
+    brain.rooms.seen("pc", True, "pc")
+    phone = make_session(connect("phone", machine="phone", push_to_talk=True)[0])
+    assert (phone._app()["newest"], phone._app()["get"]) == (2, apk)
+    pc = make_session(connect("pc", machine="pc", push_to_talk=True)[0])
+    assert not {"newest", "get"} & set(pc._app())
+
+
+def test_a_phone_has_no_player_and_its_answer_for_music_is_its_own(make_session, connect, brain):
+    brain.rooms.seen("phone", True, "phone")
+    brain.rooms.seen("pi", False, "pi")
+    phone = make_session(connect("phone", machine="phone", push_to_talk=True)[0])
+    pi = make_session(connect("pi")[0])
+    assert phone.music_player is None
+    assert phone.actions.no_music() == music.PHONE_MUSIC
+    assert pi.actions.no_music() != music.PHONE_MUSIC
 
 
 @pytest.fixture
@@ -5701,6 +5767,18 @@ def test_the_device_is_said_with_its_kind_and_the_others_in_its_room(brain, make
     brain.rooms.seen("pc", True)
     brain.room_of = lambda name: ["pc", "home-assistant"]
     assert session._here() == "You're speaking through Nathaniel's PC (push-to-talk). Also in this room: the bedroom Pi."
+
+
+def test_a_phone_is_said_to_claude_as_the_users_phone_and_tapped_to_talk(brain, make_session, connect):
+    session = make_session(connect(name="phone")[0])
+    brain.spoken_name = {"phone": "your phone", "home-assistant": "the bedroom Pi"}.get
+    brain.rooms.seen("phone", True, "phone")
+    brain.room_of = lambda name: ["phone", "home-assistant"]
+    assert session._here() == "You're speaking through the user's phone (tap to talk). Also in this room: the bedroom Pi."
+    # And as another in the room of the Pi it is speaking through.
+    pi = make_session(connect(name="home-assistant")[0])
+    brain.room_of = lambda name: ["home-assistant", "phone"]
+    assert pi._here() == "You're speaking through the bedroom Pi (wake word). Also in this room: the user's phone."
 
 
 def test_a_wake_word_satellite_alone_is_said_so(brain, make_session, connect):

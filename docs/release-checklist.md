@@ -2,7 +2,7 @@
 
 How a release of Nova is made, and the checks by hand that go with it: what no test can show, because it needs a microphone, a speaker, a phone, a real Windows or Mac session, or someone listening.
 
-**Before you start.** You need a brain with at least one satellite set up from the [install pages](install/brain.md), and for the checks marked "if set up", that part of Nova set up as its guide says. A full run of the standing set takes about an hour. Checks marked **Sound** talk, ring or play in the room: tell anyone in it first. Checks marked **Restarts** restart Nova on the machine they name. No check here asks you to say "restart", "shut down", "sleep" or "log out" to a computer: one misheard takes the machine down with whatever is open, so those paths are proved by tests instead. Jot down roughly when anything odd happens, so it can be found in the log.
+**Before you start.** You need a brain with at least one satellite set up from the [install pages](install/brain.md), and for the checks marked "if set up", that part of Nova set up as its guide says. A full run of the standing set takes about an hour, without the phone's section. Checks marked **Sound** talk, ring or play in the room: tell anyone in it first. Checks marked **Restarts** restart Nova on the machine they name. No check here asks you to say "restart", "shut down", "sleep" or "log out" to a computer: one misheard takes the machine down with whatever is open, so those paths are proved by tests instead. Jot down roughly when anything odd happens, so it can be found in the log.
 
 Each check has a letter for its section and a number, so a new one goes on the end and nothing is renumbered. The checks each feature was first built against are kept, with whether and when they passed, under "Hand checks" at the foot of its [decision record](decisions/).
 
@@ -12,11 +12,13 @@ A release is a tag on main, and Update Nova on an install that follows releases 
 
 - **R1.** Set `VERSION` on main to the new number. Up to 1.0.0 every change took the last number (0.9.1, 0.9.2 and on), features too. From 1.0.0 a release only has to be higher than the one before it.
 - **R2.** Add the version's section at the top of `CHANGELOG.md`, headed `## 1.0.0` (a date may follow, as in `## 1.0.0 - 2027-01-04`). Its lines, up to the next `## `, are the release's notes word for word.
-- **R3.** Push main, and wait for every workflow on that commit to go green under Actions: Checks always, Installers always, and Bare brain when the commit changes what it tests.
+- **R3.** Push main, and wait for every workflow on that commit to go green under Actions: Checks always, Installers always, and Bare brain and Phone app when the commit changes what they test. If the phone's app has a new number, release it now, before the tag: see "The phone's app" below.
 - **R4.** Tag that commit and push the tag: `git tag v1.0.0 <commit> && git push origin v1.0.0`.
 - **R5.** Under Actions, Release runs three jobs: `checks`, `verify` and `publish`. In about ten minutes the release is under Releases, titled "Nova 1.0.0", its notes the changelog's section with one line under it: "Nova is installed only from this repository's own address on GitHub, by the steps in its README." Nothing is attached but GitHub's own source files. A red `verify` says why in a line starting "No release was made:". Mend it in a new commit and tag that with a new number: never move, delete or push again a tag that has been published.
 - **R6.** On an install that follows releases (the settings page, under Updates, "Updates follow" reads Releases), press Update Nova. The brain updates first, then each satellite as it is brought to the brain's code.
 - **R7.** Under Updates, every machine's row reads "Nova 1.0.0" with its commit and date, and "Up to date"; under the button, "Last updated today at" and the time. A machine that was away updates itself when it is next connected.
+
+**The phone's app** has releases of its own, tagged `phone-` and its number, and each is made before Update Nova is pressed. The first is 1, and the number in `android/app.properties` goes up by one in each commit which is to be released after it. A brain which runs that commit tells every phone with an older app that there is a new version, with a link to that release, so until the release is there the link leads nowhere. With that commit on main and its workflows green, open Actions, Phone app, Run workflow, and run it on `main`. Once its tests have passed, the run waits for the reviewer of the environment `phone-app`: look at what is about to be signed, then press Review deployments, tick `phone-app`, and press Approve and deploy. If `main` has changed while the run waited, start a new one instead: a run signs what `main` was as it was started. When `phone-` and the number is under Releases, marked Pre-release, with the file `nova-phone.apk`, go on to Update Nova.
 
 **Going back.** A machine whose new code doesn't start or reconnect takes itself back by itself, and its row says "Failed" with the reason. A release found to be wrong is put right by the next release, with a higher number. To take one brain back by hand in the meantime, on the brain, as root (or with `sudo` in front): `runuser -u nova -- git -C /home/nova/nova checkout <tag>`, with the tag of the release before, then `bash /home/nova/nova/update.sh --no-pull`. Each satellite is brought back to the brain's code as it reconnects. Don't press Update Nova until a release with the fix is out: a press takes the brain forward to the newest release again.
 
@@ -40,6 +42,7 @@ None of this section has been run yet. Each check is one machine set up from its
 - **I12. Home Assistant, music and plans, each from its page alone**: [Home Assistant](home-assistant.md) with "Nova as devices", [Navidrome](music.md), [football](football.md) and [plans](what-it-can-do.md#plans). Each page's "How to tell it worked" is what you see. *What proves it:* by hand only. Not yet run.
 - **I13. Moving the brain** to another machine, as [updating and removing](updating-and-removing.md#moving-the-brain-to-another-machine) says, with a satellite and a passkey: both work afterwards with nothing changed on them. *What proves it:* by hand only. Not yet run.
 - **I14. What leaves the network**: record which outside hosts a brain talks to through set-up, one everyday command, one request to Claude and one press of Update Nova: [the privacy page](privacy.md#what-leaves-your-network) names every one. *What proves it:* by hand only. Not yet run.
+- **I15. An Android phone**, from [the phone's page](install/phone.md), on a phone Nova has never been on. It ends at "Tap to talk", and **Sound** a tap with "what time is it?" is answered. *What proves it:* GitHub's Phone app workflow, job `build`, runs the app's tests and builds it. Installing it, Android's questions and sound are by hand only. Not yet run.
 
 ## At a satellite with a wake word
 
@@ -96,6 +99,32 @@ At the PC and at the Mac, each in turn. The shortcut is Ctrl+Alt+N on a PC and C
 
 "Lock the PC" and "turn off the screen" may be said, and chime before they act. Shutting down and restarting a computer are never said as a check: tests stand in for them, in `tests/test_intents.py`, `tests/test_pc.py`, `tests/test_computers.py`, `tests/test_conversation.py` and `tests/test_mac_power.py`.
 
+## At an Android phone
+
+With Nova's app on the phone, music on it, and Bluetooth headphones. "Away" means with the phone's Wi-Fi off and Tailscale on. None of these has been run yet.
+
+- **F1.** Clear the app's data (Android's Settings, Apps, Nova, Storage), switch Tailscale off and open Nova: "Hello. Where's Nova?" with no flash of white, and the keyboard never covers the box. Connect: "Is Tailscale on?" and a second box. Tailscale on, Connect: the settings page opens inside the app. Press the button it offers, and say yes if it asks first: "This phone is added. Go back and tap the orb to talk." Back: "Tap to talk".
+- **F2.** The first tap: Android asks three questions. Refuse the microphone: "Nova isn't allowed to use the microphone.", and a tap opens Android's page for the app. Allow it there, and go back: a tap listens.
+- **F3.** **Sound** Tap and say "what time is it?" straight away: at home and away, on the phone's speaker and with the headphones on. The first word is heard each time, and the end of the answer isn't cut off. The volume keys change Nova's voice.
+- **F4.** **Sound** With music playing on the phone, in the headphones: tap and ask. The music pauses, and comes back sounding as good as before. Start a voice message or a map's directions during an answer: Nova waits, and carries on afterwards.
+- **F5.** **Sound** Ask for something long, and tap over the answer: it stops, and Nova listens at once. Tap again as you finish speaking: what you said is answered.
+- **F6.** **Sound** With the headphones on, "let's talk": two turns, lock the phone, two more with no touch, and talk over one reply. Then Stop on the lock screen's notification: Nova stops at once and the microphone's green mark goes. Start another, and swipe the app away in it: Nova stops listening, and the green mark goes.
+- **F7.** **Sound** In a conversation, switch Wi-Fi off and carry on, then on again. It goes on, with 15 seconds of quiet at worst.
+- **F8.** **Sound** Flight mode on in the middle of a sentence: "Sorry, I can't reach Nova right now.", and the orb is grey and still over "Can't reach Nova". Flight mode off: the next tap is answered.
+- **F9.** **Sound** At home, with a Pi connected: a one-minute timer set at the phone rings on the Pi and not on the phone.
+- **F10.** **Sound** Away, a two-minute timer. Swipe the app away, start music in the headphones, and lock the phone. It rings from the phone's own speaker. Find Stop from the dark screen: it is on the lock screen, it ends the ring, and the music comes back. Again with flight mode on: a few seconds late at most. Again, opening Nova as it rings: "Tap to stop", and a tap stops it. Again, and swipe the app away as it rings: it rings on.
+- **F11.** **Sound** Away, an alarm for the morning, with the app closed and the phone left alone overnight: it rings on time, and you find Stop from the dark screen. Then one with Do Not Disturb on: note what is heard.
+- **F12.** **Sound** During a phone call: a tap says "You're on a call" and the call isn't touched. A timer due in it is silent, with a notification, and sounds once the call ends. The same in a call through another app.
+- **F13.** The gear: change a setting, and it is saved. Turn the phone with something typed: it is still there. Back goes through the page's sections, then to the orb. "Add a passkey", your Wrapped, and a sign-in to Google or Spotify open the phone's browser.
+- **F14.** **Restarts** the brain. Stop the brain and press the gear: "Can't reach Nova" within ten seconds. Start it, and "Try again" opens the page.
+- **F15.** On another machine, press New password beside the phone, under Satellites. The phone says "Nova doesn't know this phone. Add it again in settings." Press the gear, "Use phone again", and yes: a tap is answered.
+- **F16.** Leave the app, and lock the phone on another try: half a minute later its row under Satellites says "Not connected", and stays so. Restart the phone and open Nova: "Tap to talk", with nothing to add again.
+- **F17.** **Sound** If the daily article is on: at the phone, the first question after its time is answered, then the short article is said, and "tell me more" is heard with no tap.
+- **F18.** With two phones: open Nova on the first, then "Add this phone" on the second. It becomes `phone-2`, and both work.
+- **F19.** With a newer app released: the app shows "New version", which opens the browser. Installed over the old one, it says "Tap to talk" with nothing to add again.
+- **F20.** With Android's largest text and bold text, in a split screen, on its side, and with animations removed: no word is cut off. TalkBack reads the orb's words and the gear.
+- **F21.** **Sound** Away, a timer for ten minutes. Restart the phone, and don't unlock it: the timer rings, and Stop on the lock screen ends it. Unlock the phone and open Nova: "Tap to talk", with nothing to add again, and the timer doesn't ring a second time. Once more, and tap the notification beside Stop: the phone asks to be unlocked first, the timer rings on meanwhile, and Nova opens on "Tap to stop". Again with a one-minute timer, restarting the phone at once: it rings, late, before the phone is unlocked.
+
 ## Conversations
 
 - **T1.** **Sound** "Hey Nova, let's talk": "Go ahead." and the listening sound. Then three turns with no wake word and no press: a question, a follow-up with no name in it ("and Germany?"), and a command. Each is answered, and it listens again by itself.
@@ -133,7 +162,7 @@ These need a passkey added under Approvals, and buzz your phone.
 ## The pages
 
 - **P1.** On a phone, open the settings page: a list in four groups. Tap a row: that section opens, and the phone's back gesture returns to the list. Change a setting in two sections: the bar says "2 changes not saved yet.", and one Save keeps both: "Saved. It's used straight away." Search for "mute": the microphone's switch is found under Satellites. Search for "zzzz": "Nothing on this page matches that."
-- **P2.** If the page has a public address: open it there. It asks for the page password, refuses a wrong one, and lets you in with the right one. Approvals, satellites, the servers' addresses, the vault's address, the page's own address and "Updates follow" can't be changed there.
+- **P2.** If the page has a public address: open it there. It asks for the page password, refuses a wrong one, and lets you in with the right one. Approvals, satellites, the servers' addresses, the vault's address, the page's own address and "Updates follow" can't be changed there. With "Let the password address do everything" switched on at the Tailscale address, all of them can, and a passkey added there approves from the phone's notification.
 - **P3.** If plans are set up: on the settings page, under Plans, Open your plans. Your plans are listed newest first, a plan opens drawn with its headings and lists, and the page's "Nova" goes back. With plans switched off, the list says "Writing up plans is switched off on the settings page, under Plans."
 
 If you have a clock display, go through "What you should see" on [the clock display's page](clock-display.md#what-you-should-see) too.

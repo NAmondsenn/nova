@@ -21,6 +21,7 @@ Services you run yourself (Home Assistant, Navidrome, SoulSync, an MQTT broker, 
 | **The BBC, Sky News and the Guardian** | A fetch of each one's public news feeds, two each for the BBC and the Guardian and one for Sky News. Each sees the brain's address and the name "Nova voice assistant", and nothing of what was said | When you ask for the news, or a routine does | "Headlines from the BBC", "Headlines from Sky News" and "Headlines from the Guardian" off, under News |
 | **Your helper, if you set one up** | The job as Claude worded it and what it knows of the conversation which the job needs (2,000 characters each), a few words for what it is about, the name of the satellite you asked at, the two spending limits and Nova's key for it. For the daily article, Nova's own question about the lab, with the alerts ntfy received since the last article as quoted text (8,000 characters at most). Nothing else of yours | When you ask for something none of Nova's tools does, and Claude hands it over, and once a day for the article. Nova then asks after the job every few seconds until it ends, and asks what the helper can do every ten minutes. It runs on a machine of your own, at the address you gave; what it then reads is its own business | Emptying "The helper's address", under Helper, or "Lab problems" off, under Daily article. See [The helper](helper.md) |
 | **GitHub** | A fetch of Nova's code: GitHub sees the brain's address and nothing of yours | At set-up, and at each press of Update Nova | Not updating |
+| **GitHub, for the phone's app** | A download of the app by the phone's browser: GitHub sees the phone's address and nothing of yours | When you press "Download Nova's app", "Download app" or "New version" | Not pressing it |
 | **GitHub, for plans** | Each plan you ask Nova to write: a text file made from that conversation, pushed over ssh to the one repository you named | When a plan is written or changed | Not setting up a plans vault, under Plans |
 | **Google Calendar** | Sign-in to your own Google Cloud project; reads of your calendars and events; the events you ask Nova to add, move, rename or remove | When you ask, or a routine does | Not signing in to Google |
 | **Google Maps, through Home Assistant** | Where a journey starts and ends: a zone, the place as you said it, or, with "Travels with me", the position Home Assistant has for you | When you ask for a journey, and while a leaving-time reminder is watched | Not setting up journeys: see [Calendar and journeys](calendar-and-journeys.md) |
@@ -56,6 +57,34 @@ All of it is in `~/.local/share/nova`, in the home of the user Nova runs as.
 
 [Updating and removing](updating-and-removing.md#backing-up) lists the folders on every machine.
 
+## On an Android phone
+
+[Nova's app](install/phone.md) sends what you say to your own brain, over Tailscale, and to nobody else.
+
+**When the microphone is open**
+
+- When you tap the orb. It closes when you stop speaking.
+- With no tap: when Nova asks you something, for a few seconds after the news or the daily article, and between your turns in a conversation.
+- While you hold a finger on [a clock display](clock-display.md) that "Hears through" the phone.
+- Never otherwise. The app has no wake word. Half a minute after you leave it, it lets go of the brain, and it only links to it again to ring something or when you open it.
+
+Android shows its green mark at the top of the screen for as long as the microphone is open.
+
+**What else the brain is told**
+
+- The phone's model and the app's number.
+- Whether the phone is at home, as a yes or a no. The phone works it out from the network it is on. Its position is never read.
+- Whether headphones are on, whether the microphone gives any sound, and which timers rang or were stopped on the phone.
+
+**What the phone keeps**
+
+- The brain's address, the phone's name and its password. The password is sealed with a key that Android keeps and never gives out.
+- Your timers and alarms of the next seven days: when each is due, whether it is a timer or an alarm, and its sound. Not what they are for. With them are how loud they ring, and which have rung or been stopped.
+- That list of timers and alarms is kept outside what your screen lock protects, so that they still ring if the phone restarts in the night. After a restart, the address, the name and the password can't be read until you first unlock the phone.
+- No recording, and no log of what you say. Android's backup, and moving to a new phone, take none of the app's data.
+
+The settings page inside the app is drawn by Android's own web view, which is Google's. The app turns off two things it does by itself: checking addresses with Google, and telling Google how it is used. If the web view crashes, Google may get a report of the crash, but only if you share usage and diagnostics with Google on that phone. There are no addresses in it.
+
 ## What can reach Nova
 
 The brain listens on up to four ports.
@@ -64,7 +93,7 @@ The brain listens on up to four ports.
 |---|---|---|
 | 10400, for satellites | The brain itself only. `tailscale serve` passes your tailnet's connections to it. | A satellite that proves it holds its own password |
 | 8765, the settings page | The brain itself only. `tailscale serve` puts it at the brain's `https` address. | The Tailscale logins you listed |
-| The public address's port, off unless you set it | Every address of the brain's | Only the proxy's own address, and then only with the page's password. Some things are refused there whatever the login: [The settings page](settings-page.md#at-a-public-address-through-a-reverse-proxy). |
+| The public address's port, off unless you set it | Every address of the brain's | Only the proxy's own address, and then only with the page's password. Some things are refused there whatever the login, unless you let it do everything: [The settings page](settings-page.md#at-a-public-address-through-a-reverse-proxy). |
 | The clock displays' port, off unless you set it | Every address of the brain's | A clock with its password. The page is plain HTTP, so the password crosses your home Wi-Fi unencrypted: [the clock display](clock-display.md). |
 
 Nova's program on a satellite listens for nothing from the network: it connects out to its brain. raspotify, if you chose it on a Pi, is a Spotify speaker and announces itself on your Wi-Fi as one.
@@ -74,10 +103,12 @@ Nova's program on a satellite listens for nothing from the network: it connects 
 ## What each machine trusts
 
 - **The brain trusts the repository its code was cloned from.** An update is whatever that repository publishes: a release, or with "Every change" any commit on its `main`. No signature is checked. [Updating](updating-and-removing.md#where-updates-come-from-and-what-is-trusted) has the rule.
-- **A satellite trusts its brain with everything its own user can do.** The brain sends each satellite its code, and that code runs as the user Nova runs as there: the Pi's user, your Windows account, your Mac login. Never as root or an administrator. Whoever controls the brain controls that much of every satellite.
+- **A satellite trusts its brain with everything its own user can do.** The brain sends each Pi, PC and Mac its code, and that code runs as the user Nova runs as there: the Pi's user, your Windows account, your Mac login. Never as root or an administrator. Whoever controls the brain controls that much of every one of them.
+- **A phone trusts its brain with less.** The brain can't change the app: you install each version yourself. The app is signed with Nova's own key, and Android takes a new version only if the same key signed it. The brain can open the phone's microphone while the app is linked to it.
+- **Whoever has a satellite in front of them can talk to Nova.** On a phone that is whoever has it unlocked, and the settings are one tap away.
 - **The brain trusts a computer's word for an approval.** A yes from a PC or a Mac is as strong as that computer's own sign-in: see [approvals](notifications-and-approvals.md#the-three-ways-to-say-yes).
 - **The brain trusts Home Assistant, and Home Assistant's administrator token is the brain's.** Anyone who can read the brain's keys can do what that token can.
-- **Install only from the repository's own address**, `https://github.com/NAmondsenn/nova`. Nothing Nova publishes is signed by a certificate your computer knows. Windows and macOS may therefore warn that Nova is from an unknown publisher, and that warning cannot tell the real Nova from a copy: where you fetched it from is the only check. [The PC](install/pc.md) and [The Mac](install/mac.md) say what each asks.
+- **Install only from the repository's own address**, `https://github.com/NAmondsenn/nova`. Nothing Nova publishes is signed by a certificate your computer or phone knows. Windows, macOS and Android may therefore warn that Nova is from an unknown publisher, and that warning cannot tell the real Nova from a copy: where you fetched it from is the only check. [The PC](install/pc.md), [The Mac](install/mac.md) and [An Android phone](install/phone.md#what-android-asks) say what each asks.
 
 ## Good to know
 

@@ -39,6 +39,8 @@
                  refused: "Nova won't do it. You can close this page." };
   // An address which is no request's, or a request Nova doesn't know.
   const NO_SUCH = ["No such request", "The link may be broken, or the request ended over an hour ago or before Nova restarted."];
+  // At the page's password address (see settings_page.py), once this phone's login has ended.
+  const LOG_IN = ["Log in first", "Log in to Nova on this phone, then open the notification again."];
   // Why Approve can never work on this page, said under "Can't approve here" with Refuse alone left:
   // a page not at https, or a browser with no passkeys, is told before anything is asked; an address
   // which isn't the passkey's is told by the prompt's SecurityError, as WebAuthn names it.
@@ -90,6 +92,7 @@
     const approve = document.getElementById("approve");
     const refuse = document.getElementById("refuse");
     const said = document.getElementById("said");
+    const logIn = document.getElementById("log-in");
     // The settings page's sky, drawn again as the phone turns.
     if (globalThis.NovaSky) {
       const sky = document.getElementById("sky");
@@ -127,6 +130,7 @@
       approve.disabled = refuse.disabled = false;
       said.textContent = line || "";
       said.hidden = !line;
+      logIn.hidden = words !== LOG_IN[0];
       counted();
     };
     // Still open, with the buttons, under a heading which says how the last try went.
@@ -158,6 +162,10 @@
     const draw = (answer, here) => {
       request = answer;
       deadline = until(answer);
+      if (answer && answer.state === "logged_out") {
+        show(...LOG_IN);
+        return;
+      }
       if (!answer || !["open", "answered", "expired"].includes(answer.state)) {
         show(...NO_SUCH);
         return;
@@ -179,10 +187,12 @@
       else again("Approve?", "", null);
     };
 
-    // What Nova says of the request now, or null if it can't be reached.
+    // What Nova says of the request now, or null if it can't be reached. A login which has ended is an
+    // ending of its own, as nothing can be answered here without one.
     const ask = async () => {
       try {
         const response = await fetch(`/api/approvals/request?id=${id}`);
+        if (response.status === 401) return { state: "logged_out" };
         return await response.json();
       } catch (error) {
         return null;

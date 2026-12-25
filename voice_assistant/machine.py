@@ -21,8 +21,9 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-# The kinds of machine a satellite can say it is. "linux" is any Linux that isn't a Pi.
-MACHINES = ("pi", "pc", "mac", "linux")
+# The kinds of machine a satellite can say it is. "linux" is any Linux that isn't a Pi, and "phone" is the
+# Android app, which is pressed to talk but is not a computer: it has no Downloads folder or apps to open.
+MACHINES = ("pi", "pc", "mac", "linux", "phone")
 
 # The device tree's name for the board, which only a Pi-like board has. A module constant
 # so a test can point it at a file of its own.

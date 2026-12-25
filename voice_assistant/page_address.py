@@ -55,6 +55,21 @@ def tailnet_address(host: Optional[str], proto: Optional[str]) -> Optional[str]:
     return f"https://{host}" if TAILNET_NAME.fullmatch(host) else None
 
 
+def approves(origin: str, config) -> bool:
+    """
+    Whether the settings page at a passkey's origin can approve now: at the page's Tailscale
+    address always, and at its password address only while that may do everything.
+
+    Args:
+        origin: Where the passkey was added, e.g. "https://nova.example.com".
+        config: The settings as they are now, for settings_page.proxy_everything.
+    """
+    if config.section("settings_page").get("proxy_everything") is True:
+        return True
+    scheme, _, host = origin.partition("://")
+    return tailnet_address(host, scheme) is not None
+
+
 class SeenAt:
     """
     Where the page was last opened at over Tailscale, kept in the data folder through a restart -

@@ -59,7 +59,7 @@ Use a server with access control switched on, so that nothing can be read or pos
    - "Topic for reminders nobody answered": `reminders`.
    - "Topic for Nova restarting after a problem": `phone`, or a topic of its own that Nova's user can write to.
 5. Press Restart Nova when the page offers it. The token and the server's address are used once Nova restarts.
-6. On your phone, install the ntfy app, add your server with the user from step 2, and subscribe to `phone` and `reminders`.
+6. On your phone, install the ntfy app, add your server with the user from step 2, and subscribe to `phone` and `reminders`. Nova's own app for Android does not do this job: it shows none of these messages.
 
 **How to tell it worked:** under Status on the settings page, the Notifications tile reads "Listening". Ask Nova a question, then say "send that to my phone": the answer arrives on the phone.
 
@@ -70,7 +70,7 @@ A big action waits for your yes before Nova does it. Today these are big:
 - removing an event from your calendar;
 - "update Nova", said by voice;
 - a download of the third album asked for within the minutes one approval lasts (the number of albums is the setting "Albums that make a download need approval");
-- on the settings page, once a way to approve exists: adding or removing a passkey, letting a computer approve, raising one of the approval settings or one of the helper's two spending limits, and changing the ntfy server or the phone's topic.
+- on the settings page, once a way to approve exists: adding or removing a passkey, letting a computer approve, raising one of the approval settings or one of the helper's two spending limits, letting the page's password address do everything, and changing the ntfy server or the phone's topic.
 
 One yes covers anything else big for the next five minutes. With no answer in two minutes Nova says, for example, "You didn't approve it, so I haven't removed Dentist." and does nothing. Both times are on the settings page, under Approvals: "Minutes one approval lasts" and "Minutes to wait for an answer".
 
@@ -88,7 +88,7 @@ Every way you have is asked at once, and the first answer settles it. Nova says 
 
 A passkey only counts once the phone's ntfy topic is set, because the notification is the only way the request reaches the phone. So do the ntfy steps above first.
 
-1. On the phone, with Tailscale on, open the settings page at its Tailscale address: `https://`, then the brain's name on your tailnet, such as `https://nova.example.ts.net`. A passkey can only be added there, never at a public address, and the same address is where the notification will send the phone.
+1. On the phone, with Tailscale on, open the settings page at its Tailscale address: `https://`, then the brain's name on your tailnet, such as `https://nova.example.ts.net`. A passkey is added there, not at a public address (unless you [let that do everything](settings-page.md#letting-the-password-address-do-everything)), and the address it is added at is where the notification will send the phone.
 2. Under Approvals, type a name such as `Phone` and press Add a passkey.
 3. When the phone asks where to save the passkey, choose the phone's own screen lock rather than a password manager app. Approving is then one fingerprint.
 
@@ -121,5 +121,5 @@ Nova does nothing and says what is missing:
 - Requests waiting for a yes are kept in memory only. If Nova restarts, whatever was waiting is not done.
 - "Undo that", for a change Nova itself just made, needs no approval.
 - Lowering an approval setting needs no yes. Raising one does.
-- The Approvals section of the settings page only works at the page's Tailscale address. At a public address it says "Approvals are only at the page's Tailscale address."
+- The Approvals section of the settings page only works at the page's Tailscale address. At a public address it says "Approvals are only at the page's Tailscale address.", unless you [let that address do everything](settings-page.md#letting-the-password-address-do-everything).
 - The design, and what else was considered, is in [decision 0037](decisions/0037-approval-for-big-actions.md).

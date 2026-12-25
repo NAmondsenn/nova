@@ -121,8 +121,8 @@ def updater(folder, *states, **rest):
     return taken
 
 
-def make(brain, folder, version=OLD, minutes=10, project="/home/nova/Home-Assistant"):
-    return BrainUpdate(brain, version, str(folder), lambda: {"idle_wait_minutes": minutes}, project=project)
+def make(brain, folder, version=OLD, minutes=10, project="/home/nova/Home-Assistant", **given):
+    return BrainUpdate(brain, version, str(folder), lambda: {"idle_wait_minutes": minutes}, project=project, **given)
 
 
 def test_nothing_is_asked_of_the_updater_while_busy(folder):
@@ -1002,6 +1002,79 @@ def test_a_done_outcome_says_nova_is_updated(folder):
     update = make(FakeBrain(), folder, version=NEW)
     update.after_start()
     assert update.outcome()["message"] == "Nova is updated. One thing needs you on the settings page, under Updates."
+
+
+NEW_APP = " There's a new app for your phone: it's under Updates."
+
+
+def test_already_current_says_a_phone_has_a_new_app_to_install(folder):
+    # "Already up to date." alone would be untrue of the phone, which only he can bring up to date.
+    brain = FakeBrain()
+    update = make(brain, folder, phone_behind=lambda: True)
+    updater(folder, "checking", "current", to=OLD)
+    update.start("kitchen")
+    assert wait_for(lambda: not update.running)
+    assert brain.said == [("kitchen", "Already up to date." + NEW_APP)]
+    assert update.outcome()["message"] == "Already up to date." + NEW_APP
+    brain.behind, brain.said = ["pi"], []
+    updater(folder, "checking", "current", to=OLD)
+    update.start("kitchen")
+    assert wait_for(lambda: not update.running)
+    assert brain.said == [("kitchen", "Already up to date; updating the Pi." + NEW_APP)]
+
+
+def test_back_on_the_new_code_says_a_phone_has_a_new_app_to_install(folder):
+    back_from(folder)
+    brain = FakeBrain()
+    update = make(brain, folder, version=NEW, phone_behind=lambda: True)
+    update.after_start()
+    assert update.outcome()["message"] == "Nova is updated." + NEW_APP
+    update.caught_up("kitchen")
+    assert wait_for(lambda: brain.said)
+    assert brain.said == [("kitchen", "I'm updated." + NEW_APP)]
+
+
+def test_a_phones_new_app_is_still_said_when_im_updated_was_owed(folder):
+    back_from(folder)
+    make(FakeBrain(), folder, version=NEW, phone_behind=lambda: True).after_start()
+    (folder / "previous").write_text(OLD + "\n")
+    brain = FakeBrain()
+    second = make(brain, folder, version=NEW, phone_behind=lambda: True)
+    second.after_start()
+    second.caught_up("kitchen")
+    assert wait_for(lambda: brain.said)
+    assert brain.said == [("kitchen", "I'm updated." + NEW_APP)]
+
+
+def test_the_new_app_comes_after_what_needs_him(folder):
+    back_from(folder, needs=[{"why": "New unit", "command": "sudo systemctl enable y"}])
+    update = make(FakeBrain(), folder, version=NEW, phone_behind=lambda: True)
+    update.after_start()
+    assert update.outcome()["message"] == ("Nova is updated. One thing needs you on the settings page, under Updates."
+                                           + NEW_APP)
+
+
+def test_an_update_which_failed_says_nothing_of_a_phones_app(folder):
+    brain = FakeBrain()
+    update = make(brain, folder, phone_behind=lambda: True)
+    updater(folder, "checking", "failed", reason="No network")
+    update.start("kitchen")
+    assert wait_for(lambda: not update.running)
+    assert len(brain.said) == 1 and "phone" not in brain.said[0][1]
+
+
+def test_a_phone_which_cant_be_looked_up_never_spoils_an_update(folder, caplog):
+    def broken():
+        raise OSError("no passwords file")
+
+    back_from(folder)
+    brain = FakeBrain()
+    update = make(brain, folder, version=NEW, phone_behind=broken)
+    update.after_start()
+    update.caught_up("kitchen")
+    assert wait_for(lambda: brain.said)
+    assert brain.said == [("kitchen", "I'm updated.")]
+    assert "no passwords file" in caplog.text
 
 
 def test_an_old_outcome_without_a_message_still_reads(folder):

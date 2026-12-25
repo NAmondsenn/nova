@@ -678,6 +678,9 @@ class RemoteSatellite:
         # Whether it has been told a conversation is on there, as set_conversation last said - so a
         # wake's feed is as uncapped as the recording the satellite then sends for it.
         self.conversing: bool = False
+        # The number of the app a phone runs, which is updated by itself and not with Nova's code -
+        # None from a satellite which doesn't say, as only a phone does.
+        self.app: Optional[int] = hello.get("app")
         # What it said of its code and updates, as admit passes them on: the commit it runs
         # (40 hex digits), whether it takes an update, in what format ("zip" or "bundle"),
         # and the (its nonce, the brain's nonce) of this connection, which an update's proof
@@ -703,7 +706,8 @@ class RemoteSatellite:
         self.wakes: "queue.Queue[Dict]" = queue.Queue()
         # What rang and what was dismissed on the satellite while it couldn't reach
         # the brain, and what was still ringing as it did, as {"rang": [ids],
-        # "dismissed": [ids], "ringing": [ids]} - which it says as it connects.
+        # "dismissed": [ids], "ringing": [ids]} - which it says as it connects, and a
+        # phone again as its user stops a ring there.
         self.away_reports: "queue.Queue[Dict]" = queue.Queue()
         # How many rings were left off the last copy sent, as too many for one message
         # (see send_alarms).
@@ -925,7 +929,7 @@ class RemoteSatellite:
                 {"on": bool, "place": str, "size": str} - or None to leave it as it is. Only
                 a satellite with a screen to show it on is given it, and one which doesn't
                 know it ignores it.
-            app: What its app needs - {"shortcut": str, "page": str, "mic_mute_minutes": int} - or
+            app: What its app needs, as protocol.py has it for a computer and for a phone, or
                 None to leave it as it is. Only a push-to-talk satellite is given it, and one
                 which doesn't know it ignores it.
             usual_wake_confidence: How sure it must usually be that it heard its wake word,

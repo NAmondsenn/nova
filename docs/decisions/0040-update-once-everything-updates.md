@@ -1,6 +1,6 @@
 # 0040: Update once, everything updates
 
-26 November 2026 · Status: In use (changed by [0043](0043-the-mac-updates-itself.md)) · Asked for by the user in chat (the brain, the Pi and the PC each had their own update step, and he wanted one press)
+26 November 2026 · Status: In use (changed by [0043](0043-the-mac-updates-itself.md), [0054](0054-nova-on-the-phone.md)) · Asked for by the user in chat (the brain, the Pi and the PC each had their own update step, and he wanted one press)
 
 **Context.** Updating Nova meant running `update.sh` on the brain, then on the Pi, then `scripts/deploy_pc.sh` from CT 109, in that order, each by hand. The three could drift apart, and a satellite on different code from its brain can speak a different protocol. He wanted to press one button, or say one sentence, and have every machine end on the same commit, with nothing left dead if the new code won't start.
 
@@ -81,6 +81,8 @@
 - *Trying again (choice 7).* A version whose only fault was that it didn't reconnect is tried once more by itself, and one whose transfer was cut off isn't offered again for ten minutes, so it is no longer sent in full at every reconnect.
 - *The PC's helper killed part way.* It has a take-back now: the launcher finds the mark it left and puts the old code back as it next starts.
 - *What the page says.* A failed update names the step it failed at.
+
+**Since** (25 December 2026). [0054](0054-nova-on-the-phone.md): an Android phone's app is the one thing the press doesn't update, as Android asks the phone's owner about every app. Nova says when there is a new one, and the page links to it.
 
 ## Hand checks
 

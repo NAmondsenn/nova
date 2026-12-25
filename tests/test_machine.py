@@ -49,8 +49,12 @@ def test_other_linux_is_linux(monkeypatch, no_model_file):
     assert machine.machine_kind() == "linux"
 
 
-def test_the_kinds_are_the_four_the_protocol_names():
-    assert machine.MACHINES == ("pi", "pc", "mac", "linux")
+def test_the_kinds_are_the_five_the_protocol_names():
+    assert machine.MACHINES == ("pi", "pc", "mac", "linux", "phone")
+
+
+def test_a_phone_is_a_kind_of_machine():
+    assert "phone" in machine.MACHINES
 
 
 def test_downloads_on_macos_is_home_downloads(monkeypatch, tmp_path):

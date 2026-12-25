@@ -61,6 +61,7 @@ from voice_assistant.journeys import JourneyWatcher
 from voice_assistant.listening import Listening
 from voice_assistant.wrapped import WrappedStore, WrappedWatcher
 from voice_assistant.media_watch import MediaWatcher
+from voice_assistant.music import PHONE_MUSIC
 from voice_assistant.music_device import MusicDevice
 from voice_assistant.music_search import Board, MusicSearch
 from voice_assistant.navidrome import NavidromeLibrary, normalise
@@ -661,6 +662,16 @@ def test_find_satellite_ambiguous_among_three_says_which(named, passwords):
     assert named.find_satellite("computer") == (None, "Which one: the PC, the Mac or Study PC?")
 
 
+def test_a_phone_is_a_satellite_but_not_a_computer(named, passwords):
+    passwords.add("phone", "the-phones-password")
+    # From when it was added, with its app yet to connect and say what it is.
+    assert named.names_satellite("my phone") and not named.names_computer("my phone")
+    named.rooms.seen("phone", True, "phone")
+    assert named.names_satellite("my phone") and not named.names_computer("my phone")
+    assert named.names_computer("the PC") and named.names_computer("the computer")
+    assert not named.names_computer("the kitchen")
+
+
 def test_find_satellite_none_lists_them(named, passwords):
     passwords.remove("mac")
     assert named.find_satellite("the phone") == (None, "You don't have a satellite called the phone. There's the Pi and the PC.")
@@ -1093,6 +1104,18 @@ class Moving:
 def moving(named):
     """The Pi (bedroom), the PC and the Mac of `named`, with sessions added as each test says."""
     return Moving(named)
+
+
+@pytest.mark.parametrize("connected", [True, False])
+def test_music_moved_to_a_phone_says_it_cant_play_there_and_stays_playing(moving, passwords, connected):
+    passwords.add("phone", "the-phones-password")
+    moving.brain.rooms.seen("phone", True, "phone")
+    playing = moving.add("bedroom", music=True, playing=True)
+    if connected:
+        moving.add("phone")
+    assert moving.brain.move_music("bedroom", "my phone") == {"success": False, "message": PHONE_MUSIC}
+    # Nothing was paused, handed over or looked for: it goes on playing where it is.
+    assert moving.moved() == [] and playing.playing
 
 
 def test_move_from_the_satellite_spoken_to(moving):
@@ -2389,6 +2412,99 @@ def test_a_satellite_which_says_nothing_of_while_it_was_away_is_let_go_to_say_it
     brain.clock._tick(time.time())
     assert "bedroom" not in brain._caught_up
     assert len(brain.clock._missed) == 1
+
+
+def test_a_ring_stopped_on_a_connected_satellite_stops_here_too(brain, connect):
+    # Stop on the phone's notification, while the brain rings the timer there. What was dismissed
+    # was read only as a satellite connected, so the phone had to drop the link for the brain to
+    # hear of it, and any conversation going on there with it.
+    #
+    # The thread sending copies is held up, as by a satellite which has stalled, so the copy which
+    # comes is the one sent before it's told it's settled.
+    brain._send_alarms = lambda: None
+    serving(brain)
+    brain.clock.set_timer(60, satellite="bedroom")
+    brain.clock.set_timer(600, satellite="bedroom")
+    satellite = connect(brain)
+    session = connected(brain)
+    brain.clock._tick(time.time() + 61)
+    stopped, later = [entry["id"] for entry in brain.clock.copy_for("bedroom")]
+    # Asked all the while the sound plays, so this is what stops it part way through.
+    still_wanted = session.still_wanted[-1]
+    assert still_wanted()
+
+    satellite.say("away", rang=[], dismissed=[stopped], ringing=[])
+    assert wait_for(lambda: len(satellite.messages("away_settled")) == 2)
+    assert not still_wanted() and not brain.clock.is_ringing()
+    assert [message["type"] for message, _ in satellite.received][-2:] == ["alarms", "away_settled"]
+    assert [entry["id"] for entry in satellite.copy()] == [later]
+    # On the connection there was.
+    assert brain.session_for("bedroom") is session and not satellite.gone.is_set()
+
+
+def test_a_dismissal_the_brain_has_already_or_knows_nothing_of_is_settled_all_the_same(brain, connect):
+    # The phone waits to be told, and connects again if it isn't. The first comes before the
+    # brain has caught the satellite up.
+    brain.clock.set_timer(600, satellite="bedroom")
+    brain.clock.set_timer(900, satellite="bedroom")
+    dismissed, kept = [entry["id"] for entry in brain.clock.copy_for("bedroom")]
+    serving(brain)
+    satellite = connect(brain)
+    for ids in ([dismissed], [dismissed], ["timer-9@1700000000"], []):
+        satellite.say("away", rang=[], dismissed=ids, ringing=[])
+
+    assert wait_for(lambda: len(satellite.messages("away_settled")) == 5)
+    assert [entry["id"] for entry in brain.clock.copy_for("bedroom")] == [kept]
+
+
+def test_dismissals_told_close_together_are_taken_in_order_and_hold_nothing_else_up(brain, connect, monkeypatch):
+    serving(brain)
+    satellite = connect(brain)
+    connected(brain)
+    taken, slow = [], threading.Event()
+
+    def applying(name, rang, dismissed, ringing=()):
+        # Held up by the clock's lock or the disk.
+        slow.wait(5)
+        taken.append(dismissed)
+
+    monkeypatch.setattr(brain.clock, "apply_away", applying)
+    told = [[f"timer-{number}@1700000000"] for number in range(1, 4)]
+    for ids in told:
+        satellite.say("away", rang=[], dismissed=ids, ringing=[])
+    # What the satellite says is still read, or it would take the brain for gone.
+    satellite.say("ping")
+    assert wait_for(lambda: satellite.messages("pong"))
+    assert taken == []
+
+    slow.set()
+    assert wait_for(lambda: len(satellite.messages("away_settled")) == 4)
+    assert taken == told
+
+
+def test_a_ring_stopped_on_a_connected_satellite_isnt_settled_until_its_saved(brain, connect, monkeypatch):
+    serving(brain)
+    brain.clock.set_timer(60, satellite="bedroom")
+    satellite = connect(brain)
+    connected(brain)
+    brain.clock._tick(time.time() + 61)
+    timer = brain.clock.copy_for("bedroom")[0]["id"]
+    save_json = clock_module.storage.save_json
+
+    def full(path, data):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(clock_module.storage, "save_json", full)
+    satellite.say("away", rang=[], dismissed=[timer], ringing=[])
+    # It stops all the same, and the satellite keeps its connection and what it said.
+    assert wait_for(lambda: not brain.clock.is_ringing())
+    monkeypatch.setattr(clock_module.storage, "save_json", save_json)
+    satellite.say("away", rang=[], dismissed=[timer], ringing=[])
+    assert wait_for(lambda: len(satellite.messages("away_settled")) == 2)
+    # Taken in order, so the first would have been answered by now.
+    satellite.say("ping")
+    assert wait_for(lambda: satellite.messages("pong"))
+    assert len(satellite.messages("away_settled")) == 2 and not satellite.gone.is_set()
 
 
 def _real_sessions(monkeypatch):
@@ -5580,6 +5696,10 @@ def test_the_brain_makes_the_approvals_and_keeps_them_in_its_data(brain):
     assert brain.approvals._approvers == brain._approvers and brain.approvals._say == brain._say_approval_outcome
     assert brain.approvals._guards == brain._approver_kept
     assert brain.approvals._spoken == brain.spoken_name
+    # As the setting is now, for a passkey added at the password address.
+    assert brain.approvals._opens("https://nova.example.com") is False
+    brain.config.apply({("settings_page", "proxy_everything"): True})
+    assert brain.approvals._opens("https://nova.example.com") is True
 
 
 def test_the_approvals_settings_are_its_own(make_brain):
@@ -5804,6 +5924,24 @@ def test_at_home_the_mac_rings_on_the_rooms_always_on_satellite(named, connect):
     assert named.ring_on("mac") == "bedroom"
 
 
+def test_a_timer_set_at_a_phone_at_home_rings_on_the_pi_and_away_on_the_phone(named, connect, passwords):
+    # 0041's rule for a computer pressed to talk, which the phone is too: it is held in a pocket, not on a wall.
+    passwords.add("phone", "the-phones-password")
+    named.rooms.set_area("bedroom", "Bedroom")
+    named.rooms.set_area("phone", "Bedroom")
+    serving(named)
+    connect(named, "bedroom", BEDROOM)
+    phone = connect(named, "phone", "the-phones-password", push_to_talk=True, machine="phone")
+    session = connected(named, "phone")
+    connected(named, "bedroom")
+    phone.say("at_home", home=True)
+    assert wait_for(lambda: session.satellite.away is False)
+    assert named.rooms.machine("phone") == "phone"
+    assert named.ring_on("phone") == "bedroom"
+    session.satellite.away = True
+    assert named.ring_on("phone") == "phone"
+
+
 def test_a_satellite_not_connected_or_put_in_by_hand_is_at_home(named):
     assert named.away("mac") is False
     put_in_session(named, "pc")
@@ -5863,6 +6001,19 @@ def test_a_satellite_behind_is_sent_the_brains_commit_as_it_connects(make_brain,
         assert offer["proof"] == protocol.update_proof(BEDROOM, *satellite.nonces, commits[1], "zip", archive)
     finally:
         satellite.go()
+
+
+def test_a_phone_behind_is_known_to_the_update_and_its_link_comes_from_the_settings(make_brain, passwords):
+    brain = make_brain(settings_page={"repository": "https://github.com/example/nova"})
+    brain.updates.newest_app = 2
+    assert brain.updates.phone_app() == {
+        "newest": 2, "get": "https://github.com/example/nova/releases/download/phone-2/nova-phone.apk"}
+    hello = {"hostname": "a-phone", "sample_rate": 48000, "unclean": False, "machine": "phone", "app": 1}
+    brain.updates.seen(RemoteSatellite(SimpleNamespace(), {"name": "phone", **hello}))
+    # One no longer let in is no phone of his.
+    assert brain.update._phone_behind() is False
+    passwords.add("phone", "the-phones-password")
+    assert brain.update._phone_behind() is True
 
 
 # The brain's own update - see brain_update.py

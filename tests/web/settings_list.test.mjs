@@ -682,6 +682,9 @@ test("the updates line says how many machines are behind, or what needs him", ()
   // In the row's own words for it, "set it up again once".
   assert.equal(said("updates", machines("current", "old")), "1 to set up again");
   assert.equal(said("updates", machines("behind", "old", "old")), "1 behind, 2 to set up again");
+  // A phone's app is his to install, so with one waiting it isn't "All up to date".
+  assert.deepEqual(line("updates", machines("current", "new_app")), { text: "1 new app", warn: false });
+  assert.equal(said("updates", machines("behind", "new_app", "new_app")), "1 behind, 2 new apps");
 });
 
 test("a machine whose update failed or needs him is flagged, the brain as well as a satellite", () => {

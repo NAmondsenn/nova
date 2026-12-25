@@ -1,0 +1,253 @@
+# Builds the phone's app, which is in android/, and runs its tests, on GitHub's machine: the
+# one place it is ever built, as nothing else of Nova's needs Java or Android's tools.
+#
+# It runs when a file the app is made of or held to changes: its own, the sounds it plays, and
+# the examples of what it and the brain say to each other, which checks.yml holds the brain to.
+# What that builds is only to see that it can be, and is kept nowhere. It is signed as well, by the
+# very commands a release is signed with, but with a key made for it alone and thrown away: the real
+# one can't be made again if something is found wrong on the day.
+#
+# Started by hand on main, it then makes a release as well: the app signed, under the tag phone- and
+# the number in android/app.properties. That is the release job, the one job here whose token may
+# write and the one which is given a secret. The two there are, the key the app is signed with and
+# its password, are kept in the environment phone-app in the repository's settings, which GitHub opens
+# only to a job which names it, on main, and only once its reviewer has approved that run. A phone
+# takes an update only from the key its app was signed with, and takes any from that. So one step
+# alone is given the two, with Gradle's work over, and nothing prints them.
+#
+# When to start it is in docs/release-checklist.md, under Releasing: before Update Nova.
+#
+# Nova is never started. The only action is checks.yml's own checkout at its pin, nothing is cached,
+# and Gradle is fetched from its makers and held to its checksum.
+name: Phone app
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "android/**"
+      - "sounds/**"
+      - tests/fixtures/protocol_examples.json
+      - .github/workflows/phone-app.yml
+  # The same list.
+  pull_request:
+    paths:
+      - "android/**"
+      - "sounds/**"
+      - tests/fixtures/protocol_examples.json
+      - .github/workflows/phone-app.yml
+  # By hand, for a release of the app: it asks for nothing, as the number is in the code.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: android
+    env: &gradle
+      GRADLE: "9.9.4"
+      GRADLE_SHA: b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b
+    steps:
+      - &checkout
+        uses: actions/checkout@v7
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+
+      - &fetch
+        name: Fetch Gradle, and check it is the one meant
+        timeout-minutes: 5
+        run: |
+          mkdir -p build
+          curl -fsSL -o build/gradle.zip "https://services.gradle.org/distributions/gradle-$GRADLE-bin.zip"
+          echo "$GRADLE_SHA  build/gradle.zip" | sha256sum -c
+          unzip -q build/gradle.zip -d build
+
+      # The release is built too, with no signature as there is no key here, so that what would keep one
+      # from being made is found at a push.
+      - name: Test and build
+        timeout-minutes: 20
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          "build/gradle-$GRADLE/bin/gradle" --no-daemon --console=plain testDebugUnitTest assembleDebug assembleRelease 2>&1 | tee build/log.txt
+
+      # Masked, or the log would show both as the next step is given them.
+      - name: Make a key for this build alone
+        id: throwaway
+        timeout-minutes: 2
+        run: |
+          made=$(bash make_key.sh "$RUNNER_TEMP/throwaway")
+          echo "::notice title=A key for this build alone::$made"
+          key=$(cat "$RUNNER_TEMP/throwaway/PHONE_KEY.txt")
+          password=$(cat "$RUNNER_TEMP/throwaway/password")
+          printf '::add-mask::%s\n' "$key" "$password"
+          printf '%s\n' "key=$key" "password=$password" >> "$GITHUB_OUTPUT"
+
+      # The release job signs with these same commands, and there they are given the real key. They run only
+      # Android's own tools. Gradle has aligned the app already, which is only checked here. Which kinds of
+      # signature it needs, apksigner knows from the oldest Android the app runs on. The fourth kind is a file
+      # of its own, and no use to a phone which fetches the app from a link.
+      - name: Sign the app as a release is, and check the signature
+        timeout-minutes: 3
+        env:
+          PHONE_KEY: ${{ steps.throwaway.outputs.key }}
+          PHONE_KEY_PASSWORD: ${{ steps.throwaway.outputs.password }}
+        run: &sign |
+          umask 077
+          if ! printf '%s' "$PHONE_KEY" | base64 -d > "$RUNNER_TEMP/nova-phone.p12"; then
+              echo "::error::PHONE_KEY isn't the key's file in base64, so the app can't be signed and no release was made"
+              exit 1
+          fi
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          tools=$(printf '%s\n' "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/nova-phone.p12" --ks-type PKCS12 --ks-key-alias nova-phone \
+              --ks-pass env:PHONE_KEY_PASSWORD --key-pass env:PHONE_KEY_PASSWORD --v4-signing-enabled false \
+              --out "$RUNNER_TEMP/nova-phone.apk" app/build/outputs/apk/release/app-release-unsigned.apk
+          signed=$("$tools/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/nova-phone.apk")
+          "$tools/zipalign" -c -P 16 4 "$RUNNER_TEMP/nova-phone.apk"
+          echo "::notice title=The app is signed::${signed//$'\n'/%0A}"
+
+      # A job's log can be read only by someone signed in to GitHub, and its notices by anyone, so
+      # they say what failed and how much was tested. GitHub shows ten errors of a step at most.
+      - name: What failed, and how much was tested
+        if: always()
+        timeout-minutes: 5
+        run: |
+          python3 -I - <<'PY'
+          import glob
+          import os
+          import re
+          import xml.etree.ElementTree as ElementTree
+
+          ran = failed = skipped = examples = 0
+          errors = []
+          for path in sorted(glob.glob("app/build/test-results/testDebugUnitTest/*.xml")):
+              suite = ElementTree.parse(path).getroot()
+              for test in suite.iter("testcase"):
+                  if test.find("skipped") is not None:
+                      skipped += 1
+                      continue
+                  ran += 1
+                  why = test.find("failure")
+                  if why is not None:
+                      failed += 1
+                      first = "\n".join((why.text or "").splitlines()[:6])
+                      errors.append(("A test failed", f"{test.get('classname')}: {test.get('name')}\n{first}"))
+              said = suite.findtext("system-out") or ""
+              examples += sum(int(count) for count in re.findall(r"^Examples read: (\d+)$", said, re.M))
+
+          log = ""
+          if os.path.exists("build/log.txt"):
+              with open("build/log.txt", encoding="utf-8", errors="replace") as file:
+                  log = file.read()
+          errors += [("The app didn't compile", line) for line in log.splitlines() if line.startswith("e: ")]
+          # Any other fault is Gradle's own to say, and is only worth it when nothing above says more.
+          wrong = re.search(r"^\* What went wrong:\n(.*?)\s*^\* ", log, re.M | re.S)
+          if wrong and not errors:
+              errors.append(("The build failed", wrong.group(1)))
+
+          for title, text in errors[:9]:
+              # On one line, with the marks GitHub reads in a notice written as it wants them.
+              text = text[:1000].replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              print(f"::error title={title}::{text}")
+          print(f"::notice title=The phone's tests::{ran} ran, {failed} failed, {skipped} skipped. "
+                f"Examples read: {examples}.")
+          PY
+
+  release:
+    needs: build
+    # Never at a push or for a pull request, and from no other branch. A changed copy of this file could
+    # say otherwise, but not get round the environment's own rules, which are in the settings.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: phone-app
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+        working-directory: android
+    env: *gradle
+    steps:
+      # Before anything else, and with only whether there is each, not what it is.
+      - name: The key and its password are there
+        timeout-minutes: 1
+        working-directory: .
+        env:
+          HAS_KEY: ${{ secrets.PHONE_KEY != '' }}
+          HAS_PASSWORD: ${{ secrets.PHONE_KEY_PASSWORD != '' }}
+        run: |
+          missing=""
+          if [ "$HAS_KEY" != true ]; then missing="PHONE_KEY"; fi
+          if [ "$HAS_PASSWORD" != true ]; then missing="${missing:+$missing and }PHONE_KEY_PASSWORD"; fi
+          if [ -n "$missing" ]; then
+              echo "::error::The environment phone-app has no secret $missing, so the app can't be signed and no release was made"
+              exit 1
+          fi
+
+      - *checkout
+
+      - name: The number is one with no release yet
+        id: number
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          number=$(sed -n 's/^number=//p' app.properties)
+          if ! [[ "$number" =~ ^[1-9][0-9]{0,8}$ ]]; then
+              echo "::error::android/app.properties has no number of the app's in it, so no release was made"
+              exit 1
+          fi
+          # All tags which begin with it, which is none for a new one: a question which failed is no answer.
+          tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/phone-$number" --jq '.[].ref')
+          if grep -qxF "refs/tags/phone-$number" <<< "$tags"; then
+              echo "::error::There is a release or a tag phone-$number already, so nothing was made: raise the number in android/app.properties"
+              exit 1
+          fi
+          echo "tag=phone-$number" >> "$GITHUB_OUTPUT"
+
+      - *fetch
+
+      # With no key on the machine yet, as Gradle runs whatever its plugins and the app's libraries bring.
+      - name: Build the app, without a signature
+        timeout-minutes: 15
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          "build/gradle-$GRADLE/bin/gradle" --no-daemon --console=plain assembleRelease
+
+      # The one step which is given the key and its password. Its commands are above, in the build job, and
+      # not in a file, which Gradle could have changed by now.
+      - name: Sign the app, and check the signature
+        timeout-minutes: 3
+        env:
+          PHONE_KEY: ${{ secrets.PHONE_KEY }}
+          PHONE_KEY_PASSWORD: ${{ secrets.PHONE_KEY_PASSWORD }}
+        run: *sign
+
+      # Before the app goes anywhere, and whatever became of the signing.
+      - name: Delete the key's file
+        if: always()
+        timeout-minutes: 1
+        working-directory: .
+        run: rm -f "$RUNNER_TEMP/nova-phone.p12"
+
+      # Never the newest release of the repository, which is Nova's own.
+      - name: Make the release
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.number.outputs.tag }}
+        run: |
+          notes="Nova's app for Android phones, which the app and Nova's settings page link to while a phone has an older one."
+          notes+=" Nova's own releases are the ones whose tags start with v, such as v1.0.0."
+          gh release create "$TAG" "$RUNNER_TEMP/nova-phone.apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --prerelease --latest=false --title "Phone app ${TAG#phone-}" --notes "$notes"

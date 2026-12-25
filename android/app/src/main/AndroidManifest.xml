@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- To tell Bluetooth headphones from a car or a speaker, which Android gives the same type. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- To go on talking with the phone locked. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+
+    <!-- To see whether the phone is at home, and when it changes network. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- To ring timers and alarms on time without the brain, with the app closed and after a restart of the phone. -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Nothing of it is backed up: the password's key never leaves the phone, and its alarms are its own. -->
+    <application android:name=".NovaApp" android:label="Nova" android:icon="@mipmap/icon" android:theme="@style/Nova"
+        android:allowBackup="false" android:dataExtractionRules="@xml/extraction_rules">
+        <!-- The settings page is drawn by Android's own web view, which is Google's. By itself it has Google check
+             the addresses it opens, and tells Google how it is used. Only Nova's own page is ever opened there. -->
+        <meta-data android:name="android.webkit.WebView.EnableSafeBrowsing" android:value="false" />
+        <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
+
+        <!-- Opened from a notification, the screen which is there comes back. Turned or resized it isn't made
+             anew, so that the orb goes on as it was. The keyboard is only there once a box is pressed. -->
+        <activity android:name=".screen.MainActivity" android:exported="true" android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
+            android:windowSoftInputMode="stateHidden|adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Only the app itself can open it, as whoever does says where the page is. Turned, or as a keyboard comes
+             or the phone goes dark, it isn't made anew either: the page would be loaded again, and lose what is
+             typed in it. On Android 15 the screen only hears of the back key if that is asked for here. -->
+        <activity android:name=".screen.SettingsActivity" android:exported="false" android:label="Settings"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode"
+            android:windowSoftInputMode="adjustResize" android:enableOnBackInvokedCallback="true" />
+
+        <service android:name=".talk.TalkService" android:exported="false" android:foregroundServiceType="microphone" />
+        <receiver android:name=".talk.TalkReceiver" android:exported="false" />
+
+        <!-- These two alone run before the phone's first unlock since it was turned on, so that a phone which
+             restarts in the night still rings in the morning. The type is one Android keeps for a few kinds of
+             app, of which one is those with exact alarms to ring. -->
+        <service android:name=".alarms.RingService" android:exported="false" android:foregroundServiceType="systemExempted"
+            android:directBootAware="true" />
+
+        <!-- Of a restart Android tells it twice: at once, and after that unlock. -->
+        <receiver android:name=".alarms.RingReceiver" android:exported="false" android:directBootAware="true">
+            <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

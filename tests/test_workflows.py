@@ -7,19 +7,25 @@ real paths, so that a script renamed or a check dropped is found by the suite an
 on GitHub after a push.
 """
 
+import base64
 import fnmatch
+import hashlib
 import os
 import re
+import shutil
+import ssl
 import subprocess
 from pathlib import Path
 
 import yaml
 
+from voice_assistant import phone_app
+
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = ROOT / ".github" / "workflows"
 # Every workflow there is, each known by this test, so a new one is never let in unread.
-KNOWN = {"checks.yml", "installers.yml", "bare-brain.yml", "release.yml"}
-# The workflows written for the installers and the release: held to more than checks.yml is.
+KNOWN = {"checks.yml", "installers.yml", "bare-brain.yml", "phone-app.yml", "release.yml"}
+# The workflows written for the installers, the phone and the release: held to more than checks.yml is.
 NEW = KNOWN - {"checks.yml"}
 
 
@@ -78,31 +84,45 @@ def test_no_workflow_starts_from_a_forks_pull_request_with_this_repositorys_toke
         assert "pull_request_target" not in triggers and "workflow_run" not in triggers, name
 
 
-# The one job whose token may write: it makes a release, and nothing else.
-WRITER = ("release.yml", "publish")
+# The jobs whose token may write, each of which makes a release and nothing else: Nova's own, and that of
+# the phone's app.
+RELEASE, PHONE_RELEASE = ("release.yml", "publish"), ("phone-app.yml", "release")
+WRITERS = {RELEASE, PHONE_RELEASE}
 
 
-def test_no_job_uses_a_secret_and_only_the_release_is_given_its_token():
-    for name in KNOWN:
-        assert not re.search(r"\bsecrets\b", (WORKFLOWS / name).read_text()), name
+def test_only_the_release_of_the_phones_app_is_given_a_secret_and_only_its_two():
+    # The key the app is signed with and its password. Each is named whole and by itself, as anything else
+    # which says "secrets" (all of them as JSON, a name made up at run time, inherit) could hand over more.
     for name, job_name, found in jobs():
-        if (name, job_name) != WRITER:
+        said = yaml.safe_dump(found, width=10_000)
+        if (name, job_name) == PHONE_RELEASE:
+            named = re.findall(r"\bsecrets\b(?:\.(\w+))?", said)
+            assert set(named) == {"PHONE_KEY", "PHONE_KEY_PASSWORD"}
+        else:
+            assert "secrets" not in said, f"{name} {job_name}"
+    for name in KNOWN:
+        assert "secrets" not in yaml.safe_dump({key: value for key, value in load(name).items() if key != "jobs"}), name
+
+
+def test_only_the_releases_are_given_their_token():
+    for name, job_name, found in jobs():
+        if (name, job_name) not in WRITERS:
             assert "github.token" not in yaml.safe_dump(found), f"{name} {job_name}"
     for name in KNOWN:
         outside = {key: value for key, value in load(name).items() if key != "jobs"}
         assert "github.token" not in yaml.safe_dump(outside), name
-    assert job(*WRITER)["steps"][0]["env"]["GH_TOKEN"] == "${{ github.token }}"
+    assert job(*RELEASE)["steps"][0]["env"]["GH_TOKEN"] == "${{ github.token }}"
 
 
-def test_every_job_says_what_its_token_may_do_and_only_the_release_may_write():
+def test_every_job_says_what_its_token_may_do_and_only_the_releases_may_write():
     for name, job_name, found in jobs(NEW):
         assert found.get("permissions") is not None, f"{name} {job_name} says nothing of its token"
     for name in KNOWN:
         assert load(name).get("permissions") == {"contents": "read"}, name
     writers = {(name, job_name) for name, job_name, found in jobs()
                for value in (found.get("permissions") or {}).values() if value == "write"}
-    assert writers == {WRITER}
-    assert job(*WRITER)["permissions"] == {"contents": "write"}
+    assert writers == WRITERS
+    assert all(job(*writer)["permissions"] == {"contents": "write"} for writer in WRITERS)
 
 
 def test_every_action_is_one_checks_yml_already_runs_at_its_own_pin():
@@ -477,6 +497,360 @@ def test_on_debian_12_the_brains_setup_stops_with_its_python_sentence():
 def test_without_systemd_the_brains_setup_stops_with_its_sentence_unless_told_no_service():
     _refusal("no-systemd-refused", "debian:13", "bash /home/nova/nova/setup.sh --brain --yes",
              "The brain runs as a systemd service, and systemd isn't running this machine")
+
+
+# The phone's app.
+
+def test_the_phones_app_is_built_when_a_file_it_is_made_of_or_held_to_changes():
+    triggers = load("phone-app.yml")["on"]
+    paths = triggers["push"]["paths"]
+    # On any branch, but not for a tag, which a release of Nova itself is. By hand it asks for nothing.
+    assert triggers == {"push": {"branches": ["**"], "paths": paths}, "pull_request": {"paths": paths},
+                        "workflow_dispatch": None}
+    assert set(paths) == {"android/**", "sounds/**", "tests/fixtures/protocol_examples.json",
+                          ".github/workflows/phone-app.yml"}
+    for held_to in ("tests/fixtures/protocol_examples.json", "android/app/build.gradle.kts", "sounds/listening.wav"):
+        assert (ROOT / held_to).is_file()
+
+
+def test_the_phones_app_is_tested_and_built_by_a_gradle_checked_before_it_is_opened():
+    found = job("phone-app.yml", "build")
+    assert found["runs-on"] == "ubuntu-latest" and re.fullmatch(r"[0-9a-f]{64}", found["env"]["GRADLE_SHA"])
+    fetch = step(found, "Fetch Gradle, and check it is the one meant")["run"]
+    assert fetch.index("curl -fsSL") < fetch.index('echo "$GRADLE_SHA  build/gradle.zip" | sha256sum -c') < fetch.index("unzip")
+    # The release is built at every push as well, unsigned, so that it isn't first tried as one is made.
+    assert " testDebugUnitTest assembleDebug assembleRelease " in step(found, "Test and build")["run"]
+    # GitHub's bash has pipefail only when it is asked for by name: without it, a build which failed
+    # into tee would pass.
+    assert found["defaults"]["run"] == {"shell": "bash", "working-directory": "android"}
+    # The app is kept nowhere: nothing but the checkout is an action, and nothing is sent anywhere.
+    assert all(action.startswith("actions/checkout@") for action in actions_of("phone-app.yml"))
+    assert not re.search(r"\bgh |upload|\bgit ", runs(found))
+
+
+def _phones_notices(folder, results="", log=None):
+    """What the phone's last step says for a test's results, as Gradle writes them, and the build's log."""
+    tested = folder / "app/build/test-results/testDebugUnitTest"
+    tested.mkdir(parents=True, exist_ok=True)
+    (tested / "TEST-nova.phone.link.ProtocolTest.xml").write_text(
+        f'<?xml version="1.0" encoding="UTF-8"?>\n<testsuite name="nova.phone.link.ProtocolTest">{results}</testsuite>')
+    if log is not None:
+        (folder / "build").mkdir(exist_ok=True)
+        (folder / "build/log.txt").write_text(log)
+    last = steps(job("phone-app.yml", "build"))[-1]
+    # Whatever came before it, as a build which failed is when it is wanted.
+    assert last["if"] == "always()"
+    ran = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", last["run"]], cwd=folder,
+                         env={"PATH": os.environ["PATH"]}, capture_output=True, text=True, timeout=30)
+    assert ran.returncode == 0, ran.stderr
+    return ran.stdout.splitlines()
+
+
+def test_what_failed_in_the_phones_app_and_how_much_was_tested_is_said_where_anyone_can_read_it(tmp_path):
+    test = '<testcase name="{}" classname="nova.phone.link.ProtocolTest" time="0.1">{}</testcase>'
+    broken = '<failure message="m" type="t">java.lang.AssertionError: 50% off\n\tat one\n\tat two\n\tat 3\n\tat 4\n\tat 5\n\tat 6</failure>'
+    results = (test.format("it works", "") + test.format("it's broken", broken) + test.format("not today", "<skipped/>")
+               + "<system-out><![CDATA[Examples read: 25\nExamples read: 16\n]]></system-out>")
+    failed = "\n* What went wrong:\nExecution failed for task ':app:testDebugUnitTest'.\n\n* Try:\n> Run with --info\n"
+    assert _phones_notices(tmp_path, results, failed) == [
+        "::error title=A test failed::nova.phone.link.ProtocolTest: it's broken%0A"
+        "java.lang.AssertionError: 50%25 off%0A\tat one%0A\tat two%0A\tat 3%0A\tat 4%0A\tat 5",
+        "::notice title=The phone's tests::2 ran, 1 failed, 1 skipped. Examples read: 41."]
+
+
+def test_the_phones_compile_errors_are_said_nine_at_most_and_gradles_own_fault_only_alone(tmp_path):
+    none = "::notice title=The phone's tests::0 ran, 0 failed, 0 skipped. Examples read: 0."
+    wrong = "* What went wrong:\nSDK location not found.\n\nDefine it.\n\n* Try:\n> Run with --info\n"
+    assert _phones_notices(tmp_path, log=wrong) == [
+        "::error title=The build failed::SDK location not found.%0A%0ADefine it.", none]
+    lines = [f"e: file:///nova/android/ProtocolTest.kt:{line}:9 Unresolved reference 'Protocol'." for line in range(12)]
+    assert _phones_notices(tmp_path, log="\n".join(["> Task :app:compile", "w: a warning", *lines, "", wrong])) == [
+        *(f"::error title=The app didn't compile::{line}" for line in lines[:9]), none]
+    # Nor does it fail by itself when nothing was ever built.
+    (tmp_path / "build/log.txt").unlink()
+    assert _phones_notices(tmp_path) == [none]
+
+
+# The release of the phone's app. Nobody can start it before its key is there, so what can be is run here,
+# with a stand-in for GitHub's own gh.
+
+def _run(command, folder, **env):
+    """Runs a step's command as GitHub's bash does, in a folder of its own, giving what became of it."""
+    return subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", command], cwd=folder,
+                          env={"PATH": f"{folder}:{os.environ['PATH']}", "RUNNER_TEMP": str(folder),
+                               "GITHUB_REPOSITORY": "example/nova", "GITHUB_OUTPUT": str(folder / "output"), **env},
+                          capture_output=True, text=True, timeout=120)
+
+
+def _stand_in(folder, name, script):
+    """A program of this name for _run to find first."""
+    (folder / name).write_text(f"#!/bin/bash\n{script}\n")
+    (folder / name).chmod(0o755)
+
+
+def test_the_app_is_released_only_by_hand_from_main_after_the_build_and_in_its_environment():
+    release = job(*PHONE_RELEASE)
+    assert release["needs"] == "build" and release["environment"] == "phone-app"
+    assert release["if"] == "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
+    # The environment is where the secrets are, so no other job may name it.
+    assert [(name, job_name) for name, job_name, found in jobs() if "environment" in found] == [PHONE_RELEASE]
+
+
+def test_every_command_of_the_phones_workflow_is_one_bash_can_read():
+    for _, job_name, found in jobs({"phone-app.yml"}):
+        for one in steps(found):
+            if "run" in one:
+                ran = subprocess.run(["bash", "-n", "-c", one["run"]], capture_output=True, text=True, timeout=30)
+                assert ran.returncode == 0, f"{job_name}: {one.get('name')}: {ran.stderr}"
+
+
+def test_no_gradle_runs_once_the_apps_key_is_there_and_the_key_goes_before_the_release():
+    release = job(*PHONE_RELEASE)
+    build = job("phone-app.yml", "build")
+    assert [one.get("name", "checkout") for one in steps(release)] == [
+        "The key and its password are there", "checkout", "The number is one with no release yet",
+        "Fetch Gradle, and check it is the one meant", "Build the app, without a signature",
+        "Sign the app, and check the signature", "Delete the key's file", "Make the release"]
+    # The same Gradle, checked the same way, and nothing any other job could have left for it.
+    assert steps(release)[1] == steps(build)[0] and release["env"] == build["env"]
+    assert steps(release)[3] == step(build, "Fetch Gradle, and check it is the one meant")
+    # Gradle runs whatever its plugins and the app's libraries bring with them, so all of that is over
+    # before there is a key on the machine: the step which signs is the first the key's file is named in.
+    commands = [one.get("run", "") for one in steps(release)]
+    sign = [one.get("name") for one in steps(release)].index("Sign the app, and check the signature")
+    assert [place for place, command in enumerate(commands) if "gradle" in command.lower()] == [3, sign - 1]
+    assert [place for place, command in enumerate(commands) if "nova-phone.p12" in command] == [sign, sign + 1]
+    # Only the deletion goes on whatever came before it: a step which failed ends all the rest.
+    assert [one["name"] for one in steps(release) if "if" in one] == ["Delete the key's file"]
+    assert step(release, "Delete the key's file")["if"] == "always()"
+    assert not any("continue-on-error" in one for one in steps(release))
+
+
+def test_the_key_and_its_password_reach_only_the_step_which_signs():
+    release = job(*PHONE_RELEASE)
+    given = {one["name"]: one["env"] for one in steps(release) if "env" in one}
+    assert given == {
+        # Whether each is there, and not what it is.
+        "The key and its password are there": {"HAS_KEY": "${{ secrets.PHONE_KEY != '' }}",
+                                               "HAS_PASSWORD": "${{ secrets.PHONE_KEY_PASSWORD != '' }}"},
+        "The number is one with no release yet": {"GH_TOKEN": "${{ github.token }}"},
+        "Sign the app, and check the signature": {"PHONE_KEY": "${{ secrets.PHONE_KEY }}",
+                                                  "PHONE_KEY_PASSWORD": "${{ secrets.PHONE_KEY_PASSWORD }}"},
+        "Make the release": {"GH_TOKEN": "${{ github.token }}", "TAG": "${{ steps.number.outputs.tag }}"}}
+    # Nor is either said anywhere else in the job: in a command, in where one runs, in what an action is given.
+    others = [{key: value for key, value in one.items() if key != "env"} for one in steps(release)]
+    assert not re.search(r"secrets|github\.token", yaml.safe_dump({**release, "steps": others}, width=10_000))
+    # Neither is ever a part of a command's own words, which a list of what runs would show, but for bash's
+    # own printf, which isn't a program; and no command says what it runs.
+    assert [line.strip() for line in runs(release).splitlines() if "$PHONE_KEY" in line or "${PHONE_KEY" in line] == [
+        """if ! printf '%s' "$PHONE_KEY" | base64 -d > "$RUNNER_TEMP/nova-phone.p12"; then"""]
+    assert not re.search(r"set -\w*x|--debug|--info|--scan|--stacktrace", runs(release))
+    # Nor can it be given the key made for a build, which is on the other job's machine and handed to nobody.
+    assert "outputs" not in job("phone-app.yml", "build") and not re.search("throwaway|make_key", yaml.safe_dump(release))
+    # Gradle knows of no key at all, here or anywhere.
+    gradle = (ROOT / "android/app/build.gradle.kts").read_text()
+    assert not re.search(r"signing|getenv|PHONE_KEY", gradle)
+
+
+def test_without_its_secrets_the_apps_release_stops_at_once_and_says_which_is_missing(tmp_path):
+    first = steps(job(*PHONE_RELEASE))[0]
+    # Nothing has been fetched yet, so there is no android folder to be in.
+    assert first["working-directory"] == "."
+    for key, password, missing in (("false", "false", "PHONE_KEY and PHONE_KEY_PASSWORD"), ("false", "true", "PHONE_KEY"),
+                                   ("true", "false", "PHONE_KEY_PASSWORD"), ("", "", "PHONE_KEY and PHONE_KEY_PASSWORD")):
+        ran = _run(first["run"], tmp_path, HAS_KEY=key, HAS_PASSWORD=password)
+        assert ran.returncode == 1 and ran.stdout == (
+            f"::error::The environment phone-app has no secret {missing}, so the app can't be signed and no release was made\n")
+    assert _run(first["run"], tmp_path, HAS_KEY="true", HAS_PASSWORD="true").returncode == 0
+
+
+def test_the_apps_release_is_refused_for_a_number_which_has_one_or_is_none(tmp_path):
+    check = step(job(*PHONE_RELEASE), "The number is one with no release yet")
+
+    def number(text):
+        (tmp_path / "app.properties").write_text(f"# The number.\n{text}\n")
+
+    # As GitHub answers for all tags which begin with phone-1: phone-12 is another number's.
+    _stand_in(tmp_path, "gh", """echo "$*" >> asked; echo refs/tags/phone-12""")
+    number("number=1")
+    ran = _run(check["run"], tmp_path)
+    assert (ran.returncode, (tmp_path / "output").read_text()) == (0, "tag=phone-1\n"), ran.stderr
+    assert (tmp_path / "asked").read_text() == "api repos/example/nova/git/matching-refs/tags/phone-1 --jq .[].ref\n"
+    (tmp_path / "output").unlink()
+
+    number("number=12")
+    ran = _run(check["run"], tmp_path)
+    assert ran.returncode == 1 and "::error::There is a release or a tag phone-12 already" in ran.stdout
+    for wrong in ("", "number=", "number=0", "number=1.2", "number=1; id", "number=1\nnumber=2", "number=1234567890"):
+        number(wrong)
+        ran = _run(check["run"], tmp_path)
+        assert ran.returncode == 1 and "has no number of the app's in it" in ran.stdout, wrong
+    # A question which wasn't answered isn't an answer that there is none.
+    number("number=1")
+    _stand_in(tmp_path, "gh", "exit 1")
+    assert _run(check["run"], tmp_path).returncode != 0
+    assert not (tmp_path / "output").exists()
+
+
+def test_a_release_is_signed_by_commands_which_sign_every_build_with_a_key_of_its_own():
+    # The real key can't be made a second time, so nothing is tried first on the day there is one.
+    build = job("phone-app.yml", "build")
+    assert [one.get("name", "checkout") for one in steps(build)] == [
+        "checkout", "Fetch Gradle, and check it is the one meant", "Test and build", "Make a key for this build alone",
+        "Sign the app as a release is, and check the signature", "What failed, and how much was tested"]
+    signs = step(build, "Sign the app as a release is, and check the signature")
+    assert signs["run"] == step(job(*PHONE_RELEASE), "Sign the app, and check the signature")["run"]
+    assert signs["env"] == {"PHONE_KEY": "${{ steps.throwaway.outputs.key }}",
+                            "PHONE_KEY_PASSWORD": "${{ steps.throwaway.outputs.password }}"}
+    assert step(build, "Make a key for this build alone")["id"] == "throwaway"
+
+
+def test_the_apps_key_is_made_once_for_its_user_alone_and_never_said(tmp_path):
+    # By the step which makes one for a build, which runs the script the real one is made with.
+    shutil.copy(ROOT / "android/make_key.sh", tmp_path)
+    made = tmp_path / "throwaway"
+    ran = _run(step(job("phone-app.yml", "build"), "Make a key for this build alone")["run"], tmp_path)
+    assert ran.returncode == 0, ran.stderr
+    assert {path.name for path in made.iterdir()} == {"password", "nova-phone.p12", "PHONE_KEY.txt"}
+    assert [path.stat().st_mode & 0o777 for path in (made, *made.iterdir())] == [0o700, 0o600, 0o600, 0o600]
+    key, password = (made / "PHONE_KEY.txt").read_text(), (made / "password").read_text()
+    assert base64.b64decode(key, validate=True) == (made / "nova-phone.p12").read_bytes()
+    assert re.fullmatch("[0-9a-f]{48}", password)
+    # Hidden from the log before the next step is given them, which GitHub shows there.
+    said = ran.stdout.splitlines()
+    assert said[1:] == [f"::add-mask::{key}", f"::add-mask::{password}"]
+    assert (tmp_path / "output").read_text() == f"key={key}\npassword={password}\n"
+
+    def opened(*what):
+        """What openssl reads out of the key's file, with the password."""
+        return subprocess.run(["openssl", "pkcs12", "-in", made / "nova-phone.p12", "-passin", f"pass:{password}", *what],
+                              capture_output=True, text=True, check=True, timeout=30).stdout
+
+    # The name it is asked for by, and the digest said is of the certificate which goes with it.
+    assert "friendlyName: nova-phone" in opened("-nocerts", "-noenc")
+    der = ssl.PEM_cert_to_DER_cert(re.search("-----BEGIN.*?END CERTIFICATE-----", opened("-nokeys"), re.S)[0])
+    assert said[0] == ("::notice title=A key for this build alone::The certificate's SHA-256 digest: "
+                       + hashlib.sha256(der).hexdigest())
+
+    # Never made over the one there is.
+    script = ["bash", str(tmp_path / "make_key.sh")]
+    for given in ([str(made)], []):
+        ran = subprocess.run([*script, *given], cwd=tmp_path, capture_output=True, text=True, timeout=30)
+        assert ran.returncode != 0 and ran.stdout == ""
+    assert (made / "PHONE_KEY.txt").read_text() == key and (made / "password").read_text() == password
+
+
+def test_a_key_which_couldnt_be_made_is_never_taken_for_one(tmp_path):
+    real = shutil.which("openssl")
+    # Each of the things openssl is asked for in turn, failing after it has begun to answer. The key before it
+    # is a small one, as a whole one takes the Pi some seconds.
+    for place, asked in enumerate(("rand", "req", "-export", "-nokeys", "x509")):
+        _stand_in(tmp_path, "openssl", f'case " $* " in *" {asked} "*) echo part; touch ../{place}; exit 1;; esac\n'
+                                       f'exec {real} "${{@/rsa:4096/rsa:2048}}"')
+        ran = subprocess.run(["bash", str(ROOT / "android/make_key.sh"), str(tmp_path / f"key{place}")], cwd=tmp_path,
+                             env={"PATH": f"{tmp_path}:{os.environ['PATH']}"}, capture_output=True, text=True, timeout=30)
+        assert ran.returncode != 0 and "digest" not in ran.stdout and (tmp_path / str(place)).exists(), asked
+        # What there was of it is gone, so that nothing is left to be taken for a key or to be in the way.
+        assert not (tmp_path / f"key{place}").exists(), asked
+        assert f"so its folder was taken away again: {tmp_path}/key{place}" in ran.stderr, asked
+
+
+def test_a_key_is_never_made_where_git_could_take_it(tmp_path):
+    _stand_in(tmp_path, "openssl", "exit 1")
+    (tmp_path / "repo/.git").mkdir(parents=True)
+    (tmp_path / "repo/android").mkdir()
+    # A worktree of one has a file there, which says where the rest is.
+    (tmp_path / "worktree").mkdir()
+    (tmp_path / "worktree/.git").write_text("gitdir: elsewhere")
+    (tmp_path / "link").symlink_to("repo/android")
+    for place, given in ((".", "repo/key"), (".", "repo/android/key"), ("repo/android", "key"), (".", "worktree/key"),
+                         (".", "link/key"), (".", str(tmp_path / "repo/key/"))):
+        ran = subprocess.run(["bash", str(ROOT / "android/make_key.sh"), given], cwd=tmp_path / place,
+                             env={"PATH": f"{tmp_path}:{os.environ['PATH']}"}, capture_output=True, text=True, timeout=30)
+        assert ran.returncode == 1 and ran.stdout == "" and "is a git checkout" in ran.stderr, given
+        assert not (tmp_path / place / given).exists(), given
+
+
+def _android_tools(folder, apksigner):
+    """Android's tools as GitHub's machine has them, more than one of each, and the app as Gradle leaves it."""
+    for version in ("35.0.0", "36.1.0", "9.0.0"):
+        tools = folder / "sdk/build-tools" / version
+        tools.mkdir(parents=True)
+        _stand_in(tools, "apksigner", f'echo "{version} apksigner $*"\n{apksigner}')
+        _stand_in(tools, "zipalign", f'echo "{version} zipalign $*"')
+    built = folder / "app/build/outputs/apk/release"
+    built.mkdir(parents=True)
+    (built / "app-release-unsigned.apk").write_text("an app")
+    return {"ANDROID_HOME": str(folder / "sdk"), "JAVA_HOME_21_X64": "/java", "PHONE_KEY_PASSWORD": "a made-up one"}
+
+
+def test_the_app_is_signed_with_a_key_only_its_user_can_read_and_a_password_which_is_never_said(tmp_path):
+    release = job(*PHONE_RELEASE)
+    sign, delete = (step(release, title)["run"] for title in ("Sign the app, and check the signature", "Delete the key's file"))
+    # What it finds as it signs: the key's file, who may read it, and the password where it is told to look.
+    env = _android_tools(tmp_path, """if [ "$1" = sign ]; then
+        cp "$RUNNER_TEMP/nova-phone.p12" found; stat -c %a "$RUNNER_TEMP/nova-phone.p12" > mode
+        printf '%s' "$PHONE_KEY_PASSWORD" > password; echo signed > "$RUNNER_TEMP/nova-phone.apk"
+        else echo Verifies; fi""")
+    made_up = bytes(range(256)) * 20
+    key = tmp_path / "nova-phone.p12"
+    # As one line or as many, which is how it may have been pasted.
+    for encoded in (base64.b64encode(made_up).decode(), base64.encodebytes(made_up).decode()):
+        ran = _run(sign, tmp_path, PHONE_KEY=encoded, **env)
+        assert (ran.returncode, ran.stderr) == (0, "")
+        assert ran.stdout.splitlines() == [
+            f"36.1.0 apksigner sign --ks {key} --ks-type PKCS12 --ks-key-alias nova-phone"
+            " --ks-pass env:PHONE_KEY_PASSWORD --key-pass env:PHONE_KEY_PASSWORD --v4-signing-enabled false"
+            f" --out {tmp_path}/nova-phone.apk app/build/outputs/apk/release/app-release-unsigned.apk",
+            f"36.1.0 zipalign -c -P 16 4 {tmp_path}/nova-phone.apk",
+            # What it says of the signature, all of it on one line for GitHub, where anyone can read it.
+            "::notice title=The app is signed::"
+            f"36.1.0 apksigner verify --verbose --print-certs {tmp_path}/nova-phone.apk%0AVerifies"]
+        assert (tmp_path / "found").read_bytes() == made_up and (tmp_path / "mode").read_text() == "600\n"
+        assert (tmp_path / "password").read_text() == "a made-up one"
+        # Outside the checkout, and gone afterwards, whether or not the steps before were ever reached.
+        for _ in range(2):
+            assert _run(delete, tmp_path).returncode == 0 and not key.exists()
+
+
+def test_an_app_which_wasnt_signed_is_never_released(tmp_path):
+    sign = step(job(*PHONE_RELEASE), "Sign the app, and check the signature")["run"]
+    env = _android_tools(tmp_path, '[ "$1" != "$FAULT" ]')
+    ran = _run(sign, tmp_path, PHONE_KEY="not base64!", **env)
+    assert ran.returncode == 1 and "::error::PHONE_KEY isn't the key's file in base64" in ran.stdout
+    assert "apksigner" not in ran.stdout
+    key = base64.b64encode(b"a key").decode()
+    # A wrong password, say, and a signature a phone wouldn't take: each ends the step, and with it the job.
+    for fault in ("sign", "verify"):
+        ran = _run(sign, tmp_path, PHONE_KEY=key, FAULT=fault, **env)
+        assert ran.returncode != 0 and "zipalign" not in ran.stdout and "::notice" not in ran.stdout
+    # One which isn't aligned isn't released either.
+    assert _run(sign, tmp_path, PHONE_KEY=key, FAULT="", **env).returncode == 0
+    _stand_in(tmp_path / "sdk/build-tools/36.1.0", "zipalign", "exit 1")
+    ran = _run(sign, tmp_path, PHONE_KEY=key, FAULT="", **env)
+    assert ran.returncode != 0 and "::notice" not in ran.stdout
+
+
+def test_the_apps_release_is_one_file_on_the_commit_which_was_built_and_never_novas_newest(tmp_path):
+    make = step(job(*PHONE_RELEASE), "Make the release")["run"]
+    _stand_in(tmp_path, "gh", """printf '%s\\n' "$@" > asked""")
+    env = {"TAG": "phone-3", "GITHUB_SHA": "a" * 40}
+    assert _run(make, tmp_path, **env).returncode == 0
+    asked = (tmp_path / "asked").read_text().splitlines()
+    assert asked[:-1] == ["release", "create", "phone-3", f"{tmp_path}/nova-phone.apk", "--repo", "example/nova",
+                          "--target", "a" * 40, "--prerelease", "--latest=false", "--title", "Phone app 3", "--notes"]
+    assert asked[-1].endswith(" Nova's own releases are the ones whose tags start with v, such as v1.0.0.")
+    # The file and the tag are where the brain sends a phone.
+    assert phone_app.link("https://github.com/example/nova", 3).endswith(f"/releases/download/{asked[2]}/nova-phone.apk")
+    _stand_in(tmp_path, "gh", "exit 1")
+    assert _run(make, tmp_path, **env).returncode != 0
+
+
+def test_nothing_of_novas_takes_a_release_of_the_phones_app_for_its_own():
+    # Neither the tag which starts Nova's own release nor what an update looks for.
+    assert not fnmatch.fnmatch("phone-3", TAG_PATTERN.replace("+", "*"))
+    update = (ROOT / "scripts/update_target.sh").read_text()
+    assert "refs/tags/v*" in update and "refs/tags/*" not in update
 
 
 # The release.

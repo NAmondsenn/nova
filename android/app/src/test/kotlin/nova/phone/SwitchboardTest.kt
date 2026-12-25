@@ -1,0 +1,1306 @@
+package nova.phone
+
+import nova.phone.alarms.AlarmCopy
+import nova.phone.alarms.RingState
+import nova.phone.link.Line
+import nova.phone.link.LinkState
+import nova.phone.link.Message
+import nova.phone.talk.Ear
+import nova.phone.talk.Face
+import nova.phone.talk.Mouth
+import nova.phone.talk.Room
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.net.InetAddress
+import java.security.KeyStoreException
+import java.util.concurrent.ConcurrentHashMap
+
+/** The phone's own time as each test begins, in milliseconds. */
+private const val NOW = 1_798_135_200_000L
+
+private const val MINUTE = 60_000L
+
+/** From when nothing goes on any more until the link has gone. */
+private const val AFTER = 30_100L
+
+private val ACCOUNT = Account("brain.example", "phone", "a password for the tests")
+
+/** A loudspeaker which plays each sound until the test has it over. */
+internal class PretendMouth : Mouth {
+    // What is heard now, by its number.
+    val heard = ConcurrentHashMap<String, String>()
+    @Volatile override var onEnded: (id: String, stopped: Boolean, position: Long) -> Unit = { _, _, _ -> }
+
+    override fun sound(id: String, name: String, kind: String, volume: Float, start: Double, length: Double?): Boolean {
+        heard[id] = name
+        return true
+    }
+
+    override fun stream(id: String, kind: String, rate: Int, channels: Int, volume: Float, paused: Boolean) {
+        heard[id] = "Nova's voice"
+    }
+
+    override fun add(id: String, pcm: ByteArray) {}
+    override fun end(id: String) {}
+    override fun set(id: String, paused: Boolean?, volume: Float?, fade: Double?) {}
+
+    override fun stop(id: String) {
+        heard -= id
+        onEnded(id, true, 0)
+    }
+
+    /** Everything which is heard has been played to its end. */
+    fun finish() {
+        for (id in heard.keys) if (heard.remove(id) != null) onEnded(id, false, 48_000)
+    }
+}
+
+/** A room with nobody else in it. */
+internal class PretendRoom : Room {
+    @Volatile override var inCall = false
+    override val headphones = false
+    override var onChanged: () -> Unit = {}
+    override var onInterrupted: (Boolean) -> Unit = {}
+    override var onTaken: () -> Unit = {}
+    override fun quietOthers() {}
+    override fun letOthersPlay() {}
+}
+
+/**
+ * Each test plays the user, Android, the brain and the network, with the real Talk, Ringer and
+ * Whereabouts, on pretend threads: whatever is handed to one runs when the test lets time pass, in the
+ * order it was handed over. One which is held is in the middle of something long, and the rest go on.
+ */
+class SwitchboardTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    private class Worker(private val name: String) {
+        var held = false
+        override fun toString() = name
+    }
+
+    private val own = Worker("the switchboard's thread")
+    private val talks = Worker("Talk's thread")
+    private val ringers = Worker("the Ringer's thread")
+    private val sender = Worker("the sender's thread")
+    private val workers = listOf(own, talks, ringers, sender)
+
+    // The one which runs now, or null for a link's thread or Android's main one, which the test plays.
+    private var on: Worker? = null
+
+    private class Due(val at: Long, val worker: Worker, val what: () -> Unit)
+
+    private val due = mutableListOf<Due>()
+
+    // The clock threads wait by, which stands still while the phone sleeps, and how long it has slept.
+    private var awake = 0L
+    private var slept = 0L
+    private val running get() = awake + slept
+    private val now get() = NOW + running
+
+    private fun by(worker: Worker): (Long, () -> Unit) -> Unit = { wait, what -> due += Due(awake + wait, worker, what) }
+
+    private class Sent(val type: String, val fields: Map<String, Any?>)
+
+    /** A link as [nova.phone.link.Link] promises to be, which says only what the test has it say. */
+    private inner class PretendLine(
+        val account: Account, private val onMessage: (Message) -> Unit, private val onState: (LinkState) -> Unit,
+    ) : Line {
+        var started = false
+        var stopped = false
+        var hurried = 0
+        val sent = mutableListOf<Sent>()
+
+        // The callback it is in the middle of as it is stopped, which that waits for.
+        var lastWord: () -> Unit = {}
+        private var connected = false
+        private var fresh = false
+
+        override fun start() {
+            assertSame(own, on)
+            started = true
+        }
+
+        override fun stop() {
+            assertSame(own, on)
+            log += "link stops"
+            // A callback may be waiting for either.
+            assertFalse(Thread.holdsLock(ringer))
+            assertFalse(Thread.holdsLock(whereabouts))
+            lastWord()
+            stopped = true
+        }
+
+        override fun hurry() {
+            assertSame(own, on)
+            hurried++
+        }
+
+        override fun send(type: String, fields: Map<String, Any?>, payload: ByteArray): Boolean {
+            assertSame(sender, on)
+            if (stopped || !connected) return false
+            if (fresh) assertEquals("The brain hangs up without this first", "away", type)
+            fresh = false
+            sent += Sent(type, fields)
+            return true
+        }
+
+        fun says(state: LinkState) {
+            assertFalse(stopped)
+            connected = state == LinkState.CONNECTED
+            fresh = connected
+            onState(state)
+        }
+
+        /** The brain says something on it. */
+        fun say(type: String, vararg fields: Pair<String, Any?>) {
+            assertFalse(stopped)
+            val json = JSONObject()
+            for ((name, value) in fields) json.put(name, JSONObject.wrap(value))
+            onMessage(Message(type, json))
+        }
+
+        fun types() = sent.map { it.type }
+    }
+
+    private val lines = mutableListOf<PretendLine>()
+    private val line get() = lines.last()
+    private val open get() = lines.filter { !it.stopped }
+
+    // Run as each link is made.
+    private var making: (PretendLine) -> Unit = {}
+
+    // What happened to the microphone, the service and the link, in that order.
+    private val log = mutableListOf<String>()
+
+    private inner class PretendEar : Ear {
+        var opened = 0
+        var open: ((ByteArray) -> Unit)? = null
+
+        override fun open(onPiece: (ByteArray) -> Unit): Boolean {
+            assertSame(talks, on)
+            log += "ear opens"
+            opened++
+            open = onPiece
+            return true
+        }
+
+        override fun close() {
+            assertSame(talks, on)
+            open = null
+        }
+    }
+
+    private val ear = PretendEar()
+    private val voice = PretendMouth()
+    private val bell = PretendMouth()
+    private val room = PretendRoom()
+
+    // Whether the microphone is allowed, and what the screen was told each time it was to ask for it.
+    private var mayListen = true
+    private val asked = mutableListOf<Boolean>()
+
+    // Reads the account which was saved, if any was.
+    private var load: () -> Account? = { null }
+
+    // Whether TalkService runs, and whether Android would let it start.
+    private var service = false
+    private var serviceAllowed = true
+
+    private lateinit var switchboard: Switchboard
+    private val ringer get() = switchboard.ringer
+    private val whereabouts get() = switchboard.whereabouts
+
+    /** What NovaApp does as the app starts. */
+    @Before fun make() {
+        switchboard = Switchboard(
+            makeLine = { account, onMessage, onState ->
+                assertSame(own, on)
+                assertEquals("Two links at once", 0, open.size)
+                PretendLine(account, onMessage, onState).also {
+                    making(it)
+                    lines += it
+                }
+            },
+            app = 1,
+            load = {
+                assertSame(own, on)
+                load()
+            },
+            running = { running }, later = by(own), talkLater = by(talks), sender = { by(sender)(0, it) },
+            mayListen = { mayListen },
+            startService = {
+                assertSame(talks, on)
+                log += "service starts"
+                service = serviceAllowed
+                serviceAllowed
+            },
+            stopService = {
+                assertSame(talks, on)
+                log += "service ends"
+                service = false
+            },
+        )
+        switchboard.join(ear, voice, room, AlarmCopy(File(folder.root, "alarms.json")) { now }, bell, PretendRoom(), { now },
+            ringerLater = by(ringers), wakeAt = {}, onMissed = {}, onRing = {})
+    }
+
+    private fun pass(milliseconds: Long = 0) {
+        val until = awake + milliseconds
+        while (true) {
+            // The first of those due at the same moment, as they were handed over in that order.
+            val next = due.filter { !it.worker.held && it.at <= until }.minByOrNull { it.at } ?: break
+            due -= next
+            awake = maxOf(awake, next.at)
+            on = next.worker
+            next.what()
+            on = null
+        }
+        awake = until
+        if (workers.any { it.held }) return
+        assertTrue("The microphone is open and nobody is listened to", ear.open == null || switchboard.linked)
+        assertEquals(switchboard.serving, service)
+    }
+
+    private fun use(account: Account) {
+        switchboard.use(account)
+        pass()
+    }
+
+    private fun front(yes: Boolean = true) {
+        switchboard.front(yes)
+        pass()
+    }
+
+    private fun network(name: String?, vararg carriers: Int) {
+        switchboard.network(name, carriers.toSet())
+        pass()
+    }
+
+    private fun connect() {
+        line.says(LinkState.CONNECTED)
+        pass()
+    }
+
+    private fun lose() {
+        line.says(LinkState.NO_ANSWER)
+        pass()
+    }
+
+    private fun say(type: String, vararg fields: Pair<String, Any?>) {
+        line.say(type, *fields)
+        pass()
+    }
+
+    private fun tap() {
+        switchboard.tap { asked += it }
+        pass()
+    }
+
+    private fun quit() {
+        switchboard.quit()
+        pass()
+    }
+
+    private fun hear() {
+        ear.open!!(ByteArray(3200))
+        pass()
+    }
+
+    /** The phone has been added and the app is in front, over WiFi, with the brain reached. */
+    private fun begin() {
+        use(ACCOUNT)
+        network("wifi", 1)
+        front()
+        connect()
+    }
+
+    private fun converse() {
+        tap()
+        say("conversation", "on" to true)
+        say("listen", "recording" to "listen-1", "open" to true)
+    }
+
+    /** The brain has heard the user out, and has nothing to say to it. */
+    private fun endTurn() {
+        say("stop_listening")
+        say("allow", "kind" to "announcement")
+    }
+
+    private fun brainReplies() =
+        say("play_stream", "id" to "14", "rate" to 22050, "channels" to 1, "volume" to 0.5, "kind" to "reply", "paused" to false)
+
+    private fun alarm(due: Long = now) =
+        mapOf("id" to "alarm-1@1", "due" to due / 1000.0, "kind" to "alarm", "sound" to "alarm_sound.b.wav")
+
+    private fun copy(vararg entries: Map<String, Any?>) = say("alarms", "entries" to entries.toList())
+
+    private fun brainPlays() =
+        say("play_sound", "id" to "71", "name" to "alarm_sound.b.wav", "volume" to 1.0, "kind" to "announcement")
+
+    /** An alarm has come due while the brain was connected, which rings it here. */
+    private fun brainRings() {
+        copy(alarm())
+        say("away_settled")
+        brainPlays()
+        assertEquals(RingState.BRAINS_ALARM, ringer.state)
+    }
+
+    /** The brain has the phone know of an alarm, and it comes due with the app closed. */
+    private fun comeDue(ringersHeld: Boolean = false) {
+        begin()
+        copy(alarm(due = now + 2 * MINUTE))
+        say("away_settled")
+        front(false)
+        pass(2 * MINUTE)
+        assertEquals(0, open.size)
+        ringers.held = ringersHeld
+        ringer.goneOff()
+        pass()
+    }
+
+    /**
+     * As [comeDue], but the phone has restarted meanwhile, and nobody has unlocked it since. The account
+     * can't be read before that, and the phone rings by itself.
+     */
+    private fun comeDueLocked() {
+        begin()
+        copy(alarm(due = now + 2 * MINUTE))
+        say("away_settled")
+        front(false)
+        pass(AFTER)
+        due.clear()
+        lines.clear()
+        load = { error("The phone hasn't been unlocked yet") }
+        make()
+        ringer.set()
+        pass(2 * MINUTE - AFTER)
+        assertEquals(Added.UNREADABLE, switchboard.added)
+        ringer.goneOff()
+        pass(3999)
+        assertEquals(RingState.WAITING, ringer.state)
+        pass(1)
+        assertEquals(RingState.ALARM, ringer.state)
+    }
+
+    private fun away() = line.sent.last { it.type == "away" }.fields
+
+    /** The app is closed, and not a thread has anything left to do. */
+    private fun assertNothingRuns() {
+        pass(MINUTE)
+        assertEquals(0, open.size)
+        assertFalse(switchboard.linked)
+        assertFalse(service)
+        assertNull(ear.open)
+        assertEquals(0, due.size)
+    }
+
+    // When there is a link
+
+    @Test fun `there is a link while the app is in front and for thirty seconds after`() {
+        use(ACCOUNT)
+        network("wifi", 1)
+        pass(10 * MINUTE)
+        assertEquals(0, lines.size)
+        front()
+        assertTrue(line.started)
+        assertSame(ACCOUNT, line.account)
+        connect()
+        assertTrue(switchboard.linked)
+        pass(10 * MINUTE)
+        front(false)
+        pass(AFTER - 1)
+        assertFalse(line.stopped)
+        pass(1)
+        assertTrue(line.stopped)
+        assertNothingRuns()
+        assertEquals(1, lines.size)
+    }
+
+    @Test fun `the app which comes back within the thirty seconds has its link still, and hurries it`() {
+        begin()
+        front(false)
+        pass(20_000)
+        val before = line.hurried
+        front()
+        assertEquals(before + 1, line.hurried)
+        pass(MINUTE)
+        front(false)
+        pass(20_000)
+        front()
+        front(false)
+        // The time it was given as the app was first left is up, but not that of the last.
+        pass(20_000)
+        assertEquals(1, open.size)
+        assertEquals(1, lines.size)
+        pass(AFTER - 20_000)
+        assertNothingRuns()
+    }
+
+    @Test fun `a phone which slept through the thirty seconds doesn't go on with the link it had`() {
+        begin()
+        front(false)
+        pass(5_000)
+        slept += 60 * MINUTE
+        front()
+        assertEquals(2, lines.size)
+        assertTrue(lines[0].stopped)
+        // Not on the one which has long died.
+        tap()
+        assertEquals(0, ear.opened)
+        connect()
+        assertEquals(1, ear.opened)
+    }
+
+    @Test fun `a link the phone fell asleep with isn't made again and again as it wakes`() {
+        begin()
+        front(false)
+        pass(5_000)
+        slept += 60 * MINUTE
+        // The brain has given it up, and says so, which can wake the phone.
+        lose()
+        assertTrue(line.stopped)
+        assertNothingRuns()
+        assertEquals(1, lines.size)
+        // Nor is one kept which was still being made, and comes up by itself.
+        front()
+        front(false)
+        pass(5_000)
+        slept += 60 * MINUTE
+        connect()
+        assertTrue(line.stopped)
+        assertNothingRuns()
+        assertEquals(2, lines.size)
+    }
+
+    @Test fun `the service outlasts the link, as the phone may sleep once it is gone`() {
+        begin()
+        tap()
+        front(false)
+        endTurn()
+        assertNothingRuns()
+        assertEquals(listOf("service starts", "ear opens", "link stops", "service ends"), log)
+    }
+
+    @Test fun `a talk goes on with the app closed, and has thirty seconds after it as well`() {
+        begin()
+        tap()
+        front(false)
+        pass(5 * MINUTE)
+        assertFalse(line.stopped)
+        assertTrue(service)
+        endTurn()
+        pass(29_999)
+        assertTrue(service)
+        assertFalse(line.stopped)
+        pass(AFTER - 29_999)
+        assertFalse(service)
+        assertNothingRuns()
+        assertEquals(1, lines.size)
+    }
+
+    @Test fun `with no account no link is ever tried, and one is as soon as there is one`() {
+        assertEquals(Added.UNREAD, switchboard.added)
+        assertEquals(Look(Face.IDLE, "Tap to talk"), switchboard.look)
+        front()
+        assertEquals(Added.NO, switchboard.added)
+        network("wifi", 1)
+        tap()
+        network("mobile", 0)
+        pass(MINUTE)
+        assertEquals(0, lines.size)
+        assertFalse(service)
+        assertEquals(Look(Face.NO_LINK, "Nova doesn't know this phone. Add it again in settings."), switchboard.look)
+        use(ACCOUNT)
+        assertEquals(1, open.size)
+        assertEquals(Added.YES, switchboard.added)
+        assertEquals(Look(Face.IDLE, "Tap to talk"), switchboard.look)
+        connect()
+        // Another is used from then on, and the link of the old one is gone.
+        val other = Account("other.example", "phone", "another password")
+        use(other)
+        assertEquals(listOf(line), open)
+        assertSame(other, line.account)
+        assertFalse(switchboard.linked)
+    }
+
+    @Test fun `which satellite the phone is, and of which brain, is there for the settings page`() {
+        front()
+        assertNull(switchboard.address)
+        assertNull(switchboard.name)
+        use(ACCOUNT)
+        assertEquals("brain.example", switchboard.address)
+        assertEquals("phone", switchboard.name)
+        use(Account("other.example", "phone-2", "another password"))
+        assertEquals("other.example", switchboard.address)
+        assertEquals("phone-2", switchboard.name)
+    }
+
+    @Test fun `whether the brain refused the phone is there for the settings page, until it is let in or added again`() {
+        use(ACCOUNT)
+        front()
+        line.says(LinkState.CONNECTING)
+        // The brain hasn't answered yet, which is nothing against the phone.
+        assertFalse(switchboard.stranger)
+        for (why in listOf(LinkState.WRONG_PASSWORD, LinkState.UNKNOWN_NAME)) {
+            line.says(why)
+            assertTrue("$why", switchboard.stranger)
+            // As the user goes to the settings it is tried again, and there may be no link for a while.
+            line.says(LinkState.CONNECTING)
+            line.says(LinkState.NO_ANSWER)
+            front(false)
+            pass(AFTER)
+            front()
+            line.says(LinkState.CONNECTING)
+            assertTrue("$why", switchboard.stranger)
+            connect()
+            assertFalse("$why", switchboard.stranger)
+            // One which was let in is no stranger once the connection is gone, either.
+            lose()
+            assertFalse("$why", switchboard.stranger)
+        }
+        line.says(LinkState.UNKNOWN_NAME)
+        use(Account("brain.example", "phone-2", "another password"))
+        assertFalse(switchboard.stranger)
+        // Nor does what was said of the last account count against it.
+        line.says(LinkState.CONNECTING)
+        assertFalse(switchboard.stranger)
+        line.says(LinkState.WRONG_PASSWORD)
+        assertTrue(switchboard.stranger)
+    }
+
+    @Test fun `what the brain has against the last account is never said of the new one`() {
+        use(ACCOUNT)
+        front()
+        val first = line
+        // What the settings page would be told if it asked just then: which satellite the phone is, and
+        // whether the brain refused it.
+        val told = mutableListOf<Pair<String?, Boolean>>()
+        first.lastWord = {
+            first.says(LinkState.UNKNOWN_NAME)
+            told += switchboard.name to switchboard.stranger
+        }
+        use(Account("brain.example", "phone-2", "another password"))
+        assertEquals(listOf("phone" to true), told)
+        assertEquals("phone-2", switchboard.name)
+        assertFalse(switchboard.stranger)
+    }
+
+    @Test fun `an account which can't be read is read again as the app comes to the front`() {
+        load = { throw KeyStoreException("Busy") }
+        front()
+        assertEquals(Added.UNREADABLE, switchboard.added)
+        assertEquals(Look(Face.NO_LINK, "Can't reach Nova"), switchboard.look)
+        assertEquals(0, lines.size)
+        front(false)
+        load = { ACCOUNT }
+        front()
+        assertEquals(Added.YES, switchboard.added)
+        assertEquals(Look(Face.IDLE, "Tap to talk"), switchboard.look)
+        assertSame(ACCOUNT, line.account)
+        // Once it has been read it isn't again.
+        load = { throw KeyStoreException("Busy") }
+        front(false)
+        front()
+        assertEquals(1, open.size)
+    }
+
+    @Test fun `an account which can't be read is read again as the user taps, too`() {
+        load = { throw KeyStoreException("Busy") }
+        front()
+        load = { ACCOUNT }
+        tap()
+        connect()
+        assertEquals(1, ear.opened)
+    }
+
+    @Test fun `the phone's first unlock has the account read, if it couldn't be before`() {
+        load = { error("The phone hasn't been unlocked yet") }
+        pass()
+        assertEquals(Added.UNREADABLE, switchboard.added)
+        load = { null }
+        switchboard.unlocked()
+        pass()
+        assertEquals(Added.NO, switchboard.added)
+        // Android tells of it after an app which has started meanwhile has read it, too.
+        load = { error("Read once more") }
+        switchboard.unlocked()
+        pass()
+        assertEquals(Added.NO, switchboard.added)
+        assertEquals(0, lines.size)
+    }
+
+    // A ring with the app closed
+
+    @Test fun `before the phone's first unlock it rings by itself, and has no link to look for the brain with`() {
+        comeDueLocked()
+        assertEquals(listOf("alarm_sound.b.wav"), bell.heard.values.toList())
+        assertEquals("Tap to stop", switchboard.look.words)
+        ringer.dismiss()
+        // The brain isn't waited for any longer than with no signal.
+        pass(MINUTE)
+        assertEquals(RingState.NOTHING, ringer.state)
+        assertEquals(0, bell.heard.size)
+        assertEquals(0, lines.size)
+    }
+
+    @Test fun `what was stopped before the first unlock is told after it, by an app which knows the phone`() {
+        comeDueLocked()
+        ringer.dismiss()
+        pass(MINUTE)
+        load = { ACCOUNT }
+        switchboard.unlocked()
+        pass()
+        assertEquals(Added.YES, switchboard.added)
+        assertEquals(Look(Face.IDLE, "Tap to talk"), switchboard.look)
+        // Nothing wants the brain yet.
+        assertEquals(0, lines.size)
+        front()
+        connect()
+        assertEquals(listOf("alarm-1@1"), away()["dismissed"])
+    }
+
+    @Test fun `the first unlock during a ring has the brain looked for, and the phone rings on meanwhile`() {
+        comeDueLocked()
+        load = { ACCOUNT }
+        switchboard.unlocked()
+        pass()
+        assertEquals(1, open.size)
+        assertEquals(listOf("alarm_sound.b.wav"), bell.heard.values.toList())
+        connect()
+        assertEquals(listOf("alarm-1@1"), away()["ringing"])
+        assertEquals(RingState.ALARM, ringer.state)
+    }
+
+    @Test fun `a ring with the app closed has a link from the asking until the brain has heard that it was stopped`() {
+        comeDue()
+        assertEquals(2, lines.size)
+        connect()
+        assertEquals(listOf("alarm-1@1"), away()["ringing"])
+        copy(alarm())
+        say("away_settled")
+        brainPlays()
+        assertEquals(listOf("alarm_sound.b.wav"), voice.heard.values.toList())
+        // It is silent for minutes at a time, and the brain's next round has to come through.
+        voice.finish()
+        pass(5 * MINUTE)
+        assertFalse(line.stopped)
+        brainPlays()
+        ringer.dismiss()
+        pass()
+        assertEquals(0, voice.heard.size)
+        assertEquals(listOf("alarm-1@1"), away()["dismissed"])
+        copy()
+        say("away_settled")
+        assertEquals(RingState.NOTHING, ringer.state)
+        // What the brain played was Talk's, which has its thirty seconds.
+        pass(AFTER)
+        assertNothingRuns()
+        assertEquals(2, lines.size)
+        assertEquals(0, bell.heard.size)
+    }
+
+    @Test fun `one the phone rings has the brain tried all the while, and until it has heard`() {
+        comeDue()
+        lose()
+        pass(4000)
+        assertEquals(listOf("alarm_sound.b.wav"), bell.heard.values.toList())
+        pass(MINUTE)
+        val before = line.hurried
+        ringer.dismiss()
+        pass()
+        assertEquals(0, bell.heard.size)
+        assertEquals(before + 1, line.hurried)
+        assertEquals(2, lines.size)
+        connect()
+        assertEquals(listOf("alarm-1@1"), away()["dismissed"])
+        assertEquals(1, open.size)
+        say("away_settled")
+        // Nothing has thirty seconds after it here.
+        assertEquals(0, open.size)
+        assertNothingRuns()
+    }
+
+    @Test fun `a brain which doesn't say that it has heard is told on a link made afresh, with the app closed`() {
+        comeDue()
+        connect()
+        copy(alarm())
+        say("away_settled")
+        ringer.dismiss()
+        pass(9000)
+        assertEquals(3, lines.size)
+        assertEquals(1, open.size)
+        connect()
+        assertEquals(listOf("alarm-1@1"), away()["dismissed"])
+        say("away_settled")
+        assertNothingRuns()
+    }
+
+    @Test fun `a link which is wanted afresh is made afresh once, unless it already is`() {
+        begin()
+        switchboard.wantLink()
+        pass()
+        assertTrue(lines[0].stopped)
+        assertEquals(2, lines.size)
+        // One which is still being made will do.
+        val before = line.hurried
+        switchboard.wantLink()
+        pass()
+        assertEquals(2, lines.size)
+        assertEquals(before + 1, line.hurried)
+        // So will one which has come up since it was asked for.
+        own.held = true
+        switchboard.wantLink()
+        line.says(LinkState.CONNECTED)
+        own.held = false
+        pass()
+        assertFalse(line.stopped)
+        own.held = true
+        switchboard.wantLink()
+        line.says(LinkState.NO_ANSWER)
+        line.says(LinkState.CONNECTED)
+        own.held = false
+        pass()
+        assertFalse(line.stopped)
+        assertEquals(2, lines.size)
+    }
+
+    @Test fun `one which came up before the Ringer's thread got to asking for it will do`() {
+        comeDue(ringersHeld = true)
+        assertEquals(2, lines.size)
+        connect()
+        ringers.held = false
+        pass()
+        assertEquals(2, lines.size)
+        assertFalse(line.stopped)
+        assertTrue(switchboard.linked)
+    }
+
+    // The network
+
+    @Test fun `each other network has the link made afresh, and the same one doesn't`() {
+        use(ACCOUNT)
+        front()
+        val before = line.hurried
+        // Android says which there is as the app starts, too.
+        network("wifi", 1)
+        assertEquals(1, lines.size)
+        assertEquals(before + 1, line.hurried)
+        connect()
+        // The signal's strength changed.
+        network("wifi", 1)
+        assertEquals(1, lines.size)
+        network("mobile", 0)
+        assertEquals(2, lines.size)
+        assertTrue(lines[0].stopped)
+        assertFalse(switchboard.linked)
+        connect()
+        network(null)
+        assertEquals(3, lines.size)
+        network("mobile", 0)
+        assertEquals(4, lines.size)
+        assertEquals(1, open.size)
+        front(false)
+        pass(AFTER)
+        network("wifi", 1)
+        assertEquals(4, lines.size)
+        assertNothingRuns()
+    }
+
+    @Test fun `of two changes at once only the last one's link is left`() {
+        begin()
+        // The first one's comes up as the second stops it.
+        making = { it.lastWord = { it.says(LinkState.CONNECTED) } }
+        switchboard.network("tailscale", setOf(1))
+        switchboard.network("mobile", setOf(0))
+        pass()
+        assertEquals(3, lines.size)
+        assertEquals(listOf(lines[2]), open)
+        assertFalse(switchboard.linked)
+        assertEquals(0, lines[1].sent.size)
+        connect()
+        tap()
+        assertEquals(1, ear.opened)
+        assertEquals(listOf("away", "echo_ready", "wake"), line.types())
+    }
+
+    @Test fun `what carries the same network has the link made afresh too, but doesn't cut off a talk`() {
+        begin()
+        network("tailscale", 1)
+        assertEquals(2, lines.size)
+        network("tailscale", 0)
+        assertEquals(3, lines.size)
+        connect()
+        converse()
+        network("tailscale", 1)
+        assertEquals(3, lines.size)
+        assertNotNull(ear.open)
+        // Tailscale was turned off, so nothing carries the talk any more.
+        network("mobile", 0)
+        assertEquals(4, lines.size)
+        assertNull(ear.open)
+    }
+
+    @Test fun `a tap which waits for the brain has the link made afresh as well`() {
+        begin()
+        network("tailscale", 1)
+        tap()
+        network("tailscale", 0)
+        assertEquals(3, lines.size)
+        connect()
+        assertNotNull(ear.open)
+    }
+
+    @Test fun `a tap hurries the link`() {
+        begin()
+        lose()
+        val before = line.hurried
+        tap()
+        assertEquals(before + 1, line.hurried)
+    }
+
+    // A link which goes, and the next
+
+    @Test fun `all are told that a link is gone before the next one is made`() {
+        begin()
+        brainRings()
+        var seen: Pair<Boolean, RingState>? = null
+        making = { seen = switchboard.linked to ringer.state }
+        network("mobile", 0)
+        // The Ringer waits for the brain again, and rings itself if that doesn't come.
+        assertEquals(false to RingState.WAITING, seen)
+        assertEquals(0, voice.heard.size)
+        pass(4000)
+        assertEquals(RingState.ALARM, ringer.state)
+    }
+
+    @Test fun `a link which comes up as it is being stopped leaves nothing of it behind`() {
+        use(ACCOUNT)
+        network("wifi", 1)
+        front()
+        val first = line
+        first.lastWord = {
+            first.says(LinkState.CONNECTED)
+            first.say("listen", "recording" to "listen-1", "open" to true)
+        }
+        // The user has just tapped, which waits for the next one then.
+        tap()
+        network("mobile", 0)
+        assertFalse(switchboard.linked)
+        assertEquals(0, ear.opened)
+        assertEquals(0, first.sent.size)
+        connect()
+        assertNotNull(ear.open)
+        assertEquals(0, first.sent.size)
+        assertEquals(listOf("away", "echo_ready", "wake"), line.types())
+        assertFalse("cant_reach_server.wav" in voice.heard.values)
+    }
+
+    @Test fun `a link which comes up as it is stopped for good leaves nothing running`() {
+        use(ACCOUNT)
+        front()
+        val only = line
+        only.lastWord = {
+            only.says(LinkState.CONNECTED)
+            only.say("listen", "recording" to "listen-1", "open" to true)
+        }
+        front(false)
+        pass(AFTER)
+        assertEquals(0, ear.opened)
+        assertEquals(0, only.sent.size)
+        assertNothingRuns()
+        assertEquals(1, lines.size)
+    }
+
+    @Test fun `what a link said before it was stopped doesn't reach into the next one`() {
+        begin()
+        val first = line
+        // Talk is behind with everything.
+        talks.held = true
+        first.say("conversation", "on" to true)
+        first.say("listen", "recording" to "listen-1", "open" to true)
+        network("mobile", 0)
+        connect()
+        talks.held = false
+        pass()
+        assertEquals(0, ear.opened)
+        assertEquals(listOf("away", "echo_ready"), line.types())
+        assertEquals(Face.IDLE, switchboard.look.face)
+    }
+
+    @Test fun `what Talk still has to send as another connection comes is not for that one`() {
+        begin()
+        tap()
+        talks.held = true
+        ear.open!!(ByteArray(3200))
+        line.sent.clear()
+        // The same link lost its connection and has another already.
+        line.says(LinkState.NO_ANSWER)
+        line.says(LinkState.CONNECTED)
+        talks.held = false
+        pass()
+        assertEquals(listOf("away", "echo_ready"), line.types())
+        assertNull(ear.open)
+    }
+
+    @Test fun `what was waiting to be written for one connection never goes out on the next`() {
+        begin()
+        // A write is stuck on a signal which has died.
+        sender.held = true
+        tap()
+        hear()
+        network("mobile", 0)
+        connect()
+        sender.held = false
+        pass()
+        assertEquals(listOf("away", "echo_ready"), lines[0].types())
+        assertEquals(listOf("away", "echo_ready"), lines[1].types())
+        // Nor on the next of the same link.
+        sender.held = true
+        tap()
+        line.says(LinkState.NO_ANSWER)
+        line.says(LinkState.CONNECTED)
+        sender.held = false
+        pass()
+        assertEquals(listOf("away", "echo_ready", "away", "echo_ready"), line.types())
+    }
+
+    @Test fun `whether the phone is at home is told on each connection, after what rang`() {
+        begin()
+        say("state", "app" to mapOf("home_network" to "192.168.1.0/24"))
+        whereabouts.moved(listOf(InetAddress.getByName("192.168.1.5")))
+        pass()
+        assertEquals(mapOf("home" to true), line.sent.last().fields)
+        network("mobile", 0)
+        whereabouts.moved(listOf(InetAddress.getByName("192.168.2.5")))
+        connect()
+        assertEquals(listOf("away", "at_home", "echo_ready"), line.types())
+        assertEquals(mapOf("home" to false), line.sent[1].fields)
+    }
+
+    @Test fun `a newer app is shown as soon as the brain says so, and goes when it no longer does`() {
+        val get = "https://github.com/example/nova/releases/download/phone-2/nova-phone.apk"
+        begin()
+        assertNull(switchboard.look.newer)
+        say("state", "app" to mapOf("page" to "", "newest" to 2, "get" to get))
+        assertEquals(get, switchboard.look.newer)
+        // It is still so with the brain away, and what else the brain says has nothing to do with it.
+        say("pong")
+        lose()
+        assertEquals(get, switchboard.look.newer)
+        connect()
+        say("state", "app" to mapOf("page" to ""))
+        assertNull(switchboard.look.newer)
+    }
+
+    // Stop, on the talk's notification
+
+    @Test fun `Stop with the app closed ends it all at once, with nothing said`() {
+        begin()
+        converse()
+        voice.finish()
+        // Nova is speaking, and it takes a moment to be told that this is over.
+        brainReplies()
+        front(false)
+        pass(1000)
+        quit()
+        assertEquals(1, lines.size)
+        assertEquals(0, open.size)
+        assertFalse(service)
+        assertEquals(0, voice.heard.size)
+        assertEquals(Look(Face.IDLE, "Tap to talk"), switchboard.look)
+        assertNothingRuns()
+        assertEquals(1, lines.size)
+    }
+
+    @Test fun `Stop with the app in front has a new link made, for the next tap`() {
+        begin()
+        converse()
+        quit()
+        assertTrue(lines[0].stopped)
+        assertEquals(listOf(line), open)
+        assertEquals(2, lines.size)
+        assertEquals(Look(Face.IDLE, "Tap to talk"), switchboard.look)
+        connect()
+        assertEquals(1, ear.opened)
+        tap()
+        assertEquals(2, ear.opened)
+        assertEquals(listOf("away", "echo_ready", "wake"), line.types())
+        // The next one's state is told as any other's is.
+        quit()
+        lose()
+        assertEquals(Look(Face.NO_LINK, "Can't reach Nova"), switchboard.look)
+    }
+
+    @Test fun `a tap straight after Stop has its link for as long as it takes`() {
+        begin()
+        converse()
+        brainReplies()
+        switchboard.quit()
+        tap()
+        connect()
+        assertEquals(2, ear.opened)
+        front(false)
+        pass(5 * MINUTE)
+        assertEquals(listOf(line), open)
+        assertTrue(service)
+        endTurn()
+        pass(AFTER)
+        assertNothingRuns()
+        assertEquals(2, lines.size)
+    }
+
+    @Test fun `Stop with a write stuck closes the microphone and has the link dropped`() {
+        begin()
+        converse()
+        front(false)
+        sender.held = true
+        hear()
+        quit()
+        assertNull(ear.open)
+        assertFalse(service)
+        assertTrue(line.stopped)
+        sender.held = false
+        assertNothingRuns()
+        assertFalse("audio_end" in line.types())
+    }
+
+    @Test fun `what comes from the brain as the user presses Stop opens nothing`() {
+        begin()
+        tap()
+        val first = line
+        first.lastWord = {
+            first.say("conversation", "on" to true)
+            first.say("listen", "recording" to "listen-1", "open" to true)
+        }
+        quit()
+        assertEquals(1, ear.opened)
+        // Nor does the brain itself, reached before that link has been dropped.
+        tap()
+        own.held = true
+        quit()
+        line.says(LinkState.CONNECTED)
+        say("listen", "recording" to "listen-1", "open" to true)
+        own.held = false
+        pass()
+        assertEquals(1, ear.opened)
+        assertEquals(3, lines.size)
+        pass(10_000)
+        assertEquals(0, voice.heard.values.count { it == "cant_reach_server.wav" })
+        connect()
+        assertEquals(1, ear.opened)
+    }
+
+    @Test fun `Stop on a talk while something rings leaves that its link`() {
+        comeDue()
+        connect()
+        copy(alarm())
+        say("away_settled")
+        quit()
+        assertEquals(3, lines.size)
+        assertEquals(1, open.size)
+        assertEquals(RingState.WAITING, ringer.state)
+    }
+
+    @Test fun `Stop on a talk the brain rings in ends the talk, and the phone rings on if the brain doesn't`() {
+        begin()
+        converse()
+        say("allow", "kind" to "announcement")
+        brainRings()
+        // As when the app is swiped away, which does the same as Stop.
+        front(false)
+        quit()
+        assertNull(ear.open)
+        assertFalse(service)
+        assertEquals(RingState.WAITING, ringer.state)
+        assertEquals(1, open.size)
+        pass(4000)
+        assertEquals(RingState.ALARM, ringer.state)
+        assertEquals(listOf("alarm_sound.b.wav"), bell.heard.values.toList())
+    }
+
+    // What a tap does
+
+    @Test fun `a tap stops a ring of the brain's, and starts no recording`() {
+        mayListen = false
+        begin()
+        brainRings()
+        assertEquals("Tap to stop", switchboard.look.words)
+        // Even with a write stuck.
+        sender.held = true
+        tap()
+        assertEquals(0, voice.heard.size)
+        assertEquals("Tap to talk", switchboard.look.words)
+        sender.held = false
+        pass()
+        assertEquals(listOf("alarm-1@1"), away()["dismissed"])
+        assertEquals(0, ear.opened)
+        assertFalse(service)
+        // The microphone isn't needed for that, so it isn't asked for.
+        assertEquals(0, asked.size)
+    }
+
+    @Test fun `in a conversation a tap is for that, and the ring goes on`() {
+        begin()
+        converse()
+        // In a gap of it.
+        say("allow", "kind" to "announcement")
+        brainRings()
+        assertEquals("Listening", switchboard.look.words)
+        tap()
+        assertEquals("audio_end", line.sent.last().type)
+        assertEquals(RingState.BRAINS_ALARM, ringer.state)
+        assertTrue("alarm_sound.b.wav" in voice.heard.values)
+    }
+
+    @Test fun `a ring of the phone's own is stopped by a tap whatever else goes on`() {
+        comeDue()
+        front()
+        lose()
+        pass(3500)
+        // This one waits for the brain, for three seconds.
+        tap()
+        pass(500)
+        assertEquals(RingState.ALARM, ringer.state)
+        assertEquals("Tap to stop", switchboard.look.words)
+        tap()
+        assertEquals(0, bell.heard.size)
+        assertEquals("", switchboard.look.words)
+    }
+
+    @Test fun `the microphone is asked for at the first tap, and settings are opened once it is refused`() {
+        mayListen = false
+        begin()
+        assertEquals(0, asked.size)
+        tap()
+        assertEquals(listOf(false), asked)
+        assertEquals("Tap to talk", switchboard.look.words)
+        switchboard.refused()
+        pass()
+        assertEquals("Nova isn't allowed to use the microphone.", switchboard.look.words)
+        tap()
+        assertEquals(listOf(false, true), asked)
+        assertEquals(0, log.size)
+        assertEquals(listOf("away", "echo_ready"), line.types())
+        // Allowed in the settings, from which the user comes back.
+        mayListen = true
+        front(false)
+        front()
+        assertEquals("Tap to talk", switchboard.look.words)
+        tap()
+        assertEquals(1, ear.opened)
+    }
+
+    // The service
+
+    @Test fun `the service starts before the microphone opens, once, and ends thirty seconds after`() {
+        begin()
+        tap()
+        assertEquals(listOf("service starts", "ear opens"), log)
+        endTurn()
+        pass(20_000)
+        tap()
+        endTurn()
+        // The first one's thirty seconds are up, and not the second's.
+        pass(20_000)
+        assertTrue(service)
+        assertEquals(1, log.count { it == "service starts" })
+        pass(AFTER - 20_000)
+        assertFalse(service)
+        pass(MINUTE)
+        assertEquals(1, log.count { it == "service ends" })
+        tap()
+        assertTrue(service)
+        assertNotNull(ear.open)
+    }
+
+    @Test fun `a tap in a call only says so`() {
+        begin()
+        room.inCall = true
+        tap()
+        assertEquals("You're on a call", switchboard.look.words)
+        pass(3_000)
+        assertEquals("Tap to talk", switchboard.look.words)
+        // Neither the microphone nor a notification which says that the user is talking to Nova.
+        assertEquals(0, log.size)
+    }
+
+    @Test fun `a tap which comes to nothing has the service ended too`() {
+        begin()
+        tap()
+        // It was given up before the brain had heard.
+        lose()
+        voice.finish()
+        pass(AFTER)
+        assertFalse(service)
+    }
+
+    @Test fun `with no service the microphone stays closed`() {
+        serviceAllowed = false
+        begin()
+        tap()
+        assertEquals(0, ear.opened)
+        assertEquals(listOf("away", "echo_ready"), line.types())
+        assertFalse(switchboard.serving)
+        serviceAllowed = true
+        tap()
+        assertEquals(1, ear.opened)
+    }
+
+    // What the screen shows
+
+    @Test fun `the screen is told of each new face, with its words`() {
+        begin()
+        val looks = mutableListOf<Look>()
+        switchboard.onLook = {
+            assertSame(talks, on)
+            looks += switchboard.look
+        }
+        tap()
+        hear()
+        tap()
+        brainReplies()
+        voice.finish()
+        pass()
+        say("allow", "kind" to "announcement")
+        assertEquals(listOf(Look(Face.LISTENING, "Listening"), Look(Face.THINKING, ""), Look(Face.SPEAKING, ""),
+            Look(Face.IDLE, "Tap to talk")), looks)
+        looks.clear()
+        lose()
+        line.says(LinkState.WRONG_PASSWORD)
+        pass()
+        line.says(LinkState.CONNECTING)
+        pass()
+        line.says(LinkState.UNKNOWN_NAME)
+        pass()
+        val stranger = Look(Face.NO_LINK, "Nova doesn't know this phone. Add it again in settings.")
+        assertEquals(listOf(Look(Face.NO_LINK, "Can't reach Nova"), stranger, Look(Face.IDLE, "Tap to talk"), stranger), looks)
+    }
+
+    @Test fun `the brain isn't said to be out of reach before it has been tried`() {
+        begin()
+        front(false)
+        pass(AFTER)
+        val looks = mutableListOf<Look>()
+        switchboard.onLook = { looks += switchboard.look }
+        front()
+        line.says(LinkState.CONNECTING)
+        pass()
+        network("mobile", 0)
+        connect()
+        assertEquals(emptyList<Look>(), looks)
+        network("wifi", 1)
+        lose()
+        assertEquals(listOf(Look(Face.NO_LINK, "Can't reach Nova")), looks)
+    }
+}

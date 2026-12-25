@@ -1,0 +1,459 @@
+package nova.phone
+
+import nova.phone.alarms.Alarm
+import nova.phone.alarms.AlarmCopy
+import nova.phone.alarms.Ringer
+import nova.phone.link.Line
+import nova.phone.link.LinkState
+import nova.phone.link.Message
+import nova.phone.talk.Ear
+import nova.phone.talk.Face
+import nova.phone.talk.Mouth
+import nova.phone.talk.Room
+import nova.phone.talk.Talk
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+
+/** How long the link outlasts the app being in front, and it and the service a talk, in milliseconds. */
+private const val LINGER = 30_000L
+
+/** What is waited beyond that before looking, as Android's two clocks can round a millisecond apart. */
+private const val MARGIN = 100L
+
+/**
+ * Joins the link with the brain to [Talk], the [Ringer] and [Whereabouts], which know nothing of each
+ * other. It decides when there is a link, passes what that says to them and what they send to it, in
+ * the order each of them needs, and works out what a tap does and what the screen shows.
+ *
+ * There is a link while any of the app is in front and for 30 seconds after, while Talk is busy and for
+ * 30 seconds after, and while the Ringer is. With the app closed and none of that, nothing runs.
+ *
+ * **Which thread runs what**
+ * - *The switchboard's own*, by [later]: all which decides whether there is a link. It alone makes,
+ *   hurries and stops one.
+ * - *The link's*, another for each: [stateIs] and [heard], in the order the brain said things.
+ * - *Talk's*, by [talkLater]: everything of Talk's, taps, the service's start and end, and the look.
+ * - *The sender's*, by [sender]: writes to the link and does nothing else, as a write can be stuck for
+ *   15 seconds on a signal which has died. The microphone closes and a ring is silenced meanwhile.
+ * - *The Ringer's own, Android's main one and those of its callbacks* only hand things over here.
+ *
+ * **Which locks may be held when calling what**
+ * Stopping a link waits for the callback it is in. That takes the Ringer's lock, then Whereabouts', and
+ * [sending], one after another. So whoever stops a link holds none of the three, and whoever holds one
+ * of them never waits for a link to stop, nor for a thread which may be stopping one:
+ * - The Ringer and Whereabouts are locked through most of what they call here. That, and all else others
+ *   call here, reads a volatile or hands something over, and returns.
+ * - The sender has [sending] through a write. Whoever else takes it has first had the socket closed,
+ *   which ends the write, and the sender takes no lock but the link's own.
+ * - Talk has no lock. It may wait for the Ringer's, which is only ever held for as long as it takes to
+ *   save a small file or start a sound.
+ *
+ * [makeLine] makes a link which isn't started yet, from an account and what it is to call back. [app] is
+ * the app's own number. [load]
+ * reads the account, on the switchboard's own thread: null if there is none, and it throws if that can't
+ * be told for now.
+ * [running] is a clock which goes on while the phone sleeps, where [later] and [talkLater] may not.
+ * [mayListen] is whether the microphone is allowed, [startService] starts what lets the app be heard
+ * and hear once it is no longer in front, or says false if Android won't have it, and [stopService]
+ * ends that. All three are called on Talk's thread.
+ */
+class Switchboard(
+    private val makeLine: (Account, (Message) -> Unit, (LinkState) -> Unit) -> Line,
+    private val app: Int,
+    private val load: () -> Account?,
+    private val running: () -> Long,
+    private val later: (Long, () -> Unit) -> Unit,
+    private val talkLater: (Long, () -> Unit) -> Unit,
+    private val sender: (() -> Unit) -> Unit,
+    private val mayListen: () -> Boolean,
+    private val startService: () -> Boolean,
+    private val stopService: () -> Unit,
+) {
+    /** One connection, from CONNECTED until it is lost. A [line] makes one after another. */
+    private class Connection(val line: Line)
+
+    /** The [network] the phone uses, or null for none, and what carries it. */
+    private class Way(val network: Any?, val carriers: Set<Int>)
+
+    // Made by join, before anything else here is called.
+    lateinit var ringer: Ringer
+        private set
+    lateinit var whereabouts: Whereabouts
+        private set
+    private lateinit var talk: Talk
+    private lateinit var room: Room
+
+    // The connection there is. Set on the link's thread, and once that link is stopped by whoever stopped it.
+    @Volatile private var up: Connection? = null
+
+    // What the link last said, or null while there is none.
+    @Volatile private var state: LinkState? = null
+
+    // The account in use. Only set on the switchboard's own thread.
+    @Volatile private var account: Account? = null
+
+    // Where a newer app is fetched from, as the brain last said, or null for none. It outlasts the link, as
+    // it is as true without one.
+    @Volatile private var newer: String? = null
+
+    // Held by the sender from its look at whether the connection is still there until it has written to it.
+    private val sending = ReentrantLock()
+
+    // From here to the next blank line, for the switchboard's own thread alone.
+    private var line: Line? = null
+    private var way: Way? = null
+    private var front = false
+    private var talking = false
+    private var rings = false
+    private var until = 0L
+
+    // From here on, for Talk's thread alone. The connection Talk has been told of, which is the only one
+    // it can send on: what it still has to do as another comes was meant for the last.
+    private var talksOn: Connection? = null
+
+    // Whether Talk has quit and the link it had is still to be dropped, so that it hears no more of that.
+    private var quitting = false
+    private var busy = false
+    private var ending: Any? = null
+    private var face = Face.IDLE
+    private var refused = false
+
+    /** Whether the phone has been added to Nova, from any thread. As it turns out not to have been, [look] changes too. */
+    @Volatile var added = Added.UNREAD
+        private set
+
+    /** The brain's full name, and the one this phone was added by, from any thread, or null while there is no account. */
+    val address get() = account?.address
+    val name get() = account?.name
+
+    /**
+     * Whether the brain refused this phone the last time it answered, by its name or its password, from any
+     * thread. It is not so before the brain has answered at all, nor of an account which was only just added.
+     */
+    @Volatile var stranger = false
+        private set
+
+    /** Whether the service is to run, which it looks at as it starts. Only changed on Talk's thread. */
+    @Volatile var serving = false
+        private set
+
+    /** What the screen is to show, from any thread. */
+    @Volatile var look = Look(Face.IDLE, "Tap to talk")
+        private set
+
+    /** Called when [look] has changed, on Talk's thread. */
+    @Volatile var onLook: () -> Unit = {}
+
+    /**
+     * Makes the three which this joins, each with what it needs of the others. It is called once, as the
+     * app starts and before anything else here, by the app and by the tests alike, so that nothing can be
+     * joined in the one and not in the other. The account is read first of all.
+     *
+     * [ear], [voice] and [room] are Talk's. [bell], [bellsRoom], [now], [ringerLater], [wakeAt] and
+     * [onMissed] are the Ringer's, with [alarms], and [onRing] is called as its state changes, from any
+     * thread. It mustn't wait for anything.
+     */
+    fun join(
+        ear: Ear, voice: Mouth, room: Room, alarms: AlarmCopy, bell: Mouth, bellsRoom: Room, now: () -> Long,
+        ringerLater: (Long, () -> Unit) -> Unit, wakeAt: (Long?) -> Unit, onMissed: (Alarm) -> Unit, onRing: () -> Unit,
+    ) {
+        this.room = room
+        ringer = Ringer(alarms, bell, bellsRoom, now, running, ringerLater, wakeAt, linked = { linked },
+            tell = { report -> send(up, "away", report) }, wantLink = ::wantLink,
+            hushBrain = { onTalk { talk.stopRing() } }, onMissed = onMissed)
+        ringer.onBusy = { on -> event { rings = on } }
+        ringer.onChanged = {
+            onRing()
+            // With it, what a tap does may have changed.
+            onTalk {}
+        }
+        whereabouts = Whereabouts { home -> send(up, "at_home", mapOf("home" to home)) }
+        talk = Talk(::send, ear, voice, room, ::onTalk, onFace = { face = it }, onBusy = ::talkBusy)
+        event { read() }
+    }
+
+    // From the app and its screen
+
+    /** The account to use from now on, which has been saved. A link is made afresh with it. */
+    fun use(new: Account) = event {
+        // In this order: the link may still say, until it has been stopped, that the brain refuses the account
+        // before, and nobody is to be told that of the new one.
+        drop()
+        stranger = false
+        have(new)
+    }
+
+    /** The phone has been unlocked for the first time since it was turned on, from when the account can be read. */
+    fun unlocked() = event { if (added == Added.UNREADABLE) read() }
+
+    /** Whether any of the app is in front, each time that changes. */
+    fun front(yes: Boolean) = event {
+        front = yes
+        if (yes) hurry() else linger()
+    }
+
+    /**
+     * Which network the phone uses, or null for none, and what carries it, such as WiFi, each time Android
+     * says. It says so once as the app starts, too.
+     *
+     * A connection over a network which is no longer used can look alive for 15 seconds after it has died,
+     * so another is made. With Tailscale on, though, the network is Tailscale's, which stays the same from
+     * WiFi to mobile, and by its own account carries the connections over it along. So then a talk is
+     * left to go on, and another connection is only made when there is none to cut off, as while a tap
+     * still waits for one.
+     */
+    fun network(now: Any?, carriers: Set<Int>) = event {
+        val before = way
+        way = Way(now, carriers)
+        when {
+            before == null -> hurry()
+            before.network != now -> drop()
+            before.carriers != carriers && !(talking && linked) -> drop()
+        }
+    }
+
+    /**
+     * The user tapped. [ask] is called on Talk's thread if the microphone isn't allowed, with whether
+     * the user has said no since the app started.
+     */
+    fun tap(ask: (Boolean) -> Unit) = onTalk {
+        when {
+            tapStops() -> ringer.dismiss()
+            added == Added.NO -> {}
+            !mayListen() -> ask(refused)
+            // Talk only says so. Nothing is recorded, so no notification is to say that the user is talking.
+            room.inCall -> talk.tap()
+            // Before the microphone is opened, as Android closes it to an app which is no longer in front
+            // and has no such service. One which can't be started has the user gone already.
+            serving || serve() -> {
+                talk.tap()
+                endLater()
+                val on = busy
+                event {
+                    // Straight after a Stop, Talk was busy all along and doesn't say it again.
+                    if (on) talking = true
+                    hurry()
+                }
+            }
+        }
+    }
+
+    /** The user was asked for the microphone and said no. */
+    fun refused() = onTalk { refused = true }
+
+    /** The user said stop on the talk's notification: all of it ends, here and at the brain. */
+    fun quit() = onTalk {
+        talk.quit()
+        quitting = true
+        end()
+        later(0) {
+            drop()
+            // Not even for 30 seconds more, unless the app is in front or something rings. What Talk has
+            // stopped takes a moment to be over, until when it goes on calling itself busy.
+            talking = false
+            until = 0
+            // Before anything of the next link's.
+            onTalk { quitting = false }
+            follow()
+        }
+    }
+
+    // What the Ringer and Talk are made with
+
+    /** Whether there is a connection. */
+    val linked get() = up != null
+
+    /** Has a connection made afresh, for the Ringer. */
+    internal fun wantLink() {
+        val stale = up
+        event {
+            // One which has come up by now will do, and so will one which is still being made.
+            if (stale != null && up === stale) drop() else hurry()
+        }
+    }
+
+    /** Sends what Talk says, on the connection it has been told of. False if that is no longer there. */
+    internal fun send(type: String, fields: Map<String, Any?>, payload: ByteArray): Boolean =
+        send(talksOn, type, fields, payload)
+
+    /** Whether Talk is busy, each time that changes. On its thread. */
+    private fun talkBusy(on: Boolean) {
+        busy = on
+        event {
+            if (talking && !on) linger()
+            talking = on
+        }
+        if (!on) endLater()
+    }
+
+    /** Runs something on Talk's thread, after so many milliseconds. Talk's own waits come this way too. */
+    internal fun onTalk(wait: Long = 0, what: () -> Unit) = talkLater(wait) {
+        what()
+        // After all which runs there, as what a tap does can change with no change of face.
+        show()
+    }
+
+    // Whether there is a link, on the switchboard's own thread
+
+    private fun read() {
+        try {
+            have(load())
+        } catch (e: Exception) {
+            // Whatever it is mustn't end the app, which has alarms to ring.
+            added = Added.UNREADABLE
+        }
+    }
+
+    private fun have(new: Account?) {
+        account = new
+        added = if (new == null) Added.NO else Added.YES
+    }
+
+    /** Something has changed which may bear on whether there is to be a link. */
+    private fun event(what: () -> Unit) = later(0) {
+        // As things were, first: a phone which slept through the end of a link's time still has it, long dead.
+        follow()
+        what()
+        follow()
+        // The screen, too.
+        onTalk {}
+    }
+
+    /** Brings the link into line with all the above. */
+    private fun follow() {
+        val wanted = front || talking || rings || running() < until
+        val use = account
+        if (use == null || !wanted) drop() else if (line == null) connect(use)
+    }
+
+    /** The brain is wanted now. */
+    private fun hurry() {
+        if (added == Added.UNREADABLE) read()
+        line?.hurry()
+    }
+
+    private fun linger() {
+        until = running() + LINGER
+        later(LINGER + MARGIN) { follow() }
+    }
+
+    private fun connect(account: Account) {
+        lateinit var new: Line
+        new = makeLine(account, ::heard) { stateIs(new, it) }
+        line = new
+        new.start()
+    }
+
+    /** Ends the link, and tells everyone, as it doesn't say so itself. */
+    private fun drop() {
+        val old = line ?: return
+        line = null
+        // Nothing is called back once this has returned, so all below comes before anything of the next one's.
+        old.stop()
+        state = null
+        lost()
+        onTalk { talkLost() }
+    }
+
+    // What the link says, on its own thread
+
+    private fun stateIs(from: Line, now: LinkState) {
+        state = now
+        if (now == LinkState.UNKNOWN_NAME || now == LinkState.WRONG_PASSWORD) stranger = true
+        if (now == LinkState.CONNECTED) {
+            stranger = false
+            val new = Connection(from)
+            up = new
+            // The first thing on each connection, as the brain waits two seconds for it.
+            send(new, "away", ringer.connected())
+            whereabouts.connected()
+            onTalk {
+                // Gone already, it would have a tap which waits for the brain think that it can't be reached.
+                if (quitting || new !== up) return@onTalk
+                talksOn = new
+                talk.linked(true)
+            }
+        } else {
+            lost()
+            onTalk { if (now != LinkState.CONNECTING) talkLost() }
+        }
+        // The look at the end of its time waits while the phone sleeps, and it may be word of this which has
+        // woken it. A link whose time is over would connect again and again otherwise, with the app closed.
+        later(0) { follow() }
+    }
+
+    private fun heard(message: Message) {
+        val on = up
+        val refused = ringer.take(message)
+        whereabouts.take(message)
+        // Shown by what is handed to Talk's thread below.
+        if (message.type == "state") newer = newerApp(message.fields, app)
+        // Nothing starts for a connection which is gone already, only to end again at once.
+        onTalk { if (on === up) talk.take(message, refused) }
+    }
+
+    /**
+     * The connection is gone, if there was one, and its socket is closed. This is on the switchboard's own
+     * thread as well, once the link is stopped.
+     */
+    private fun lost() {
+        up = null
+        // Nothing which was queued for it goes out from here on, not even what the sender is in the middle of.
+        sending.withLock {}
+        ringer.lost()
+        whereabouts.lost()
+    }
+
+    // What is sent
+
+    private fun send(on: Connection?, type: String, fields: Map<String, Any?>, payload: ByteArray = ByteArray(0)): Boolean {
+        if (on == null || on !== up) return false
+        sender { sending.withLock { if (on === up) on.line.send(type, fields, payload) } }
+        return true
+    }
+
+    // The service, the tap and the screen, on Talk's thread
+
+    private fun talkLost() {
+        talksOn = null
+        // It has closed everything already, and would show the loss as a fault.
+        if (!quitting) talk.linked(false)
+    }
+
+    private fun serve(): Boolean {
+        serving = true
+        if (!startService()) serving = false
+        return serving
+    }
+
+    /**
+     * Ends the service in 30 seconds, unless Talk is busy then or there has been another tap. The link's own
+     * time is looked at first if both began with the end of the talk, as the phone may go to sleep as soon as
+     * the service is gone. An app closed only after that keeps the link for longer, so then the service goes
+     * first, and the phone may sleep with the link up. The look at each change of the link's state puts that right.
+     */
+    private fun endLater() {
+        val wait = Any()
+        ending = wait
+        // From the same thread as that, and after it has begun to wait.
+        later(0) { later(LINGER + MARGIN) { onTalk { if (ending === wait && !busy) end() } } }
+    }
+
+    private fun end() {
+        if (!serving) return
+        serving = false
+        stopService()
+    }
+
+    /** Whether a tap stops a ring. The Ringer has the rest done, and no recording is started. */
+    private fun tapStops() = ringer.ringing || (ringer.ringsHere && !talk.inTurn)
+
+    private fun show() {
+        val new = lookNow()
+        if (new == look) return
+        look = new
+        onLook()
+    }
+
+    private fun lookNow() = lookFor(face, state, added, stops = tapStops(), refused = refused && !mayListen(), newer = newer)
+}

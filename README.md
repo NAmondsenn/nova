@@ -1,6 +1,6 @@
 # Nova
 
-Self-hosted voice assistant: a brain on your home server, with Raspberry Pi, Windows and Mac satellites. Home Assistant, your own music, and Claude for the thinking.
+Self-hosted voice assistant: a brain on your home server, with Raspberry Pi, Windows, Mac and Android satellites. Home Assistant, your own music, and Claude for the thinking.
 
 <p>
   <img src="docs/pictures/front-page.png" width="860" alt="Nova's settings page on a phone, with a row each for status, music, timers, devices and more, beside its clock display: the time, the weather, what is next in the calendar, and two lights.">
@@ -9,7 +9,7 @@ Self-hosted voice assistant: a brain on your home server, with Raspberry Pi, Win
 ## What you need
 
 - **A brain**: a small always-on machine with Debian 13 (x86-64) and about 4 GB of memory. No graphics card.
-- **Something to talk to**: a Raspberry Pi 5 with a USB microphone and speaker in each room you want a wake word in, or Nova's app on a Windows 11 PC or an Apple silicon Mac. At a computer there is no wake word: you press a key.
+- **Something to talk to**: a Raspberry Pi 5 with a USB microphone and speaker in each room you want a wake word in, or Nova's app on a Windows 11 PC, an Apple silicon Mac or an Android phone. At a computer or a phone there is no wake word: you press a key, or tap.
 - **Tailscale** on each of them, and on the phone or laptop you open the settings page from.
 - **A Claude API key.**
 
@@ -35,7 +35,7 @@ cd /home/nova/nova
 bash setup.sh --brain
 ```
 
-`v1.0.0` is a release: use the newest from [the releases list](https://github.com/NAmondsenn/nova/releases). Set-up asks a few questions, then prints two `tailscale serve` lines to run and the settings page's address. Open the page: its Set-up section has the lines for [a Raspberry Pi](docs/install/pi.md), [a PC](docs/install/pc.md) or [a Mac](docs/install/mac.md). [The brain](docs/install/brain.md) has every step.
+`v1.0.0` is a release: use the newest whose tag starts with `v` from [the releases list](https://github.com/NAmondsenn/nova/releases). Set-up asks a few questions, then prints two `tailscale serve` lines to run and the settings page's address. Open the page: its Set-up section has the lines for [a Raspberry Pi](docs/install/pi.md), [a PC](docs/install/pc.md) or [a Mac](docs/install/mac.md), and Nova's app for [an Android phone](docs/install/phone.md). [The brain](docs/install/brain.md) has every step.
 
 ## What it can do
 
@@ -47,6 +47,7 @@ bash setup.sh --brain
 - **Football**: scores, and a word when a team you follow plays.
 - **Routines, conversations and plans**: several things from a few words, and a talk with no wake word between turns.
 - **At a computer**: open and close apps, and put a PC to sleep or wake it.
+- **On an Android phone**: tap and talk, at home or away, with timers that ring on it even with no signal.
 
 The examples say "Hey Nova". Yours is the wake word you choose at set-up, and [The wake word](docs/wake-word.md) says how to make "Hey Nova" itself. The rest is in [What it can do](docs/what-it-can-do.md).
 
@@ -63,6 +64,7 @@ Your voice is turned into words on the brain, and speech is made there: no recor
 - [The brain](docs/install/brain.md)
 - [A Raspberry Pi](docs/install/pi.md) and [The wake word](docs/wake-word.md)
 - [The PC](docs/install/pc.md) and [The Mac](docs/install/mac.md)
+- [An Android phone](docs/install/phone.md)
 - [Setting up the clock display](docs/clock-display.md)
 
 **Using it**

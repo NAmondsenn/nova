@@ -47,6 +47,23 @@ def test_machine_words_cover_every_machine_and_are_plain():
         assert all(word == plain(word) for word in words)
 
 
+def test_a_phone_is_called_your_phone_and_found_by_its_words():
+    assert satellite_names.MACHINE_WORDS["phone"] == ("phone", "mobile")
+    assert spoken("phone", "phone", []) == "your phone"
+    assert matching("my mobile", {"phone": ("phone", [])}) == ["phone"]
+    assert matching("my phone", {"home-assistant": ("pi", []), "phone": ("phone", [])}) == ["phone"]
+
+
+def test_a_phone_is_known_by_what_it_said_and_before_that_by_the_name_the_page_gave_it():
+    assert satellite_names.is_phone("hall", "phone") and satellite_names.is_phone("phone", "phone")
+    assert satellite_names.is_phone("phone", None) and satellite_names.is_phone("phone-12", None)
+    for name in ("pc", "phones", "phone-", "phone-booth", "my-phone", "phone-2-old", ""):
+        assert not satellite_names.is_phone(name, None), name
+    # What it said comes before its name.
+    for machine in MACHINES:
+        assert satellite_names.is_phone("phone", machine) == (machine == "phone"), machine
+
+
 def test_machine_words_find_it():
     satellites = {"home-assistant": ("pi", []), "pc": ("pc", [])}
     assert matching("my pi", satellites) == ["home-assistant"]

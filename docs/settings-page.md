@@ -15,6 +15,8 @@ Only the Tailscale logins you named get in. Set-up asked for yours. If the page 
 
 It is one page for the whole house, served by the brain. A satellite has no page of its own.
 
+**In the phone's app.** The gear in [Nova's app for Android](install/phone.md) opens this same page inside the app, and it works as it does in a browser. Three things open in the phone's browser from there: passkeys, your Wrapped, and signing in to Google or Spotify.
+
 ## What is on it
 
 The page opens on a list of sections in four groups. Each row has a line on how that part is now, and a tap opens the section. The search box finds a setting or a button by its words.
@@ -43,9 +45,9 @@ The page opens on a list of sections in four groups. Each row has a line on how 
 **Nova**
 
 - **Satellites**: each one's microphone, names and room, and adding or removing one.
-- **Set-up**: the lines to type on a new Pi, PC or Mac to make it a satellite.
+- **Set-up**: the lines to type on a new Pi, PC or Mac to make it a satellite, and Nova's app for an Android phone.
 - **Approvals**: your passkeys, which computers may approve, and recent approvals.
-- **Updates**: how each machine's last update went, Update Nova, and "Updates follow".
+- **Updates**: how each machine's last update went, a new version of the phone's app, Update Nova, and "Updates follow".
 - **Sound and voice**: under Voice, how fast Nova speaks; under Sounds, its blips and chimes, and which alarm, timer, announcement, chime and volume beep it plays, each with a "Hear it" that plays it on the satellite you are looking at, and how loud the chime for done is beside Nova's own volume; under Listening, how long it waits and how sure it must be of the wake word.
 - **Claude**: whether Nova may search the web when it needs to, the daily spending alert, and the prices Nova counts with.
 - **Helper**: the helper's address and key, the most one job may cost and the most it may spend in a day, how it stands (Working, Can't reach it or Not set up) with what it has spent today, and a button to the Jobs page, where each job is shown step by step.
@@ -95,7 +97,7 @@ The page can also be served through a reverse proxy of your own, such as Nginx P
 
 A login lasts 30 days on that device. After five wrong passwords in a row a device's tries are refused for a minute.
 
-**What is not offered there.** A password is weaker proof than your Tailscale login, so these work only at the Tailscale address, whatever the login:
+**What is not offered there.** A password is weaker proof than your Tailscale login, so these work only at the Tailscale address, whatever the login, unless you [let the password address do everything](#letting-the-password-address-do-everything):
 
 - Approvals: passkeys, which computers may approve, the approval settings, and where your phone's approval requests go (the ntfy server and the phone's topic).
 - Adding or removing a satellite, giving one a new password, and the Set-up section.
@@ -103,6 +105,17 @@ A login lasts 30 days on that device. After five wrong passwords in a row a devi
 - "Updates follow", which says whether an update brings releases or every change. Update Nova itself works there.
 
 Everything else can be changed there, keys included, so treat the page password as you would the keys.
+
+### Letting the password address do everything
+
+If your proxy lets in only your home network and your tailnet, the password address is about as private as the Tailscale one, and you can use it for everything. Do not do this for an address the internet can reach: the password would be all there is in the way.
+
+1. At the page's Tailscale address, under Everything else, switch on "Let the password address do everything" and save. If you already have a way to approve, Nova asks for your OK first.
+2. In the proxy, give Nova longer to answer, as a change can wait minutes for your OK and a proxy gives up after one. In Nginx Proxy Manager, put `proxy_read_timeout 300s;` in the host's Advanced tab.
+3. On your phone, open the password address and [add a passkey there](notifications-and-approvals.md#setting-up-the-phone). A passkey works only at the address it was added at. From then on approval notifications open the password address. Keep the passkey you added at the Tailscale address: if this is ever switched off, approvals go back to it.
+4. Under Everything else, set "This page's address" to the password address, so the computers' menus and Nova's other notifications open it too.
+
+The Tailscale address goes on working. Nova's app for Android phones uses it, and it is where a forgotten page password is set again. Anyone with the password can switch this off, and only the Tailscale address can switch it on. If you switch it off with no passkey from the Tailscale address, the notification opens a page that cannot approve: at the Tailscale address, under Approvals, remove the other passkey and add one there.
 
 On a shared or lost device, use "Log out" under Keys, or "Log out everywhere", which ends every login made with the page password. Replacing the password at the public address asks for the current one. A forgotten one is set again at the Tailscale address, and a new password logs out every other device.
 

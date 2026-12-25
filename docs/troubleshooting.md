@@ -4,7 +4,7 @@ This page goes through what can go wrong, by what you see or hear. Find your hea
 
 ## Before you start
 
-- Nova is in two parts. The **brain** is Nova on your home server: it hears what's said, works out the answer, speaks it and keeps the timers. A **satellite** is a Pi, a PC or a Mac: it listens for you and plays what it's sent. Each entry says which one to look on.
+- Nova is in two parts. The **brain** is Nova on your home server: it hears what's said, works out the answer, speaks it and keeps the timers. A **satellite** is a Pi, a PC, a Mac or an Android phone: it listens for you and plays what it's sent. Each entry says which one to look on.
 - On the brain, `systemctl`, `journalctl` and `tailscale` are run as root. Anything that reads Nova's settings, keys or data is run as the `nova` user, with `runuser -u nova -- ` in front, from Nova's folder (`/home/nova/nova` on an install that followed [The brain](install/brain.md)).
 - On a Pi, everything is run as the Pi's own user, never with `sudo`, from Nova's folder (`cd ~/nova` on an install that followed [A Raspberry Pi](install/pi.md)).
 - Where an entry names a setting like `thresholds.vad_threshold`, it goes in that machine's own `config.yaml`, which is `~/.config/nova/config.yaml` on the brain and on a Pi. [Settings reference](configuration.md) says how.
@@ -50,7 +50,7 @@ The brain's log has a line for each visitor it turned away, starting "Settings p
 
 ## A satellite or a computer can't reach Nova
 
-A Pi says "Sorry, I can't reach Nova right now." A computer's icon turns grey. Until the brain is back in reach a Pi still rings its timers and alarms from its own copy.
+A Pi says "Sorry, I can't reach Nova right now." A computer's icon turns grey. A phone's orb turns grey over "Can't reach Nova": see [The phone's app](#the-phones-app) below. Until the brain is back in reach a satellite still rings its timers and alarms from its own copy.
 
 1. **Read what the satellite says.** A Pi's log has a line starting "Can't connect to the brain at", with the reason in brackets and, where there is one, what to do. A computer says the same in fewer words when you rest the pointer on its icon: see "The PC app or the Mac app" below.
 2. **The password was turned away.** On the settings page, under Satellites, press New password beside that satellite. On a Pi, run `bash setup.sh --new-password` in Nova's folder and paste it in. On a computer, run Nova's installer again and give it the new one. Do not remove the satellite and add it again for this: removing it moves its timers, alarms and routines to the default satellite, and adding it does not bring them back.
@@ -95,6 +95,25 @@ Rest the pointer on Nova's icon. When something is wrong it says the one thing t
 - **The shortcut does nothing.** Choose Listen in the icon's menu. If that works, another program has the shortcut: change "Shortcut to listen" on the settings page, under Satellites.
 - **A Mac at home says "away from home".** It decides by which route it would take to the home network. If Tailscale carries a subnet route for your home network, the Mac's route goes through Tailscale and it reads as away. In Terminal, `route -n get` and an address on your home network shows the interface: it should be the Wi-Fi or Ethernet one, not one starting `utun`. If your home network is not the brain's own, set "Home network, for telling when a computer is away" on the settings page, under Satellites.
 - **A Mac's update says "Nova.app was rebuilt, so the Mac needs its permissions again."** The row gives the steps: open Nova on the Mac and allow the microphone, then put Nova into Accessibility again.
+
+## The phone's app
+
+Nova's app for Android says what is wrong in a few words, on its first screen or under the orb.
+
+| The app says | What to do |
+|---|---|
+| "Is Tailscale on?" | Open Tailscale on the phone and switch it on. If it is on, type the settings page's address in the second box, as your browser shows it. |
+| "Can't reach Nova" | Check the phone has a signal and that Tailscale is on. Then see whether another satellite can reach the brain: "A satellite or a computer can't reach Nova" above. |
+| "Nova doesn't know this phone. Add it again in settings." | The phone was removed, or its password was changed. Press the gear, then the button at the top of the page. |
+| "Nova isn't allowed to use the microphone." | Tap the orb. Android's page for the app opens: allow the microphone there. |
+| "You're on a call" | Nothing is wrong. Nova doesn't listen during a phone call. |
+
+- **The app can't find Nova after the brain's Tailscale name changed.** The app keeps the name it was added with. In Android's Settings, open Apps, Nova, Storage, and clear its data. Then open Nova and add the phone again.
+- **"Is Tailscale on?" and it is.** The app asks Android whether a VPN is on, which is what Tailscale counts as. The second box works either way.
+- **Nova goes quiet on a phone when another app speaks**, such as a map giving a direction. That is on purpose.
+- **Your voice doesn't cut in on a reply.** It does only with headphones on. For Bluetooth ones Nova has to be allowed "Nearby devices", in Android's page for the app. A tap always works.
+- **Nova answers, and a late answer never comes.** The app lets go of the brain half a minute after you leave it. What comes later goes to your phone through ntfy, if you have it set up.
+- **"Download" or "New version" leads to a page that isn't there.** That version of the app has not been released yet. The one you have goes on working.
 
 ## An update failed or says "Needs you"
 
@@ -337,8 +356,10 @@ On the brain, which watches the batteries in Home Assistant:
 ## An approval does not arrive
 
 - **Nova says "That needs your OK, but" and what is missing.** [When there is no way to ask](notifications-and-approvals.md#when-there-is-no-way-to-ask) lists each sentence and its mend. After adding a passkey, the one still missing is usually "Topic for sending things to your phone", under Notifications.
-- **The notification opens a page that does not load.** The phone is not on Tailscale.
-- **The page says "Your passkey was added at another address, so it can't approve here."** The page was opened at another address than the one the passkey was added at, which is the settings page's Tailscale address.
+- **The notification opens a page that does not load.** The phone is not on Tailscale or, if you approve at the password address, is somewhere your proxy does not let in.
+- **The notification opens a page that says "Approvals are only at the page's Tailscale address."** "Let the password address do everything" was switched off, and your only passkey was added at that address. At the Tailscale address, under Approvals, remove that passkey and add one there.
+- **The page says "Your passkey was added at another address, so it can't approve here."** The page was opened at another address than the one the passkey was added at: usually the settings page's Tailscale address, or the password address if you added one there. Open the notification again, or add a passkey at the address you use.
+- **The page says "Log in first".** This phone's login at the password address has ended, as each does after 30 days. Press Log in, then open the notification again.
 - **A computer is never asked.** Its "Can approve" is off on the settings page, under Approvals, or it is not connected.
 
 ## A timer or alarm didn't go off
@@ -346,6 +367,7 @@ On the brain, which watches the batteries in Home Assistant:
 - The brain keeps them and rings each on the satellite it was set from. One that came due while the brain was off is said late, starting "While I was off:", once its satellite is back. Anything more than an hour old when the brain starts is dropped.
 - **While the brain can't be reached**, a Pi rings them from its own copy. Its log says "Ringing" and "from the satellite's copy".
 - **After a power cut.** Nothing rings on the brain until its clock has been set from the internet. Its log says "System clock not set yet, holding timers".
+- **Set at an Android phone.** At home it rings on an always-on satellite. Away it rings on the phone. After a restart it does so before you have unlocked the phone too, unless the phone's battery settings keep Nova from starting by itself. If the phone was off, or still starting, for more than ten minutes after it was due, it doesn't ring and nothing says so. If it was due more than seven days after Nova was last open on the phone, the phone has no copy of it. During a phone call it is silent, with a notification, until the call ends.
 - **Set at a Mac.** At home it rings on the satellite in the Mac's room or the default one; away, on the Mac. See "The PC app or the Mac app" if the Mac has that wrong.
 
 ## Claude's replies fail

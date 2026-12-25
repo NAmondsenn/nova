@@ -57,7 +57,7 @@ On the settings page, under Helper, "Open the jobs"; or `/jobs` at the page's ad
 
 Under Helper on the settings page, used straight away:
 
-- **The helper's address**, for example `http://helper.example:8780`. Blank means no helper. Changing it to another address forgets the key, to be typed again under Helper, so Nova never sends a saved key to an address somebody else put there. At the page's public address (through a reverse proxy) the address is not changed at all, as every server's isn't: see [The settings page](settings-page.md).
+- **The helper's address**, for example `http://helper.example:8780`. Blank means no helper. Changing it to another address forgets the key, to be typed again under Helper, so Nova never sends a saved key to an address somebody else put there. At the page's public address (through a reverse proxy) the address is not changed at all, as every server's isn't, unless you let that address do everything: see [The settings page](settings-page.md).
 - **The two limits** above.
 - **Your helper's key**, saved with the others and never shown again. It is `HELPER_KEY` in the keys file. Nova reads it from its environment at each request, and fills that from the file as it starts, so a new key is used once Nova restarts.
 

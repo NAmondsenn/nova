@@ -368,8 +368,10 @@ def world(tmp_path, monkeypatch, make_config):
         A brain, listening for satellites - its clock ringing what comes due, if asked,
         started first, as Brain.run starts it - with config.yaml's thresholds, if given.
         """
+        # A night which is over as it begins, so that a satellite is played the ready sound at any hour.
         config = make_config(assistant={"name": "Nova", "wake_word": "Hey Nova"}, backend={"port": port},
-                             timers={"alarm_ring_duration": 10}, thresholds=thresholds or {})
+                             timers={"alarm_ring_duration": 10}, thresholds=thresholds or {},
+                             ntfy={"quiet_from": "00:00", "quiet_until": "00:00"})
         made = brain_module.Brain(config)
         brains.append(made)
         if clock:
@@ -835,3 +837,33 @@ def test_an_alarm_handed_back_to_the_brain_ringing_it_rings_from_the_copy_if_tha
     assert wait_for(lambda: restarted.clock.is_ringing("bedroom"))
     assert wait_for(lambda: not satellite.ringer.ringing)
     assert restarted.clock._missed == []
+
+
+def test_an_alarm_stopped_on_the_satellite_as_the_brain_rings_it_is_over_part_way_through_its_sound(world,
+                                                                                                    monkeypatch):
+    # The phone says so on the connection there is, as its user presses Stop.
+    brain = world.make_brain(clock=True)
+    satellite = world.make_satellite(brain)
+
+    def played(name):
+        return [playback for playback in satellite.speaker.playing if (playback.filename or "").endswith(name)]
+
+    # Over before the sounds are made longer, or the alarm would wait for it.
+    assert wait_for(lambda: caught_up(brain) and played("ready.wav") and played("ready.wav")[0].done)
+    monkeypatch.setitem(globals(), "SOUND_SECONDS", 30)
+    brain.clock.set_alarm(7, 0, satellite="bedroom")
+    due = time.time() + 0.5
+    with brain.clock._changing():
+        brain.clock._alarms[1]["due_at"] = due
+        brain.clock._save_alarms()
+
+    assert wait_for(lambda: played("alarm_sound.wav"))
+    ring = played("alarm_sound.wav")[0]
+    assert not ring.done
+    satellite.link.send("away", rang=[], dismissed=[f"alarm-1@{int(due)}"], ringing=[])
+    assert wait_for(lambda: ring.stopped, 3)
+    # Nor does the brain go on to say the time, or keep it as one which was missed.
+    assert wait_for(lambda: [message["type"] for message in satellite.from_brain].count("away_settled") == 2)
+    assert not brain.clock.is_ringing() and brain.clock._unacknowledged == []
+    time.sleep(0.3)
+    assert satellite.speaker.playing[-1] is ring

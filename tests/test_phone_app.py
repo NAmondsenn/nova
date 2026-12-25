@@ -1,0 +1,106 @@
+"""
+Phone App Test
+Checks what the brain says of the phone's own app: the number its code holds, and where the app of
+that number is fetched from. And what the app's own tests, run on a computer, don't see of it: the
+id Android knows it by, what its web view is kept from, what of it runs before the phone's first
+unlock, and what its start does for that.
+"""
+
+import re
+from pathlib import Path
+from xml.etree import ElementTree
+
+import pytest
+
+from voice_assistant import mac_identity, paths, phone_app
+
+APP = Path(paths.PROJECT_DIRECTORY) / "android" / "app"
+
+# How the names of Android's own attributes begin, as they are read.
+ANDROID = "{http://schemas.android.com/apk/res/android}"
+
+
+def _written(tmp_path, text):
+    """A project whose app.properties says this, giving its folder."""
+    (tmp_path / "android").mkdir(exist_ok=True)
+    (tmp_path / "android" / "app.properties").write_text(text, encoding="utf-8")
+    return str(tmp_path)
+
+
+def test_the_newest_app_is_the_number_the_brains_own_code_holds(tmp_path):
+    assert phone_app.newest(_written(tmp_path, "# Why it goes up.\nnumber=12\n")) == 12
+    # This code's own file is one it can read, whatever its number is now.
+    assert phone_app.newest(paths.PROJECT_DIRECTORY) >= 1
+
+
+@pytest.mark.parametrize("text", ["", "# number=3\n", "number=\n", "number=0\n", "number=-1\n", "number=1.2\n",
+                                  "number=two\n", "number=1234567890\n", "a number=3\n"])
+def test_a_file_with_no_number_in_it_gives_none(tmp_path, text):
+    assert phone_app.newest(_written(tmp_path, text)) is None
+
+
+def test_no_file_gives_none_and_says_so(tmp_path, caplog):
+    assert phone_app.newest(str(tmp_path)) is None
+    assert "app.properties" in caplog.text
+
+
+def test_the_app_is_fetched_from_the_release_of_its_number():
+    apk = "https://github.com/example/nova/releases/download/phone-2/nova-phone.apk"
+    # As the settings may have it: git's own ending and a stroke are no part of a page's address.
+    for written in ("https://github.com/example/nova", "https://github.com/example/nova/",
+                    " https://github.com/example/nova.git "):
+        assert phone_app.link(written, 2) == apk
+
+
+@pytest.mark.parametrize("repository", [None, "", 7, "http://github.com/example/nova", "git@github.com:example/nova.git",
+                                        "https://someone:word@github.com/example/nova", "https://github.com/../nova",
+                                        "https://github.com/example/nova?a=b", "javascript:alert(1)"])
+def test_an_address_which_isnt_a_plain_https_one_gives_no_link(repository):
+    assert phone_app.link(repository, 2) is None
+
+
+def _application():
+    """The app as its manifest has it, with all its parts."""
+    return ElementTree.parse(APP / "src/main/AndroidManifest.xml").getroot().find("application")
+
+
+def test_the_app_goes_by_the_macs_id():
+    # Never another once there is a release: Android would take that for a different app, beside the old one.
+    ids = re.findall(r'applicationId = "([^"]*)"', (APP / "build.gradle.kts").read_text(encoding="utf-8"))
+    assert ids == [mac_identity.NOVA_ID]
+
+
+def test_the_apps_web_view_sends_google_nothing():
+    said = {one.get(f"{ANDROID}name"): one.get(f"{ANDROID}value") for one in _application().findall("meta-data")}
+    assert said == {"android.webkit.WebView.EnableSafeBrowsing": "false", "android.webkit.WebView.MetricsOptOut": "true"}
+
+
+def test_only_what_rings_runs_before_the_phones_first_unlock():
+    aware = {one.get(f"{ANDROID}name") for one in _application() if one.get(f"{ANDROID}directBootAware") == "true"}
+    assert aware == {".alarms.RingService", ".alarms.RingReceiver"}
+
+
+def test_the_app_hears_of_whatever_loses_the_phones_alarm():
+    # Of a start of the phone twice: at once, and after its first unlock.
+    receiver, = (one for one in _application() if one.get(f"{ANDROID}name") == ".alarms.RingReceiver")
+    assert {one.get(f"{ANDROID}name").rsplit(".", 1)[1] for one in receiver.iter("action")} == {
+        "LOCKED_BOOT_COMPLETED", "BOOT_COMPLETED", "MY_PACKAGE_REPLACED", "TIME_SET"}
+
+
+def _start():
+    """What the app does as Android starts it, which only a phone can run, as it is written."""
+    code = (APP / "src/main/kotlin/nova/phone/NovaApp.kt").read_text(encoding="utf-8")
+    return code.split("    override fun onCreate() {\n")[1].split("\n    }\n")[0]
+
+
+def test_the_phones_alarms_are_kept_where_they_can_be_read_before_its_first_unlock():
+    # With everything else the app keeps, they wouldn't ring until then.
+    assert re.findall(r'File\((.*), "alarms\.json"\)', _start()) == ["createDeviceProtectedStorageContext().filesDir"]
+
+
+def test_the_app_hears_of_the_phones_first_unlock():
+    # From before the account is first read, or an unlock between the two would be missed.
+    before, joined, _ = _start().partition("switchboard.join(")
+    assert joined
+    for part in ("registerReceiver(", "switchboard.unlocked()", "Intent.ACTION_USER_UNLOCKED"):
+        assert part in before

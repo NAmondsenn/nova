@@ -30,7 +30,7 @@ A new install has no music player. Until you choose one, asking for music gets "
 |---|---|---|
 | The music | Your own files, on your own server | Spotify's catalogue |
 | What it needs | A Navidrome server | Spotify Premium, a Spotify app of your own, and two sign-ins |
-| Where it plays | Through Nova, on every satellite | On a Spotify Connect speaker: a Pi with raspotify, or the Spotify app on a computer |
+| Where it plays | Through Nova, on every satellite but a phone | On a Spotify Connect speaker: a Pi with raspotify, or the Spotify app on a computer |
 | With the internet down | Still plays | Does not play |
 | Playlists changed by voice, music moved between satellites | Yes | No |
 | Downloads, Find music, clean songs, Feishin, listening stats, new music | Yes | No |

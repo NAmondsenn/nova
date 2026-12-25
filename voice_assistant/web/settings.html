@@ -9,6 +9,7 @@
   <link rel="preload" href="Outfit.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="settings.css">
   <script src="settings_list.js" defer></script>
+  <script src="phone_app.js" defer></script>
   <script src="music_search.js" defer></script>
   <script src="base64url.js" defer></script>
   <script src="pounds.js" defer></script>
@@ -61,6 +62,13 @@
       <p class="said" id="login-said" role="alert" hidden></p>
     </form>
     <p class="panel note login" id="login-first" hidden>Set a page password at the page's Tailscale address first.</p>
+
+    <!-- In Nova's own app for Android phones alone, adding that phone as a satellite: drawn by settings.js
+         once the app has said which satellite the phone is, and never in a browser. -->
+    <div class="notice" id="this-phone" hidden>
+      <p id="this-phone-said" aria-live="polite"></p>
+      <button type="button" class="button" id="this-phone-go"></button>
+    </div>
 
     <!-- The list of Nova's sections, and the one section opened from it: on a phone one or the
          other, on a wide screen side by side. settings.js draws the rows and says which
@@ -411,40 +419,50 @@
             <div class="chips" id="setup-kind" role="group" aria-labelledby="setup-kind-title"></div>
             <h3 class="subheading" id="setup-needs-title">1. Before you start</h3>
             <ul class="list set-up" id="setup-needs" aria-labelledby="setup-needs-title"></ul>
-            <h3 class="subheading">2. Get Nova and run its set-up</h3>
-            <div class="panel set-up" id="setup-lines"></div>
-            <h3 class="subheading" id="setup-answers-title">3. Answer its questions</h3>
-            <ul class="list set-up answers" aria-labelledby="setup-answers-title">
-              <li id="setup-address"></li>
-              <li id="setup-called"></li>
-              <!-- Its password is made by adding it: here, as under Satellites, by the same one action.
-                   Just made, it is put straight into the text here and nowhere else, in place of the
-                   row's own words, and gone from the page once Done is pressed. -->
-              <li id="setup-secret">
-                <span class="what" id="setup-secret-what">Its password<span class="detail" id="setup-secret-how"></span></span>
-                <button type="button" class="button quiet" id="setup-to-satellites" hidden>Open Satellites</button>
-                <form class="ask" id="setup-add">
-                  <label class="visually-hidden" for="setup-name">The new satellite's machine name</label>
-                  <input type="text" id="setup-name" placeholder="Its machine's name, e.g. bedroom" autocomplete="off"
-                         autocapitalize="none" spellcheck="false" maxlength="63">
-                  <button type="submit" class="button quiet">Add a satellite</button>
-                </form>
-                <div class="password" id="setup-password-panel" hidden>
-                  <p class="about" id="setup-password-about"></p>
-                  <div class="entry">
-                    <code class="secret" id="setup-password-text"></code>
-                    <button type="button" class="button" id="setup-password-copy">Copy</button>
+            <!-- A phone's second and third steps, which are its app's. -->
+            <div id="setup-phone" hidden>
+              <h3 class="subheading">2. Get Nova's app</h3>
+              <div class="panel set-up" id="setup-app"></div>
+              <h3 class="subheading">3. Add the phone</h3>
+              <p class="panel note">Open it and press Add this phone.</p>
+            </div>
+            <!-- And a computer's, which are its set-up's. -->
+            <div id="setup-computer">
+              <h3 class="subheading">2. Get Nova and run its set-up</h3>
+              <div class="panel set-up" id="setup-lines"></div>
+              <h3 class="subheading" id="setup-answers-title">3. Answer its questions</h3>
+              <ul class="list set-up answers" aria-labelledby="setup-answers-title">
+                <li id="setup-address"></li>
+                <li id="setup-called"></li>
+                <!-- Its password is made by adding it: here, as under Satellites, by the same one action.
+                     Just made, it is put straight into the text here and nowhere else, in place of the
+                     row's own words, and gone from the page once Done is pressed. -->
+                <li id="setup-secret">
+                  <span class="what" id="setup-secret-what">Its password<span class="detail" id="setup-secret-how"></span></span>
+                  <button type="button" class="button quiet" id="setup-to-satellites" hidden>Open Satellites</button>
+                  <form class="ask" id="setup-add">
+                    <label class="visually-hidden" for="setup-name">The new satellite's machine name</label>
+                    <input type="text" id="setup-name" placeholder="Its machine's name, e.g. bedroom" autocomplete="off"
+                           autocapitalize="none" spellcheck="false" maxlength="63">
+                    <button type="submit" class="button quiet">Add a satellite</button>
+                  </form>
+                  <div class="password" id="setup-password-panel" hidden>
+                    <p class="about" id="setup-password-about"></p>
+                    <div class="entry">
+                      <code class="secret" id="setup-password-text"></code>
+                      <button type="button" class="button" id="setup-password-copy">Copy</button>
+                    </div>
+                    <p class="how">Paste it in when the set-up asks for its password: nothing shows as it's typed.</p>
+                    <button type="button" class="button quiet" id="setup-password-close">Done</button>
                   </div>
-                  <p class="how">Paste it in when the set-up asks for its password: nothing shows as it's typed.</p>
-                  <button type="button" class="button quiet" id="setup-password-close">Done</button>
-                </div>
-              </li>
-            </ul>
-            <p class="hint" id="setup-tries" hidden>The installer tries the address, the name and the password before it finishes, and says which is wrong.</p>
+                </li>
+              </ul>
+              <p class="hint" id="setup-tries" hidden>The installer tries the address, the name and the password before it finishes, and says which is wrong.</p>
+            </div>
             <h3 class="subheading" id="setup-waiting-title">4. See it connect</h3>
             <ul class="list set-up" id="setup-waiting" aria-labelledby="setup-waiting-title"></ul>
             <p class="hint" id="setup-stuck" hidden>Not connecting? Its set-up's last lines say why, and Recent problems, under Status, shows what the brain saw.</p>
-            <p class="hint">To set a machine up again, run its set-up again from the same folder: its settings and its password are kept.</p>
+            <p class="hint" id="setup-again">To set a machine up again, run its set-up again from the same folder: its settings and its password are kept.</p>
           </div>
         </section>
 

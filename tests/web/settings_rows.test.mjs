@@ -1128,8 +1128,9 @@ const withTicks = (node) => node.children.map((one) =>
 
 test("a new password says where it goes on the kind of machine the satellite is, not a Pi's set-up for them all", async () => {
   // Every satellite was sent to "bash setup.sh --new-password", which a PC and a Mac don't have.
-  const satellites = [...NAMED, { name: "garage", spoken: "garage", connected: false, default: false, travels: false,
-                                  machine: null, called: [] }];
+  const other = { connected: false, default: false, travels: false, called: [] };
+  const satellites = [...NAMED, { ...other, name: "garage", spoken: "garage", machine: null },
+                      { ...other, name: "phone-2", spoken: "my phone", machine: "phone" }];
   const shown = page({ state: { ...STATE, satellites, satellite: "bedroom-pi" } });
   await shown.context.load();
   const asked = async (name) => {
@@ -1148,6 +1149,9 @@ test("a new password says where it goes on the kind of machine the satellite is,
   // One the brain has never heard from could be any kind, so none is said here: each is, once it has the password.
   assert.equal(await asked("garage"), "Give garage a new password? It is shown next, and Nova stops answering on garage "
     + "until it has it.");
+  // A phone has no box for one: its app has Nova make it another. The button there has its machine name.
+  assert.equal(await asked("phone-2"), "Give my phone a new password? It is shown next, and Nova stops answering on my phone "
+    + "until you open Nova's settings on it and press “Use phone-2 again”. The password shown isn't needed for that.");
   // The panel which shows it says the same of the same machine.
   const posts = posting(shown, { success: true, message: "Done.", password: "made-up" });
   const given = async (name) => {
@@ -1160,13 +1164,15 @@ test("a new password says where it goes on the kind of machine the satellite is,
     + "(`scripts\\windows\\setup.ps1`), type `y` when it offers to take its settings again, and paste it in at the password.");
   assert.equal(await given("bedroom-pi"), "Nova stops answering on the Pi until you run `bash setup.sh --new-password` there "
     + "and paste it in.");
+  assert.equal(await given("phone-2"), "Nova stops answering on my phone until you open Nova's settings on it and press "
+    + "“Use phone-2 again”. The password shown isn't needed for that.");
   assert.equal((await given("garage")).split("\n").join("|"), "Nova stops answering on garage until it has this password.|"
     + "On a Raspberry Pi, run `bash setup.sh --new-password` there and paste it in.|"
     + "On a PC, run Nova's installer again there (`scripts\\windows\\setup.ps1`), type `y` when it offers to take its settings "
     + "again, and paste it in at the password.|"
     + "On a Mac, run Nova's installer again there (`bash scripts/mac/setup.sh`), answer `n` when it asks whether to keep its "
     + "password, and paste it in.");
-  assert.equal(posts.length, 3);
+  assert.equal(posts.length, 4);
   // Nothing of a Pi's old way in, which was for a satellite from before its set-up asked.
   assert.equal(SCRIPT.includes("not yet updated"), false);
   // Nor of the file a PC or a Mac keeps it in: nobody is sent to one.
@@ -1203,6 +1209,39 @@ test("a satellite's row says what machine it is, if it says, and whether it save
   const notes = (name) => detailsOf(satelliteRow(shown, name)).includes("Saves notes to its Downloads");
   assert.equal(`${notes("home-assistant")} ${notes("pc")} ${notes("mac")} ${notes("lab")} ${notes("old")}`,
                "false true true false false");
+});
+
+test("a phone's row is called Your phone, is tapped to talk, and has no shortcut, ready sound, music or app names", async () => {
+  // As the brain sends a phone it has heard from, and a computer pressed to talk beside it.
+  const phone = { name: "phone", spoken: "your phone", connected: true, default: false, travels: false, machine: "phone",
+                  called: [], saves_notes: false, push_to_talk: true, shortcut: "", opens: false, music_in_offered: false };
+  const pc = { ...MACHINES_SEEN[1], push_to_talk: true, shortcut: "ctrl+alt+n" };
+  const shown = page({ state: { ...STATE, satellites: [phone, pc], satellite: "phone" } });
+  await shown.context.load();
+  const row = satelliteRow(shown, "phone");
+  assert.equal(headOf(row), "Your phone");
+  assert.equal(badgesOf(row).join("|"), "tap to talk");
+  const labels = row.querySelectorAll("label").map((one) => one.textContent);
+  assert.equal(labels.some((words) => /^(Shortcut to listen|Sound when it's ready|Play music in|Apps also called)/.test(words)),
+               false);
+  assert.equal(shortcutBox(row), undefined);
+  // The computer keeps the badge, the shortcut box and the ready sound it had.
+  const pcRow = satelliteRow(shown, "pc");
+  assert.equal(badgesOf(pcRow).join("|"), "PC|push-to-talk");
+  assert.equal(shortcutBox(pcRow).value, "ctrl+alt+n");
+  assert.equal(readySwitch(pcRow) !== undefined, true);
+  // Waiting is a tap, not a press of a key, and there is nothing to mute.
+  assert.equal(detailsOf(row)[0], "Waiting for a tap");
+  assert.equal(shown.node("doing").textContent, "Waiting for a tap");
+  assert.equal(shown.node("mute-detail").textContent, "Your phone only listens when you tap it, so there's nothing to mute");
+});
+
+test("a phone not heard from yet is only called Phone", async () => {
+  const phone = { name: "phone", connected: false, default: false, travels: false, machine: "phone", called: [],
+                  saves_notes: false, push_to_talk: true };
+  const shown = page({ state: { ...STATE, satellites: [phone], satellite: "phone" } });
+  await shown.context.load();
+  assert.equal(headOf(satelliteRow(shown, "phone")), "Phone");
 });
 
 test("a satellite's row says the wake word it listens for, and a stand-in says why and what to do", async () => {

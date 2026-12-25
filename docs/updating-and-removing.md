@@ -10,7 +10,7 @@ This page is for after the first day: updating Nova, what to do when an update g
 ## Updating
 
 1. On the settings page, open Updates and press Update Nova. Or say "Hey Nova, update yourself": Nova asks for your OK first, which needs [approvals](notifications-and-approvals.md#approvals) set up.
-2. Wait. Nova waits until it is free, so it never cuts in on you, then updates the brain, restarts it, and updates every satellite. Nothing is run on a satellite by hand.
+2. Wait. Nova waits until it is free, so it never cuts in on you, then updates the brain, restarts it, and updates every satellite. Nothing is run on a satellite by hand. An Android phone's app is the one exception: see [The phone's app](#the-phones-app).
 3. Read the rows under Updates. Each machine has one, with its version and a state: "Up to date", "Behind", "Updating", "Failed", "Didn't start" or "Needs you", or that it is too old to update itself.
 
 **How to tell it worked:** every row says "Up to date". A satellite that was asleep or switched off says "Behind" with "Not connected", and updates itself when it next connects.
@@ -24,7 +24,16 @@ An update changes the code, its Python packages and any new models. It never tou
 - **Releases**: the newest release, and nothing in between. A new install follows releases.
 - **Every change**: the newest code on GitHub's `main`, work in progress included.
 
-An install made before Nova had releases follows every change until you switch it. It is changed only at the page's Tailscale address, never at a public one.
+An install made before Nova had releases follows every change until you switch it. It is changed only at the page's Tailscale address, never at a public one unless you [let that do everything](settings-page.md#letting-the-password-address-do-everything).
+
+### The phone's app
+
+Update Nova can't install the app on an Android phone, as Android asks you about every app itself. When there is a new one, Nova says "There's a new app for your phone: it's under Updates." and the app shows "New version" under its gear.
+
+1. On the phone, press "New version" in the app, or "Download app" and its number under Updates.
+2. Open the file the browser downloads, and install it. It goes over the old one and keeps the phone's place with Nova.
+
+The app has a number of its own, such as "App 2", and most updates of Nova bring no new one.
 
 ### By hand
 
@@ -75,7 +84,7 @@ For anything else, see [Troubleshooting](troubleshooting.md).
 **Give a satellite a new password.**
 
 1. On the settings page, under Satellites, press New password beside it. The page shows the password once. From now the brain turns that satellite away.
-2. On a Pi, run `bash setup.sh --new-password` in the `nova` folder and paste it. On a PC or a Mac, run Nova's installer again, as its install page says, and give the new password when it asks.
+2. On a Pi, run `bash setup.sh --new-password` in the `nova` folder and paste it. On a PC or a Mac, run Nova's installer again, as its install page says, and give the new password when it asks. On an Android phone there is nothing to type: open Nova's settings in the app and press "Use phone again", where `phone` is its name.
 
 **Change the wake word.** See [The wake word](wake-word.md#changing-the-wake-word-later).
 
@@ -95,6 +104,7 @@ Everything of yours is in two folders on each machine. The brain's are the ones 
 - **The brain's first folder** holds your settings, your keys, every satellite's password, the page's password and the clock displays' passwords. Keep a copy as carefully as you keep the keys.
 - **The brain's second folder** holds timers, alarms, routines, what Nova remembers about you, your passkeys, the Google and Spotify sign-ins, what Nova has spent, the plans and the logs.
 - **A satellite** holds its brain's address, its own password, its volumes, a copy of its alarms and its logs. A satellite set up again with a new password loses nothing that matters.
+- **An Android phone** has nothing to back up. Set up again, it is added again with a new password.
 - **A wake-word model of your own** is in `models/` in the Pi's `nova` folder. Keep a copy: nothing else has it.
 - **Not worth keeping:** the code, `venv/` and the other models. Set-up fetches them again.
 
@@ -118,7 +128,7 @@ Keep the brain's Tailscale name. Every satellite reaches the brain by that name,
 
 ## Removing Nova
 
-Do the machine, then the last step, which is the same for all four.
+Do the machine, then the last step, which is the same for every satellite.
 
 **The brain.** As root, in Nova's folder:
 
@@ -133,6 +143,8 @@ It stops and removes Nova's services. Then it asks before it removes the Python 
 **A PC.** Open Windows' Settings, Apps, Installed apps, and choose Uninstall beside Nova, or run `powershell -ExecutionPolicy Bypass -File scripts\windows\uninstall.ps1` in the folder Nova's code is in. It asks before it removes anything, and asks again before the settings, the password and the logs go: kept, they are used if Nova is installed again. Python is left as it is.
 
 **A Mac.** Run `bash scripts/mac/uninstall.sh` in the folder Nova's code is in (every install keeps a copy at `~/Library/Application Support/Nova/app/scripts/mac/uninstall.sh`). It asks before it removes anything, and asks again before the settings, the password, Nova's signing certificate and its logs go. It has macOS forget the permissions it kept for Nova. Python 3.13 and Apple's Command Line Tools are left.
+
+**An Android phone.** Uninstall Nova as you would any other app. Everything it kept goes with it.
 
 **Last, for a satellite:** on the settings page, under Satellites, press Remove beside it. Until you do, the brain goes on letting that satellite's password in. Its timers and alarms go to the default satellite.
 

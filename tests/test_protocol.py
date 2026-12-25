@@ -6,11 +6,13 @@ anything which isn't a message is refused rather than read on for ever.
 
 import gc
 import io
+import itertools
 import json
 import logging
 import socket
 import threading
 import weakref
+from pathlib import Path
 
 import pytest
 
@@ -120,8 +122,8 @@ def test_the_handshake_admits_a_satellite_which_knows_its_password():
                                 "approves": False, "conversations": False, "fresh": False,
                                 "slept": False, "wake_word": None, "wake_stand_in": False,
                                 "checks_voice": None,
-                                "feishin": False, "version": None, "updates": False, "update_format": None,
-                                "nonces": outcome["brain"]["nonces"]}
+                                "feishin": False, "app": None, "version": None, "updates": False,
+                                "update_format": None, "nonces": outcome["brain"]["nonces"]}
     assert len(outcome["brain"]["nonces"]) == 2
     assert outcome["satellite"] == outcome["brain"]["nonces"]
     assert sent == ["challenge", "ready"]
@@ -456,6 +458,17 @@ def test_hello_feishin_flag_defaults_false():
         assert _admitted(feishin=said)["feishin"] is False
 
 
+def test_admit_reads_the_number_of_a_phones_app():
+    assert _admitted(app=3)["app"] == 3
+    assert _admitted()["app"] is None
+
+
+@pytest.mark.parametrize("said", [0, -1, 1.5, True, "2", None, [1], {}])
+def test_an_app_number_which_makes_no_sense_is_unknown_not_refused(said):
+    # A phone is let in whatever its app says of itself: Nova must be there to tell him to get the newer one.
+    assert _admitted(app=said)["app"] is None
+
+
 def _feishin_state(**changes):
     """Feishin's state as a satellite would send it, with these changed."""
     state = {"song": {"id": "s1", "title": "Song", "artist": "Artist", "album": "Album", "duration": 215.5},
@@ -564,7 +577,8 @@ def test_a_hello_without_a_speaker_still_connects():
                                               "system_volume": False, "approves": False,
                                               "conversations": False, "fresh": False, "slept": False,
                                               "wake_word": None, "wake_stand_in": False, "checks_voice": None,
-                                              "feishin": False, "version": None, "updates": False, "update_format": None}
+                                              "feishin": False, "app": None, "version": None, "updates": False,
+                                              "update_format": None}
     # Up to 64 characters, of any language.
     assert _admitted(speaker="x" * 64)["speaker"] == "x" * 64
     assert _admitted(speaker="Cuisine de Zoë")["speaker"] == "Cuisine de Zoë"
@@ -876,3 +890,112 @@ def test_an_update_proof_is_never_a_handshake_proof():
 
 def test_another_password_doesnt_prove():
     assert _update(password="other") != _update()
+
+
+# The phone's app speaks this from Kotlin, so what it and the brain say to each other is written down
+# once, and each side is held to it: the brain here, and the phone in android's ProtocolTest.kt.
+EXAMPLES = json.loads((Path(__file__).parent / "fixtures" / "protocol_examples.json").read_text(encoding="utf-8"))
+FROM_BRAIN, FROM_PHONE = ([one for one in EXAMPLES["messages"] if one["from"] == side] for side in ("brain", "phone"))
+
+
+def _bytes(one):
+    """An example as it goes over the connection: its line, and its audio if it has any."""
+    return one["line"].encode() + b"\n" + bytes.fromhex(one["payload_hex"])
+
+
+def _example(kind):
+    """The first example of a message."""
+    return next(one for one in EXAMPLES["messages"] if one["type"] == kind)
+
+
+def _phone(stream):
+    """The brain's view of a phone which has connected."""
+    pytest.importorskip("numpy")
+    from voice_assistant.remote import RemoteSatellite
+    return RemoteSatellite(stream, {"name": "phone", "hostname": "phone", "sample_rate": 48000, "unclean": False,
+                                    "push_to_talk": True, "machine": "phone", "conversations": True})
+
+
+def test_every_example_is_the_brains_or_the_phones():
+    assert FROM_BRAIN and FROM_PHONE and len(FROM_BRAIN) + len(FROM_PHONE) == len(EXAMPLES["messages"])
+
+
+@pytest.mark.parametrize("one", FROM_BRAIN, ids=lambda one: one["type"])
+def test_what_the_brain_sends_a_phone_is_the_example_byte_for_byte(one):
+    stream = io.BytesIO()
+    protocol.send(stream, one["type"], bytes.fromhex(one["payload_hex"]), **one["fields"])
+    assert stream.getvalue() == _bytes(one)
+
+
+@pytest.mark.parametrize("one", FROM_PHONE, ids=lambda one: one["type"])
+def test_what_a_phone_sends_is_read_as_the_example_says(one):
+    message, payload = protocol.receive(io.BytesIO(_bytes(one)))
+    assert payload == bytes.fromhex(one["payload_hex"])
+    assert message == {"type": one["type"], **one["fields"], **({"bytes": len(payload)} if payload else {})}
+
+
+def test_the_examples_are_what_the_brains_own_code_sends(monkeypatch):
+    # Not only what protocol.send makes of them: a field renamed where it is sent would pass that,
+    # and leave the phone reading one which never comes.
+    np = pytest.importorskip("numpy")
+    from voice_assistant import remote
+    stream = io.BytesIO()
+    phone = _phone(stream)
+    monkeypatch.setattr(remote, "_listen_ids", itertools.count(4))
+    monkeypatch.setattr(remote, "_playback_ids", itertools.count(12))
+    phone._handle({"type": "ping"}, b"")
+    phone._handle({"type": "wake", **_example("wake")["fields"]}, b"")
+    phone.stop_listening(phone.wakes.get_nowait()["feed"])
+    phone.listen()
+    phone.listen(open=True)
+    phone.set_conversation(True)
+    phone.speaker.play_file("/sounds/listening.wav", volume=0.6)
+    phone.speaker.play_file("/sounds/timer_beep.b.wav", volume=0.8, kind="announcement", start=1.5, length=3.0)
+    reply = phone.speaker.play_stream([np.array([0, 0.5, -0.5, -1], np.float32)], 22050, 0.6)
+    for thread in threading.enumerate():
+        if thread.name == "remote-feed":
+            thread.join(5)
+    reply.paused = True
+    reply.volume = 0.3
+    reply.fade_to(0.15, 0.25)
+    reply.stop()
+    phone.speaker.stop(["reply", "announcement"])
+    phone.speaker.stop()
+    phone.speaker.silence("announcement")
+    phone.speaker.allow("announcement")
+    phone.set_state(**_example("state")["fields"])
+    phone.send_alarms(**_example("alarms")["fields"])
+    phone.settle_away()
+    phone.send_phrase(bytes.fromhex(_example("phrase")["payload_hex"]), **_example("phrase")["fields"])
+    phone.send("quiet", on=True)
+
+    sent = stream.getvalue()
+    wanted = [_bytes(one) for one in FROM_BRAIN if one["type"] not in ("challenge", "ready", "refused")]
+    assert [one for one in wanted if one not in sent] == []
+    assert len(sent) == sum(len(one) for one in wanted)
+
+
+def test_the_brain_understands_everything_a_phone_says(caplog):
+    phone = _phone(io.BytesIO())
+    for one in FROM_PHONE:
+        if one["type"] not in ("hello", "proof"):
+            phone._handle({"type": one["type"], **one["fields"]}, bytes.fromhex(one["payload_hex"]))
+    # A message it doesn't know, or one which makes no sense to it, is a warning at least.
+    assert [record.message for record in caplog.records if record.levelno >= logging.WARNING] == []
+
+
+def test_the_examples_handshake_lets_the_phone_in(monkeypatch, caplog):
+    monkeypatch.setattr(protocol.secrets, "token_hex", lambda size: _example("challenge")["fields"]["nonce"])
+    said = io.BytesIO()
+    stream = io.BufferedRWPair(io.BytesIO(_bytes(_example("hello")) + _bytes(_example("proof"))), said)
+    admitted = protocol.admit(stream, {"phone": EXAMPLES["proofs"][0]["password"]}.get)
+
+    assert said.getvalue() == _bytes(_example("challenge")) + _bytes(_example("ready"))
+    assert (admitted["machine"], admitted["push_to_talk"], admitted["conversations"]) == ("phone", True, True)
+    assert (admitted["hostname"], admitted["app"]) == ("Beyoncé's phone", 1)
+    assert [record.message for record in caplog.records if record.levelno >= logging.WARNING] == []
+
+
+def test_the_examples_proofs_are_the_ones_the_brain_makes():
+    for one in EXAMPLES["proofs"]:
+        assert protocol.proof(one["password"], one["role"], one["first"], one["second"]) == one["proof"]

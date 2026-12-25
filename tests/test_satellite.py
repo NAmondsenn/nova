@@ -1473,7 +1473,7 @@ def test_the_away_report_is_sent_on_connecting(brain, make, tmp_path):
                              "media_controls": False, "opens": False, "system_volume": False,
                              "approves": False, "conversations": True, "fresh": True, "slept": False,
                              "wake_word": "Hey Nova", "wake_stand_in": False, "checks_voice": True,
-                             "feishin": False, "version": None, "updates": False, "update_format": None}]
+                             "feishin": False, "app": None, "version": None, "updates": False, "update_format": None}]
 
 
 def test_the_satellite_says_what_its_wake_word_really_is(brain, make, monkeypatch):
@@ -5918,6 +5918,8 @@ def test_quit_tells_the_brain_before_the_connection_closes(brain, make):
     made = tray_pressable(brain, make)
     made.tray.on_choice("quit")
     assert wait_for(lambda: made.exited)
+    # Read on the stand-in brain's own thread, so it can come a moment after Nova has ended.
+    assert wait_for(lambda: brain.messages("quitting"))
     assert brain.messages("quitting") == [{"type": "quitting"}]
 
 
@@ -5926,6 +5928,8 @@ def test_macos_ending_the_app_tells_the_brain_too(brain, make):
     made.quitting()
     made.stop(satellite.QUIT_CODE)
     assert wait_for(lambda: made.exited)
+    # Read on the stand-in brain's own thread, so it can come a moment after Nova has ended.
+    assert wait_for(lambda: brain.messages("quitting"))
     assert brain.messages("quitting") == [{"type": "quitting"}]
 
 
@@ -8507,3 +8511,11 @@ def test_set_to_feishin_shows_no_now_playing_and_sends_no_media_keys(brain, make
     assert made.media.shown[2][:4] == ("playing", "Other", "Band", "Album")
     made.media.on_button("pause")
     assert wait_for(lambda: brain.messages("media") == [{"type": "media", "action": "pause"}])
+
+
+def test_a_satellite_knows_every_message_of_the_examples_a_phone_is_held_to(make):
+    # tests/test_protocol.py holds the brain to the same file. The handshake and pong are the link's own.
+    with open(os.path.join(os.path.dirname(__file__), "fixtures", "protocol_examples.json"), encoding="utf-8") as file:
+        messages = json.load(file)["messages"]
+    kinds = {one["type"] for one in messages if one["from"] == "brain"} - {"challenge", "ready", "refused", "pong"}
+    assert kinds and kinds <= set(make(start=False)._handlers)

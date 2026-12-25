@@ -121,21 +121,24 @@ class World:
         # What each outcome said was about, as the phone is sent it.
         self.about = []
         self.guards = guards
+        # The origins whose page can't approve now.
+        self.shut = set()
         self.auth = None
         if passkey:
             self.auth = self.add_passkey("Phone")
         self.service = self.new_service()
 
-    def add_passkey(self, name):
-        auth = FakeAuthenticator()
+    def add_passkey(self, name, origin=ORIGIN):
+        auth = FakeAuthenticator(origin=origin)
         assert self.store.add(Passkey(id=b64url(auth.credential_id), name=name, public_key=b64url(auth.public_key_der),
-                                      algorithm=auth.algorithm, counter=0, origin=ORIGIN,
+                                      algorithm=auth.algorithm, counter=0, origin=origin,
                                       added=time.time() + len(self.store.all()))) is None
         return auth
 
     def new_service(self):
         service = Approvals(lambda: self.settings, self.store, ntfy=self.ntfy, approvers=lambda: self.approvers,
-                            guards=lambda: self.guards(), spoken=lambda name: "the PC",
+                            guards=lambda: self.guards(), opens=lambda origin: origin not in self.shut,
+                            spoken=lambda name: "the PC",
                             say=lambda satellite, message, about=None: (self.about.append(about),
                                                                          self.said.append((satellite, message))),
                             log_path=str(self.tmp_path / "approvals.json"), now=self.clock.now, wall=self.clock.wall)
@@ -166,6 +169,26 @@ class Doing:
     def __call__(self):
         self.runs += 1
         return {"success": True, "message": self.message}
+
+
+def test_the_phone_is_sent_where_it_can_approve_now(tmp_path, made):
+    # The newest passkey's page may stop approving: the password address, once it's no longer let do everything.
+    # Sent there, the phone was refused, and so was every way back.
+    proxy = "https://nova.example.com"
+    world = World(tmp_path, made)
+    here = world.add_passkey("Here", origin=proxy)
+    request = world.service.request("Remove 'Dentist'")
+    assert world.ntfy.sent[-1][4].startswith(f"{proxy}/approve/")
+    assert request.credentials == (b64url(world.auth.credential_id), b64url(here.credential_id))
+    world.shut.add(proxy)
+    request = world.service.request("Remove 'Dentist'")
+    assert world.ntfy.sent[-1][4].startswith(f"{ORIGIN}/approve/")
+    # Only the one which works there, as the page takes its relying party from the newest of these.
+    assert request.credentials == (b64url(world.auth.credential_id),)
+    assert world.approve(request)["success"] and request.outcome == "approved"
+    # With none which can, the phone is still told, as before: the page there says where to go.
+    world.shut.add(ORIGIN)
+    assert len(world.service.request("Remove 'Dentist'", fresh=True).credentials) == 2
 
 
 def test_no_way_refuses_with_the_words(tmp_path, made):

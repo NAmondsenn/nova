@@ -3,11 +3,11 @@
 // voice_assistant/web/settings.js and settings.html. It is not a test file itself.
 //
 // As in settings_rows.test.mjs, the page's scripts are run in a context of their own (settings_list.js,
-// base64url.js, then settings.js) over nodes which keep their children, classes and attributes and which the
-// page's own selectors find. Besides that: every ask the page makes is kept, with what a change sent; the
-// page's clock is held by the test and stepped by hand, so nothing waits on real time; and the page can be
-// set up as the browser does at its load, which is where the add forms, the routine editor, Restart and Log
-// out everywhere are given their handlers. Only small strings, numbers and booleans are compared, never the
+// phone_app.js, base64url.js, then settings.js) over nodes which keep their children, classes and attributes
+// and which the page's own selectors find. Besides that: every ask the page makes is kept, with what a change
+// sent; the page's clock is held by the test and stepped by hand, so nothing waits on real time; and the page
+// can be set up as the browser does at its load, which is where the add forms, the routine editor, Restart
+// and Log out everywhere are given their handlers. Only small strings, numbers and booleans are compared, never the
 // stand-in's nodes, as a failing comparison of those would print the whole tree.
 
 import { readFileSync } from "node:fs";
@@ -15,6 +15,7 @@ import vm from "node:vm";
 
 const web = (name) => readFileSync(new URL(`../../voice_assistant/web/${name}`, import.meta.url), "utf8");
 const LIST = web("settings_list.js");
+const PHONE = web("phone_app.js");
 const BASE64URL = web("base64url.js");
 const POUNDS = web("pounds.js");
 const SCRIPT = web("settings.js");
@@ -243,8 +244,10 @@ export class Status {
 // Status for one answered with another.
 // A change (a POST) not answered here is answered { success: true, message: "Done." }. `wired` leaves the
 // page to be set up by wire(), as the browser does at its load, rather than with its list alone.
-// `navigator` and `protocol` are the browser's, and `passkeys` whether it can make one.
-export function page({ answers = {}, wired = false, navigator = {}, protocol = "https:", passkeys = false } = {}) {
+// `navigator` and `protocol` are the browser's, and `passkeys` whether it can make one. `app` is what the
+// window of Nova's app for Android phones has to talk to the app by, which no browser's has.
+export function page({ answers = {}, wired = false, navigator = {}, protocol = "https:", passkeys = false,
+                       app = null } = {}) {
   roots = new Set();
   active = null;
   const everything = () => [...roots].flatMap((root) => [root, ...descendants(root)]);
@@ -297,6 +300,7 @@ export function page({ answers = {}, wired = false, navigator = {}, protocol = "
     addEventListener() {},
     removeEventListener() {},
     ...(passkeys ? { PublicKeyCredential: class PublicKeyCredential {} } : {}),
+    ...(app ? { novaPhone: app } : {}),
   };
   const context = vm.createContext({
     document,
@@ -341,6 +345,7 @@ export function page({ answers = {}, wired = false, navigator = {}, protocol = "
   context.heldNow = () => clock.now;
   vm.runInContext("Date.now = () => heldNow()", context);
   vm.runInContext(LIST, context);
+  vm.runInContext(PHONE, context);
   vm.runInContext(BASE64URL, context);
   vm.runInContext(POUNDS, context);
   vm.runInContext(SCRIPT, context);

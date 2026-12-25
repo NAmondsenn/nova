@@ -7,6 +7,10 @@ the brain's, in the format it said it takes, proved with the keys of that connec
 also keeps what the settings page shows: which commit each satellite runs, whether it is
 behind, being updated, failed or needs the user to run a command, kept in a file so a
 satellite which is away is still listed.
+
+A phone is the one satellite which isn't offered the brain's commit: its app has a number of
+its own and only its user can install a newer one, so what is known of it is whether there is
+one, and where - see phone_app.py.
 """
 
 import collections
@@ -16,7 +20,7 @@ import threading
 from time import monotonic
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
-from voice_assistant import code_version, protocol, storage
+from voice_assistant import code_version, phone_app, protocol, storage
 from voice_assistant.remote import RemoteSatellite
 from voice_assistant.update_archive import ArchiveError, make_bundle, make_zip
 
@@ -55,6 +59,12 @@ class Updates:
         self.version = version
         self.password_for = password_for
         self.folder = folder
+        # The newest app for the phone, as this code has it. Read once, as the commit was, so a phone
+        # is never sent to an app the updater has just fetched word of, before the brain runs that code.
+        self.newest_app = phone_app.newest(project)
+        # Gives where Nova's code is published, which the link to that app starts with. Set by the
+        # brain, as it's in the settings.
+        self.repository: Callable[[], Optional[str]] = lambda: None
         # Guards everything below and the file. Never held while an archive is made or sent.
         self._lock = threading.Lock()
         # Each commit's date, found once: it never changes, and the page asks every few seconds.
@@ -102,7 +112,7 @@ class Updates:
         """Notes a satellite which has connected - what it runs and how it updates."""
         with self._lock:
             self._known[satellite.name] = {"version": satellite.version, "updates": satellite.updates,
-                                           "format": satellite.update_format,
+                                           "format": satellite.update_format, "app": satellite.app,
                                            "machine": satellite.machine, "connected": True}
             # It has come back, so an update which was going on has ended one way or another.
             if self._states.get(satellite.name, {}).get("state") == "updating":
@@ -271,6 +281,41 @@ class Updates:
             return [name for name, entry in self._known.items()
                     if entry.get("connected") and entry.get("updates") and entry.get("version") != self.version]
 
+    def _new_app_for(self, entry: Dict) -> bool:
+        """Whether what's known of a phone says that there is a newer app for it than its own."""
+        app = entry.get("app")
+        return self.newest_app is not None and (app is None or app < self.newest_app)
+
+    def phone_behind(self, names: Iterable[str]) -> bool:
+        """
+        Whether there is a new app for him to install on a phone.
+
+        Args:
+            names: The satellites which may connect, as one since removed is still known here.
+
+        Returns:
+            True if any phone among them last said an older app than the newest - connected or not,
+            as a phone's link closes with its app.
+        """
+        with self._lock:
+            known = [self._known.get(name, {}) for name in names]
+        return any(entry.get("machine") == "phone" and self._new_app_for(entry) for entry in known)
+
+    def phone_app(self) -> Dict:
+        """
+        The newest app for the phone, as a phone is told of it in its state - see protocol.py.
+
+        Returns:
+            {"newest": its number, "get": where it is fetched from}, or an empty dict if either isn't
+            known, as one is no use to a phone without the other.
+        """
+        get = self._app_link()
+        return {} if get is None else {"newest": self.newest_app, "get": get}
+
+    def _app_link(self) -> Optional[str]:
+        """Where the newest app for the phone is fetched from, or None if that isn't known."""
+        return None if self.newest_app is None else phone_app.link(self.repository(), self.newest_app)
+
     def _date(self, version: Optional[str]) -> Optional[str]:
         """A commit's date as commit_date gives it, asked of git once for each commit."""
         if version is None:
@@ -332,7 +377,9 @@ class Updates:
             {"brain": {"version", "short", "date", "release"}, "satellites": [{"name",
             "version", "short", "date", "release", "connected", "state", "reason", "command"}]}. State is
             "current", "behind", "updating", "failed", "needs_you", or "old" for one which
-            takes no update.
+            takes no update. A phone is "current" or "new_app", and has three more: "app", the number
+            of the app it last said it runs, "newest" and "get", the newest there is and where it is
+            fetched from, each None where it isn't known.
         """
         with self._lock:
             known_entries = {name: dict(entry) for name, entry in self._known.items()}
@@ -343,7 +390,10 @@ class Updates:
             version = entry.get("version")
             reason = command = None
             kept = states.get(name)
-            if entry.get("updates") is False:
+            phone = entry.get("machine") == "phone"
+            if phone:
+                state = "new_app" if self._new_app_for(entry) else "current"
+            elif entry.get("updates") is False:
                 state, reason = "old", OLD_REASON
             elif kept is not None and not (
                     (kept["state"] == "failed" or kept.get("refused")) and version == self.version):
@@ -355,7 +405,9 @@ class Updates:
             satellites.append({"name": name, "version": version, "short": code_version.short(version),
                                "date": self._date(version), "release": self._release(version),
                                "connected": bool(entry.get("connected")), "state": state,
-                               "reason": reason, "command": command})
+                               "reason": reason, "command": command,
+                               **({"app": entry.get("app"), "newest": self.newest_app, "get": self._app_link()}
+                                  if phone else {})})
         return {"brain": {"version": self.version, "short": code_version.short(self.version),
                           "date": self._date(self.version), "release": self._release(self.version)},
                 "satellites": satellites}

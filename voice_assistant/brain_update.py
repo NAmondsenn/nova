@@ -53,6 +53,9 @@ FAILED = "The update didn't work, so I'm still on the old version. The settings 
 NEEDS_YOU = "The update needs you. The settings page says what to run, under Updates."
 UPDATED = "I'm updated."
 UPDATED_NEEDS_YOU = " One thing needs you on the settings page, under Updates."
+# Said last, after an update which went through or found nothing new, while a phone has a newer app to
+# install: no update brings that, only he can.
+NEW_PHONE_APP = " There's a new app for your phone: it's under Updates."
 # The page's word for a finished update, as there is no satellite to say "I'm updated." at.
 PAGE_UPDATED = "Nova is updated."
 
@@ -150,7 +153,7 @@ class BrainUpdate:
     """
 
     def __init__(self, brain, version: Optional[str], folder: str, settings: Callable[[], Dict],
-                 project: str = paths.PROJECT_DIRECTORY):
+                 project: str = paths.PROJECT_DIRECTORY, phone_behind: Callable[[], bool] = lambda: False):
         """
         Args:
             brain: The brain, for busy_reason, offer_all, spoken_name, _say_update,
@@ -161,12 +164,15 @@ class BrainUpdate:
             settings: Gives the `updates` settings as they are now, so a change on the
                 settings page is used straight away.
             project: The brain's project folder, for the command that installs the updater.
+            phone_behind: Whether there is a new app for him to install on a phone - see
+                Updates.phone_behind.
         """
         self.brain = brain
         self.version = version
         self.folder = folder
         self._settings = settings
         self.project = project
+        self._phone_behind = phone_behind
         self._lock = threading.Lock()
         self._running = False
         # What is said, and where, once the satellite he asked at is caught up after a
@@ -354,7 +360,7 @@ class BrainUpdate:
             before = self.outcome()
             left = (self._still_needed(before["needs_you"])
                     if before["state"] in ("done", "current") and before["to"] == self.version else [])
-            message += UPDATED_NEEDS_YOU if left else ""
+            message += (UPDATED_NEEDS_YOU if left else "") + self._new_phone_app()
             self._keep("current", None, left, source=source, target=target, message=message, updating=names,
                        no_release=no_release)
             self._say(asked_at, message)
@@ -531,11 +537,12 @@ class BrainUpdate:
                 # Unless that start's "I'm updated." was queued and never said, as the satellite
                 # hadn't caught up before this one: it is still owed, once.
                 left = self._still_needed(kept["needs_you"])
-                said = None if said_already else UPDATED + (UPDATED_NEEDS_YOU if left else "")
+                said = None if said_already else UPDATED + (UPDATED_NEEDS_YOU if left else "") + self._new_phone_app()
             else:
+                also = (UPDATED_NEEDS_YOU if needs else "") + self._new_phone_app()
                 self._keep("done", needs[0]["why"] if needs else None, needs, previous, self.version,
-                           PAGE_UPDATED + (UPDATED_NEEDS_YOU if needs else ""))
-                said = UPDATED + (UPDATED_NEEDS_YOU if needs else "")
+                           PAGE_UPDATED + also)
+                said = UPDATED + also
         else:
             # An ordinary start, so there's nothing to say - and a note of where an update
             # was asked for is from one which never restarted. The kept note of what needs
@@ -611,6 +618,14 @@ class BrainUpdate:
         settled = {"update.sh": "units", "setup.sh": "packages"}
         return [entry for entry in needs
                 if not any(_runs(entry["command"], name) and what in done for name, what in settled.items())]
+
+    def _new_phone_app(self) -> str:
+        """NEW_PHONE_APP if a phone has a newer app to install, else "" - and never an update's undoing."""
+        try:
+            return NEW_PHONE_APP if self._phone_behind() else ""
+        except Exception as e:
+            logger.warning(f"Couldn't tell whether a phone has a new app to install: {e}")
+            return ""
 
     def _settle_done(self, kept: Dict, needs: Optional[List[Dict]] = None,
                      said: str = "What the brain's update needed root for has been done") -> None:

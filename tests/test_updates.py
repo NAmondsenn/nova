@@ -41,8 +41,8 @@ class FakeSatellite:
     """A satellite which keeps what it is sent."""
 
     def __init__(self, name="pi", version=None, updates=True, format="bundle", nonces=NONCES, sends=True,
-                 machine=None):
-        self.name, self.version, self.updates, self.machine = name, version, updates, machine
+                 machine=None, app=None):
+        self.name, self.version, self.updates, self.machine, self.app = name, version, updates, machine, app
         self.update_format, self.nonces = format, nonces
         self.sent = []
         self.sends = sends
@@ -362,6 +362,97 @@ def test_a_satellite_away_is_still_listed(repo, tmp_path):
     only, = again.versions(["pi", "never"])["satellites"][:1]
     assert (only["version"], only["connected"], only["state"]) == (commits[0], False, "behind")
     assert [each["name"] for each in again.versions(["never", "pi"])["satellites"]] == ["never", "pi"]
+
+
+APP = "https://github.com/example/nova/releases/download/phone-3/nova-phone.apk"
+
+
+def with_app(repo, tmp_path, number=3, repository="https://github.com/example/nova"):
+    """A brain whose code has the phone's app at this number, as a phone's link to it is made."""
+    path, commits = repo
+    (path / "android").mkdir()
+    (path / "android" / "app.properties").write_text(f"number={number}\n")
+    updates, _ = make(repo, tmp_path)
+    updates.repository = lambda: repository
+    return updates
+
+
+def phone(app, name="phone"):
+    """A phone, which says no commit and takes no update from the brain, only its app's number."""
+    return FakeSatellite(name=name, updates=False, format=None, machine="phone", app=app)
+
+
+def test_a_phone_with_an_older_app_has_a_new_one_to_install_and_where_it_is(repo, tmp_path):
+    updates = with_app(repo, tmp_path)
+    updates.seen(phone(2))
+    only, = updates.versions(["phone"])["satellites"]
+    assert (only["state"], only["app"], only["newest"], only["get"]) == ("new_app", 2, 3, APP)
+    # Never "Update by hand once", which is for what could update itself and doesn't.
+    assert (only["reason"], only["command"]) == (None, None)
+    # The brain can't install it, so an update neither offers it nor counts it among those it brings up to date.
+    assert updates.behind() == [] and updates.offer(phone(2)) is False
+
+
+@pytest.mark.parametrize("app", [3, 4])
+def test_a_phone_with_the_newest_app_is_up_to_date(repo, tmp_path, app):
+    updates = with_app(repo, tmp_path)
+    updates.seen(phone(app))
+    only, = updates.versions(["phone"])["satellites"]
+    assert (only["state"], only["app"], only["reason"]) == ("current", app, None)
+
+
+def test_a_phone_whose_app_says_no_number_has_the_newest_to_install(repo, tmp_path):
+    updates = with_app(repo, tmp_path)
+    updates.seen(phone(None))
+    assert updates.versions(["phone"])["satellites"][0]["state"] == "new_app"
+
+
+def test_a_brain_which_cant_tell_the_newest_app_says_nothing_of_a_phones(repo, tmp_path):
+    updates, _ = make(repo, tmp_path)
+    updates.repository = lambda: "https://github.com/example/nova"
+    updates.seen(phone(1))
+    assert updates.versions(["phone"])["satellites"][0]["state"] == "current"
+    assert updates.phone_app() == {} and updates.phone_behind(["phone"]) is False
+
+
+def test_a_phone_is_told_the_newest_app_and_where_it_is(repo, tmp_path):
+    updates = with_app(repo, tmp_path)
+    assert updates.phone_app() == {"newest": 3, "get": APP}
+    # With nowhere to fetch it from there is nothing to tell a phone, though the page still says it is behind.
+    updates.repository = lambda: ""
+    assert updates.phone_app() == {}
+    updates.seen(phone(2))
+    only, = updates.versions(["phone"])["satellites"]
+    assert (only["state"], only["get"]) == ("new_app", None)
+
+
+def test_the_newest_app_is_the_one_the_brain_started_with(repo, tmp_path):
+    # As the brain's own commit is: a new one is fetched before the brain restarts into it, or never does.
+    updates = with_app(repo, tmp_path)
+    (repo[0] / "android" / "app.properties").write_text("number=4\n")
+    assert updates.phone_app()["newest"] == 3
+
+
+def test_a_phone_is_behind_whether_or_not_its_app_is_open_and_until_it_is_removed(repo, tmp_path):
+    updates = with_app(repo, tmp_path)
+    assert updates.phone_behind(["pi", "phone"]) is False
+    updates.seen(FakeSatellite(version=repo[1][0]))
+    updates.seen(phone(2))
+    # A phone's link closes with its app, so it is usually away; its number outlasts a restart of the brain.
+    updates.gone("phone")
+    assert updates.phone_behind(["pi", "phone"]) is True
+    again, _ = make(repo, tmp_path)
+    assert again.phone_behind(["pi", "phone"]) is True
+    assert again.phone_behind(["pi"]) is False
+    again.seen(phone(3))
+    assert again.phone_behind(["pi", "phone"]) is False
+
+
+def test_only_a_phone_says_anything_of_an_app(repo, tmp_path):
+    updates = with_app(repo, tmp_path)
+    updates.seen(FakeSatellite(version=repo[1][0]))
+    assert set(updates.versions(["pi"])["satellites"][0]) == {"name", "version", "short", "date", "release", "connected",
+                                                              "state", "reason", "command"}
 
 
 def test_the_brain_is_listed_with_its_commit(repo, tmp_path):

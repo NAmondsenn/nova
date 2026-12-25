@@ -1,0 +1,138 @@
+package nova.phone.talk
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothClass
+import android.bluetooth.BluetoothManager
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
+
+/** The rest of the phone's sound: its calls, what it plays through, and the other apps. */
+interface Room {
+    /**
+     * Whether a call is going on, another app's included, or is ringing aloud. One which rings on
+     * vibrate or silent isn't noticed until it is answered.
+     */
+    val inCall: Boolean
+
+    /** Whether what Nova says goes to the user's ears alone, so that the microphone can't hear it. */
+    val headphones: Boolean
+
+    /** Asks other apps to stop playing, if they aren't being asked already. */
+    fun quietOthers()
+
+    /** Lets them carry on. */
+    fun letOthersPlay()
+
+    /** Called when [inCall] or [headphones] may have changed. */
+    var onChanged: () -> Unit
+
+    /**
+     * Called while others are asked to be quiet: with true as one of them, such as the map, speaks
+     * all the same, and with false once it has finished.
+     */
+    var onInterrupted: (Boolean) -> Unit
+
+    /** Another app has taken the sound for good, and others are no longer asked to be quiet. */
+    var onTaken: () -> Unit
+}
+
+/**
+ * Whether a device which plays sound is headphones, from Android's type for it and, for Bluetooth,
+ * the class the device gives itself. A car and a Bluetooth speaker have the same type as headphones,
+ * and only the class tells them apart. One taken for headphones would have Nova cut in on its own voice.
+ */
+fun isHeadphones(type: Int, bluetoothClass: Int?): Boolean = when (type) {
+    AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET,
+    AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_HEARING_AID -> true
+    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> bluetoothClass == BluetoothClass.Device.AUDIO_VIDEO_HEADPHONES ||
+        bluetoothClass == BluetoothClass.Device.AUDIO_VIDEO_WEARABLE_HEADSET
+    else -> false
+}
+
+/**
+ * The phone's own, for sound of these [attributes]. It lasts as long as the app does. Its calls back
+ * come on Android's main thread.
+ */
+class PhoneRoom(context: Context, private val attributes: AudioAttributes = PhoneMouth.VOICE) : Room {
+    private val audio = context.getSystemService(AudioManager::class.java)
+    private val bluetooth = context.getSystemService(BluetoothManager::class.java)?.adapter
+    private val main = Handler(Looper.getMainLooper())
+
+    // What other apps are being asked to be quiet with.
+    @Volatile private var held: AudioFocusRequest? = null
+
+    @Volatile override var onChanged: () -> Unit = {}
+    @Volatile override var onInterrupted: (Boolean) -> Unit = {}
+    @Volatile override var onTaken: () -> Unit = {}
+
+    init {
+        audio.addOnModeChangedListener(context.mainExecutor) { onChanged() }
+        audio.registerAudioDeviceCallback(object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>?) = onChanged()
+            override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>?) = onChanged()
+        }, main)
+    }
+
+    // WhatsApp's calls and other apps' have a mode of their own, and so has a phone which rings aloud.
+    // On vibrate or silent it has none, and seeing it ring would take the permission to look at the
+    // phone's calls. It is done without, as answering it ends whatever Nova is doing.
+    override val inCall get() = audio.mode != AudioManager.MODE_NORMAL
+
+    override val headphones: Boolean
+        get() {
+            val through = audio.getAudioDevicesForAttributes(attributes)
+            return through.isNotEmpty() && through.all { isHeadphones(it.type, classOf(it)) }
+        }
+
+    override fun quietOthers() {
+        if (held != null) return
+        lateinit var request: AudioFocusRequest
+        request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(attributes)
+            // Otherwise Android only turns Nova down while the map speaks, and says nothing of it.
+            .setWillPauseWhenDucked(true)
+            // Android says a call is over a moment before the call lets go of the sound, and until
+            // then would refuse this for good: music would come back over a conversation. Like this
+            // it is only put off, and held all the same.
+            .setAcceptsDelayedFocusGain(true)
+            .setOnAudioFocusChangeListener({ change -> changed(request, change) }, main)
+            .build()
+        // Before it is asked for, as it can be lost again before the answer has been looked at.
+        held = request
+        if (audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_FAILED) held = null
+    }
+
+    override fun letOthersPlay() {
+        val request = held ?: return
+        held = null
+        audio.abandonAudioFocusRequest(request)
+    }
+
+    private fun changed(request: AudioFocusRequest, change: Int) {
+        // Word of one which has been let go of since says nothing about the map.
+        if (held !== request) return
+        when (change) {
+            AudioManager.AUDIOFOCUS_GAIN -> onInterrupted(false)
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> onInterrupted(true)
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                held = null
+                onTaken()
+            }
+        }
+    }
+
+    /** The class a Bluetooth device gives itself, or null for one which can't be told, or isn't one. */
+    @SuppressLint("MissingPermission")
+    private fun classOf(device: AudioDeviceInfo): Int? = try {
+        bluetooth?.bondedDevices?.firstOrNull { it.address == device.address }?.bluetoothClass?.deviceClass
+    } catch (e: SecurityException) {
+        // The user hasn't let the app look at Bluetooth devices, so none counts as headphones.
+        null
+    }
+}

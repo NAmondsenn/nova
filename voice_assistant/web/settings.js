@@ -191,6 +191,12 @@ const DOING = { listening: "Listening", thinking: "Thinking", speaking: "Speakin
 // it - and the masthead too, for the one looked after.
 const NOT_CONNECTED = "Not connected";
 const KEY_PRESS = "Waiting for a press";
+// The phone has no key to press: it is tapped.
+const TAP = "Waiting for a tap";
+// What a push-to-talk satellite waits for: a press of its key, or a tap on a phone.
+function pressWait(satellite) {
+  return satellite.machine === "phone" ? TAP : KEY_PRESS;
+}
 // What the masthead and Sound and voice say before any satellite has been added, and what the masthead says
 // while those added have never connected: where the list's own row for it leads, in the same words.
 const NO_SATELLITE = "No satellite yet: set one up under Set-up";
@@ -364,7 +370,8 @@ let restartSaid = "";
 
 // Whether the page is waiting for a login, as it is through NPM without one - when
 // nothing is asked for, as Nova would refuse it all - and what /api/login-state said
-// last: which route the page was reached by, and whether the page password is set.
+// last: which route the page was reached by, whether that route may do everything the page does,
+// and whether the page password is set.
 let locked = true;
 let loginState = null;
 
@@ -452,7 +459,7 @@ function capitalised(text) {
 
 // A machine name which is only the kind of machine, in its usual case, for a satellite the brain has
 // no other word for yet: one added and not yet heard from.
-const MACHINE_NAMES = { pc: "PC", pi: "Pi", mac: "Mac" };
+const MACHINE_NAMES = { pc: "PC", pi: "Pi", mac: "Mac", phone: "Phone" };
 
 // How a satellite is said in the middle of a line: "the PC", "Desk".
 function spokenOf(satellite) {
@@ -752,6 +759,7 @@ async function load() {
   }
   noticeVersion(state.page);
   drawList();
+  askThisPhone();
 }
 
 // Updates
@@ -784,6 +792,8 @@ const UPDATE_STATES = {
   // One whose code takes no update - from before satellites could update themselves, or a Mac's run from a
   // checkout - until it is set up again. Update Nova passes it by.
   old: ["Too old to update itself: set it up again once", "off"],
+  // A phone whose app has a newer one: Android asks him about every app, so only he can install it.
+  new_app: ["New app to install on the phone", "warning"],
   // The brain's last update, which never began as Nova was busy.
   busy: ["Didn't start", "warning"],
 };
@@ -918,7 +928,9 @@ function updateRow(machine) {
   // leads, or that it isn't known, as it isn't for a commit the brain's own copy of the code doesn't have.
   const commit = [machine.short, commitDate(machine.date)].filter(Boolean).join(", ");
   const release = machine.release ? `Nova ${machine.release}` : "Version not known";
-  const version = machine.version ? `${release} \u00b7 ${commit}` : "Version not known";
+  // A phone's app has a number of its own, and no commit.
+  const known = machine.app ? `App ${machine.app}` : machine.version ? `${release} \u00b7 ${commit}` : null;
+  const version = known || "Version not known";
   what.append(element("span", version, "detail version"));
   const state = element("span", undefined, "detail state");
   state.append(dot(mood));
@@ -933,8 +945,17 @@ function updateRow(machine) {
   if (machine.state === "updating" && machine.waiting) what.append(element("span", machine.waiting, "detail"));
   if (over) what.append(element("span", over, "detail where"));
   for (const command of machine.commands) what.append(commandLine(command));
+  if (machine.state === "new_app") what.append(newApp(machine));
   row.append(what);
   return row;
+}
+
+// What a phone's newer app is downloaded by, or why there is nothing to: on a limited page Nova names nowhere
+// its code comes from, and an install can have an address of its own which no link can be made with.
+function newApp(machine) {
+  if (typeof machine.get === "string" && machine.get.startsWith("https://")) return linkOut(`Download app ${machine.newest}`, machine.get);
+  return element("span", limited() ? "The link to it is on this page at its Tailscale address."
+    : "There's no link to it, as settings_page.repository in config.yaml isn't an https address.", "detail");
 }
 
 // Says how an update ended, once, when the page has seen one run (or begun one) and an outcome
@@ -989,6 +1010,8 @@ function showUpdates(updates) {
     const command = OLD_DEPLOYS.has(one.command) ? OLD_DEPLOYS.get(one.command)() : one.command;
     machines.push({ name: capitalised(spokenByName(one.name)), state: one.state, reason: one.reason, commands: command ? [command] : [],
                     version: one.version, short: one.short, date: one.date, release: one.release, offline: !one.connected,
+                    // Only a phone has these.
+                    app: one.app, newest: one.newest, get: one.get,
                     // The kind of machine it is, as the brain last heard it say.
                     where: (satellites.find((satellite) => satellite.name === one.name) || {}).machine });
   }
@@ -1111,6 +1134,12 @@ function every(milliseconds, work) {
 }
 
 // Logging in, through NPM
+
+// Whether the page was opened through NPM on an install which keeps approvals, satellites and Set-up to
+// its Tailscale address - see settings_page.py's PROXY_EVERYTHING.
+function limited() {
+  return Boolean(loginState && loginState.route === "npm" && !loginState.everything);
+}
 
 // Asks whether the page needs a login, and shows the page or the login form as it
 // says. Out of reach, what's shown stays - or, the first time, the page is shown, and
@@ -1341,7 +1370,7 @@ function waitingFor() {
   // One never heard from is not yet a satellite which is away: its set-up is still to run.
   if (lookedAfter && satellites.every(neverHeardFrom)) return NONE_HEARD_FROM;
   if (lookedAfter && !lookedAfter.connected) return notConnected(lookedAfter);
-  if (lookedAfter && lookedAfter.push_to_talk) return KEY_PRESS;
+  if (lookedAfter && lookedAfter.push_to_talk) return pressWait(lookedAfter);
   return muted ? "Microphone muted" : `Waiting for “${wakeWord}”`;
 }
 
@@ -1465,8 +1494,19 @@ const PASSWORD_GOES = {
     again: "run Nova's installer again there (`bash scripts/mac/setup.sh`), answer `n` when it asks whether to keep its "
       + "password, and paste it in",
   },
+  // A phone has no box for it: its app has Nova make it another, and saves that itself. The button there has
+  // its machine name, which goes in place of NAME.
+  phone: {
+    again: "open Nova's settings on it and press “Use NAME again”",
+    besides: "The password shown isn't needed for that.",
+  },
 };
 PASSWORD_GOES.linux = PASSWORD_GOES.pi;
+
+// What is said after "until you ", to the end, of a satellite by its machine name and where its password goes.
+function untilYou(goes, name) {
+  return `${goes.again.replace("NAME", name)}.${goes.besides ? ` ${goes.besides}` : ""}`;
+}
 
 // Under a password just made by adding a satellite, whose kind of machine isn't known yet: every kind's
 // set-up asks for it, and Set-up has each kind's steps.
@@ -1500,7 +1540,9 @@ function showSatellites(state) {
       what.append(" ", element("small", satellite.name, "machine"));
     }
     if (MACHINES[satellite.machine]) what.append(element("span", MACHINES[satellite.machine], "badge"));
-    if (satellite.push_to_talk) what.append(element("span", "push-to-talk", "badge"));
+    // A phone is tapped rather than pressed, so it says that instead.
+    if (satellite.machine === "phone") what.append(element("span", "tap to talk", "badge"));
+    else if (satellite.push_to_talk) what.append(element("span", "push-to-talk", "badge"));
     // What belongs to no satellite - ntfy's alerts, say - goes to this one.
     if (satellite.default) what.append(element("span", "Default", "badge"));
     // Its own wake word, as it said: one satellite's may be "Hey Nova" and another's a stock one.
@@ -1508,7 +1550,7 @@ function showSatellites(state) {
     const listening = satellite.wake_word ? `Listening for “${satellite.wake_word}”` : "Listening for its wake word";
     what.append(element("span",
       satellite.connected ? (DOING[satellite.activity] || (satellite.muted ? "Microphone muted"
-        : satellite.push_to_talk ? KEY_PRESS : listening))
+        : satellite.push_to_talk ? pressWait(satellite) : listening))
         : NOT_CONNECTED, "detail"));
     // Said whatever it's doing, as saying the wake word it was set up with does nothing there.
     if (satellite.wake_word && satellite.wake_stand_in) {
@@ -1551,17 +1593,20 @@ function showSatellites(state) {
     actions.append(called);
     // Whether it plays a sound once it has started and is ready, on every satellite as any can. On unless he
     // turned it off. Sent as it's changed, and the rows drawn again whatever the brain says.
-    const readySound = element("label", undefined, "choice");
-    const readySoundBox = element("input");
-    Object.assign(readySoundBox, { type: "checkbox", checked: satellite.ready_sound !== false });
-    readySoundBox.setAttribute("role", "switch");
-    readySoundBox.addEventListener("change", () =>
-      change("/api/satellites/ready-sound", { name: satellite.name, on: readySoundBox.checked }, () => {
-        delete drawn.satellites;
-        return load();
-      }));
-    readySound.append(element("span", "Sound when it's ready"), readySoundBox);
-    actions.append(readySound);
+    // Not on a phone, which has no ready sound of its own to switch.
+    if (satellite.machine !== "phone") {
+      const readySound = element("label", undefined, "choice");
+      const readySoundBox = element("input");
+      Object.assign(readySoundBox, { type: "checkbox", checked: satellite.ready_sound !== false });
+      readySoundBox.setAttribute("role", "switch");
+      readySoundBox.addEventListener("change", () =>
+        change("/api/satellites/ready-sound", { name: satellite.name, on: readySoundBox.checked }, () => {
+          delete drawn.satellites;
+          return load();
+        }));
+      readySound.append(element("span", "Sound when it's ready"), readySoundBox);
+      actions.append(readySound);
+    }
     // Where a computer plays Nova's music, when its app can drive Feishin and Navidrome is the player, or it is set to
     // Feishin already: the brain says so, and says why not for a connected one whose app can't, beside the choice when
     // it's set to Feishin, so there's always a way back to Nova. Sent as it's changed, and the rows drawn again
@@ -1591,8 +1636,8 @@ function showSatellites(state) {
     }
     // The keys a push-to-talk computer listens on, typed as "Ctrl+Alt+N" and sent as it's left, as the
     // names are: the brain says why if it isn't one, and the rows are drawn again whatever it says. An
-    // empty box is none. A wake-word satellite has no keys to press, so none is drawn for it.
-    if (satellite.push_to_talk) {
+    // empty box is none. A wake-word satellite has no keys to press, so none is drawn for it, nor for a phone.
+    if (satellite.push_to_talk && satellite.machine !== "phone") {
       const shortcut = element("label", undefined, "choice called");
       const shortcutBox = element("input");
       Object.assign(shortcutBox, { type: "text", value: satellite.shortcut || "", autocomplete: "off",
@@ -1780,7 +1825,7 @@ function newPassword(satellite) {
   renewing = name;
   document.getElementById("renew-about").replaceChildren(...(goes
     ? withCode(`Give ${spoken} a new password? It is shown next, and Nova stops answering on ${spoken} until you `
-               + `${goes.again}.`)
+               + untilYou(goes, name))
     : [`Give ${spoken} a new password? It is shown next, and Nova stops answering on ${spoken} until it has it.`]));
   document.getElementById("renew-label").textContent = `Type ${name} to go ahead`;
   const field = document.getElementById("renew-name");
@@ -1820,7 +1865,7 @@ async function giveNewPassword() {
   passwordComing = true;
   try {
     const result = await change("/api/satellites/password", { name });
-    if (result.success && result.password) showPassword(spoken, result.password, false, machine);
+    if (result.success && result.password) showPassword(spoken, result.password, false, machine, name);
   } finally {
     passwordComing = false;
   }
@@ -1858,8 +1903,9 @@ async function removeSatellite(shown) {
 // keeps - and closing the panel takes it off the page. One just added is named by its
 // machine name, as it was typed, which is all that is known of it - so where its password
 // goes is said for each kind of machine; one given a new password is named as it is said,
-// with where it goes on the kind of machine it is (`machine`), if the brain knows.
-function showPassword(name, password, added, machine) {
+// with where it goes on the kind of machine it is (`machine`), if the brain knows, by its
+// machine name (`called`).
+function showPassword(name, password, added, machine, called) {
   closeRenew();
   document.getElementById("password-about").textContent = added
     ? `The password for ${name}, shown only this once:`
@@ -1868,7 +1914,7 @@ function showPassword(name, password, added, machine) {
   const goes = PASSWORD_GOES[machine];
   let how;
   if (added) how = [PASSWORD_FIRST];
-  else if (goes) how = withCode(`Nova stops answering on ${name} until you ${goes.again}.`);
+  else if (goes) how = withCode(`Nova stops answering on ${name} until you ${untilYou(goes, called)}`);
   else how = [`Nova stops answering on ${name} until it has this password.`, element("br"), ...passwordGoesByKind()];
   document.getElementById("password-how").replaceChildren(...how);
   // Only one just added has steps still to do.
@@ -1884,18 +1930,110 @@ function closePassword() {
   document.getElementById("password-panel").hidden = true;
 }
 
+// This phone, in Nova's own app
+
+// The app's window alone has window.novaPhone, which it talks to the app by - so in a browser nothing here
+// does anything. The app says which satellite this phone is as often as it's asked, and is given a new
+// one's password straight from Nova's answer: the page never shows it, and keeps it nowhere. What is
+// offered, and the words, are phone_app.js's.
+
+// What the app said of this phone, as NovaPhone.heard gives it - and undefined until it has said.
+let thisPhone;
+// Whether the button has been pressed and it isn't yet done: it's off, and the app is asked nothing.
+let phoneBusy = false;
+// The name being added, from when Nova is asked until the app says it has it; and the one it was added by
+// since the page was opened, which it goes on saying while that satellite is there.
+let phoneComing = null;
+let phoneAdded = null;
+
+function tellApp(message) {
+  window.novaPhone.postMessage(JSON.stringify(message));
+}
+
+// Asks the app which satellite this phone is, as the page has just heard from Nova which there are. Its
+// answer is what draws the notice. Not while it saves a password: until that is done it would say what the
+// phone was before, and the page would take that for the end of it.
+function askThisPhone() {
+  if (window.novaPhone && !phoneBusy && phoneComing === null) tellApp({ type: "ready" });
+}
+
+function heardFromApp(event) {
+  const said = NovaPhone.heard(event.data);
+  if (said === undefined) return;
+  thisPhone = said;
+  if (phoneComing !== null && !phoneBusy) {
+    if (said.name === phoneComing) phoneAdded = said.name;
+    else toast("This phone couldn't save its password, so press it again.", false);
+    phoneComing = null;
+  }
+  showThisPhone();
+}
+
+function showThisPhone() {
+  // Nothing is offered on a guess: not before the app has said, nor while Nova can't read its satellites.
+  const known = thisPhone !== undefined && stateKept && !stateKept.satellites_unreadable;
+  let words = null;
+  if (phoneComing !== null) words = NovaPhone.ADDING;
+  else if (known && phoneAdded !== null && !thisPhone.refused && satellites.some((one) => one.name === phoneAdded)) {
+    words = NovaPhone.ADDED;
+  } else if (known) words = NovaPhone.words(NovaPhone.offer(satellites, thisPhone));
+  document.getElementById("this-phone").hidden = !words;
+  if (!words) return;
+  document.getElementById("this-phone-said").textContent = words.said;
+  const button = document.getElementById("this-phone-go");
+  button.hidden = !words.button;
+  button.textContent = words.button || "";
+  button.disabled = phoneBusy;
+}
+
+// Adds this phone, or gives the satellite it was another password, whichever is offered from what Nova says
+// now rather than from what the button was drawn from: a satellite of that name may have been added since.
+async function addThisPhone() {
+  if (phoneBusy) return;
+  let sent = false;
+  phoneBusy = true;
+  passwordComing = true;
+  phoneAdded = null;
+  showThisPhone();
+  try {
+    await load();
+    if (!stateSaid) {
+      toast("Couldn't reach Nova.", false);
+      return;
+    }
+    const offered = NovaPhone.offer(satellites, thisPhone);
+    if (offered.do === "none") return;
+    if (offered.do === "again" && !confirm(NovaPhone.question(offered.name))) return;
+    phoneComing = offered.name;
+    showThisPhone();
+    // Nova's own words for one which worked are of a password shown, and this one isn't.
+    const result = await change(offered.do === "again" ? "/api/satellites/password" : "/api/satellites/add",
+                                { name: offered.name }, load, CHANGE_WITHIN, (answer) => !answer.success);
+    if (!result.success) return;
+    tellApp({ type: "paired", name: offered.name, password: result.password });
+    sent = true;
+  } finally {
+    // The app has a word to say only of a password it was sent.
+    if (!sent) phoneComing = null;
+    phoneBusy = false;
+    passwordComing = false;
+    showThisPhone();
+  }
+}
+
 // Set-up
 
 // The Set-up section: for a new satellite, in the order it is done - the kind of machine, what it needs
 // first, the lines which fetch Nova and run that machine's own set-up, what the set-up then asks, and
-// the satellite showing as connected. Drawn from what /api/state says for it (`set_up`: the brain's
-// release, its tag where the brain is on exactly that release, where Nova's code is published, and the
-// address a satellite reaches the brain at), which the brain says at its Tailscale address only, and
-// from the satellites the page already has. Nothing here is kept beyond the visit or sent anywhere: not
+// the satellite showing as connected. An Android phone has Nova's app to fetch in place of a set-up, and is
+// added in the app. Drawn from what /api/state says for it (`set_up`: the brain's release, its tag where the
+// brain is on exactly that release, where Nova's code is published, the address a satellite reaches the brain
+// at, and where the phone's app is), which the brain says at its Tailscale address only, and from the
+// satellites the page already has. Nothing here is kept beyond the visit or sent anywhere: not
 // the kind chosen, not which satellites it has watched connect.
 
 // The kinds of machine, in the order of their chips, each with its chip's words - MACHINES' own.
-const SET_UP_KINDS = [["pi", "Raspberry Pi"], ["pc", "PC"], ["mac", "Mac"]];
+const SET_UP_KINDS = [["pi", "Raspberry Pi"], ["pc", "PC"], ["mac", "Mac"], ["phone", "Android phone"]];
 
 // The kind whose steps are shown, or null until the section is first drawn. The page's own, for this
 // visit: the brain is never told, and nothing remembers it.
@@ -1944,6 +2082,10 @@ const SET_UP_NEEDS = {
     { what: "Apple's Command Line Tools", detail: "This line in Terminal opens their installer. Wait for it to finish.",
       command: "xcode-select --install" },
   ],
+  phone: [
+    { what: "An Android phone with Android 15 or later", detail: "Nova has no app for an iPhone" },
+    { what: "Tailscale on the phone, signed in", detail: SAME_TAILNET },
+  ],
 };
 
 // What step 2 opens with: what its lines fetch, and - only where they may fetch something newer than the
@@ -1955,10 +2097,16 @@ const NO_REPOSITORY = "This Nova has no address for its code. Fetch it from wher
 // git's own paragraph after a clone at a tag, which reads as something gone wrong.
 const DETACHED = "git says “You are in 'detached HEAD' state”, which is how fetching a release looks: nothing is wrong.";
 
+// What step 2 is for a phone, once its app is known of and before.
+const APP_HOW = "Press it on the phone itself. Android asks whether your browser may install apps: allow it. "
+  + "On a Samsung, switch Auto Blocker off first.";
+const NO_APP = "This Nova has no address for its app. Fetch it from where the brain's code came from, and open it on the phone.";
+
 // Where the wake-word guide is in the repository, opened at the release the lines fetch.
 const WAKE_WORD_GUIDE = "docs/wake-word.md";
 
-// How step 3 says what to call each kind, while the page doesn't know the name itself.
+// How step 3 says what to call each kind, while the page doesn't know the name itself. A phone is named by
+// its app.
 const A_FREE_NAME = "A name no other machine of yours has, in lower-case letters, digits and hyphens.";
 const SET_UP_NAMES = {
   pi: "A Pi goes by its own machine name. Its set-up says the name when it asks for the password: add it by exactly that.",
@@ -1971,6 +2119,7 @@ const SET_UP_TRY = {
   pi: "Say its wake word and ask it the time.",
   pc: "Press Ctrl+Alt+N and speak. Nova's icon is in the system tray, behind the arrow by the clock.",
   mac: "Press Control+Option+N and speak. Nova's icon is in the menu bar.",
+  phone: "Open Nova on it, tap the orb and speak.",
 };
 
 // Whether the brain has never heard from a satellite: it isn't connected, and the brain doesn't know what
@@ -1979,11 +2128,12 @@ function neverHeardFrom(satellite) {
   return !satellite.connected && !satellite.machine;
 }
 
-// The kind first shown: the kind of computer this page is open on, which is most likely the one being
-// set up, and a Raspberry Pi anywhere else - a phone, say. An iPhone says "like Mac OS X", and is no Mac.
+// The kind first shown: the kind of machine this page is open on, which is most likely the one being
+// set up, and a Raspberry Pi anywhere else. An iPhone says "like Mac OS X", and is no Mac.
 function firstSetUpKind() {
   const agent = String((typeof navigator === "object" && navigator && navigator.userAgent) || "");
   if (/Windows/.test(agent)) return "pc";
+  if (/Android/.test(agent)) return "phone";
   return /Macintosh/.test(agent) ? "mac" : "pi";
 }
 
@@ -1994,11 +2144,13 @@ function setUpFacts(told) {
   const said = told && typeof told === "object" ? told : {};
   const shaped = (value, shape) => (typeof value === "string" && shape.test(value) ? value : null);
   const release = shaped(said.release, /^\d+\.\d+\.\d+$/);
+  const address = /^https:\/\/[A-Za-z0-9.-]+(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)+$/;
   return {
     release,
     // Only this release's own tag: the lines which name it say they fetch this release.
     tag: release && said.tag === `v${release}` ? said.tag : null,
-    repository: shaped(said.repository, /^https:\/\/[A-Za-z0-9.-]+(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)+$/),
+    repository: shaped(said.repository, address),
+    app: shaped(said.app, address),
     address: shaped(said.brain_address, /^[a-z0-9.-]+:\d{1,5}$/),
   };
 }
@@ -2078,11 +2230,16 @@ function listed(names) {
 }
 
 // The note over the steps: what a satellite is, before there is one; then which were added and haven't
-// connected, by the name each was added by, which is what its set-up is given. Nothing once all have.
-function setUpNote(waiting, none) {
+// connected, by the name each was added by, which is what its set-up is given - or, beside a phone's steps
+// (`phone`), what finishes one, as a phone has no set-up and its app knows its name. Nothing once all have.
+function setUpNote(waiting, none, phone) {
   if (none) {
-    return "Nova hears and speaks through its satellites: a Raspberry Pi with a speaker and a microphone, or a PC or a "
-      + "Mac running Nova's app. Set the first one up here.";
+    return "Nova hears and speaks through its satellites: a Raspberry Pi with a speaker and a microphone, or a PC, a Mac "
+      + "or an Android phone running Nova's app. Set the first one up here.";
+  }
+  if (phone && waiting.length) {
+    return `${listed(waiting.map(nameOf))} ${waiting.length === 1 ? "was added and hasn't" : "were added and haven't"} connected yet. `
+      + "To finish adding a phone, open Nova's app on it.";
   }
   if (waiting.length === 1) {
     return `${nameOf(waiting[0])} was added and hasn't connected yet. Run its set-up as below, and give it the name ${waiting[0].name}.`;
@@ -2100,13 +2257,12 @@ function chooseSetUpKind(kind) {
   if (stateSaid) showSetUp(stateSaid);
 }
 
-// Draws the section from what Nova last said. Through the proxy it is one sentence: a satellite can't be
+// Draws the section from what Nova last said. On a limited page it is one sentence: a satellite can't be
 // added there, and the brain says nothing for the section there either.
 function showSetUp(state) {
-  const npm = Boolean(loginState && loginState.route === "npm");
-  document.getElementById("setup-npm").hidden = !npm;
-  document.getElementById("setup-body").hidden = npm;
-  if (npm) return;
+  document.getElementById("setup-npm").hidden = !limited();
+  document.getElementById("setup-body").hidden = limited();
+  if (limited()) return;
   if (!setUpKind) setUpKind = firstSetUpKind();
   const kind = setUpKind;
   const facts = setUpFacts(state.set_up);
@@ -2120,9 +2276,10 @@ function showSetUp(state) {
   const added = waiting.find((one) => one.name === setUpAdded) || null;
   const only = added || (waiting.length === 1 ? waiting[0] : null);
 
-  drawIfChanged("setup-note", [waiting.map((one) => [one.name, spokenOf(one)]), known.length, state.satellites_unreadable], () => {
+  const phone = kind === "phone";
+  drawIfChanged("setup-note", [waiting.map((one) => [one.name, spokenOf(one)]), known.length, state.satellites_unreadable, phone], () => {
     const note = document.getElementById("setup-note");
-    const said = setUpNote(waiting, !known.length && !state.satellites_unreadable);
+    const said = setUpNote(waiting, !known.length && !state.satellites_unreadable, phone);
     note.hidden = !said;
     note.textContent = said;
   });
@@ -2142,11 +2299,20 @@ function showSetUp(state) {
     document.getElementById("setup-needs").replaceChildren(...SET_UP_NEEDS[kind].map((need) => setUpRow(need.what, [
       element("span", need.detail, "detail"),
       ...(need.command ? [commandLine(need.command)] : []), ...(need.link ? [linkOut(...need.link)] : [])])));
-    // Only a PC's installer and a Mac's try what they were given: a Pi's set-up doesn't.
-    document.getElementById("setup-tries").hidden = kind === "pi";
+    document.getElementById("setup-phone").hidden = kind !== "phone";
+    document.getElementById("setup-computer").hidden = kind === "phone";
+    document.getElementById("setup-again").hidden = kind === "phone";
+    // Only a PC's installer and a Mac's try what they were given: a Pi's set-up doesn't, and a phone has none.
+    document.getElementById("setup-tries").hidden = kind === "pi" || kind === "phone";
+  });
+
+  drawIfChanged("setup-app", facts.app, () => {
+    document.getElementById("setup-app").replaceChildren(...(facts.app
+      ? [linkOut("Download Nova's app", facts.app), element("p", APP_HOW, "how")] : [element("p", NO_APP, "about")]));
   });
 
   drawIfChanged("setup-lines", [kind, facts], () => {
+    if (kind === "phone") return;
     const lines = setUpLines(kind, facts);
     // A link in a sentence is a link, not a button.
     const small = (pieces) => {
@@ -2202,7 +2368,7 @@ function showSetUp(state) {
     document.getElementById("setup-waiting").replaceChildren(...(rows.length ? rows
       : [emptyRow("A satellite is listed here from when it's added until it connects.")]));
   });
-  document.getElementById("setup-stuck").hidden = !waiting.length;
+  document.getElementById("setup-stuck").hidden = !waiting.length || kind === "phone";
 }
 
 // A satellite's password, just made by adding it in this section: as Satellites' own panel has one (see
@@ -2414,7 +2580,8 @@ function cantMute() {
   if (lookedAfter === null) return "No satellite to mute yet";
   if (lookedAfter && !lookedAfter.connected) return notConnected(lookedAfter);
   if (lookedAfter && lookedAfter.push_to_talk) {
-    return `${nameOf(lookedAfter)} only listens when its shortcut is pressed, so there's nothing to mute`;
+    const how = lookedAfter.machine === "phone" ? "you tap it" : "its shortcut is pressed";
+    return `${nameOf(lookedAfter)} only listens when ${how}, so there's nothing to mute`;
   }
   return null;
 }
@@ -2932,13 +3099,12 @@ async function finishSignIn(service, reload) {
 // How big actions are approved - see voice_assistant/approvals.py. His passkeys (each one his
 // phone, say, which approves with its fingerprint, face or PIN), the satellites which can
 // approve (the PC, with Windows Hello), the approval settings, drawn with the others, and the
-// recent approvals. Through NPM Nova refuses all of it, so it isn't asked for and only that is said.
+// recent approvals. On a limited page Nova refuses all of it, so it isn't asked for and only that is said.
 
 async function loadApprovals() {
-  const npm = Boolean(loginState && loginState.route === "npm");
-  document.getElementById("approvals-body").hidden = npm;
-  document.getElementById("approvals-npm").hidden = !npm;
-  if (npm) {
+  document.getElementById("approvals-body").hidden = limited();
+  document.getElementById("approvals-npm").hidden = !limited();
+  if (limited()) {
     approvals = null;
     awaited("approvals", true);
     noted("approvals", true);
@@ -3140,6 +3306,11 @@ function recentRow(approval) {
 // phone makes the passkey with his fingerprint, face or PIN, and Nova checks it and keeps it.
 async function addPasskey(event) {
   event.preventDefault();
+  // The window of Nova's own app can't make a passkey, and the phone's browser can.
+  if (window.novaPhone) {
+    tellApp({ type: "browser", path: "/#approvals" });
+    return;
+  }
   const field = document.getElementById("passkey-name");
   const button = document.getElementById("add-passkey-go");
   const name = field.value.trim();
@@ -4855,7 +5026,7 @@ function currentView() {
                                                             connected: Boolean(one.connected),
                                                             isDefault: Boolean(one.default),
                                                             unheard: neverHeardFrom(one) })) : null,
-    setUp: { npm: Boolean(loginState && loginState.route === "npm") },
+    setUp: { npm: limited() },
     voice: Number.isFinite(volume) ? Math.round(volume) : null,
     webSearch: typeof searching === "boolean" ? searching : null,
     news: outlets.every((on) => typeof on === "boolean") ? { bbc: outlets[0], sky: outlets[1], guardian: outlets[2] } : null,
@@ -4870,7 +5041,7 @@ function currentView() {
     memories: state ? state.memories.length : null,
     memoryLimit: state && Number.isInteger(state.memory_limit) ? state.memory_limit : null,
     keys: state && state.keys.length ? { set: state.keys.filter((one) => one.set).length, total: state.keys.length } : null,
-    approvals: loginState && loginState.route === "npm" ? { npm: true }
+    approvals: limited() ? { npm: true }
       : had("approvals") && approvals ? { passkeys: approvals.passkeys.length, phone: approvals.phone_topic !== false,
                                           approvers: approvals.satellites.filter((one) => one.can_approve).map(spokenOf) } : null,
   };
@@ -5229,10 +5400,13 @@ function followSaveBar() {
 
 // Whether a changed setting needs his OK before Nova saves it: raising an approval setting or one of the
 // helper's two spending limits, which loosens what each is held to, lowering the rate those limits are turned into
-// dollars at with a helper set up, which does the same, or changing where the phone's approvals go.
+// dollars at with a helper set up, which does the same, letting the password address do everything, which opens
+// all of it to a password, or changing where the phone's approvals go.
 // The same ones voice_assistant/settings_page.py asks for (_approve_raises).
 const HELPER_LIMITS = ["helper.job_limit", "helper.day_limit"];
+const PROXY_EVERYTHING = "settings_page.proxy_everything";
 function needsOk(input) {
+  if (input.name === PROXY_EVERYTHING) return input.checked && input.dataset.saved !== "true";
   if (input.name === "ntfy.phone" || input.name === "ntfy.url") return true;
   if (input.name === "usage.pounds_per_dollar") {
     return Boolean(helper && helper.set_up) && Number(input.value) < Number(input.dataset.saved);
@@ -5262,6 +5436,8 @@ function setUpSettings() {
       changed.map((input) => [input.name, input.type === "checkbox" ? input.checked : input.value]));
     // Raising a setting which loosens what Nova is held to needs his OK, which the save waits for.
     const raised = changed.some(needsOk);
+    // What this page itself may do is asked again before it's drawn, not taken from the look just before.
+    if (PROXY_EVERYTHING in changes) loginFresh = false;
     // Said once: in the bar, which stays beside Restart Nova, or with what's still unsaved after a failure;
     // in a toast only when the bar goes, everything used straight away.
     const result = await whileAsking(document.getElementById("unsaved"), raised ? checkWords() : null,
@@ -5341,6 +5517,10 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("password-close").addEventListener("click", closePassword);
   document.getElementById("setup-password-close").addEventListener("click", closeSetUpPassword);
   document.getElementById("setup-to-satellites").addEventListener("click", () => openSection("satellites"));
+  if (window.novaPhone) {
+    window.novaPhone.onmessage = heardFromApp;
+    document.getElementById("this-phone-go").addEventListener("click", addThisPhone);
+  }
 
   document.getElementById("add-display").addEventListener("submit", async (event) => {
     event.preventDefault();
