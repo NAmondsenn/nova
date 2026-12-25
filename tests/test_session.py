@@ -2133,6 +2133,7 @@ def test_my_phone_is_no_computer_to_a_request(brain, connect, make_session):
     brain.rooms.seen("pc", True, "pc")
     brain.names_satellite = lambda said: said in ("my phone", "my pc")
     brain.names_computer = lambda said: said == "my pc"
+    brain.computer_meant = lambda spoken_at, where: ("pc", None)
     pc = make_session(connect("pc", machine="pc", push_to_talk=True)[0])
     # A computer is where to look something up, and a phone is a part of what is looked up.
     for place, action in (("PC", {"words": "how to take a screenshot", "where": "my pc"}),
