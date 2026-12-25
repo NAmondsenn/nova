@@ -31,7 +31,7 @@ import queue
 import threading
 import time
 from calendar import monthrange
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import storage
@@ -68,6 +68,7 @@ OTHER = "Other"
 CHAT = "Chat and questions"
 SEARCH = "Web search"
 PLANS = "Plans"
+ARTICLE = "Daily article"
 
 # Which kind each of Claude's tools belongs to. A tool not listed here is "Other", so a
 # newly added tool still shows up, just not under a heading of its own until it's added.
@@ -84,6 +85,7 @@ KINDS: Dict[str, str] = {
          "set_alarm", "list_alarms", "next_alarm", "cancel_alarm"), TIMERS),
     **dict.fromkeys(("get_news", "look_up"), SEARCH),
     **dict.fromkeys(("get_calendar", "get_activity", "add_to_calendar", "manage_list"), CALENDAR),
+    **dict.fromkeys(("read_article", "send_article", "update_article", "read_article_rest"), ARTICLE),
 }
 
 # The periods the dashboard's switch offers, in seconds.
@@ -428,6 +430,12 @@ class UsageLog:
             if when == day:
                 total += event["dollars"]
         return total
+
+    def spent_on(self, day: date) -> float:
+        """Pounds recorded on this local day."""
+        with self._lock:
+            rate = _price(self._settings(), "pounds_per_dollar") or 1.0
+            return round(self._dollars_on(day) * rate, 4)
 
     def _save(self, event: Dict, today):
         """

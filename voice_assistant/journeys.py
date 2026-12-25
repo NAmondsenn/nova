@@ -366,7 +366,8 @@ class Journeys:
         return self.home.journey(origin, destination, HOME_MODES.get(mode, mode), departure)
 
     def ask(self, place: str, mode: str = "driving", leave: bool = False, arrive_at: Optional[str] = None,
-            satellite: Optional[str] = None, now: Optional[datetime] = None, day: Optional[str] = None) -> Dict:
+            satellite: Optional[str] = None, now: Optional[datetime] = None, day: Optional[str] = None,
+            offer: bool = True) -> Dict:
         """
         How long a journey takes, or when to leave for it.
 
@@ -381,6 +382,8 @@ class Journeys:
             day: The day asked about, "YYYY-MM-DD", or None for the next day from now. Only used to
                 find the place's activity on the calendar: with leave, and without arrive_at, which
                 already says its day.
+            offer: Whether a time to leave may offer a reminder or say one is set. False for a caller
+                which only reads the answer, as the daily article does.
 
         Returns:
             Dict with 'success' and the 'message' to say - never a time to leave unless it was
@@ -402,7 +405,8 @@ class Journeys:
                 words = self._time_words(found, mode, place_said)
                 answer = {"success": True, "message": words + (NO_TRANSIT_TIME if leave else "")}
             else:
-                answer = self._leave(origin, destination, place_said, name, mode, arrive_at, day, satellite, now)
+                answer = self._leave(origin, destination, place_said, name, mode, arrive_at, day, satellite, now,
+                                     offer)
         except _Refused as refused:
             answer = refused.answer
         if origin is not None and origin.startswith("person."):
@@ -576,7 +580,7 @@ class Journeys:
         return word, calendar.get("name") or word.capitalize(), min(starts) if starts else None
 
     def _leave(self, origin: str, destination: str, place: str, name: str, mode: str, arrive_at: Optional[str],
-               day: Optional[str], satellite: Optional[str], now: datetime) -> Dict:
+               day: Optional[str], satellite: Optional[str], now: datetime, offer: bool = True) -> Dict:
         """When to leave: the arrival time less the journey and the buffer, and the offer of a reminder."""
         before, after, activity, arrival = "", "", None, None
         if arrive_at:
@@ -622,8 +626,8 @@ class Journeys:
         duration = about + format_duration(minutes * 60)
         sentence = f"{activity} starts at {_when(arrival, now)}. The {NOUNS[mode]} is {duration}, " if activity \
             else f"The {NOUNS[mode]} to {place} is {duration}, "
-        offer = leave_by - now >= LEAVE_NOW
-        if not offer:
+        later = leave_by - now >= LEAVE_NOW
+        if not later:
             sentence += "so you need to leave now."
         else:
             sentence += f"so leave by {_when(leave_by, now)}"
@@ -631,7 +635,7 @@ class Journeys:
         # What the traffic is like now is no use for a time of leaving which was asked for later.
         message = sentence + (self._heavy(found, mode) if not about else "")
         answer = {"success": True, "message": message}
-        if offer and self.clock is not None:
+        if later and offer and self.clock is not None:
             # One reminder for one arrival: asked again, it's told when the one already set rings, not offered
             # another. One which rings after this arrival is for a later one.
             rings = self.clock.reminder_due(_label(place))

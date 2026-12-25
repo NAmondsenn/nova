@@ -15,7 +15,7 @@
 
 - **The list.** The PC builds a list of what it can open (Start menu, Epic Games manifests, Steam libraries; Uninstall entries dropped, duplicates keep one) at start and every 10 minutes, and sends it up when it changes, names and ids only. The launch target never leaves the PC, and the id is looked up again there. A second list, of programs with a visible window, is sent when it changes and dropped on disconnect.
 - **`open_url`** takes only `https://`, no user:password part, at most 2,000 characters. Searches are one the brain builds, on a search site set on the settings page (Google by default; DuckDuckGo and Bing).
-- **Close** posts `WM_CLOSE` and never terminates a process, never Nova itself, Explorer, the desktop or the taskbar. Whatever Nova opens is brought to the front.
+- **Close** posts `WM_CLOSE` and never terminates a process, never Nova itself, Explorer, the desktop or the taskbar. (Since 24 December 2026 a folder's window counts as File Explorer's, and closes: the rest of Explorer is still never touched.) Whatever Nova opens is brought to the front.
 - **Volume on the PC** is Windows' master volume through Core Audio on the satellite (the step comes from the brain; changing the level unmutes; the level is clamped 0 to 100).
 - **Settings page**, per satellite that opens things: an "Opens apps and pages" switch (on by default, live), "Found N apps and games.", "Also called" names for apps, the search site, and the PC's HASS.Agent entity when there is more than one PC.
 - **Claude's tools** `open_on_computer`, `open_web_page`, `search_on_computer`, `close_on_computer`, and `set_volume` with `where` and `mute`, offered once a satellite that opens things has been seen since the brain started. Claude never sees a launch target.

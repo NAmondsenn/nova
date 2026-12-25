@@ -2555,3 +2555,143 @@ def test_a_seed_is_the_same_story_each_time(monkeypatch):
     # Or the one in a failure's message couldn't be looked into.
     for seed in range(20):
         assert run_story(seed, monkeypatch).told == run_story(seed, monkeypatch).told
+
+
+# The quiet job for the article
+
+ITEMS = {"items": [{"what": "disk", "state": "still_wrong", "sure": "high"}], "ideas": ["check it"]}
+
+
+def takes_quoted(helper, server):
+    server.about = dict(server.about, takes=["quoted", "items"])
+    knows_it_may(helper)
+
+
+def finish_on_look(server, **more):
+    def finish(id):
+        server.finish(id)
+        server.jobs[id].update(more)
+    server.in_get = finish
+
+
+def test_ask_quietly_posts_article_job(helper, server):
+    takes_quoted(helper, server)
+    finish_on_look(server, items=ITEMS)
+    found = helper.ask_quietly("look at the lab", "the lab", "some alert text", 60)
+    body = server.posts()[0]["json"]
+    assert body["from"] == "article" and body["answer"] == "items" and body["background"] == ""
+    assert body["quoted"] == "some alert text" and body["kind"] == "look" and body["limits"]
+    assert found == {"id": body["id"], "status": "done", "say": "It failed because the PC was off.",
+                     "full": "Findings: It failed because the PC was off.", "items": ITEMS}
+
+
+def test_ask_quietly_says_nothing(helper, server, said):
+    takes_quoted(helper, server)
+    finish_on_look(server)
+    assert helper.ask_quietly("look", "lab", "x", 60)["items"] is None
+    assert said == [] and helper._jobs == [] and not os.path.exists(helper._path)
+
+
+def test_ask_quietly_none_when_helper_old(helper, server):
+    knows_it_may(helper)
+    assert helper.ask_quietly("look", "lab", "x", 60) is None
+    assert server.posts() == []
+
+
+@pytest.mark.parametrize("outcome", [429, 409])
+def test_ask_quietly_none_on_busy_or_refused(helper, server, outcome):
+    takes_quoted(helper, server)
+    server.post = outcome
+    assert helper.ask_quietly("look", "lab", "x", 60) is None
+
+
+def test_ask_quietly_none_on_timeout(helper, server, clock):
+    takes_quoted(helper, server)
+    assert helper.ask_quietly("look", "lab", "x", 30) is None
+    assert len(server.posts()) == 1 and clock.at >= 1_800_000_030
+    assert stops(server) == [server.posts()[0]["json"]["id"]] and helper._jobs == []
+
+
+def test_ask_quietly_none_when_out_of_reach(helper, server):
+    takes_quoted(helper, server)
+    server.down = True
+    assert helper.ask_quietly("look", "lab", "x", 60) is None
+
+
+def test_ask_quietly_keeps_the_body_under_the_helpers_cap(helper, server):
+    takes_quoted(helper, server)
+    finish_on_look(server)
+    for text in ("é" * 9000, "\U0001F600" * 9000):
+        helper.ask_quietly("look", "lab", text, 60)
+    plain, emoji = (call["json"] for call in server.posts())
+    assert plain["quoted"] == "é" * 8000
+    for body in (plain, emoji):
+        assert len(helper_module.json.dumps(body)) < 64 * 1024
+    assert 0 < len(emoji["quoted"]) <= 8000
+
+
+def test_ask_quietly_never_logs_the_words(helper, server, caplog):
+    takes_quoted(helper, server)
+    server.down = True
+    helper.ask_quietly("look", "lab", "SECRETWORDS", 60)
+    assert "SECRETWORDS" not in caplog.text
+
+
+def article_and_his(helper, server, clock):
+    hand(helper)
+    his = the_job(server)
+    server.jobs[his]["asked_at"] = clock.at - 60
+    article = "b" * 32
+    server.jobs[article] = {"id": article, "job": "look at the lab", "about": "the lab", "status": "done",
+                            "asked_at": clock.at - 30, "say": "Quiet.", "from": "article"}
+    return his, article
+
+
+def test_describe_leaves_article_jobs_out(helper, server, clock):
+    his, article = article_and_his(helper, server, clock)
+    server.listing = {"jobs": [server.jobs[article], server.jobs[his]]}
+    message = helper.describe()["message"]
+    assert "the backup sync" in message and "the lab" not in message and "Quiet." not in message
+
+
+def test_describe_with_only_the_article_job_has_no_jobs(helper, server, clock):
+    his, article = article_and_his(helper, server, clock)
+    server.listing = {"jobs": [server.jobs[article]]}
+    assert helper.describe()["message"] == helper_module.NO_JOBS
+
+
+def test_jobs_page_keeps_article_jobs(helper, server, clock):
+    his, article = article_and_his(helper, server, clock)
+    assert {job["id"] for job in helper.jobs()["jobs"]} == {his, article}
+
+
+def test_stop_latest_ignores_article_job(helper, server):
+    takes_quoted(helper, server)
+    helper.ask_quietly("look", "lab", "x", 10)
+    assert helper.stop_latest()["message"] == helper_module.NOTHING_ON
+    # Only the give-up stop of the article job itself, none from stop_latest.
+    assert stops(server) == [server.posts()[0]["json"]["id"]]
+
+
+def test_ask_quietly_reads_about_itself_on_the_first_call(tmp_path, server, said, clock, settings):
+    fresh = make(tmp_path, server, said, clock, settings)
+    server.about = dict(server.about, takes=["quoted", "items"])
+    finish_on_look(server)
+    assert fresh.ask_quietly("look", "lab", "x", 60) is not None
+    assert len(server.posts()) == 1
+    fresh.close()
+
+
+def test_ask_quietly_none_on_first_call_when_about_has_no_takes(tmp_path, server, said, clock, settings):
+    fresh = make(tmp_path, server, said, clock, settings)
+    assert fresh.ask_quietly("look", "lab", "x", 60) is None
+    assert server.posts() == []
+    fresh.close()
+
+
+def test_ask_quietly_stops_looking_once_closed(helper, server):
+    takes_quoted(helper, server)
+    server.in_get = lambda id: helper.close()
+    assert helper.ask_quietly("look", "lab", "x", 10_000) is None
+    gets = [call for call in server.calls if call["method"] == "GET" and call["path"].startswith("/v1/jobs/")]
+    assert len(gets) == 1 and len(stops(server)) == 1

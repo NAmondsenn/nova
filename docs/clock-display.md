@@ -41,7 +41,7 @@ There are three pages. Swipe left or right, or tap, to change page.
 What you can do on it:
 
 - **Hold a finger on the screen** and Nova listens through the satellite's microphone, as if you had said the wake word. The blob appears, with what Nova heard under it. Lift the finger when you have finished. This works while the satellite is muted, too.
-- **Tap the microphone** in the bottom right corner to mute or unmute the satellite's microphone. Crossed out in red, with "Muted", means muted.
+- **Tap the microphone** to mute or unmute the satellite's microphone. On Home it is the round button beside the time, and on the other pages a small one in the bottom right corner. Crossed out in red means muted.
 - **Press the screen's volume buttons** (with PLUS) to change Nova's volume a step: the music's while Nova's own music is playing on that satellite, otherwise Nova's voice. Never the alarms'. The satellite plays a short beep at the new level.
 - **The background** is the picture behind your Home Assistant dashboard, if it has one: an uploaded picture or a `/local/` file, as JPEG, PNG or WebP, up to 2 MB. It must be the dashboard's own background, not one view's. A new one is picked up within the hour. With none, the page stays dark.
 

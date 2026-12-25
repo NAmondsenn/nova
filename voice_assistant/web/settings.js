@@ -170,7 +170,7 @@ const AWAITED = {
     { list: "own-routines", hides: ["new-routine"] },
     { list: "updates-machines", hides: ["update-now"] },
     // The sections which hold only settings.
-    ...["journeys", "news", "claude", "helper", "conversation", "plans", "notifications", "else"].map((id) => ({ note: `${id}-awaiting` })),
+    ...["journeys", "news", "article", "claude", "helper", "conversation", "plans", "notifications", "else"].map((id) => ({ note: `${id}-awaiting` })),
   ],
   music: [{ note: "music-awaiting", hides: ["music"] }],
   clean: [{ note: "clean-awaiting", shows: ["clean-title"] }],
@@ -4982,6 +4982,8 @@ function currentView() {
   const [from, until] = NIGHT.map(setting);
   const searching = setting("web_search.enabled");
   const outlets = ["bbc", "sky", "guardian"].map((name) => setting(`news.${name}`));
+  const writing = setting("article.enabled");
+  const articleTimes = ["weekday_time", "weekend_time"].map((name) => setting(`article.${name}`));
   const talking = setting("conversation.enabled");
   const cutsIn = setting("conversation.talk_over");
   const volume = state && state.volumes ? state.volumes.general : null;
@@ -5022,6 +5024,8 @@ function currentView() {
     voice: Number.isFinite(volume) ? Math.round(volume) : null,
     webSearch: typeof searching === "boolean" ? searching : null,
     news: outlets.every((on) => typeof on === "boolean") ? { bbc: outlets[0], sky: outlets[1], guardian: outlets[2] } : null,
+    article: typeof writing === "boolean" && articleTimes.every((time) => typeof time === "string")
+      ? { on: writing, weekday: articleTimes[0], weekend: articleTimes[1] } : null,
     conversation: typeof talking === "boolean" ? { on: talking, talkOver: typeof cutsIn === "string" ? cutsIn : null } : null,
     plans: state && state.plans ? { setUp: Boolean(state.plans.set_up), waiting: (state.plans.waiting || []).length,
                                     error: state.plans.last_error || "", fetchFailed: Boolean(state.plans.fetch_failed),

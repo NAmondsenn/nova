@@ -537,6 +537,27 @@ def test_the_news_settings_are_on_the_page_in_a_section_of_their_own_and_used_st
     assert (running.section("news")["sky"], running.section("news")["stories"]) == (False, 6)
 
 
+def test_article_rows_on_page(files):
+    page, running = _running(files)
+    settings = {s["key"]: s for s in page.state()["settings"]}
+    labels = {"article.enabled": "Write a daily article", "article.weekday_time": "Weekdays at",
+              "article.weekend_time": "Weekends at",
+              "article.spoken": "Nova says a short version when you first talk to her",
+              "article.lab": "Lab problems", "article.nova": "Nova herself", "article.coming_up": "Coming up",
+              "article.leaving": "Leaving time", "article.weather": "Weather", "article.football": "Football",
+              "article.news": "The news"}
+    assert {key for key in settings if key.startswith("article.")} == set(labels)
+    for key, label in labels.items():
+        assert settings[key]["label"] == label, key
+        assert settings[key]["used"] == page_module.NOW, key
+    assert not page.save_settings({"article.weekday_time": "8am"}, LOGIN)["success"]
+    assert page.save_settings({"article.weekday_time": "07:30"}, LOGIN)["success"]
+    assert running.section("article")["weekday_time"] == "07:30"
+    with open(os.path.join(page_module.WEB_FOLDER, "settings_list.js")) as file:
+        script = file.read()
+    assert script.index('id: "news"') < script.index('id: "article"') < script.index('id: "calendars"')
+
+
 def test_the_sites_for_a_topics_news_are_saved_as_a_list_whatever_the_spacing(files):
     page, running = _running(files)
     assert page.save_settings({"news.sites": " npr.org ,  pbs.org,, cnn.com, "}, LOGIN)["success"]
@@ -6718,6 +6739,52 @@ def test_plans_api_lists_newest_first(plans_served):
         {"name": "2026-11-25-revision-timetable.md", "title": "Revision timetable", "day": "2026-11-25"},
         {"name": "2026-11-20-garage-shelving.md", "title": "Garage shelving", "day": "2026-11-20"}],
         "set_up": True, "enabled": True, "fetch_failed": False}
+
+
+def _kept(day, text):
+    return {"day": day, "written_at": 1_800_000_000, "version": 1, "spoken": "Morning.", "plain": False,
+            "sections": [{"key": "lab", "title": "The lab", "text": text, "said": "said aloud", "jobs": ["a1" * 16]}],
+            "lab": {"raw": "RAW-LAB-FACTS"}, "lab_at": 1_799_999_000}
+
+
+def test_article_api_needs_password(npm):
+    npm.brain.article = SimpleNamespace(store=SimpleNamespace(all=lambda: [_kept("2026-12-24", "Today.")]))
+    for path in ("/article", "/article.js", "/article.css"):
+        assert _through_npm(npm, path)[0] == 200, path
+    status, _, body = _through_npm(npm, "/api/article")
+    assert (status, json.loads(body)) == (401, {"success": False, "message": "Log in first."})
+    _, token = _log_in(npm)
+    status, _, body = _through_npm(npm, "/api/article", cookie=token)
+    assert status == 200 and [each["day"] for each in json.loads(body)["articles"]] == ["2026-12-24"]
+    # Through Tailscale as someone not let in, or not through it at all.
+    assert _ask(npm, "/api/article", login="someone@else.com")[0] == 403
+    assert _ask(npm, "/api/article", login=None)[0] == 403
+
+
+def test_article_api_lists_newest_first_without_raw_lab(served):
+    served.brain.article = SimpleNamespace(store=SimpleNamespace(
+        all=lambda: [_kept("2026-12-24", "Today."), _kept("2026-12-23", "Before.")]))
+    status, headers, body = _ask(served, "/api/article")
+    found = json.loads(body)
+    assert status == 200 and headers["Content-Type"] == "application/json"
+    assert [each["day"] for each in found["articles"]] == ["2026-12-24", "2026-12-23"]
+    assert found["articles"][0]["sections"] == [
+        {"key": "lab", "title": "The lab", "text": "Today.", "jobs": ["a1" * 16]}]
+    assert set(found["articles"][0]) == {"day", "written_at", "spoken", "plain", "sections"}
+    assert b"RAW-LAB-FACTS" not in body and b"said aloud" not in body
+
+
+def test_article_api_is_empty_while_there_is_no_article(served):
+    served.brain.article = None
+    assert json.loads(_ask(served, "/api/article")[2]) == {"articles": []}
+
+
+@pytest.mark.parametrize("path", ["/article", "/article.js", "/article.css"])
+def test_article_page_served_with_safety_headers(served, path):
+    status, headers, body = _ask(served, path)
+    assert status == 200 and headers["Content-Type"] == page_module.FILES[path][1] and body
+    for name, value in page_module.SAFETY_HEADERS.items():
+        assert headers[name] == value
 
 
 def test_plans_api_says_whether_plans_are_set_up_and_switched_on(served):

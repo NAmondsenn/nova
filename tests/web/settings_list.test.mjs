@@ -64,7 +64,7 @@ test("the groups and sections are in the contract's order", () => {
   assert.equal(List.GROUPS.map((group) => `${group.id}:${group.name}`).join(" "), "now:Now home:Home daily:Daily nova:Nova");
   assert.equal(
     List.SECTIONS.map((section) => section.id).join(" "),
-    "status music clock devices batteries displays journeys football news calendars routines satellites setup approvals updates sound claude helper conversation plans notifications memory keys else",
+    "status music clock devices batteries displays journeys football news article calendars routines satellites setup approvals updates sound claude helper conversation plans notifications memory keys else",
   );
   const section = (id) => List.SECTIONS.find((one) => one.id === id);
   assert.equal(section("status").name, "Status");
@@ -430,6 +430,16 @@ test("approvals settings keys belong to the approvals section", () => {
     assert.equal(List.sectionOf(key), "approvals", key);
     assert.equal(List.subheadingOf(key), null, key);
   }
+});
+
+test("the article line gives both times, or Off", () => {
+  const on = { article: { on: true, weekday: "08:00", weekend: "10:00" } };
+  assert.equal(said("article", on), "08:00 weekdays, 10:00 weekends");
+  assert.equal(said("article", { article: { ...on.article, on: false } }), "Off");
+  assert.equal(said("article", { article: null }), "");
+  const section = List.SECTIONS.find((one) => one.id === "article");
+  assert.equal(section.group, "daily");
+  assert.equal(section.name, "Daily article");
 });
 
 test("the news line names the outlets switched on, as they'd be said", () => {

@@ -611,14 +611,15 @@ class Session:
                                       updater=lambda: {"success": True,
                                                        "message": brain.update.start(self.satellite.name)},
                                       # Why there's no music, if there isn't, from the settings as they are now.
-                                      no_music=lambda: why_no_music(config, machine), helper=brain.helper)
+                                      no_music=lambda: why_no_music(config, machine), helper=brain.helper,
+                                      article=brain.article)
 
         # The everyday commands handled without Claude - see intents.py. The activities are
         # the calendars' names, so "when's gym tomorrow?" is heard once there's a Gym calendar.
         # The teams followed are given by every name they have, as they are left to Claude, not Assist.
         # Opening, closing and searching are only a computer's when the brain finds what's said there.
         # Find My's devices are heard by their names in Home Assistant now, and a bare "found it" only
-        # once something was rung through it, anywhere in the house.
+        # once something was rung through it, anywhere in the house. The daily article is asked for here.
         self.intents = LocalIntents(clock=brain.clock, ntfy=brain.ntfy, home=self.home,
                                     activities=brain.calendar.activity_words if brain.calendar else None,
                                     football=brain.football.known_as if brain.football else None,
@@ -629,7 +630,8 @@ class Session:
                                     rang_lately=lambda: bool(brain.find_my_rang.lately()),
                                     conversation=brain.open_conversation, satellite=satellite.name,
                                     music_playing=lambda: self.actions.music_playing(),
-                                    plans_ready=lambda: bool(brain.plans and brain.plans.ready))
+                                    plans_ready=lambda: bool(brain.plans and brain.plans.ready),
+                                    article=brain.article)
 
         # The satellite as a device of its own in Home Assistant, over MQTT, or None
         # until mqtt.host is set - see ha_device.py. It's named after the satellite's
@@ -2498,7 +2500,7 @@ class Session:
                 # Nemotron failed, as it was made and heard again whole - not the user
                 # not being caught.
                 self._apologise()
-            elif follow_up and self.conversation.after_news:
+            elif follow_up and (self.conversation.after_news or self.conversation.after_article):
                 # Nova asked nothing, so it's most likely a cough or the television, not something said
                 # to it which it should own up to missing.
                 self._not_heard(pressed)
@@ -2521,10 +2523,11 @@ class Session:
         if heard_over is not None or not asked or conversation_on or self._conversation_here():
             return heard_over
 
-        if self.conversation.after_news and self.muted and not self.satellite.push_to_talk:
-            # Muted while the news was worked out or said - by "mute the microphone and tell me the news", or
-            # from the page. No question waits for an answer, so the microphone stays shut, and anything typed
-            # meanwhile is a fresh request.
+        if (self.conversation.after_news or self.conversation.after_article) and self.muted \
+                and not self.satellite.push_to_talk:
+            # Muted while the news or the day's article was worked out or said - by "mute the microphone and tell
+            # me the news", or from the page. No question waits for an answer, so the microphone stays shut, and
+            # anything typed meanwhile is a fresh request.
             self._close_answer(keep=True)
             return None
 
@@ -2643,7 +2646,7 @@ class Session:
             (the wake word heard over the reply, or None) and whether the reply asked
             the user something - in which case what's typed from now on is the answer,
             until the caller has it or gives up on it - or, said rather than typed, gave
-            the news, which is listened after for more.
+            the news or the day's article, which is listened after for more.
         """
         timeline.note(text_chars=len(text))
         self.heard = text
@@ -2664,6 +2667,9 @@ class Session:
             # Asked before the conversation takes the question this may answer: whether it may be left
             # standing, should this turn out to be no answer to it (see _still_asked).
             may_stand = follow_up and self.conversation.question_may_stand()
+            # And whether it wants nothing added after its reply, as the day's article is - before the reply
+            # quietens what was ringing.
+            quiet = self.conversation.wants_quiet(text)
             try:
                 reply = self.conversation.handle(text, follow_up=follow_up, timeline=timeline, typed=self._typing)
             finally:
@@ -2701,7 +2707,63 @@ class Session:
             # it is a fresh request, after the one just begun.
             self._close_answer(keep=True)
             return heard_over, bool(reply.listen_again)
+        # The day's article, once, after the first reply which leaves the user free to hear it: not a question,
+        # nor in a conversation, which is busy, nor after a stop, which wants quiet, nor once the computer is put to
+        # sleep or off. Typed, nothing is listened for.
+        if (not reply.listen_again and not reply.not_for_me and not reply.ignored and not reply.after
+                and number is None and not self._typing and not quiet and not self._conversation_here()):
+            added = self._add_article()
+            if added is not None:
+                return added
         return None, bool(reply.listen_again)
+
+    def _add_article(self) -> Optional[Tuple[Optional[Dict], bool]]:
+        """
+        Says the day's article after a reply, if it's due (see Article.take_spoken), then has "tell me more" read
+        the rest of it: listened after for that, as the news is, while follow-ups are left, or said with the wake
+        word for a moment after. Its words are shown only as any reply's are (see _show), never put in a log line.
+        Not over his next request, already begun, nor while a timer or alarm he can hear rings: it waits for the
+        next reply then, as it does when he wakes Nova again before any of it is heard.
+
+        Returns:
+            None when nothing was said; else the wake word heard over it, as _say gives it, or None - and whether
+            it's listened after.
+        """
+        article = getattr(self.brain, "article", None)
+        ringing = self.brain.clock.ringing_state(satellite=heard_in(self.brain.room_of(self.satellite.name)))
+        if article is None or not self.satellite.wakes.empty() or ringing["insistent"]:
+            return None
+        try:
+            spoken = article.take_spoken()
+        except Exception as e:
+            logger.warning(f"Couldn't read the daily article to add after the reply ({type(e).__name__})")
+            return None
+        if not spoken:
+            return None
+        with self._conversation_lock:
+            more = self.conversation.follow_ups < self.conversation.max_follow_ups
+        logger.info("Adding the daily article after the reply")
+        if more:
+            # Known before it's said, so "tell me more" typed back while it is still counts.
+            self._open_answer()
+        # Its own, for whether any of it was said: the speech starting marks tts_done.
+        saying = Timeline()
+        heard_over = self._say(spoken, timeline=saying, listen=True)
+        if heard_over is not None and more:
+            # Woken over it, so anything typed for it is a fresh request, after the one just begun.
+            self._close_answer(keep=True)
+        if heard_over is not None and ("tts_done" not in saying.marks or not heard_over["talked_over"]):
+            # Woken before it began, or before it reached the satellite: none of it was heard.
+            logger.info("Woken again before the daily article was heard, so it waits for the next reply")
+            article.give_back_spoken()
+            return heard_over, False
+        with self._conversation_lock:
+            self.conversation.intents.article_given()
+            if more:
+                # Counted as the news is, so the microphone isn't kept open for ever.
+                self.conversation.follow_ups += 1
+                self.conversation.after_article = True
+        return heard_over, more
 
     def _still_asked(self):
         """

@@ -1919,3 +1919,78 @@ def test_tell_me_more_after_a_helpers_answer_is_claudes_and_after_a_later_alert_
     # An alert said since is another one, asked about as ever.
     ntfy.last_said = object()
     assert intents.match("Tell me more.")["actions"][0].tool == "tell_me_more"
+
+
+# The daily article - see article.py
+
+class FakeTime:
+    """Stands in for time.monotonic, moved on by the test."""
+
+    def __init__(self):
+        self.now = 1000.0
+
+    def monotonic(self):
+        return self.now
+
+
+@pytest.mark.parametrize("said, tool", [
+    ("Read me my article.", "read_article"), ("Read my daily article.", "read_article"),
+    ("Read today's article.", "read_article"), ("Read article.", "read_article"),
+    ("What's in my article?", "read_article"), ("What is in today's article?", "read_article"),
+    ("Can you read me my article, please?", "read_article"),
+    ("Send my article to my phone.", "send_article"), ("Send me today's article to my phone.", "send_article"),
+    ("Update my article.", "update_article"), ("Redo today's article.", "update_article"),
+    ("Write again my article.", "update_article"),
+])
+def test_the_article_is_asked_for_without_claude(said, tool):
+    assert LocalIntents(article=object()).match(said)["actions"] == [Action(tool)]
+
+
+@pytest.mark.parametrize("said", ["Read me my article.", "What's in my article?", "Send my article to my phone.",
+                                  "Update my article."])
+def test_without_the_article_its_phrases_are_claudes(said):
+    assert LocalIntents().match(said) is None
+
+
+@pytest.mark.parametrize("said", ["Tell me more.", "What was that about?"])
+def test_tell_me_more_after_the_article_reads_the_rest_once(said, monkeypatch):
+    clock = FakeTime()
+    monkeypatch.setattr(intents_module, "time", clock)
+    # An alert said just before the article: it's the article more is of.
+    intents = LocalIntents(ntfy=FakeNtfy(just_said=True), article=object())
+    intents.article_given()
+    clock.now += 100
+    assert intents.match(said)["actions"] == [Action("read_article_rest")]
+    # All the rest is read in one go, so more after that is Claude's, not the alert's.
+    assert intents.match(said) is None
+
+
+def test_tell_me_more_after_an_alert_said_since_the_article_is_the_alerts(monkeypatch):
+    monkeypatch.setattr(intents_module, "time", FakeTime())
+    ntfy = FakeNtfy(just_said=True)
+    intents = LocalIntents(ntfy=ntfy, article=object())
+    intents.article_given()
+    ntfy.last_said = object()
+    assert intents.match("Tell me more.")["actions"] == [Action("tell_me_more")]
+
+
+def test_tell_me_more_three_minutes_after_the_article_isnt_about_it(monkeypatch):
+    clock = FakeTime()
+    monkeypatch.setattr(intents_module, "time", clock)
+    intents = LocalIntents(article=object())
+    intents.article_given()
+    clock.now += 180
+    assert intents.match("Tell me more.") is None
+
+
+def test_tell_me_more_after_something_else_since_the_article_isnt_about_it(monkeypatch):
+    monkeypatch.setattr(intents_module, "time", FakeTime())
+    intents = LocalIntents(article=object())
+    # Another request answered since: more is about that, which is Claude's.
+    intents.article_given()
+    assert intents.match("What's the capital of France?") is None
+    assert intents.match("Tell me more.") is None
+    # And the news, or the helper's findings, said since.
+    intents.article_given()
+    intents.news_given()
+    assert intents.match("Tell me more.") is None

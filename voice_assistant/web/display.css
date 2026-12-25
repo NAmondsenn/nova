@@ -505,6 +505,37 @@ h1 {
   stroke: #f85149;
 }
 
+/* On Home, a round button in the time's tile, where there's room for one that looks like a
+ * button - red all over when muted, so it needs no word. Placed from the marks' corner. */
+.mic.on-home {
+  position: absolute;
+  right: 290px;
+  bottom: 215px;
+  box-sizing: border-box;
+  width: 62px;
+  height: 62px;
+  margin: 0;
+  padding: 0;
+  justify-content: center;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.mic.on-home svg {
+  width: 28px;
+  height: 28px;
+}
+
+.mic.on-home.muted {
+  border-color: rgba(248, 81, 73, 0.6);
+  background: rgba(248, 81, 73, 0.18);
+}
+
+.mic.on-home .mic-words {
+  display: none;
+}
+
 /* Tapped - shrunk for a moment, so the finger feels it land before Nova answers. */
 .mic.pressed {
   transform: scale(0.85);

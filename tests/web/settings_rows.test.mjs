@@ -20,7 +20,7 @@ const HTML = web("settings.html");
 const STYLE = web("settings.css");
 
 const BLOCKS = [...HTML.matchAll(/<div class="settings-of" data-settings="([a-z]+)"/g)].map((one) => one[1]);
-const SECTION_IDS = ["status", "music", "clock", "devices", "batteries", "displays", "journeys", "football", "news",
+const SECTION_IDS = ["status", "music", "clock", "devices", "batteries", "displays", "journeys", "football", "news", "article",
                      "calendars", "routines", "satellites", "setup", "approvals", "updates", "sound", "claude", "helper", "conversation", "plans", "notifications", "memory", "keys",
                      "else"];
 

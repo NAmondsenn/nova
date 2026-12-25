@@ -77,7 +77,7 @@ One yes covers anything else big for the next five minutes. With no answer in tw
 ### The three ways to say yes
 
 - **A passkey on your phone.** The phone gets a notification through ntfy, the notification opens a page on the brain, and your fingerprint, face or PIN approves it. This is the strongest of the three: the brain checks the passkey's signature itself.
-- **Windows Hello at the PC.** Nova's app on [the PC](install/pc.md) shows a Windows Hello prompt naming the action. It needs Windows Hello set up on that PC.
+- **Windows Hello at the PC.** Nova's app on [the PC](install/pc.md) shows a Windows Hello prompt naming the action. It needs Windows Hello set up on that PC. If you answer somewhere else first, the prompt can stay on the PC's screen: close it, as nothing done in it counts any more.
 - **Touch ID at the Mac.** Nova's app on [the Mac](install/mac.md) asks for your finger. It needs Touch ID set up, and a reader in reach: a closed lid with no Touch ID keyboard cannot approve.
 
 A computer's yes is only as strong as that computer's own sign-in, and the brain takes the computer's word for it. Anyone who can use your account on that computer can approve.

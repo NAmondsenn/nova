@@ -83,6 +83,10 @@ MOST_FULL = 6000
 MOST_SAID = 400
 MOST_JOB = 2000
 MOST_ABOUT = 80
+MOST_QUOTED = 8000
+# The helper refuses a request body over 64 KB; kept clear of it with room to spare.
+MOST_BODY = 60_000
+ARTICLE_FROM = "article"
 
 LOOKING = "I'll look into it."
 LOOKING_LATER = "I'll look into it once I've finished the last one."
@@ -333,6 +337,7 @@ class Helper:
         self._about_number = 0
         self._closing = threading.Event()
         self._may: List[str] = ["look"]
+        self._takes: List[str] = []
         self._can = ""
         self._about_tried: Optional[float] = None
         self._about_for: Optional[Tuple[str, str]] = None
@@ -357,6 +362,11 @@ class Helper:
             self._ask_about_later()
         return self._can
 
+    def takes(self) -> List[str]:
+        """What extra the helper takes in a job, or [] before it has said. Refreshed as `can` is."""
+        self.can
+        return list(self._takes)
+
     def _look_at_settings(self) -> None:
         """Asks what the helper can do again after the address or key changes, and forgets jobs with no address."""
         mark = (self._address(), self._key() or "")
@@ -366,7 +376,7 @@ class Helper:
         with self._lock:
             if not mark[0]:
                 self._jobs = []
-            self._may, self._can = ["look"], ""
+            self._may, self._takes, self._can = ["look"], [], ""
             # What an earlier try is still waiting for is thrown away when it comes, with or without an address.
             self._about_number += 1
         self._save()
@@ -399,10 +409,11 @@ class Helper:
             return
         if status != 200 or not isinstance(data, dict):
             return
-        may = data.get("may")
+        may, takes = data.get("may"), data.get("takes")
         with self._lock:
             if number != self._about_number:
                 return
+            self._takes = [item for item in takes if isinstance(item, str)] if isinstance(takes, list) else []
             if isinstance(may, list):
                 self._may = [kind for kind in may if isinstance(kind, str)]
             self._can = one_line(data.get("can"), 2000)
@@ -461,6 +472,13 @@ class Helper:
                 with suppress(Exception):
                     response.close()
 
+    def _limits(self) -> Dict:
+        """The job and day limits, set in pounds, as dollars at the rate as it is now."""
+        limits = self._settings() or {}
+        rate = limits.get("pounds_per_dollar") or 1
+        return {"job_usd": round(limits.get("job_limit", 0.8) / rate, 4),
+                "day_usd": round(limits.get("day_limit", 4) / rate, 4)}
+
     def _exchange(self, what: str, job: _Job) -> Tuple[str, int, Dict]:
         """
         Makes one request for a job its caller has taken: to "send" it, again if need be, as the
@@ -476,13 +494,9 @@ class Helper:
         if what == "stop":
             path += "/stop"
         elif sending:
-            limits = self._settings() or {}
-            rate = limits.get("pounds_per_dollar") or 1
             path, body = "/v1/jobs", {
                 "id": job.id, "job": job.job, "about": job.about, "background": job.background, "kind": job.kind,
-                "from": job.satellite or "",
-                "limits": {"job_usd": round(limits.get("job_limit", 0.8) / rate, 4),
-                           "day_usd": round(limits.get("day_limit", 4) / rate, 4)}}
+                "from": job.satellite or "", "limits": self._limits()}
         try:
             status, data = self._request(method, path, body)
         except (_Never, _Maybe) as error:
@@ -597,6 +611,66 @@ class Helper:
             return {"success": message in (LOOKING, LOOKING_LATER, STOPPED), "message": message}
         finally:
             self._give_back(handed)
+
+    def ask_quietly(self, job: str, about: str, quoted: str, wait: float) -> Optional[Dict]:
+        """
+        Hands the helper a job for the article and waits for it here. It is never kept in `_jobs`, so nothing
+        is said, nothing goes to the phone as the helper's, and no stop or "how's it going" can pick it.
+
+        Returns:
+            {"id", "status", "say", "full", "items"} once it has finished or been stopped, or None if the
+            helper isn't set up, doesn't take quoted text, refused, is busy or out of reach, or `wait` ran
+            out. Never raises, and never logs the quoted text or what came back.
+        """
+        try:
+            self._look_at_settings()
+            if not self.set_up:
+                return None
+            self.can
+            if not self._takes:
+                # Nothing heard of the helper yet: asked here once, not left to the thread which asks as well.
+                self._ask_about(self._about_number)
+            if "quoted" not in self._takes:
+                return None
+            id = uuid.uuid4().hex
+            body = {"id": id, "job": _text(job)[:MOST_JOB], "about": one_line(about, MOST_ABOUT), "background": "",
+                    "kind": "look", "from": ARTICLE_FROM, "limits": self._limits(), "quoted": "", "answer": "items"}
+            # requests escapes every non-ASCII character, up to 12 bytes each, so the room left is counted so.
+            room = MOST_BODY - len(json.dumps(body))
+            kept = []
+            for char in _text(quoted)[:MOST_QUOTED]:
+                room -= len(json.dumps(char)) - 2
+                if room < 0:
+                    break
+                kept.append(char)
+            body["quoted"] = "".join(kept)
+            started = self._clock()
+            status, data = self._request("POST", "/v1/jobs", body)
+            if status not in (200, 201) or not isinstance(data, dict) or not isinstance(data.get("job"), dict):
+                return None
+            while True:
+                if self._closing.is_set() or self._clock() - started >= wait:
+                    # Not left running at the helper: asked to stop once, and no more is done about it.
+                    with suppress(_Never, _Maybe):
+                        self._request("POST", f"/v1/jobs/{id}/stop")
+                    return None
+                self._sleep(SLOW_EVERY)
+                try:
+                    status, data = self._request("GET", f"/v1/jobs/{id}")
+                except (_Never, _Maybe):
+                    continue
+                if status == 404:
+                    return None
+                if status != 200 or not isinstance(data, dict):
+                    continue
+                state = data.get("status")
+                if state in FINISHED or state == "stopped":
+                    return {"id": id, "status": state, "say": data.get("say"), "full": data.get("full"),
+                            "items": data.get("items")}
+        except Exception as error:
+            # Only the kind of trouble is kept: the text may hold the address, the key or the findings.
+            logger.warning(f"The helper couldn't be asked for the article: {type(error).__name__}")
+            return None
 
     # The jobs kept
 
@@ -984,7 +1058,8 @@ class Helper:
         if failed:
             return failed
         now = self._now()
-        jobs = [job for job in listed if now - _num(job.get("asked_at"), now) < FORGOTTEN_AFTER]
+        jobs = [job for job in listed if now - _num(job.get("asked_at"), now) < FORGOTTEN_AFTER
+                and job.get("from") != ARTICLE_FROM]
         if not jobs:
             return {"success": True, "message": NO_JOBS}
         lines = [QUOTING]

@@ -971,6 +971,8 @@ function showPage(index) {
     $(id).hidden = at !== page;
   });
   document.querySelectorAll(".dots span").forEach((dot, at) => dot.classList.toggle("open", at === page));
+  // On Home the microphone is a round button in the time's tile, elsewhere a small mark.
+  $("mic").classList.toggle("on-home", page === HOME);
 }
 
 // Touch

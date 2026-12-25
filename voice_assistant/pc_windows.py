@@ -7,8 +7,8 @@ docs/decisions/0034.
 
 A window is closed only as its own X closes it, with WM_CLOSE, so the program can ask
 about unsaved work: nothing is ever terminated. Nova's own process and Windows' shell
-(Explorer, the Start menu, search, the desktop and the taskbar) are never closed, and
-never count as open. Minimising to the taskbar loses nothing, but leaves the same ones alone.
+(the Start menu, search, the desktop and the taskbar) are never closed, and never count as
+open; a folder's window, though Explorer's too, is File Explorer's. Minimising to the taskbar loses nothing, but leaves the same ones alone.
 
 Windows itself is reached through _Win32, made by load() only on Windows; tests give
 this module a fake of it instead, so it imports anywhere and the tests run on the Pi.
@@ -26,9 +26,13 @@ from voice_assistant.computers import plain
 
 logger = logging.getLogger(__name__)
 
-# The programs of Windows' shell, by exe name, lower-case: never closed, never listed.
+# The programs of Windows' shell, by exe name, lower-case: never closed, never listed - but
+# for a folder's window, which closes as any program's does and leaves the rest of Explorer be.
 SHELL = frozenset({"explorer.exe", "shellexperiencehost.exe", "searchhost.exe", "startmenuexperiencehost.exe",
                    "textinputhost.exe"})
+
+FOLDER_CLASS = "CabinetWClass"
+FILE_EXPLORER = "File Explorer"
 
 # The desktop and the taskbar, by window class - Explorer's, so never closed anyway, but
 # named too, as close_front could otherwise be handed them.
@@ -54,6 +58,11 @@ _names: Dict[str, str] = {}
 # its name there, longest first - so a game's window, whose exe is often named nothing like
 # it ("FortniteClient-Win64-Shipping"), is listed and closed by that name. See set_installed.
 _installed: List[Tuple[str, str]] = []
+
+# The Start menu's name for each of its apps, by the app's id there, lower-case: a Store app's
+# own ("...!App"), or where a program's exe is ("{a folder's id}\Paint\pp.exe"). See set_installed.
+_start_names: Dict[str, str] = {}
+START_TARGET = "shell:AppsFolder\\"
 
 
 def load() -> bool:
@@ -83,13 +92,19 @@ def _folder(path: str) -> str:
 
 def set_installed(items: List[Dict]):
     """
-    Keeps where the games in the list of things to open are installed, so a window whose
-    exe lies in one of those folders is named as the list names it.
+    Keeps what tells a window's program in the list of things to open - where a game is
+    installed, and an app's id in the Start menu - so its window is named as the list names it.
 
     Args:
-        items: The list, from pc_apps - those with a "folder" count.
+        items: The list, from pc_apps - those with a "folder", or a Start menu "target", count.
     """
-    global _installed
+    global _installed, _start_names
+    names = {}
+    for item in items:
+        target = item.get("target")
+        if isinstance(target, str) and target.startswith(START_TARGET):
+            names.setdefault(target[len(START_TARGET):].lower(), item["name"])
+    _start_names = names
     _installed = sorted(((_folder(item["folder"]), item["name"]) for item in items
                          if isinstance(item.get("folder"), str) and item["folder"].strip()),
                         key=lambda each: len(each[0]), reverse=True)
@@ -99,6 +114,22 @@ def _installed_name(path: str) -> Optional[str]:
     """The name in the list of things to open of the game whose folder an exe lies in, or None."""
     exe = ntpath.normcase(ntpath.normpath(path))
     return next((name for folder, name in _installed if exe.startswith(folder)), None)
+
+
+def _start_name(pid: int, path: str) -> Optional[str]:
+    """
+    The Start menu's name for a program, or None if it has none there: many a Store app's exe
+    calls itself something else, as Snipping Tool's does "SnippingTool.exe".
+    """
+    if not _start_names:
+        return None
+    named = _start_names.get((_api.app_id(pid) or "").lower())
+    if named is not None:
+        return named
+    exe = path.lower()
+    # "{a folder's id}\Paint\pp.exe": which folder isn't looked up, as the rest is enough.
+    return next((name for id, name in _start_names.items()
+                 if id.endswith(".exe") and "\\" in id and exe.endswith(id[id.index("\\"):])), None)
 
 
 def _name(path: str) -> str:
@@ -118,11 +149,12 @@ def _program(hwnd: int) -> Optional[Dict[str, str]]:
 
     Returns:
         {"name", "own", "exe"}: the program's name - its name in the list of things to
-        open, if it's a game installed in a folder there, else its own - its own name (see
-        _name) and the exe's, lower-case; or None for the desktop, the taskbar, Nova
+        open, if it's told to be one of those, else its own - its own name (see _name) and
+        the exe's, lower-case; or None for the desktop, the taskbar, Nova
         itself, Windows' shell, or a program which can't be told.
     """
-    if _api.window_class(hwnd) in SHELL_CLASSES:
+    kind = _api.window_class(hwnd)
+    if kind in SHELL_CLASSES:
         return None
     pid = _api.pid(hwnd)
     if not pid or pid == os.getpid():
@@ -131,10 +163,12 @@ def _program(hwnd: int) -> Optional[Dict[str, str]]:
     if not path:
         return None
     exe = ntpath.basename(path).lower()
+    own = _name(path)
+    if exe == "explorer.exe" and kind == FOLDER_CLASS:
+        return {"name": FILE_EXPLORER, "own": own, "exe": exe}
     if exe in SHELL:
         return None
-    own = _name(path)
-    return {"name": _installed_name(path) or own, "own": own, "exe": exe}
+    return {"name": _installed_name(path) or _start_name(pid, path) or own, "own": own, "exe": exe}
 
 
 class Refused(Exception):
@@ -396,6 +430,8 @@ class _Win32:
             (kernel32.OpenProcess, [DWORD, BOOL, DWORD], wintypes.HANDLE),
             (kernel32.QueryFullProcessImageNameW, [wintypes.HANDLE, DWORD, wintypes.LPWSTR, ctypes.POINTER(DWORD)],
              BOOL),
+            (kernel32.GetApplicationUserModelId, [wintypes.HANDLE, ctypes.POINTER(UINT), wintypes.LPWSTR],
+             wintypes.LONG),
             (kernel32.CloseHandle, [wintypes.HANDLE], BOOL),
             (version.GetFileVersionInfoSizeW, [wintypes.LPCWSTR, ctypes.POINTER(DWORD)], DWORD),
             (version.GetFileVersionInfoW, [wintypes.LPCWSTR, DWORD, DWORD, ctypes.c_void_p], BOOL),
@@ -522,6 +558,20 @@ class _Win32:
             if not self._kernel32.QueryFullProcessImageNameW(handle, 0, buffer, self._ctypes.byref(size)):
                 return None
             return buffer.value
+        finally:
+            self._kernel32.CloseHandle(handle)
+
+    def app_id(self, pid: int) -> Optional[str]:
+        """The id a Store app's process goes by, as the Start menu has it, or None for any other program's."""
+        handle = self._kernel32.OpenProcess(self.PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            return None
+        try:
+            length = self._wintypes.UINT(256)
+            buffer = self._ctypes.create_unicode_buffer(length.value)
+            if self._kernel32.GetApplicationUserModelId(handle, self._ctypes.byref(length), buffer) != 0:
+                return None
+            return buffer.value or None
         finally:
             self._kernel32.CloseHandle(handle)
 

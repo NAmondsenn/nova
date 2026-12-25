@@ -14,7 +14,7 @@ import pytest
 import requests
 
 from tests.fake_approvals import FakeApprovals
-from voice_assistant import satellite_names, volume as volume_module
+from voice_assistant import satellite_names, usage, volume as volume_module
 from voice_assistant.actions import NOT_A_COMMAND, ON_A_COMPUTER, RESTART, Action, ActionExecutor, ActionResult, confirm
 from voice_assistant.batteries import Battery
 from voice_assistant.computers import ComputerControl
@@ -5187,3 +5187,72 @@ def test_the_job_named_is_what_helper_jobs_and_stop_job_pass_on(given, passed):
 
 def test_a_routine_never_hands_over_a_job():
     assert ActionExecutor.routine_refusals()["hand_over"] == "A routine can't hand over a job."
+
+
+# The daily article - see article.py
+
+ARTICLE_TOOLS = ["read_article", "send_article", "update_article", "read_article_rest"]
+
+
+class FakeArticle:
+    """Stands in for the brain's Article: what it was asked for, and from where."""
+
+    def __init__(self, rest="The lab is fine. Rain at four."):
+        self.asked = []
+        self._rest = rest
+
+    def ask(self, satellite, then):
+        self.asked.append((satellite, then))
+        return f"Asked to {then}."
+
+    def rest(self):
+        return self._rest
+
+
+def _article_tools(executor):
+    return [tool["name"] for tool in executor.tool_schemas() if tool["name"] in ARTICLE_TOOLS]
+
+
+def test_the_articles_tools_are_offered_only_with_the_article():
+    assert _article_tools(ActionExecutor()) == []
+    assert _article_tools(ActionExecutor(article=FakeArticle())) == ARTICLE_TOOLS
+
+
+@pytest.mark.parametrize("tool, then", [("read_article", "say"), ("send_article", "send"), ("update_article", "again")])
+def test_each_article_tool_asks_for_it_from_the_satellite_spoken_at(tool, then):
+    article = FakeArticle()
+    result = ActionExecutor(article=article, satellite="kitchen").execute(Action(tool, {}, from_model=True))
+    assert (result.ok, result.say) == (True, f"Asked to {then}.")
+    assert article.asked == [("kitchen", then)]
+
+
+def test_the_rest_of_the_article_is_read_out():
+    article = FakeArticle()
+    result = ActionExecutor(article=article).execute(Action("read_article_rest", {}, from_model=True))
+    assert (result.ok, result.say) == (True, "The lab is fine. Rain at four.")
+    assert article.asked == []
+
+
+def test_the_rest_with_none_written_today_says_so():
+    result = ActionExecutor(article=FakeArticle(rest="")).execute(Action("read_article_rest", {}, from_model=True))
+    assert (result.ok, result.say) == (True, "Today's article isn't written yet.")
+
+
+@pytest.mark.parametrize("tool", ARTICLE_TOOLS)
+def test_an_article_tool_called_without_the_article_says_so(tool):
+    result = ActionExecutor().execute(Action(tool, {}, from_model=True))
+    assert (result.ok, result.say) == (False, f"I started without the daily article. {RESTART}")
+
+
+def test_the_article_tools_say_when_to_use_each():
+    told = {name: ActionExecutor.tools()[name].tool["description"] for name in ARTICLE_TOOLS}
+    assert "what's in my article" in told["read_article"]
+    assert "anything I should know today" in told["read_article"]
+    assert "send my article to my phone" in told["send_article"]
+    assert "update my article" in told["update_article"]
+    assert "tell me more" in told["read_article_rest"]
+
+
+def test_the_article_tools_are_counted_as_the_daily_article():
+    assert usage.ARTICLE == "Daily article"
+    assert {name: usage.KINDS.get(name) for name in ARTICLE_TOOLS} == dict.fromkeys(ARTICLE_TOOLS, usage.ARTICLE)

@@ -24,15 +24,18 @@ import socket
 import socketserver
 import threading
 import time
+from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 
 import anthropic
 import numpy as np
 
-from voice_assistant import (code_version, logging_setup, page_address, paths, plan_writing, protocol, satellite_names,
-                             sounds, storage, watchdog)
+from voice_assistant import (article_writing, code_version, logging_setup, page_address, paths, plan_writing, protocol,
+                             satellite_names, sounds, storage, watchdog)
 from voice_assistant.approvals import Approvals
+from voice_assistant.article import Article, ArticleStore
+from voice_assistant.article_parts import Part, Parts
 from voice_assistant.batteries import HOME_FAILURES, BatteryChoices, BatteryWatcher
 from voice_assistant.brain_update import BrainUpdate
 from voice_assistant.choices import ChoiceStore
@@ -118,6 +121,12 @@ RESTART_DELAY = 1.0
 # The least time between telling the user's phone that the brain, or one satellite,
 # had to restart, so a crash which keeps happening doesn't flood it.
 RESTART_NOTICE_GAP = 3600
+
+# How many of the latest unclean starts, the brain's and the Pis', are kept for the daily
+# article, so one which keeps happening can't fill it.
+UNCLEAN_KEPT = 5
+# Seconds the article's model call may take before the plain article is used.
+ARTICLE_TIMEOUT = 60
 
 # How often it's checked whether one of the user's routines is due, in seconds - a few
 # times within each minute.
@@ -430,6 +439,9 @@ class Brain:
         self._doubles_told: Set[Tuple[str, FrozenSet[str]]] = set()
         # When each satellite's restart was last told to the user's phone.
         self._restarts_told: Dict[str, float] = {}
+        # The latest unclean starts, the brain's and the Pis', each when and the line the daily article
+        # says of it - see unclean_since. Only in memory: a clean restart since forgets them.
+        self._unclean: List[Tuple[float, str]] = []
         # How many times each routine said to have been skipped has been kept to try the
         # notice again, by satellite, routine and when it came due - see _tell_skipped.
         self._skipped_hand_backs: Dict[Tuple[str, str, float], int] = {}
@@ -589,6 +601,19 @@ class Brain:
                                                home_now=lambda: user_home(self.home),
                                                settings=lambda: self.config.section("journeys"))
                                 if self.journeys else None)
+        # The daily article (see article.py and docs/decisions/0053), gathered from what's made above,
+        # written each morning, sent to the phone and said once. Its settings are read as they are now,
+        # and ntfy's phone topic at each send. Started by run().
+        parts = Parts(helper=self.helper, ntfy=self.ntfy, calendar=self.calendar, clock=self.clock,
+                      journeys=self.journeys, weather=self.weather, football=self.football, news=self.news,
+                      usage=self.usage, version=self._release, unclean_since=self.unclean_since,
+                      pis_away=self.pis_away)
+        self.article = Article(
+            lambda: self.config.section("article"), parts, self._write_article,
+            ArticleStore(os.path.join(paths.DATA_DIR, "articles.json")),
+            send=lambda topic, message, title, click: self.ntfy.send(topic, message, title=title, click=click),
+            phone=lambda: self.ntfy.phone if self.ntfy else "", link=self.page_address,
+            announce=self._say_article, version=self._release)
         # Each download heard before it's said, and a clean one swapped for an explicit copy
         # - see clean_swap.py and docs/decisions/0022. One store of what's been heard, one
         # listening worker and one Navidrome library to hear through, which the downloads and
@@ -1337,6 +1362,14 @@ class Brain:
         with self._lock:
             session = self.sessions.get(name) if name else None
         return session if session is not None and session.satellite.connected else None
+
+    def pis_away(self) -> List[str]:
+        """
+        The Pis which may connect and aren't connected, for the daily article. Only a Pi counts: a
+        computer is turned off overnight as a rule, and one never seen isn't known to be a Pi.
+        """
+        return [name for name in self.satellites()
+                if self.rooms.machine(name) == "pi" and self.session_for(name) is None]
 
     def _music_in_changed(self, name: str, value: str):
         """
@@ -2432,6 +2465,46 @@ class Brain:
         return plan_writing.write_up(self._plans_client, model, exchanges, previous,
                                      lambda response, used: self.usage.record_later(response, used, kind=usage_module.PLANS))
 
+    def _release(self) -> str:
+        """Nova's release, e.g. "0.9.21", for the daily article to say she was updated: "" where it can't be told."""
+        return code_version.release(paths.PROJECT_DIRECTORY, self.updates.version) or ""
+
+    def _write_article(self, parts: List[Part], day: date) -> Optional[Dict]:
+        """
+        Writes the daily article with Nova's usual model as it's set now, its cost counted as the article's.
+
+        Returns:
+            What article_writing.write gives (None when it couldn't, for the article's plain version), or
+            the plain version with no API key.
+        """
+        if self._plans_client is None:
+            return article_writing.plain(parts, day)
+        client = self._plans_client
+        if hasattr(client, "with_options"):
+            # A minute at most, so a slow answer falls back to the plain article rather than hold the morning.
+            client = client.with_options(timeout=ARTICLE_TIMEOUT)
+        return article_writing.write(
+            client, self.config.section("llm")["model"], parts, day,
+            lambda response, used: self.usage.record_later(response, used, kind=usage_module.ARTICLE))
+
+    def _say_article(self, satellite: Optional[str], text: str) -> bool:
+        """
+        Says the daily article, written as he asked for it, at the satellite which asked; there, "tell me
+        more" then reads the rest of it, as after one said with a reply. Never logs its words.
+
+        Returns:
+            Whether it was said: False with the satellite away or it not said, for the article to go to
+            the phone instead.
+        """
+        session = self.session_for(satellite)
+        if session is None or not session.announce(text):
+            return False
+        try:
+            session.conversation.intents.article_given()
+        except Exception as error:
+            logger.warning(f"The daily article couldn't be noted for tell me more ({type(error).__name__})")
+        return True
+
     def _tell_plans(self, message: str) -> None:
         """Sends Plans' word on a plan to his phone."""
         phone = self.ntfy.phone if self.ntfy else ""
@@ -3030,7 +3103,12 @@ class Brain:
     # Starting and stopping
 
     def _tell_restarted(self, satellite: str):
-        """Tells the user's phone a satellite didn't stop properly last time - once in a while, at most."""
+        """
+        Tells the user's phone a satellite didn't stop properly last time - once in a while, at most - and
+        keeps when a Pi's did, every time, for the daily article.
+        """
+        if self.rooms.machine(satellite) == "pi":
+            self._note_unclean(satellite)
         topic = self.ntfy.restarts if self.ntfy else ""
         if not topic:
             return
@@ -3047,13 +3125,16 @@ class Brain:
     def _note_start(self):
         """
         Leaves RUNNING_MARK, which _clean_up takes away - telling the user's phone if
-        the last run left one too, since then it never stopped properly.
+        the last run left one too, since then it never stopped properly, and keeping
+        when, for the daily article.
         """
         try:
             last = storage.load_json(RUNNING_MARK)
         except (OSError, ValueError):
             # Half written as the power went, most likely - which is a restart too.
             last = {}
+        if last is not None:
+            self._note_unclean(None)
         told_at = (last or {}).get("told_at", 0)
         topic = self.ntfy.restarts if self.ntfy else ""
         if last is not None and topic and time.time() - told_at >= RESTART_NOTICE_GAP:
@@ -3064,6 +3145,21 @@ class Brain:
             storage.save_json(RUNNING_MARK, {"started_at": time.time(), "told_at": told_at})
         except OSError as e:
             logger.warning(f"Couldn't note that the brain is running: {e}")
+
+    def _note_unclean(self, pi: Optional[str]) -> None:
+        """Keeps that the brain (None), or the Pi named, started again just now after not stopping properly."""
+        at = time.time()
+        clock = time.strftime("%H:%M", time.localtime(at))
+        # As Nova, whatever the name setting says, as the phone's notice has it.
+        line = (f"Nova on the Pi called {pi} started again at {clock} after stopping unexpectedly." if pi
+                else f"Nova started again at {clock} after stopping unexpectedly.")
+        with self._lock:
+            self._unclean = (self._unclean + [(at, line)])[-UNCLEAN_KEPT:]
+
+    def unclean_since(self, since: float) -> List[str]:
+        """The daily article's lines for the unclean starts kept, the brain's and the Pis', at or after since."""
+        with self._lock:
+            return [line for at, line in self._unclean if at >= since]
 
     def run(self):
         """
@@ -3089,6 +3185,8 @@ class Brain:
         self.plans.start()
         # Jobs a restart came in the middle of are looked for again, and said if they're done.
         self.helper.start()
+        # After the helper, which the article's lab part asks.
+        self.article.start()
         # Alerts are only said from now on, once there's everything to say them with.
         if self.ntfy:
             self.ntfy.start()
@@ -3267,6 +3365,8 @@ class Brain:
         self.clean_schedule.stop()
         # Before the ntfy it tells of a plan which could not be written, and with what is half-written kept.
         self.plans.stop()
+        # Before the helper closes, so no look starts an article which would ask it as it closes.
+        self.article.stop()
         # After the plans, and before the satellites are let go, so an answer still waiting to be said is kept for
         # the next start.
         self.helper.close()

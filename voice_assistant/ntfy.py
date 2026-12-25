@@ -26,7 +26,7 @@ import re
 import socket
 import threading
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -70,8 +70,11 @@ DEFAULT_PRIORITY = 3
 OWN_TAG = "nova"
 
 # How many recent alerts are kept, for "any notifications?" and "tell me more" - in
-# ALERTS_FILE, so one nobody's heard yet is still there after a restart.
-KEPT = 20
+# ALERTS_FILE, so one nobody's heard yet is still there after a restart. A day's worth,
+# for the daily article, which reads them with since().
+KEPT = 100
+# How many of the latest "any notifications?" reads out, as before more were kept.
+SPOKEN_KEPT = 20
 ALERTS_FILE = os.path.join(paths.DATA_DIR, "alerts.json")
 # Beside it, in "alerts-since.json", the id of the last message heard, so listening after a
 # restart carries on from there and an alert posted while the brain was off is still had. A
@@ -102,6 +105,8 @@ class Alert:
     message: str
     priority: int = DEFAULT_PRIORITY
     heard: bool = False
+    # When it was sent, in seconds; 0.0 for one kept before this was noted.
+    at: float = 0.0
 
     @property
     def headline(self) -> str:
@@ -453,7 +458,8 @@ class Ntfy:
             return
         alert = Alert(topic=event.get("topic", ""), title=(event.get("title") or "").strip(),
                       message=(event.get("message") or "").strip(),
-                      priority=int(event.get("priority") or DEFAULT_PRIORITY))
+                      priority=int(event.get("priority") or DEFAULT_PRIORITY),
+                      at=float(event.get("time") or self._clock()))
         with self._lock:
             self._kept = (self._kept + [alert])[-KEPT:]
             self._save()
@@ -499,6 +505,11 @@ class Ntfy:
         """Whether an alert was said out loud a moment ago - so "tell me more" is about it."""
         return self._last_said is not None and self._clock() - self._said_at < TELL_MORE_WITHIN
 
+    def since(self, when: float) -> List[Alert]:
+        """The alerts kept which came at or after `when`, oldest first, as copies."""
+        with self._lock:
+            return [replace(alert) for alert in self._kept if alert.at >= when]
+
     def tell_more(self) -> Dict:
         """
         The whole of the last alert said out loud.
@@ -519,7 +530,7 @@ class Ntfy:
             Dict with 'success' and the 'message' to say.
         """
         with self._lock:
-            waiting = [alert for alert in self._kept if not alert.heard]
+            waiting = [alert for alert in self._kept[-SPOKEN_KEPT:] if not alert.heard]
         if not waiting:
             return {"success": True, "message": "No new notifications."}
         self._said(*waiting)
