@@ -400,7 +400,8 @@ class Article:
     def _write(self) -> Optional[Dict]:
         """
         Gathers the parts and writes today's article, kept before anything is said or sent. None, with
-        nothing kept, if Nova was stopped meanwhile: the parts may be cut short, so the next start writes it afresh.
+        nothing kept, if Nova was stopped meanwhile: the parts may be cut short, so it is written again at his next
+        first talk or ask.
         """
         now = self._now()
         today = now.date()
@@ -677,9 +678,10 @@ class Article:
         now = self._now()
         if self.store.for_day(now.date()) is not None:
             # Written before he talked (he asked for it): the notification goes at his first talk too.
-            # On its own thread, so the ntfy post can't hold his reply.
-            self._sender = threading.Thread(target=self._send_due, daemon=True, name="article-send")
-            self._sender.start()
+            # On its own thread, so the ntfy post can't hold his reply; only while it hasn't gone today.
+            if self.store.sent_on != now.date().isoformat():
+                self._sender = threading.Thread(target=self._send_due, daemon=True, name="article-send")
+                self._sender.start()
             return self.take_spoken()
         if now < self._due(now) or self._gave_up_on == now.date().isoformat():
             return None
