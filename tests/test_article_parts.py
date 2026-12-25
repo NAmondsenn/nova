@@ -435,7 +435,7 @@ def test_football_off_match_not_today_says_its_day():
     off = match("1", "Liverpool", "Arsenal", local - timedelta(days=3), "post", phase="off", clock="Postponed")
     football = SimpleNamespace(read=lambda: Reading((team(last=[off]),), (), False))
     part = make(football=football).football(SINCE - 86400 * 10)
-    assert part.facts == ["Liverpool v Arsenal is postponed, due on Monday (Premier League)."]
+    assert part.facts == ["Liverpool v Arsenal, due on Monday, is postponed (Premier League)."]
 
 
 def test_football_all_stale_says_it_couldnt_be_reached():
@@ -512,4 +512,4 @@ def test_football_off_since_the_last_article_is_said_and_an_older_one_isnt():
     recent = match("1", "Liverpool", "Arsenal", local - timedelta(hours=10), "post", phase="off", clock="Postponed")
     old = match("2", "Liverpool", "Chelsea", local - timedelta(days=5), "post", phase="off", clock="Postponed")
     football = SimpleNamespace(read=lambda: Reading((team(last=[recent, old]),), (), False))
-    assert make(football=football).football(SINCE).facts == ["Liverpool v Arsenal is postponed, due yesterday (Premier League)."]
+    assert make(football=football).football(SINCE).facts == ["Liverpool v Arsenal, due yesterday, is postponed (Premier League)."]

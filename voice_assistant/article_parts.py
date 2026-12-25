@@ -389,8 +389,8 @@ class Parts:
                     # Postponed, abandoned or cancelled, in any state: never a score, in play or a kick-off.
                     if kickoff.date() == today or since <= kickoff.timestamp() <= self._now().timestamp():
                         (today_lines if kickoff.date() == today else result_lines).append(
-                            f"{match.home} v {match.away} {called_off_words(match.clock)}"
-                            f"{'' if when == 'today' else ', due ' + when}{league}.")
+                            f"{match.home} v {match.away}{'' if when == 'today' else ', due ' + when + ','} "
+                            f"{called_off_words(match.clock)}{league}.")
                 elif match.state == "post":
                     if kickoff.timestamp() >= since and match.home_score is not None:
                         result_lines.append(f"{match.home} {match.home_score}, {match.away} "
