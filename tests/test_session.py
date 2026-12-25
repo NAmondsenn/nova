@@ -35,7 +35,7 @@ from voice_assistant.choices import ChoiceStore
 from voice_assistant.clock import Clock
 from voice_assistant.config import Config
 from voice_assistant.computers import ComputerControl, Computers
-from voice_assistant.conversation import Reply
+from voice_assistant.conversation import NOT_CAUGHT, Reply
 from voice_assistant.devices import RangLately
 from voice_assistant.feishin import FeishinPlayer
 from voice_assistant.lists import Lists
@@ -251,6 +251,7 @@ class ScriptedConversation:
         self.lone = []
         # Whether the last reply was the news, listened after with no question asked - see Conversation.
         self.after_news = False
+        self.asked_first = None
         # The same for the day's article, which the session adds after a reply - and how often it noted it said.
         self.after_article = False
         self.articles_given = 0
@@ -8190,31 +8191,41 @@ def test_a_session_gives_claude_the_helper_only_while_one_is_set_up(brain, conne
 # The day's article, said after the first reply - see article.py
 
 class FakeArticle:
-    """Stands in for the brain's Article: its spoken version, given once unless given back, and the rest of it."""
+    """Stands in for the brain's Article: the offer made once unless given back, and the article itself."""
 
     SPOKEN = "Rain at four, and the backup failed. Say tell me more for the rest."
+    OFFER = "Do you want to hear your daily article?"
 
     def __init__(self, on_take=None):
-        self.spoken = self.SPOKEN
+        self.offer = True
         self.taken = 0
         self.satellites = []
+        self.asks = []
         self.rested = 0
         self.given_back = 0
+        self.read = 0
         # Called the first time it's taken, for something to happen just then.
         self.on_take = on_take
 
-    def first_talk(self, satellite):
+    def first_talk(self, satellite, ask=True):
         self.taken += 1
         self.satellites.append(satellite)
+        self.asks.append(ask)
         on_take, self.on_take = self.on_take, None
         if on_take is not None:
             on_take()
-        spoken, self.spoken = self.spoken, None
-        return spoken
+        if not ask:
+            return False
+        offer, self.offer = self.offer, False
+        return offer
+
+    def ask(self, satellite, then):
+        self.read += 1
+        return self.SPOKEN
 
     def give_back_spoken(self):
         self.given_back += 1
-        self.spoken = self.SPOKEN
+        self.offer = True
 
     def rest(self):
         self.rested += 1
@@ -8227,23 +8238,72 @@ def test_the_session_gives_its_actions_and_intents_the_brains_article(brain, mak
     assert session.actions.article is brain.article and session.intents.article is brain.article
 
 
-def test_spoken_after_first_reply(brain, connect, make_session):
+def test_offered_after_first_reply_and_listened_for(brain, connect, make_session):
     brain.article = FakeArticle()
     satellite, pi = connect()
     session = make_session(satellite)
-    # Listened after, where a sound with no words says nothing more.
-    brain.stt.texts = ["What time is it?", "", "What time is it?"]
+    session.conversation = ScriptedConversation(Reply(say="It's ten."), Reply(say="Okay."))
+    brain.stt.texts = ["What time is it?", ""]
     pi.answers = [said()]
     running(session)
 
     pi.wake(said())
-    assert wait_for(lambda: len(brain.tts.said) == 2 and session._idle.is_set())
-    assert brain.tts.said[0].startswith("It's ") and brain.tts.said[1] == FakeArticle.SPOKEN
-    assert _sounds(pi) == ["listening.wav", "listening.wav", "not_heard.wav"]
-    # Once a day: the next reply has nothing after it.
+    assert wait_for(lambda: len(brain.tts.said) == 3 and len(pi.messages("listen")) == 1 and session._idle.is_set())
+    # The question, not the article, with a yes to it set to read the article - and counted as a question is.
+    assert brain.tts.said[:2] == ["It's ten.", "Do you want to hear your daily article?"]
+    assert session.conversation.asked_first == Action("read_article")
+    assert session.conversation.follow_ups == 1
+    assert brain.article.read == 0 and brain.article.satellites == [satellite.name]
+
+
+def test_a_yes_reads_the_article_and_tell_me_more_follows(brain, connect, make_session):
+    brain.article = FakeArticle()
+    satellite, pi = connect()
+    session = make_session(satellite)
+    brain.stt.texts = ["What time is it?", "Yes.", "Tell me more."]
+    pi.answers = [said(), said()]
+    running(session)
+
+    pi.wake(said())
+    assert wait_for(lambda: len(brain.tts.said) == 4 and session._idle.is_set())
+    assert brain.tts.said[0].startswith("It's ") and brain.tts.said[1:] == [
+        FakeArticle.OFFER, FakeArticle.SPOKEN, "The lab is fine."]
+    assert brain.article.read == 1 and brain.article.rested == 1
+
+
+def test_a_no_reads_nothing_and_it_is_not_offered_again(brain, connect, make_session):
+    brain.article = FakeArticle()
+    satellite, pi = connect()
+    session = make_session(satellite)
+    brain.stt.texts = ["What time is it?", "No.", "What time is it?"]
+    pi.answers = [said(), said()]
+    running(session)
+
     pi.wake(said())
     assert wait_for(lambda: len(brain.tts.said) == 3 and session._idle.is_set())
-    assert brain.tts.said[2].startswith("It's ") and brain.tts.said.count(FakeArticle.SPOKEN) == 1
+    assert brain.tts.said[1:] == [FakeArticle.OFFER, "Okay, I'll leave it."] and brain.article.read == 0
+    pi.wake(said())
+    assert wait_for(lambda: len(brain.tts.said) == 4 and session._idle.is_set())
+    assert brain.tts.said.count(FakeArticle.OFFER) == 1 and brain.article.read == 0
+
+
+def test_another_request_leaves_the_offer_unanswered_and_not_repeated(brain, connect, make_session, monkeypatch):
+    brain.article = FakeArticle()
+    satellite, pi = connect()
+    session = make_session(satellite)
+    asked = []
+    monkeypatch.setattr(session.llm, "process_query", lambda text, **kwargs: asked.append(text) or {
+        "response": "Sorry.", "actions": [], "success": True})
+    brain.stt.texts = ["What time is it?", "Play some jazz.", "What time is it?"]
+    pi.answers = [said(), said()]
+    running(session)
+
+    pi.wake(said())
+    assert wait_for(lambda: len(brain.tts.said) == 3 and session._idle.is_set())
+    assert brain.tts.said[2] == "Sorry." and asked == ["Play some jazz."] and brain.article.read == 0
+    pi.wake(said())
+    assert wait_for(lambda: len(brain.tts.said) == 4 and session._idle.is_set())
+    assert brain.tts.said.count(FakeArticle.OFFER) == 1 and brain.article.read == 0
 
 
 def test_not_after_stop_or_alarm(brain, connect, make_session):
@@ -8262,11 +8322,11 @@ def test_not_after_stop_or_alarm(brain, connect, make_session):
     assert not brain.clock.is_ringing()
     pi.wake(said())
     assert wait_for(lambda: len(pi.messages("allow")) == 2 and session._idle.is_set())
-    assert FakeArticle.SPOKEN not in brain.tts.said and brain.article.taken == 0
-    # Still there for the next request.
+    assert FakeArticle.OFFER not in brain.tts.said and brain.article.taken == 0
+    # Still there for the next request, whose question is left unheard.
     pi.wake(said())
-    assert wait_for(lambda: FakeArticle.SPOKEN in brain.tts.said and session._idle.is_set())
-    assert brain.tts.said[-2].startswith("It's ") and brain.tts.said[-1] == FakeArticle.SPOKEN
+    assert wait_for(lambda: brain.tts.said[-1:] == [NOT_CAUGHT] and session._idle.is_set())
+    assert brain.tts.said[-3].startswith("It's ") and brain.tts.said[-2] == FakeArticle.OFFER
 
 
 def test_not_mid_conversation(brain, connect, make_session):
@@ -8303,33 +8363,17 @@ def test_not_after_a_question(brain, connect, make_session):
     running(session)
 
     pi.wake(said())
-    assert wait_for(lambda: len(brain.tts.said) == 3 and session._idle.is_set())
+    assert wait_for(lambda: len(brain.tts.said) == 4 and session._idle.is_set())
     # Not after the question, which waits for its answer - but after the reply to that.
-    assert brain.tts.said == ["Which room?", "Okay.", FakeArticle.SPOKEN]
+    assert brain.tts.said[:3] == ["Which room?", "Okay.", FakeArticle.OFFER]
     assert session.conversation.heard == [("Turn the lights on.", False), ("The kitchen.", True)]
-    assert brain.article.taken == 1 and session.conversation.articles_given == 1
-    # Asked with the satellite's own name, which the article says the first-talk article at.
+    assert brain.article.taken == 1 and session.conversation.asked_first == Action("read_article")
+    # Asked with the satellite's own name.
     assert brain.article.satellites == [satellite.name]
 
 
-def test_listens_for_more_after_it(brain, connect, make_session):
-    brain.article = FakeArticle()
-    satellite, pi = connect()
-    session = make_session(satellite)
-    brain.stt.texts = ["What time is it?", "Tell me more."]
-    pi.answers = [said()]
-    running(session)
-
-    pi.wake(said())
-    assert wait_for(lambda: len(brain.tts.said) == 3 and session._idle.is_set())
-    assert brain.tts.said[1:] == [FakeArticle.SPOKEN, "The lab is fine."]
-    # Heard with no wake word, after the listening sound, as after the news - and counted, as the news is.
-    assert len(pi.messages("listen")) == 1 and _sounds(pi) == ["listening.wav", "listening.wav"]
-    assert session.conversation.follow_ups == 1
-    assert brain.article.rested == 1 and brain.article.taken == 2
-
-
-def test_said_without_listening_with_no_follow_ups_left(brain, connect, make_session):
+def test_not_offered_with_no_follow_ups_left_but_the_write_starts_and_it_waits_for_the_next_reply(
+        brain, connect, make_session):
     brain.config.data["thresholds"] = {"max_follow_ups": 0}
     brain.article = FakeArticle()
     satellite, pi = connect()
@@ -8338,9 +8382,17 @@ def test_said_without_listening_with_no_follow_ups_left(brain, connect, make_ses
     running(session)
 
     pi.wake(said())
-    assert wait_for(lambda: len(brain.tts.said) == 2 and session._idle.is_set())
-    assert brain.tts.said[1] == FakeArticle.SPOKEN and pi.messages("listen") == []
-    assert not session.conversation.after_article and session.conversation.follow_ups == 0
+    assert wait_for(lambda: len(brain.tts.said) == 1 and session._idle.is_set())
+    assert pi.messages("listen") == [] and session.conversation.asked_first is None
+    assert brain.article.asks == [False] and brain.article.offer is True and session.conversation.follow_ups == 0
+    # With one left, the next reply has it.
+    brain.config.data["thresholds"] = {"max_follow_ups": 3}
+    session.conversation.max_follow_ups = 3
+    brain.stt.texts = ["What time is it?", ""]
+    pi.answers = [said()]
+    pi.wake(said())
+    assert wait_for(lambda: len(brain.tts.said) == 4 and session._idle.is_set())
+    assert brain.tts.said[2] == FakeArticle.OFFER and brain.article.asks == [False, True]
 
 
 def test_not_after_a_reply_talked_over(brain, connect, make_session):
@@ -8360,8 +8412,8 @@ def test_not_after_a_reply_talked_over(brain, connect, make_session):
     assert brain.article.taken == 0
     # It's still there for the next request.
     pi.wake(said())
-    assert wait_for(lambda: len(brain.tts.said) == 4 and session._idle.is_set())
-    assert brain.tts.said[3] == FakeArticle.SPOKEN
+    assert wait_for(lambda: len(brain.tts.said) == 5 and session._idle.is_set())
+    assert brain.tts.said[3] == FakeArticle.OFFER
 
 
 def test_not_after_a_reply_which_puts_the_computer_to_sleep(brain, connect, make_session):
@@ -8380,8 +8432,8 @@ def test_not_after_a_reply_which_puts_the_computer_to_sleep(brain, connect, make
     assert wait_for(lambda: done and len(pi.messages("allow")) == 1 and session._idle.is_set())
     assert brain.tts.said == ["Putting your PC to sleep."] and brain.article.taken == 0
     pi.wake(said())
-    assert wait_for(lambda: len(brain.tts.said) == 3 and session._idle.is_set())
-    assert brain.tts.said[1:] == ["Okay.", FakeArticle.SPOKEN]
+    assert wait_for(lambda: len(brain.tts.said) == 4 and session._idle.is_set())
+    assert brain.tts.said[1:3] == ["Okay.", FakeArticle.OFFER]
 
 
 def test_not_while_a_timer_rings_here(brain, connect, make_session):
@@ -8407,8 +8459,8 @@ def test_not_while_a_timer_rings_here(brain, connect, make_session):
     assert not brain.clock.is_ringing() and brain.article.taken == 0
     # ...so the article comes after the one after that.
     pi.wake(said())
-    assert wait_for(lambda: len(brain.tts.said) == 4 and session._idle.is_set())
-    assert brain.tts.said[3] == FakeArticle.SPOKEN
+    assert wait_for(lambda: len(brain.tts.said) == 5 and session._idle.is_set())
+    assert brain.tts.said[3] == FakeArticle.OFFER
 
 
 def _woken(pi, satellite):
@@ -8438,9 +8490,9 @@ def test_not_when_woken_again_as_the_reply_ends(brain, connect, make_session, mo
     running(session)
 
     pi.wake(said())
-    assert wait_for(lambda: len(brain.tts.said) == 3 and session._idle.is_set())
+    assert wait_for(lambda: len(brain.tts.said) == 4 and session._idle.is_set())
     # Not taken, so neither said over his next request nor lost: it comes after that one's reply.
-    assert brain.tts.said[2] == FakeArticle.SPOKEN
+    assert brain.tts.said[2] == FakeArticle.OFFER
     assert brain.article.taken == 1 and brain.article.given_back == 0
 
 
@@ -8461,8 +8513,8 @@ def test_given_back_when_woken_again_as_it_was_taken(brain, connect, make_sessio
     assert brain.tts.said[1] == "Sorry." and asked == ["Tell me more."]
     assert brain.article.given_back == 1 and brain.article.rested == 0
     pi.wake(said())
-    assert wait_for(lambda: len(brain.tts.said) == 4 and session._idle.is_set())
-    assert brain.tts.said[3] == FakeArticle.SPOKEN and brain.article.taken == 2
+    assert wait_for(lambda: len(brain.tts.said) == 5 and session._idle.is_set())
+    assert brain.tts.said[3] == FakeArticle.OFFER and brain.article.taken == 2
 
 
 @pytest.mark.parametrize("talked_over", [False, True], ids=["before it reached the satellite", "part way through"])
@@ -8482,7 +8534,8 @@ def test_given_back_only_when_woken_before_any_of_it_was_heard(brain, connect, m
     if talked_over:
         # He heard some of it, and asked over it for something else: it isn't said again.
         assert wait_for(lambda: len(brain.tts.said) == 3 and session._idle.is_set())
-        assert brain.tts.said[1] == FakeArticle.SPOKEN and brain.article.given_back == 0
+        assert brain.tts.said[1] == FakeArticle.OFFER and brain.article.given_back == 0
     else:
-        assert wait_for(lambda: len(brain.tts.said) == 4 and session._idle.is_set())
-        assert brain.tts.said[1] == brain.tts.said[3] == FakeArticle.SPOKEN and brain.article.given_back == 1
+        assert wait_for(lambda: len(brain.tts.said) == 5 and session._idle.is_set())
+        assert brain.tts.said[1] == brain.tts.said[3] == FakeArticle.OFFER and brain.article.given_back == 1
+

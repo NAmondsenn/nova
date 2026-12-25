@@ -3287,6 +3287,33 @@ def test_the_article_listened_after_is_kept_through_a_routine_run_aside_and_drop
     assert not conversation.after_article
 
 
+def _offered_the_article(said=SPOKEN, **settings):
+    """The conversation just after Nova asked "Do you want to hear your daily article?"."""
+    conversation, intents = _asking_for_the_article(said, **settings)
+    conversation.asked_first = Action("read_article")
+    return conversation, intents
+
+
+def test_a_yes_to_the_offered_article_reads_it_and_listens_for_more():
+    conversation, intents = _offered_the_article()
+    reply = conversation.handle("Yes please.", follow_up=True)
+    assert (reply.say, reply.listen_again) == (SPOKEN, True)
+    assert conversation.after_article and intents.articles == 1 and conversation.asked_first is None
+
+
+def test_a_yes_to_the_offered_article_still_being_written_says_so_and_notes_nothing():
+    conversation, intents = _offered_the_article(ARTICLE_ON_ITS_WAY)
+    reply = conversation.handle("Yes.", follow_up=True)
+    assert reply.say == ARTICLE_ON_ITS_WAY and not reply.listen_again and intents.articles == 0
+
+
+def test_a_no_to_the_offered_article_reads_nothing():
+    conversation, intents = _offered_the_article()
+    reply = conversation.handle("No.", follow_up=True)
+    assert reply.say == "Okay, I'll leave it." and not reply.listen_again
+    assert conversation.actions.run == [] and conversation.asked_first is None and intents.articles == 0
+
+
 INSISTENT = {**NOTHING_RINGING, "insistent": True, "insistent_entries": [{"kind": "alarm"}]}
 
 

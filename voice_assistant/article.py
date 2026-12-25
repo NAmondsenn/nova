@@ -2,15 +2,15 @@
 Article Module.
 
 The daily article: kept for 14 days, written the first time he talks to Nova each day, its link sent
-to the phone and said at that satellite a moment later, said on asking (decision 0053).
+to the phone, and read when he says yes to "Do you want to hear your daily article?" or asks (decision 0053).
 
 The set time (08:00 on weekdays, 10:00 at weekends, bank holidays going by their day of the week) is
 "not before": talking to Nova earlier does nothing. Each minute a look, from ten minutes before it until
 18:00 or two hours after it, whichever is later, gathers only the lab, quietly, and keeps it as today's
 prepared lab. His first talk from the set time on starts the write: every other part fresh, the
-prepared lab used whatever its age with the alerts which came since added; it's then said at the
-satellite he talked to and the notification goes, once. One which couldn't be said there is added after
-his next reply instead. Asking for it works at any time and with the switch off: written then if
+prepared lab used whatever its age with the alerts which came since added; the notification goes, once,
+and Nova asks him, once a day, if he wants to hear it (the offer is given back, to be made after his next
+reply, if he wakes Nova over it before it's heard). Asking for it works at any time and with the switch off: written then if
 there's none today, and said when ready.
 
 What's been done, the day it was spoken and the day it was sent, is in the file with the articles,
@@ -265,7 +265,7 @@ class Article:
         self._preparing = False
         self._preparer: Optional[threading.Thread] = None
         self._gave_up_on: Optional[str] = None
-        # The spoken day as it was before take_spoken last took it, for give_back_spoken; None once given back
+        # The spoken day as it was before take_offer last marked it, for give_back_spoken; None once given back
         # or heard.
         self._before_take: Optional[Tuple[Optional[str]]] = None
         self._stopping = threading.Event()
@@ -482,20 +482,15 @@ class Article:
     def _tell(self, article: Dict, then: List[Tuple[str, Optional[str]]]) -> None:
         """
         Says the article at each satellite which asked, and sends it to the phone if asked or one couldn't say it.
-        At his first talk it's said at his satellite when that's set so, and one not said there isn't sent to the
-        phone (its notification goes anyway): it's added after his next reply instead.
+        At his first talk only its notification goes (he is asked if he wants to hear it, see first_talk), and one
+        not said where he asked for it isn't sent to the phone as well.
         """
-        first = next((satellite for kind, satellite in then if kind == "first"), None)
         has_first = any(kind == "first" for kind, _ in then)
         asked_to_send = any(kind == "send" for kind, _ in then)
-        # Marked said before anything slow, so a reply he finishes meanwhile doesn't say it a second time.
-        marked = has_first and self._mark_first(article)
         if has_first and not asked_to_send:
             # The notification before the saying, so a wait for a gap to say it, or a restart, can't hold or lose it;
             # not when he asked for it sent, which sends it.
             self._send_due()
-        if marked:
-            self._say_first(article, first)
         satellites = list(dict.fromkeys(satellite for kind, satellite in then if kind == "say"))
         to_phone = any(kind == "send" for kind, _ in then)
         if satellites:
@@ -511,31 +506,6 @@ class Article:
                 to_phone = to_phone or not has_first
         if to_phone:
             self._phone_now(article)
-
-    def _mark_first(self, article: Dict) -> bool:
-        """Marks the article said, for his first talk, if the spoken version is on; kept to give back if it isn't said."""
-        if (self._settings() or {}).get("spoken", True) is False:
-            return False
-        with self._lock:
-            before = self.store.spoken_on
-            if before != article["day"]:
-                self.store.spoken_on = article["day"]
-            # Given back if not said, unless he asked for it elsewhere meanwhile (that clears this).
-            self._before_take = (before,)
-        return True
-
-    def _say_first(self, article: Dict, satellite: Optional[str]) -> None:
-        """Says the article at the satellite he first talked to, which _mark_first marked; not said, it's given back."""
-        try:
-            said = self._announce(satellite, self._spoken(article))
-        except Exception as error:
-            logger.warning(f"Saying the daily article failed: {type(error).__name__}")
-            said = False
-        if not said:
-            self.give_back_spoken()
-        else:
-            with self._lock:
-                self._before_take = None
 
     # Sending
 
@@ -643,38 +613,44 @@ class Article:
             return ON_ITS_WAY
         return AGAIN if then == "again" else GIVE_ME_A_MINUTE
 
-    def take_spoken(self) -> Optional[str]:
+    def take_offer(self) -> bool:
         """
-        The spoken version, once a day, for adding after his first reply: None if it's off, unwritten, said,
-        or the set time hasn't come.
+        Whether to ask him if he wants to hear today's article, once a day, after his first reply: False if it's off,
+        said, asked, or the set time hasn't come. Marked as asked, so give_back_spoken can undo it.
         """
         settings = self._settings() or {}
         if settings.get("enabled") is not True or settings.get("spoken", True) is False:
-            return None
+            return False
         now = self._now()
-        article = self.store.for_day(now.date())
-        # Not added before the set time, even if it was written sooner by asking.
-        if article is None or now < self._due(now):
-            return None
+        # Not offered before the set time, even if it was written sooner by asking.
+        if now < self._due(now):
+            return False
+        day = now.date().isoformat()
         with self._lock:
-            if self.store.spoken_on == article["day"]:
-                return None
+            if self.store.spoken_on == day:
+                return False
             self._before_take = (self.store.spoken_on,)
-            self.store.spoken_on = article["day"]
-        return self._spoken(article)
+            self.store.spoken_on = day
+        return True
 
-    def first_talk(self, satellite: Optional[str]) -> Optional[str]:
+    def first_talk(self, satellite: Optional[str], ask: bool = True) -> bool:
         """
-        What the session adds after his reply at a satellite. Today's spoken version if it's written and not
-        said (see take_spoken). Else, from the set time to midnight with none written or being written, starts
-        writing it, to be said at this satellite and sent to the phone when ready, and adds nothing now.
+        What the session does after his reply at a satellite. Starts the write from the set time to midnight with
+        none written or being written (its notification goes when it's written). Then returns whether to ask him if
+        he wants to hear it (see take_offer): once a day, written or not, but not when he asked for it himself or
+        the write failed.
+
+        Args:
+            satellite: Where he talked.
+            ask: False when nothing is listening for an answer, so only the write is started and he's asked after
+                his next reply.
 
         Returns:
-            The spoken version to add after the reply, or None.
+            True to ask him now.
         """
         settings = self._settings() or {}
         if settings.get("enabled") is not True:
-            return None
+            return False
         now = self._now()
         if self.store.for_day(now.date()) is not None:
             # Written before he talked (he asked for it): the notification goes at his first talk too.
@@ -682,16 +658,18 @@ class Article:
             if self.store.sent_on != now.date().isoformat():
                 self._sender = threading.Thread(target=self._send_due, daemon=True, name="article-send")
                 self._sender.start()
-            return self.take_spoken()
+            return ask and self.take_offer()
         if now < self._due(now) or self._gave_up_on == now.date().isoformat():
-            return None
-        self._start_write(("first", satellite), only_if_idle=True)
-        return None
+            return False
+        if not self._start_write(("first", satellite), only_if_idle=True):
+            # One already being written was asked for: it's said where it was asked for.
+            return False
+        return ask and self.take_offer()
 
     def give_back_spoken(self) -> None:
         """
-        Gives back the spoken version take_spoken last gave, which wasn't heard - he woke Nova again before any of
-        it was said - so it's added after his next reply instead. Kept, so a restart has it back too.
+        Gives back the offer take_offer last made, which wasn't heard - he woke Nova again before any of
+        it was said - so it's made after his next reply instead. Kept, so a restart has it back too.
         """
         with self._lock:
             if self._before_take is None:

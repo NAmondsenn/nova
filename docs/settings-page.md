@@ -38,7 +38,7 @@ The page opens on a list of sections in four groups. Each row has a line on how 
 - **Journeys**: how leaving times are worked out.
 - **Football**: the teams you follow and what is said for each.
 - **News**: which feeds are read, how many stories, and the sites searched for a topic's news.
-- **Daily article**: whether Nova writes one at your first talk of the day, from when (weekdays and weekends), which parts, and whether she says a short version, with a button to the article page.
+- **Daily article**: whether Nova writes one at your first talk of the day, from when (weekdays and weekends), which parts, and whether she asks if you want to hear a short version, with a button to the article page.
 - **Calendars and lists**: the Google sign-in, which calendars count, your main list, and where the weather comes from.
 - **Routines**: making, changing and running them.
 

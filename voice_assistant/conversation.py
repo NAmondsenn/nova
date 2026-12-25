@@ -335,6 +335,13 @@ class Conversation:
                 # at the PC its shutdown pressed once the chime has played.
                 sounds, messages = confirm([result], self.chime_enabled)
                 after = [result.after_said] if result.ok and result.after_said else []
+                if (chosen.tool == "read_article" and result.ok and result.say.rstrip().endswith(TELL_ME_MORE)):
+                    # The offered article said: "tell me more" is about it, and listened for as when it's asked for.
+                    self.intents.article_given()
+                    if not typed and not self.conversing() and self.follow_ups < self.max_follow_ups:
+                        self.follow_ups += 1
+                        self.after_article = True
+                        return Reply(say=" ".join(messages), sounds=sounds, after=after, listen_again=True)
                 return Reply(say=" ".join(messages), sounds=sounds, after=after)
             # Anything else is a fresh request, and nothing is done.
 
