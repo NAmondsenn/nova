@@ -2,11 +2,12 @@
 Phone App Test
 Checks what the brain says of the phone's own app: the number its code holds, and where the app of
 that number is fetched from. And what the app's own tests, run on a computer, don't see of it: the
-id Android knows it by.
+id Android knows it by, and what its web view is kept from.
 """
 
 import re
 from pathlib import Path
+from xml.etree import ElementTree
 
 import pytest
 
@@ -58,3 +59,10 @@ def test_the_app_goes_by_the_macs_id():
     # Never another once there is a release: Android would take that for a different app, beside the old one.
     ids = re.findall(r'applicationId = "([^"]*)"', (APP / "build.gradle.kts").read_text(encoding="utf-8"))
     assert ids == [mac_identity.NOVA_ID]
+
+
+def test_the_apps_web_view_sends_google_nothing():
+    android = "{http://schemas.android.com/apk/res/android}"
+    app = ElementTree.parse(APP / "src/main/AndroidManifest.xml").getroot().find("application")
+    said = {one.get(f"{android}name"): one.get(f"{android}value") for one in app.findall("meta-data")}
+    assert said == {"android.webkit.WebView.EnableSafeBrowsing": "false", "android.webkit.WebView.MetricsOptOut": "true"}

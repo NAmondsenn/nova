@@ -82,7 +82,7 @@ Android shows its green mark at the top of the screen for as long as the microph
 - When your timers and alarms of the next seven days are due, and which sound each has. Not what they are for.
 - No recording, and no log of what you say. Android's backup, and moving to a new phone, take none of the app's data.
 
-The settings page inside the app is drawn by Android's own web view, which is Google's. Like a browser, it may check addresses against Google's list of dangerous sites.
+The settings page inside the app is drawn by Android's own web view, which is Google's. The app turns off two things it does by itself: checking addresses with Google, and telling Google how it is used. If the web view crashes, Google may get a report of the crash, but only if you share usage and diagnostics with Google on that phone. There are no addresses in it.
 
 ## What can reach Nova
 
