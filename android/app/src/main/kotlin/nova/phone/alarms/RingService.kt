@@ -16,6 +16,7 @@ import android.text.format.DateFormat
 import nova.phone.NovaApp
 import nova.phone.R
 import nova.phone.screen.showApp
+import nova.phone.screen.showRing
 import java.util.Date
 
 private const val GONE_OFF = "nova.phone.GONE_OFF"
@@ -23,9 +24,11 @@ private const val STOP = "nova.phone.STOP"
 
 private const val CHANNEL = "alarms"
 
-// The notifications' numbers.
-private const val RINGING = 1
+// The notifications' numbers. What rings has one of its own, as Android opens its screen for a notification
+// which is new, and not for one which only changes.
+private const val LOOKING = 1
 private const val MISSED = 2
+private const val RINGING = 3
 
 /**
  * Longer than one can last, so that the phone goes to sleep again whatever goes wrong: the brain gives
@@ -47,20 +50,25 @@ class RingService : Service() {
     // What rings, as the notification has it, or null while it says that the brain is being looked for.
     private var shown: String? = null
 
+    // The number of the notification which keeps this in the foreground, or null while none does. A start is on
+    // its way then, if anything has come due.
+    private var held: Int? = null
+
+    private val changed = { mainExecutor.execute { show() } }
+
     override fun onBind(intent: Intent?) = null
 
     override fun onCreate() {
-        nova.onRing = { mainExecutor.execute { show() } }
+        nova.onRing += changed
     }
 
     /** [intent] is null if Android had ended the app and starts it again, for a ring to carry on. */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         started = startId
         nova.awake.acquire(AWAKE_LIMIT)
-        shown = whatRings()
         // First, and at every start, or Android ends the app.
         try {
-            startForeground(RINGING, notification(shown), ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
+            hold(nova.ringer.state.rings)
         } catch (e: RuntimeException) {
             // Android can refuse it when it has started this again itself, with the app in the background, and
             // that would end the app. The Ringer isn't told, so the alarm it has set still goes off and starts
@@ -75,25 +83,39 @@ class RingService : Service() {
     }
 
     override fun onDestroy() {
-        nova.onRing = {}
+        nova.onRing -= changed
         nova.awake.release()
     }
 
-    private fun whatRings() = when (nova.ringer.state) {
-        RingState.ALARM, RingState.BRAINS_ALARM -> "Alarm"
-        RingState.TIMER, RingState.BRAINS_TIMER -> "Timer"
-        RingState.WAITING, RingState.TELLING, RingState.NOTHING -> null
+    private fun hold(rings: String?) {
+        val number = if (rings == null) LOOKING else RINGING
+        // The one before goes, if it had another number.
+        startForeground(number, notification(rings), ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
+        held = number
+        shown = rings
     }
 
     private fun show() {
         when (nova.ringer.state) {
             RingState.NOTHING -> stopSelf(started)
-            RingState.TELLING -> stopForeground(STOP_FOREGROUND_REMOVE)
+            RingState.TELLING -> {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                held = null
+            }
             // Only as it changes, as Android brings it up over the screen each time.
             else -> {
-                val rings = whatRings()
-                if (rings != shown) post(this, RINGING, notification(rings))
-                shown = rings
+                val number = held ?: return
+                val rings = nova.ringer.state.rings
+                if (rings == shown) return
+                try {
+                    hold(rings)
+                } catch (e: RuntimeException) {
+                    // Android may ask again whether an app in the background can have this. The notification
+                    // which is there can always be changed, which is all but as good: its Stop comes up over
+                    // the screen, only without the ring's own.
+                    post(this, number, notification(rings))
+                    shown = rings
+                }
             }
         }
     }
@@ -110,8 +132,10 @@ class RingService : Service() {
             .setContentTitle(rings)
             .setContentIntent(showApp(this))
             .setCategory(Notification.CATEGORY_ALARM)
-            // All of it over the lock screen, with its button.
+            // All of it over the lock screen, with its button, where the phone shows more there than an icon.
             .setVisibility(Notification.VISIBILITY_PUBLIC)
+            // The ring's own screen. While the phone is in use Android brings this up over the screen instead.
+            .setFullScreenIntent(showRing(this), true)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .setOngoing(true)
             .addAction(Notification.Action.Builder(null as Icon?, "Stop", stop).build())

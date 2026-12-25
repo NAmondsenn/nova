@@ -32,8 +32,11 @@ private const val RENEW = 30_000L
 /** How often it looks at what is due to start or end, and whether a sound has to be played again. */
 private const val TICK = 500L
 
-/** What the [Ringer] is doing, from the least to the most of it. */
-enum class RingState {
+/**
+ * What the [Ringer] is doing, from the least to the most of it. [rings] is what the user is told rings, with
+ * a Stop beside it, or null while nothing does.
+ */
+enum class RingState(val rings: String? = null) {
     NOTHING,
 
     /** One was dismissed here, and the brain is given a moment to hear of it. */
@@ -43,16 +46,16 @@ enum class RingState {
     WAITING,
 
     /** The brain rings a timer here, or is about to. */
-    BRAINS_TIMER,
+    BRAINS_TIMER("Timer"),
 
     /** The brain rings an alarm here, perhaps with a timer. */
-    BRAINS_ALARM,
+    BRAINS_ALARM("Alarm"),
 
     /** The phone rings a timer by itself. */
-    TIMER,
+    TIMER("Timer"),
 
     /** The phone rings an alarm by itself, perhaps with a timer. */
-    ALARM,
+    ALARM("Alarm"),
 }
 
 /**

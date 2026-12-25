@@ -77,7 +77,17 @@ def test_the_apps_web_view_sends_google_nothing():
 
 def test_only_what_rings_runs_before_the_phones_first_unlock():
     aware = {one.get(f"{ANDROID}name") for one in _application() if one.get(f"{ANDROID}directBootAware") == "true"}
-    assert aware == {".alarms.RingService", ".alarms.RingReceiver"}
+    assert aware == {".alarms.RingService", ".alarms.RingReceiver", ".screen.RingActivity"}
+
+
+def test_only_what_rings_shows_over_the_lock_and_only_the_app_opens_it():
+    over = {one.get(f"{ANDROID}name"): one for one in _application() if one.get(f"{ANDROID}showWhenLocked") == "true"}
+    assert list(over) == [".screen.RingActivity"]
+    screen = over[".screen.RingActivity"]
+    assert screen.get(f"{ANDROID}turnScreenOn") == "true"
+    assert screen.get(f"{ANDROID}exported") == "false"
+    # Of a task of its own, or the app's own screen would be under it, and there once it closes.
+    assert screen.get(f"{ANDROID}taskAffinity") == ""
 
 
 def test_the_app_hears_of_whatever_loses_the_phones_alarm():

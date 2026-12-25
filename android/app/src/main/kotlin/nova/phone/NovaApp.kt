@@ -30,6 +30,7 @@ import nova.phone.talk.PhoneRoom
 import nova.phone.talk.TalkService
 import nova.phone.talk.makeTalkChannel
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * The app itself, which Android starts before any part of it, and also when only an alarm has gone off.
@@ -44,8 +45,8 @@ class NovaApp : Application() {
     val ringer get() = switchboard.ringer
     private lateinit var accounts: Accounts
 
-    /** Called when the Ringer's state has changed, from any thread, for its service. It mustn't wait for anything. */
-    @Volatile var onRing: () -> Unit = {}
+    /** Each is called when the Ringer's state has changed, from any thread, for its service and its screen. None may wait. */
+    val onRing = CopyOnWriteArrayList<() -> Unit>()
 
     /** Called when the talk is over, on Talk's thread, for its service. */
     @Volatile var onTalkOver: () -> Unit = {}
@@ -85,7 +86,7 @@ class NovaApp : Application() {
             AlarmCopy(File(createDeviceProtectedStorageContext().filesDir, "alarms.json"), System::currentTimeMillis),
             PhoneMouth(this), PhoneRoom(this, PhoneMouth.ALARM), now = System::currentTimeMillis,
             ringerLater = worker("ringer"), wakeAt = { wakeAt(this, it) }, onMissed = { showMissed(this, it) },
-            onRing = { onRing() })
+            onRing = { for (each in onRing) each() })
         ringer.set()
         watchAddresses(this, switchboard.whereabouts::moved)
         watchNetwork(this, switchboard::network)

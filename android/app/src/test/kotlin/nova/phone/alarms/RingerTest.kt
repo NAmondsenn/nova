@@ -1318,6 +1318,12 @@ class RingerTest {
         assertEquals(1, woken)
     }
 
+    @Test fun `whatever can be stopped has a name to show with its Stop, and nothing else has`() {
+        val names = RingState.entries.filter { it.rings != null }.associateWith { it.rings }
+        assertEquals(mapOf(RingState.BRAINS_TIMER to "Timer", RingState.BRAINS_ALARM to "Alarm",
+            RingState.TIMER to "Timer", RingState.ALARM to "Alarm"), names)
+    }
+
     @Test fun `no message the brain can send ends the app, or loses the copy`() {
         left(entry())
         connect()
