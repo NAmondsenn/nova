@@ -2830,13 +2830,17 @@ def test_nothing_is_learnt_from_the_page_opened_through_npm(files, tmp_path, mon
 # The set-up section's facts
 
 class FakeRelease:
-    """Stands in for what the brain knows of its own release - see Updates.brain_release."""
+    """Stands in for what the brain knows of its own release, and of the phone's app - see Updates."""
 
-    def __init__(self, release="1.0.1", tag="v1.0.1"):
+    def __init__(self, release="1.0.1", tag="v1.0.1", app=None):
         self.told = (release, tag)
+        self.app = app or {}
 
     def brain_release(self):
         return self.told
+
+    def phone_app(self):
+        return self.app
 
     def versions(self, known):
         return {"brain": {"version": "b" * 40, "short": "bbbbbbb", "date": "2026-11-26", "release": self.told[0]},
@@ -2858,7 +2862,7 @@ def test_the_set_up_section_is_told_the_release_the_code_and_where_the_brain_is(
     try:
         assert _set_up(page) == {"release": "1.0.1", "tag": "v1.0.1",
                                  "repository": "https://github.com/NAmondsenn/nova",
-                                 "brain_address": "brain.example.ts.net:10400"}
+                                 "brain_address": "brain.example.ts.net:10400", "app": None}
         # The address is the name the page is being viewed at and nothing else: not a name which isn't a
         # machine's on a tailnet, not one with a port, and not one which didn't come over https.
         for host, proto in (("brain", "https"), ("evil.example", "https"), ("brain.example.ts.net:8443", "https"),
@@ -2869,6 +2873,14 @@ def test_the_set_up_section_is_told_the_release_the_code_and_where_the_brain_is(
         assert _set_up(page, "Brain.Example.ts.net")["brain_address"] == "brain.example.ts.net:10400"
     finally:
         page.stop()
+
+
+def test_the_set_up_section_is_told_where_the_phones_app_is(files):
+    link = "https://github.com/example/nova/releases/download/app-v0.9.21/nova-0.9.21.apk"
+    page = _page(updates=FakeRelease(app={"newest": "0.9.21", "get": link}), update=FakeBrainUpdate())
+    assert page.state(tailnet=True, host="brain.example.ts.net", proto="https")["set_up"]["app"] == link
+    # A brain with nothing to say of updates at all says there is none.
+    assert _page().state(tailnet=True, host="brain.example.ts.net", proto="https")["set_up"]["app"] is None
 
 
 def test_a_brain_between_releases_or_which_cant_tell_says_so_to_the_set_up_section(files):
@@ -2911,7 +2923,8 @@ def test_nothing_of_the_set_up_section_is_told_through_the_proxy(files, monkeypa
     # there names the brain's tailnet name, its port for satellites, or where its code comes from.
     monkeypatch.setattr(page_module, "STOP_CHECK", 0.02)
     page = _npm_page(files, password=PASSWORD)
-    page.brain.updates, page.brain.update = FakeRelease(), FakeBrainUpdate()
+    app = {"newest": "0.9.21", "get": "https://github.com/example/nova/releases/download/app-v0.9.21/nova-0.9.21.apk"}
+    page.brain.updates, page.brain.update = FakeRelease(app=app), FakeBrainUpdate()
     token = page.logins.make()
     page.start()
     try:

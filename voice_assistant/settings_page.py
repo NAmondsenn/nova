@@ -1323,13 +1323,14 @@ class SettingsPage:
             proto: Its X-Forwarded-Proto header.
 
         Returns:
-            {"release", "tag", "repository", "brain_address"}, each None where it isn't known:
+            {"release", "tag", "repository", "brain_address", "app"}, each None where it isn't known:
             the release the brain's code is, e.g. "1.0.1"; its tag, e.g. "v1.0.1", only where the
             brain is on exactly that release; where Nova's code is published, only as a plain
-            https address (see code_version.published); and where a satellite reaches the brain,
+            https address (see code_version.published); where a satellite reaches the brain,
             which is the name this very request came in at - believed only as
             page_address.tailnet_address believes one - with the port Nova listens for satellites
-            on. The address is worked out afresh for each request and kept nowhere.
+            on, worked out afresh for each request and kept nowhere; and where the newest app for
+            Android phones is fetched from (see Updates.phone_app).
         """
         def setting(section: str, name: str):
             # As Nova is running, which is what a new satellite will meet; before that is known, as saved.
@@ -1340,13 +1341,14 @@ class SettingsPage:
 
         updates = self.brain.updates
         release, tag = updates.brain_release() if updates is not None else (None, None)
+        app = updates.phone_app().get("get") if updates is not None else None
         repository = code_version.published(setting("settings_page", "repository"))
         seen_at = page_address.tailnet_address(host, proto)
         port = setting("backend", "port")
         address = None
         if seen_at is not None and isinstance(port, int) and not isinstance(port, bool) and 0 < port < 65536:
             address = f"{seen_at.removeprefix('https://')}:{port}"
-        return {"release": release, "tag": tag, "repository": repository, "brain_address": address}
+        return {"release": release, "tag": tag, "repository": repository, "brain_address": address, "app": app}
 
     def live(self, satellite: Optional[str] = None) -> Dict:
         """

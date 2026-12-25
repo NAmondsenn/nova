@@ -2000,14 +2000,15 @@ async function addThisPhone() {
 
 // The Set-up section: for a new satellite, in the order it is done - the kind of machine, what it needs
 // first, the lines which fetch Nova and run that machine's own set-up, what the set-up then asks, and
-// the satellite showing as connected. Drawn from what /api/state says for it (`set_up`: the brain's
-// release, its tag where the brain is on exactly that release, where Nova's code is published, and the
-// address a satellite reaches the brain at), which the brain says at its Tailscale address only, and
-// from the satellites the page already has. Nothing here is kept beyond the visit or sent anywhere: not
+// the satellite showing as connected. An Android phone has Nova's app to fetch in place of a set-up, and is
+// added in the app. Drawn from what /api/state says for it (`set_up`: the brain's release, its tag where the
+// brain is on exactly that release, where Nova's code is published, the address a satellite reaches the brain
+// at, and where the phone's app is), which the brain says at its Tailscale address only, and from the
+// satellites the page already has. Nothing here is kept beyond the visit or sent anywhere: not
 // the kind chosen, not which satellites it has watched connect.
 
 // The kinds of machine, in the order of their chips, each with its chip's words - MACHINES' own.
-const SET_UP_KINDS = [["pi", "Raspberry Pi"], ["pc", "PC"], ["mac", "Mac"]];
+const SET_UP_KINDS = [["pi", "Raspberry Pi"], ["pc", "PC"], ["mac", "Mac"], ["phone", "Android phone"]];
 
 // The kind whose steps are shown, or null until the section is first drawn. The page's own, for this
 // visit: the brain is never told, and nothing remembers it.
@@ -2056,6 +2057,10 @@ const SET_UP_NEEDS = {
     { what: "Apple's Command Line Tools", detail: "This line in Terminal opens their installer. Wait for it to finish.",
       command: "xcode-select --install" },
   ],
+  phone: [
+    { what: "An Android phone with Android 15 or later", detail: "Nova has no app for an iPhone" },
+    { what: "Tailscale on the phone, signed in", detail: SAME_TAILNET },
+  ],
 };
 
 // What step 2 opens with: what its lines fetch, and - only where they may fetch something newer than the
@@ -2067,10 +2072,15 @@ const NO_REPOSITORY = "This Nova has no address for its code. Fetch it from wher
 // git's own paragraph after a clone at a tag, which reads as something gone wrong.
 const DETACHED = "git says “You are in 'detached HEAD' state”, which is how fetching a release looks: nothing is wrong.";
 
+// What step 2 is for a phone, once its app is known of and before.
+const APP_HOW = "Press it on the phone itself. Android asks whether your browser may install apps: allow it.";
+const NO_APP = "Nova hasn't found an app to download yet. It looks on GitHub, so try again in a while.";
+
 // Where the wake-word guide is in the repository, opened at the release the lines fetch.
 const WAKE_WORD_GUIDE = "docs/wake-word.md";
 
-// How step 3 says what to call each kind, while the page doesn't know the name itself.
+// How step 3 says what to call each kind, while the page doesn't know the name itself. A phone is named by
+// its app.
 const A_FREE_NAME = "A name no other machine of yours has, in lower-case letters, digits and hyphens.";
 const SET_UP_NAMES = {
   pi: "A Pi goes by its own machine name. Its set-up says the name when it asks for the password: add it by exactly that.",
@@ -2083,6 +2093,7 @@ const SET_UP_TRY = {
   pi: "Say its wake word and ask it the time.",
   pc: "Press Ctrl+Alt+N and speak. Nova's icon is in the system tray, behind the arrow by the clock.",
   mac: "Press Control+Option+N and speak. Nova's icon is in the menu bar.",
+  phone: "Open Nova on it, tap the orb and speak.",
 };
 
 // Whether the brain has never heard from a satellite: it isn't connected, and the brain doesn't know what
@@ -2091,11 +2102,12 @@ function neverHeardFrom(satellite) {
   return !satellite.connected && !satellite.machine;
 }
 
-// The kind first shown: the kind of computer this page is open on, which is most likely the one being
-// set up, and a Raspberry Pi anywhere else - a phone, say. An iPhone says "like Mac OS X", and is no Mac.
+// The kind first shown: the kind of machine this page is open on, which is most likely the one being
+// set up, and a Raspberry Pi anywhere else. An iPhone says "like Mac OS X", and is no Mac.
 function firstSetUpKind() {
   const agent = String((typeof navigator === "object" && navigator && navigator.userAgent) || "");
   if (/Windows/.test(agent)) return "pc";
+  if (/Android/.test(agent)) return "phone";
   return /Macintosh/.test(agent) ? "mac" : "pi";
 }
 
@@ -2106,11 +2118,13 @@ function setUpFacts(told) {
   const said = told && typeof told === "object" ? told : {};
   const shaped = (value, shape) => (typeof value === "string" && shape.test(value) ? value : null);
   const release = shaped(said.release, /^\d+\.\d+\.\d+$/);
+  const address = /^https:\/\/[A-Za-z0-9.-]+(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)+$/;
   return {
     release,
     // Only this release's own tag: the lines which name it say they fetch this release.
     tag: release && said.tag === `v${release}` ? said.tag : null,
-    repository: shaped(said.repository, /^https:\/\/[A-Za-z0-9.-]+(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)+$/),
+    repository: shaped(said.repository, address),
+    app: shaped(said.app, address),
     address: shaped(said.brain_address, /^[a-z0-9.-]+:\d{1,5}$/),
   };
 }
@@ -2254,11 +2268,20 @@ function showSetUp(state) {
     document.getElementById("setup-needs").replaceChildren(...SET_UP_NEEDS[kind].map((need) => setUpRow(need.what, [
       element("span", need.detail, "detail"),
       ...(need.command ? [commandLine(need.command)] : []), ...(need.link ? [linkOut(...need.link)] : [])])));
-    // Only a PC's installer and a Mac's try what they were given: a Pi's set-up doesn't.
-    document.getElementById("setup-tries").hidden = kind === "pi";
+    document.getElementById("setup-phone").hidden = kind !== "phone";
+    document.getElementById("setup-computer").hidden = kind === "phone";
+    document.getElementById("setup-again").hidden = kind === "phone";
+    // Only a PC's installer and a Mac's try what they were given: a Pi's set-up doesn't, and a phone has none.
+    document.getElementById("setup-tries").hidden = kind === "pi" || kind === "phone";
+  });
+
+  drawIfChanged("setup-app", facts.app, () => {
+    document.getElementById("setup-app").replaceChildren(...(facts.app
+      ? [linkOut("Download Nova's app", facts.app), element("p", APP_HOW, "how")] : [element("p", NO_APP, "about")]));
   });
 
   drawIfChanged("setup-lines", [kind, facts], () => {
+    if (kind === "phone") return;
     const lines = setUpLines(kind, facts);
     // A link in a sentence is a link, not a button.
     const small = (pieces) => {
@@ -2314,7 +2337,7 @@ function showSetUp(state) {
     document.getElementById("setup-waiting").replaceChildren(...(rows.length ? rows
       : [emptyRow("A satellite is listed here from when it's added until it connects.")]));
   });
-  document.getElementById("setup-stuck").hidden = !waiting.length;
+  document.getElementById("setup-stuck").hidden = !waiting.length || kind === "phone";
 }
 
 // A satellite's password, just made by adding it in this section: as Satellites' own panel has one (see
@@ -3253,6 +3276,11 @@ function recentRow(approval) {
 // phone makes the passkey with his fingerprint, face or PIN, and Nova checks it and keeps it.
 async function addPasskey(event) {
   event.preventDefault();
+  // The window of Nova's own app can't make a passkey, and the phone's browser can.
+  if (window.novaPhone) {
+    tellApp({ type: "browser", path: "/#approvals" });
+    return;
+  }
   const field = document.getElementById("passkey-name");
   const button = document.getElementById("add-passkey-go");
   const name = field.value.trim();
@@ -3276,11 +3304,6 @@ async function addPasskey(event) {
     const begun = await whileAsking(button, words, () => send("/api/passkeys/begin", {}, approvalWithin()));
     if (!begun.success) {
       toast(begun.message || "That didn't work.", false);
-  // The window of Nova's own app can't make a passkey, and the phone's browser can.
-  if (window.novaPhone) {
-    tellApp({ type: "browser", path: "/#approvals" });
-    return;
-  }
       return;
     }
     let made;
@@ -5455,6 +5478,10 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("password-close").addEventListener("click", closePassword);
   document.getElementById("setup-password-close").addEventListener("click", closeSetUpPassword);
   document.getElementById("setup-to-satellites").addEventListener("click", () => openSection("satellites"));
+  if (window.novaPhone) {
+    window.novaPhone.onmessage = heardFromApp;
+    document.getElementById("this-phone-go").addEventListener("click", addThisPhone);
+  }
 
   document.getElementById("add-display").addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -5478,10 +5505,6 @@ document.addEventListener("DOMContentLoaded", () => {
   // As a satellite's password: copied from the panel's own text, or selected there.
   const copyKey = document.getElementById("display-key-copy");
   copyKey.addEventListener("click", async () => {
-  if (window.novaPhone) {
-    window.novaPhone.onmessage = heardFromApp;
-    document.getElementById("this-phone-go").addEventListener("click", addThisPhone);
-  }
     const shown = document.getElementById("display-key-text");
     try {
       await navigator.clipboard.writeText(shown.textContent);

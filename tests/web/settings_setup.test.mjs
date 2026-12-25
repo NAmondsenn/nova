@@ -13,7 +13,8 @@ const STYLE = readFileSync(new URL("../../voice_assistant/web/settings.css", imp
 
 // What the brain tells the section at its Tailscale address, on a release.
 const RELEASED = { release: "1.0.1", tag: "v1.0.1", repository: "https://github.com/example/nova",
-                   brain_address: "brain.example.ts.net:10400" };
+                   brain_address: "brain.example.ts.net:10400",
+                   app: "https://github.com/example/nova/releases/download/app-v0.9.21/nova-0.9.21.apk" };
 
 // A satellite as /api/state gives one: added and never heard from, unless told otherwise.
 const satellite = (name, fields = {}) => ({ name, spoken: name, connected: false, machine: null, ...fields });
@@ -38,23 +39,23 @@ const boxes = (node) => node.querySelectorAll(".command").map((one) => one.query
 // Every link under a node, as "words -> address".
 const links = (node) => node.querySelectorAll("a").map((one) => `${one.textContent} -> ${one.getAttribute("href")}`).join("|");
 
-test("the kind of machine is one of three chips, one of them always chosen, and nothing of it is kept or sent", async () => {
+test("the kind of machine is one of four chips, one of them always chosen, and nothing of it is kept or sent", async () => {
   const shown = await setUp();
   const chips = shown.node("setup-kind").children;
-  assert.equal(chips.map((one) => one.textContent).join("|"), "Raspberry Pi|PC|Mac");
-  assert.equal(chips.map((one) => one.getAttribute("aria-pressed")).join("|"), "true|false|false");
+  assert.equal(chips.map((one) => one.textContent).join("|"), "Raspberry Pi|PC|Mac|Android phone");
+  assert.equal(chips.map((one) => one.getAttribute("aria-pressed")).join("|"), "true|false|false|false");
   const before = shown.asked.length;
   await shown.click(chip(shown, "Mac"));
   // The same chips, not new ones: the one pressed keeps the focus.
   assert.equal(shown.node("setup-kind").children[2] === chips[2], true);
-  assert.equal(chips.map((one) => one.getAttribute("aria-pressed")).join("|"), "false|false|true");
+  assert.equal(chips.map((one) => one.getAttribute("aria-pressed")).join("|"), "false|false|true|false");
   assert.equal(shown.asked.length, before);
   // A look at Nova leaves the choice as it is.
   await shown.context.load();
-  assert.equal(shown.node("setup-kind").children.map((one) => one.getAttribute("aria-pressed")).join("|"), "false|false|true");
+  assert.equal(shown.node("setup-kind").children.map((one) => one.getAttribute("aria-pressed")).join("|"), "false|false|true|false");
 });
 
-test("the first kind shown is the kind of computer the page is open on, and a Raspberry Pi anywhere else", async () => {
+test("the first kind shown is the kind of machine the page is open on, and a Raspberry Pi anywhere else", async () => {
   const first = async (userAgent) => {
     const shown = await setUp({ navigator: { userAgent } });
     return shown.node("setup-kind").children.find((one) => one.getAttribute("aria-pressed") === "true").textContent;
@@ -63,6 +64,7 @@ test("the first kind shown is the kind of computer the page is open on, and a Ra
   assert.equal(await first("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"), "Mac");
   assert.equal(await first("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)"), "Raspberry Pi");
   assert.equal(await first("Mozilla/5.0 (X11; Linux x86_64)"), "Raspberry Pi");
+  assert.equal(await first("Mozilla/5.0 (Linux; Android 10; K)"), "Android phone");
 });
 
 test("a Raspberry Pi's needs and lines, on a release: a clone at the release's tag, then its own set-up", async () => {
@@ -107,10 +109,53 @@ test("a Mac's needs and lines: Python from python.org, Apple's tools, a clone an
   assert.equal(shown.node("setup-tries").hidden, false);
 });
 
+// Which of the two sets of steps is shown, as "computer" or "phone".
+const steps = (shown) => ["computer", "phone"].filter((one) => !shown.node(`setup-${one}`).hidden).join("|");
+
+test("an Android phone has its own steps: Tailscale, the app's link, and Add this phone in the app", async () => {
+  const shown = await setUp({ kind: "Android phone" });
+  const needs = shown.node("setup-needs");
+  assert.equal(needs.children.length, 2);
+  assert.equal(needs.textContent.includes("An Android phone with Android 15 or later"), true);
+  assert.equal(needs.textContent.includes("Tailscale on the phone, signed in"), true);
+  assert.equal(boxes(needs), "");
+  assert.equal(steps(shown), "phone");
+  assert.equal(links(shown.node("setup-app")),
+    "Download Nova's app -> https://github.com/example/nova/releases/download/app-v0.9.21/nova-0.9.21.apk");
+  assert.equal(shown.node("setup-app").textContent.endsWith("Press it on the phone itself. Android asks whether your browser "
+    + "may install apps: allow it."), true);
+  // What is said of a computer's set-up is not said of a phone, which has none to run.
+  assert.equal(`${shown.node("setup-tries").hidden}|${shown.node("setup-again").hidden}`, "true|true");
+  // And a computer's steps come back with its chip.
+  await shown.click(chip(shown, "PC"));
+  assert.equal(steps(shown), "computer");
+  assert.equal(`${shown.node("setup-tries").hidden}|${shown.node("setup-again").hidden}`, "false|false");
+  assert.equal(shown.node("setup-lines").querySelectorAll(".command").length, 1);
+});
+
+test("a brain which knows of no app says so, and an address which isn't one is never a link", async () => {
+  for (const app of [undefined, null, "", "http://github.com/example/nova.apk", "javascript:alert(1)", "https://github.com/a b",
+                     "https://github.com/example/nova.apk?x=1", 7]) {
+    const box = (await setUp({ told: { ...RELEASED, app }, kind: "Android phone" })).node("setup-app");
+    assert.equal(box.querySelectorAll("a").length, 0, String(app));
+    assert.equal(box.textContent, "Nova hasn't found an app to download yet. It looks on GitHub, so try again in a while.", String(app));
+  }
+});
+
+test("a phone which has been added is seen to connect, and told how to try it", async () => {
+  const shown = await setUp({ kind: "Android phone", satellites: [satellite("phone")] });
+  assert.equal(shown.node("setup-waiting").textContent, "Phone" + "Added, not connected yet");
+  // What helps with one which doesn't connect is about a computer's set-up.
+  assert.equal(shown.node("setup-stuck").hidden, true);
+  shown.given["/api/state"] = { ...STATE, set_up: RELEASED, satellites: [satellite("phone", { connected: true, machine: "phone" })] };
+  await shown.context.load();
+  assert.equal(shown.node("setup-waiting").textContent.endsWith("Open Nova on it, tap the orb and speak."), true);
+});
+
 test("every link out opens a new tab and tells the other site nothing of this page", async () => {
-  for (const kind of ["Raspberry Pi", "PC", "Mac"]) {
+  for (const kind of ["Raspberry Pi", "PC", "Mac", "Android phone"]) {
     const shown = await setUp({ kind });
-    const found = ["setup-needs", "setup-lines"].flatMap((id) => descendants(shown.node(id))).filter((one) => one.tag === "a");
+    const found = ["setup-needs", "setup-lines", "setup-app"].flatMap((id) => descendants(shown.node(id))).filter((one) => one.tag === "a");
     assert.equal(found.length > 0, true, kind);
     for (const link of found) {
       assert.equal(`${link.getAttribute("target")}|${link.getAttribute("rel")}`, "_blank|noopener noreferrer", kind);
@@ -444,6 +489,7 @@ test("the section's own words are in the page: its head, its four steps, and the
   const section = HTML.slice(HTML.indexOf('<section id="section-setup"'), HTML.indexOf('<section id="section-approvals"'));
   for (const words of [">Set-up</h2>", "Satellites are set up only at the page's Tailscale address.", "The kind of machine",
                        "1. Before you start", "2. Get Nova and run its set-up", "3. Answer its questions", "4. See it connect",
+                       "2. Get Nova's app", "3. Add the phone", "Open it and press Add this phone.",
                        "The installer tries the address, the name and the password before it finishes, and says which is wrong.",
                        'placeholder="Its machine\'s name, e.g. bedroom"', ">Add a satellite</button>", ">Open Satellites</button>",
                        "Paste it in when the set-up asks for its password: nothing shows as it's typed.", ">Done</button>",
