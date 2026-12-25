@@ -74,7 +74,7 @@ internal class PretendRoom : Room {
     override var onTaken: () -> Unit = {}
     override fun quietOthers() {}
     override fun letOthersPlay() {}
-    override fun buzz() {}
+    override fun buzz() = true
 }
 
 /**

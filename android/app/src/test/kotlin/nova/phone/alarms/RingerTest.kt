@@ -85,6 +85,7 @@ class RingerTest {
         var quiet = false
         var asked = 0
         var buzzes = 0
+        var rings = false
 
         override fun quietOthers() {
             quiet = true
@@ -95,8 +96,9 @@ class RingerTest {
             quiet = false
         }
 
-        override fun buzz() {
-            buzzes++
+        override fun buzz(): Boolean {
+            if (!rings) buzzes++
+            return !rings
         }
     }
 
@@ -1200,6 +1202,46 @@ class RingerTest {
         assertEquals(listOf("alarm_sound.b.wav"), heard())
         call(true)
         pass(MINUTE)
+        assertEquals(0, room.buzzes)
+    }
+
+    @Test fun `one which goes off as the phone rings for a call buzzes once that is answered`() {
+        room.inCall = true
+        room.rings = true
+        left(entry())
+        pass(MINUTE + 10_000)
+        assertEquals(0, room.buzzes)
+        room.rings = false
+        pass(500)
+        assertEquals(1, room.buzzes)
+        pass(MINUTE)
+        assertEquals(1, room.buzzes)
+    }
+
+    @Test fun `one the brain has yet to play as a call begins buzzes, as nobody has heard it`() {
+        left(entry())
+        arrive()
+        pass(MINUTE + 300)
+        copy(entry())
+        brainRings()
+        call(true)
+        assertEquals(RingState.ALARM, ringer.state)
+        assertEquals(1, room.buzzes)
+    }
+
+    @Test fun `what was heard doesn't buzz in a call when the link is lost before it, or the app ends in it`() {
+        left(entry())
+        arrive()
+        pass(MINUTE + 300)
+        brainPlays()
+        lose()
+        call(true)
+        pass(10_000)
+        assertEquals(RingState.ALARM, ringer.state)
+        assertEquals(0, room.buzzes)
+        restart()
+        pass(1000)
+        assertEquals(RingState.ALARM, ringer.state)
         assertEquals(0, room.buzzes)
     }
 

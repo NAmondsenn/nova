@@ -35,8 +35,11 @@ interface Room {
     /** Lets them carry on. */
     fun letOthersPlay()
 
-    /** Has the phone buzz, for what goes off in a call: the user feels it, and nobody else in the call hears it. */
-    fun buzz()
+    /**
+     * Has the phone buzz, for what goes off in a call: the user feels it, and nobody else in the call hears it.
+     * Says false, and doesn't, while the phone still rings for the call, whose own buzz would hide this one.
+     */
+    fun buzz(): Boolean
 
     /** Called when [inCall] or [headphones] may have changed. */
     var onChanged: () -> Unit
@@ -125,8 +128,12 @@ class PhoneRoom(context: Context, private val attributes: AudioAttributes = Phon
     }
 
     // As an alarm's, or Android keeps it from an app which isn't in front, and from a phone on silent.
-    override fun buzz() = buzzer.vibrate(VibrationEffect.createWaveform(BUZZ, -1),
-        VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
+    override fun buzz(): Boolean {
+        if (audio.mode == AudioManager.MODE_RINGTONE) return false
+        buzzer.vibrate(VibrationEffect.createWaveform(BUZZ, -1),
+            VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
+        return true
+    }
 
     private fun changed(request: AudioFocusRequest, change: Int) {
         // Word of one which has been let go of since says nothing about the map.

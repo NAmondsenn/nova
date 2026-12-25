@@ -194,6 +194,7 @@ class Ringer(
             else here[each.alarm.id] = newDue(each.alarm).apply {
                 until = began + left
                 by = By.PHONE
+                noticed = true
             }
         }
         val new = copy.due(EARLY).filter { it.id !in here }
@@ -283,7 +284,7 @@ class Ringer(
         connection = null
         // One which came due too long ago isn't made up for, as it wouldn't be by an app which had been closed.
         val (again, over) = here.values.filter { it.by == By.BRAIN }.partition { running() - it.since <= GRACE }
-        for (each in again) here[each.alarm.id] = Due(each.alarm, each.since, running())
+        for (each in again) here[each.alarm.id] = Due(each.alarm, each.since, running()).apply { noticed = each.noticed }
         for (each in over) drop(each)
         return again.isNotEmpty()
     }
@@ -365,7 +366,10 @@ class Ringer(
         // One which is here has come due, though the phone's clock may have been put back since.
         val rings = copy.listed
             .filter { it.sound == sound && it.id !in dismissed && (it.id in here || it.due - SLACK <= now()) }
-        for (alarm in rings) leaveToBrain(alarm)
+        for (alarm in rings) {
+            leaveToBrain(alarm)
+            here.getValue(alarm.id).noticed = true
+        }
         update()
         // One still to ring here has perhaps yet to be listed, by a brain which was off as it came due.
         val another = rings.isNotEmpty() || here.values.any { it.alarm.sound == sound }
@@ -380,7 +384,6 @@ class Ringer(
             copy.takenOver(alarm.id)
         }
         each.by = By.BRAIN
-        each.noticed = true
     }
 
     /**
@@ -452,9 +455,10 @@ class Ringer(
         val volume = if (room.inCall) null else copy.volume
         val rings = here.values.filter { it.by == By.PHONE }
         quietOthers(volume != null && rings.isNotEmpty())
-        if (volume == null && rings.any { !it.noticed }) room.buzz()
+        // One buzz does for all of them. One which couldn't be felt is tried again.
+        val felt = volume == null && rings.any { !it.noticed } && room.buzz()
         for (ring in rings) {
-            ring.noticed = true
+            if (volume != null || felt) ring.noticed = true
             val playing = ring.playing
             if (volume == null) {
                 hush(ring)
