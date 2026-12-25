@@ -59,7 +59,7 @@ Use a server with access control switched on, so that nothing can be read or pos
    - "Topic for reminders nobody answered": `reminders`.
    - "Topic for Nova restarting after a problem": `phone`, or a topic of its own that Nova's user can write to.
 5. Press Restart Nova when the page offers it. The token and the server's address are used once Nova restarts.
-6. On your phone, install the ntfy app, add your server with the user from step 2, and subscribe to `phone` and `reminders`.
+6. On your phone, install the ntfy app, add your server with the user from step 2, and subscribe to `phone` and `reminders`. Nova's own app for Android does not do this job: it shows none of these messages.
 
 **How to tell it worked:** under Status on the settings page, the Notifications tile reads "Listening". Ask Nova a question, then say "send that to my phone": the answer arrives on the phone.
 

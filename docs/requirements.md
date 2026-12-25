@@ -4,7 +4,7 @@ This page lists what Nova needs before you install it: two things every install 
 
 ## Required
 
-1. **Tailscale on every machine.** Nova's machines reach each other over [Tailscale](install/tailscale.md), a private network between your own devices. It goes on the brain, on every Raspberry Pi, PC and Mac that runs Nova, and on the phone or laptop you open the settings page from. Nova has no mode without it.
+1. **Tailscale on every machine.** Nova's machines reach each other over [Tailscale](install/tailscale.md), a private network between your own devices. It goes on the brain, on every Raspberry Pi, PC, Mac and Android phone that runs Nova, and on the phone or laptop you open the settings page from. Nova has no mode without it.
 2. **A Claude API key.** Nova asks Claude for whatever its built-in commands do not cover. The key comes from an Anthropic account with credit on it, made at [console.anthropic.com](https://console.anthropic.com/). It is billed per use and is separate from a Claude subscription, which does not include it. Without a key Nova starts and answers only its built-in commands. Asked anything else, it says "That needs Claude, which isn't set up. Add its key on the settings page, under Keys." On the author's own set-up, thirty days of daily use came to 760 requests to Claude and about 70p (Claude Haiku 5.5, Nova's own count).
 
 ## The brain
@@ -28,8 +28,9 @@ A satellite is a machine you speak to and hear Nova from. You need at least one,
 - **A Raspberry Pi**, which sits in a room and listens for a wake word. Promised to work: a Raspberry Pi 5 with Raspberry Pi OS (64-bit). It needs a USB speaker and a USB microphone, or one USB device that is both, such as a speakerphone. The Pi's own HDMI and headphone outputs are not used. The steps are in [A Raspberry Pi](install/pi.md).
 - **A PC** with Windows 11 and Python 3.13 (64-bit), running Nova's app. The steps are in [The PC](install/pc.md).
 - **A Mac** with Apple silicon, Python 3.13 from python.org and Apple's Command Line Tools, running Nova's app. The steps are in [The Mac](install/mac.md).
+- **An Android phone** with Android 15 or later and a 64-bit Arm processor, running Nova's app. The steps are in [An Android phone](install/phone.md). There is no app for an iPhone.
 
-**Do you need a Pi?** No. Nova works with only a computer's app, with three differences. There is no wake word: you press a key to speak. Timers and alarms ring on a computer, which has to be on and awake to ring. And what Nova says without being asked, such as an alert, goes to the default satellite, which is the first one you add unless you choose another.
+**Do you need a Pi?** No. Nova works with only a computer's app, or only a phone's, with three differences. There is no wake word: you press a key, or tap. Timers and alarms ring on that computer, which has to be on and awake, or on the phone, which rings them with the app closed. And what Nova says without being asked, such as an alert, goes to the default satellite, which is the first one you add unless you choose another. A phone hears those only while its app is open.
 
 The brain and a satellite on the same machine is not supported.
 

@@ -70,7 +70,7 @@ It ends with "Done.", where your settings and keys are kept, the two lines of st
 - `systemctl is-active nova-backend` prints `active`.
 - The settings page opens, and above its list is the line "No satellite yet: set one up".
 
-Then add something to talk to: [a Raspberry Pi](pi.md), [a PC](pc.md) or [a Mac](mac.md).
+Then add something to talk to: [a Raspberry Pi](pi.md), [a PC](pc.md), [a Mac](mac.md) or [an Android phone](phone.md).
 
 ## If something stops you
 

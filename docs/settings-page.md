@@ -15,6 +15,8 @@ Only the Tailscale logins you named get in. Set-up asked for yours. If the page 
 
 It is one page for the whole house, served by the brain. A satellite has no page of its own.
 
+**In the phone's app.** The gear in [Nova's app for Android](install/phone.md) opens this same page inside the app, and it works as it does in a browser. Two things open in the phone's browser from there: passkeys, and signing in to Google or Spotify.
+
 ## What is on it
 
 The page opens on a list of sections in four groups. Each row has a line on how that part is now, and a tap opens the section. The search box finds a setting or a button by its words.
@@ -43,9 +45,9 @@ The page opens on a list of sections in four groups. Each row has a line on how 
 **Nova**
 
 - **Satellites**: each one's microphone, names and room, and adding or removing one.
-- **Set-up**: the lines to type on a new Pi, PC or Mac to make it a satellite.
+- **Set-up**: the lines to type on a new Pi, PC or Mac to make it a satellite, and Nova's app for an Android phone.
 - **Approvals**: your passkeys, which computers may approve, and recent approvals.
-- **Updates**: how each machine's last update went, Update Nova, and "Updates follow".
+- **Updates**: how each machine's last update went, a new version of the phone's app, Update Nova, and "Updates follow".
 - **Sound and voice**: under Voice, how fast Nova speaks; under Sounds, its blips and chimes, and which alarm, timer, announcement, chime and volume beep it plays, each with a "Hear it" that plays it on the satellite you are looking at, and how loud the chime for done is beside Nova's own volume; under Listening, how long it waits and how sure it must be of the wake word.
 - **Claude**: whether Nova may search the web when it needs to, the daily spending alert, and the prices Nova counts with.
 - **Helper**: the helper's address and key, the most one job may cost and the most it may spend in a day, how it stands (Working, Can't reach it or Not set up) with what it has spent today, and a button to the Jobs page, where each job is shown step by step.

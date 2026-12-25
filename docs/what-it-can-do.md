@@ -2,7 +2,7 @@
 
 This page lists what you can ask Nova for, area by area, with what each needs and where its own page is.
 
-The examples say "Hey Nova". Yours is the wake word you chose at set-up, and at a PC or a Mac you press the shortcut and then speak, with no wake word. The assistant itself is always called Nova: only the wake word is yours to choose.
+The examples say "Hey Nova". Yours is the wake word you chose at set-up, and there is none at a PC, a Mac or an Android phone: you press the shortcut, or tap, and then speak. The assistant itself is always called Nova: only the wake word is yours to choose.
 
 An area which needs something of yours, such as Home Assistant or a Google account, says so. The rest work on a new install with nothing else set up.
 
@@ -123,6 +123,12 @@ Said at a PC or a Mac, or with one named ("open Discord on my PC"):
 - **Notes:** "make a note that the bins go out on Tuesday" saves a text file in that computer's Downloads folder.
 
 See [The PC](install/pc.md) and [The Mac](install/mac.md) for the shortcut, the menu and the orb on the screen.
+
+## On an Android phone
+
+With Nova's app on the phone, tap the orb and ask, at home or away: "set a timer for ten minutes", "what have I got on tomorrow?", "turn off the kitchen lights", "let's talk". Nova answers through the phone or its headphones, and music on the phone pauses meanwhile. A timer set at the phone rings at home on a satellite that is always on. Away from home it rings on the phone, with the app closed and with no signal too.
+
+There is no "Hey Nova" there, and Nova plays no music on the phone, opens no apps on it and saves no notes to it. See [An Android phone](install/phone.md).
 
 ## The computer's power
 
