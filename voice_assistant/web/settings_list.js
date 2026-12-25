@@ -312,7 +312,7 @@
     article: (view) => {
       const article = view.article;
       if (!article) return { text: "" };
-      return { text: article.on ? `${article.weekday} weekdays, ${article.weekend} weekends` : "Off" };
+      return { text: article.on ? `From ${article.weekday} weekdays, ${article.weekend} weekends` : "Off" };
     },
     // Everything else is a place to look in, not a state to show.
     else: () => ({ text: "" }),

@@ -1,8 +1,8 @@
 """
 Article Module.
 
-The daily article: kept for 14 days, written the first time he talks to Nova each day, said at that
-satellite a moment later and its link sent to the phone, said on asking (decision 0053).
+The daily article: kept for 14 days, written the first time he talks to Nova each day, its link sent
+to the phone and said at that satellite a moment later, said on asking (decision 0053).
 
 The set time (08:00 on weekdays, 10:00 at weekends, bank holidays going by their day of the week) is
 "not before": talking to Nova earlier does nothing. Each minute a look, from ten minutes before it until
@@ -54,7 +54,7 @@ NEEDS_A_LOOK = " Something in the lab needs a look."
 
 # What a time is read as when the setting is missing or isn't one: config.yaml's defaults.
 WEEKDAY_TIME, WEEKEND_TIME = "08:00", "10:00"
-# Seconds after the set time a late article may still be written (the later of this and 18:00 is the cut-off).
+# Seconds after the set time the lab may still be looked at ahead (the later of this and 18:00 is the cut-off).
 WRITES_FOR = 2 * 3600
 # Seconds between looks; each is at the start of a minute, so none is stepped over.
 LOOK_EVERY = 60
@@ -88,15 +88,19 @@ def _readable(article) -> bool:
             and isinstance(article.get("spoken"), str) and isinstance(article.get("sections"), list))
 
 
-def _lab_part(found) -> Optional[Part]:
-    """The lab part kept with an article, for using again, or None if it isn't one or couldn't be had."""
-    if not isinstance(found, dict) or found.get("key") != "lab" or found.get("failed"):
+def _lab_part(found, keep_failed: bool = False) -> Optional[Part]:
+    """
+    The lab part kept with an article, for using again, or None if it isn't one or couldn't be had (with
+    keep_failed, one which couldn't be had is kept as it is, its line too).
+    """
+    if not isinstance(found, dict) or found.get("key") != "lab" or (found.get("failed") and not keep_failed):
         return None
     facts, jobs = found.get("facts"), found.get("jobs")
     if not isinstance(facts, list) or not all(isinstance(fact, str) for fact in facts):
         return None
     jobs = [job for job in jobs if isinstance(job, str)] if isinstance(jobs, list) else []
-    return Part("lab", list(facts), quoted=found.get("quoted") is True, jobs=jobs,
+    failed = found.get("failed") if isinstance(found.get("failed"), str) else ""
+    return Part("lab", list(facts), failed=failed, quoted=found.get("quoted") is True, jobs=jobs,
                 needs_look=found.get("needs_look") is True)
 
 
@@ -112,7 +116,7 @@ class ArticleStore:
         Args:
             path: The file.
             today: Gives today, only replaced by the tests: articles older than KEEP_DAYS are dropped when
-                the file is read, so they go even with the morning article off.
+                the file is read, so they go even with the daily article off.
         """
         self.path = path
         self._lock = threading.RLock()
@@ -305,7 +309,8 @@ class Article:
         if prepared is not None and prepared["day"] == now.date().isoformat():
             return
         with self._lock:
-            if self._preparing:
+            # Not beside a write which gathers the lab live: one helper job at a time.
+            if self._preparing or self._writing:
                 return
             self._preparing = True
             self._preparer = threading.Thread(target=self._prepare_lab, daemon=True, name="article-lab")
@@ -353,9 +358,14 @@ class Article:
 
     # Writing
 
-    def _start_write(self, then: Optional[Tuple[str, Optional[str]]] = None) -> bool:
-        """Starts a write on its own thread, unless one is under way; then is done when it's written either way."""
+    def _start_write(self, then: Optional[Tuple[str, Optional[str]]] = None, only_if_idle: bool = False) -> bool:
+        """
+        Starts a write on its own thread, unless one is under way; then is done when it's written either way
+        (with only_if_idle, only if this starts it).
+        """
         with self._lock:
+            if only_if_idle and self._writing:
+                return False
             if then is not None:
                 self._then.append(then)
             if self._writing:
@@ -407,7 +417,8 @@ class Article:
         if (latest is None or latest["day"] != today.isoformat()) and prepared is not None \
                 and prepared["day"] == today.isoformat():
             # Gathered ahead: used whatever its age, with the alerts which came in since added.
-            reuse = _lab_part(prepared["lab"])
+            # One which couldn't be had is used as it is, line and all: no second helper job to hold his reply's article.
+            reuse = _lab_part(prepared["lab"], keep_failed=True)
             if reuse is not None:
                 reuse = self._with_later_alerts(reuse, prepared["lab_at"])
         else:
@@ -464,7 +475,7 @@ class Article:
         if not later:
             return lab
         facts = [fact for fact in lab.facts if fact != NO_ALERTS] + list(later)
-        return Part("lab", facts, quoted=True, jobs=list(lab.jobs), needs_look=True)
+        return Part("lab", facts, failed=lab.failed, quoted=True, jobs=list(lab.jobs), needs_look=True)
 
     def _tell(self, article: Dict, then: List[Tuple[str, Optional[str]]]) -> None:
         """
@@ -473,6 +484,8 @@ class Article:
         phone (its notification goes anyway): it's added after his next reply instead.
         """
         for satellite in dict.fromkeys(satellite for kind, satellite in then if kind == "first"):
+            # The notification first, so a wait for a gap to say it, or a restart, can't hold or lose it.
+            self._send_due()
             self._say_first(article, satellite)
         satellites = list(dict.fromkeys(satellite for kind, satellite in then if kind == "say"))
         to_phone = any(kind == "send" for kind, _ in then)
@@ -496,14 +509,19 @@ class Article:
         with self._lock:
             before = self.store.spoken_on
         self._mark_spoken(article["day"])
+        with self._lock:
+            # Given back if not said, unless he asked for it elsewhere meanwhile (that clears this).
+            self._before_take = (before,)
         try:
             said = self._announce(satellite, self._spoken(article))
         except Exception as error:
             logger.warning(f"Saying the daily article failed: {type(error).__name__}")
             said = False
         if not said:
+            self.give_back_spoken()
+        else:
             with self._lock:
-                self.store.spoken_on = before
+                self._before_take = None
 
     # Sending
 
@@ -520,7 +538,7 @@ class Article:
         return topic.strip() if isinstance(topic, str) else ""
 
     def _send_due(self) -> None:
-        """Sends today's at or after the set time, once a day, with the morning switch on and a phone topic."""
+        """Sends today's notification once a day, at or after the set time, with the switch on and a phone topic."""
         if not self._enabled():
             return
         now = self._now()
@@ -537,7 +555,7 @@ class Article:
         self._deliver(article, topic)
 
     def _phone_now(self, article: Dict) -> str:
-        """Sends an article to the phone as asked, noting it so the set time sends no second."""
+        """Sends an article to the phone as asked, noting it so his first talk sends no second."""
         topic = self._topic()
         if not topic:
             logger.info("The daily article wasn't sent: there's no phone topic")
@@ -621,7 +639,7 @@ class Article:
             return None
         now = self._now()
         article = self.store.for_day(now.date())
-        # Written early only so it lands on time: not added before the set time.
+        # Not added before the set time, even if it was written sooner by asking.
         if article is None or now < self._due(now):
             return None
         with self._lock:
@@ -645,13 +663,12 @@ class Article:
             return None
         now = self._now()
         if self.store.for_day(now.date()) is not None:
+            # Written before he talked (he asked for it): the notification goes at his first talk too.
+            self._send_due()
             return self.take_spoken()
         if now < self._due(now) or self._gave_up_on == now.date().isoformat():
             return None
-        with self._lock:
-            if self._writing:
-                return None
-        self._start_write(("first", satellite))
+        self._start_write(("first", satellite), only_if_idle=True)
         return None
 
     def give_back_spoken(self) -> None:

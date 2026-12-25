@@ -353,12 +353,81 @@ def test_first_talk_with_no_prepared_lab_gathers_it_live(tmp_path):
     assert made.send.calls == [notified()]
 
 
-def test_a_failed_prepared_lab_is_gathered_again_at_the_write(tmp_path):
+def test_a_failed_prepared_lab_is_used_as_it_is_with_the_later_alerts(tmp_path):
     made = Made(tmp_path)
-    made.parts.lab = Part("lab", [], failed="The lab couldn't be had.")
+    made.parts.lab = Part("lab", ["Disk full."], failed="The lab couldn't be had.", quoted=True, needs_look=True)
+    made.parts.alerts = ["Backup late."]
     made.at(at(7, 50))
     made.talk(at(8, 30))
-    assert made.parts.calls[-1]["reuse_lab"] is None
+    # Not asked again live: one helper job, and the article follows his reply in seconds.
+    assert len(made.parts.lab_calls()) == 1
+    used = made.parts.calls[-1]["reuse_lab"]
+    assert used.failed == "The lab couldn't be had." and used.facts == ["Disk full.", "Backup late."]
+    assert made.article.today()["lab"]["failed"] == "The lab couldn't be had."
+
+
+def test_look_starts_no_lab_job_while_a_write_gathers_it_live(tmp_path):
+    gate = threading.Event()
+    made = Made(tmp_path, writer=FakeWriter(gate=gate))
+    made.clock.now = at(8, 30)
+    made.article.first_talk("pi")
+    made.article.look()
+    assert made.article._preparer is None and made.parts.lab_calls() == []
+    gate.set()
+    settle(made.article)
+
+
+def test_the_notification_goes_before_the_spoken_version_is_announced(tmp_path):
+    made = Made(tmp_path)
+    seen = []
+    made.article._announce = lambda satellite, text: seen.append(len(made.send.calls)) or True
+    made.talk(at(8, 30))
+    assert seen == [1]
+
+
+def test_a_written_article_he_asked_for_early_is_notified_at_his_first_talk(tmp_path):
+    made = Made(tmp_path)
+    made.clock.now = at(7, 0)
+    made.article.ask("pi", "say")
+    settle(made.article)
+    assert made.send.calls == []
+    made.article.store.spoken_on = None
+    assert made.talk(at(8, 6)) == f"Spoken 1. {TELL_ME_MORE}"
+    assert made.send.calls == [notified()]
+    made.talk(at(8, 7))
+    assert len(made.send.calls) == 1
+
+
+def test_a_read_me_my_article_meanwhile_isnt_undone_by_a_failed_first_say(tmp_path):
+    made = Made(tmp_path)
+
+    def announce(satellite, text):
+        made.article.ask("pc", "say")
+        return False
+    made.article._announce = announce
+    made.talk(at(8, 30))
+    assert made.article.store.spoken_on == "2026-07-15"
+    assert made.talk(at(8, 40)) is None
+
+
+def test_two_first_talks_at_once_append_one_write(tmp_path):
+    gate = threading.Event()
+    made = Made(tmp_path, writer=FakeWriter(gate=gate))
+    made.clock.now = at(8, 30)
+    made.article.first_talk("pi")
+    made.article.first_talk("pc")
+    assert made.article._then == [("first", "pi")]
+    gate.set()
+    settle(made.article)
+
+
+def test_first_talk_at_the_weekend_waits_for_ten(tmp_path):
+    saturday = date(2026, 7, 18)
+    made = Made(tmp_path)
+    assert made.talk(at(9, 30, saturday)) is None and made.writer.calls == []
+    assert made.talk(at(10, 5, saturday)) is None
+    assert len(made.writer.calls) == 1 and made.announce.calls == [("pi", f"Spoken 1. {TELL_ME_MORE}")]
+    assert made.send.calls[0][1] == "Your article for Saturday is ready. Something in the lab needs a look."
 
 
 def test_first_talk_failed_write_isnt_tried_again_each_reply(tmp_path):

@@ -434,7 +434,7 @@ test("approvals settings keys belong to the approvals section", () => {
 
 test("the article line gives both times, or Off", () => {
   const on = { article: { on: true, weekday: "08:00", weekend: "10:00" } };
-  assert.equal(said("article", on), "08:00 weekdays, 10:00 weekends");
+  assert.equal(said("article", on), "From 08:00 weekdays, 10:00 weekends");
   assert.equal(said("article", { article: { ...on.article, on: false } }), "Off");
   assert.equal(said("article", { article: null }), "");
   const section = List.SECTIONS.find((one) => one.id === "article");
