@@ -75,7 +75,8 @@ Next: [What it can do](../what-it-can-do.md).
 **When it rings on the phone**
 
 - It rings with the app closed, with the phone locked and with no signal.
-- Press Stop on the notification, on the lock screen too. Or open Nova and tap: the orb says "Tap to stop".
+- The screen lights up with "Timer" or "Alarm" and a big Stop, even when the phone is locked. Nothing else of Nova shows until you unlock.
+- If you are using the phone, a notification with Stop comes up over the screen instead. Or open Nova and tap: the orb says "Tap to stop".
 - It uses Android's alarm volume. It sounds from the phone's own speaker, even with headphones on.
 - While one is waiting on the phone, Android shows its alarm clock mark, as it does for its own.
 - With no signal it can be a few seconds late. The phone first tries to ask the brain whether you cancelled it.
