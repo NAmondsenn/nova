@@ -58,7 +58,7 @@ Next: [What it can do](../what-it-can-do.md).
 
 **The notification.** "Talking to Nova" shows from your tap until half a minute after you finish. Press Stop on it to end everything at once. Swiping the app away ends it too. A timer or an alarm which is ringing carries on.
 
-**The settings.** The small gear in the corner opens Nova's settings inside the app. Passkeys, and signing in to Google or Spotify, open in the phone's browser instead.
+**The settings.** The small gear in the corner opens Nova's settings inside the app. Passkeys, your Wrapped, and signing in to Google or Spotify open in the phone's browser instead.
 
 **The app closed.** Half a minute after you leave the app, it lets go of the brain. Then nothing runs and nothing listens. An answer which comes later goes to the phone's ntfy notifications, if you have [set them up](../notifications-and-approvals.md).
 

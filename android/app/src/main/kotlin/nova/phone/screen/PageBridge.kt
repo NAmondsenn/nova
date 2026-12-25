@@ -84,13 +84,16 @@ class PageBridge(
         .put("refused", name != null && refused).toString()
 
     /**
-     * Whether an address is one of the page's own, to be shown in the app's window. An approval isn't, as it
-     * is given with a passkey, which only the phone's browser has.
+     * Whether an address is one of the page's own, to be shown in the app's window. Two of them are for the
+     * phone's browser: an approval is given with a passkey, which only that has, and a Wrapped has a picture
+     * to save, which this window would only say it had saved.
      */
     fun belongsInside(url: String): Boolean {
         if (!url.startsWith(origin)) return false
         val rest = url.substring(origin.length)
         // With anything else here the name goes on, or there is a port or a login, and it is another place.
-        return (rest.isEmpty() || rest[0] in "/?#") && !rest.startsWith("/approve/")
+        if (rest.isNotEmpty() && rest[0] !in "/?#") return false
+        val path = rest.takeWhile { it !in "?#" }
+        return !path.startsWith("/approve/") && path != "/wrapped"
     }
 }
