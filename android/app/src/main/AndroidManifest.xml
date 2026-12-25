@@ -47,11 +47,16 @@
         <service android:name=".talk.TalkService" android:exported="false" android:foregroundServiceType="microphone" />
         <receiver android:name=".talk.TalkReceiver" android:exported="false" />
 
-        <!-- The type Android keeps for a few kinds of app, of which one is those with exact alarms to ring. -->
-        <service android:name=".alarms.RingService" android:exported="false" android:foregroundServiceType="systemExempted" />
+        <!-- These two alone run before the phone's first unlock since it was turned on, so that a phone which
+             restarts in the night still rings in the morning. The type is one Android keeps for a few kinds of
+             app, of which one is those with exact alarms to ring. -->
+        <service android:name=".alarms.RingService" android:exported="false" android:foregroundServiceType="systemExempted"
+            android:directBootAware="true" />
 
-        <receiver android:name=".alarms.RingReceiver" android:exported="false">
+        <!-- Of a restart Android tells it twice: at once, and after that unlock. -->
+        <receiver android:name=".alarms.RingReceiver" android:exported="false" android:directBootAware="true">
             <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.TIME_SET" />

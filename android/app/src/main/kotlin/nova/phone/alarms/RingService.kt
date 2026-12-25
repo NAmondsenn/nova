@@ -124,7 +124,8 @@ class RingService : Service() {
  * Hears that the phone's alarm has gone off, that "Stop" was pressed, and what loses the phone's alarm
  * or changes which is next: the phone restarted, the app updated or the clock put right.
  *
- * Android tells of a restart only once the phone has been unlocked, so nothing rings before that.
+ * Android tells of a restart twice: as the phone has started, so that it rings before anyone has unlocked it,
+ * and after the first unlock. By then something may ring already, to which setting the alarm again does nothing.
  */
 class RingReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {

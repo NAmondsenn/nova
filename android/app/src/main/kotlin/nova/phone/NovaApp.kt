@@ -81,7 +81,8 @@ class NovaApp : Application() {
             override fun onReceive(context: Context, intent: Intent) = switchboard.unlocked()
         }, IntentFilter(Intent.ACTION_USER_UNLOCKED), Context.RECEIVER_NOT_EXPORTED)
         switchboard.join(PhoneEar(this), PhoneMouth(this), PhoneRoom(this),
-            AlarmCopy(File(filesDir, "alarms.json"), System::currentTimeMillis),
+            // Where it can be read before the first unlock, for what rings then. Nothing else is kept there.
+            AlarmCopy(File(createDeviceProtectedStorageContext().filesDir, "alarms.json"), System::currentTimeMillis),
             PhoneMouth(this), PhoneRoom(this, PhoneMouth.ALARM), now = System::currentTimeMillis,
             ringerLater = worker("ringer"), wakeAt = { wakeAt(this, it) }, onMissed = { showMissed(this, it) },
             onRing = { onRing() })

@@ -41,8 +41,9 @@ private fun alarmIn(entry: Any?): Alarm? {
 /**
  * The timers and alarms the brain last sent, what rang from them since, and how loud they ring: what
  * the phone needs to ring them without the brain. It is saved in [file] at each change, as Android
- * may end the app at any time and starts it again for the next alarm. This is AlarmCopy of
- * voice_assistant/fallback.py, and what each part is for is told there.
+ * may end the app at any time and starts it again for the next alarm. The file is kept where it can be
+ * read before the phone has been unlocked, so nothing is to go in it which ringing can do without. This
+ * is AlarmCopy of voice_assistant/fallback.py, and what each part is for is told there.
  *
  * It has no lock, and is only for the [Ringer], which has one.
  */
