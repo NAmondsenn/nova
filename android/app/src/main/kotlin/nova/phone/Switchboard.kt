@@ -176,10 +176,11 @@ class Switchboard(
 
     /** The account to use from now on, which has been saved. A link is made afresh with it. */
     fun use(new: Account) = event {
-        have(new)
+        // In this order: the link may still say, until it has been stopped, that the brain refuses the account
+        // before, and nobody is to be told that of the new one.
         drop()
-        // Last, as the link which has just been stopped may have said something of the account before.
         stranger = false
+        have(new)
     }
 
     /** Whether any of the app is in front, each time that changes. */
