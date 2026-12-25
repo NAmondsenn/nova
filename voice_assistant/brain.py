@@ -1135,7 +1135,8 @@ class Brain:
         """
         try:
             satellites = self._named_satellites()
-            return any(satellites[name][0] != "phone" for name in satellite_names.matching(said, satellites))
+            return any(not satellite_names.is_phone(name, satellites[name][0])
+                       for name in satellite_names.matching(said, satellites))
         except (OSError, ValueError) as e:
             logger.warning(f"Couldn't read the satellites to find whether a computer was named: {e}")
             return False

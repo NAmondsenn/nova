@@ -1199,6 +1199,8 @@ class SettingsPage:
                           # Never true without journeys, which is what keeps it.
                           "travels": journeys is not None and journeys.travels(name),
                           "machine": rooms.machine(name), "called": rooms.called(name),
+                          # Told rather than left to the page, as one yet to connect has no machine.
+                          "phone": satellite_names.is_phone(name, rooms.machine(name)),
                           # The room Home Assistant has it in, or None - when the page says what it needs. Not sent
                           # where Home Assistant was never set up, where no satellite has a room to want.
                           **({"area": rooms.area(name)} if home_assistant else {}),

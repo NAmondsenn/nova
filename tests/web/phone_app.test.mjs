@@ -14,9 +14,11 @@ const context = vm.createContext({});
 vm.runInContext(readFileSync(new URL("../../voice_assistant/web/phone_app.js", import.meta.url), "utf8"), context);
 const Phone = context.NovaPhone;
 
-// A satellite as /api/state gives one: a phone which isn't connected, unless told otherwise.
-const satellite = (name, fields = {}) => ({ name, spoken: name, connected: false, machine: "phone", ...fields });
-const PC = satellite("pc", { machine: "pc", connected: true });
+// A satellite as /api/state gives one: a phone which isn't connected, unless told otherwise. One Nova has yet to
+// hear from has no machine, and Nova says all the same whether it is a phone.
+const satellite = (name, fields = {}) => ({ name, spoken: name, connected: false, machine: "phone", phone: true, ...fields });
+const NEW = { machine: null };
+const PC = satellite("pc", { machine: "pc", phone: false, connected: true });
 
 // What is offered, as "add phone-2" or "none", to an app added by a name, or by none, which Nova may have refused.
 const offered = (satellites, name, refused = false) => {
@@ -37,14 +39,14 @@ test("a phone which hasn't been added is, by the first name which isn't taken", 
   assert.equal(offered([satellite("phone", { connected: true })], null), "add phone-2");
   assert.equal(offered([satellite("phone", { connected: true }), satellite("phone-2", { connected: true })], null), "add phone-3");
   // The name can be any machine's.
-  assert.equal(offered([satellite("phone", { machine: "pi" })], null), "add phone-2");
+  assert.equal(offered([satellite("phone", { machine: "pi", phone: false })], null), "add phone-2");
   assert.equal(offered([satellite("phone-2", { connected: true })], null), "add phone");
 });
 
 test("one which Nova hasn't refused has nothing to add, though it isn't connected this moment", () => {
   // Its link is dropped a while after the app is left, and is only just being made again as the page looks.
   assert.equal(offered([PC, satellite("phone")], "phone"), "none");
-  assert.equal(offered([satellite("phone", { machine: null })], "phone"), "none");
+  assert.equal(offered([satellite("phone", NEW)], "phone"), "none");
   assert.equal(offered([satellite("phone"), satellite("phone-2")], "phone-2"), "none");
 });
 
@@ -56,24 +58,25 @@ test("one whose name another phone has taken is added by the next, and never cut
 
 test("another kind of machine by its name isn't this phone, and is left alone", () => {
   // The phone was removed on the page, and a Pi has been added by the name it had.
-  for (const machine of ["pi", "linux", "pc", "mac"]) {
-    assert.equal(offered([satellite("phone", { machine })], "phone", true), "add phone-2", machine);
-    assert.equal(offered([satellite("phone", { machine })], "phone"), "add phone-2", machine);
-    assert.equal(offered([satellite("phone", { machine, connected: true })], "phone", true), "add phone-2", machine);
-  }
+  const pi = { machine: "pi", phone: false };
+  assert.equal(offered([satellite("phone", pi)], "phone", true), "add phone-2");
+  assert.equal(offered([satellite("phone", pi)], "phone"), "add phone-2");
+  assert.equal(offered([satellite("phone", { ...pi, connected: true })], "phone", true), "add phone-2");
 });
 
 test("one which was added before and isn't connected is used again", () => {
   // Its password was changed on the page, or the app was removed and installed again, and knows nothing.
   assert.equal(offered([PC, satellite("phone")], "phone", true), "again phone");
-  assert.equal(offered([satellite("phone", { machine: null })], "phone", true), "again phone");
+  assert.equal(offered([satellite("phone", NEW)], "phone", true), "again phone");
   assert.equal(offered([PC, satellite("phone")], null), "again phone");
   assert.equal(offered([satellite("phone", { connected: true }), satellite("phone-2")], null), "again phone-2");
   // Its own name comes before another's.
   assert.equal(offered([satellite("phone"), satellite("phone-2")], "phone-2", true), "again phone-2");
-  // Added, with the app gone before it had its password: the brain has never heard from it, and doesn't know what it is.
-  assert.equal(offered([satellite("phone", { machine: null })], null), "again phone");
-  assert.equal(offered([satellite("garage", { machine: null })], null), "add phone");
+  // Added, with the app gone before it had its password, so that Nova has never heard from it.
+  assert.equal(offered([satellite("phone", NEW)], null), "again phone");
+  assert.equal(offered([satellite("garage", { ...NEW, phone: false })], null), "add phone");
+  // Which is Nova's to say, whatever the name.
+  assert.equal(offered([satellite("hall", NEW)], null), "again hall");
 });
 
 test("a phone removed on the page is added anew, and never takes another phone's place", () => {
@@ -120,7 +123,7 @@ const PASSWORD = "made-up-made-up-made-up-made-up-123";
 function takes(shown, path) {
   shown.given[path] = ({ body }) => {
     const others = shown.given["/api/state"].satellites.filter((one) => one.name !== body.name);
-    shown.given["/api/state"] = { ...STATE, satellites: [...others, satellite(body.name, { machine: null })] };
+    shown.given["/api/state"] = { ...STATE, satellites: [...others, satellite(body.name, NEW)] };
     return { success: true, message: `Added ${body.name}. Its password is shown only this once.`, password: PASSWORD };
   };
 }

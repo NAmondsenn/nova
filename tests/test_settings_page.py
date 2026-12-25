@@ -77,7 +77,7 @@ COULDNT_SAVE = "Couldn't save that. Recent problems, under Status, says why."
 
 # What the page says of a satellite nothing is known of: not what machine it is, what else it's called, whether it
 # saves notes or opens things, or which PC it is - nor its room, as these pages have no Home Assistant set up.
-UNKNOWN = {"away": False, "machine": None, "called": [], "saves_notes": False, "opens": False, "opens_on": True, "ready_sound": True, "apps_found": 0,
+UNKNOWN = {"away": False, "machine": None, "phone": False, "called": [], "saves_notes": False, "opens": False, "opens_on": True, "ready_sound": True, "apps_found": 0,
            "music_in": "nova", "music_in_offered": False, "music_in_missing": False, "app_names": {}, "pc_device": None, "shortcut": "ctrl+alt+n", "shortcut_taken": False,
            "wake_word": None, "wake_stand_in": False, "microphone": None}
 
@@ -1468,6 +1468,13 @@ def test_a_push_to_talk_computer_muted_is_told_so_with_no_wake_word_named(files)
     said = page.set_muted(True, LOGIN, "pc")
     assert said["success"] and said["message"] == "Muted, but it still listens when its shortcut is pressed."
     assert page.set_muted(False, LOGIN, "pc")["message"] == "Unmuted."
+
+
+def test_the_page_is_told_which_satellite_is_a_phone_from_when_it_is_added(files):
+    state = _page(sessions={}, known=["phone", "garage"]).state()
+    # The page goes by whether there is a machine for whether it was ever heard from.
+    assert [(one["name"], one["machine"], one["phone"]) for one in state["satellites"]] == [
+        ("phone", None, True), ("garage", None, False)]
 
 
 def test_a_phone_muted_is_told_it_still_listens_when_tapped(files):

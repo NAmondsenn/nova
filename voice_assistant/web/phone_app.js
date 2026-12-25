@@ -10,31 +10,25 @@
 "use strict";
 
 (() => {
-  // The name a phone is given, with a number after it once that's taken: "phone", "phone-2", "phone-3".
+  // The name a phone is given, with a number after it once that's taken: "phone", "phone-2", "phone-3". Nova
+  // knows one which has yet to connect by such a name - see is_phone in voice_assistant/satellite_names.py.
   const NAME = "phone";
-  const NAMED = /^phone(?:-\d+)?$/;
 
   // What is said of each thing offered, and on its button, if it has one.
   const ADDING = { said: "Adding this phone…", button: null };
   const ADDED = { said: "This phone is added. Go back and tap the orb to talk.", button: null };
-
-  // Whether a satellite which isn't connected is a phone. One which has never been heard from has no kind of
-  // machine yet, so only its name tells: added, say, by an app which closed before it had its password.
-  function lostPhone(satellite) {
-    if (satellite.connected) return false;
-    return satellite.machine ? satellite.machine === "phone" : NAMED.test(satellite.name);
-  }
 
   // What this phone is offered, from the satellites Nova has and what the app said of it (see heard):
   // { do: "none" } when it is one of them; { do: "again", name } for the one it was before Nova refused it, or
   // may have been; and { do: "add", name } otherwise, by the first name no satellite has.
   function offer(satellites, { name, refused }) {
     // Another kind of machine by its name has been added since, and mustn't be cut off by it.
-    const own = satellites.find((one) => one.name === name && (!one.machine || one.machine === "phone"));
+    const own = satellites.find((one) => one.name === name && one.phone);
     // Not being connected is no sign of anything wrong: the app drops its link a while after it is left.
     if (own && !refused) return { do: "none" };
-    // Only an app which knows no name takes a lost phone's place: one which does was a satellite of its own.
-    const again = own || (name === null ? satellites.find(lostPhone) : undefined);
+    // Only an app which knows no name takes the place of a phone which isn't connected: one which does was a
+    // satellite of its own. It may never have been, by an app which closed before it had its password.
+    const again = own || (name === null ? satellites.find((one) => one.phone && !one.connected) : undefined);
     // Where it is connected and yet this phone was refused, another phone is that one now.
     if (again && !again.connected) return { do: "again", name: again.name };
     let free = NAME;

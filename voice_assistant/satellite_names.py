@@ -29,6 +29,9 @@ MACHINE_WORDS: Dict[str, Tuple[str, ...]] = {
 # What a reply calls a machine which has no name set on the settings page.
 SPOKEN = {"pi": "the Pi", "pc": "the PC", "mac": "the Mac", "phone": "your phone"}
 
+# The names the settings page adds phones by - see web/phone_app.js.
+_PHONE = re.compile(r"phone(-[0-9]+)?")
+
 # Said before a name, and dropped: "my PC", "the PC" and "this PC" are all "pc".
 _ARTICLES = ("the", "my", "this", "that")
 
@@ -71,6 +74,19 @@ def means_here(said: str) -> bool:
         Nothing else does, so "this PC" is judged by matching like any other name.
     """
     return plain(said) in _HERE_WORDS
+
+
+def is_phone(name: str, machine: Optional[str]) -> bool:
+    """
+    Args:
+        name: The satellite's name.
+        machine: What kind of machine it is, or None if it isn't known.
+
+    Returns:
+        Whether it is a phone. One which was added and has yet to connect has said nothing of what
+        it is, and is known by its name: the settings page adds a phone as "phone", "phone-2" and so on.
+    """
+    return machine == "phone" or (machine is None and _PHONE.fullmatch(name) is not None)
 
 
 def matching(said: str, satellites: Dict[str, Tuple[Optional[str], List[str]]]) -> List[str]:
