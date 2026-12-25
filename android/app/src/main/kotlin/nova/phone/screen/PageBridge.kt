@@ -33,7 +33,8 @@ fun forBrowser(address: String) = address.startsWith("https://")
  * What Nova's settings page, at [origin], and the app may say to each other, in JSON:
  * - The page's `ready` asks which satellite the phone is, which the app answers with `phone` and its name,
  *   or null if it hasn't been added.
- * - `paired` has the name and the password the brain has just given it, which is answered in the same way.
+ * - `paired` has the name and the password the brain has just given it, which is answered in the same way
+ *   once they are saved. If they couldn't be the name is another or null, never that one.
  * - `browser` has the page open in the phone's browser, for what a window inside an app can't do.
  *
  * A password comes from it, so a message is only heard from the page itself: not from another which got
@@ -63,11 +64,10 @@ class PageBridge(
             "paired" -> {
                 val name = message.opt("name") as? String ?: ""
                 val password = message.opt("password") as? String ?: ""
-                if (NAME.matches(name) && password.length >= SHORTEST && password.isNotBlank()) {
-                    add(name, password) { kept -> reply(phone(if (kept) name else known())) }
-                } else {
-                    reply(phone(known()))
-                }
+                // As that satellite's password is another now, a phone which was it already is so no longer.
+                val answer = { kept: Boolean -> reply(phone(if (kept) name else known()?.takeIf { it != name })) }
+                val fits = NAME.matches(name) && password.length >= SHORTEST && password.isNotBlank()
+                if (fits) add(name, password, answer) else answer(false)
             }
             "browser" -> (message.opt("path") as? String)?.let { if (SECTION.matches(it)) browse(origin + it) }
         }

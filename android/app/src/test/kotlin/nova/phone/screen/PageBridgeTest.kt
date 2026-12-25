@@ -59,6 +59,10 @@ class PageBridgeTest {
         paired("phone", PASSWORD)
         assertEquals("hall", JSONObject(replies.single()).getString("name"))
         assertFalse(replies.single().contains(PASSWORD))
+        // The brain has given that one another password by now, so the phone is it no more, or the page would
+        // take its own name for word that all is well.
+        paired("hall", PASSWORD)
+        assertTrue(JSONObject(replies.last()).isNull("name"))
     }
 
     @Test fun `nothing is heard from another page, wherever it got itself shown`() {
