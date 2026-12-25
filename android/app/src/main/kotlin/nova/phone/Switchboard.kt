@@ -126,6 +126,13 @@ class Switchboard(
     val address get() = account?.address
     val name get() = account?.name
 
+    /**
+     * Whether the brain refused this phone the last time it answered, by its name or its password, from any
+     * thread. It is not so before the brain has answered at all, nor of an account which was only just added.
+     */
+    @Volatile var stranger = false
+        private set
+
     /** Whether the service is to run, which it looks at as it starts. Only changed on Talk's thread. */
     @Volatile var serving = false
         private set

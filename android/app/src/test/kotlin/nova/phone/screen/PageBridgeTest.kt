@@ -15,14 +15,16 @@ private const val ORIGIN = "https://nova.example.ts.net"
 private const val PASSWORD = "made-up-made-up-made-up"
 
 class PageBridgeTest {
-    // Which satellite the phone is, whether the app can save it as another, and what it was asked to do.
+    // Which satellite the phone is, whether the brain refused it, whether the app can save it as another, and
+    // what it was asked to do.
     private var name: String? = null
+    private var refused = false
     private var saves = true
     private val added = mutableListOf<Pair<String, String>>()
     private val browsed = mutableListOf<String>()
     private val replies = mutableListOf<String>()
 
-    private val bridge = PageBridge(ORIGIN, known = { name }, add = { name, password, done ->
+    private val bridge = PageBridge(ORIGIN, known = { name }, refused = { refused }, add = { name, password, done ->
         added += name to password
         done(saves)
     }, browse = { browsed += it })
@@ -33,36 +35,50 @@ class PageBridgeTest {
     private fun paired(name: Any?, password: Any?) =
         say(JSONObject().put("type", "paired").put("name", name).put("password", password).toString())
 
+    /** What the page was last told: the phone's name, and whether the brain refused it. */
+    private fun told() = JSONObject(replies.last()).let {
+        assertEquals("phone", it.getString("type"))
+        assertEquals(setOf("type", "name", "refused"), it.keys().asSequence().toSet())
+        (if (it.isNull("name")) null else it.getString("name")) to it.getBoolean("refused")
+    }
+
     /** Nothing was done, and nothing said. */
     private fun assertUnheard(why: String) =
         assertEquals(why, Triple(emptyList<Any>(), emptyList<Any>(), emptyList<Any>()), Triple(added, browsed, replies))
 
-    @Test fun `the page is told which satellite the phone is, or that it is none`() {
+    @Test fun `the page is told which satellite the phone is, or that it is none, and whether the brain refused it`() {
         say("""{"type": "ready"}""")
-        assertTrue(JSONObject(replies.single()).let { it.has("name") && it.isNull("name") })
+        assertEquals(null to false, told())
         name = "phone-2"
         say("""{"type": "ready"}""")
-        assertEquals("phone-2", JSONObject(replies.last()).getString("name"))
-        assertEquals("phone", JSONObject(replies.last()).getString("type"))
+        assertEquals("phone-2" to false, told())
+        refused = true
+        say("""{"type": "ready"}""")
+        assertEquals("phone-2" to true, told())
+        assertEquals(3, replies.size)
     }
 
     @Test fun `a phone which was added is saved, and the page told its name`() {
-        paired("phone", PASSWORD)
-        assertEquals(listOf("phone" to PASSWORD), added)
-        // The name it has been given, as the rest of the app may not know it for a moment yet.
-        assertEquals("phone", JSONObject(replies.single()).getString("name"))
+        name = "phone"
+        refused = true
+        paired("phone-2", PASSWORD)
+        assertEquals(listOf("phone-2" to PASSWORD), added)
+        // The name it has been given, which nobody has refused, as the rest of the app may not know it for a moment yet.
+        assertEquals("phone-2" to false, told())
+        assertEquals(1, replies.size)
     }
 
     @Test fun `one which couldn't be saved is still what it was, and nothing says its password`() {
         saves = false
         name = "hall"
+        refused = true
         paired("phone", PASSWORD)
-        assertEquals("hall", JSONObject(replies.single()).getString("name"))
+        assertEquals("hall" to true, told())
         assertFalse(replies.single().contains(PASSWORD))
         // The brain has given that one another password by now, so the phone is it no more, or the page would
         // take its own name for word that all is well.
         paired("hall", PASSWORD)
-        assertTrue(JSONObject(replies.last()).isNull("name"))
+        assertEquals(null to false, told())
     }
 
     @Test fun `nothing is heard from another page, wherever it got itself shown`() {
@@ -164,14 +180,24 @@ class PageBridgeTest {
     @Test fun `the page's address can be typed as a browser has it, or without all that is round the name`() {
         for (typed in listOf("https://nova.example.ts.net", "https://nova.example.ts.net/",
             "https://nova.example.ts.net/#approvals", "nova.example.ts.net", " Nova.example.ts.net ",
-            "HTTPS://nova.example.ts.net", "http://nova.example.ts.net/")) {
-            assertEquals(typed, "https://nova.example.ts.net", typedAddress(typed))
+            "HTTPS://nova.example.ts.net", "http://nova.example.ts.net/", "https://nova.example.ts.net:8443/",
+            // As the settings page itself shows the brain's address, for a computer to be given.
+            "nova.example.ts.net:10400", "https://nova.example.ts.net?a=b", "nova.example.ts.net#approvals")) {
+            assertEquals(typed, "https://nova.example.ts.net", pageAddress(machineName(typed)))
         }
         for (typed in listOf("", "nova", "https://", "https://evil.example/nova.example.ts.net",
             "https://nova.example.ts.net@evil.example", "https://evil.example/https://nova.example.ts.net",
-            "javascript://nova.example.ts.net", "https://nova.example.ts.net:8443/")) {
-            assertNull(typed, typedAddress(typed))
+            "https://nova.example.ts.net:443@evil.example", "https://evil.example?nova.example.ts.net",
+            "https://evil.example\\nova.example.ts.net", "javascript://nova.example.ts.net", ":10400")) {
+            assertNull(typed, pageAddress(machineName(typed)))
         }
+    }
+
+    @Test fun `a machine's name alone is looked for without all that is typed round it, and an empty box has none`() {
+        for (typed in listOf("nova", " nova ", "https://nova/", "http://nova", "nova:10400", "https://nova:8443/#approvals")) {
+            assertEquals(typed, "nova", machineName(typed))
+        }
+        for (typed in listOf("", "  ", "https://", "https:///", ":10400")) assertEquals(typed, "", machineName(typed))
     }
 
     /** The [tag]s in a file of the app's, each by its attributes. */

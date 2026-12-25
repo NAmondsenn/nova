@@ -88,8 +88,8 @@ class SettingsActivity : Activity() {
             finish()
             return
         }
-        bridge = PageBridge(origin, known = { app.switchboard.name }, add = { name, password, done -> add(host, name, password, done) },
-            browse = { openOutside(this, it) })
+        bridge = PageBridge(origin, known = { app.switchboard.name }, refused = { app.switchboard.stranger },
+            add = { name, password, done -> add(host, name, password, done) }, browse = { openOutside(this, it) })
         page = makePage()
         cover = makeCover()
         setContentView(FrameLayout(this).apply {

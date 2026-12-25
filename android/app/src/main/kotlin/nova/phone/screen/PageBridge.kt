@@ -22,9 +22,8 @@ private val SECTION = Regex("/(?:#[a-z-]+)?")
 fun pageAddress(canonical: String): String? =
     canonical.lowercase().let { if (TAILNET_NAME.matches(it)) "https://$it" else null }
 
-/** The same from an address as someone types it, or copies it from a browser. */
-fun typedAddress(typed: String): String? =
-    pageAddress(typed.trim().replace(Regex("^https?://", RegexOption.IGNORE_CASE), "").substringBefore('/'))
+/** The name of the machine in an address as someone types it, or copies it, which may be of nothing but the name. */
+fun machineName(typed: String) = typed.trim()
 
 /** Whether an address which doesn't belong in the app is one to open in the phone's browser, rather than nowhere. */
 fun forBrowser(address: String) = address.startsWith("https://")
@@ -48,6 +47,7 @@ fun forBrowser(address: String) = address.startsWith("https://")
 class PageBridge(
     private val origin: String,
     private val known: () -> String?,
+    private val refused: () -> Boolean,
     private val add: (name: String, password: String, done: (Boolean) -> Unit) -> Unit,
     private val browse: (String) -> Unit,
 ) {

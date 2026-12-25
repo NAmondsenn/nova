@@ -72,7 +72,7 @@ class MainActivity : Activity() {
      * [typed] address, if there is one.
      */
     private fun connect(name: String, typed: String) {
-        val known = typedAddress(typed.ifBlank { name })
+        val known = pageAddress(machineName(typed.ifBlank { name }))
         when {
             known != null -> startActivity(settingsAt(this, known))
             typed.isNotBlank() -> stage.welcome.wrongAddress()

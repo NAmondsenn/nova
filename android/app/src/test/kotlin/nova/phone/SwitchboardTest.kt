@@ -522,6 +522,39 @@ class SwitchboardTest {
         assertEquals("phone-2", switchboard.name)
     }
 
+    @Test fun `whether the brain refused the phone is there for the settings page, until it is let in or added again`() {
+        use(ACCOUNT)
+        front()
+        line.says(LinkState.CONNECTING)
+        // The brain hasn't answered yet, which is nothing against the phone.
+        assertFalse(switchboard.stranger)
+        for (why in listOf(LinkState.WRONG_PASSWORD, LinkState.UNKNOWN_NAME)) {
+            line.says(why)
+            assertTrue("$why", switchboard.stranger)
+            // As the user goes to the settings it is tried again, and there may be no link for a while.
+            line.says(LinkState.CONNECTING)
+            line.says(LinkState.NO_ANSWER)
+            front(false)
+            pass(AFTER)
+            front()
+            line.says(LinkState.CONNECTING)
+            assertTrue("$why", switchboard.stranger)
+            connect()
+            assertFalse("$why", switchboard.stranger)
+            // One which was let in is no stranger once the connection is gone, either.
+            lose()
+            assertFalse("$why", switchboard.stranger)
+        }
+        line.says(LinkState.UNKNOWN_NAME)
+        use(Account("brain.example", "phone-2", "another password"))
+        assertFalse(switchboard.stranger)
+        // Nor does what was said of the last account count against it.
+        line.says(LinkState.CONNECTING)
+        assertFalse(switchboard.stranger)
+        line.says(LinkState.WRONG_PASSWORD)
+        assertTrue(switchboard.stranger)
+    }
+
     @Test fun `an account which can't be read is read again as the app comes to the front`() {
         load = { throw KeyStoreException("Busy") }
         front()
