@@ -1459,9 +1459,19 @@ def test_asking_to_make_a_plan_starts_one(phrase):
     assert not ClockWords.looks_like_dismissal(phrase)
 
 
-def test_asking_to_make_a_plan_in_one_here_already_is_claudes():
-    # Who can offer to write it up or think harder, where the tool would only say "Go ahead." again.
+@pytest.mark.parametrize("phrase", PLAN_PHRASES)
+def test_asking_to_make_a_plan_in_one_here_already_writes_it_up(phrase):
+    # Left to Claude, it was talked about and never written, though asked for twice (his phone, 25 Dec).
+    assert _talk(phrase.capitalize() + ".", on_at="pc", plans_ready=lambda: True) == [Action("write_up_plan")]
+
+
+def test_asking_to_make_a_plan_in_one_here_is_claudes_with_plans_off():
+    # Who can still talk it through, where the tool would only say that plans are off.
+    assert _talk("Let's make a plan.", on_at="pc", plans_ready=lambda: False) is None
     assert _talk("Let's make a plan.", on_at="pc") is None
+
+
+def test_a_plan_phrase_with_a_conversation_on_elsewhere_says_so():
     # On elsewhere, the tool says where it's on, as for any start phrase.
     assert _talk("Let's make a plan.", on_at="bedroom") == [Action("start_plan")]
     assert _talk("Let's talk.", on_at="pc") == [Action("start_conversation")]
