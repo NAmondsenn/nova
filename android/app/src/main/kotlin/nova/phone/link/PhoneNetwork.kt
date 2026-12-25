@@ -8,6 +8,7 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.UnknownHostException
 
 /** Where the brain listens for satellites. */
 private const val PORT = 10400
@@ -32,6 +33,22 @@ fun dial(host: String): Socket {
         }
     }
     throw why
+}
+
+/**
+ * The full name of the machine which goes by [host], or null if it can't be found. That is only asked over
+ * a VPN, which Tailscale is to the phone: any WiFi can say that "nova" is a machine of its own choosing, and
+ * the app would then open that one's page and trust it with the microphone. Not for Android's main thread.
+ */
+fun fullName(context: Context, host: String): String? {
+    val networks = context.getSystemService(ConnectivityManager::class.java)
+    val used = networks.getNetworkCapabilities(networks.activeNetwork)
+    if (used?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true) return null
+    return try {
+        InetAddress.getByName(host).canonicalHostName
+    } catch (e: UnknownHostException) {
+        null
+    }
 }
 
 /** What can carry a network. The signal's strength and the like change far more often, and are of no interest. */

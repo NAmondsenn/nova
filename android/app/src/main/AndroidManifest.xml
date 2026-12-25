@@ -22,14 +22,22 @@
     <application android:name=".NovaApp" android:label="Nova" android:icon="@mipmap/icon" android:theme="@style/Nova"
         android:allowBackup="false" android:dataExtractionRules="@xml/extraction_rules">
         <!-- Opened from a notification, the screen which is there comes back. Turned or resized it isn't made
-             anew, so that the orb goes on as it was. -->
+             anew, so that the orb goes on as it was. The keyboard is only there once a box is pressed. -->
         <activity android:name=".screen.MainActivity" android:exported="true" android:launchMode="singleTop"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout">
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
+            android:windowSoftInputMode="stateHidden|adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Only the app itself can open it, as whoever does says where the page is. Turned, or as a keyboard comes
+             or the phone goes dark, it isn't made anew either: the page would be loaded again, and lose what is
+             typed in it. On Android 15 the screen only hears of the back key if that is asked for here. -->
+        <activity android:name=".screen.SettingsActivity" android:exported="false" android:label="Settings"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode"
+            android:windowSoftInputMode="adjustResize" android:enableOnBackInvokedCallback="true" />
 
         <service android:name=".talk.TalkService" android:exported="false" android:foregroundServiceType="microphone" />
         <receiver android:name=".talk.TalkReceiver" android:exported="false" />

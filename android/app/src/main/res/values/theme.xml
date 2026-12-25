@@ -6,6 +6,8 @@
         <item name="android:windowBackground">@android:color/black</item>
         <item name="android:windowSplashScreenBackground">@android:color/black</item>
         <item name="android:windowSplashScreenBehavior">icon_preferred</item>
+        <!-- What Android draws itself in the app is the page's gold: a question's buttons, and the mark in a box. -->
+        <item name="android:colorAccent">#f3d6a0</item>
         <!-- Or Android puts a grey of its own behind the three buttons, on phones which have them. -->
         <item name="android:enforceNavigationBarContrast">false</item>
     </style>

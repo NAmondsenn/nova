@@ -32,6 +32,9 @@ android {
 }
 
 dependencies {
+    // For the settings page inside the app: with it a message from the page says which address and which frame
+    // it is from, and only the address named hears of the app at all. Android's own way tells neither.
+    implementation("androidx.webkit:webkit:1.18.0")
     testImplementation("junit:junit:4.13.2")
     // The tests run on a computer, where Android's own JSON is only an empty shell.
     testImplementation("org.json:json:20261213")

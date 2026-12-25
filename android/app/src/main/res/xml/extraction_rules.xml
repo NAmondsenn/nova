@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Nothing goes to another phone, which allowBackup by itself doesn't see to: the password is sealed
-     with a key which stays here, and that phone would ring this one's alarms. -->
+     with a key which stays here, and that phone would ring this one's alarms. What the settings page's
+     window keeps is under the root, which by itself leaves out the other three. -->
 <data-extraction-rules>
     <device-transfer>
         <exclude domain="root" path="." />
         <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
     </device-transfer>
 </data-extraction-rules>

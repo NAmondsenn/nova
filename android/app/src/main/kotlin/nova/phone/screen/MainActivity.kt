@@ -3,16 +3,23 @@ package nova.phone.screen
 import android.Manifest
 import android.app.Activity
 import android.app.PendingIntent
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import nova.phone.Added
 import nova.phone.NovaApp
+import nova.phone.link.fullName
+import nova.phone.onGitHub
+import kotlin.concurrent.thread
 
-/** The app's one screen, which shows what the switchboard says and passes on the taps. [Stage] has its look. */
+/**
+ * The app's first screen, which shows what the switchboard says and passes on the taps. [Stage] has its look.
+ * Until the phone has been added it asks where Nova is instead, and opens the settings page there, which can
+ * add it.
+ */
 class MainActivity : Activity() {
     private val switchboard get() = (application as NovaApp).switchboard
     private lateinit var stage: Stage
@@ -20,17 +27,25 @@ class MainActivity : Activity() {
     // One of its own, so that it can tell whether the switchboard still has it.
     private val redraw = { runOnUiThread { draw() } }
 
+    // Whether to ask where Nova is though the phone has been added, as its account can't be read. That is over
+    // once the screen is next opened, by when it may have been.
+    private var asking = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         stage = Stage(this)
         stage.orb.setOnClickListener { switchboard.tap { refused -> runOnUiThread { ask(refused) } } }
-        stage.newer.setOnClickListener { switchboard.look.newer?.let(::fetch) }
+        // The browser downloads it, for the user to install.
+        stage.newer.setOnClickListener { switchboard.look.newer?.takeIf(::onGitHub)?.let { openOutside(this, it) } }
+        stage.gear.setOnClickListener { openSettings() }
+        stage.welcome.onConnect = ::connect
         setContentView(stage)
     }
 
     override fun onStart() {
         super.onStart()
         switchboard.onLook = redraw
+        asking = false
         draw()
     }
 
@@ -40,14 +55,41 @@ class MainActivity : Activity() {
         if (switchboard.onLook === redraw) switchboard.onLook = {}
     }
 
-    private fun draw() = stage.show(switchboard.look)
+    private fun draw() = stage.show(switchboard.look, first = asking || switchboard.added == Added.NO)
 
-    /** Opens a newer app's address in the browser, which downloads it for the user to install. */
-    private fun fetch(address: String) {
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address)))
-        } catch (e: ActivityNotFoundException) {
-            // A phone with no browser has nothing to fetch it with, and the settings page has the same link.
+    private fun openSettings() {
+        val address = switchboard.address?.let(::pageAddress)
+        if (address != null) {
+            startActivity(settingsAt(this, address))
+        } else {
+            asking = true
+            draw()
+        }
+    }
+
+    /**
+     * Opens the settings page of the brain which goes by [name], such as "nova", or at the page's own
+     * [typed] address, if there is one.
+     */
+    private fun connect(name: String, typed: String) {
+        val known = typedAddress(typed.ifBlank { name })
+        when {
+            known != null -> startActivity(settingsAt(this, known))
+            typed.isNotBlank() -> stage.welcome.wrongAddress()
+            else -> {
+                stage.welcome.looking()
+                thread(name = "look") {
+                    val found = fullName(this, name.trim())?.let(::pageAddress)
+                    runOnUiThread { if (!isDestroyed) looked(found) }
+                }
+            }
+        }
+    }
+
+    private fun looked(found: String?) {
+        if (found == null) stage.welcome.notFound() else {
+            stage.welcome.ready()
+            startActivity(settingsAt(this, found))
         }
     }
 
