@@ -1487,8 +1487,19 @@ const PASSWORD_GOES = {
     again: "run Nova's installer again there (`bash scripts/mac/setup.sh`), answer `n` when it asks whether to keep its "
       + "password, and paste it in",
   },
+  // A phone has no box for it: its app has Nova make it another, and saves that itself. The button there has
+  // its machine name, which goes in place of NAME.
+  phone: {
+    again: "open Nova's settings on it and press “Use NAME again”",
+    besides: "The password shown isn't needed for that.",
+  },
 };
 PASSWORD_GOES.linux = PASSWORD_GOES.pi;
+
+// What is said after "until you ", to the end, of a satellite by its machine name and where its password goes.
+function untilYou(goes, name) {
+  return `${goes.again.replace("NAME", name)}.${goes.besides ? ` ${goes.besides}` : ""}`;
+}
 
 // Under a password just made by adding a satellite, whose kind of machine isn't known yet: every kind's
 // set-up asks for it, and Set-up has each kind's steps.
@@ -1807,7 +1818,7 @@ function newPassword(satellite) {
   renewing = name;
   document.getElementById("renew-about").replaceChildren(...(goes
     ? withCode(`Give ${spoken} a new password? It is shown next, and Nova stops answering on ${spoken} until you `
-               + `${goes.again}.`)
+               + untilYou(goes, name))
     : [`Give ${spoken} a new password? It is shown next, and Nova stops answering on ${spoken} until it has it.`]));
   document.getElementById("renew-label").textContent = `Type ${name} to go ahead`;
   const field = document.getElementById("renew-name");
@@ -1847,7 +1858,7 @@ async function giveNewPassword() {
   passwordComing = true;
   try {
     const result = await change("/api/satellites/password", { name });
-    if (result.success && result.password) showPassword(spoken, result.password, false, machine);
+    if (result.success && result.password) showPassword(spoken, result.password, false, machine, name);
   } finally {
     passwordComing = false;
   }
@@ -1885,8 +1896,9 @@ async function removeSatellite(shown) {
 // keeps - and closing the panel takes it off the page. One just added is named by its
 // machine name, as it was typed, which is all that is known of it - so where its password
 // goes is said for each kind of machine; one given a new password is named as it is said,
-// with where it goes on the kind of machine it is (`machine`), if the brain knows.
-function showPassword(name, password, added, machine) {
+// with where it goes on the kind of machine it is (`machine`), if the brain knows, by its
+// machine name (`called`).
+function showPassword(name, password, added, machine, called) {
   closeRenew();
   document.getElementById("password-about").textContent = added
     ? `The password for ${name}, shown only this once:`
@@ -1895,7 +1907,7 @@ function showPassword(name, password, added, machine) {
   const goes = PASSWORD_GOES[machine];
   let how;
   if (added) how = [PASSWORD_FIRST];
-  else if (goes) how = withCode(`Nova stops answering on ${name} until you ${goes.again}.`);
+  else if (goes) how = withCode(`Nova stops answering on ${name} until you ${untilYou(goes, called)}`);
   else how = [`Nova stops answering on ${name} until it has this password.`, element("br"), ...passwordGoesByKind()];
   document.getElementById("password-how").replaceChildren(...how);
   // Only one just added has steps still to do.
