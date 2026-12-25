@@ -26,7 +26,7 @@ from voice_assistant.actions import (CONVERSATION_ENDED, LET_ME_THINK, Action, A
 from voice_assistant.article import TELL_ME_MORE
 from voice_assistant.clock_ringing import Where, heard_in
 from voice_assistant.devices import told_claude
-from voice_assistant.intents import told_to_end, told_to_pause, told_to_stop
+from voice_assistant.intents import told_to_end, told_to_pause, told_to_stop, wants_a_plan
 from voice_assistant.journeys import LEAVE_REMINDER_SET
 from voice_assistant.journeys import told_claude as journey_told_claude
 from voice_assistant.logging_setup import TRANSCRIPT
@@ -82,6 +82,10 @@ DECLINED = {"no", "nope", "nah", "no thanks", "no thank you", "don't", "dont", "
 # nothing else in its history says the reply was stopped part way, so it might build on words never heard.
 TALKED_OVER_NOTE = ("The user began speaking before your last reply had finished, so they may not have heard "
                     "the end of it.")
+
+# And with a message which asks for a plan in an open conversation - see Conversation._ask_claude.
+PLAN_ASKED_NOTE = ("The user is asking for a plan, and from now on this conversation is being written up as one. "
+                   "Tell them in a few words that you'll write it up as you go, and answer what they said.")
 
 # The tools of an open conversation's own phrases, whose local rules are matched even in the
 # answer to a question while one is on - as at any other turn of it, where "that's all" ends it,
@@ -660,6 +664,15 @@ class Conversation:
         # the same executor's, at the same time, so none is ever run as an action.
         self.llm.tools = self.actions.tool_schemas()
         self.llm.read_tools = set(self.actions.read_tools())
+        # A plan asked for in a conversation is written up from here on, whatever words it was asked in: left to
+        # Claude, it was only talked about. The tool is offered just where one can be and isn't yet, and is kept
+        # back now, as calling it would leave what they said unanswered.
+        wants_plan = not in_routine and wants_a_plan(text)
+        offered = [tool for tool in self.llm.tools if tool["name"] != "write_up_plan"]
+        writes_plan = wants_plan and len(offered) < len(self.llm.tools)
+        if writes_plan:
+            self.llm.tools = offered
+            self.llm.note(PLAN_ASKED_NOTE)
         # Read once, as the request is built, so what Claude is told plays is what decides
         # whether its not_for_me counts - a film which stops while it thinks changes neither.
         # Nothing for a press, which no film can make, so it's never dropped as one.
@@ -687,6 +700,15 @@ class Conversation:
                                         device=self.here() if self.here and not in_routine else None,
                                         quiet=in_routine, progress=self.progress)
         self.progress()
+        if writes_plan:
+            if result.get("success") and not result.get("not_for_me"):
+                self.actions.execute(Action("write_up_plan"))
+            else:
+                self.llm.unnote(PLAN_ASKED_NOTE)
+        elif wants_plan and result.get("actions"):
+            # A conversation Claude starts for one is written up from its start, as one his plan phrases start is.
+            result = {**result, "actions": [Action("start_plan") if action.tool == "start_conversation" else action
+                                            for action in result["actions"]]}
         if result.get("success") and any(news_read):
             result = {**result, "news": True}
         if result.get("success") and any(helper_read):

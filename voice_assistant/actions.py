@@ -2980,7 +2980,7 @@ class ActionExecutor:
         before = self.conversation.number_at(self.satellite)
         result = self.start_conversation()
         number = self.conversation.number_at(self.satellite)
-        # Only the one just started: in one on here already his plan phrases run write_up_plan instead.
+        # Only the one just started: one on here already is marked by Conversation, as it asks Claude.
         if not result.ok or number is None or number == before or self.plans is None:
             return result
         # Plans off or not set up: started anyway, with no claim of writing.

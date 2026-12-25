@@ -19,8 +19,8 @@ from voice_assistant.approvals import pending_said
 from voice_assistant.article import GIVE_ME_A_MINUTE, ON_ITS_WAY as ARTICLE_ON_ITS_WAY, TELL_ME_MORE
 from voice_assistant.choices import ChoiceStore
 from voice_assistant.clock import Clock
-from voice_assistant.conversation import (CONVERSATION_TOOLS, LIGHTS_TIMEOUT, NOTHING_RINGING, TALKED_OVER_NOTE,
-                                          Conversation, Reply)
+from voice_assistant.conversation import (CONVERSATION_TOOLS, LIGHTS_TIMEOUT, NOTHING_RINGING, PLAN_ASKED_NOTE,
+                                          TALKED_OVER_NOTE, Conversation, Reply)
 from voice_assistant.downloads import NOT_SET_UP, ON_ITS_WAY, Downloads
 from voice_assistant.google_calendar import Removal
 from voice_assistant.ha_registry import Entry, Snapshot
@@ -2648,16 +2648,55 @@ def test_write_up_plan_is_taken_locally_in_a_conversation_even_as_an_answer():
     assert actions.run == ["write_up_plan"] and llm.asked == []
 
 
-def test_asking_to_make_a_plan_in_a_conversation_is_taken_even_as_an_answer():
-    # Said on 25 Dec to "Is there anything I can help you with today?", and only talked about.
-    talk = OpenConversation(lambda: {"enabled": True})
-    talk.start("pc")
-    llm = FakeLLM()
+class PlanningActions(FakeActions):
+    """In a conversation with plans on, so writing one up is offered."""
+
+    def tool_schemas(self):
+        return [{"name": "save_note"}, {"name": "write_up_plan"}]
+
+
+def test_a_plan_asked_for_in_a_conversation_is_written_up_and_still_answered():
+    # On 25 Dec it was asked for in four ways, and only ever talked about.
+    llm = FakeLLM(_answer("I'll write it up as we go. What's it for?"), _answer("How many?"))
+    actions = PlanningActions()
+    conversation = _conversation(llm=llm, actions=actions, conversing=lambda: True)
+    reply = conversation.handle("Oh, I just wanna make a plan", follow_up=True)
+    assert reply.say == "I'll write it up as we go. What's it for?"
+    assert actions.run == ["write_up_plan"]
+    # Claude is told, and has no tool for it, as calling one would leave what he said unanswered.
+    assert llm.notes == [PLAN_ASKED_NOTE]
+    assert [tool["name"] for tool in llm.offered[0][0]] == ["save_note"]
+    # What he says next is only answered.
+    conversation.start()
+    conversation.handle("Shelves for the garage", follow_up=True)
+    assert actions.run == ["write_up_plan"] and "write_up_plan" in [tool["name"] for tool in llm.offered[1][0]]
+
+
+@pytest.mark.parametrize("answer", [{**_answer(""), "not_for_me": True}, {**_answer("I can't."), "success": False}])
+def test_a_plan_asked_for_by_a_film_or_with_claude_away_is_not_written_up(answer):
+    llm = FakeLLM(answer)
+    actions = PlanningActions()
+    conversation = _conversation(llm=llm, actions=actions, conversing=lambda: True, playing=lambda: ["A film"])
+    conversation.handle("We need to make a plan")
+    # Nor is Claude told so with the next thing said.
+    assert actions.run == [] and llm.notes == []
+
+
+def test_a_plan_asked_for_where_none_can_be_written_up_is_only_answered():
+    # Out of a conversation, with plans off, or with one being written up already, the tool isn't offered.
+    llm = FakeLLM(_answer("What's it for?"))
     actions = FakeActions()
-    conversation = _conversation(intents=LocalIntents(conversation=talk, satellite="pc", plans_ready=lambda: True),
-                                 llm=llm, actions=actions, conversing=lambda: True)
-    conversation.handle("I wanna make a plan", follow_up=True)
-    assert actions.run == ["write_up_plan"] and llm.asked == []
+    _conversation(llm=llm, actions=actions, conversing=lambda: True).handle("I just wanna make a plan")
+    assert actions.run == [] and llm.notes == []
+
+
+def test_a_conversation_claude_starts_for_a_plan_is_written_up_from_the_start():
+    # "I want to make a plan. Oh yeah" on 25 Dec: started by Claude, with nothing written.
+    start = Action("start_conversation", {}, from_model=True)
+    for said, run in [("I want to make a plan. Oh yeah", "start_plan"), ("Can we chat?", "start_conversation")]:
+        actions = FakeActions({run: ActionResult(True, "Go ahead.")})
+        reply = _conversation(llm=FakeLLM(_answer("Okay.", start)), actions=actions).handle(said)
+        assert actions.run == [run] and reply.say == "Go ahead."
 
 
 def test_list_plans_is_taken_locally_as_the_answer_to_a_question_in_a_conversation():

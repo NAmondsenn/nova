@@ -113,6 +113,14 @@ MOVE_WHERE = r"(?P<where>[a-z0-9']+(?: [a-z0-9']+){0,3})"
 # ordinary request on 30 Nov, Claude only offered to start one, and the yes was left unanswered.
 PLAN_START = (r"(?:(?:can|could|shall) we |let'?s |i (?:want to|wanna|would like to) |i'd like to |help me )?"
               r"make a plan|let'?s plan(?: something)?")
+# And asking for one among other words, as it's mostly said: "Oh, I just wanna make a plan", "can we make a plan, I
+# need to clear the garage" - see wants_a_plan. Never "the plan", which is one already talked of.
+PLAN_ASKED = (r"\b(?:(?:make|write|start|create|do|need|want|come up with|put together|work on) (?:me |us |up )?"
+              r"(?:a|an|another|my|our|this|that|some) (?:[a-z0-9']+ ){0,2}plan"
+              r"|(?:let's|let us|can we|could we|shall we|help me|wanna|want to|gonna|going to|need to|like to) (?:just )?plan"
+              r"|let's (?:[a-z0-9']+ ){1,4}planning)\b")
+# Unless it's being turned down, just before or by its first word.
+PLAN_NOT_ASKED = r"\b(?:don't|do not|didn't|did not|not|never|without|stop|cancel|delete|forget)(?: [a-z0-9']+){0,3}$"
 START_CONVERSATION = (r"let's talk|let's have a conversation|conversation mode|start conversation mode|"
                       r"start a conversation")
 # "I said that's all" and "let's stop planning for now" were answered by Claude on 30 Nov and the conversation
@@ -387,6 +395,19 @@ def told_to_stop(text: str) -> bool:
     """
     request = re.sub(POLITE_END, "", re.sub(POLITE_START, "", _tidied(text))).strip()
     return re.fullmatch(STOP_CONVERSATION, request) is not None
+
+
+def wants_a_plan(text: str) -> bool:
+    """
+    Args:
+        text: What the user said.
+
+    Returns:
+        Whether a plan is asked for anywhere in it - PLAN_ASKED, as the rules see it - and not turned down.
+    """
+    said = _tidied(text)
+    asked = re.search(PLAN_ASKED, said)
+    return bool(asked) and " stop " not in f" {asked[0]} " and not re.search(PLAN_NOT_ASKED, said[:asked.start()].strip())
 
 
 def told_to_pause(text: str) -> bool:
@@ -835,12 +856,9 @@ class LocalIntents:
         # Not while conversations are switched off, nor without one to start, as for any start phrase.
         if self.conversation is None or not self.conversation.enabled:
             return None
-        # In one here already there is nothing to start, only to write up: left to Claude, a plan asked for twice
-        # was talked about and not written. With plans off it is Claude's, who can still talk it through.
+        # In one here already it's Claude's, who can offer the write-up or think harder, not "Go ahead." again.
         if self.conversation.on_at(self.satellite):
-            if self.plans_ready is None or not self.plans_ready():
-                return None
-            return self._result("Okay.", [Action("write_up_plan")])
+            return None
         # Written up from the start, as if he'd said "write that up" - see ActionExecutor.start_plan.
         return self._result("Okay.", [Action("start_plan")])
 

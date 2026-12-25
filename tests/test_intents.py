@@ -14,7 +14,7 @@ from voice_assistant import intents as intents_module
 from voice_assistant.actions import Action
 from voice_assistant.clock_words import ClockWords
 from voice_assistant.computers import ComputerHooks, Computers
-from voice_assistant.intents import LocalIntents, calendar_days, told_to_end, told_to_stop
+from voice_assistant.intents import LocalIntents, calendar_days, told_to_end, told_to_stop, wants_a_plan
 from voice_assistant.open_conversation import OpenConversation
 from voice_assistant.satellite_names import matching
 
@@ -1459,19 +1459,9 @@ def test_asking_to_make_a_plan_starts_one(phrase):
     assert not ClockWords.looks_like_dismissal(phrase)
 
 
-@pytest.mark.parametrize("phrase", PLAN_PHRASES)
-def test_asking_to_make_a_plan_in_one_here_already_writes_it_up(phrase):
-    # Left to Claude, it was talked about and never written, though asked for twice (his phone, 25 Dec).
-    assert _talk(phrase.capitalize() + ".", on_at="pc", plans_ready=lambda: True) == [Action("write_up_plan")]
-
-
-def test_asking_to_make_a_plan_in_one_here_is_claudes_with_plans_off():
-    # Who can still talk it through, where the tool would only say that plans are off.
-    assert _talk("Let's make a plan.", on_at="pc", plans_ready=lambda: False) is None
+def test_asking_to_make_a_plan_in_one_here_already_is_claudes():
+    # Who can offer to write it up or think harder, where the tool would only say "Go ahead." again.
     assert _talk("Let's make a plan.", on_at="pc") is None
-
-
-def test_a_plan_phrase_with_a_conversation_on_elsewhere_says_so():
     # On elsewhere, the tool says where it's on, as for any start phrase.
     assert _talk("Let's make a plan.", on_at="bedroom") == [Action("start_plan")]
     assert _talk("Let's talk.", on_at="pc") == [Action("start_conversation")]
@@ -1481,6 +1471,25 @@ def test_a_plan_phrase_with_a_conversation_on_elsewhere_says_so():
                                   "Help me plan a trip to Edinburgh.", "I want to make a planter."])
 def test_a_plan_asked_for_in_more_words_is_still_claudes(text):
     assert _talk(text) is None
+
+
+@pytest.mark.parametrize("text", PLAN_PHRASES + [
+    # As he said them on 25 Dec, the first with what else was heard, none of them written up.
+    "I want to make a plan. Oh yeah", "Oh, I just wanna make a plan",
+    "Okay, can we make a plan I need to destroy one thousand apples",
+    "The yeah you can we're gonna plan it in my in my plans", "Someone in particular, but let's get more to the planning",
+    "Let's plan the trip to Leeds.", "Make a plan for Saturday.", "Help me plan a trip to Edinburgh.",
+    "I need a revision plan", "Can you write me a plan for the garage?", "Let's start planning"])
+def test_asking_for_a_plan_is_known_in_any_words(text):
+    assert wants_a_plan(text)
+
+
+@pytest.mark.parametrize("text", [
+    "I don't want to make a plan", "Don't make a plan of this", "Stop planning", "Let's stop planning for now",
+    "What plans do I have?", "What's the plan?", "The plan is to sink twelve boats", "Cancel the plan",
+    "I want to make a planter.", "I plan to go out later", "Delete my plan", "Do you want to go to the shops?", ""])
+def test_other_talk_of_plans_isnt_asking_for_one(text):
+    assert not wants_a_plan(text)
 
 
 def test_the_other_plan_requests_go_where_they_did():
