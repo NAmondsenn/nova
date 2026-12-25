@@ -209,6 +209,8 @@ function page({ state = { ...STATE, settings: SETTINGS }, saved = { success: tru
   const answer = (body) => ({ ok: true, status: 200, json: async () => body, text: async () => "" });
   // Each reload the page asks for, with how many listeners would ask before leaving as it does.
   const reloads = [];
+  // How many times the page asked what it may do, and whether it needs a login.
+  let looks = 0;
   const context = vm.createContext({
     document,
     window,
@@ -226,6 +228,7 @@ function page({ state = { ...STATE, settings: SETTINGS }, saved = { success: tru
       }
     },
     async fetch(path, options) {
+      if (path === "/api/login-state") looks += 1;
       if (path === "/api/login-state") return answer({ route: "direct", logged_in: true, password_set: true, page: "one" });
       if (path === "/api/state") return answer(answers.state);
       if (path === "/api/logout") return answer({ success: true, message: "Logged out." });
@@ -247,6 +250,7 @@ function page({ state = { ...STATE, settings: SETTINGS }, saved = { success: tru
     answers,
     posted,
     reloads,
+    looks: () => looks,
     block: (id) => blocks.get(id),
     // The headings in a block, as one string.
     headings: (id) => descendants(blocks.get(id)).filter((one) => one.tag === "h3").map((one) => one.textContent).join(","),
@@ -724,6 +728,28 @@ test("the page has a block as the last of each section which holds settings, and
   for (const id of ["unsaved", "save-settings", "restart-now"]) {
     assert.equal(HTML.indexOf(`id="${id}"`) > form, true, id);
   }
+});
+
+test("letting the password address do everything needs his OK, and stopping it doesn't", async () => {
+  const shown = page();
+  await arrived(shown);
+  const box = (checked, saved) => ({ name: "settings_page.proxy_everything", type: "checkbox", checked, value: "on", dataset: { saved } });
+  const needs = shown.context.needsOk;
+  assert.equal(needs(box(true, "false")), true);
+  assert.equal(needs(box(false, "true")), false);
+  assert.equal(needs(box(true, "true")), false);
+  assert.equal(needs({ ...box(true, "false"), name: "wrapped.enabled" }), false);
+});
+
+test("a save of what the password address may do asks Nova again what this page may do, before it's drawn", async () => {
+  const shown = page({ state: { ...STATE, settings: [yesNo("settings_page.proxy_everything", true), ...SETTINGS] } });
+  await arrived(shown);
+  // The look just before had asked, which an ordinary look straight after doesn't do again.
+  await shown.context.checkLogin();
+  const before = shown.looks();
+  shown.typed("settings_page.proxy_everything", false);
+  await shown.submit();
+  assert.equal(shown.looks(), before + 1);
 });
 
 test("raising a helper limit needs his OK as raising an approval does, and lowering one doesn't", async () => {

@@ -5400,10 +5400,13 @@ function followSaveBar() {
 
 // Whether a changed setting needs his OK before Nova saves it: raising an approval setting or one of the
 // helper's two spending limits, which loosens what each is held to, lowering the rate those limits are turned into
-// dollars at with a helper set up, which does the same, or changing where the phone's approvals go.
+// dollars at with a helper set up, which does the same, letting the password address do everything, which opens
+// all of it to a password, or changing where the phone's approvals go.
 // The same ones voice_assistant/settings_page.py asks for (_approve_raises).
 const HELPER_LIMITS = ["helper.job_limit", "helper.day_limit"];
+const PROXY_EVERYTHING = "settings_page.proxy_everything";
 function needsOk(input) {
+  if (input.name === PROXY_EVERYTHING) return input.checked && input.dataset.saved !== "true";
   if (input.name === "ntfy.phone" || input.name === "ntfy.url") return true;
   if (input.name === "usage.pounds_per_dollar") {
     return Boolean(helper && helper.set_up) && Number(input.value) < Number(input.dataset.saved);
@@ -5433,6 +5436,8 @@ function setUpSettings() {
       changed.map((input) => [input.name, input.type === "checkbox" ? input.checked : input.value]));
     // Raising a setting which loosens what Nova is held to needs his OK, which the save waits for.
     const raised = changed.some(needsOk);
+    // What this page itself may do is asked again before it's drawn, not taken from the look just before.
+    if (PROXY_EVERYTHING in changes) loginFresh = false;
     // Said once: in the bar, which stays beside Restart Nova, or with what's still unsaved after a failure;
     // in a toast only when the bar goes, everything used straight away.
     const result = await whileAsking(document.getElementById("unsaved"), raised ? checkWords() : null,
