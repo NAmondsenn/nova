@@ -92,6 +92,9 @@ FILES = {"/": ("settings.html", "text/html; charset=utf-8"),
          "/settings.js": ("settings.js", "text/javascript; charset=utf-8"),
          # The list's rules, which never touch the page - loaded before settings.js.
          "/settings_list.js": ("settings_list.js", "text/javascript; charset=utf-8"),
+         # What the page offers in the window of Nova's own app for phones, which never touches the page either -
+         # loaded before settings.js too.
+         "/phone_app.js": ("phone_app.js", "text/javascript; charset=utf-8"),
          # Find music's rules, which never touch the page either - loaded before settings.js too.
          "/music_search.js": ("music_search.js", "text/javascript; charset=utf-8"),
          "/settings.css": ("settings.css", "text/css; charset=utf-8"),
@@ -143,8 +146,8 @@ FILES = {"/": ("settings.html", "text/html; charset=utf-8"),
 # update that it's out of date - see page_version. Not the Wrapped's or the plans': they are
 # read once, as they're opened, and ask for nothing after, so a change to one would only reload
 # a settings page for nothing. The approval page's are, as it asks the brain for the request it shows.
-PAGE_FILES = ("settings.html", "settings_list.js", "music_search.js", "settings.js", "settings.css", "sky.js",
-              "base64url.js", "pounds.js", "approve.html", "approve.js")
+PAGE_FILES = ("settings.html", "settings_list.js", "phone_app.js", "music_search.js", "settings.js", "settings.css",
+              "sky.js", "base64url.js", "pounds.js", "approve.html", "approve.js")
 
 # Sent with every answer: nothing but the page's own files may run in it, no other
 # site may show it in a frame, and nothing is kept in a cache.

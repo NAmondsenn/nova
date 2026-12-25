@@ -758,6 +758,7 @@ async function load() {
   }
   noticeVersion(state.page);
   drawList();
+  askThisPhone();
 }
 
 // Updates
@@ -1908,6 +1909,91 @@ function showPassword(name, password, added, machine) {
 function closePassword() {
   document.getElementById("password-text").textContent = "";
   document.getElementById("password-panel").hidden = true;
+}
+
+// This phone, in Nova's own app
+
+// The app's window alone has window.novaPhone, which it talks to the app by - so in a browser nothing here
+// does anything. The app says which satellite this phone is as often as it's asked, and is given a new
+// one's password straight from Nova's answer: the page never shows it, and keeps it nowhere. What is
+// offered, and the words, are phone_app.js's.
+
+// The name the app says this phone was added by, or null if it hasn't been - and undefined until it has said.
+let thisPhone;
+// Whether the button has been pressed and it isn't yet done: it's off, and the app is asked nothing.
+let phoneBusy = false;
+// The name being added, from when Nova is asked until the app says it has it; and the one it was added by
+// since the page was opened, which it goes on saying while that satellite is there.
+let phoneComing = null;
+let phoneAdded = null;
+
+function tellApp(message) {
+  window.novaPhone.postMessage(JSON.stringify(message));
+}
+
+// Asks the app which satellite this phone is, as the page has just heard from Nova which there are. Its
+// answer is what draws the notice.
+function askThisPhone() {
+  if (window.novaPhone && !phoneBusy) tellApp({ type: "ready" });
+}
+
+function heardFromApp(event) {
+  const name = NovaPhone.heard(event.data);
+  if (name === undefined) return;
+  thisPhone = name;
+  if (phoneComing !== null && !phoneBusy) {
+    if (name === phoneComing) phoneAdded = name;
+    else toast("This phone couldn't save its password, so press it again.", false);
+    phoneComing = null;
+  }
+  showThisPhone();
+}
+
+function showThisPhone() {
+  // Nothing is offered on a guess: not before the app has said, nor while Nova can't read its satellites.
+  const known = thisPhone !== undefined && stateKept && !stateKept.satellites_unreadable;
+  let words = null;
+  if (phoneComing !== null) words = NovaPhone.ADDING;
+  else if (known && phoneAdded !== null && satellites.some((one) => one.name === phoneAdded)) words = NovaPhone.ADDED;
+  else if (known) words = NovaPhone.words(NovaPhone.offer(satellites, thisPhone));
+  document.getElementById("this-phone").hidden = !words;
+  if (!words) return;
+  document.getElementById("this-phone-said").textContent = words.said;
+  const button = document.getElementById("this-phone-go");
+  button.hidden = !words.button;
+  button.textContent = words.button || "";
+  button.disabled = phoneBusy;
+}
+
+// Adds this phone, or gives the satellite it was another password, whichever is offered from what Nova says
+// now rather than from what the button was drawn from: a satellite of that name may have been added since.
+async function addThisPhone() {
+  if (phoneBusy) return;
+  phoneBusy = true;
+  passwordComing = true;
+  phoneAdded = null;
+  showThisPhone();
+  try {
+    await load();
+    if (!stateSaid) {
+      toast("Couldn't reach Nova.", false);
+      return;
+    }
+    const offered = NovaPhone.offer(satellites, thisPhone);
+    if (offered.do === "none") return;
+    if (offered.do === "again" && !confirm(NovaPhone.question(offered.name))) return;
+    phoneComing = offered.name;
+    showThisPhone();
+    // Nova's own words for one which worked are of a password shown, and this one isn't.
+    const result = await change(offered.do === "again" ? "/api/satellites/password" : "/api/satellites/add",
+                                { name: offered.name }, load, CHANGE_WITHIN, (answer) => !answer.success);
+    if (result.success) tellApp({ type: "paired", name: offered.name, password: result.password });
+    else phoneComing = null;
+  } finally {
+    phoneBusy = false;
+    passwordComing = false;
+    showThisPhone();
+  }
 }
 
 // Set-up
@@ -3190,6 +3276,11 @@ async function addPasskey(event) {
     const begun = await whileAsking(button, words, () => send("/api/passkeys/begin", {}, approvalWithin()));
     if (!begun.success) {
       toast(begun.message || "That didn't work.", false);
+  // The window of Nova's own app can't make a passkey, and the phone's browser can.
+  if (window.novaPhone) {
+    tellApp({ type: "browser", path: "/#approvals" });
+    return;
+  }
       return;
     }
     let made;
@@ -5387,6 +5478,10 @@ document.addEventListener("DOMContentLoaded", () => {
   // As a satellite's password: copied from the panel's own text, or selected there.
   const copyKey = document.getElementById("display-key-copy");
   copyKey.addEventListener("click", async () => {
+  if (window.novaPhone) {
+    window.novaPhone.onmessage = heardFromApp;
+    document.getElementById("this-phone-go").addEventListener("click", addThisPhone);
+  }
     const shown = document.getElementById("display-key-text");
     try {
       await navigator.clipboard.writeText(shown.textContent);

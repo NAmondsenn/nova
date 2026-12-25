@@ -2380,6 +2380,7 @@ body.save-bar-shown #unreachable { bottom: calc(var(--save-bar, 84px) + 12px); }
    empty page behind it. */
 .locked .shell,
 .locked .save-form,
+.locked #this-phone,
 .locked #stop,
 .locked .doing,
 .locked #unreachable,

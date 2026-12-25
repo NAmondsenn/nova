@@ -1939,7 +1939,8 @@ def test_the_page_comes_with_its_safety_headers(served):
     assert headers["Cache-Control"] == "no-store" and headers["X-Content-Type-Options"] == "nosniff"
 
 
-@pytest.mark.parametrize("path", ["/settings.js", "/settings_list.js", "/settings.css", "/sky.js", "/base64url.js", "/pounds.js"])
+@pytest.mark.parametrize("path", ["/settings.js", "/settings_list.js", "/phone_app.js", "/settings.css", "/sky.js", "/base64url.js",
+                                  "/pounds.js"])
 def test_the_pages_script_and_style_are_served_with_its_safety_headers(served, path):
     # There's no JavaScript engine to check the script with, so this is what stands in.
     status, headers, body = _ask(served, path)
@@ -2029,6 +2030,15 @@ def test_the_lists_rules_are_served_and_loaded_before_the_pages_script(served):
     assert page.count(b'<script src="settings_list.js" defer></script>') == 1
     assert page.index(b'src="settings_list.js"') < page.index(b'src="settings.js"')
     assert "settings_list.js" in page_module.PAGE_FILES
+
+
+def test_the_phones_rules_are_served_and_loaded_before_the_pages_script(served):
+    body = _ask(served, "/phone_app.js")[2]
+    assert b"globalThis.NovaPhone" in body
+    page = _ask(served, "/")[2]
+    assert page.count(b'<script src="phone_app.js" defer></script>') == 1
+    assert page.index(b'src="phone_app.js"') < page.index(b'src="settings.js"')
+    assert "phone_app.js" in page_module.PAGE_FILES
 
 
 def test_find_musics_rules_are_served_and_loaded_before_the_pages_script(served):
@@ -2924,7 +2934,7 @@ def test_the_pages_files_hold_nothing_of_this_install(files):
     web = os.path.join(os.path.dirname(page_module.__file__), "web")
     repository = Config(quiet=True).section("settings_page")["repository"]
     assert repository.startswith("https://github.com/")
-    for name in ("settings.html", "settings.js", "settings_list.js", "settings.css"):
+    for name in ("settings.html", "settings.js", "settings_list.js", "phone_app.js", "settings.css"):
         with open(os.path.join(web, name), encoding="utf-8") as file:
             text = file.read()
         assert repository not in text and ".ts.net" not in text.replace("example-tailnet.ts.net", ""), name
@@ -2971,7 +2981,7 @@ def test_the_page_fetches_nothing_from_anywhere_but_nova_for_its_set_up_section(
     # And the page's files name no other site but as somewhere a person may choose to go: python.org's
     # downloads, and GitHub's own name, which the brain's address for Nova's code is told from.
     web = os.path.join(os.path.dirname(page_module.__file__), "web")
-    for name in ("settings.html", "settings.css", "settings_list.js"):
+    for name in ("settings.html", "settings.css", "settings_list.js", "phone_app.js"):
         with open(os.path.join(web, name), encoding="utf-8") as file:
             assert "http" not in file.read(), name
     with open(os.path.join(web, "settings.js"), encoding="utf-8") as file:
@@ -5804,7 +5814,8 @@ def test_the_right_password_logs_in_for_thirty_days(npm, caplog):
 
 
 def test_the_page_files_are_served_before_a_login(npm):
-    for path in ("/", "/settings.js", "/settings_list.js", "/settings.css", "/sky.js", "/base64url.js", "/icon.svg"):
+    for path in ("/", "/settings.js", "/settings_list.js", "/phone_app.js", "/settings.css", "/sky.js", "/base64url.js",
+                 "/icon.svg"):
         status, headers, _ = _through_npm(npm, path)
         assert status == 200 and headers["Content-Type"] == page_module.FILES[path][1]
         assert headers["Content-Security-Policy"] == page_module.SAFETY_HEADERS["Content-Security-Policy"]
@@ -5950,8 +5961,8 @@ def test_the_version_changes_with_any_of_the_pages_files_and_only_then(files, mo
     monkeypatch.setattr(page_module, "WEB_FOLDER", str(web))
     first = _page()
     assert _page().page_version == first.page_version
-    for name in ("settings.html", "settings_list.js", "settings.js", "settings.css", "sky.js", "base64url.js",
-                 "pounds.js", "approve.html", "approve.js"):
+    for name in ("settings.html", "settings_list.js", "phone_app.js", "settings.js", "settings.css", "sky.js",
+                 "base64url.js", "pounds.js", "approve.html", "approve.js"):
         before = (web / name).read_bytes()
         (web / name).write_bytes(before + b"\n")
         assert _page().page_version != first.page_version, name
