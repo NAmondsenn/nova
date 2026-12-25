@@ -1150,7 +1150,35 @@ class NavidromeChooser(NavidromeLibrary):
         more = [other for other in self._search(song.get("artist", ""), songs=50).get("song") or []
                 if other.get("id") != song.get("id")]
         random.shuffle(more)
-        return [song] + more, f"{song.get('title')} by {song.get('artist')}"
+        return self._then_like_ones([song] + more), f"{song.get('title')} by {song.get('artist')}"
+
+    def _then_like_ones(self, songs: List[Dict]) -> List[Dict]:
+        """
+        A song and its artist's, then songs like it from the library, then the liked songs shuffled,
+        at most MOST_SONGS - so a song with little else by its artist doesn't leave the music
+        stopped when it ends. Navidrome finds the like ones from its own artist info, closest first;
+        a version of a song nobody asked for, a live one say, isn't one of them. What Navidrome
+        can't say is gone without: the song is played all the same.
+        """
+        queue, queued = list(songs), {song.get("id") for song in songs}
+        try:
+            similar = self._call("getSimilarSongs", id=songs[0].get("id"), count=50).get(
+                "similarSongs", {}).get("song") or []
+        except (requests.RequestException, NavidromeError, ValueError) as e:
+            logger.info("Navidrome couldn't say which songs are like %s: %s", songs[0].get("title"), e)
+            similar = []
+        try:
+            liked, _ = self._liked_songs()
+        except (requests.RequestException, NavidromeError, ValueError) as e:
+            logger.info("Navidrome couldn't give the liked songs to follow %s: %s", songs[0].get("title"), e)
+            liked = []
+        for song in [song for song in similar if not version_of(song.get("title", ""))] + liked:
+            if len(queue) >= MOST_SONGS:
+                break
+            if song.get("id") not in queued:
+                queue.append(song)
+                queued.add(song.get("id"))
+        return queue
 
     def _find_artist(self, query: str) -> Tuple[List[Dict], str]:
         """Everything by an artist, shuffled."""

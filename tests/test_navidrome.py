@@ -193,6 +193,54 @@ def test_a_song_is_played_then_more_by_the_artist(make_player):
     assert player._session.requests[0][1]["query"] == "Gooba 6ix9ine"
 
 
+DONT_SPEAK = {"id": "1", "title": "Don't Speak", "artist": "No Doubt"}
+LIKED = [{"id": "l1", "title": "Liked 1", "artist": "Band"}, {"id": "l2", "title": "Liked 2", "artist": "Band"}]
+
+
+def test_a_song_is_followed_by_its_artist_then_songs_like_it_then_the_liked_songs(make_player):
+    # "Don't Speak" was his only No Doubt song, so the music stopped when it ended (25 Dec).
+    player = make_player({
+        "search3": {"searchResult3": {"song": [DONT_SPEAK, {"id": "2", "title": "Spiderwebs", "artist": "No Doubt"}]}},
+        "getSimilarSongs": lambda params: {"similarSongs": {"song": [
+            DONT_SPEAK,
+            {"id": "s1", "title": "Zombie", "artist": "The Cranberries"},
+            {"id": "s2", "title": "Orange Crush (Live From Georgia)", "artist": "R.E.M."},
+            {"id": "s3", "title": "Creep", "artist": "Radiohead"}]}} if params["id"] == "1" else {},
+        "getStarred2": {"starred2": {"song": [{"id": "s3", "title": "Creep", "artist": "Radiohead"}] + LIKED}},
+    })
+    assert player.play("Don't Speak", search_type="track")["message"] == "Playing Don't Speak by No Doubt"
+    queued = [song["id"] for song in player._queue]
+    # The song, its artist's, then the like ones in Navidrome's order - with no live version nobody asked for, and
+    # none twice - then the liked songs, shuffled.
+    assert queued[:4] == ["1", "2", "s1", "s3"]
+    assert sorted(queued[4:]) == ["l1", "l2"]
+    assert ("getSimilarSongs", "1") in [(endpoint, params.get("id")) for endpoint, params in player._session.requests]
+
+
+@pytest.mark.parametrize("similar, liked, queued", [
+    (requests.ConnectionError("down"), {"starred2": {"song": LIKED}}, ["1", "l1", "l2"]),
+    ({"similarSongs": {}}, {"starred2": {"song": LIKED}}, ["1", "l1", "l2"]),
+    ({"similarSongs": {"song": [{"id": "s1", "title": "Zombie", "artist": "The Cranberries"}]}},
+     requests.ConnectionError("down"), ["1", "s1"]),
+    (requests.ConnectionError("down"), requests.ConnectionError("down"), ["1"]),
+])
+def test_a_song_plays_whatever_navidrome_can_say_of_what_follows_it(make_player, similar, liked, queued):
+    player = make_player({"search3": {"searchResult3": {"song": [DONT_SPEAK]}},
+                          "getSimilarSongs": similar, "getStarred2": liked})
+    assert player.play("Don't Speak", search_type="track")["message"] == "Playing Don't Speak by No Doubt"
+    assert sorted(song["id"] for song in player._queue) == sorted(queued)
+    assert player._queue[0]["id"] == "1"
+
+
+def test_a_song_with_more_liked_songs_than_a_queue_holds_queues_no_more_than_the_most(make_player):
+    many = [{"id": f"l{n}", "title": f"Liked {n}", "artist": "Band"} for n in range(MOST_SONGS + 50)]
+    player = make_player({"search3": {"searchResult3": {"song": [DONT_SPEAK]}},
+                          "getStarred2": {"starred2": {"song": many}}})
+    player.play("Don't Speak", search_type="track")
+    assert len(player._queue) == MOST_SONGS
+    assert player._queue[0]["id"] == "1"
+
+
 def test_an_album_plays_in_order(make_player):
     player = make_player({
         "search3": {"searchResult3": {"album": [{"id": "a1", "name": "The Chronic", "artist": "Dr. Dre"}]}},
