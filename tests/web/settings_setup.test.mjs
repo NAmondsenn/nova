@@ -123,7 +123,7 @@ test("an Android phone has its own steps: Tailscale, the app's link, and Add thi
   assert.equal(links(shown.node("setup-app")),
     "Download Nova's app -> https://github.com/example/nova/releases/download/phone-2/nova-phone.apk");
   assert.equal(shown.node("setup-app").textContent.endsWith("Press it on the phone itself. Android asks whether your browser "
-    + "may install apps: allow it."), true);
+    + "may install apps: allow it. On a Samsung, switch Auto Blocker off first."), true);
   // What is said of a computer's set-up is not said of a phone, which has none to run.
   assert.equal(`${shown.node("setup-tries").hidden}|${shown.node("setup-again").hidden}`, "true|true");
   // And a computer's steps come back with its chip.

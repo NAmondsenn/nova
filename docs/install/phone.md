@@ -15,12 +15,13 @@ You need no password. The page gives the phone its own.
 Do these on the phone.
 
 1. Open the settings page in the phone's browser, at its Tailscale address, such as `https://nova.example.ts.net`. Open Set-up. "Android phone" is already chosen.
-2. Press "Download Nova's app". Android asks whether your browser may install apps: allow it. Then open the file, `nova-phone.apk`, and install it.
-3. Open Nova. It says "Hello. Where's Nova?" and has `nova` in the box. Press Connect. If your brain has another name on your tailnet, type that name first.
-4. Nova's settings open inside the app. Press "Add this phone". Wait for "This phone is added. Go back and tap the orb to talk."
-5. Go back. The screen shows the orb, with "Tap to talk" under it.
-6. Tap the orb. The first time, Android asks you three questions, which are listed below. Allow all three.
-7. Tap the orb again and ask "What time is it?"
+2. On a Samsung phone, switch Auto Blocker off first: Settings, Security and privacy, Auto Blocker. It can refuse the app. Switch it on again once Nova is installed.
+3. Press "Download Nova's app". Android asks whether your browser may install apps: allow it. Then open the file, `nova-phone.apk`, and install it.
+4. Open Nova. It says "Hello. Where's Nova?" and has `nova` in the box. Press Connect. If your brain has another name on your tailnet, type that name first.
+5. Nova's settings open inside the app. Press "Add this phone". Wait for "This phone is added. Go back and tap the orb to talk."
+6. Go back. The screen shows the orb, with "Tap to talk" under it.
+7. Tap the orb. The first time, Android asks you three questions, which are listed below. Allow all three.
+8. Tap the orb again and ask "What time is it?"
 
 ## What Android asks
 
@@ -30,6 +31,8 @@ Do these on the phone.
 | The microphone | To hear you, once you have tapped. | "Nova isn't allowed to use the microphone." Tap the orb, and Android's page for the app opens. Allow it there. |
 | Nearby devices | To tell Bluetooth headphones from a speaker or a car. | Your voice can't cut in on a reply with Bluetooth headphones on. A tap still does. |
 | Notifications | To show Stop while you talk and while something rings. | A timer still rings, but with no Stop on the lock screen. Open Nova and tap to stop it. |
+
+Android asks about Nearby devices and notifications only once, with the microphone. To allow them later, open the phone's Settings, Apps, Nova. Notifications is there, and Nearby devices is under Permissions.
 
 ## How to tell it worked
 
@@ -81,6 +84,8 @@ Next: [What it can do](../what-it-can-do.md).
 
 - **After the phone restarts, unlock it once.** Nothing rings until you do.
 - **Open Nova at least once a week.** The phone keeps a copy of what is due in the next seven days, and the copy is renewed while the app is open.
+- **Let Nova run in the background.** That is in the phone's battery settings. Some makers' phones close apps hard, or keep them from starting with the phone. Then nothing rings.
+- **A network elsewhere that uses the same range as yours counts as home.** An alarm you set there rings at home, and not on the phone.
 - **During a phone call, Nova is silent.** A notification says that a timer went off. Its sound starts when the call ends.
 
 ## If something stops you
@@ -91,7 +96,7 @@ Next: [What it can do](../what-it-can-do.md).
 - **The page says your login "isn't let in".** Tailscale on the phone is signed in with another login. [The brain](brain.md#if-something-stops-you) says how to add it.
 - **"Nova doesn't know this phone. Add it again in settings."** Press the gear, then the button at the top of the page.
 - **"This Nova has no address for its app."** The `repository` setting on the brain is not a web address: see [Settings reference](../configuration.md).
-- **Android won't install it.** The phone has an Android older than 15, or another kind of processor.
+- **Android won't install it.** On a Samsung phone, switch Auto Blocker off, as in step 2, and open the file again. If that isn't it, the phone has an Android older than 15, or another kind of processor.
 
 ## A second phone
 
@@ -113,8 +118,9 @@ Why the first has to be open: the page only knows that a phone is in use while i
 
 Update Nova does not install a new app: Android asks you about every app itself. When there is a new one, the app shows "New version" under the gear.
 
-1. Press "New version". The phone's browser downloads the file.
-2. Open the file and install it. It goes over the old one and keeps everything.
+1. On a Samsung phone, switch Auto Blocker off, as you did the first time.
+2. Press "New version". The phone's browser downloads the file.
+3. Open the file and install it. It goes over the old one and keeps everything.
 
 The phone's row on the settings page, under Updates, says the same: "New app to install on the phone".
 

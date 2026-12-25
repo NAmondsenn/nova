@@ -31,6 +31,7 @@
 - When this was written the app had passed its tests on GitHub and had not yet been on a real phone. The checks by hand are in the [release checklist](../release-checklist.md#at-an-android-phone).
 - After the phone restarts nothing rings until it is unlocked once. Ringing before that would need the alarms kept outside what the lock protects.
 - The copy covers seven days, and is renewed only while the app is linked to the brain.
+- A network elsewhere on the very range of the home's counts as home, so a timer or an alarm set there rings at home and not at the phone.
 - An ordinary call ringing silently isn't noticed until it is answered: seeing it needs one more permission.
 - A change of network in the middle of a talk leaves the link as it is, for Tailscale to carry over. If it doesn't, that is up to 15 seconds of silence.
 - If the brain opens the microphone with no tap before it, locking the phone loses that answer. After a tap it doesn't.

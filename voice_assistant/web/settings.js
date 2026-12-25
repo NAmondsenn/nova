@@ -2091,7 +2091,8 @@ const NO_REPOSITORY = "This Nova has no address for its code. Fetch it from wher
 const DETACHED = "git says “You are in 'detached HEAD' state”, which is how fetching a release looks: nothing is wrong.";
 
 // What step 2 is for a phone, once its app is known of and before.
-const APP_HOW = "Press it on the phone itself. Android asks whether your browser may install apps: allow it.";
+const APP_HOW = "Press it on the phone itself. Android asks whether your browser may install apps: allow it. "
+  + "On a Samsung, switch Auto Blocker off first.";
 const NO_APP = "This Nova has no address for its app. Fetch it from where the brain's code came from, and open it on the phone.";
 
 // Where the wake-word guide is in the repository, opened at the release the lines fetch.
