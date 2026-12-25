@@ -750,6 +750,25 @@ def test_a_key_which_couldnt_be_made_is_never_taken_for_one(tmp_path):
         ran = subprocess.run(["bash", str(ROOT / "android/make_key.sh"), str(tmp_path / f"key{place}")], cwd=tmp_path,
                              env={"PATH": f"{tmp_path}:{os.environ['PATH']}"}, capture_output=True, text=True, timeout=30)
         assert ran.returncode != 0 and "digest" not in ran.stdout and (tmp_path / str(place)).exists(), asked
+        # What there was of it is gone, so that nothing is left to be taken for a key or to be in the way.
+        assert not (tmp_path / f"key{place}").exists(), asked
+        assert f"so its folder was taken away again: {tmp_path}/key{place}" in ran.stderr, asked
+
+
+def test_a_key_is_never_made_where_git_could_take_it(tmp_path):
+    _stand_in(tmp_path, "openssl", "exit 1")
+    (tmp_path / "repo/.git").mkdir(parents=True)
+    (tmp_path / "repo/android").mkdir()
+    # A worktree of one has a file there, which says where the rest is.
+    (tmp_path / "worktree").mkdir()
+    (tmp_path / "worktree/.git").write_text("gitdir: elsewhere")
+    (tmp_path / "link").symlink_to("repo/android")
+    for place, given in ((".", "repo/key"), (".", "repo/android/key"), ("repo/android", "key"), (".", "worktree/key"),
+                         (".", "link/key"), (".", str(tmp_path / "repo/key/"))):
+        ran = subprocess.run(["bash", str(ROOT / "android/make_key.sh"), given], cwd=tmp_path / place,
+                             env={"PATH": f"{tmp_path}:{os.environ['PATH']}"}, capture_output=True, text=True, timeout=30)
+        assert ran.returncode == 1 and ran.stdout == "" and "is a git checkout" in ran.stderr, given
+        assert not (tmp_path / place / given).exists(), given
 
 
 def _android_tools(folder, apksigner):
