@@ -2129,6 +2129,18 @@ def test_muting_a_phone_says_it_only_listens_when_tapped(pi_and_pc, brain, conne
     assert not pi.muted and not phone.muted
 
 
+def test_my_phone_is_no_computer_to_a_request(brain, connect, make_session):
+    brain.rooms.seen("pc", True, "pc")
+    brain.names_satellite = lambda said: said in ("my phone", "my pc")
+    brain.names_computer = lambda said: said == "my pc"
+    pc = make_session(connect("pc", machine="pc", push_to_talk=True)[0])
+    # A computer is where to look something up, and a phone is a part of what is looked up.
+    for place, action in (("PC", {"words": "how to take a screenshot", "where": "my pc"}),
+                          ("phone", {"words": "how to take a screenshot on my phone"})):
+        found = pc.intents.match(f"Google how to take a screenshot on my {place}.")
+        assert [each.params for each in found["actions"]] == [action], place
+
+
 def test_a_phone_is_told_only_its_page_and_home_network_and_has_no_orb(make_session, connect, brain):
     brain.rooms.seen("phone", True, "phone")
     phone = make_session(connect("phone", machine="phone", push_to_talk=True)[0])
