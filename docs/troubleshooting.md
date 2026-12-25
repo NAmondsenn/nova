@@ -356,7 +356,8 @@ On the brain, which watches the batteries in Home Assistant:
 ## An approval does not arrive
 
 - **Nova says "That needs your OK, but" and what is missing.** [When there is no way to ask](notifications-and-approvals.md#when-there-is-no-way-to-ask) lists each sentence and its mend. After adding a passkey, the one still missing is usually "Topic for sending things to your phone", under Notifications.
-- **The notification opens a page that does not load.** The phone is not on Tailscale.
+- **The notification opens a page that does not load.** The phone is not on Tailscale or, if you approve at the password address, is somewhere your proxy does not let in.
+- **The notification opens a page that says "Approvals are only at the page's Tailscale address."** "Let the password address do everything" was switched off, and your only passkey was added at that address. At the Tailscale address, under Approvals, remove that passkey and add one there.
 - **The page says "Your passkey was added at another address, so it can't approve here."** The page was opened at another address than the one the passkey was added at: usually the settings page's Tailscale address, or the password address if you added one there. Open the notification again, or add a passkey at the address you use.
 - **The page says "Log in first".** This phone's login at the password address has ended, as each does after 30 days. Press Log in, then open the notification again.
 - **A computer is never asked.** Its "Can approve" is off on the settings page, under Approvals, or it is not connected.

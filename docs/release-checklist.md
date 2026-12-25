@@ -162,7 +162,7 @@ These need a passkey added under Approvals, and buzz your phone.
 ## The pages
 
 - **P1.** On a phone, open the settings page: a list in four groups. Tap a row: that section opens, and the phone's back gesture returns to the list. Change a setting in two sections: the bar says "2 changes not saved yet.", and one Save keeps both: "Saved. It's used straight away." Search for "mute": the microphone's switch is found under Satellites. Search for "zzzz": "Nothing on this page matches that."
-- **P2.** If the page has a public address: open it there. It asks for the page password, refuses a wrong one, and lets you in with the right one. Approvals, satellites, the servers' addresses, the vault's address, the page's own address and "Updates follow" can't be changed there.
+- **P2.** If the page has a public address: open it there. It asks for the page password, refuses a wrong one, and lets you in with the right one. Approvals, satellites, the servers' addresses, the vault's address, the page's own address and "Updates follow" can't be changed there. With "Let the password address do everything" switched on at the Tailscale address, all of them can, and a passkey added there approves from the phone's notification.
 - **P3.** If plans are set up: on the settings page, under Plans, Open your plans. Your plans are listed newest first, a plan opens drawn with its headings and lists, and the page's "Nova" goes back. With plans switched off, the list says "Writing up plans is switched off on the settings page, under Plans."
 
 If you have a clock display, go through "What you should see" on [the clock display's page](clock-display.md#what-you-should-see) too.

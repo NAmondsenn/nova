@@ -70,7 +70,7 @@ A big action waits for your yes before Nova does it. Today these are big:
 - removing an event from your calendar;
 - "update Nova", said by voice;
 - a download of the third album asked for within the minutes one approval lasts (the number of albums is the setting "Albums that make a download need approval");
-- on the settings page, once a way to approve exists: adding or removing a passkey, letting a computer approve, raising one of the approval settings or one of the helper's two spending limits, and changing the ntfy server or the phone's topic.
+- on the settings page, once a way to approve exists: adding or removing a passkey, letting a computer approve, raising one of the approval settings or one of the helper's two spending limits, letting the page's password address do everything, and changing the ntfy server or the phone's topic.
 
 One yes covers anything else big for the next five minutes. With no answer in two minutes Nova says, for example, "You didn't approve it, so I haven't removed Dentist." and does nothing. Both times are on the settings page, under Approvals: "Minutes one approval lasts" and "Minutes to wait for an answer".
 

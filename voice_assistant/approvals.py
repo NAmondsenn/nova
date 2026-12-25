@@ -164,6 +164,7 @@ class Approvals:
     def __init__(self, settings: Callable[[], Dict], passkeys: PasskeyStore, ntfy=None,
                  approvers: Callable[[], List] = lambda: [],
                  guards: Callable[[], bool] = lambda: False,
+                 opens: Callable[[str], bool] = lambda origin: True,
                  spoken: Callable[[str], str] = lambda name: name,
                  say: Callable[[Optional[str], str, str], None] = lambda satellite, message, about: None,
                  log_path: Optional[str] = None, now=time.monotonic, wall=time.time):
@@ -177,6 +178,8 @@ class Approvals:
                 answer, and `withdraw_approval(id)`.
             guards: Whether any satellite he has let approve is kept, connected or not -
                 see guarded.
+            opens: Whether the settings page at a passkey's origin can approve now - see
+                page_address.approves.
             spoken: How a satellite is named when it's said, e.g. "the PC".
             say: Says an outcome to a satellite (None for wherever suits), given what the request was
                 about too, for the phone it goes to when the satellite can't say it.
@@ -189,6 +192,7 @@ class Approvals:
         self._ntfy = ntfy
         self._approvers = approvers
         self._guards = guards
+        self._opens = opens
         self._spoken = spoken
         self._say = say
         self._log_path = log_path
@@ -250,10 +254,18 @@ class Approvals:
         return self._ntfy is not None and bool(getattr(self._ntfy, "phone", ""))
 
     def _phone_keys(self, without: Optional[str]) -> List:
-        """The passkeys which may answer, if the phone can be told; else none."""
+        """
+        The passkeys which may answer, if the phone can be told; else none.
+
+        The phone is sent to the newest one's page, and a passkey works only at its own, so
+        those whose page can't approve now are left out while there's another: a password
+        address no longer let do everything would only refuse him. With no other they're
+        kept, as the page there says where approvals are.
+        """
         if not self.phone_topic_set():
             return []
-        return [each for each in self._passkeys.all() if each.id != without]
+        keys = [each for each in self._passkeys.all() if each.id != without]
+        return [each for each in keys if self._opens(each.origin)] or keys
 
     def _approvers_now(self) -> List:
         try:

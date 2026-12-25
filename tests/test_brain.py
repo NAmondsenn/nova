@@ -5696,6 +5696,10 @@ def test_the_brain_makes_the_approvals_and_keeps_them_in_its_data(brain):
     assert brain.approvals._approvers == brain._approvers and brain.approvals._say == brain._say_approval_outcome
     assert brain.approvals._guards == brain._approver_kept
     assert brain.approvals._spoken == brain.spoken_name
+    # As the setting is now, for a passkey added at the password address.
+    assert brain.approvals._opens("https://nova.example.com") is False
+    brain.config.apply({("settings_page", "proxy_everything"): True})
+    assert brain.approvals._opens("https://nova.example.com") is True
 
 
 def test_the_approvals_settings_are_its_own(make_brain):

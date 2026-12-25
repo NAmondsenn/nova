@@ -179,7 +179,7 @@ settings_page:
   # computer's menu opens, and where Wrapped's notification and the clean-songs note link to.
   # Left empty, Nova uses the origin of the newest passkey, or else the address the page was
   # last opened at over Tailscale - see voice_assistant/page_address.py. Changed only at the
-  # page's Tailscale address.
+  # page's Tailscale address, unless proxy_everything is on.
   address: ""
   # Where Nova's code is published, as a plain https address: what the lines under Set-up on
   # the page fetch a new satellite's code from, and where the link to a new version of the

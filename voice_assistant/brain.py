@@ -649,6 +649,7 @@ class Brain:
         self.passkeys = PasskeyStore(os.path.join(paths.DATA_DIR, "passkeys.json"))
         self.approvals = Approvals(lambda: self.config.section("approvals"), self.passkeys, ntfy=self.ntfy,
                                    approvers=self._approvers, guards=self._approver_kept,
+                                   opens=lambda origin: page_address.approves(origin, self.config),
                                    spoken=self.spoken_name,
                                    say=self._say_approval_outcome,
                                    log_path=os.path.join(paths.DATA_DIR, "approvals.json"))
