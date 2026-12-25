@@ -79,7 +79,8 @@ Android shows its green mark at the top of the screen for as long as the microph
 **What the phone keeps**
 
 - The brain's address, the phone's name and its password. The password is sealed with a key that Android keeps and never gives out.
-- When your timers and alarms of the next seven days are due, and which sound each has. Not what they are for.
+- Your timers and alarms of the next seven days: when each is due, whether it is a timer or an alarm, and its sound. Not what they are for. With them are how loud they ring, and which have rung or been stopped.
+- That list of timers and alarms is kept outside what your screen lock protects, so that they still ring if the phone restarts in the night. The address, the name and the password can't be read until you unlock the phone.
 - No recording, and no log of what you say. Android's backup, and moving to a new phone, take none of the app's data.
 
 The settings page inside the app is drawn by Android's own web view, which is Google's. The app turns off two things it does by itself: checking addresses with Google, and telling Google how it is used. If the web view crashes, Google may get a report of the crash, but only if you share usage and diagnostics with Google on that phone. There are no addresses in it.

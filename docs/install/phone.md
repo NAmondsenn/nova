@@ -79,10 +79,10 @@ Next: [What it can do](../what-it-can-do.md).
 - It uses Android's alarm volume. It sounds from the phone's own speaker, even with headphones on.
 - While one is waiting on the phone, Android shows its alarm clock mark, as it does for its own.
 - With no signal it can be a few seconds late. The phone first tries to ask the brain whether you cancelled it.
+- After the phone restarts it rings too, even before you unlock it. Stop works on the lock screen then as well. Until you unlock it the phone can't ask the brain, so one you cancelled elsewhere may still ring.
 
 **Know these before you rely on it to wake you**
 
-- **After the phone restarts, unlock it once.** Nothing rings until you do.
 - **Open Nova at least once a week.** The phone keeps a copy of what is due in the next seven days, and the copy is renewed while the app is open.
 - **Let Nova run in the background.** That is in the phone's battery settings. Some makers' phones close apps hard, or keep them from starting with the phone. Then nothing rings.
 - **A network elsewhere that uses the same range as yours counts as home.** An alarm you set there rings at home, and not on the phone.

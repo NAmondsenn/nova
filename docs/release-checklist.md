@@ -123,6 +123,7 @@ With Nova's app on the phone, music on it, and Bluetooth headphones. "Away" mean
 - **F18.** With two phones: open Nova on the first, then "Add this phone" on the second. It becomes `phone-2`, and both work.
 - **F19.** With a newer app released: the app shows "New version", which opens the browser. Installed over the old one, it says "Tap to talk" with nothing to add again.
 - **F20.** With Android's largest text and bold text, in a split screen, on its side, and with animations removed: no word is cut off. TalkBack reads the orb's words and the gear.
+- **F21.** **Sound** Away, a timer for ten minutes. Restart the phone, and don't unlock it: the timer rings, and Stop on the lock screen ends it. Unlock the phone and open Nova: "Tap to talk", with nothing to add again, and the timer doesn't ring a second time. Once more, and tap the notification beside Stop: the phone asks to be unlocked first, the timer rings on meanwhile, and Nova opens on "Tap to stop".
 
 ## Conversations
 

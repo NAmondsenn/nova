@@ -365,7 +365,7 @@ On the brain, which watches the batteries in Home Assistant:
 - The brain keeps them and rings each on the satellite it was set from. One that came due while the brain was off is said late, starting "While I was off:", once its satellite is back. Anything more than an hour old when the brain starts is dropped.
 - **While the brain can't be reached**, a Pi rings them from its own copy. Its log says "Ringing" and "from the satellite's copy".
 - **After a power cut.** Nothing rings on the brain until its clock has been set from the internet. Its log says "System clock not set yet, holding timers".
-- **Set at an Android phone.** At home it rings on an always-on satellite. Away it rings on the phone, once the phone has been unlocked after a restart. If it was due more than seven days after Nova was last open on the phone, the phone has no copy of it. During a phone call it is silent, with a notification, until the call ends.
+- **Set at an Android phone.** At home it rings on an always-on satellite. Away it rings on the phone. After a restart it does so before you have unlocked the phone too, unless the phone's battery settings keep Nova from starting by itself. If it was due more than seven days after Nova was last open on the phone, the phone has no copy of it. During a phone call it is silent, with a notification, until the call ends.
 - **Set at a Mac.** At home it rings on the satellite in the Mac's room or the default one; away, on the Mac. See "The PC app or the Mac app" if the Mac has that wrong.
 
 ## Claude's replies fail
