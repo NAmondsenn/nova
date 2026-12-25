@@ -3050,6 +3050,22 @@ def test_an_exchange_says_whether_claude_answered_it_without_running_anything(ma
     assert "plain" not in json.dumps(handler.client.requests[0]["messages"])
 
 
+def test_a_conversation_being_written_up_is_told_so(make_config, clock):
+    # Asked on 25 Dec what it had so far, Claude said nothing was saved, and saved the plan again as a note.
+    handler, conversation, _ = _talker(make_config, clock)
+    writing = []
+    handler.writing_plan = writing.__contains__
+    conversation.start("pc")
+    handler.process_query("I want to build a shed")
+    writing.append(conversation.number_at("pc"))
+    handler.process_query("what do you have so far?")
+    conversation.end("said")
+    handler.process_query("and again")
+    before, during, after = (request["system"] for request in handler.client.requests)
+    assert (len(before), len(after)) == (2, 1)
+    assert during == before + [{"type": "text", "text": llm_module.PLAN_BEING_WRITTEN}]
+
+
 def test_the_prompt_offers_to_write_up_a_plan_once():
     prompt = llm_module.CONVERSATION_PROMPT
     assert prompt.endswith("If the write_up_plan tool is offered and a plan has taken shape in the talk, offer "

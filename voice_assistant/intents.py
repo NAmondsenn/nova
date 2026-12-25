@@ -835,9 +835,12 @@ class LocalIntents:
         # Not while conversations are switched off, nor without one to start, as for any start phrase.
         if self.conversation is None or not self.conversation.enabled:
             return None
-        # In one here already it's Claude's, who can offer the write-up or think harder, not "Go ahead." again.
+        # In one here already there is nothing to start, only to write up: left to Claude, a plan asked for twice
+        # was talked about and not written. With plans off it is Claude's, who can still talk it through.
         if self.conversation.on_at(self.satellite):
-            return None
+            if self.plans_ready is None or not self.plans_ready():
+                return None
+            return self._result("Okay.", [Action("write_up_plan")])
         # Written up from the start, as if he'd said "write that up" - see ActionExecutor.start_plan.
         return self._result("Okay.", [Action("start_plan")])
 

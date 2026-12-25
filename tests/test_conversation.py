@@ -2648,6 +2648,18 @@ def test_write_up_plan_is_taken_locally_in_a_conversation_even_as_an_answer():
     assert actions.run == ["write_up_plan"] and llm.asked == []
 
 
+def test_asking_to_make_a_plan_in_a_conversation_is_taken_even_as_an_answer():
+    # Said on 25 Dec to "Is there anything I can help you with today?", and only talked about.
+    talk = OpenConversation(lambda: {"enabled": True})
+    talk.start("pc")
+    llm = FakeLLM()
+    actions = FakeActions()
+    conversation = _conversation(intents=LocalIntents(conversation=talk, satellite="pc", plans_ready=lambda: True),
+                                 llm=llm, actions=actions, conversing=lambda: True)
+    conversation.handle("I wanna make a plan", follow_up=True)
+    assert actions.run == ["write_up_plan"] and llm.asked == []
+
+
 def test_list_plans_is_taken_locally_as_the_answer_to_a_question_in_a_conversation():
     talk = OpenConversation(lambda: {"enabled": True})
     talk.start("pc")

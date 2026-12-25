@@ -914,6 +914,11 @@ def test_stopping_a_ringing_alarm_repeating_removes_the_schedule(make_clock):
     ("Don't stop.", False), ("Stop the music and play something else instead", False),
     # How Moonshine heard "stop" said on its own.
     ("Soap.", True), ("So.", True), ("So what's the weather?", False),
+    # Asked after Nova over a patchy reply on 25 Dec, and taken for "stop", so nothing was said.
+    ("Um, are you okay", False), ("Are you alright?", False), ("Okay, is that right?", False),
+    # But not everything with such words in it is a question.
+    ("Okay, that is fine", True), ("Thanks, that is it", True),
+    ("Can you be quiet", True), ("Is it done, okay, stop", True),
 ])
 def test_looks_like_dismissal(text, dismissal):
     assert Clock.looks_like_dismissal(text) is dismissal

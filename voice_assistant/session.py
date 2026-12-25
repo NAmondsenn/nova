@@ -653,7 +653,8 @@ class Session:
                               read_tools=self.actions.read_tools(), memory=brain.memory,
                               usage=brain.usage, open_conversation=brain.open_conversation,
                               satellite=satellite.name, say_first=self._say_first, news=brain.news,
-                              helper_set_up=lambda: bool(brain.helper and brain.helper.set_up))
+                              helper_set_up=lambda: bool(brain.helper and brain.helper.set_up),
+                              writing_plan=lambda number: bool(brain.plans and brain.plans.writing(number)))
 
         # How each thing the user says is answered - everything between hearing it and
         # saying the reply. See conversation.py.

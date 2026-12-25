@@ -2980,7 +2980,7 @@ class ActionExecutor:
         before = self.conversation.number_at(self.satellite)
         result = self.start_conversation()
         number = self.conversation.number_at(self.satellite)
-        # Only the one just started: one on here already is Claude's to offer the write-up in.
+        # Only the one just started: in one on here already his plan phrases run write_up_plan instead.
         if not result.ok or number is None or number == before or self.plans is None:
             return result
         # Plans off or not set up: started anyway, with no claim of writing.
@@ -3021,7 +3021,8 @@ class ActionExecutor:
     @tool(
         "Write up the plan being talked through in this conversation as a note in the user's vault, kept up to "
         "date as you go on. Call it when they say yes to your offer or ask for it in any words - 'write that "
-        "up', 'save this as a plan'. Never unasked.",
+        "up', 'save this as a plan' - or say they want to make a plan - 'can we make a plan, I need to clear the "
+        "garage'. Never unasked.",
         needs="plans",
     )
     def write_up_plan(self):
