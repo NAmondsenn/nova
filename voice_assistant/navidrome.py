@@ -41,6 +41,9 @@ CLIENT_NAME = "nova"
 # Seconds to wait for Navidrome before giving up. It's on the local network, so
 # anything slower than this means it's down.
 REQUEST_TIMEOUT = 5
+# Seconds Navidrome is given to say which songs are like one asked for, as the song waits on it:
+# it answered in 0.15 to 0.44 s on his server (25 Dec), and the liked songs follow without it.
+SIMILAR_TIMEOUT = 2
 
 # Seconds of a song decoded ahead of what's playing - see Speaker.play_stream.
 DECODE_AHEAD = 5.0
@@ -100,6 +103,10 @@ AUDIO_TIMEOUT = 120
 # strength of "songs" alone.
 GENERIC_PLAYLIST_WORDS = {"songs", "song", "music", "playlist", "playlists", "mix", "tracks", "track",
                           "list", "my", "some", "tunes"}
+
+# Asking for a playlist shuffled, which it always is - not a word of its name: "Shuffle high playlist" came to
+# play_playlist as "Shuffle high", and played "Discovery Shuffle". See without_shuffle.
+SHUFFLED = re.compile(r"\b(?:on\s+)?shuffl(?:e|ed|ing)\b", re.IGNORECASE)
 
 # The versions of a song or album which aren't the one asked for unless they're named,
 # and the ones which are only the same thing with the swearing taken out. Navidrome
@@ -201,6 +208,16 @@ def distinctive(name: str) -> str:
     -> "car" - so sharing only "songs" doesn't make two names a match.
     """
     return " ".join(word for word in normalise(name).split() if word not in GENERIC_PLAYLIST_WORDS)
+
+
+def without_shuffle(name: str) -> str:
+    """
+    A playlist as it was said, without asking for it shuffled: "Shuffle my liked songs" is the
+    liked songs, and "high on shuffle" the playlist "high". A name with nothing else keeps the
+    word, so "shuffle" still finds "Discovery Shuffle".
+    """
+    rest = " ".join(SHUFFLED.sub(" ", name).split())
+    return rest if distinctive(rest) else name
 
 
 def best(items: List[Dict], name_key: str, name: str, artist: Optional[str]) -> Optional[Dict]:
@@ -432,9 +449,9 @@ class NavidromeLibrary:
         token = hashlib.md5((self._password + salt).encode()).hexdigest()
         return {"u": self.username, "t": token, "s": salt, "v": API_VERSION, "c": CLIENT_NAME, "f": "json"}
 
-    def _call(self, endpoint: str, **params) -> Dict:
+    def _call(self, endpoint: str, *, timeout: float = REQUEST_TIMEOUT, **params) -> Dict:
         """
-        One Subsonic API request.
+        One Subsonic API request, given timeout seconds.
 
         Raises:
             requests.RequestException: If Navidrome couldn't be reached.
@@ -447,7 +464,7 @@ class NavidromeLibrary:
         if not network.online():
             raise requests.ConnectionError("No network connection")
         response = self._session.get(f"{self.url}/rest/{endpoint}", params={**self._sign_in(), **params},
-                                     timeout=REQUEST_TIMEOUT)
+                                     timeout=timeout)
         response.raise_for_status()
         answer = response.json()
         body = answer.get("subsonic-response") if isinstance(answer, dict) else None
@@ -1136,7 +1153,47 @@ class NavidromeChooser(NavidromeLibrary):
         more = [other for other in self._search(song.get("artist", ""), songs=50).get("song") or []
                 if other.get("id") != song.get("id")]
         random.shuffle(more)
-        return [song] + more, f"{song.get('title')} by {song.get('artist')}"
+        return self._then_like_ones([song] + more), f"{song.get('title')} by {song.get('artist')}"
+
+    def _then_like_ones(self, songs: List[Dict]) -> List[Dict]:
+        """
+        A song and its artist's, then songs like it from the library, then the liked songs shuffled,
+        at most MOST_SONGS - so a song with little else by its artist doesn't leave the music
+        stopped when it ends. Navidrome finds the like ones from its own artist info, closest first;
+        a version of a song nobody asked for, a live one say, isn't one of them. What Navidrome
+        can't say is gone without: the song is played all the same.
+        """
+        queue = list(songs)
+        # By id, and by title and artist, as Navidrome can give a copy of a song from another album.
+        queued = {song.get("id") for song in songs} | {self._title_and_artist(song) for song in songs}
+        try:
+            similar = self._call("getSimilarSongs", id=songs[0].get("id"), count=50,
+                                 timeout=SIMILAR_TIMEOUT).get("similarSongs", {}).get("song") or []
+        except (requests.RequestException, NavidromeError, ValueError) as e:
+            self._log_unasked("which songs are like the one asked for", e)
+            similar = []
+        try:
+            liked, _ = self._liked_songs()
+        except (requests.RequestException, NavidromeError, ValueError) as e:
+            self._log_unasked("the liked songs to follow a song", e)
+            liked = []
+        for song in [song for song in similar if not version_of(song.get("title", ""))] + liked:
+            if len(queue) >= MOST_SONGS:
+                break
+            if song.get("id") not in queued and self._title_and_artist(song) not in queued:
+                queue.append(song)
+                queued |= {song.get("id"), self._title_and_artist(song)}
+        return queue
+
+    @staticmethod
+    def _title_and_artist(song: Dict) -> Tuple[str, str]:
+        return normalise(song.get("title", "")), normalise(song.get("artist", ""))
+
+    @staticmethod
+    def _log_unasked(what: str, error: Exception) -> None:
+        """Logs what Navidrome couldn't be asked for by the kind of error only - see _failure_message."""
+        logger.info(f"Navidrome couldn't be asked for {what}: {type(error).__name__}"
+                    + (f" ({error})" if isinstance(error, NavidromeError) else ""))
 
     def _find_artist(self, query: str) -> Tuple[List[Dict], str]:
         """Everything by an artist, shuffled."""
@@ -1187,7 +1244,7 @@ class NavidromeChooser(NavidromeLibrary):
             playlist_id: The id of the playlist Nova made, which is then the only one played,
                 whatever it's called now (see new_music.py); none if it's gone.
         """
-        if playlist_id is None and not exact and means_liked_songs(name):
+        if playlist_id is None and not exact and means_liked_songs(without_shuffle(name)):
             return self._liked_songs()
         playlists = self._call("getPlaylists").get("playlists", {}).get("playlist") or []
         if playlist_id is not None:
@@ -1197,7 +1254,12 @@ class NavidromeChooser(NavidromeLibrary):
             named = [found for found in playlists if wanted and normalise(found.get("name", "")) == wanted]
             playlist = next((found for found in named if self._owns(found)), named[0] if named else None)
         else:
-            playlist = closest_playlist(playlists, name)
+            # A playlist of the whole name comes first, so "Discovery Shuffle" isn't a "Discovery" of his - as it
+            # is with words almost every name has, "my Discovery Shuffle playlist".
+            wanted, own = normalise(name), distinctive(name)
+            whole = [found for found in playlists if wanted and normalise(found.get("name", "")) == wanted] \
+                or [found for found in playlists if own and distinctive(found.get("name", "")) == own]
+            playlist = whole[0] if whole else closest_playlist(playlists, without_shuffle(name))
         if not playlist:
             return [], ""
         songs = self._call("getPlaylist", id=playlist["id"]).get("playlist", {}).get("entry") or []
@@ -1256,7 +1318,7 @@ class NavidromeChooser(NavidromeLibrary):
         What's said when playlist_songs found none: the playlist isn't there - or, for the liked songs,
         there are none. Navidrome hasn't got it, which isn't the same as not being able to ask.
         """
-        if playlist_id is None and not exact and means_liked_songs(name):
+        if playlist_id is None and not exact and means_liked_songs(without_shuffle(name)):
             return {"success": False, "message": NO_LIKED_SONGS, "missing": True}
         return {"success": False, "message": f"You don't have a playlist called {name}.", "missing": True}
 

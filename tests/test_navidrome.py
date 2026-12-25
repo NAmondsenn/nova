@@ -51,10 +51,12 @@ class FakeNavidrome:
         self.answers = answers
         self.headers = {}
         self.requests = []
+        self.timeouts = {}
 
     def get(self, url, params=None, timeout=None, stream=False):
         endpoint = url.rsplit("/rest/", 1)[1]
         self.requests.append((endpoint, dict(params or {})))
+        self.timeouts[endpoint] = timeout
         answer = self.answers.get(endpoint, {})
         if isinstance(answer, Exception):
             raise answer
@@ -193,6 +195,82 @@ def test_a_song_is_played_then_more_by_the_artist(make_player):
     assert player._session.requests[0][1]["query"] == "Gooba 6ix9ine"
 
 
+DONT_SPEAK = {"id": "1", "title": "Don't Speak", "artist": "No Doubt"}
+LIKED = [{"id": "l1", "title": "Liked 1", "artist": "Band"}, {"id": "l2", "title": "Liked 2", "artist": "Band"}]
+
+
+def test_a_song_is_followed_by_its_artist_then_songs_like_it_then_the_liked_songs(make_player):
+    # "Don't Speak" was his only No Doubt song, so the music stopped when it ended (25 Dec).
+    player = make_player({
+        "search3": {"searchResult3": {"song": [DONT_SPEAK, {"id": "2", "title": "Spiderwebs", "artist": "No Doubt"}]}},
+        "getSimilarSongs": lambda params: {"similarSongs": {"song": [
+            DONT_SPEAK,
+            {"id": "s1", "title": "Zombie", "artist": "The Cranberries"},
+            {"id": "s2", "title": "Orange Crush (Live From Georgia)", "artist": "R.E.M."},
+            {"id": "s3", "title": "Creep", "artist": "Radiohead"}]}} if params["id"] == "1" else {},
+        "getStarred2": {"starred2": {"song": [{"id": "s3", "title": "Creep", "artist": "Radiohead"}] + LIKED}},
+    })
+    assert player.play("Don't Speak", search_type="track")["message"] == "Playing Don't Speak by No Doubt"
+    queued = [song["id"] for song in player._queue]
+    # The song, its artist's, then the like ones in Navidrome's order - with no live version nobody asked for, and
+    # none twice - then the liked songs, shuffled.
+    assert queued[:4] == ["1", "2", "s1", "s3"]
+    assert sorted(queued[4:]) == ["l1", "l2"]
+    assert ("getSimilarSongs", "1") in [(endpoint, params.get("id")) for endpoint, params in player._session.requests]
+
+
+@pytest.mark.parametrize("similar, liked, queued", [
+    (requests.ConnectionError("down"), {"starred2": {"song": LIKED}}, ["1", "l1", "l2"]),
+    ({"similarSongs": {}}, {"starred2": {"song": LIKED}}, ["1", "l1", "l2"]),
+    ({"similarSongs": {"song": [{"id": "s1", "title": "Zombie", "artist": "The Cranberries"}]}},
+     requests.ConnectionError("down"), ["1", "s1"]),
+    (requests.ConnectionError("down"), requests.ConnectionError("down"), ["1"]),
+])
+def test_a_song_plays_whatever_navidrome_can_say_of_what_follows_it(make_player, similar, liked, queued):
+    player = make_player({"search3": {"searchResult3": {"song": [DONT_SPEAK]}},
+                          "getSimilarSongs": similar, "getStarred2": liked})
+    assert player.play("Don't Speak", search_type="track")["message"] == "Playing Don't Speak by No Doubt"
+    assert sorted(song["id"] for song in player._queue) == sorted(queued)
+    assert player._queue[0]["id"] == "1"
+
+
+def test_a_song_waits_no_more_than_a_moment_for_songs_like_it(make_player):
+    player = make_player({"search3": {"searchResult3": {"song": [DONT_SPEAK]}}})
+    player.play("Don't Speak", search_type="track")
+    assert player._session.timeouts["getSimilarSongs"] == 2
+    assert player._session.timeouts["search3"] == 5
+
+
+def test_what_follows_a_song_failing_never_logs_the_address_and_its_token(make_player, caplog):
+    leak = requests.ConnectionError("http://navidrome.local:4533/rest/getSimilarSongs?u=nova&t=abc123&s=salt")
+    player = make_player({"search3": {"searchResult3": {"song": [DONT_SPEAK]}},
+                          "getSimilarSongs": leak, "getStarred2": leak})
+    with caplog.at_level(logging.DEBUG):
+        assert player.play("Don't Speak", search_type="track")["success"] is True
+    assert "ConnectionError" in caplog.text
+    assert "abc123" not in caplog.text and "rest/" not in caplog.text
+
+
+def test_a_copy_of_a_queued_song_from_another_album_isnt_queued_again(make_player):
+    player = make_player({"search3": {"searchResult3": {"song": [DONT_SPEAK]}},
+                          "getSimilarSongs": {"similarSongs": {"song": [
+                              {"id": "c1", "title": "Don't Speak", "artist": "No Doubt", "album": "Hits"},
+                              {"id": "s1", "title": "Zombie", "artist": "The Cranberries"}]}},
+                          "getStarred2": {"starred2": {"song": [
+                              {"id": "c2", "title": "zombie", "artist": "The Cranberries"}] + LIKED}}})
+    player.play("Don't Speak", search_type="track")
+    assert sorted(song["id"] for song in player._queue) == ["1", "l1", "l2", "s1"]
+
+
+def test_a_song_with_more_liked_songs_than_a_queue_holds_queues_no_more_than_the_most(make_player):
+    many = [{"id": f"l{n}", "title": f"Liked {n}", "artist": "Band"} for n in range(MOST_SONGS + 50)]
+    player = make_player({"search3": {"searchResult3": {"song": [DONT_SPEAK]}},
+                          "getStarred2": {"starred2": {"song": many}}})
+    player.play("Don't Speak", search_type="track")
+    assert len(player._queue) == MOST_SONGS
+    assert player._queue[0]["id"] == "1"
+
+
 def test_an_album_plays_in_order(make_player):
     player = make_player({
         "search3": {"searchResult3": {"album": [{"id": "a1", "name": "The Chronic", "artist": "Dr. Dre"}]}},
@@ -274,6 +352,50 @@ def test_liked_songs_are_the_starred_ones(make_player):
     player = make_player({"getStarred2": {"starred2": {"song": SONGS[:2]}}})
     assert player.play_playlist("liked songs")["message"] == "Playing your liked songs"
     assert player.play()["message"] in ("Resumed playback", "Playing your liked songs")
+
+
+# His playlists, by their names in Navidrome's order: "Discovery Shuffle" before "high".
+SHUFFLED_NAMES = [{"id": "p1", "name": "Discovery Shuffle"}, {"id": "p2", "name": "high"},
+                  {"id": "p3", "name": "Liked Songs"}]
+
+
+@pytest.mark.parametrize("said, playing", [
+    # "Shuffle high playlist" came to Claude's play_playlist as "Shuffle high", and played Discovery Shuffle.
+    ("Shuffle high", "Playing high"),
+    ("shuffle the high playlist", "Playing high"),
+    ("high on shuffle", "Playing high"),
+    ("shuffled high", "Playing high"),
+    # Playlists are played shuffled already, so the word is only how it was asked.
+    ("Shuffle my liked songs", "Playing your liked songs"),
+    ("liked songs on shuffle", "Playing your liked songs"),
+    # A name with nothing but the word still finds the playlist that has it, and the whole name its own.
+    ("shuffle", "Playing Discovery Shuffle"),
+    ("Discovery Shuffle", "Playing Discovery Shuffle"),
+])
+def test_asking_for_a_playlist_shuffled_finds_it_by_the_rest_of_the_name(make_player, said, playing):
+    player = make_player({"getPlaylists": {"playlists": {"playlist": SHUFFLED_NAMES}},
+                          "getPlaylist": {"playlist": {"entry": SONGS}},
+                          "getStarred2": {"starred2": {"song": SONGS[:2]}}})
+    assert player.play_playlist(said)["message"] == playing
+
+
+def test_a_playlist_of_the_whole_name_said_comes_before_one_of_the_name_without_shuffle(make_player):
+    player = make_player({"getPlaylists": {"playlists": {"playlist": [{"id": "p1", "name": "Discovery"},
+                                                                      {"id": "p2", "name": "Discovery Shuffle"}]}},
+                          "getPlaylist": {"playlist": {"entry": SONGS}}})
+    assert player.play_playlist("discovery shuffle")["message"] == "Playing Discovery Shuffle"
+    assert player.play_playlist("shuffle discovery")["message"] == "Playing Discovery"
+    # The whole name with words almost every name has is still the whole name.
+    assert player.play_playlist("my Discovery Shuffle playlist")["message"] == "Playing Discovery Shuffle"
+
+
+def test_a_playlist_asked_for_shuffled_which_isnt_there_is_named_as_it_was_said(make_player):
+    player = make_player({"getPlaylists": {"playlists": {"playlist": SHUFFLED_NAMES}},
+                          "getStarred2": {"starred2": {}}})
+    assert player.play_playlist("shuffle gym")["message"] == "You don't have a playlist called shuffle gym."
+    # And the liked songs, asked for shuffled with none liked, say there are none, not that there's no such playlist.
+    assert player.play_playlist("shuffle my liked songs")["message"].startswith(
+        "The Navidrome user I sign in as hasn't liked any songs.")
 
 
 def test_liked_songs_with_none_liked_say_its_the_navidrome_user_nova_signs_in_as_who_has_none(make_player):
