@@ -1,15 +1,17 @@
 """
 Article Module.
 
-The daily article: kept for 14 days, written each morning and its link sent to the phone, said on
-asking, and its spoken version added once a day after his first reply (decision 0053).
+The daily article: kept for 14 days, written the first time he talks to Nova each day, said at that
+satellite a moment later and its link sent to the phone, said on asking (decision 0053).
 
-Each minute a look sees whether it's due. With the morning switch on, it's written from ten minutes
-before the set time (08:00 on weekdays, 10:00 at weekends, bank holidays going by their day of the
-week), so it lands on time, and as late as 18:00 or two hours after the set time, whichever is later,
-for a brain which was down; one not written by then waits for tomorrow. At or after the set time the
-notification goes, once. Asking for it works with the switch off: written then if there's none today,
-and said when ready.
+The set time (08:00 on weekdays, 10:00 at weekends, bank holidays going by their day of the week) is
+"not before": talking to Nova earlier does nothing. Each minute a look, from ten minutes before it until
+18:00 or two hours after it, whichever is later, gathers only the lab, quietly, and keeps it as today's
+prepared lab. His first talk from the set time on starts the write: every other part fresh, the
+prepared lab used whatever its age with the alerts which came since added; it's then said at the
+satellite he talked to and the notification goes, once. One which couldn't be said there is added after
+his next reply instead. Asking for it works at any time and with the switch off: written then if
+there's none today, and said when ready.
 
 What's been done, the day it was spoken and the day it was sent, is in the file with the articles,
 and both are kept before anything is said or sent, so a restart neither says it twice nor sends two
@@ -29,13 +31,13 @@ from datetime import date, datetime, time as dt_time, timedelta
 from typing import Callable, Dict, List, Optional, Tuple
 
 from voice_assistant import paths, storage
-from voice_assistant.article_parts import PART_ORDER, Part, Parts
+from voice_assistant.article_parts import LAB_WAIT, NO_ALERTS, PART_ORDER, PART_WAIT, Part, Parts
 from voice_assistant.article_writing import plain
 
 logger = logging.getLogger(__name__)
 
 ARTICLE_FILE = os.path.join(paths.DATA_DIR, "articles.json")
-# Days kept; seconds before the set time it's written; seconds a lab part is good for; the hour after
+# Days kept; seconds before the set time the lab is prepared; seconds a lab part is good for; the hour after
 # which a late article is no longer written, bar WRITES_FOR.
 KEEP_DAYS, EARLY, LAB_REUSE, LATEST_HOUR = 14, 600, 3600, 18
 TITLE = "Your day"
@@ -114,14 +116,14 @@ class ArticleStore:
         """
         self.path = path
         self._lock = threading.RLock()
-        self._articles, self._spoken_on, self._sent_on = self._load()
+        self._articles, self._spoken_on, self._sent_on, self._prepared = self._load()
         oldest = today() - timedelta(days=KEEP_DAYS)
         recent = [entry for entry in self._articles if date.fromisoformat(entry["day"]) > oldest]
         if len(recent) < len(self._articles):
             self._articles = recent
             self._save()
 
-    def _load(self) -> Tuple[List[Dict], Optional[str], Optional[str]]:
+    def _load(self) -> Tuple[List[Dict], Optional[str], Optional[str], Optional[Dict]]:
         try:
             found = storage.load_json(self.path, {})
             if not isinstance(found, dict):
@@ -131,7 +133,7 @@ class ArticleStore:
             kept = storage.keep_aside(self.path)
             logger.error("The articles file couldn't be read, so starting without it"
                          + (f"; it is kept as {kept}" if kept else ""))
-            return [], None, None
+            return [], None, None, None
         articles: Dict[str, Dict] = {}
         for entry in (found.get("articles") if isinstance(found.get("articles"), list) else []):
             if _readable(entry):
@@ -141,12 +143,16 @@ class ArticleStore:
         def kept_day(name: str) -> Optional[str]:
             return found.get(name) if _day(found.get(name)) else None
 
-        return newest_first, kept_day("spoken_on"), kept_day("sent_on")
+        prepared = found.get("prepared")
+        if not (isinstance(prepared, dict) and _day(prepared.get("day")) and isinstance(prepared.get("lab"), dict)
+                and _number(prepared.get("lab_at"))):
+            prepared = None
+        return newest_first, kept_day("spoken_on"), kept_day("sent_on"), prepared
 
     def _save(self) -> None:
         try:
             storage.save_json(self.path, {"articles": self._articles, "spoken_on": self._spoken_on,
-                                          "sent_on": self._sent_on})
+                                          "sent_on": self._sent_on, "prepared": self._prepared})
         except (OSError, TypeError) as error:
             logger.warning(f"Couldn't save the articles file ({type(error).__name__}), so what's kept holds "
                            f"until Nova restarts")
@@ -184,6 +190,18 @@ class ArticleStore:
     def spoken_on(self, day: Optional[str]) -> None:
         with self._lock:
             self._spoken_on = day
+            self._save()
+
+    @property
+    def prepared(self) -> Optional[Dict]:
+        """The lab gathered ahead for a day's article: {"day", "lab", "lab_at"}, or None."""
+        with self._lock:
+            return copy.deepcopy(self._prepared)
+
+    @prepared.setter
+    def prepared(self, prepared: Optional[Dict]) -> None:
+        with self._lock:
+            self._prepared = copy.deepcopy(prepared)
             self._save()
 
     @property
@@ -234,9 +252,14 @@ class Article:
         # Guards the write under way, who waits on it, and the spoken and sent days' check-and-set.
         self._lock = threading.Lock()
         self._writing = False
-        # What to do when the write under way is done: ("say", satellite) or ("send", None).
+        # What to do when the write under way is done: ("say", satellite), ("send", None) or ("first", satellite).
         self._then: List[Tuple[str, Optional[str]]] = []
         self._writer: Optional[threading.Thread] = None
+        # The lab look under way (one helper job at a time), and the day a write at his first talk failed,
+        # so each reply doesn't start another.
+        self._preparing = False
+        self._preparer: Optional[threading.Thread] = None
+        self._gave_up_on: Optional[str] = None
         # The spoken day as it was before take_spoken last took it, for give_back_spoken; None once given back
         # or heard.
         self._before_take: Optional[Tuple[Optional[str]]] = None
@@ -261,20 +284,49 @@ class Article:
     def _enabled(self) -> bool:
         return (self._settings() or {}).get("enabled") is True
 
+    def _window(self, now: datetime) -> bool:
+        """Whether the lab may be looked at ahead: from ten minutes before the set time to the cut-off."""
+        due = self._due(now)
+        # For a brain which was down: until 18:00 or two hours after the set time, whichever is later.
+        until = max(datetime.combine(now.date(), dt_time(LATEST_HOUR), tzinfo=now.tzinfo),
+                    due + timedelta(seconds=WRITES_FOR))
+        return due - timedelta(seconds=EARLY) <= now < until
+
     def look(self) -> None:
-        """One look: writes today's from ten minutes before the set time, then sends it at the set time."""
+        """One look: from ten minutes before the set time, gathers the lab alone, once, for the first talk."""
         if not self._enabled():
             return
         now = self._now()
-        if self.store.for_day(now.date()) is None:
-            due = self._due(now)
-            # For a brain which was down: until 18:00 or two hours after the set time, whichever is later.
-            until = max(datetime.combine(now.date(), dt_time(LATEST_HOUR), tzinfo=now.tzinfo),
-                        due + timedelta(seconds=WRITES_FOR))
-            if due - timedelta(seconds=EARLY) <= now < until:
-                self._start_write()
+        if (self._settings() or {}).get("lab", True) is False or self.store.for_day(now.date()) is not None:
             return
-        self._send_due()
+        if not self._window(now):
+            return
+        prepared = self.store.prepared
+        if prepared is not None and prepared["day"] == now.date().isoformat():
+            return
+        with self._lock:
+            if self._preparing:
+                return
+            self._preparing = True
+            self._preparer = threading.Thread(target=self._prepare_lab, daemon=True, name="article-lab")
+            self._preparer.start()
+
+    def _prepare_lab(self) -> None:
+        """Gathers the lab part alone and keeps it as today's, with when, for the write at his first talk."""
+        try:
+            now = self._now()
+            since, last_version = self._since(now, self.store.all())
+            parts = self._parts.gather(["lab"], since, last_version)
+            lab = next((part for part in parts if part.key == "lab"), None)
+            if lab is None or self._stopping.is_set():
+                return
+            self.store.prepared = {"day": now.date().isoformat(), "lab": asdict(lab), "lab_at": now.timestamp()}
+            logger.info("The lab was looked at ahead for the daily article")
+        except Exception as error:
+            logger.warning(f"The lab couldn't be looked at ahead for the daily article: {type(error).__name__}")
+        finally:
+            with self._lock:
+                self._preparing = False
 
     def start(self) -> None:
         """Starts the daemon thread, which looks at once and then at the start of each minute."""
@@ -325,6 +377,9 @@ class Article:
             then, self._then = self._then, []
             self._writing = False
         if article is None:
+            if any(kind == "first" for kind, _ in then) and not self._stopping.is_set():
+                # Not started again by every reply: asking for it, or tomorrow, tries again.
+                self._gave_up_on = self._now().date().isoformat()
             if then:
                 logger.warning("So nothing was said or sent to those who asked for it")
             return
@@ -340,21 +395,29 @@ class Article:
         today = now.date()
         settings = self._settings() or {}
         keys = [key for key in PART_ORDER if settings.get(key, True) is not False]
+        # One helper job: a lab look under way is waited for, not asked again beside it.
+        preparer = self._preparer
+        if preparer is not None and preparer.is_alive():
+            preparer.join(LAB_WAIT + PART_WAIT + 10)
         articles = self.store.all()
         latest = articles[0] if articles else None
-        # The last day's article, not today's: written again, it counts from the same point as the first.
-        before = next((entry for entry in articles if entry["day"] < today.isoformat()), None)
-        since = before["written_at"] if before and _number(before.get("written_at")) \
-            else now.timestamp() - FIRST_SINCE
-        last_version = before.get("version") if before and isinstance(before.get("version"), str) else ""
+        since, last_version = self._since(now, articles)
         reuse, lab_at = None, now.timestamp()
-        # By when the lab was gathered, not when it was last written in, so reuse can't carry it past the hour.
-        gathered = latest.get("lab_at") if latest else None
-        if _number(gathered) and 0 <= now.timestamp() - gathered < LAB_REUSE:
-            # No second helper job for a quick re-ask; a lab part which couldn't be had is asked again.
-            reuse = _lab_part(latest.get("lab"))
+        prepared = self.store.prepared
+        if (latest is None or latest["day"] != today.isoformat()) and prepared is not None \
+                and prepared["day"] == today.isoformat():
+            # Gathered ahead: used whatever its age, with the alerts which came in since added.
+            reuse = _lab_part(prepared["lab"])
             if reuse is not None:
-                lab_at = gathered
+                reuse = self._with_later_alerts(reuse, prepared["lab_at"])
+        else:
+            # By when the lab was gathered, not when it was last written in, so reuse can't carry it past the hour.
+            gathered = latest.get("lab_at") if latest else None
+            if _number(gathered) and 0 <= now.timestamp() - gathered < LAB_REUSE:
+                # No second helper job for a quick re-ask; a lab part which couldn't be had is asked again.
+                reuse = _lab_part(latest.get("lab"))
+                if reuse is not None:
+                    lab_at = gathered
         parts = self._parts.gather(keys, since, last_version, reuse_lab=reuse)
         try:
             written = self._write_it(parts, today)
@@ -380,8 +443,37 @@ class Article:
                     + (" from the facts alone" if article["plain"] else ""))
         return article
 
+    @staticmethod
+    def _since(now: datetime, articles: List[Dict]) -> Tuple[float, str]:
+        """Since when the lab and the news count, and the version last written: from the last day's article."""
+        today = now.date().isoformat()
+        # The last day's article, not today's: written again, it counts from the same point as the first.
+        before = next((entry for entry in articles if entry["day"] < today), None)
+        since = before["written_at"] if before and _number(before.get("written_at")) \
+            else now.timestamp() - FIRST_SINCE
+        last_version = before.get("version") if before and isinstance(before.get("version"), str) else ""
+        return since, last_version
+
+    def _with_later_alerts(self, lab: Part, lab_at: float) -> Part:
+        """A prepared lab part with the headlines of alerts which came in since it was gathered, if any."""
+        try:
+            later = self._parts.alerts_since(lab_at)
+        except Exception as error:
+            logger.warning(f"The alerts since the lab was looked at couldn't be had: {type(error).__name__}")
+            return lab
+        if not later:
+            return lab
+        facts = [fact for fact in lab.facts if fact != NO_ALERTS] + list(later)
+        return Part("lab", facts, quoted=True, jobs=list(lab.jobs), needs_look=True)
+
     def _tell(self, article: Dict, then: List[Tuple[str, Optional[str]]]) -> None:
-        """Says the article at each satellite which asked, and sends it to the phone if asked or one couldn't say it."""
+        """
+        Says the article at each satellite which asked, and sends it to the phone if asked or one couldn't say it.
+        At his first talk it's said at his satellite when that's set so, and one not said there isn't sent to the
+        phone (its notification goes anyway): it's added after his next reply instead.
+        """
+        for satellite in dict.fromkeys(satellite for kind, satellite in then if kind == "first"):
+            self._say_first(article, satellite)
         satellites = list(dict.fromkeys(satellite for kind, satellite in then if kind == "say"))
         to_phone = any(kind == "send" for kind, _ in then)
         if satellites:
@@ -396,6 +488,22 @@ class Article:
                 to_phone = True
         if to_phone:
             self._phone_now(article)
+
+    def _say_first(self, article: Dict, satellite: Optional[str]) -> None:
+        """Says the article at the satellite he first talked to, if the spoken version is on; not said, it's given back."""
+        if (self._settings() or {}).get("spoken", True) is False:
+            return
+        with self._lock:
+            before = self.store.spoken_on
+        self._mark_spoken(article["day"])
+        try:
+            said = self._announce(satellite, self._spoken(article))
+        except Exception as error:
+            logger.warning(f"Saying the daily article failed: {type(error).__name__}")
+            said = False
+        if not said:
+            with self._lock:
+                self.store.spoken_on = before
 
     # Sending
 
@@ -522,6 +630,29 @@ class Article:
             self._before_take = (self.store.spoken_on,)
             self.store.spoken_on = article["day"]
         return self._spoken(article)
+
+    def first_talk(self, satellite: Optional[str]) -> Optional[str]:
+        """
+        What the session adds after his reply at a satellite. Today's spoken version if it's written and not
+        said (see take_spoken). Else, from the set time to midnight with none written or being written, starts
+        writing it, to be said at this satellite and sent to the phone when ready, and adds nothing now.
+
+        Returns:
+            The spoken version to add after the reply, or None.
+        """
+        settings = self._settings() or {}
+        if settings.get("enabled") is not True:
+            return None
+        now = self._now()
+        if self.store.for_day(now.date()) is not None:
+            return self.take_spoken()
+        if now < self._due(now) or self._gave_up_on == now.date().isoformat():
+            return None
+        with self._lock:
+            if self._writing:
+                return None
+        self._start_write(("first", satellite))
+        return None
 
     def give_back_spoken(self) -> None:
         """

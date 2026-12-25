@@ -207,6 +207,17 @@ def test_lab_falls_back_to_alerts(answer):
     assert part.facts == ["No alerts came in."] and part.failed == sentence
 
 
+def test_alerts_since_gives_the_headlines_and_none_without_ntfy():
+    asked = []
+
+    def since(when):
+        asked.append(when)
+        return [alert("Disk"), alert("Backup late")]
+    assert make(ntfy=SimpleNamespace(since=since)).alerts_since(SINCE) == ["Disk", "Backup late"]
+    assert asked == [SINCE]
+    assert make(ntfy=None).alerts_since(SINCE) == []
+
+
 def test_the_lab_without_ntfy_still_asks_the_helper():
     helper = Helper(done({"items": [{"what": "Backup sync failed", "state": "still_wrong", "sure": "high"}],
                           "ideas": []}))

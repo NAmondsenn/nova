@@ -2703,9 +2703,9 @@ class Session:
 
     def _add_article(self) -> Optional[Tuple[Optional[Dict], bool]]:
         """
-        Says the day's article after a reply, if it's due (see Article.take_spoken), then has "tell me more" read
-        the rest of it: listened after for that, as the news is, while follow-ups are left, or said with the wake
-        word for a moment after. Its words are shown only as any reply's are (see _show), never put in a log line.
+        Says the day's article after a reply, if it's due (see Article.first_talk, which at his first talk of the
+        day starts it writing instead), then has "tell me more" read the rest of it: listened after for that, as
+        the news is, while follow-ups are left, or said with the wake word for a moment after. Its words are shown only as any reply's are (see _show), never put in a log line.
         Not over his next request, already begun, nor while a timer or alarm he can hear rings: it waits for the
         next reply then, as it does when he wakes Nova again before any of it is heard.
 
@@ -2718,7 +2718,7 @@ class Session:
         if article is None or not self.satellite.wakes.empty() or ringing["insistent"]:
             return None
         try:
-            spoken = article.take_spoken()
+            spoken = article.first_talk(self.satellite.name)
         except Exception as e:
             logger.warning(f"Couldn't read the daily article to add after the reply ({type(e).__name__})")
             return None

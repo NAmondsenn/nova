@@ -214,8 +214,8 @@ EDITABLE = [
     ("news", "sites", "Sites searched for a topic's news, separated by commas", "now"),
     # Read by the article's writer each day - see article.py.
     ("article", "enabled", "Write a daily article", "now"),
-    ("article", "weekday_time", "Weekdays at", "now"),
-    ("article", "weekend_time", "Weekends at", "now"),
+    ("article", "weekday_time", "Weekdays from", "now"),
+    ("article", "weekend_time", "Weekends from", "now"),
     ("article", "spoken", "Nova says a short version when you first talk to her", "now"),
     ("article", "lab", "Lab problems", "now"),
     ("article", "nova", "Nova herself", "now"),

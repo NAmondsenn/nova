@@ -1,6 +1,7 @@
 """
-Tests for the daily article: keeping it for 14 days, the morning look which writes it ten minutes early and
-sends the link at the set time, asking for it, and the spoken version once a day. The parts, the writer, ntfy
+Tests for the daily article: keeping it for 14 days, the look which prepares the lab ten minutes before the
+set time, the article written at his first talk and said and sent a moment later, asking for it, and the
+spoken version once a day. The parts, the writer, ntfy
 and the satellites are fakes, and the store is in the test's own folder.
 
 The clock is a fixed time in London in summer, an hour from UTC, so a run in UTC shows the times are read on
@@ -41,16 +42,29 @@ class Clock:
 
 
 class FakeParts:
-    def __init__(self, needs_look=True):
+    def __init__(self, needs_look=True, lab_gate=None):
         self.calls = []
+        self.alerts = []
+        self.alerts_asked = []
+        self.lab_gate = lab_gate
         self.lab = Part("lab", [f"Disk on {HOST}: still wrong (high)."], quoted=True, jobs=["job-1"],
                         needs_look=needs_look)
 
     def gather(self, keys, since, last_version, reuse_lab=None):
         self.calls.append({"keys": list(keys), "since": since, "last_version": last_version, "reuse_lab": reuse_lab})
+        if self.lab_gate is not None and list(keys) == ["lab"]:
+            self.lab_gate.wait(5)
         made = {"lab": reuse_lab or self.lab, "weather": Part("weather", ["Sunny, 22 degrees."]),
                 "news": Part("news", ["Headline one."], quoted=True)}
         return [made[key] for key in PART_ORDER if key in keys and key in made]
+
+
+    def alerts_since(self, since):
+        self.alerts_asked.append(since)
+        return list(self.alerts)
+
+    def lab_calls(self):
+        return [call for call in self.calls if call["keys"] == ["lab"]]
 
 
 class FakeWriter:
@@ -91,10 +105,10 @@ def settings(**changes):
 
 class Made:
     def __init__(self, tmp_path, now=None, chosen=None, writer=None, announce=True, phone=PHONE, needs_look=True,
-                 sends=True):
+                 sends=True, lab_gate=None):
         self.clock = Clock(now or at(7, 0))
         self.chosen = chosen if chosen is not None else settings()
-        self.parts = FakeParts(needs_look)
+        self.parts = FakeParts(needs_look, lab_gate)
         self.writer = writer or FakeWriter()
         self.send = Calls(sends)
         self.announce = Calls(announce)
@@ -108,13 +122,27 @@ class Made:
         self.article.look()
         settle(self.article)
 
+    def talk(self, when, satellite="pi"):
+        """His talking to Nova at a time: what the session asks, then the write it starts is waited for."""
+        self.clock.now = when
+        said = self.article.first_talk(satellite)
+        settle(self.article)
+        return said
+
 
 def settle(made_article):
     """Waits for a write under way, and what it says or sends when done."""
-    thread = made_article._writer
-    if thread is not None:
-        thread.join(5)
-        assert not thread.is_alive()
+    for thread in (made_article._preparer, made_article._writer):
+        if thread is not None:
+            thread.join(5)
+            assert not thread.is_alive()
+
+
+def write(made, when):
+    """Writes today's with no one asking and nothing said, as the late tests need it."""
+    made.clock.now = when
+    made.article._start_write()
+    settle(made.article)
 
 
 def notified(day="Wednesday"):
@@ -134,65 +162,248 @@ def test_set_time_weekday_weekend(tmp_path):
     assert made.article.set_time(date(2026, 7, 18)) == dt_time(10, 0)
 
 
-def test_look_writes_ten_minutes_early_and_sends_at_time(tmp_path):
+def test_look_prepares_only_the_lab_ten_minutes_before(tmp_path):
     made = Made(tmp_path, chosen=settings(football=False, news=False))
     made.at(at(7, 49))
-    assert made.writer.calls == [] and made.send.calls == []
+    assert made.parts.calls == []
     made.at(at(7, 50))
-    assert len(made.writer.calls) == 1 and made.send.calls == []
-    assert made.parts.calls[0]["keys"] == ["lab", "nova", "coming_up", "leaving", "weather"]
+    assert [call["keys"] for call in made.parts.calls] == [["lab"]]
     assert made.parts.calls[0]["since"] == at(7, 50).timestamp() - 24 * 3600
-    kept = made.article.today()
-    assert kept["day"] == "2026-07-15" and kept["written_at"] == at(7, 50).timestamp()
-    assert kept["version"] == "0.9.21" and kept["spoken"] == "Spoken 1." and kept["plain"] is False
-    assert kept["lab"]["jobs"] == ["job-1"] and kept["lab"]["needs_look"] is True
+    # Nothing written or sent, then or at the set time.
     made.at(at(8, 0))
-    assert made.send.calls == [notified()]
     made.at(at(8, 1))
-    assert len(made.send.calls) == 1 and len(made.writer.calls) == 1
+    assert made.writer.calls == [] and made.send.calls == [] and made.announce.calls == []
+    assert made.article.today() is None
+    assert len(made.parts.calls) == 1
+    prepared = made.article.store.prepared
+    assert prepared["day"] == "2026-07-15" and prepared["lab_at"] == at(7, 50).timestamp()
+    assert prepared["lab"]["jobs"] == ["job-1"] and prepared["lab"]["needs_look"] is True
+    # Kept in the file, so a restart has it.
+    assert ArticleStore(made.path, today=lambda: WEDNESDAY).prepared == prepared
 
 
-def test_look_late_start_writes_until_six(tmp_path):
-    late = Made(tmp_path / "late")
-    late.at(at(11, 0))
-    assert len(late.writer.calls) == 1 and late.send.calls == [notified()]
-    evening = Made(tmp_path / "evening")
-    evening.at(at(18, 0))
-    assert evening.writer.calls == [] and evening.send.calls == []
-
-
-def test_late_set_time_still_written(tmp_path):
-    made = Made(tmp_path / "seven", chosen=settings(weekday_time="19:00"))
-    made.at(at(18, 49))
-    assert made.writer.calls == []
-    made.at(at(18, 50))
-    assert len(made.writer.calls) == 1 and made.send.calls == []
-    made.at(at(19, 0))
-    assert made.send.calls == [notified()]
-    # Two hours after a set time later than six, it waits for tomorrow.
-    late = Made(tmp_path / "half-nine", chosen=settings(weekday_time="19:00"))
-    late.at(at(21, 30))
-    assert late.writer.calls == [] and late.send.calls == []
-
-
-def test_restart_after_writing_sends_once(tmp_path):
+def test_look_prepares_once_even_after_a_restart(tmp_path):
     first = Made(tmp_path)
     first.at(at(7, 50))
-    assert len(first.writer.calls) == 1
     second = Made(tmp_path)
-    second.at(at(8, 0))
-    assert second.writer.calls == [] and second.send.calls == [notified()]
-    assert first.send.calls == []
-    third = Made(tmp_path)
-    third.at(at(8, 5))
-    assert third.writer.calls == [] and third.send.calls == []
+    second.at(at(8, 5))
+    assert len(first.parts.calls) == 1 and second.parts.calls == []
+
+
+def test_look_prepares_until_six_and_not_with_the_lab_off(tmp_path):
+    late = Made(tmp_path / "late")
+    late.at(at(11, 0))
+    assert len(late.parts.lab_calls()) == 1
+    evening = Made(tmp_path / "evening")
+    evening.at(at(18, 0))
+    assert evening.parts.calls == []
+    off = Made(tmp_path / "off", chosen=settings(lab=False))
+    off.at(at(7, 50))
+    assert off.parts.calls == [] and off.article.store.prepared is None
+    # Two hours after a set time later than six it waits for tomorrow.
+    evening_time = Made(tmp_path / "seven", chosen=settings(weekday_time="19:00"))
+    evening_time.at(at(18, 49))
+    assert evening_time.parts.calls == []
+    evening_time.at(at(18, 50))
+    assert len(evening_time.parts.calls) == 1
+    too_late = Made(tmp_path / "half-nine", chosen=settings(weekday_time="19:00"))
+    too_late.at(at(21, 30))
+    assert too_late.parts.calls == []
+
+
+def test_look_prepares_nothing_with_the_switch_off_or_an_article_there(tmp_path):
+    off = Made(tmp_path / "off", chosen=settings(enabled=False))
+    off.at(at(7, 50))
+    assert off.parts.calls == []
+    written = Made(tmp_path / "written")
+    write(written, at(7, 0))
+    written.at(at(7, 50))
+    assert written.parts.lab_calls() == []
+
+
+def test_first_talk_before_the_time_does_nothing(tmp_path):
+    made = Made(tmp_path)
+    assert made.talk(at(0, 5)) is None
+    assert made.talk(at(7, 55)) is None
+    assert made.writer.calls == [] and made.send.calls == [] and made.announce.calls == []
+
+
+def test_first_talk_writes_says_it_there_and_notifies_once(tmp_path):
+    made = Made(tmp_path)
+    made.at(at(7, 50))
+    # Nothing is added to the reply he is having.
+    assert made.talk(at(8, 30), "kitchen") is None
+    assert len(made.writer.calls) == 1
+    # Every other part fresh, the prepared lab used.
+    write_call = made.parts.calls[-1]
+    assert write_call["keys"] == list(PART_ORDER) and write_call["reuse_lab"] is not None
+    assert len(made.parts.lab_calls()) == 1
+    assert made.announce.calls == [("kitchen", f"Spoken 1. {TELL_ME_MORE}")]
+    assert made.send.calls == [notified()]
+    assert made.article.store.spoken_on == "2026-07-15" and made.article.store.sent_on == "2026-07-15"
+    # Said once: his next talk adds nothing, writes nothing and sends nothing.
+    assert made.talk(at(8, 40)) is None
+    assert made.article.take_spoken() is None
+    made.at(at(9, 0))
+    assert len(made.writer.calls) == 1 and len(made.send.calls) == 1 and len(made.announce.calls) == 1
+
+
+def test_first_talk_with_spoken_off_writes_and_notifies_but_says_nothing(tmp_path):
+    made = Made(tmp_path, chosen=settings(spoken=False))
+    assert made.talk(at(8, 30)) is None
+    assert len(made.writer.calls) == 1
+    assert made.announce.calls == [] and made.send.calls == [notified()]
+    assert made.article.store.spoken_on is None
+    assert made.talk(at(8, 40)) is None
+    assert len(made.writer.calls) == 1
+
+
+def test_first_talk_not_said_is_added_after_his_next_reply_and_not_sent_again(tmp_path):
+    made = Made(tmp_path, announce=False)
+    assert made.talk(at(8, 30), "pi") is None
+    assert made.announce.calls == [("pi", f"Spoken 1. {TELL_ME_MORE}")]
+    # The notification went, once, and no article went to the phone as a fallback.
+    assert made.send.calls == [notified()]
+    assert made.article.store.spoken_on is None
+    assert made.talk(at(8, 40), "pi") == f"Spoken 1. {TELL_ME_MORE}"
+    assert made.article.store.spoken_on == "2026-07-15"
+    assert len(made.send.calls) == 1 and len(made.writer.calls) == 1
+    assert made.talk(at(8, 50), "pi") is None
+
+
+def test_first_talk_says_the_written_article_when_it_wasnt_said(tmp_path):
+    made = Made(tmp_path)
+    write(made, at(7, 0))
+    assert made.talk(at(7, 30)) is None
+    assert made.talk(at(8, 5)) == f"Spoken 1. {TELL_ME_MORE}"
+    assert made.talk(at(8, 6)) is None
+    assert len(made.writer.calls) == 1
+
+
+def test_first_talk_while_writing_starts_no_second_write(tmp_path):
+    gate = threading.Event()
+    made = Made(tmp_path, writer=FakeWriter(gate=gate))
+    made.clock.now = at(8, 30)
+    assert made.article.first_talk("pi") is None
+    assert made.article.first_talk("pc") is None
+    gate.set()
+    settle(made.article)
+    assert len(made.writer.calls) == 1
+    assert made.announce.calls == [("pi", f"Spoken 1. {TELL_ME_MORE}")]
+
+
+def test_first_talk_during_the_lab_look_waits_for_it_with_one_helper_job(tmp_path):
+    gate = threading.Event()
+    made = Made(tmp_path, lab_gate=gate)
+    made.clock.now = at(7, 55)
+    made.article.look()
+    for _ in range(100):
+        if made.parts.calls:
+            break
+        time.sleep(0.02)
+    made.clock.now = at(8, 5)
+    assert made.article.first_talk("pi") is None
+    time.sleep(0.2)
+    # Still waiting on the lab, so nothing is written yet and no second lab job is asked.
+    assert made.writer.calls == [] and len(made.parts.calls) == 1
+    gate.set()
+    settle(made.article)
+    assert len(made.parts.lab_calls()) == 1 and len(made.writer.calls) == 1
+    assert made.parts.calls[-1]["keys"] == list(PART_ORDER)
+    assert made.parts.calls[-1]["reuse_lab"] == made.parts.lab
+    assert made.announce.calls == [("pi", f"Spoken 1. {TELL_ME_MORE}")]
+
+
+def test_prepared_lab_after_a_restart_gets_the_later_alerts(tmp_path):
+    first = Made(tmp_path, needs_look=False)
+    first.at(at(7, 50))
+    second = Made(tmp_path, needs_look=False)
+    second.parts.alerts = ["Backup failed on the server."]
+    assert second.talk(at(14, 0)) is None
+    assert second.parts.lab_calls() == []
+    used = second.parts.calls[0]["reuse_lab"]
+    assert second.parts.alerts_asked == [at(7, 50).timestamp()]
+    assert used.facts == first.parts.lab.facts + ["Backup failed on the server."]
+    assert used.needs_look is True and used.quoted is True
+    kept = second.article.today()
+    assert kept["lab"]["facts"] == used.facts and kept["lab_at"] == at(14, 0).timestamp()
+    # No alerts since: the prepared lab as it was.
+    third = Made(tmp_path / "third", needs_look=False)
+    third.at(at(7, 50))
+    third.talk(at(9, 0))
+    assert third.parts.calls[-1]["reuse_lab"] == third.parts.lab
+    assert third.parts.calls[-1]["reuse_lab"].needs_look is False
+
+
+def test_yesterdays_prepared_lab_is_never_used(tmp_path):
+    made = Made(tmp_path)
+    made.at(at(7, 50, WEDNESDAY - timedelta(days=1)))
+    made.clock.now = at(7, 0)
+    assert made.article.store.prepared["day"] == "2026-07-14"
+    made.talk(at(8, 30))
+    assert made.parts.calls[-1]["reuse_lab"] is None and made.parts.alerts_asked == []
+    assert len(made.writer.calls) == 1
+
+
+def test_first_talk_with_no_prepared_lab_gathers_it_live(tmp_path):
+    made = Made(tmp_path)
+    made.talk(at(19, 0))
+    assert len(made.writer.calls) == 1 and made.parts.calls[0]["reuse_lab"] is None
+    assert made.parts.alerts_asked == []
+    assert made.send.calls == [notified()]
+
+
+def test_a_failed_prepared_lab_is_gathered_again_at_the_write(tmp_path):
+    made = Made(tmp_path)
+    made.parts.lab = Part("lab", [], failed="The lab couldn't be had.")
+    made.at(at(7, 50))
+    made.talk(at(8, 30))
+    assert made.parts.calls[-1]["reuse_lab"] is None
+
+
+def test_first_talk_failed_write_isnt_tried_again_each_reply(tmp_path):
+    made = Made(tmp_path)
+    good = made.parts.gather
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("no")
+    made.parts.gather = broken
+    assert made.talk(at(8, 30)) is None
+    assert made.article.store.for_day(WEDNESDAY) is None
+    made.parts.gather = good
+    assert made.talk(at(8, 40)) is None
+    assert made.article.store.for_day(WEDNESDAY) is None
+    # Asking still writes it.
+    assert made.article.ask("pi", "say") == GIVE_ME_A_MINUTE
+    settle(made.article)
+    assert made.article.today() is not None
+
+
+def test_first_talk_with_the_switch_off_does_nothing_but_asking_works(tmp_path):
+    made = Made(tmp_path, chosen=settings(enabled=False))
+    assert made.talk(at(8, 30)) is None
+    assert made.writer.calls == [] and made.send.calls == []
+    assert made.article.ask("pi", "say") == GIVE_ME_A_MINUTE
+    settle(made.article)
+    assert len(made.writer.calls) == 1
+    assert made.announce.calls == [("pi", f"Spoken 1. {TELL_ME_MORE}")]
+
+
+def test_restart_after_first_talk_says_and_sends_nothing_again(tmp_path):
+    first = Made(tmp_path)
+    first.talk(at(8, 30))
+    second = Made(tmp_path)
+    second.at(at(8, 35))
+    assert second.talk(at(8, 36)) is None
+    assert second.writer.calls == [] and second.send.calls == [] and second.announce.calls == []
 
 
 def test_off_writes_nothing(tmp_path):
     made = Made(tmp_path, chosen=settings(enabled=False))
     for when in (at(7, 50), at(8, 0), at(11, 0)):
         made.at(when)
-    assert made.writer.calls == [] and made.send.calls == []
+        made.article.first_talk("pi")
+    assert made.writer.calls == [] and made.send.calls == [] and made.parts.calls == []
     assert made.article.ask("pi", "say") == GIVE_ME_A_MINUTE
     settle(made.article)
     assert len(made.writer.calls) == 1
@@ -204,7 +415,7 @@ def test_off_writes_nothing(tmp_path):
 
 def test_falls_back_to_plain(tmp_path):
     made = Made(tmp_path, writer=FakeWriter(answer=False))
-    made.at(at(11, 0))
+    made.talk(at(11, 0))
     kept = made.article.today()
     assert kept["plain"] is True
     assert [section["key"] for section in kept["sections"]] == ["lab", "weather", "news"]
@@ -214,7 +425,7 @@ def test_falls_back_to_plain(tmp_path):
 def test_notification_has_no_lab_detail(tmp_path, caplog):
     caplog.set_level(logging.DEBUG)
     made = Made(tmp_path)
-    made.at(at(11, 0))
+    made.talk(at(11, 0))
     kept = made.article.today()
     assert HOST in json.dumps(kept["lab"])
     assert made.article.notification(kept) == (
@@ -225,7 +436,7 @@ def test_notification_has_no_lab_detail(tmp_path, caplog):
     for words in (HOST, "Sunny", "Headline", "Spoken", "Said for"):
         assert words not in caplog.text
     quiet = Made(tmp_path / "quiet", needs_look=False)
-    quiet.at(at(11, 0))
+    quiet.talk(at(11, 0))
     assert quiet.article.notification(quiet.article.today()) == (TITLE, "Your article for Wednesday is ready.")
 
 
@@ -250,8 +461,7 @@ def test_keeps_fourteen_days(tmp_path):
 
 def test_take_spoken_only_once_across_threads(tmp_path):
     made = Made(tmp_path)
-    made.at(at(7, 50))
-    made.at(at(8, 0))
+    write(made, at(8, 0))
     together = threading.Barrier(2)
     taken = []
 
@@ -271,8 +481,7 @@ def test_take_spoken_only_once_across_threads(tmp_path):
 
 def test_take_spoken_needs_its_switch(tmp_path):
     made = Made(tmp_path, chosen=settings(spoken=False))
-    made.at(at(7, 50))
-    made.at(at(8, 0))
+    write(made, at(8, 0))
     assert made.article.take_spoken() is None
     made.chosen["spoken"] = True
     assert made.article.take_spoken() == f"Spoken 1. {TELL_ME_MORE}"
@@ -280,7 +489,7 @@ def test_take_spoken_needs_its_switch(tmp_path):
 
 def test_spoken_waits_for_the_set_time(tmp_path):
     made = Made(tmp_path)
-    made.at(at(7, 50))
+    write(made, at(7, 50))
     made.clock.now = at(7, 55)
     assert made.article.take_spoken() is None
     made.clock.now = at(8, 1)
@@ -290,8 +499,7 @@ def test_spoken_waits_for_the_set_time(tmp_path):
 def test_spoken_given_back_waits_for_the_next_reply(tmp_path):
     # Taken to add after a reply, then not heard - he woke Nova again first - so it's given back.
     made = Made(tmp_path)
-    made.at(at(7, 50))
-    made.at(at(8, 0))
+    write(made, at(8, 0))
     # Nothing taken, nothing to give back.
     made.article.give_back_spoken()
     assert made.article.store.spoken_on is None
@@ -307,8 +515,7 @@ def test_spoken_given_back_waits_for_the_next_reply(tmp_path):
 
 def test_spoken_asked_for_meanwhile_isnt_given_back(tmp_path):
     made = Made(tmp_path)
-    made.at(at(7, 50))
-    made.at(at(8, 0))
+    write(made, at(8, 0))
     assert made.article.take_spoken() == f"Spoken 1. {TELL_ME_MORE}"
     # Said at another satellite as it was asked for there, so it was heard after all.
     assert made.article.ask("pc", "say") == f"Spoken 1. {TELL_ME_MORE}"
@@ -316,16 +523,16 @@ def test_spoken_asked_for_meanwhile_isnt_given_back(tmp_path):
     assert made.article.take_spoken() is None
 
 
-def test_on_demand_before_time_then_schedule(tmp_path):
+def test_on_demand_before_time_then_nothing_at_the_set_time(tmp_path):
     made = Made(tmp_path)
     made.clock.now = at(7, 0)
     assert made.article.ask("pi", "say") == GIVE_ME_A_MINUTE
     settle(made.article)
     assert made.announce.calls == [("pi", f"Spoken 1. {TELL_ME_MORE}")]
     made.at(at(7, 50))
-    assert len(made.writer.calls) == 1
+    assert len(made.writer.calls) == 1 and made.parts.lab_calls() == []
     made.at(at(8, 0))
-    assert made.send.calls == [notified()]
+    assert made.send.calls == []
     assert made.article.take_spoken() is None
     # Asked again once written: said straight away, and still not added after his next reply.
     assert made.article.ask("pc", "say") == f"Spoken 1. {TELL_ME_MORE}"
@@ -376,11 +583,12 @@ def test_ask_send(tmp_path):
 
 def test_failed_send_says_so_and_is_not_tried_again(tmp_path, caplog):
     made = Made(tmp_path, sends=False)
-    made.at(at(7, 50))
-    made.at(at(8, 0))
+    write(made, at(8, 0))
     assert made.send.calls == [notified()]
     assert "couldn't be sent" in caplog.text and "Wednesday is ready" not in caplog.text
     made.at(at(8, 1))
+    made.article.first_talk("pi")
+    settle(made.article)
     assert len(made.send.calls) == 1
     assert ArticleStore(made.path, today=lambda: WEDNESDAY).sent_on == "2026-07-15"
     assert made.article.ask("pi", "send") == NOT_SENT
@@ -392,7 +600,7 @@ def test_ask_again_reuses_lab_under_an_hour(tmp_path):
     yesterday = at(8, 0, WEDNESDAY - timedelta(days=1))
     made.article.store.keep({"day": "2026-07-14", "written_at": yesterday.timestamp(), "version": "0.9.20",
                              "spoken": "Yesterday.", "sections": [], "plain": True, "lab": None})
-    made.at(at(7, 50))
+    write(made, at(7, 50))
     assert made.parts.calls[0]["reuse_lab"] is None
     made.clock.now = at(8, 40)
     assert made.article.ask("pi", "again") == AGAIN
@@ -420,7 +628,7 @@ def test_ask_again_reuses_lab_under_an_hour(tmp_path):
 
 def test_rest_reads_every_said(tmp_path):
     made = Made(tmp_path)
-    made.at(at(7, 50))
+    write(made, at(7, 50))
     sections = made.article.today()["sections"]
     assert made.article.rest() == " ".join(section["said"] for section in sections)
     assert made.article.rest() == "Said for lab. Said for weather. Said for news."
@@ -428,14 +636,41 @@ def test_rest_reads_every_said(tmp_path):
 
 def test_rest_is_todays_only(tmp_path):
     made = Made(tmp_path)
-    made.at(at(7, 50, day=WEDNESDAY - timedelta(days=1)))
+    write(made, at(7, 50, day=WEDNESDAY - timedelta(days=1)))
     assert made.article.today() is not None
     made.clock.now = at(7, 0)
     assert made.article.today() is None and made.article.store.latest() is not None
     assert made.article.rest() == ""
 
 
-def test_a_stop_while_gathering_keeps_nothing_and_the_next_start_writes_afresh(tmp_path):
+def test_a_stop_while_gathering_keeps_nothing_and_the_next_talk_writes_afresh(tmp_path):
+    made = Made(tmp_path, now=at(8, 30))
+    real = made.parts.gather
+
+    def gather_then_stop(*args, **kwargs):
+        parts = real(*args, **kwargs)
+        made.article.stop()
+        return parts
+    made.parts.gather = gather_then_stop
+    made.article.first_talk("pi")
+    settle(made.article)
+    assert made.article.store.for_day(WEDNESDAY) is None
+    # Started again, his next talk writes it afresh: a stop isn't a failed write.
+    made.parts.gather = real
+    made.article.start()
+    try:
+        made.article.first_talk("pi")
+        for _ in range(100):
+            if made.article.store.for_day(WEDNESDAY) is not None:
+                break
+            time.sleep(0.05)
+    finally:
+        made.article.stop()
+    settle(made.article)
+    assert made.article.store.for_day(WEDNESDAY) is not None
+
+
+def test_a_stop_while_preparing_keeps_no_lab(tmp_path):
     made = Made(tmp_path, now=at(7, 50))
     real = made.parts.gather
 
@@ -446,32 +681,19 @@ def test_a_stop_while_gathering_keeps_nothing_and_the_next_start_writes_afresh(t
     made.parts.gather = gather_then_stop
     made.article.look()
     settle(made.article)
-    assert made.article.store.for_day(WEDNESDAY) is None
-    # Started again, today's is written afresh.
-    made.parts.gather = real
-    made.article.start()
-    try:
-        for _ in range(100):
-            if made.article.store.for_day(WEDNESDAY) is not None:
-                break
-            time.sleep(0.05)
-    finally:
-        made.article.stop()
-    assert made.article.store.for_day(WEDNESDAY) is not None
+    assert made.article.store.prepared is None
 
 
 def test_start_looks_and_stop_ends(tmp_path):
-    gate = threading.Event()
-    made = Made(tmp_path, now=at(7, 50), writer=FakeWriter(gate=gate))
+    made = Made(tmp_path, now=at(7, 50))
     made.article.start()
     try:
         for _ in range(50):
-            if made.writer.calls:
+            if made.parts.calls:
                 break
             time.sleep(0.05)
-        assert len(made.writer.calls) == 1
+        assert len(made.parts.lab_calls()) == 1
     finally:
-        gate.set()
         made.article.stop()
     settle(made.article)
     assert made.article._thread is None
@@ -498,6 +720,6 @@ def test_unreadable_file_kept_aside(tmp_path):
 
 def test_file_is_nova_only(tmp_path):
     made = Made(tmp_path)
-    made.at(at(8, 0))
+    write(made, at(8, 0))
     assert (tmp_path / "articles.json").stat().st_mode & 0o077 == 0
     assert article.ARTICLE_FILE.endswith("articles.json")

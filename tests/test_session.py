@@ -8115,13 +8115,15 @@ class FakeArticle:
     def __init__(self, on_take=None):
         self.spoken = self.SPOKEN
         self.taken = 0
+        self.satellites = []
         self.rested = 0
         self.given_back = 0
         # Called the first time it's taken, for something to happen just then.
         self.on_take = on_take
 
-    def take_spoken(self):
+    def first_talk(self, satellite):
         self.taken += 1
+        self.satellites.append(satellite)
         on_take, self.on_take = self.on_take, None
         if on_take is not None:
             on_take()
@@ -8224,6 +8226,8 @@ def test_not_after_a_question(brain, connect, make_session):
     assert brain.tts.said == ["Which room?", "Okay.", FakeArticle.SPOKEN]
     assert session.conversation.heard == [("Turn the lights on.", False), ("The kitchen.", True)]
     assert brain.article.taken == 1 and session.conversation.articles_given == 1
+    # Asked with the satellite's own name, which the article says the first-talk article at.
+    assert brain.article.satellites == [satellite.name]
 
 
 def test_listens_for_more_after_it(brain, connect, make_session):

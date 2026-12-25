@@ -50,7 +50,7 @@ Why Nova is the way it is. Each record is one decision: what the need was, what 
 - [0007](0007-battery-warnings.md): battery levels and warnings.
 - [0008](0008-home-assistant-first.md): Home Assistant first, for new things by voice.
 - [0025](0025-leaving-time.md): when to leave, and how long a journey takes.
-- [0053](0053-the-daily-article.md): a daily article each morning, on the phone and said once.
+- [0053](0053-the-daily-article.md): a daily article, written at his first talk of the day, on the phone and said once.
 
 **The settings page and approvals**
 

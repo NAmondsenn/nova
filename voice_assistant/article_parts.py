@@ -205,6 +205,10 @@ class Parts:
         return Part("lab", [alert.headline for alert in alerts] or [NO_ALERTS], failed=failed,
                     quoted=bool(alerts), needs_look=bool(alerts))
 
+    def alerts_since(self, since: float) -> List[str]:
+        """The headlines of the alerts which came in at or after since, or none with no ntfy."""
+        return [alert.headline for alert in self._ntfy.since(since)] if self._ntfy is not None else []
+
     @staticmethod
     def _quoted_alerts(alerts) -> str:
         """
