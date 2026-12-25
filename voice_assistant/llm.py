@@ -246,6 +246,15 @@ CONVERSATION_PROMPT = (
     "if they say no, don't offer again."
 )
 
+# What Claude is told after that while the conversation is being written up - see plans.py. It writes none of it
+# itself, so asked what it had so far it said that nothing was saved, and saved the plan again as a note.
+PLAN_BEING_WRITTEN = (
+    "This conversation is being written up as a plan in the user's vault: it is brought up to date after every "
+    "turn, and saved there when the conversation ends. So never say that nothing is saved or written down. Asked "
+    "what you have so far, sum up what's been settled. Don't offer to save the plan, and don't save it as a note "
+    "unless they ask for a separate note."
+)
+
 
 class NoSites(Exception):
     """
@@ -332,7 +341,8 @@ class LLMHandler:
                  read_tools: Sequence[str] = (), usage: Optional[UsageLog] = None,
                  open_conversation: Optional[OpenConversation] = None, satellite: Optional[str] = None,
                  say_first: Optional[Callable[[str], None]] = None, news: Optional[News] = None,
-                 helper_set_up: Callable[[], bool] = lambda: False):
+                 helper_set_up: Callable[[], bool] = lambda: False,
+                 writing_plan: Callable[[int], bool] = lambda conversation: False):
         """
         Each argument left out comes from config.yaml.
 
@@ -361,6 +371,8 @@ class LLMHandler:
                 None for any site.
             helper_set_up: Whether a helper has an address and a key, read at each request: only then is Claude
                 told to hand a job over.
+            writing_plan: Whether the conversation of this number is being written up as a plan, asked at each
+                request of one here.
         """
         # Pulls llm, conversation, assistant and web_search sections from config.yaml
         llm_config = config.section("llm") if config else {}
@@ -427,6 +439,7 @@ class LLMHandler:
         self.say_first = say_first
         self.news = news
         self.helper_set_up = helper_set_up
+        self.writing_plan = writing_plan
         # Whether a conversation was on here when the history was last used or added to, to
         # notice that it's ended - see _settle_history.
         self._was_talking = False
@@ -1067,6 +1080,8 @@ class LLMHandler:
             # come and go with it, so its first turn and the first after it read them afresh.
             if talking:
                 request["system"].append({"type": "text", "text": CONVERSATION_PROMPT})
+                if number is not None and self.writing_plan(number):
+                    request["system"].append({"type": "text", "text": PLAN_BEING_WRITTEN})
             turn.system, turn.tools = request["system"], request["tools"]
 
             # Sends the system prompt, conversation history, current query and model settings to the LLM

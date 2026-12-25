@@ -5824,6 +5824,10 @@ def test_a_sessions_language_model_is_told_of_the_conversation_and_its_satellite
     session = make_session()
     assert session.llm.open_conversation is brain.open_conversation
     assert session.llm.satellite == session.satellite.name
+    # And whether it is being written up, asked of the brain's plans each time - or there are none.
+    assert session.llm.writing_plan(7) is False
+    brain.plans = SimpleNamespace(writing=lambda number: number == 7)
+    assert session.llm.writing_plan(7) is True and session.llm.writing_plan(8) is False
 
 
 def test_a_session_with_no_conversations_leaves_the_phrases_to_claude(make_session, monkeypatch):
