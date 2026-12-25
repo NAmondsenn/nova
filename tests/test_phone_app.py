@@ -2,8 +2,8 @@
 Phone App Test
 Checks what the brain says of the phone's own app: the number its code holds, and where the app of
 that number is fetched from. And what the app's own tests, run on a computer, don't see of it: the
-id Android knows it by, what its web view is kept from, what of it runs before the phone's first
-unlock, and that none of its data goes to another phone.
+id Android knows it by, what its web view is kept from, and what of it runs before the phone's
+first unlock.
 """
 
 import re
@@ -85,10 +85,3 @@ def test_the_app_hears_of_whatever_loses_the_phones_alarm():
     receiver, = (one for one in _application() if one.get(f"{ANDROID}name") == ".alarms.RingReceiver")
     assert {one.get(f"{ANDROID}name").rsplit(".", 1)[1] for one in receiver.iter("action")} == {
         "LOCKED_BOOT_COMPLETED", "BOOT_COMPLETED", "MY_PACKAGE_REPLACED", "TIME_SET"}
-
-
-def test_none_of_the_apps_data_goes_to_another_phone():
-    # What can be read before the first unlock is kept apart from the rest, and has names of its own here.
-    rules = ElementTree.parse(APP / "src/main/res/xml/extraction_rules.xml").getroot().find("device-transfer")
-    assert {(one.tag, one.get("domain"), one.get("path")) for one in rules} == {
-        ("exclude", before + kept, ".") for before in ("", "device_") for kept in ("root", "file", "database", "sharedpref")}

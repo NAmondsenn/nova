@@ -219,9 +219,11 @@ class PageBridgeTest {
         assertEquals(mapOf(".screen.MainActivity" to "true", ".screen.SettingsActivity" to "false"), screens)
     }
 
-    @Test fun `what is typed or kept in the page goes to no backup and no other phone`() {
+    @Test fun `what is typed or kept in the page, and all else the app keeps, goes to no backup and no other phone`() {
         assertEquals("false", tags("AndroidManifest.xml", "application").single().getAttribute("android:allowBackup"))
         val left = tags("res/xml/extraction_rules.xml", "exclude").map { it.getAttribute("domain") to it.getAttribute("path") }
-        assertEquals(setOf("root", "file", "database", "sharedpref").map { it to "." }.toSet(), left.toSet())
+        // What can be read before the phone's first unlock is kept apart from the rest, by names of its own.
+        val kept = listOf("root", "file", "database", "sharedpref").flatMap { listOf(it, "device_$it") }
+        assertEquals(kept.map { it to "." }.toSet(), left.toSet())
     }
 }
