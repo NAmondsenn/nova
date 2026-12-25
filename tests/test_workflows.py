@@ -9,8 +9,11 @@ on GitHub after a push.
 
 import base64
 import fnmatch
+import hashlib
 import os
 import re
+import shutil
+import ssl
 import subprocess
 from pathlib import Path
 
@@ -576,7 +579,7 @@ def _run(command, folder, **env):
     return subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", command], cwd=folder,
                           env={"PATH": f"{folder}:{os.environ['PATH']}", "RUNNER_TEMP": str(folder),
                                "GITHUB_REPOSITORY": "example/nova", "GITHUB_OUTPUT": str(folder / "output"), **env},
-                          capture_output=True, text=True, timeout=30)
+                          capture_output=True, text=True, timeout=120)
 
 
 def _stand_in(folder, name, script):
@@ -642,6 +645,8 @@ def test_the_key_and_its_password_reach_only_the_step_which_signs():
     assert [line.strip() for line in runs(release).splitlines() if "$PHONE_KEY" in line or "${PHONE_KEY" in line] == [
         """if ! printf '%s' "$PHONE_KEY" | base64 -d > "$RUNNER_TEMP/nova-phone.p12"; then"""]
     assert not re.search(r"set -\w*x|--debug|--info|--scan|--stacktrace", runs(release))
+    # Nor can it be given the key made for a build, which is on the other job's machine and handed to nobody.
+    assert "outputs" not in job("phone-app.yml", "build") and not re.search("throwaway|make_key", yaml.safe_dump(release))
     # Gradle knows of no key at all, here or anywhere.
     gradle = (ROOT / "android/app/build.gradle.kts").read_text()
     assert not re.search(r"signing|getenv|PHONE_KEY", gradle)
@@ -687,6 +692,66 @@ def test_the_apps_release_is_refused_for_a_number_which_has_one_or_is_none(tmp_p
     assert not (tmp_path / "output").exists()
 
 
+def test_a_release_is_signed_by_commands_which_sign_every_build_with_a_key_of_its_own():
+    # The real key can't be made a second time, so nothing is tried first on the day there is one.
+    build = job("phone-app.yml", "build")
+    assert [one.get("name", "checkout") for one in steps(build)] == [
+        "checkout", "Fetch Gradle, and check it is the one meant", "Test and build", "Make a key for this build alone",
+        "Sign the app as a release is, and check the signature", "What failed, and how much was tested"]
+    signs = step(build, "Sign the app as a release is, and check the signature")
+    assert signs["run"] == step(job(*PHONE_RELEASE), "Sign the app, and check the signature")["run"]
+    assert signs["env"] == {"PHONE_KEY": "${{ steps.throwaway.outputs.key }}",
+                            "PHONE_KEY_PASSWORD": "${{ steps.throwaway.outputs.password }}"}
+    assert step(build, "Make a key for this build alone")["id"] == "throwaway"
+
+
+def test_the_apps_key_is_made_once_for_its_user_alone_and_never_said(tmp_path):
+    # By the step which makes one for a build, which runs the script the real one is made with.
+    shutil.copy(ROOT / "android/make_key.sh", tmp_path)
+    made = tmp_path / "throwaway"
+    ran = _run(step(job("phone-app.yml", "build"), "Make a key for this build alone")["run"], tmp_path)
+    assert ran.returncode == 0, ran.stderr
+    assert {path.name for path in made.iterdir()} == {"password", "nova-phone.p12", "PHONE_KEY.txt"}
+    assert [path.stat().st_mode & 0o777 for path in (made, *made.iterdir())] == [0o700, 0o600, 0o600, 0o600]
+    key, password = (made / "PHONE_KEY.txt").read_text(), (made / "password").read_text()
+    assert base64.b64decode(key, validate=True) == (made / "nova-phone.p12").read_bytes()
+    assert re.fullmatch("[0-9a-f]{48}", password)
+    # Hidden from the log before the next step is given them, which GitHub shows there.
+    said = ran.stdout.splitlines()
+    assert said[1:] == [f"::add-mask::{key}", f"::add-mask::{password}"]
+    assert (tmp_path / "output").read_text() == f"key={key}\npassword={password}\n"
+
+    def opened(*what):
+        """What openssl reads out of the key's file, with the password."""
+        return subprocess.run(["openssl", "pkcs12", "-in", made / "nova-phone.p12", "-passin", f"pass:{password}", *what],
+                              capture_output=True, text=True, check=True, timeout=30).stdout
+
+    # The name it is asked for by, and the digest said is of the certificate which goes with it.
+    assert "friendlyName: nova-phone" in opened("-nocerts", "-noenc")
+    der = ssl.PEM_cert_to_DER_cert(re.search("-----BEGIN.*?END CERTIFICATE-----", opened("-nokeys"), re.S)[0])
+    assert said[0] == ("::notice title=A key for this build alone::The certificate's SHA-256 digest: "
+                       + hashlib.sha256(der).hexdigest())
+
+    # Never made over the one there is.
+    script = ["bash", str(tmp_path / "make_key.sh")]
+    for given in ([str(made)], []):
+        ran = subprocess.run([*script, *given], cwd=tmp_path, capture_output=True, text=True, timeout=30)
+        assert ran.returncode != 0 and ran.stdout == ""
+    assert (made / "PHONE_KEY.txt").read_text() == key and (made / "password").read_text() == password
+
+
+def test_a_key_which_couldnt_be_made_is_never_taken_for_one(tmp_path):
+    real = shutil.which("openssl")
+    # Each of the things openssl is asked for in turn, failing after it has begun to answer. The key before it
+    # is a small one, as a whole one takes the Pi some seconds.
+    for place, asked in enumerate(("rand", "req", "-export", "-nokeys", "x509")):
+        _stand_in(tmp_path, "openssl", f'case " $* " in *" {asked} "*) echo part; touch ../{place}; exit 1;; esac\n'
+                                       f'exec {real} "${{@/rsa:4096/rsa:2048}}"')
+        ran = subprocess.run(["bash", str(ROOT / "android/make_key.sh"), str(tmp_path / f"key{place}")], cwd=tmp_path,
+                             env={"PATH": f"{tmp_path}:{os.environ['PATH']}"}, capture_output=True, text=True, timeout=30)
+        assert ran.returncode != 0 and "digest" not in ran.stdout and (tmp_path / str(place)).exists(), asked
+
+
 def _android_tools(folder, apksigner):
     """Android's tools as GitHub's machine has them, more than one of each, and the app as Gradle leaves it."""
     for version in ("35.0.0", "36.1.0", "9.0.0"):
@@ -706,7 +771,8 @@ def test_the_app_is_signed_with_a_key_only_its_user_can_read_and_a_password_whic
     # What it finds as it signs: the key's file, who may read it, and the password where it is told to look.
     env = _android_tools(tmp_path, """if [ "$1" = sign ]; then
         cp "$RUNNER_TEMP/nova-phone.p12" found; stat -c %a "$RUNNER_TEMP/nova-phone.p12" > mode
-        printf '%s' "$PHONE_KEY_PASSWORD" > password; echo signed > "$RUNNER_TEMP/nova-phone.apk"; fi""")
+        printf '%s' "$PHONE_KEY_PASSWORD" > password; echo signed > "$RUNNER_TEMP/nova-phone.apk"
+        else echo Verifies; fi""")
     made_up = bytes(range(256)) * 20
     key = tmp_path / "nova-phone.p12"
     # As one line or as many, which is how it may have been pasted.
@@ -717,8 +783,10 @@ def test_the_app_is_signed_with_a_key_only_its_user_can_read_and_a_password_whic
             f"36.1.0 apksigner sign --ks {key} --ks-type PKCS12 --ks-key-alias nova-phone"
             " --ks-pass env:PHONE_KEY_PASSWORD --key-pass env:PHONE_KEY_PASSWORD --v4-signing-enabled false"
             f" --out {tmp_path}/nova-phone.apk app/build/outputs/apk/release/app-release-unsigned.apk",
-            f"36.1.0 apksigner verify --verbose --print-certs {tmp_path}/nova-phone.apk",
-            f"36.1.0 zipalign -c -P 16 4 {tmp_path}/nova-phone.apk"]
+            f"36.1.0 zipalign -c -P 16 4 {tmp_path}/nova-phone.apk",
+            # What it says of the signature, all of it on one line for GitHub, where anyone can read it.
+            "::notice title=The app is signed::"
+            f"36.1.0 apksigner verify --verbose --print-certs {tmp_path}/nova-phone.apk%0AVerifies"]
         assert (tmp_path / "found").read_bytes() == made_up and (tmp_path / "mode").read_text() == "600\n"
         assert (tmp_path / "password").read_text() == "a made-up one"
         # Outside the checkout, and gone afterwards, whether or not the steps before were ever reached.
@@ -736,9 +804,12 @@ def test_an_app_which_wasnt_signed_is_never_released(tmp_path):
     # A wrong password, say, and a signature a phone wouldn't take: each ends the step, and with it the job.
     for fault in ("sign", "verify"):
         ran = _run(sign, tmp_path, PHONE_KEY=key, FAULT=fault, **env)
-        assert ran.returncode != 0 and ran.stdout.splitlines()[-1].startswith(f"36.1.0 apksigner {fault} ")
+        assert ran.returncode != 0 and "zipalign" not in ran.stdout and "::notice" not in ran.stdout
+    # One which isn't aligned isn't released either.
+    assert _run(sign, tmp_path, PHONE_KEY=key, FAULT="", **env).returncode == 0
     _stand_in(tmp_path / "sdk/build-tools/36.1.0", "zipalign", "exit 1")
-    assert _run(sign, tmp_path, PHONE_KEY=key, FAULT="", **env).returncode != 0
+    ran = _run(sign, tmp_path, PHONE_KEY=key, FAULT="", **env)
+    assert ran.returncode != 0 and "::notice" not in ran.stdout
 
 
 def test_the_apps_release_is_one_file_on_the_commit_which_was_built_and_never_novas_newest(tmp_path):

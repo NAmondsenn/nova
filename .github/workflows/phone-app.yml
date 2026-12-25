@@ -3,7 +3,9 @@
 #
 # It runs when a file the app is made of or held to changes: its own, the sounds it plays, and
 # the examples of what it and the brain say to each other, which checks.yml holds the brain to.
-# What that builds is only to see that it can be, and is kept nowhere.
+# What that builds is only to see that it can be, and is kept nowhere. It is signed as well, by the
+# very commands a release is signed with, but with a key made for it alone and thrown away: the real
+# one can't be made again if something is found wrong on the day.
 #
 # Started by hand on main, it then makes a release as well: the app signed, under the tag phone- and
 # the number in android/app.properties. That is the release job, the one job here whose token may
@@ -76,6 +78,42 @@ jobs:
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           "build/gradle-$GRADLE/bin/gradle" --no-daemon --console=plain testDebugUnitTest assembleDebug assembleRelease 2>&1 | tee build/log.txt
+
+      # Masked, or the log would show both as the next step is given them.
+      - name: Make a key for this build alone
+        id: throwaway
+        timeout-minutes: 2
+        run: |
+          made=$(bash make_key.sh "$RUNNER_TEMP/throwaway")
+          echo "::notice title=A key for this build alone::$made"
+          key=$(cat "$RUNNER_TEMP/throwaway/PHONE_KEY.txt")
+          password=$(cat "$RUNNER_TEMP/throwaway/password")
+          printf '::add-mask::%s\n' "$key" "$password"
+          printf '%s\n' "key=$key" "password=$password" >> "$GITHUB_OUTPUT"
+
+      # The release job signs with these same commands, and there they are given the real key. They run only
+      # Android's own tools. Gradle has aligned the app already, which is only checked here. Which kinds of
+      # signature it needs, apksigner knows from the oldest Android the app runs on. The fourth kind is a file
+      # of its own, and no use to a phone which fetches the app from a link.
+      - name: Sign the app as a release is, and check the signature
+        timeout-minutes: 3
+        env:
+          PHONE_KEY: ${{ steps.throwaway.outputs.key }}
+          PHONE_KEY_PASSWORD: ${{ steps.throwaway.outputs.password }}
+        run: &sign |
+          umask 077
+          if ! printf '%s' "$PHONE_KEY" | base64 -d > "$RUNNER_TEMP/nova-phone.p12"; then
+              echo "::error::PHONE_KEY isn't the key's file in base64, so the app can't be signed and no release was made"
+              exit 1
+          fi
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          tools=$(printf '%s\n' "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/nova-phone.p12" --ks-type PKCS12 --ks-key-alias nova-phone \
+              --ks-pass env:PHONE_KEY_PASSWORD --key-pass env:PHONE_KEY_PASSWORD --v4-signing-enabled false \
+              --out "$RUNNER_TEMP/nova-phone.apk" app/build/outputs/apk/release/app-release-unsigned.apk
+          signed=$("$tools/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/nova-phone.apk")
+          "$tools/zipalign" -c -P 16 4 "$RUNNER_TEMP/nova-phone.apk"
+          echo "::notice title=The app is signed::${signed//$'\n'/%0A}"
 
       # A job's log can be read only by someone signed in to GitHub, and its notices by anyone, so
       # they say what failed and how much was tested. GitHub shows ten errors of a step at most.
@@ -186,28 +224,14 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_21_X64"
           "build/gradle-$GRADLE/bin/gradle" --no-daemon --console=plain assembleRelease
 
-      # The one step which is given the key and its password, and it runs only Android's own tools. Gradle
-      # has aligned the app already, which is only checked here. Which kinds of signature it needs, apksigner
-      # knows from the oldest Android the app runs on. The fourth kind is a file of its own, and no use to a
-      # phone which fetches the app from a link.
+      # The one step which is given the key and its password. Its commands are above, in the build job, and
+      # not in a file, which Gradle could have changed by now.
       - name: Sign the app, and check the signature
         timeout-minutes: 3
         env:
           PHONE_KEY: ${{ secrets.PHONE_KEY }}
           PHONE_KEY_PASSWORD: ${{ secrets.PHONE_KEY_PASSWORD }}
-        run: |
-          umask 077
-          if ! printf '%s' "$PHONE_KEY" | base64 -d > "$RUNNER_TEMP/nova-phone.p12"; then
-              echo "::error::PHONE_KEY isn't the key's file in base64, so the app can't be signed and no release was made"
-              exit 1
-          fi
-          export JAVA_HOME="$JAVA_HOME_21_X64"
-          tools=$(printf '%s\n' "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-          "$tools/apksigner" sign --ks "$RUNNER_TEMP/nova-phone.p12" --ks-type PKCS12 --ks-key-alias nova-phone \
-              --ks-pass env:PHONE_KEY_PASSWORD --key-pass env:PHONE_KEY_PASSWORD --v4-signing-enabled false \
-              --out "$RUNNER_TEMP/nova-phone.apk" app/build/outputs/apk/release/app-release-unsigned.apk
-          "$tools/apksigner" verify --verbose --print-certs "$RUNNER_TEMP/nova-phone.apk"
-          "$tools/zipalign" -c -P 16 4 "$RUNNER_TEMP/nova-phone.apk"
+        run: *sign
 
       # Before the app goes anywhere, and whatever became of the signing.
       - name: Delete the key's file
