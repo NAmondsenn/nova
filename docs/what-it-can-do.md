@@ -62,6 +62,14 @@ If you switch the web search off, under Claude, Nova can still read the headline
 
 You can switch each feed off, change how many stories, and change the sites on [the settings page](settings-page.md), under News. Needs nothing beyond the Claude key Nova was set up with.
 
+## The daily article
+
+"What's in my article?", "read me my article", "send my article to my phone", "update my article."
+
+Switched on, Nova writes a short article about your day each morning, ready at 8:00 on weekdays and 10:00 at weekends: the alerts that came in since the last one, looked into by your helper if you have one, anything Nova herself needs to tell you, what's coming up, when to leave, the weather, football and the news. A notification on your phone opens it on the article page, where the last 14 days are kept. The first time you talk to Nova that day, she answers you, then says a short version and "Say tell me more for the rest." Asked before it's written, Nova says "I'll put it together, give me a minute." and says it when it's ready.
+
+It is off on a new install. Switch it on, and change the times, the parts and the spoken version, on [the settings page](settings-page.md), under Daily article. Decision [0053](decisions/0053-the-daily-article.md) has the details. Claude writes it with the key Nova was set up with, and without one the article is the facts as they are. The notification needs ntfy's phone topic, under Notifications.
+
 ## Jobs Nova has no tool for
 
 Ask for something none of Nova's tools does, such as "is anything wrong with my server?" or "why did last night's backup fail?", and Nova hands the job to a helper if you have one set up. Nova says "I'll look into it." and carries on. The helper looks, and a few minutes later Nova says what it found, at the satellite you asked at. "How's that job going?" says how it stands, "stop that job" stops it, and "what did you find?" says it again for a day afterwards.

@@ -611,14 +611,15 @@ class Session:
                                       updater=lambda: {"success": True,
                                                        "message": brain.update.start(self.satellite.name)},
                                       # Why there's no music, if there isn't, from the settings as they are now.
-                                      no_music=lambda: why_no_music(config), helper=brain.helper)
+                                      no_music=lambda: why_no_music(config), helper=brain.helper,
+                                      article=brain.article)
 
         # The everyday commands handled without Claude - see intents.py. The activities are
         # the calendars' names, so "when's gym tomorrow?" is heard once there's a Gym calendar.
         # The teams followed are given by every name they have, as they are left to Claude, not Assist.
         # Opening, closing and searching are only a computer's when the brain finds what's said there.
         # Find My's devices are heard by their names in Home Assistant now, and a bare "found it" only
-        # once something was rung through it, anywhere in the house.
+        # once something was rung through it, anywhere in the house. The daily article is asked for here.
         self.intents = LocalIntents(clock=brain.clock, ntfy=brain.ntfy, home=self.home,
                                     activities=brain.calendar.activity_words if brain.calendar else None,
                                     football=brain.football.known_as if brain.football else None,
@@ -628,7 +629,8 @@ class Session:
                                     rang_lately=lambda: bool(brain.find_my_rang.lately()),
                                     conversation=brain.open_conversation, satellite=satellite.name,
                                     music_playing=lambda: self.actions.music_playing(),
-                                    plans_ready=lambda: bool(brain.plans and brain.plans.ready))
+                                    plans_ready=lambda: bool(brain.plans and brain.plans.ready),
+                                    article=brain.article)
 
         # The satellite as a device of its own in Home Assistant, over MQTT, or None
         # until mqtt.host is set - see ha_device.py. It's named after the satellite's

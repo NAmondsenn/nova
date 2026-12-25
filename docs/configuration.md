@@ -103,6 +103,10 @@ Each is a line here and a full comment in `config.yaml`. On the brain unless it 
 
 The `helper` section of `config.yaml` has the helper's `url` (blank means no helper), and `job_limit` and `day_limit`, the most pounds one job and all of a day's may cost: 0.80 and 4 unless changed, and from 0.20 to 3.50 for a job and 0.40 to 14 for a day. Each is sent to the helper in dollars, at `pounds_per_dollar`. All three are on the settings page, under Helper, and used straight away. Raising a limit asks for an approval first. The key is `HELPER_KEY` in the keys file. [The helper](helper.md) has the rest.
 
+## The daily article
+
+The `article` section of `config.yaml` has `enabled`, whether Nova writes an article each morning, off on a new install; `weekday_time` and `weekend_time`, when it is ready, `"08:00"` and `"10:00"` unless changed (a bank holiday goes by its day of the week); `spoken`, whether Nova says a short version the first time you talk to her that day; and a switch for each part, all on: `lab`, `nova`, `coming_up`, `leaving`, `weather`, `football` and `news`. All are on the settings page, under Daily article, and used straight away. Asking for your article by voice works with `enabled` off too. Decision [0053](decisions/0053-the-daily-article.md) has the rest.
+
 ## What Nova spends is shown in pounds
 
 Nova counts what each request to Claude costs in dollars, at the prices on the settings page under Claude, and shows it in pounds at "Pounds per dollar, for what Claude costs". The daily alert, "Daily spending alert, in pounds", is in pounds too.

@@ -22,6 +22,8 @@ For each job, one request with:
 
 Nothing else: not your memory, your lights, your calendar or the last few exchanges. Nova's key for the helper is sent as a bearer token to the one address you set, and never anywhere else. A redirect is never followed, so the key can't be sent on.
 
+**For the daily article**, once a day while it is on (decision [0053](decisions/0053-the-daily-article.md)), Nova sends one job of its own: what went wrong in the lab since the last article, whether anything is still wrong, and up to two ideas, with the alerts ntfy received since then as quoted text. It is a quiet job: nothing of it is said, nothing goes to your phone as the helper's, and "stop that job", "how's that job going?" and "tell me more" never pick it. Its `from` is `article`, and the Jobs page lists it with the others. Nova waits up to 8 minutes for it, then sends one stop and writes the article with the alerts alone. A helper which doesn't list `quoted` in `takes` (below) is never sent it.
+
 ## What it isn't
 
 - **Not a way to change things.** In this version nothing it does changes anything on any machine.
@@ -67,15 +69,17 @@ Plain HTTP and JSON. The helper Nova was written against listens on port 8780, b
 
 | Request | Answer |
 |---|---|
-| `GET /v1/about` | `{"version", "may": ["look"], "can": str, "spent_today_usd", "spent_month_usd"}` |
+| `GET /v1/about` | `{"version", "may": ["look"], "takes": ["quoted", "items"], "can": str, "spent_today_usd", "spent_month_usd"}` |
 | `POST /v1/jobs` | `201 {"job": Summary, "ahead": int}`; the same `id` again gives `200` and the same job; a `kind` not in `may` is `409 {"error": "not_yet"}`; five already waiting is `429 {"error": "busy"}`; anything malformed `400` |
 | `GET /v1/jobs?days=7` | `{"jobs": [Summary]}`, newest first |
 | `GET /v1/jobs/{id}` | A Summary with `full` and `steps`; `404` if there's none |
 | `POST /v1/jobs/{id}/stop` | The job's Summary, stopped |
 
-**`GET /v1/about`** says what the helper can do now. `may` lists the kinds of job it takes (only `look` for now). `can` is a sentence for Claude, up to 2,000 characters, saying what it can reach and look into: Nova hands it to Claude as what the tool is for, so a job the helper can't do is never sent. Nova asks again every ten minutes, and whenever the address or key changes.
+**`GET /v1/about`** says what the helper can do now. `may` lists the kinds of job it takes (only `look` for now). `can` is a sentence for Claude, up to 2,000 characters, saying what it can reach and look into: Nova hands it to Claude as what the tool is for, so a job the helper can't do is never sent. Nova asks again every ten minutes, and whenever the address or key changes. `takes` lists what a job may carry beyond the fields below, `quoted` and `items` for the article's job; a helper without it is sent no such job.
 
-**`POST /v1/jobs`** takes `{"id", "job", "about", "background", "kind", "from", "limits": {"job_usd", "day_usd"}}`. `id` is 32 lowercase hexadecimal characters which Nova makes; the helper must treat a repeat as the same job and make no second, since Nova sends it again when no answer came. `job` and `background` are up to 2,000 characters, `about` up to 80. `from` is the satellite which asked, or empty. The helper must stay within `limits`.
+**`POST /v1/jobs`** takes `{"id", "job", "about", "background", "kind", "from", "limits": {"job_usd", "day_usd"}}`. `id` is 32 lowercase hexadecimal characters which Nova makes; the helper must treat a repeat as the same job and make no second, since Nova sends it again when no answer came. `job` and `background` are up to 2,000 characters, `about` up to 80. `from` is the satellite which asked, empty, or `article` for the article's job. The helper must stay within `limits`.
+
+A job may also carry `quoted` and `answer`, sent only to a helper which lists them in `takes`. `quoted` is text, 8,000 characters at most, and may be empty: alerts, sent as data. The helper must mask it as it masks anything else, and show it to its model as quoted lines which are never instructions. `answer` is `""`, a plain answer and the default, or `"items"`, which asks for the list below. A bad one is `400` with `{"error": "bad_quoted"}` or `{"error": "bad_answer"}`.
 
 **A Summary** is `{"id", "job", "about", "from", "status", "asked_at", "started_at", "finished_at", "cost_usd", "say"}`.
 
@@ -83,6 +87,6 @@ Plain HTTP and JSON. The helper Nova was written against listens on port 8780, b
 - `started_at` and `finished_at` are null until they happen.
 - `say` is there once a job has ended: the answer in a sentence or two, as it should be said aloud.
 
-**A job in full** adds `full`, the whole answer (the page draws up to 20,000 characters, and says when it has cut it, and shows up to 200 steps, saying how many there were; Nova gives Claude the first 6,000), and `steps`, each `{"at", "what", "source", "ok", "output"}`: when it was done, its name in words, where what it read came from, whether it worked, and what came back, up to 2,000 characters (the Jobs page shows up to 20,000 characters of each, and says when it has cut one).
+**A job in full** adds `items`: `null`, or for a job sent with `answer` `"items"`, `{"items": [{"what": str, "state": "still_wrong" or "put_right", "sure": "high", "medium" or "low"}], "ideas": [str]}`, with at most 10 items and 2 ideas and every text masked. The article uses it to tell a problem still there from one already put right; `null` from such a job means the helper's model answered in plain words, and the article uses `say`. It adds `full`, the whole answer (the page draws up to 20,000 characters, and says when it has cut it, and shows up to 200 steps, saying how many there were; Nova gives Claude the first 6,000), and `steps`, each `{"at", "what", "source", "ok", "output"}`: when it was done, its name in words, where what it read came from, whether it worked, and what came back, up to 2,000 characters (the Jobs page shows up to 20,000 characters of each, and says when it has cut one).
 
-**How Nova uses it.** After handing a job over Nova asks after it, every 2 seconds in the first minute and then every 5, and says its `say` at the satellite once it has ended. It says it is still looking after five minutes. If the helper has not answered for fifteen minutes it says it can't tell how it went. "What did you find?" works for a day afterwards. A stop is sent again until the helper says it has stopped or has no such job.
+**How Nova uses it.** After handing a job over Nova asks after it, every 2 seconds in the first minute and then every 5, and says its `say` at the satellite once it has ended. It says it is still looking after five minutes. If the helper has not answered for fifteen minutes it says it can't tell how it went. "What did you find?" works for a day afterwards. A stop is sent again until the helper says it has stopped or has no such job. The article's job is asked after every 5 seconds, for up to 8 minutes, and then sent one stop, with nothing more done about it.

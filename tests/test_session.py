@@ -315,6 +315,7 @@ def brain(tmp_path, monkeypatch, make_config):
                            routines=Routines(path=str(tmp_path / "routines.json")), ntfy=None, weather=None,
                            batteries=None, lists=None, pc=None, registry=None, calendar=None, media=None,
                            downloads=None, football=None, news=None, listening=None, wrapped_store=None, usage=None, helper=None,
+                           article=None,
                            new_music_playlist=None,
                            approvals=None,
                            playlist_changes=None, journeys=None, last_change=LastChange(), find_my_rang=RangLately(),
@@ -8136,6 +8137,12 @@ class FakeArticle:
         return "The lab is fine."
 
 
+def test_the_session_gives_its_actions_and_intents_the_brains_article(brain, make_session):
+    brain.article = FakeArticle()
+    session = make_session()
+    assert session.actions.article is brain.article and session.intents.article is brain.article
+
+
 def test_spoken_after_first_reply(brain, connect, make_session):
     brain.article = FakeArticle()
     satellite, pi = connect()
@@ -8223,8 +8230,6 @@ def test_listens_for_more_after_it(brain, connect, make_session):
     brain.article = FakeArticle()
     satellite, pi = connect()
     session = make_session(satellite)
-    # As the brain gives it.
-    session.actions.article = brain.article
     brain.stt.texts = ["What time is it?", "Tell me more."]
     pi.answers = [said()]
     running(session)
@@ -8357,7 +8362,6 @@ def test_given_back_when_woken_again_as_it_was_taken(brain, connect, make_sessio
     satellite, pi = connect()
     brain.article = FakeArticle(on_take=lambda: _woken(pi, satellite))
     session = make_session(satellite)
-    session.actions.article = brain.article
     asked = []
     monkeypatch.setattr(session.llm, "process_query", lambda text, **kwargs: asked.append(text) or {
         "response": "Sorry.", "actions": [], "success": True})

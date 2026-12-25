@@ -17,7 +17,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime
+from datetime import date, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -35,8 +35,12 @@ from voice_assistant import pairing, paths, protocol
 from voice_assistant import routines as routines_module
 from voice_assistant import session as session_module
 from voice_assistant import settings_page as settings_page_module
+from voice_assistant import usage as usage_module
 from voice_assistant.actions import Action, ActionExecutor
 from voice_assistant.approvals import Approvals
+from voice_assistant.article import Article
+from voice_assistant.article_parts import Part
+from voice_assistant.article_writing import plain
 from voice_assistant.batteries import Battery, BatteryChoices, BatteryWatcher
 from voice_assistant.config import Config
 from voice_assistant.displays import Displays
@@ -180,7 +184,9 @@ class FakeSession:
         self.device = None
         # What Claude was noted of, and that the user was just told something which "tell me more" is about.
         self.llm = SimpleNamespace(_notes=[], note=lambda text: self.llm._notes.append(text))
-        self.intents = SimpleNamespace(news_given=lambda: None)
+        self.intents = SimpleNamespace(news_given=lambda: None, article_given=lambda: None)
+        # The same as the session's conversation has, as a real session's are.
+        self.conversation = SimpleNamespace(intents=self.intents)
 
     def send_state(self):
         longest = self.brain.config.section("thresholds").get("recording_timeout", 15.0)
@@ -4700,6 +4706,143 @@ def test_a_job_stopped_while_still_looking_waited_to_be_said_isnt_spoken_of(brai
     wanted[0] = True
     brain._say_helper("bedroom", "I'm still looking into the disk.", None)
     assert brain.ntfy.sent == [("phone", "Helper", "I'm still looking into the disk.")]
+
+
+# The daily article, from the brain's own parts
+
+def test_brain_makes_article_and_starts_it(stopping, monkeypatch, tmp_path):
+    article = stopping.article
+    assert isinstance(article, Article) and article.store.path == str(tmp_path / "articles.json")
+    parts = article._parts
+    assert (parts._helper, parts._news, parts._usage) == (stopping.helper, stopping.news, stopping.usage)
+    assert parts._unclean_since == stopping.unclean_since and parts._pis_away == stopping.pis_away
+    assert article._announce == stopping._say_article and article._link == stopping.page_address
+    # Its settings, and the phone's topic, as they are at each use.
+    stopping.config.apply({("article", "enabled"): True})
+    assert article._settings()["enabled"] is True
+    assert article._phone() == ""
+    stopping.ntfy = FakeNtfy()
+    assert article._phone() == "phone"
+    # Nova's release, so the next article can say she was updated: "" where it can't be told.
+    releases = {stopping.updates.version: "0.9.21"}
+    monkeypatch.setattr(brain_module.code_version, "release", lambda project, version: releases.get(version))
+    assert article._version() == "0.9.21"
+    releases.clear()
+    assert article._version() == ""
+
+    order = []
+    monkeypatch.setattr(stopping.helper, "start", lambda: order.append("helper start"))
+    monkeypatch.setattr(article, "start", lambda: order.append("article start"))
+    monkeypatch.setattr(article, "stop", lambda: order.append("article stop"))
+    monkeypatch.setattr(stopping.helper, "close", lambda: order.append("helper close"))
+    stopping.serve = stopping.shutdown
+    with pytest.raises(SystemExit):
+        stopping.run()
+    assert order == ["helper start", "article start", "article stop", "helper close"]
+
+
+def test_the_article_goes_through_ntfy_and_is_written_with_the_usual_model(make_brain, monkeypatch):
+    brain = make_brain(llm={"model": "the-usual-model"})
+    sent = []
+    brain.ntfy = SimpleNamespace(phone="phone", send=lambda topic, message, title="", priority=0, click="": (
+        sent.append((topic, message, title, click)) or True))
+    assert brain.article._send("phone", "Your article for Thursday is ready.", "Your day",
+                               "https://nova.example/article") is True
+    assert sent == [("phone", "Your article for Thursday is ready.", "Your day", "https://nova.example/article")]
+
+    parts, day = [Part("weather", ["Sunny all day."])], date(2026, 12, 24)
+    # With no key, the article from the facts alone.
+    brain._plans_client = None
+    assert brain.article._write_it(parts, day) == plain(parts, day)
+    asked, recorded = [], []
+
+    def write(client, model, given, on, record):
+        asked.append((client, model, given, on))
+        record("the response", model)
+        return {"spoken": "Sunny all day.", "sections": [], "plain": False}
+
+    monkeypatch.setattr(brain_module.article_writing, "write", write)
+    monkeypatch.setattr(brain.usage, "record_later",
+                        lambda response, model, kind=None: recorded.append((response, model, kind)))
+    brain._plans_client = client = object()
+    assert brain.article._write_it(parts, day)["spoken"] == "Sunny all day."
+    assert asked == [(client, "the-usual-model", parts, day)]
+    # Counted as the article's in what Nova spends.
+    assert recorded == [("the response", "the-usual-model", usage_module.ARTICLE)]
+
+
+def test_pis_away_lists_only_pis(brain, passwords):
+    passwords.add("hall", HALL)
+    passwords.add("desk", "the-desk-satellites-password")
+    passwords.add("attic", "the-attic-satellites-password")
+    for name, push_to_talk, machine in (("bedroom", False, "pi"), ("kitchen", False, "pi"), ("hall", False, "pi"),
+                                        ("desk", True, "pc")):
+        brain.rooms.seen(name, push_to_talk, machine)
+    put_in_session(brain, "kitchen")
+    # The kitchen's is connected. A computer is off overnight as a rule, so never counts, and one never seen
+    # isn't known to be a Pi.
+    assert brain.pis_away() == ["bedroom", "hall"]
+
+
+def _clock_at(*whens):
+    """Each time as the article says it, e.g. "03:12": one either side of a call, in case a minute turns."""
+    return {time.strftime("%H:%M", time.localtime(when)) for when in whens}
+
+
+def test_unclean_start_noted_with_time(brain):
+    since = time.time()
+    # The first start has nothing to note; one after a run which didn't stop properly has, with no ntfy too.
+    brain._note_start()
+    assert brain.unclean_since(since) == []
+    before = time.time()
+    brain._note_start()
+    after = time.time()
+    assert brain.unclean_since(since) in [[f"Nova stopped unexpectedly at {clock} and started again."]
+                                          for clock in _clock_at(before, after)]
+    # Only those since the time asked about.
+    assert brain.unclean_since(after + 1) == []
+
+    # The phone is told as it always was.
+    brain.ntfy = FakeNtfy()
+    brain._note_start()
+    assert brain.ntfy.sent == [("homelab", "Restarted", "Nova stopped unexpectedly, and has started again.")]
+    assert len(brain.unclean_since(since)) == 2
+
+    # A Pi's too, but never a computer's, which is turned off as a rule.
+    brain.rooms.seen("bedroom", False, "pi")
+    brain.rooms.seen("kitchen", True, "pc")
+    before = time.time()
+    brain._tell_restarted("bedroom")
+    brain._tell_restarted("kitchen")
+    after = time.time()
+    assert [message for _, _, message in brain.ntfy.sent[1:]] == [
+        "Nova on the Pi stopped unexpectedly, and has started again.",
+        "Nova on the PC stopped unexpectedly, and has started again."]
+    assert brain.unclean_since(before) in [[f"Nova on the Pi called bedroom stopped unexpectedly at {clock}."]
+                                           for clock in _clock_at(before, after)]
+    # Noted again when it happens again, though the phone isn't told again so soon.
+    brain._tell_restarted("bedroom")
+    assert len(brain.unclean_since(before)) == 2 and len(brain.ntfy.sent) == 3
+    # And only the latest few, so one which keeps happening can't fill the article.
+    for _ in range(brain_module.UNCLEAN_KEPT + 2):
+        brain._tell_restarted("bedroom")
+    assert len(brain.unclean_since(0)) == brain_module.UNCLEAN_KEPT
+
+
+def test_an_article_said_late_lets_tell_me_more_read_the_rest(brain, monkeypatch):
+    put_in_session(brain, "kitchen")
+    kitchen = brain.sessions["kitchen"]
+    given = []
+    monkeypatch.setattr(kitchen.conversation.intents, "article_given", lambda: given.append("kitchen"))
+    assert brain.article._announce("kitchen", "Rain at four. Say tell me more for the rest.") is True
+    assert kitchen.announced == ["Rain at four. Say tell me more for the rest."] and given == ["kitchen"]
+    # Not said, or its satellite away (the bedroom, the default, isn't connected): False, for the phone to have
+    # it, and "tell me more" is left as it was.
+    kitchen.said = False
+    assert brain.article._announce("kitchen", "Rain at four.") is False
+    assert brain.article._announce("bedroom", "Rain at four.") is False
+    assert brain.article._announce(None, "Rain at four.") is False
+    assert given == ["kitchen"]
 
 
 def test_with_its_satellite_away_a_download_message_goes_to_the_phone(brain, connect):
