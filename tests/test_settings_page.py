@@ -2876,8 +2876,8 @@ def test_the_set_up_section_is_told_the_release_the_code_and_where_the_brain_is(
 
 
 def test_the_set_up_section_is_told_where_the_phones_app_is(files):
-    link = "https://github.com/example/nova/releases/download/app-v0.9.21/nova-0.9.21.apk"
-    page = _page(updates=FakeRelease(app={"newest": "0.9.21", "get": link}), update=FakeBrainUpdate())
+    link = "https://github.com/example/nova/releases/download/phone-2/nova-phone.apk"
+    page = _page(updates=FakeRelease(app={"newest": 2, "get": link}), update=FakeBrainUpdate())
     assert page.state(tailnet=True, host="brain.example.ts.net", proto="https")["set_up"]["app"] == link
     # A brain with nothing to say of updates at all says there is none.
     assert _page().state(tailnet=True, host="brain.example.ts.net", proto="https")["set_up"]["app"] is None
@@ -2923,7 +2923,7 @@ def test_nothing_of_the_set_up_section_is_told_through_the_proxy(files, monkeypa
     # there names the brain's tailnet name, its port for satellites, or where its code comes from.
     monkeypatch.setattr(page_module, "STOP_CHECK", 0.02)
     page = _npm_page(files, password=PASSWORD)
-    app = {"newest": "0.9.21", "get": "https://github.com/example/nova/releases/download/app-v0.9.21/nova-0.9.21.apk"}
+    app = {"newest": 2, "get": "https://github.com/example/nova/releases/download/phone-2/nova-phone.apk"}
     page.brain.updates, page.brain.update = FakeRelease(app=app), FakeBrainUpdate()
     token = page.logins.make()
     page.start()

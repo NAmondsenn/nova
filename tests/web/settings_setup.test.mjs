@@ -14,7 +14,7 @@ const STYLE = readFileSync(new URL("../../voice_assistant/web/settings.css", imp
 // What the brain tells the section at its Tailscale address, on a release.
 const RELEASED = { release: "1.0.1", tag: "v1.0.1", repository: "https://github.com/example/nova",
                    brain_address: "brain.example.ts.net:10400",
-                   app: "https://github.com/example/nova/releases/download/app-v0.9.21/nova-0.9.21.apk" };
+                   app: "https://github.com/example/nova/releases/download/phone-2/nova-phone.apk" };
 
 // A satellite as /api/state gives one: added and never heard from, unless told otherwise.
 const satellite = (name, fields = {}) => ({ name, spoken: name, connected: false, machine: null, ...fields });
@@ -121,7 +121,7 @@ test("an Android phone has its own steps: Tailscale, the app's link, and Add thi
   assert.equal(boxes(needs), "");
   assert.equal(steps(shown), "phone");
   assert.equal(links(shown.node("setup-app")),
-    "Download Nova's app -> https://github.com/example/nova/releases/download/app-v0.9.21/nova-0.9.21.apk");
+    "Download Nova's app -> https://github.com/example/nova/releases/download/phone-2/nova-phone.apk");
   assert.equal(shown.node("setup-app").textContent.endsWith("Press it on the phone itself. Android asks whether your browser "
     + "may install apps: allow it."), true);
   // What is said of a computer's set-up is not said of a phone, which has none to run.
