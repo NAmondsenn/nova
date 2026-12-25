@@ -41,6 +41,9 @@ CLIENT_NAME = "nova"
 # Seconds to wait for Navidrome before giving up. It's on the local network, so
 # anything slower than this means it's down.
 REQUEST_TIMEOUT = 5
+# Seconds Navidrome is given to say which songs are like one asked for, as the song waits on it:
+# it answered in 0.15 to 0.44 s on his server (25 Dec), and the liked songs follow without it.
+SIMILAR_TIMEOUT = 2
 
 # Seconds of a song decoded ahead of what's playing - see Speaker.play_stream.
 DECODE_AHEAD = 5.0
@@ -446,9 +449,9 @@ class NavidromeLibrary:
         token = hashlib.md5((self._password + salt).encode()).hexdigest()
         return {"u": self.username, "t": token, "s": salt, "v": API_VERSION, "c": CLIENT_NAME, "f": "json"}
 
-    def _call(self, endpoint: str, **params) -> Dict:
+    def _call(self, endpoint: str, *, timeout: float = REQUEST_TIMEOUT, **params) -> Dict:
         """
-        One Subsonic API request.
+        One Subsonic API request, given timeout seconds.
 
         Raises:
             requests.RequestException: If Navidrome couldn't be reached.
@@ -461,7 +464,7 @@ class NavidromeLibrary:
         if not network.online():
             raise requests.ConnectionError("No network connection")
         response = self._session.get(f"{self.url}/rest/{endpoint}", params={**self._sign_in(), **params},
-                                     timeout=REQUEST_TIMEOUT)
+                                     timeout=timeout)
         response.raise_for_status()
         answer = response.json()
         body = answer.get("subsonic-response") if isinstance(answer, dict) else None
@@ -1160,25 +1163,37 @@ class NavidromeChooser(NavidromeLibrary):
         a version of a song nobody asked for, a live one say, isn't one of them. What Navidrome
         can't say is gone without: the song is played all the same.
         """
-        queue, queued = list(songs), {song.get("id") for song in songs}
+        queue = list(songs)
+        # By id, and by title and artist, as Navidrome can give a copy of a song from another album.
+        queued = {song.get("id") for song in songs} | {self._title_and_artist(song) for song in songs}
         try:
-            similar = self._call("getSimilarSongs", id=songs[0].get("id"), count=50).get(
-                "similarSongs", {}).get("song") or []
+            similar = self._call("getSimilarSongs", id=songs[0].get("id"), count=50,
+                                 timeout=SIMILAR_TIMEOUT).get("similarSongs", {}).get("song") or []
         except (requests.RequestException, NavidromeError, ValueError) as e:
-            logger.info("Navidrome couldn't say which songs are like %s: %s", songs[0].get("title"), e)
+            self._log_unasked("which songs are like the one asked for", e)
             similar = []
         try:
             liked, _ = self._liked_songs()
         except (requests.RequestException, NavidromeError, ValueError) as e:
-            logger.info("Navidrome couldn't give the liked songs to follow %s: %s", songs[0].get("title"), e)
+            self._log_unasked("the liked songs to follow a song", e)
             liked = []
         for song in [song for song in similar if not version_of(song.get("title", ""))] + liked:
             if len(queue) >= MOST_SONGS:
                 break
-            if song.get("id") not in queued:
+            if song.get("id") not in queued and self._title_and_artist(song) not in queued:
                 queue.append(song)
-                queued.add(song.get("id"))
+                queued |= {song.get("id"), self._title_and_artist(song)}
         return queue
+
+    @staticmethod
+    def _title_and_artist(song: Dict) -> Tuple[str, str]:
+        return normalise(song.get("title", "")), normalise(song.get("artist", ""))
+
+    @staticmethod
+    def _log_unasked(what: str, error: Exception) -> None:
+        """Logs what Navidrome couldn't be asked for by the kind of error only - see _failure_message."""
+        logger.info(f"Navidrome couldn't be asked for {what}: {type(error).__name__}"
+                    + (f" ({error})" if isinstance(error, NavidromeError) else ""))
 
     def _find_artist(self, query: str) -> Tuple[List[Dict], str]:
         """Everything by an artist, shuffled."""
@@ -1239,9 +1254,11 @@ class NavidromeChooser(NavidromeLibrary):
             named = [found for found in playlists if wanted and normalise(found.get("name", "")) == wanted]
             playlist = next((found for found in named if self._owns(found)), named[0] if named else None)
         else:
-            # A playlist of the whole name comes first, so "Discovery Shuffle" isn't a "Discovery" of his.
-            wanted = normalise(name)
-            whole = [found for found in playlists if wanted and normalise(found.get("name", "")) == wanted]
+            # A playlist of the whole name comes first, so "Discovery Shuffle" isn't a "Discovery" of his - as it
+            # is with words almost every name has, "my Discovery Shuffle playlist".
+            wanted, own = normalise(name), distinctive(name)
+            whole = [found for found in playlists if wanted and normalise(found.get("name", "")) == wanted] \
+                or [found for found in playlists if own and distinctive(found.get("name", "")) == own]
             playlist = whole[0] if whole else closest_playlist(playlists, without_shuffle(name))
         if not playlist:
             return [], ""

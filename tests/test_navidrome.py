@@ -51,10 +51,12 @@ class FakeNavidrome:
         self.answers = answers
         self.headers = {}
         self.requests = []
+        self.timeouts = {}
 
     def get(self, url, params=None, timeout=None, stream=False):
         endpoint = url.rsplit("/rest/", 1)[1]
         self.requests.append((endpoint, dict(params or {})))
+        self.timeouts[endpoint] = timeout
         answer = self.answers.get(endpoint, {})
         if isinstance(answer, Exception):
             raise answer
@@ -232,6 +234,34 @@ def test_a_song_plays_whatever_navidrome_can_say_of_what_follows_it(make_player,
     assert player._queue[0]["id"] == "1"
 
 
+def test_a_song_waits_no_more_than_a_moment_for_songs_like_it(make_player):
+    player = make_player({"search3": {"searchResult3": {"song": [DONT_SPEAK]}}})
+    player.play("Don't Speak", search_type="track")
+    assert player._session.timeouts["getSimilarSongs"] == 2
+    assert player._session.timeouts["search3"] == 5
+
+
+def test_what_follows_a_song_failing_never_logs_the_address_and_its_token(make_player, caplog):
+    leak = requests.ConnectionError("http://navidrome.local:4533/rest/getSimilarSongs?u=nova&t=abc123&s=salt")
+    player = make_player({"search3": {"searchResult3": {"song": [DONT_SPEAK]}},
+                          "getSimilarSongs": leak, "getStarred2": leak})
+    with caplog.at_level(logging.DEBUG):
+        assert player.play("Don't Speak", search_type="track")["success"] is True
+    assert "ConnectionError" in caplog.text
+    assert "abc123" not in caplog.text and "rest/" not in caplog.text
+
+
+def test_a_copy_of_a_queued_song_from_another_album_isnt_queued_again(make_player):
+    player = make_player({"search3": {"searchResult3": {"song": [DONT_SPEAK]}},
+                          "getSimilarSongs": {"similarSongs": {"song": [
+                              {"id": "c1", "title": "Don't Speak", "artist": "No Doubt", "album": "Hits"},
+                              {"id": "s1", "title": "Zombie", "artist": "The Cranberries"}]}},
+                          "getStarred2": {"starred2": {"song": [
+                              {"id": "c2", "title": "zombie", "artist": "The Cranberries"}] + LIKED}}})
+    player.play("Don't Speak", search_type="track")
+    assert sorted(song["id"] for song in player._queue) == ["1", "l1", "l2", "s1"]
+
+
 def test_a_song_with_more_liked_songs_than_a_queue_holds_queues_no_more_than_the_most(make_player):
     many = [{"id": f"l{n}", "title": f"Liked {n}", "artist": "Band"} for n in range(MOST_SONGS + 50)]
     player = make_player({"search3": {"searchResult3": {"song": [DONT_SPEAK]}},
@@ -355,6 +385,8 @@ def test_a_playlist_of_the_whole_name_said_comes_before_one_of_the_name_without_
                           "getPlaylist": {"playlist": {"entry": SONGS}}})
     assert player.play_playlist("discovery shuffle")["message"] == "Playing Discovery Shuffle"
     assert player.play_playlist("shuffle discovery")["message"] == "Playing Discovery"
+    # The whole name with words almost every name has is still the whole name.
+    assert player.play_playlist("my Discovery Shuffle playlist")["message"] == "Playing Discovery Shuffle"
 
 
 def test_a_playlist_asked_for_shuffled_which_isnt_there_is_named_as_it_was_said(make_player):
