@@ -221,7 +221,7 @@ EDITABLE = [
     ("article", "enabled", "Write a daily article", "now"),
     ("article", "weekday_time", "Weekdays from", "now"),
     ("article", "weekend_time", "Weekends from", "now"),
-    ("article", "spoken", "Nova says a short version when you first talk to her", "now"),
+    ("article", "spoken", "Nova asks if you want to hear it when you first talk to her", "now"),
     ("article", "lab", "Lab problems", "now"),
     ("article", "nova", "Nova herself", "now"),
     ("article", "coming_up", "Coming up", "now"),

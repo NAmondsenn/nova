@@ -87,6 +87,10 @@ TALKED_OVER_NOTE = ("The user began speaking before your last reply had finished
 PLAN_ASKED_NOTE = ("The user is asking for a plan, and from now on this conversation is being written up as one. "
                    "Tell them in a few words that you'll write it up as you go, and answer what they said.")
 
+# What Claude is told while Nova's own question about the daily article stands, as it never hears the question.
+ARTICLE_OFFER_NOTE = ('Nova has just asked the user: "Do you want to hear your daily article?" Nova reads it when it '
+                      "is asked for: the read_article tool.")
+
 # The tools of an open conversation's own phrases, whose local rules are matched even in the
 # answer to a question while one is on - as at any other turn of it, where "that's all" ends it,
 # and "think harder" moves it up to the bigger model.
@@ -229,6 +233,8 @@ class Conversation:
         # the next one.
         self.reminder_offered = False
         self.reminder_answer_pending = False
+        if _is_article_offer(getattr(self, "asked_first", None)):
+            self.llm.unnote(ARTICLE_OFFER_NOTE)
         # What a yes to the question just asked would do - setting the reminder to leave, after
         # "Want a reminder?" - or, for a question with set answers, what each would do
         # ("The microphone or the sound?"), or None. Only ever the very next thing said in the same
@@ -280,8 +286,33 @@ class Conversation:
             for name, value in kept.items():
                 setattr(self, name, value)
 
+    def offer_article(self) -> None:
+        """Notes that Nova asked "Do you want to hear your daily article?": a yes reads it, and Claude is told of it."""
+        self.asked_first = Action("read_article")
+        self.llm.note(ARTICLE_OFFER_NOTE)
+
+    def drop_question(self) -> None:
+        """Lets go of the question Nova asked first, and with it what Claude was told about it."""
+        offered = _is_article_offer(self.asked_first)
+        self.asked_first = None
+        if offered:
+            self.llm.unnote(ARTICLE_OFFER_NOTE)
+
     def handle(self, text: str, follow_up: bool = False, timeline: Optional[Timeline] = None,
                in_routine: bool = False, typed: bool = False) -> Reply:
+        """
+        Works out the answer to one thing the user said (see _handle). The note about an offered article goes with
+        the turn, so it never heads a later message, unless the question stands again after a noise.
+        """
+        offered = _is_article_offer(self.asked_first)
+        try:
+            return self._handle(text, follow_up=follow_up, timeline=timeline, in_routine=in_routine, typed=typed)
+        finally:
+            if offered and not _is_article_offer(self.asked_first):
+                self.llm.unnote(ARTICLE_OFFER_NOTE)
+
+    def _handle(self, text: str, follow_up: bool = False, timeline: Optional[Timeline] = None,
+                in_routine: bool = False, typed: bool = False) -> Reply:
         """
         Works out the answer to one thing the user said.
 
@@ -335,6 +366,9 @@ class Conversation:
                 # at the PC its shutdown pressed once the chime has played.
                 sounds, messages = confirm([result], self.chime_enabled)
                 after = [result.after_said] if result.ok and result.after_said else []
+                if self._article_said([chosen], [result]) and self._listen_for_more(typed=typed):
+                    self.after_article = True
+                    return Reply(say=" ".join(messages), sounds=sounds, after=after, listen_again=True)
                 return Reply(say=" ".join(messages), sounds=sounds, after=after)
             # Anything else is a fresh request, and nothing is done.
 
@@ -581,18 +615,14 @@ class Conversation:
             self.intents.news_given()
         # The day's article said, ending "Say tell me more for the rest." - not one still being written, said when
         # it's ready.
-        article = any(action.tool == "read_article" and outcome.ok and outcome.say.rstrip().endswith(TELL_ME_MORE)
-                      for action, outcome in zip(actions, action_results))
-        if article:
-            self.intents.article_given()
+        article = self._article_said(actions, action_results)
         # The news is listened after too, for more of it, and the article - not when it ends in a question, whose
         # rules hold as they are, nor in a routine, whose next step would be taken for what's asked, nor in an open
         # conversation, which listens after every reply anyway, nor when it was typed, which opens no
         # microphone.
-        more = (not listen_again and (bool(result.get("news")) or article) and not in_routine and not typed
-                and not self.conversing() and self.follow_ups < self.max_follow_ups)
+        more = (not listen_again and (bool(result.get("news")) or article) and not in_routine
+                and self._listen_for_more(typed=typed))
         if more:
-            self.follow_ups += 1
             self.after_news, self.after_article = bool(result.get("news")), article
             listen_again = True
         elif listen_again:
@@ -604,6 +634,24 @@ class Conversation:
                 self.asked_first = _only_question(response_text, action_results)
         return Reply(say=response_text, sounds=sounds, listen_again=listen_again, after=after,
                      claude_answered=claude_answered)
+
+    def _article_said(self, actions: List[Action], results: List[ActionResult]) -> bool:
+        """Whether the day's article was said, ending "Say tell me more...", noting it so "tell me more" is about it."""
+        said = any(action.tool == "read_article" and outcome.ok and outcome.say.rstrip().endswith(TELL_ME_MORE)
+                   for action, outcome in zip(actions, results))
+        if said:
+            self.intents.article_given()
+        return said
+
+    def _listen_for_more(self, typed: bool) -> bool:
+        """
+        Counts a follow-up, if one is left, for listening after the news or the article for more: not typed, which
+        opens no microphone, nor in an open conversation, which listens after every reply anyway.
+        """
+        if typed or self.conversing() or self.follow_ups >= self.max_follow_ups:
+            return False
+        self.follow_ups += 1
+        return True
 
     def _asked_of_the_bigger_model(self, text: str, move: Action) -> Optional[Tuple[str, Optional[Dict]]]:
         """
@@ -872,6 +920,11 @@ def agreed(text: str) -> Optional[bool]:
     if said in DECLINED:
         return False
     return None
+
+
+def _is_article_offer(asked) -> bool:
+    """Whether the question asked first is "Do you want to hear your daily article?"."""
+    return isinstance(asked, Action) and asked.tool == "read_article"
 
 
 def _answer_to(asked: Union[Action, Choice], text: str) -> Tuple[Optional[Action], Optional[bool]]:

@@ -34,7 +34,7 @@ from voice_assistant.app_menu import REASONS
 from voice_assistant.clock_ringing import heard_in
 from voice_assistant.computers import MIC_MUTE_MINUTES, ComputerControl, ComputerHooks
 from voice_assistant.config import CHOICES
-from voice_assistant.conversation import NOT_CAUGHT, Conversation
+from voice_assistant.conversation import ARTICLE_OFFER_NOTE, NOT_CAUGHT, Conversation
 from voice_assistant.cut_in import CutIn, after_own_words
 from voice_assistant.feishin import FeishinPlayer
 from voice_assistant.ha_device import DeviceControls, NovaDevice
@@ -103,6 +103,8 @@ UNASKED_ENDS = ("idle", "not for nova", "failed")
 # whole. And what a note saved in such a request ends with, as its file is read long after that was said.
 CUT_SHORT = "That was as long as I can listen for, so I only caught the start."
 NOTE_CUT_SHORT = "(Cut off here: that was as long as Nova can listen for.)"
+# Asked after the first reply of the day, and a yes to it reads the article.
+ARTICLE_OFFER = "Do you want to hear your daily article?"
 # What a satellite can ask Nova to say for it, by the kind it sends (protocol's say, or a wake's
 # unheard) - a satellite has no voice of its own, and the words are never the satellite's to
 # choose. mic_refused: a press of a Mac which macOS isn't letting use the microphone, said as the
@@ -1637,7 +1639,7 @@ class Session:
         # A question asked in its last turn ("Shut down the PC?") goes with it, so nothing said
         # once it's over can answer it.
         with self._conversation_lock:
-            self.conversation.asked_first = None
+            self.conversation.drop_question()
         logger.info(f"The conversation on the {self.satellite.name} satellite is over")
         self.satellite.set_conversation(False)
         if ended_by in UNASKED_ENDS:
@@ -2720,10 +2722,10 @@ class Session:
 
     def _add_article(self) -> Optional[Tuple[Optional[Dict], bool]]:
         """
-        Says the day's article after a reply, if it's due (see Article.first_talk, which at his first talk of the
-        day starts it writing instead), then has "tell me more" read the rest of it: listened after for that, as
-        the news is, while follow-ups are left, or said with the wake word for a moment after. Its words are
-        shown only as any reply's are (see _show), never put in a log line.
+        Asks "Do you want to hear your daily article?" after a reply, if it's due (see Article.first_talk, which at his
+        first talk of the day also starts it writing), and listens for the answer: a yes runs read_article as Nova's
+        own action (see Conversation.asked_first, as "Want a reminder?" is answered). Only while follow-ups are left to
+        hear the answer; else it waits for the next reply.
         Not over his next request, already begun, nor while a timer or alarm he can hear rings: it waits for the
         next reply then, as it does when he wakes Nova again before any of it is heard.
 
@@ -2735,37 +2737,37 @@ class Session:
         ringing = self.brain.clock.ringing_state(satellite=heard_in(self.brain.room_of(self.satellite.name)))
         if article is None or not self.satellite.wakes.empty() or ringing["insistent"]:
             return None
-        try:
-            spoken = article.first_talk(self.satellite.name)
-        except Exception as e:
-            logger.warning(f"Couldn't read the daily article to add after the reply ({type(e).__name__})")
-            return None
-        if not spoken:
-            return None
         with self._conversation_lock:
             more = self.conversation.follow_ups < self.conversation.max_follow_ups
-        logger.info("Adding the daily article after the reply")
-        if more:
-            # Known before it's said, so "tell me more" typed back while it is still counts.
-            self._open_answer()
+        try:
+            # With no follow-up left to hear the answer it only starts the write: he's asked after his next reply.
+            offer = article.first_talk(self.satellite.name, ask=more)
+        except Exception as e:
+            logger.warning(f"Couldn't work out whether to offer the daily article after the reply ({type(e).__name__})")
+            return None
+        if not offer:
+            return None
+        logger.info("Offering the daily article after the reply")
+        # Known before it's said, so a yes typed back while it is still counts.
+        self._open_answer()
         # Its own, for whether any of it was said: the speech starting marks tts_done.
         saying = Timeline()
-        heard_over = self._say(spoken, timeline=saying, listen=True)
-        if heard_over is not None and more:
+        heard_over = self._say(ARTICLE_OFFER, timeline=saying, listen=True)
+        if heard_over is not None:
             # Woken over it, so anything typed for it is a fresh request, after the one just begun.
             self._close_answer(keep=True)
         if heard_over is not None and ("tts_done" not in saying.marks or not heard_over["talked_over"]):
             # Woken before it began, or before it reached the satellite: none of it was heard.
-            logger.info("Woken again before the daily article was heard, so it waits for the next reply")
+            logger.info("Woken again before the daily article was offered, so it waits for the next reply")
             article.give_back_spoken()
             return heard_over, False
         with self._conversation_lock:
-            self.conversation.intents.article_given()
-            if more:
-                # Counted as the news is, so the microphone isn't kept open for ever.
-                self.conversation.follow_ups += 1
-                self.conversation.after_article = True
-        return heard_over, more
+            if heard_over is None:
+                # Only the very next thing said answers it, and a yes reads the article.
+                self.conversation.offer_article()
+            # Counted as any question is, so the microphone isn't kept open for ever.
+            self.conversation.follow_ups += 1
+        return heard_over, heard_over is None
 
     def _still_asked(self):
         """
@@ -3558,6 +3560,10 @@ class Session:
                     # would do - so what's typed next is a fresh request, not its answer.
                     self._drop_typed_question()
                     # What's held for Claude with the user's next message waits for it, rather than heading a step.
+                    with self._conversation_lock:
+                        if not in_gap:
+                            # Its start() ends a question asked, so the note about it must not be held and restored.
+                            self.llm.unnote(ARTICLE_OFFER_NOTE)
                     with self._conversation_lock, self.llm.notes_held():
                         if in_gap:
                             with self.conversation.aside():

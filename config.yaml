@@ -556,15 +556,15 @@ football:
   # settings page, and read at each look, so a change is used straight away.
   kickoff_minutes: 15
 
-# The daily article: Nova writes one the first time you talk to her each day and tells you a short
-# version of it a moment later. Every setting here is on the settings page. Off until switched on there.
+# The daily article: Nova writes one the first time you talk to her each day and asks if you
+# want to hear a short version of it. Every setting here is on the settings page. Off until switched on there.
 article:
   enabled: false
   # The time before which Nova doesn't write it, on weekdays and bank holidays, and on Saturdays and
   # Sundays. She looks at the lab a little before, so it is ready when you first talk to her.
   weekday_time: "08:00"
   weekend_time: "10:00"
-  # Whether Nova says a short version a moment after you first talk to her.
+  # Whether Nova asks if you want to hear a short version when you first talk to her.
   spoken: true
   # The parts, in the order they are written.
   lab: true

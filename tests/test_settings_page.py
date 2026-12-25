@@ -542,7 +542,7 @@ def test_article_rows_on_page(files):
     settings = {s["key"]: s for s in page.state()["settings"]}
     labels = {"article.enabled": "Write a daily article", "article.weekday_time": "Weekdays from",
               "article.weekend_time": "Weekends from",
-              "article.spoken": "Nova says a short version when you first talk to her",
+              "article.spoken": "Nova asks if you want to hear it when you first talk to her",
               "article.lab": "Lab problems", "article.nova": "Nova herself", "article.coming_up": "Coming up",
               "article.leaving": "Leaving time", "article.weather": "Weather", "article.football": "Football",
               "article.news": "The news"}
